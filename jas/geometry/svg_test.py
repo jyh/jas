@@ -2545,6 +2545,291 @@ class SettleTextFullTest(absltest.TestCase):
         self.assertIsNotNone(t.tspans[1].fill)
         self.assertAlmostEqual(t.tspans[1].fill.color.r, 1.0, places=6)
 
+    def test_alignment_baseline_settles_to_tspan_baseline_shift(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">'
+            '<text x="20" y="90" font-family="Helvetica" font-size="40">'
+            'A<tspan alignment-baseline="middle">B<tspan>C</tspan>'
+            '<tspan alignment-baseline="inherit">D</tspan></tspan>'
+            '</text>'
+            '<text x="20" y="90" font-family="Helvetica" font-size="40" dominant-baseline="middle">'
+            'E<tspan alignment-baseline="alphabetic">F</tspan>'
+            '</text>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        t1, t2 = doc.layers[0].children
+        self.assertEqual([sp.content for sp in t1.tspans], ["A", "B", "C", "D"])
+        self.assertIsNone(t1.tspans[0].baseline_shift)
+        self.assertAlmostEqual(t1.tspans[1].baseline_shift, -8.1, places=6)
+        self.assertIsNone(t1.tspans[2].baseline_shift)
+        self.assertAlmostEqual(t1.tspans[3].baseline_shift, -8.1, places=6)
+        self.assertEqual([sp.content for sp in t2.tspans], ["E", "F"])
+        self.assertIsNone(t2.tspans[0].baseline_shift)
+        self.assertAlmostEqual(t2.tspans[1].baseline_shift, 8.1, places=6)
+        self.assertNotIn("alignment-baseline", document_to_svg(doc))
+
+        # MED-1: non-inherited alignment-baseline must not copy across <use>/<symbol> fold
+        # unless child says inherit; MED-2: <a baseline-shift alignment-baseline> round
+        # <textPath> applies baseline-shift on <text> (Item 295 convention; no alignment-baseline)
+        # to the path text and sums both on direct sibling text.
+        svg2 = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">'
+            '<defs>'
+            '<text id="u1" x="10" y="40" font-family="Helvetica" font-size="40">U</text>'
+            '<text id="u2" x="10" y="40" font-family="Helvetica" font-size="40" alignment-baseline="inherit">V</text>'
+            '<path id="p" d="M10 100 L210 100"/>'
+            '</defs>'
+            '<use href="#u1" alignment-baseline="middle"/>'
+            '<use href="#u2" alignment-baseline="middle"/>'
+            '<text x="10" y="100" font-family="Helvetica" font-size="40">'
+            '<a href="#x" baseline-shift="10px" alignment-baseline="middle">A<textPath href="#p">B</textPath></a>'
+            '</text>'
+            '</svg>'
+        )
+        doc2 = svg_to_document(svg2)
+        u1, u2 = doc2.layers[0].children[0], doc2.layers[0].children[1]
+        self.assertIsNone(u1.tspans[0].baseline_shift)
+        self.assertAlmostEqual(u2.tspans[0].baseline_shift, -8.1, places=6)
+        split_layer = doc2.layers[1]
+        sib_text, path_text = split_layer.children[0], split_layer.children[1]
+        self.assertAlmostEqual(sib_text.tspans[0].baseline_shift, -0.6, places=6)
+        self.assertEqual(path_text.baseline_shift, "7.5pt")
+        self.assertIsNone(path_text.tspans[0].baseline_shift)
+
+    def test_kept_carriage_return_escaped_and_round_tripped(self):
+        import xml.etree.ElementTree as ET
+        from geometry.svg import _escape_xml
+
+        self.assertEqual(_escape_xml("a\r\nb"), "a&#13;\nb")
+        self.assertEqual(_escape_xml("a\rb"), "a&#13;b")
+        self.assertEqual(_escape_xml('&\r"'), "&amp;&#13;&quot;")
+
+        for body, want in [
+            ('<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b</text>', "a\r\nb"),
+            ('<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;b</text>', "a\rb"),
+            ('<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b&#10;c</text>', "a\r\nb\nc"),
+            ('<text font-family="sans-serif" font-size="16" xml:space="preserve"><textPath path="M10,50 L180,50">a&#13;&#10;b</textPath></text>', "a\r\nb"),
+            ('<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve"><tspan>a&#13;&#10;b</tspan><tspan fill="rgb(255,0,0)">c</tspan></text>', "a\r\nbc"),
+        ]:
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">{body}</svg>'
+            d1 = svg_to_document(svg)
+            self.assertEqual(d1.layers[0].children[0].content, want)
+            s1 = document_to_svg(d1)
+            self.assertNotIn("\r", s1)
+            self.assertIn("&#13;", s1)
+            ET.fromstring(s1)
+            d2 = svg_to_document(s1)
+            self.assertEqual(d2.layers[0].children[0].content, want)
+            self.assertEqual(document_to_svg(d2), s1)
+
+        attr_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 100 100">'
+            '<g inkscape:groupmode="layer" inkscape:label="a&#13;b"><rect width="10" height="10"/></g></svg>'
+        )
+        ad1 = svg_to_document(attr_svg)
+        self.assertEqual(ad1.layers[0].name, "a\rb")
+        as1 = document_to_svg(ad1)
+        self.assertNotIn("\r", as1)
+        self.assertIn('inkscape:label="a&#13;b"', as1)
+        ET.fromstring(as1)
+        ad2 = svg_to_document(as1)
+        self.assertEqual(ad2.layers[0].name, "a\rb")
+        self.assertEqual(document_to_svg(ad2), as1)
+
+        from geometry.element import ReferenceElem
+        from geometry.svg import _link_to, _link_fragment_id
+        for tid, want_href in [
+            ("a\r", "#a%0D"),
+            ("a\rb", "#a%0Db"),
+            ("a%0Db", "#a%250Db"),
+            ("a\t", "#a%20"),
+            ("a\n", "#a%20"),
+        ]:
+            self.assertEqual(_link_to(tid), want_href)
+            xml = f'<svg xmlns="http://www.w3.org/2000/svg"><rect id="{_escape_xml(tid)}"/><use href="{_link_to(tid)}"/></svg>'
+            root = ET.fromstring(xml)
+            self.assertEqual(root[0].attrib["id"], _link_fragment_id(root[1].attrib["href"]))
+
+        link_doc = Document(layers=(Layer(name="Layer 1", children=(
+            Rect(x=10, y=10, width=20, height=20, id="a\rb"),
+            ReferenceElem(target="a\rb"),
+            Rect(x=10, y=40, width=20, height=20, id="c\r"),
+            ReferenceElem(target="c\r"),
+        )),))
+        ls1 = document_to_svg(link_doc)
+        self.assertNotIn("\r", ls1)
+        self.assertIn('id="a&#13;b"', ls1)
+        self.assertIn('href="#a%0Db"', ls1)
+        self.assertIn('id="c&#13;"', ls1)
+        self.assertIn('href="#c%0D"', ls1)
+        ld2 = svg_to_document(ls1)
+        self.assertEqual(ld2.layers[0].children[0].id, "a\rb")
+        self.assertEqual(ld2.layers[0].children[1].target, "a\rb")
+        self.assertEqual(ld2.layers[0].children[2].id, "c\r")
+        self.assertEqual(ld2.layers[0].children[3].target, "c\r")
+        self.assertEqual(document_to_svg(ld2), ls1)
+
+    def test_fill_none_ignores_fill_opacity_when_comparing_ranges(self):
+        def first_text(body: str):
+            doc = svg_to_document(f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="70">{body}</svg>')
+            return doc.layers[0].children[0]
+
+        for body in (
+            '<text x="10" y="50" fill="#fc0"><tspan fill="none" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>',
+            '<text x="10" y="50" fill="#fc0"><tspan fill="none" stroke="#00c">A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>',
+            '<text x="10" y="50" fill="#fc0"><tspan fill=" NONE " fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>',
+        ):
+            t = first_text(body)
+            self.assertIsNone(t.fill, body)
+            self.assertIsNone(t.tspans[0].fill, body)
+            self.assertIsNone(t.tspans[1].fill, body)
+
+        # Non-lifted: parent fill="none" fill-opacity=".5", first span repeats fill="none" with another opacity,
+        # second span has solid fill and still inherits parent fill-opacity=".5".
+        t_mixed = first_text(
+            '<text x="10" y="50" fill="none" fill-opacity=".5">'
+            '<tspan fill="none" fill-opacity=".2" stroke="#00c">A</tspan>'
+            '<tspan fill="#c00" stroke="#090">N</tspan></text>'
+        )
+        self.assertIsNone(t_mixed.fill)
+        self.assertIsNone(t_mixed.tspans[0].fill)
+        self.assertIsNotNone(t_mixed.tspans[1].fill)
+        self.assertAlmostEqual(t_mixed.tspans[1].fill.opacity, 0.5, places=6)
+
+        # Control: solid fill with differing fill-opacity stays distinct and is not lifted.
+        t_solid = first_text(
+            '<text x="10" y="50" fill="#fc0">'
+            '<tspan fill="#00c" fill-opacity=".5" stroke="#00c">A</tspan>'
+            '<tspan fill="#00c" stroke="#090">N</tspan></text>'
+        )
+        self.assertIsNotNone(t_solid.fill)
+        self.assertAlmostEqual(t_solid.fill.color.r, 1.0, places=6)
+        self.assertAlmostEqual(t_solid.tspans[0].fill.opacity, 0.5, places=6)
+        self.assertAlmostEqual(t_solid.tspans[1].fill.opacity, 1.0, places=6)
+
+        # Control: a single fill="none" fill-opacity=".5" span inside a filled text keeps fill="none" without fill-opacity.
+        t_one = first_text(
+            '<text x="10" y="50" fill="#fc0"><tspan>A</tspan>'
+            '<tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>'
+        )
+        self.assertIsNotNone(t_one.fill)
+        self.assertIsNone(t_one.tspans[0].fill)
+        self.assertEqual(t_one.tspans[1].fill, "none")
+
+    def test_unnamed_defs_children_are_not_masters(self):
+        from geometry.element import Rect
+
+        unnamed = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">'
+            '<defs><g><rect width="10" height="10"/></g><rect id="" width="10" height="10"/></defs>'
+            '</svg>'
+        )
+        self.assertEqual(unnamed.symbols, ())
+
+        named = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">'
+            '<defs><g id="m"><rect width="10" height="10" fill="#f00"/></g></defs>'
+            '</svg>'
+        )
+        self.assertEqual([s.id for s in named.symbols], ["m"])
+
+        empty_wrap = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">'
+            '<defs><g id=""><rect id="inner" width="20" height="20" fill="#f00" stroke="none"/></g></defs>'
+            '<use href="#inner"/></svg>'
+        )
+        self.assertEqual(empty_wrap.symbols, ())
+        self.assertEqual(len(empty_wrap.layers[0].children), 1)
+        self.assertIsInstance(empty_wrap.layers[0].children[0], Rect)
+
+    def test_missing_stroke_gradient_url_paints_none_or_fallback(self):
+        """Row 900: stroke='url(#no)' without a matching gradient paints none
+        (including 'none'/'transparent' fallbacks), keeps explicit fallback
+        colours, and keeps a placeholder Stroke for real or jas:stroke-gradient."""
+        for stroke_val in ("url(#no)", "url(#no) none", "url(#no) transparent"):
+            svg = (
+                '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">'
+                f'<rect x="5" y="5" width="40" height="40" fill="none" stroke="{stroke_val}" stroke-width="6"/>'
+                "</svg>"
+            )
+            r = svg_to_document(svg).layers[0].children[0]
+            self.assertIsNone(r.stroke, f"{stroke_val} must not paint a black stroke")
+            self.assertIsNone(r.stroke_gradient)
+
+        svg_fb = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">'
+            '<rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#no) red" stroke-width="6"/>'
+            "</svg>"
+        )
+        r_fb = svg_to_document(svg_fb).layers[0].children[0]
+        self.assertIsNotNone(r_fb.stroke)
+        self.assertEqual(r_fb.stroke.color.to_rgba(), (1.0, 0.0, 0.0, 1.0))
+        self.assertIsNone(r_fb.stroke_gradient)
+
+        # Control: real gradient keeps Stroke + stroke_gradient.
+        svg_real = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">'
+            '<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>'
+            '<rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#g)" stroke-width="6"/>'
+            "</svg>"
+        )
+        r_real = svg_to_document(svg_real).layers[0].children[0]
+        self.assertIsNotNone(r_real.stroke)
+        self.assertEqual(r_real.stroke.color.to_rgba(), (0.0, 0.0, 0.0, 1.0))
+        self.assertIsNotNone(r_real.stroke_gradient)
+
+        # Control: jas:stroke-gradient with missing url(#no) still keeps Stroke + stroke_gradient.
+        jas_grad = (
+            '{&quot;angle&quot;:0.0,&quot;aspect_ratio&quot;:100.0,&quot;dither&quot;:false,'
+            '&quot;method&quot;:&quot;classic&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:'
+            '[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},'
+            '&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0},'
+            '{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},'
+            '&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],'
+            '&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}'
+        )
+        svg_jas = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="60" height="60">'
+            f'<rect jas:stroke-gradient="{jas_grad}" x="5" y="5" width="40" height="40" fill="none" stroke="url(#no)" stroke-width="6"/>'
+            "</svg>"
+        )
+        r_jas = svg_to_document(svg_jas).layers[0].children[0]
+        self.assertIsNotNone(r_jas.stroke)
+        self.assertIsNotNone(r_jas.stroke_gradient)
+
+    def test_external_dtd_skipped_entity_in_text_and_unread(self):
+        from geometry.svg import try_svg_to_document, _svg_unread_parts_counted
+
+        svg = (
+            '<!DOCTYPE svg SYSTEM "x.dtd">'
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            '<defs><filter id="f"/><rect id="r" width="10" height="10"/></defs>'
+            '<use xlink:href="#r" filter="url(#f)"/>'
+            '<text id="t1" x="10" y="20">a&g;b</text>'
+            '</svg>'
+        )
+        doc = try_svg_to_document(svg)
+        self.assertIsNotNone(doc)
+        kids = doc.layers[0].children
+        self.assertEqual(len(kids), 2)
+        self.assertEqual(kids[1].id, "t1")
+        self.assertEqual(kids[1].content, "ab")
+        parts, _, _ = _svg_unread_parts_counted(svg)
+        self.assertIn("filter", parts)
+        # Without an external DTD, or with a truncated root after skipped entity, still refused.
+        self.assertIsNone(try_svg_to_document('<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg"><text>a&g;b</text></svg>'))
+        self.assertIsNone(try_svg_to_document('<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text>a&g;b</text>'))
+        # Encoding declaration ISO-8859-1 on a decoded str must still decode UTF-8 bytes as UTF-8.
+        latin1_decl = (
+            '<?xml version="1.0" encoding="ISO-8859-1"?>'
+            '<!DOCTYPE svg SYSTEM "x.dtd">'
+            '<svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20">caf\u00e9&g;</text></svg>'
+        )
+        doc_l1 = try_svg_to_document(latin1_decl)
+        self.assertIsNotNone(doc_l1)
+        self.assertEqual(doc_l1.layers[0].children[0].content, "caf\u00e9")
+
     def test_foreign_text_and_plain_twin_match_expected_golden(self):
         import json
         from pathlib import Path

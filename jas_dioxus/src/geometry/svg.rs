@@ -8,7 +8,7 @@ mod foreign;
 mod kept;
 mod lines;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::document::document::Document;
@@ -703,14 +703,19 @@ fn path_data(commands: &[PathCommand]) -> String {
 fn link_to(target: &str) -> String {
     let mut link = String::with_capacity(target.len() + 1);
     for (i, c) in target.char_indices() {
+        if c == '\r' {
+            link.push_str("%0D");
+            continue;
+        }
         link.push(c);
         let next = target.as_bytes().get(i + 1..i + 3);
         if c == '%' && next.is_some_and(|two| two.iter().all(u8::is_ascii_hexdigit)) {
             link.push_str("25");
         }
     }
-    // XML reads a tab or a line end in an id as a space.
-    if link.ends_with([' ', '\t', '\n', '\r']) {
+    // XML reads a tab or LF in an id as a space; CR is preserved as `&#13;` in
+    // `id="..."` and percent-encoded above as `%0D`.
+    if link.ends_with([' ', '\t', '\n']) {
         link.pop();
         link.push_str("%20");
     }
@@ -725,6 +730,8 @@ fn escape_xml(s: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            // XML 1.0 §2.11 normalizes raw CR / CRLF to LF on read.
+            '\r' => out.push_str("&#13;"),
             // A character no file can hold is left out: with it the saved
             // drawing would not open again.
             c if is_xml_char(c as u32) => out.push(c),
@@ -750,22 +757,38 @@ thread_local! {
     /// as [`USER_UNIT_PT`] is, so one import cannot leak into the next.
     static STD_GRADIENTS: std::cell::RefCell<HashMap<String, StdGradientDef>> =
         std::cell::RefCell::new(HashMap::new());
+    /// The ids of the file's patterns, which are not read (row 900).
+    static PATTERN_IDS: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
 }
 
-struct StdGradientScope(HashMap<String, StdGradientDef>);
+/// The standard gradient that a paint `url(#id) …` names, if the file has it.
+fn std_gradient(paint: &str) -> Option<StdGradientDef> {
+    let id = paint_url_id(paint)?;
+    STD_GRADIENTS.with(|c| c.borrow().get(id.as_str()).cloned())
+}
+
+struct StdGradientScope(HashMap<String, StdGradientDef>, HashSet<String>);
 
 impl StdGradientScope {
     fn enter(root: &XmlNode) -> Self {
         let mut found = HashMap::new();
         collect_std_gradients(root, None, &mut found);
         resolve_std_gradient_hrefs(&mut found);
-        StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)))
+        let (mut patterns, mut stack) = (HashSet::new(), vec![root]);
+        while let Some(n) = stack.pop() {
+            if strip_ns(&n.tag) == "pattern" && let Some(id) = n.attrs.get("id") {
+                patterns.insert(id.clone());
+            }
+            stack.extend(n.children.iter());
+        }
+        StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)), PATTERN_IDS.with(|c| c.replace(patterns)))
     }
 }
 
 impl Drop for StdGradientScope {
     fn drop(&mut self) {
         STD_GRADIENTS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.0));
+        PATTERN_IDS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.1));
     }
 }
 
@@ -1105,6 +1128,142 @@ enum StdGradientPaint {
     Gradient(Gradient),
 }
 
+fn rect_to_aabb(r: Option<(f64, f64, f64, f64)>) -> Option<(f64, f64, f64, f64)> {
+    r.map(|(x, y, w, h)| (x, y, x + w, y + h))
+}
+
+fn aabb_to_rect(b: Option<(f64, f64, f64, f64)>) -> (f64, f64, f64, f64) {
+    match b {
+        Some((x0, y0, x1, y1)) => (x0, y0, x1 - x0, y1 - y0),
+        None => (0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+fn transform_obb_aabb(b: (f64, f64, f64, f64), tf: Option<&Transform>) -> (f64, f64, f64, f64) {
+    let Some(t) = tf else { return b };
+    let (x0, y0, x1, y1) = b;
+    let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
+    let (mut cx0, mut cy0) = (f64::INFINITY, f64::INFINITY);
+    let (mut cx1, mut cy1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (x, y) in corners {
+        let wx = t.a * x + t.c * y + t.e;
+        let wy = t.b * x + t.d * y + t.f;
+        cx0 = cx0.min(wx);
+        cy0 = cy0.min(wy);
+        cx1 = cx1.max(wx);
+        cy1 = cy1.max(wy);
+    }
+    (cx0, cy0, cx1, cy1)
+}
+
+fn union_aabb(
+    a: Option<(f64, f64, f64, f64)>,
+    b: Option<(f64, f64, f64, f64)>,
+) -> Option<(f64, f64, f64, f64)> {
+    match (a, b) {
+        (None, b) => b,
+        (a, None) => a,
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))),
+    }
+}
+
+fn has_css_hidden(node: &XmlNode) -> bool {
+    node.attrs.get(foreign::CSS_HIDDEN).is_some_and(|v| v == "1")
+}
+
+/// Leaf unstroked SVG 2 geometric bounding box (`None` for empty/zero-size shapes or live refs).
+fn leaf_object_bbox(elem: &Element) -> Option<(f64, f64, f64, f64)> {
+    match elem {
+        Element::Rect(e) => (e.width > 0.0 && e.height > 0.0).then_some((e.x, e.y, e.width, e.height)),
+        Element::Ellipse(e) => {
+            (e.rx > 0.0 && e.ry > 0.0).then_some((e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0))
+        }
+        Element::Line(e) => Some((e.x1.min(e.x2), e.y1.min(e.y2), (e.x2 - e.x1).abs(), (e.y2 - e.y1).abs())),
+        Element::Polyline(e) => {
+            if e.points.is_empty() { return None; }
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in &e.points { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
+            Some((x0, y0, x1 - x0, y1 - y0))
+        }
+        Element::Polygon(e) => {
+            if e.points.is_empty() { return None; }
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in &e.points { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
+            Some((x0, y0, x1 - x0, y1 - y0))
+        }
+        Element::Path(e) => (!e.d.is_empty()).then(|| crate::geometry::element::path_bounds(&e.d)),
+        Element::TextPath(e) => (!e.d.is_empty()).then(|| crate::geometry::element::path_bounds(&e.d)),
+        Element::Text(e) => {
+            if e.is_area_text() {
+                Some((e.x, e.y, e.width, e.height))
+            } else if e.tspans.iter().all(|t| t.content.is_empty()) {
+                None
+            } else {
+                Some(crate::geometry::element::point_text_box(e))
+            }
+        }
+        Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs)) => {
+            let ps = cs.evaluate(crate::geometry::live::DEFAULT_PRECISION);
+            ps.iter()
+                .any(|r| !r.is_empty())
+                .then(|| crate::geometry::live::bounds_of_polygon_set(&ps))
+        }
+        Element::Group(_) | Element::Layer(_) | Element::Live(_) => None,
+    }
+}
+
+/// Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
+/// coordinate space. A container's box is the union of its children's boxes,
+/// each mapped level-by-level into its parent (a box of boxes, matching
+/// Chrome 159 `getBBox()`; iterative for deep groups).
+fn object_bounding_box(elem: &Element) -> (f64, f64, f64, f64) {
+    let mut order: Vec<(&Element, Option<usize>)> = vec![(elem, None)];
+    let mut i = 0;
+    while i < order.len() {
+        let cur = order[i].0;
+        match cur {
+            Element::Group(g) => {
+                for c in &g.children {
+                    order.push((c.as_ref(), Some(i)));
+                }
+            }
+            Element::Layer(l) => {
+                for c in &l.children {
+                    order.push((c.as_ref(), Some(i)));
+                }
+            }
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+                order.push((t.child.as_ref(), Some(i)));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let mut boxes: Vec<Option<(f64, f64, f64, f64)>> = vec![None; order.len()];
+    for k in (0..order.len()).rev() {
+        let (cur, up) = order[k];
+        if !matches!(
+            cur,
+            Element::Group(_)
+                | Element::Layer(_)
+                | Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
+        ) {
+            boxes[k] = rect_to_aabb(leaf_object_bbox(cur));
+        }
+        let Some(up) = up else { break };
+        let Some(mut b) = boxes[k] else { continue };
+        if cur.visibility() == Visibility::Invisible {
+            continue;
+        }
+        b = transform_obb_aabb(b, cur.common().transform.as_ref());
+        if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = order[up].0 {
+            b = transform_obb_aabb(b, Some(&t.matrix));
+        }
+        boxes[up] = union_aabb(boxes[up], Some(b));
+    }
+    aabb_to_rect(boxes[0])
+}
+
 /// Whether `elem`'s unstroked geometric `objectBoundingBox` has zero width or
 /// height (SVG 2 / Chrome 159: `objectBoundingBox` gradients cannot apply to
 /// flat shapes and fall back to the paint's fallback colour, row 740).
@@ -1192,6 +1351,7 @@ fn resolve_std_gradient(
     def: &StdGradientDef,
     bbox: Option<(f64, f64, f64, f64)>,
     empty_obb: bool,
+    obb_bbox: Option<(f64, f64, f64, f64)>,
 ) -> StdGradientPaint {
     if !def.user_space && empty_obb {
         return StdGradientPaint::Fallback;
@@ -1240,10 +1400,11 @@ fn resolve_std_gradient(
             return StdGradientPaint::FirstStop(first.color, first.opacity / 100.0);
         };
         let (bx, by, bw, bh) = bbox;
+        let (ox, oy, ow, oh) = obb_bbox.unwrap_or(bbox);
         let a = if def.user_space {
             own
         } else {
-            Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by }.multiply(&own)
+            Transform { a: ow, b: 0.0, c: 0.0, d: oh, e: ox, f: oy }.multiply(&own)
         };
         let q0 = a.apply_point(gx0, gy0);
         let q1 = a.apply_point(gx1, gy1);
@@ -1314,10 +1475,11 @@ fn resolve_std_gradient(
         let first = def.stops[0];
         return StdGradientPaint::FirstStop(first.color, first.opacity / 100.0);
     };
+    let (ox, oy, ow, oh) = obb_bbox.unwrap_or((bx, by, bw, bh));
     let m = if def.user_space {
         own
     } else {
-        Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by }.multiply(&own)
+        Transform { a: ow, b: 0.0, c: 0.0, d: oh, e: ox, f: oy }.multiply(&own)
     };
     let q_stops: Vec<GradientStop> = def.stops.iter().map(|s| {
         let (r, g, b, _) = s.color.to_rgba();
@@ -1838,24 +2000,36 @@ fn gradient_attrs(elem: &Element) -> String {
     s
 }
 
+fn read_jas_gradient_attr(node: &XmlNode, key: &str) -> Option<Box<Gradient>> {
+    node.attrs.get(key)
+        .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
+        .and_then(|v| crate::geometry::test_json::parse_gradient(&v))
+}
+
 /// The inverse of [`gradient_attrs`]: an attribute that does not parse is
 /// ignored, as every other unreadable `jas:` attribute is.
-fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
-    let read = |key: &str| {
-        node.attrs.get(key)
-            .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
-            .and_then(|v| crate::geometry::test_json::parse_gradient(&v))
-    };
+fn apply_gradient_attrs(
+    node: &XmlNode,
+    elem: Element,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Element {
+    let read = |key: &str| read_jas_gradient_attr(node, key);
     let standard = |key: &str, elem: &Element, text_no_slot: bool| -> Option<(StdGradientPaint, &str)> {
         let raw = node.attrs.get(key)?;
-        let id = paint_url_id(raw)?;
-        let def = STD_GRADIENTS.with(|c| c.borrow().get(id.as_str()).cloned())?;
+        split_paint_url(raw)?;
+        let Some(def) = std_gradient(raw) else {
+            // The colour after the link, or nothing. A pattern is there and is not
+            // read: its line stays, in black.
+            let pattern = paint_url_id(raw).is_some_and(|id| PATTERN_IDS.with(|c| c.borrow().contains(&id)));
+            return (!pattern).then_some((StdGradientPaint::Fallback, raw.as_str()));
+        };
         if text_no_slot {
-            return Some((resolve_std_gradient(&def, None, false), raw.as_str()));
+            return Some((resolve_std_gradient(&def, None, false, None), raw.as_str()));
         }
         let bbox = crate::painter::element_render::gradient_bbox(elem);
+        let obb_bbox = target_obb.unwrap_or_else(|| object_bounding_box(elem));
         let empty_obb = has_empty_object_bbox(elem);
-        Some((resolve_std_gradient(&def, Some(bbox), empty_obb), raw.as_str()))
+        Some((resolve_std_gradient(&def, Some(bbox), empty_obb, Some(obb_bbox)), raw.as_str()))
     };
     let mut elem = elem;
     let is_text = matches!(elem, Element::Text(_) | Element::TextPath(_));
@@ -2909,6 +3083,12 @@ fn is_xml_name_char(c: char) -> bool {
         || matches!(c as u32, 0xB7 | 0x0300..=0x036F | 0x203F..=0x2040)
 }
 
+/// Whether `s` is a valid non-empty XML 1.0 `Name` (which may hold `:` anywhere).
+fn is_valid_xml_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(is_xml_name_start) && chars.all(is_xml_name_char)
+}
+
 /// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (`Name` with no `:`).
 fn is_valid_xml_ncname(s: &str) -> bool {
     let mut chars = s.chars();
@@ -2970,27 +3150,60 @@ fn parse_xml(input: &str) -> Option<XmlNode> {
     // Every line end is one line feed (XML 1.0 §2.11).
     let one_line_end = input.contains('\r').then(|| input.replace("\r\n", "\n").replace('\r', "\n"));
     let mut entities: Vec<(String, String)> = Vec::new();
-    let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
+    let (rest, skip_undef_entities) = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
     if entities.is_empty() {
-        let (mut root, trailing) = parse_xml_node(rest, false)?;
+        let (mut root, trailing) = parse_xml_node(rest, false, skip_undef_entities)?;
         if !is_valid_epilog(trailing) || !validate_namespaces_and_resolve_xlink(&mut root) {
             return None;
         }
         return Some(root);
     }
     let body = expand_entities(rest, &entities)?;
-    let (mut root, trailing) = parse_xml_node(&body, false)?;
+    let (mut root, trailing) = parse_xml_node(&body, false, skip_undef_entities)?;
     if !is_valid_epilog(trailing) || !validate_namespaces_and_resolve_xlink(&mut root) {
         return None;
     }
     Some(root)
 }
 
-/// What follows the comments, instructions and DOCTYPE before a root.
-fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
+/// Whether the pseudo-attributes of an `<?xml ...?>` declaration specify
+/// `standalone="yes"` (XML 1.0 §2.9).
+fn xml_decl_standalone_yes(mut rest: &str) -> bool {
+    loop {
+        let trimmed = rest.trim_start_matches(XML_WS);
+        if trimmed.len() == rest.len() || trimmed.is_empty() {
+            return false;
+        }
+        rest = trimmed;
+        let name_end = rest.find(|c: char| XML_WS.contains(&c) || c == '=').unwrap_or(rest.len());
+        if name_end == 0 {
+            return false;
+        }
+        let name = &rest[..name_end];
+        rest = rest[name_end..].trim_start_matches(XML_WS);
+        let Some(after_eq) = rest.strip_prefix('=') else { return false };
+        rest = after_eq.trim_start_matches(XML_WS);
+        let Some(q) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else { return false };
+        let after_q = &rest[1..];
+        let Some(close) = after_q.find(q) else { return false };
+        let val = &after_q[..close];
+        if name == "standalone" {
+            return val == "yes";
+        }
+        rest = &after_q[close + 1..];
+    }
+}
+
+/// What follows the comments, instructions and DOCTYPE before a root, plus
+/// whether an external DTD subset (or internal-subset parameter entity
+/// reference) without `standalone="yes"` allows skipping undeclared entities
+/// (XML 1.0 §4.1, row 893).
+fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<(&'a str, bool)> {
     let mut rest = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut at_start = true;
     let mut seen_doctype = false;
+    let mut standalone_yes = false;
+    let mut has_external_dtd = false;
     loop {
         let trimmed = rest.trim_start_matches(XML_WS);
         if trimmed.len() != rest.len() {
@@ -3013,8 +3226,11 @@ fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Opt
             if !is_valid_xml_ncname(target) {
                 return None;
             }
-            if target.eq_ignore_ascii_case("xml") && (!at_start || target != "xml") {
-                return None;
+            if target.eq_ignore_ascii_case("xml") {
+                if !at_start || target != "xml" {
+                    return None;
+                }
+                standalone_yes = xml_decl_standalone_yes(&body[target_end..]);
             }
             rest = &after[end + 2..];
             at_start = false;
@@ -3023,10 +3239,12 @@ fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Opt
                 return None;
             }
             seen_doctype = true;
-            rest = parse_doctype(rest, entities)?;
+            let (after_dt, ext) = parse_doctype(rest, entities)?;
+            has_external_dtd = ext;
+            rest = after_dt;
             at_start = false;
         } else {
-            return Some(rest);
+            return Some((rest, has_external_dtd && !standalone_yes));
         }
     }
 }
@@ -3082,42 +3300,264 @@ pub fn begins_an_svg(text: &str) -> bool {
         .is_some_and(|(tag, _)| strip_ns(&tag) == "svg")
 }
 
-/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
-/// internal subset. A quoted `>` or `]`, and one in a comment, ends nothing.
-fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
-    let mut rest = &input[2..];
-    let mut inside = false;
+fn skip_dtd_decl_tail(mut s: &str) -> Option<&str> {
     loop {
-        let at = rest.find(['"', '\'', '<', '>', '[', ']'])?;
-        let here = &rest[at..];
-        rest = &here[1..];
-        match here.as_bytes()[0] {
-            q @ (b'"' | b'\'') => rest = &rest[rest.find(q as char)? + 1..],
-            b'[' => inside = true,
-            b']' => inside = false,
-            b'>' if !inside => return Some(rest),
-            b'<' => {
-                if let Some(after) = here.strip_prefix("<!--") {
-                    let end = after.find("-->")?;
-                    let body = &after[..end];
-                    if body.contains("--") || body.ends_with('-') {
-                        return None;
-                    }
-                    rest = &after[end + 3..];
-                } else if let Some(after) = here.strip_prefix("<!ENTITY") {
-                    let after = after.trim_start_matches(XML_WS);
-                    let end = after.find(|c: char| c.is_ascii_whitespace())?;
-                    let value = after[end..].trim_start_matches(XML_WS);
-                    // A parameter entity (`%`) and an external one (`SYSTEM`)
-                    // put nothing in the document.
-                    if let Some(q) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
-                        let close = value[1..].find(q)? + 1;
-                        entities.push((after[..end].to_string(), value[1..close].to_string()));
-                        rest = &value[close + 1..];
-                    }
+        let at = s.find(['"', '\'', '>', '<'])?;
+        let b = s.as_bytes()[at];
+        s = &s[at + 1..];
+        match b {
+            b'"' | b'\'' => {
+                let close = s.find(b as char)?;
+                s = &s[close + 1..];
+            }
+            b'>' => return Some(s),
+            _ => return None,
+        }
+    }
+}
+
+fn skip_entity_ext_tail(s: &str) -> Option<&str> {
+    let rest = if let Some(a) = s.strip_prefix("SYSTEM") {
+        let ws = a.trim_start_matches(XML_WS);
+        if ws.len() == a.len() {
+            return None;
+        }
+        let q = ws.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let close = ws[1..].find(q)? + 1;
+        &ws[close + 1..]
+    } else if let Some(a) = s.strip_prefix("PUBLIC") {
+        let ws1 = a.trim_start_matches(XML_WS);
+        if ws1.len() == a.len() {
+            return None;
+        }
+        let q1 = ws1.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let c1 = ws1[1..].find(q1)? + 1;
+        let after_p = &ws1[c1 + 1..];
+        let ws2 = after_p.trim_start_matches(XML_WS);
+        if ws2.len() == after_p.len() {
+            return None;
+        }
+        let q2 = ws2.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let c2 = ws2[1..].find(q2)? + 1;
+        &ws2[c2 + 1..]
+    } else {
+        return skip_dtd_decl_tail(s);
+    };
+    let trimmed = rest.trim_start_matches(XML_WS);
+    if let Some(after_gt) = trimmed.strip_prefix('>') {
+        return Some(after_gt);
+    }
+    if trimmed.len() == rest.len() {
+        return None;
+    }
+    if let Some(after_nd) = trimmed.strip_prefix("NDATA") {
+        let after_ws = after_nd.trim_start_matches(XML_WS);
+        if after_ws.len() == after_nd.len() {
+            return None;
+        }
+        let end = after_ws.find(|c: char| XML_WS.contains(&c) || c == '>')?;
+        if !is_valid_xml_name(&after_ws[..end]) {
+            return None;
+        }
+        return after_ws[end..].trim_start_matches(XML_WS).strip_prefix('>');
+    }
+    skip_dtd_decl_tail(trimmed)
+}
+
+fn parse_attlist_decl(s: &str) -> Option<&str> {
+    let after_ws = s.trim_start_matches(XML_WS);
+    if after_ws.len() == s.len() {
+        return None;
+    }
+    let elem_end = after_ws.find(|c: char| XML_WS.contains(&c) || c == '>')?;
+    if !is_valid_xml_name(&after_ws[..elem_end]) {
+        return None;
+    }
+    let mut rest = &after_ws[elem_end..];
+    loop {
+        let trimmed = rest.trim_start_matches(XML_WS);
+        if let Some(after_gt) = trimmed.strip_prefix('>') {
+            return Some(after_gt);
+        }
+        if trimmed.len() == rest.len() {
+            return None;
+        }
+        let name_end = trimmed.find(XML_WS)?;
+        if !is_valid_xml_name(&trimmed[..name_end]) {
+            return None;
+        }
+        let after_name = trimmed[name_end..].trim_start_matches(XML_WS);
+        let after_type = if let Some(after_lp) = after_name.strip_prefix('(') {
+            let close = after_lp.find(')')?;
+            &after_lp[close + 1..]
+        } else {
+            let tok_end = after_name.find(|c: char| XML_WS.contains(&c) || c == '(')?;
+            let tok = &after_name[..tok_end];
+            if tok.is_empty() {
+                return None;
+            }
+            let after_tok = &after_name[tok_end..];
+            if tok == "NOTATION" {
+                let ws = after_tok.trim_start_matches(XML_WS);
+                if ws.len() == after_tok.len() {
+                    return None;
+                }
+                let after_lp = ws.strip_prefix('(')?;
+                let close = after_lp.find(')')?;
+                &after_lp[close + 1..]
+            } else {
+                after_tok
+            }
+        };
+        let after_type_ws = after_type.trim_start_matches(XML_WS);
+        if after_type_ws.len() == after_type.len() {
+            return None;
+        }
+        if let Some(q) = after_type_ws.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+            let close = after_type_ws[1..].find(q)? + 1;
+            rest = &after_type_ws[close + 1..];
+        } else if let Some(after_fixed) = after_type_ws.strip_prefix("#FIXED") {
+            let val = after_fixed.trim_start_matches(XML_WS);
+            if val.len() == after_fixed.len() {
+                return None;
+            }
+            let q = val.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let close = val[1..].find(q)? + 1;
+            rest = &val[close + 1..];
+        } else if let Some(after_kw) = after_type_ws
+            .strip_prefix("#REQUIRED")
+            .or_else(|| after_type_ws.strip_prefix("#IMPLIED"))
+        {
+            rest = after_kw;
+        } else {
+            return None;
+        }
+    }
+}
+
+/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
+/// internal subset, reporting whether the DOCTYPE declares an external DTD
+/// (`SYSTEM` / `PUBLIC`) or invokes a parameter entity (`%name;`) in its
+/// internal subset (XML 1.0 §4.1, row 893), and enforcing XML 1.0 / Namespaces
+/// 1.0 name rules matching Chrome (`Name` on DOCTYPE/ELEMENT/ATTLIST, `NCName`
+/// on ENTITY/NOTATION/PI, row 899).
+fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<(&'a str, bool)> {
+    let after_kw = input.strip_prefix("<!DOCTYPE")?;
+    let after_ws = after_kw.trim_start_matches(XML_WS);
+    if after_ws.len() == after_kw.len() {
+        return None;
+    }
+    let name_end = after_ws.find(|c: char| XML_WS.contains(&c) || matches!(c, '[' | '>'))?;
+    if !is_valid_xml_name(&after_ws[..name_end]) {
+        return None;
+    }
+    let mut rest = &after_ws[name_end..];
+    let after_name = rest.trim_start_matches(XML_WS);
+    let mut has_external_dtd = after_name
+        .strip_prefix("SYSTEM")
+        .or_else(|| after_name.strip_prefix("PUBLIC"))
+        .is_some_and(|s| s.starts_with(XML_WS));
+    loop {
+        rest = rest.trim_start_matches(XML_WS);
+        if let Some(after_gt) = rest.strip_prefix('>') {
+            return Some((after_gt, has_external_dtd));
+        }
+        if let Some(after_lb) = rest.strip_prefix('[') {
+            rest = after_lb;
+            break;
+        }
+        if let Some(q) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+            let close = rest[1..].find(q)? + 1;
+            rest = &rest[close + 1..];
+        } else if rest.is_empty() || rest.starts_with(['<', ']']) {
+            return None;
+        } else {
+            let next = rest.find(|c: char| XML_WS.contains(&c) || matches!(c, '"' | '\'' | '[' | ']' | '<' | '>'))?;
+            rest = &rest[next..];
+        }
+    }
+    loop {
+        rest = rest.trim_start_matches(XML_WS);
+        if let Some(after_rb) = rest.strip_prefix(']') {
+            return after_rb.trim_start_matches(XML_WS).strip_prefix('>').map(|s| (s, has_external_dtd));
+        }
+        if let Some(after_pct) = rest.strip_prefix('%') {
+            let semi = after_pct.find(';')?;
+            if !is_valid_xml_ncname(&after_pct[..semi]) {
+                return None;
+            }
+            has_external_dtd = true;
+            rest = &after_pct[semi + 1..];
+        } else if let Some(after) = rest.strip_prefix("<!--") {
+            let end = after.find("-->")?;
+            let body = &after[..end];
+            if body.contains("--") || body.ends_with('-') {
+                return None;
+            }
+            rest = &after[end + 3..];
+        } else if let Some(after) = rest.strip_prefix("<?") {
+            let end = after.find("?>")?;
+            let body = &after[..end];
+            let target_end = body.find(XML_WS).unwrap_or(body.len());
+            let target = &body[..target_end];
+            if !is_valid_xml_ncname(target) || target.eq_ignore_ascii_case("xml") {
+                return None;
+            }
+            rest = &after[end + 2..];
+        } else if let Some(after) = rest.strip_prefix("<!ENTITY") {
+            let after_ws = after.trim_start_matches(XML_WS);
+            if after_ws.len() == after.len() {
+                return None;
+            }
+            if let Some(after_pct) = after_ws.strip_prefix('%') {
+                let after_pct_ws = after_pct.trim_start_matches(XML_WS);
+                if after_pct_ws.len() == after_pct.len() {
+                    return None;
+                }
+                let end = after_pct_ws.find(XML_WS)?;
+                if !is_valid_xml_ncname(&after_pct_ws[..end]) {
+                    return None;
+                }
+                rest = skip_dtd_decl_tail(&after_pct_ws[end..])?;
+            } else {
+                let end = after_ws.find(XML_WS)?;
+                let name = &after_ws[..end];
+                if !is_valid_xml_ncname(name) {
+                    return None;
+                }
+                let value = after_ws[end..].trim_start_matches(XML_WS);
+                if let Some(q) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+                    let close = value[1..].find(q)? + 1;
+                    entities.push((name.to_string(), value[1..close].to_string()));
+                    rest = value[close + 1..].trim_start_matches(XML_WS).strip_prefix('>')?;
+                } else {
+                    rest = skip_entity_ext_tail(value)?;
                 }
             }
-            _ => {}
+        } else if let Some(after) = rest.strip_prefix("<!NOTATION") {
+            let after_ws = after.trim_start_matches(XML_WS);
+            if after_ws.len() == after.len() {
+                return None;
+            }
+            let end = after_ws.find(XML_WS)?;
+            if !is_valid_xml_ncname(&after_ws[..end]) {
+                return None;
+            }
+            rest = skip_dtd_decl_tail(&after_ws[end..])?;
+        } else if let Some(after) = rest.strip_prefix("<!ELEMENT") {
+            let after_ws = after.trim_start_matches(XML_WS);
+            if after_ws.len() == after.len() {
+                return None;
+            }
+            let end = after_ws.find(XML_WS)?;
+            if !is_valid_xml_name(&after_ws[..end]) {
+                return None;
+            }
+            rest = skip_dtd_decl_tail(&after_ws[end..])?;
+        } else if let Some(after) = rest.strip_prefix("<!ATTLIST") {
+            rest = parse_attlist_decl(after)?;
+        } else {
+            return None;
         }
     }
 }
@@ -3152,7 +3592,7 @@ fn expand_entities(body: &str, entities: &[(String, String)]) -> Option<String> 
 ///
 /// Iterative (explicit heap stack) so arbitrarily deep SVG trees (e.g. 10,000
 /// nested `<g>` elements, row 615) parse without overflowing the call stack.
-fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)> {
+fn parse_xml_node(input: &str, initial_in_text: bool, skip_undef_entities: bool) -> Option<(XmlNode, &str)> {
     struct Frame {
         node: XmlNode,
         in_text: bool,
@@ -3178,7 +3618,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         return None;
     }
     let (tag, after_tag) = parse_tag_name(&input[1..])?;
-    let (attrs, mut rest, self_closing) = parse_attributes(after_tag)?;
+    let (attrs, mut rest, self_closing) = parse_attributes(after_tag, skip_undef_entities)?;
     let root = XmlNode { tag, attrs, children: Vec::new(), text: String::new() };
     if self_closing {
         return Some((root, rest));
@@ -3253,7 +3693,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         // Parse child element
         if rest.starts_with('<') {
             let (ctag, after_ctag) = parse_tag_name(&rest[1..])?;
-            let (cattrs, after_cattrs, c_self_closing) = parse_attributes(after_ctag)?;
+            let (cattrs, after_cattrs, c_self_closing) = parse_attributes(after_ctag, skip_undef_entities)?;
             let child = XmlNode { tag: ctag, attrs: cattrs, children: Vec::new(), text: String::new() };
             rest = after_cattrs;
             if c_self_closing {
@@ -3271,7 +3711,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         if raw_text.contains("]]>") {
             return None;
         }
-        let decoded = unescape_xml(raw_text)?;
+        let decoded = unescape_xml(raw_text, skip_undef_entities)?;
         let top = stack.last_mut().unwrap();
         say(&mut top.node, top.in_text, &decoded);
         rest = &rest[end..];
@@ -3973,7 +4413,7 @@ fn parse_tag_name(input: &str) -> Option<(String, &str)> {
     Some((tag.to_string(), &input[end..]))
 }
 
-fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, bool)> {
+fn parse_attributes(mut input: &str, skip_undef_entities: bool) -> Option<(HashMap<String, String>, &str, bool)> {
     let mut attrs = HashMap::new();
     loop {
         let had_ws = input.starts_with(XML_WS);
@@ -4015,7 +4455,7 @@ fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, b
             return None;
         }
         // A line end or tab in a value is a space (XML 1.0 §3.3.3).
-        let value = unescape_xml(&raw_val.replace(['\n', '\t', '\r'], " "))?;
+        let value = unescape_xml(&raw_val.replace(['\n', '\t', '\r'], " "), skip_undef_entities)?;
         input = &input[end + 1..];
         // XML 1.0 §3.1 WFC: Unique Att Spec — duplicate attribute name is ill-formed.
         if attrs.insert(name.to_string(), value).is_some() {
@@ -4028,7 +4468,7 @@ fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, b
 /// number. What it puts in is never read again (`&amp;lt;` is `&lt;`, four
 /// letters a person typed). Returns `None` on any bare `&`, unknown entity,
 /// malformed numeric reference, or disallowed XML 1.0 character (XML 1.0 §2.2, §4.1).
-fn unescape_xml(s: &str) -> Option<String> {
+fn unescape_xml(s: &str, skip_undef_entities: bool) -> Option<String> {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(at) = rest.find('&') {
@@ -4043,22 +4483,28 @@ fn unescape_xml(s: &str) -> Option<String> {
             "quot" => '"',
             "apos" => '\'',
             n => {
-                let n = n.strip_prefix('#')?;
-                let code = match n.strip_prefix('x') {
-                    Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                        u32::from_str_radix(hex, 16).ok()?
+                if let Some(n) = n.strip_prefix('#') {
+                    let code = match n.strip_prefix('x') {
+                        Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                            u32::from_str_radix(hex, 16).ok()?
+                        }
+                        Some(_) => return None,
+                        None if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                            // XML decimal character reference (`&#10;`), integer Unicode scalar value.
+                            n.parse::<u32>().ok()?
+                        }
+                        None => return None,
+                    };
+                    if !is_xml_char(code) {
+                        return None;
                     }
-                    Some(_) => return None,
-                    None if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
-                        // XML decimal character reference (`&#10;`), integer Unicode scalar value.
-                        n.parse::<u32>().ok()?
-                    }
-                    None => return None,
-                };
-                if !is_xml_char(code) {
+                    char::from_u32(code)?
+                } else if skip_undef_entities && is_valid_xml_ncname(n) {
+                    rest = &rest[end + 1..];
+                    continue;
+                } else {
                     return None;
                 }
-                char::from_u32(code)?
             }
         };
         out.push(c);
@@ -4499,7 +4945,7 @@ fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill>
     if let Some(fill) = parse_text_fill(node) {
         return Some(crate::geometry::tspan::TspanFill::Paint(fill));
     }
-    if paint_url_id(val).is_some() && is_valid_paint_value(val) {
+    if split_paint_url(val).is_some() && is_valid_paint_value(val) {
         return Some(crate::geometry::tspan::TspanFill::None);
     }
     None
@@ -4511,16 +4957,16 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
         return None;
     }
     let mut stop_alpha = 1.0f64;
-    let color = if let Some(gid) = paint_url_id(val) {
-        if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
-            match resolve_std_gradient(&def, None, false) {
+    let color = if split_paint_url(val).is_some() {
+        if let Some(def) = std_gradient(val) {
+            match resolve_std_gradient(&def, None, false, None) {
                 StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                     stop_alpha = sa;
                     c
                 }
                 StdGradientPaint::Empty => return None,
                 StdGradientPaint::Fallback | StdGradientPaint::Gradient(_) => {
-                    let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                    let fb = paint_fallback(val);
                     if fb.is_empty() || fb.eq_ignore_ascii_case("none") {
                         return None;
                     }
@@ -4528,7 +4974,7 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
                 }
             }
         } else {
-            let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+            let fb = paint_fallback(val);
             if fb.is_empty() || fb.eq_ignore_ascii_case("none") {
                 return None;
             }
@@ -4559,9 +5005,9 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
         if matches!(trim_svg_ws(val).to_ascii_lowercase().as_str(), "none" | "transparent") {
             return Some(crate::geometry::tspan::TspanStroke::None);
         }
-        if let Some(gid) = paint_url_id(val) {
-            if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
-                match resolve_std_gradient(&def, None, false) {
+        if split_paint_url(val).is_some() {
+            if let Some(def) = std_gradient(val) {
+                match resolve_std_gradient(&def, None, false, None) {
                     StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                         stop_alpha = sa;
                         c
@@ -4570,7 +5016,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
                         return parent_stroke.map(|_| crate::geometry::tspan::TspanStroke::None);
                     }
                     StdGradientPaint::Fallback | StdGradientPaint::Gradient(_) => {
-                        let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                        let fb = paint_fallback(val);
                         match (!fb.is_empty() && !fb.eq_ignore_ascii_case("none")).then(|| parse_color(fb)).flatten() {
                             Some(c) => c,
                             None => return parent_stroke.map(|_| crate::geometry::tspan::TspanStroke::None),
@@ -4578,7 +5024,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
                     }
                 }
             } else {
-                let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                let fb = paint_fallback(val);
                 match (!fb.is_empty() && !fb.eq_ignore_ascii_case("none")).then(|| parse_color(fb)).flatten() {
                     Some(c) => c,
                     None => {
@@ -5052,10 +5498,8 @@ fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
     if trim_svg_ws(val).eq_ignore_ascii_case("none") {
         return None;
     }
-    if let Some(gid) = paint_url_id(val)
-        && let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid.as_str()).cloned())
-    {
-        match resolve_std_gradient(&def, None, false) {
+    if let Some(def) = std_gradient(val) {
+        match resolve_std_gradient(&def, None, false, None) {
             StdGradientPaint::Solid(color, stop_alpha) | StdGradientPaint::FirstStop(color, stop_alpha) => {
                 let opacity = get_f(node, "fill-opacity", 1.0) * stop_alpha;
                 return Some(Fill { color, opacity });
@@ -5075,10 +5519,7 @@ fn parse_fill(node: &XmlNode) -> Option<Fill> {
     let opacity = get_f(node, "fill-opacity", 1.0);
     // `url(#g) <colour>`: the colour is SVG's fallback paint and is the
     // element's own fill; a bare `url(#g)` has none (I1b-2).
-    let val = match paint_url_id(val) {
-        Some(_) => paint_fallback(val),
-        None => val.as_str(),
-    };
+    let val = if split_paint_url(val).is_some() { paint_fallback(val) } else { val.as_str() };
     Some(Fill { color: parse_color(val)?, opacity })
 }
 
@@ -5089,10 +5530,13 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
     }
     // `url(#g) <colour>` strokes with a gradient whose WIDTH, caps and joins
     // live on the Stroke, so a bare `url(#g)` still yields one: its colour is
-    // the fallback when given, else black (I1b-2).
-    let color = match paint_url_id(val) {
-        Some(_) => parse_color(paint_fallback(val)).unwrap_or(Color::BLACK),
-        None => parse_color(val)?,
+    // the fallback when given, else black (I1b-2). A pattern, which is not read,
+    // keeps that black; `apply_gradient_attrs` takes it off where the link names
+    // nothing.
+    let color = if split_paint_url(val).is_some() {
+        parse_color(paint_fallback(val)).unwrap_or(Color::BLACK)
+    } else {
+        parse_color(val)?
     };
     let width = pt(get_f(node, "stroke-width", 1.0));
     let lc = match get_s(node, "stroke-linecap", "butt") {
@@ -5701,6 +6145,8 @@ fn text_anchor_from_attr(v: &str) -> String {
 struct SvgMaskDefs {
     clip_paths: HashMap<String, XmlNode>,
     saved_masks: HashMap<String, XmlNode>,
+    by_id: HashMap<String, XmlNode>,
+    target_aabbs: HashMap<String, Option<(f64, f64, f64, f64)>>,
     visiting_clips: Vec<String>,
     visiting_masks: Vec<String>,
 }
@@ -5714,10 +6160,22 @@ struct SvgMasksScope(SvgMaskDefs);
 impl SvgMasksScope {
     fn enter(root: &XmlNode) -> Self {
         let mut defs = SvgMaskDefs::default();
+        // What a live copy points at. Only that is asked for its box, and what is
+        // kept here is a copy with all that is in it.
+        let (mut named, mut stack) = (HashSet::new(), vec![root]);
+        while let Some(node) = stack.pop() {
+            if strip_ns(&node.tag) == "use" {
+                named.extend(svg_href_in(&node.attrs).and_then(link_fragment_id));
+            }
+            stack.extend(node.children.iter());
+        }
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             let tag = strip_ns(&node.tag);
             if let Some(id) = node.attrs.get("id").filter(|s| !s.is_empty()) {
+                if named.contains(id) {
+                    defs.by_id.entry(id.clone()).or_insert_with(|| node.clone());
+                }
                 if tag == "clipPath" {
                     defs.clip_paths.entry(id.clone()).or_insert_with(|| node.clone());
                 } else if tag == "mask" {
@@ -5943,7 +6401,36 @@ fn normalize_clip_element(elem: Element, clip_rule_evenodd: bool) -> Element {
     }
 }
 
-fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
+/// Lay `mask` over `subtree` in the space AROUND it. A mask that an element
+/// holds is evaluated inside that element's own transform, and an element
+/// holds only one mask: if `subtree` carries a mask, a transform, or is a
+/// `TransformedElem` wrapper, wrap it in a plain group first.
+fn mask_outside(mut subtree: Element, mask: Mask) -> Element {
+    let is_transformed = matches!(
+        &subtree,
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
+    );
+    if subtree.common().mask.is_none()
+        && subtree.common().transform.is_none()
+        && !is_transformed
+    {
+        subtree.common_mut().mask = Some(Box::new(mask));
+        subtree
+    } else {
+        Element::Group(GroupElem {
+            children: vec![Rc::new(subtree)],
+            common: CommonProps { mask: Some(Box::new(mask)), ..CommonProps::default() },
+            isolated_blending: false,
+            knockout_group: false,
+        })
+    }
+}
+
+fn resolve_clip_path(
+    clip_id: &str,
+    target: &Element,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Option<Mask> {
     let cp_node = SVG_MASK_DEFS.with(|c| {
         let mut d = c.borrow_mut();
         if d.visiting_clips.iter().any(|x| x == clip_id) {
@@ -5965,7 +6452,7 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     let obb = cp_node.attrs.get("clipPathUnits").is_some_and(|v| v == "objectBoundingBox");
     let cp_tf = parse_transform(&cp_node);
     let group_tf = if obb {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = target_obb.unwrap_or_else(|| object_bounding_box(target));
         if !(bw > 0.0 && bh > 0.0) {
             return Some(Mask {
                 subtree: Box::new(Element::Group(GroupElem {
@@ -6045,8 +6532,8 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
 
     // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
     if let Some(parent_cid) = cp_node.attrs.get("clip-path").and_then(|v| clip_path_url_id(v)) {
-        if let Some(parent_mask) = resolve_clip_path(parent_cid.as_str(), target) {
-            subtree.common_mut().mask = Some(Box::new(parent_mask));
+        if let Some(parent_mask) = resolve_clip_path(parent_cid.as_str(), target, target_obb) {
+            subtree = mask_outside(subtree, parent_mask);
         }
     }
 
@@ -6624,11 +7111,11 @@ fn mask_url_id(raw: &str) -> Option<String> {
     found
 }
 
-fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f64, f64, f64)> {
-    let has_explicit = ["x", "y", "width", "height"].iter().any(|k| m_node.attrs.contains_key(*k));
-    if !has_explicit {
-        return None;
-    }
+fn resolve_mask_crop_rect(
+    m_node: &XmlNode,
+    target: &Element,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Option<(f64, f64, f64, f64)> {
     let usu = m_node.attrs.get("maskUnits").is_some_and(|v| v == "userSpaceOnUse");
     // `foreign::settle_place` made each one a number.
     let [x, y, w, h] = ["x", "y", "width", "height"]
@@ -6636,10 +7123,11 @@ fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f6
     let (rx, ry, rw, rh) = if usu {
         (pt(x), pt(y), pt(w), pt(h))
     } else {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = target_obb.unwrap_or_else(|| object_bounding_box(target));
         (bx + x * bw, by + y * bh, w * bw, h * bh)
     };
-    if rw >= 0.0 && rh >= 0.0 { Some((rx, ry, rw, rh)) } else { None }
+    // A region with no width or no height, or less than none, shows nothing of what it masks.
+    Some(if rw > 0.0 && rh > 0.0 { (rx, ry, rw, rh) } else { (rx, ry, 0.0, 0.0) })
 }
 
 fn transformed_element_bounds(elem: &Element) -> (f64, f64, f64, f64) {
@@ -6660,7 +7148,13 @@ fn transformed_element_bounds(elem: &Element) -> (f64, f64, f64, f64) {
     }
 }
 
-fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool, mask_mode: Option<&str>) -> Option<Mask> {
+fn resolve_mask_node(
+    mask_id: &str,
+    target: &Element,
+    force_disabled: bool,
+    mask_mode: Option<&str>,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Option<Mask> {
     let m_node = SVG_MASK_DEFS.with(|c| {
         let mut d = c.borrow_mut();
         if d.visiting_masks.iter().any(|x| x == mask_id) {
@@ -6720,7 +7214,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool, mask
     // elements inside `<mask>` carry their own transforms.
     let obb = m_node.attrs.get("maskContentUnits").is_some_and(|v| v == "objectBoundingBox");
     let group_tf = if obb {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = target_obb.unwrap_or_else(|| object_bounding_box(target));
         if !(bw > 0.0 && bh > 0.0) {
             return Some(Mask {
                 subtree: Box::new(Element::Group(GroupElem {
@@ -6773,7 +7267,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool, mask
         children.into_iter().next().unwrap()
     };
 
-    if let Some((rx, ry, rw, rh)) = resolve_mask_crop_rect(&m_node, target) {
+    if let Some((rx, ry, rw, rh)) = resolve_mask_crop_rect(&m_node, target, target_obb) {
         let (sx, sy, sw, sh) = transformed_element_bounds(&subtree);
         if rx > sx + 1e-3 || ry > sy + 1e-3 || rx + rw < sx + sw - 1e-3 || ry + rh < sy + sh - 1e-3 {
             let crop_mask = Mask {
@@ -6785,16 +7279,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool, mask
                 })),
                 clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
             };
-            if subtree.common().mask.is_some() {
-                subtree = Element::Group(GroupElem {
-                    children: vec![Rc::new(subtree)],
-                    common: CommonProps { mask: Some(Box::new(crop_mask)), ..CommonProps::default() },
-                    isolated_blending: false,
-                    knockout_group: false,
-                });
-            } else {
-                subtree.common_mut().mask = Some(Box::new(crop_mask));
-            }
+            subtree = mask_outside(subtree, crop_mask);
         }
     }
 
@@ -6982,11 +7467,15 @@ fn resolve_vp_clip(node: &XmlNode, elem: &Element) -> Option<Mask> {
     })
 }
 
-fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
+fn apply_clip_and_mask_attrs(
+    node: &XmlNode,
+    mut elem: Element,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Element {
     let clip_val = node.attrs.get("clip-path").map(String::as_str);
     let explicit_clip = clip_val
         .and_then(clip_path_url_id)
-        .and_then(|id| resolve_clip_path(id.as_str(), &elem));
+        .and_then(|id| resolve_clip_path(id.as_str(), &elem, target_obb));
 
     let clip_mask = match (resolve_vp_clip(node, &elem), explicit_clip) {
         (Some(mut vp), Some(ex)) => {
@@ -6999,7 +7488,7 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
     let jas_mask_val = jas_attr(&node.attrs, "mask");
     let std_mask_val = node.attrs.get("mask").map(String::as_str);
     let saved_mask = if let Some(id) = jas_mask_val.and_then(|v| paint_url_id(v)) {
-        resolve_mask_node(id.as_str(), &elem, true, None)
+        resolve_mask_node(id.as_str(), &elem, true, None, target_obb)
     } else if let Some(raw_mask) = std_mask_val {
         if let Some(id) = mask_url_id(raw_mask) {
             let mm = node.attrs.get("mask-mode").and_then(|v| {
@@ -7009,7 +7498,7 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
                 else if t.eq_ignore_ascii_case("match-source") { Some("match-source") }
                 else { None }
             });
-            resolve_mask_node(id.as_str(), &elem, false, mm)
+            resolve_mask_node(id.as_str(), &elem, false, mm, target_obb)
         } else {
             None
         }
@@ -7075,10 +7564,61 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
 }
 
 fn parse_element(root: &XmlNode) -> Option<Element> {
+    parse_element_with_obb(root).map(|(e, _)| e)
+}
+
+fn target_aabb(target: &str) -> Option<(f64, f64, f64, f64)> {
+    let lookup: Result<Option<XmlNode>, Option<(f64, f64, f64, f64)>> = SVG_MASK_DEFS.with(|c| {
+        let mut defs = c.borrow_mut();
+        if let Some(&cached) = defs.target_aabbs.get(target) {
+            return Err(cached);
+        }
+        defs.target_aabbs.insert(target.to_string(), None);
+        Ok(defs.by_id.get(target).cloned())
+    });
+    let node = match lookup {
+        Err(cached) => return cached,
+        Ok(Some(n)) => n,
+        Ok(None) => return None,
+    };
+    let res = parse_element_with_obb(&node).and_then(|(elem, obb)| {
+        obb.map(|b| transform_obb_aabb(b, elem.common().transform.as_ref()))
+    });
+    SVG_MASK_DEFS.with(|c| {
+        c.borrow_mut().target_aabbs.insert(target.to_string(), res);
+    });
+    res
+}
+
+fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
+    fn finish_with_obb(
+        node: &XmlNode,
+        raw: Element,
+        own_obb: Option<(f64, f64, f64, f64)>,
+    ) -> (Element, Option<(f64, f64, f64, f64)>) {
+        let own_rect = aabb_to_rect(own_obb);
+        let elem = apply_gradient_attrs(node, raw, Some(own_rect));
+        let elem = apply_clip_and_mask_attrs(node, elem, Some(own_rect));
+        let parent_obb = if elem.visibility() != Visibility::Invisible || has_css_hidden(node) {
+            own_obb
+        } else {
+            None
+        };
+        (elem, parent_obb)
+    }
+
+    fn finish_leaf(node: &XmlNode) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
+        let raw = parse_element_body(node)?;
+        let own_obb = if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = &raw {
+            target_aabb(&r.target.0).map(|b| transform_obb_aabb(b, r.transform.as_ref()))
+        } else {
+            rect_to_aabb(leaf_object_bbox(&raw))
+        };
+        Some(finish_with_obb(node, raw, own_obb))
+    }
+
     if strip_ns(&root.tag) != "g" {
-        return parse_element_body(root)
-            .map(|e| apply_gradient_attrs(root, e))
-            .map(|e| apply_clip_and_mask_attrs(root, e));
+        return finish_leaf(root);
     }
 
     enum GroupKind {
@@ -7092,6 +7632,7 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
         kind: GroupKind,
         remaining: std::slice::Iter<'a, XmlNode>,
         children: Vec<Rc<Element>>,
+        child_obbs: Vec<Option<(f64, f64, f64, f64)>>,
         worn_as_saved: Vec<Option<Transform>>,
     }
 
@@ -7101,12 +7642,13 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
         }
     }
 
-    fn finish_group(frame: GFrame<'_>) -> Option<Element> {
+    fn finish_group(frame: GFrame<'_>) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
         let node = frame.node;
         let common = frame.common;
         let mut children = frame.children;
+        let mut child_obbs = frame.child_obbs;
         let worn_as_saved = frame.worn_as_saved;
-        let raw = match frame.kind {
+        let built: Option<(Element, Option<(f64, f64, f64, f64)>)> = match frame.kind {
             GroupKind::TransformedSource => {
                 if children.len() == 1 {
                     let matrix = parse_matrix_attr(node, "data-jas-matrix")
@@ -7115,11 +7657,15 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                     let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
                     let mut child = children.remove(0);
+                    let c_obb = child_obbs.remove(0);
+                    let own_obb = c_obb.map(|b| {
+                        transform_obb_aabb(transform_obb_aabb(b, child.common().transform.as_ref()), Some(&matrix))
+                    });
                     let mut wrap_common = CommonProps { transform: own, ..common };
                     hoist_transformed_child_id(&mut wrap_common, &mut child);
                     let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
                     t.common = wrap_common;
-                    Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
+                    Some((Element::Live(crate::geometry::live::LiveVariant::Transformed(t)), own_obb))
                 } else {
                     None
                 }
@@ -7137,12 +7683,14 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         common.transform = crate::geometry::live::without_carried_transform(
                             common.transform, &worn_as_saved);
                     }
-                    Some(Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
+                    let cs = Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
                         crate::geometry::live::CompoundShape {
                             operation, operands: children,
                             fill: parse_fill(node), stroke: parse_stroke(node), common,
                         },
-                    )))
+                    ));
+                    let own_obb = rect_to_aabb(leaf_object_bbox(&cs));
+                    Some((cs, own_obb))
                 } else if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed")
                     && children.len() == 1
                 {
@@ -7152,40 +7700,54 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                     };
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
                     let mut child = children.remove(0);
+                    let c_obb = child_obbs.remove(0);
+                    let own_obb = c_obb.map(|b| {
+                        transform_obb_aabb(transform_obb_aabb(b, child.common().transform.as_ref()), Some(&matrix))
+                    });
                     let mut wrap_common = CommonProps { transform: own, ..common };
                     hoist_transformed_child_id(&mut wrap_common, &mut child);
                     let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
                     t.common = wrap_common;
-                    Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
+                    Some((Element::Live(crate::geometry::live::LiveVariant::Transformed(t)), own_obb))
                 } else {
+                    let mut own_obb: Option<(f64, f64, f64, f64)> = None;
+                    for (c, c_obb) in children.iter().zip(child_obbs.iter()) {
+                        if let Some(b) = *c_obb {
+                            own_obb = union_aabb(
+                                own_obb,
+                                Some(transform_obb_aabb(b, c.common().transform.as_ref())),
+                            );
+                        }
+                    }
                     let group_mode = node.attrs.get("inkscape:groupmode").cloned();
                     let iso = node.attrs.get("jas:isolated-blending").map(|v| v == "true").unwrap_or(false)
                         || isolation_isolate(node);
                     let ko = node.attrs.get("jas:knockout-group").map(|v| v == "true").unwrap_or(false);
-                    if group_mode.as_deref() == Some("layer") {
-                        Some(Element::Layer(LayerElem {
+                    let raw = if group_mode.as_deref() == Some("layer") {
+                        Element::Layer(LayerElem {
                             children, common, isolated_blending: iso, knockout_group: ko,
                             color: normalize_layer_color(
                                 node.attrs.get("jas:layer-color").map(|s| s.as_str())),
-                        }))
+                        })
                     } else {
-                        Some(Element::Group(GroupElem {
+                        Element::Group(GroupElem {
                             children, common, isolated_blending: iso, knockout_group: ko,
-                        }))
-                    }
+                        })
+                    };
+                    Some((raw, own_obb))
                 }
             }
         };
-        raw.map(|e| apply_gradient_attrs(node, e))
-            .map(|e| apply_clip_and_mask_attrs(node, e))
+        built.map(|(raw, own_obb)| finish_with_obb(node, raw, own_obb))
     }
 
-    fn start_group<'a>(node: &'a XmlNode) -> Result<GFrame<'a>, Option<Element>> {
+    fn start_group<'a>(
+        node: &'a XmlNode,
+    ) -> Result<GFrame<'a>, Option<(Element, Option<(f64, f64, f64, f64)>)>> {
         let common = parse_common(node);
         if let Some(live) = kept::live(node, &common) {
-            return Err(Some(live)
-                .map(|e| apply_gradient_attrs(node, e))
-                .map(|e| apply_clip_and_mask_attrs(node, e)));
+            let own_obb = rect_to_aabb(leaf_object_bbox(&live));
+            return Err(Some(finish_with_obb(node, live, own_obb)));
         }
         if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed") {
             if let Some(src_group) = node.children.iter().find(|c| {
@@ -7200,27 +7762,33 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         kind: GroupKind::TransformedSource,
                         remaining: src_group.children.iter(),
                         children: Vec::with_capacity(1),
+                        child_obbs: Vec::with_capacity(1),
                         worn_as_saved: Vec::new(),
                     });
                 }
-                let src_children: Vec<Rc<Element>> = src_group.children.iter()
-                    .filter_map(|c| parse_element(c).map(Rc::new))
+                let src_pairs: Vec<(Element, Option<(f64, f64, f64, f64)>)> = src_group.children.iter()
+                    .filter_map(parse_element_with_obb)
                     .collect();
-                if src_children.len() == 1 {
-                    let mut src_children = src_children;
+                if src_pairs.len() == 1 {
+                    let (src_elem, src_obb) = src_pairs.into_iter().next().unwrap();
                     let matrix = parse_matrix_attr(node, "data-jas-matrix")
                         .or(common.transform)
                         .unwrap_or(Transform::IDENTITY);
                     let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
-                    let mut child = src_children.remove(0);
+                    let mut src_rc = Rc::new(src_elem);
+                    let own_obb = src_obb.map(|b| {
+                        transform_obb_aabb(transform_obb_aabb(b, src_rc.common().transform.as_ref()), Some(&matrix))
+                    });
                     let mut wrap_common = CommonProps { transform: own, ..common };
-                    hoist_transformed_child_id(&mut wrap_common, &mut child);
-                    let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
+                    hoist_transformed_child_id(&mut wrap_common, &mut src_rc);
+                    let mut t = crate::geometry::live::TransformedElem::new(src_rc, matrix, scale_strokes);
                     t.common = wrap_common;
-                    return Err(Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
-                        .map(|e| apply_gradient_attrs(node, e))
-                        .map(|e| apply_clip_and_mask_attrs(node, e)));
+                    return Err(Some(finish_with_obb(
+                        node,
+                        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)),
+                        own_obb,
+                    )));
                 }
             }
         }
@@ -7230,6 +7798,7 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
             kind: GroupKind::Normal,
             remaining: node.children.iter(),
             children: Vec::new(),
+            child_obbs: Vec::new(),
             worn_as_saved: Vec::new(),
         })
     }
@@ -7244,30 +7813,29 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
             if strip_ns(&child.tag) == "g" {
                 match start_group(child) {
                     Ok(frame) => stack.push(frame),
-                    Err(Some(elem)) => {
+                    Err(Some((elem, c_obb))) => {
                         top.worn_as_saved.push(match &elem {
                             Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
                             _ => elem.transform().copied(),
                         });
                         top.children.push(Rc::new(elem));
+                        top.child_obbs.push(c_obb);
                     }
                     Err(None) => {}
                 }
-            } else if let Some(elem) = parse_element_body(child)
-                .map(|e| apply_gradient_attrs(child, e))
-                .map(|e| apply_clip_and_mask_attrs(child, e))
-            {
+            } else if let Some((elem, c_obb)) = finish_leaf(child) {
                 top.worn_as_saved.push(match &elem {
                     Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
                     _ => elem.transform().copied(),
                 });
                 top.children.push(Rc::new(elem));
+                top.child_obbs.push(c_obb);
             }
         } else {
             let done = stack.pop().unwrap();
             let child_node = done.node;
             let built = match finish_group(done) {
-                Some(e) => Some(e),
+                Some(pair) => Some(pair),
                 None if matches!(child_node.attrs.get("data-jas-live").map(|s| s.as_str()), Some("transformed")) => {
                     // TransformedSource produced != 1 child; retry as normal group.
                     stack.push(GFrame {
@@ -7276,6 +7844,7 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         kind: GroupKind::Normal,
                         remaining: child_node.children.iter(),
                         children: Vec::new(),
+                        child_obbs: Vec::new(),
                         worn_as_saved: Vec::new(),
                     });
                     continue;
@@ -7283,12 +7852,13 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                 None => None,
             };
             if let Some(parent) = stack.last_mut() {
-                if let Some(elem) = built {
+                if let Some((elem, c_obb)) = built {
                     parent.worn_as_saved.push(match &elem {
                         Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child_node),
                         _ => elem.transform().copied(),
                     });
                     parent.children.push(Rc::new(elem));
+                    parent.child_obbs.push(c_obb);
                 }
             } else {
                 return built;
@@ -7358,27 +7928,53 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                     fill_gradient: None,
             stroke_gradient: None,
         })),
-        "polyline" => {
+        "polyline" | "polygon" => {
             let pts = parse_points(get_s(node, "points", ""));
-            Some(Element::Polyline(PolylineElem {
-                points: pts,
-                fill: parse_fill(node),
-                stroke: parse_stroke(node),
-                common,
-                            fill_gradient: None,
-                stroke_gradient: None,
-            }))
-        }
-        "polygon" => {
-            let pts = parse_points(get_s(node, "points", ""));
-            Some(Element::Polygon(PolygonElem {
-                points: pts,
-                fill: parse_fill(node),
-                stroke: parse_stroke(node),
-                common,
-                            fill_gradient: None,
-                stroke_gradient: None,
-            }))
+            let fill = parse_fill(node);
+            let stroke = parse_stroke(node);
+            if get_s(node, "fill-rule", "") == "evenodd" {
+                let mut d = Vec::with_capacity(pts.len() + usize::from(tag == "polygon"));
+                if let Some(&(x0, y0)) = pts.first() {
+                    d.push(PathCommand::MoveTo { x: x0, y: y0 });
+                    for &(x, y) in &pts[1..] {
+                        d.push(PathCommand::LineTo { x, y });
+                    }
+                    if tag == "polygon" {
+                        d.push(PathCommand::ClosePath);
+                    }
+                }
+                return Some(Element::Path(PathElem {
+                    d,
+                    fill,
+                    stroke,
+                    width_points: Vec::new(),
+                    common,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    stroke_brush: None,
+                    stroke_brush_overrides: None,
+                    fill_rule: crate::geometry::element::FillRule::EvenOdd,
+                }));
+            }
+            if tag == "polyline" {
+                Some(Element::Polyline(PolylineElem {
+                    points: pts,
+                    fill,
+                    stroke,
+                    common,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                }))
+            } else {
+                Some(Element::Polygon(PolygonElem {
+                    points: pts,
+                    fill,
+                    stroke,
+                    common,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                }))
+            }
         }
         "path" => {
             let d = parse_path_d(get_s(node, "d", ""));
@@ -12969,6 +13565,12 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
                 | "hanging" | "use-script" | "no-change" | "reset-size"
                 | "text-before-edge" | "text-after-edge"
         ).then_some(low),
+        "alignment-baseline" => matches!(
+            low.as_str(),
+            "auto" | "baseline" | "before-edge" | "text-before-edge" | "middle" | "central"
+                | "after-edge" | "text-after-edge" | "ideographic" | "alphabetic"
+                | "hanging" | "mathematical"
+        ).then_some(low),
         "font-family" => {
             if !is_css { Some(s.to_string()) }
             else { is_valid_css_font_family(s).then(|| s.to_string()) }
@@ -14286,10 +14888,10 @@ fn apply_css_node(
     };
 
     // What an attribute says is handed down as what CSS says is. A drawing inside
-    // the drawing hands down its place too, which CSS cannot move.
+    // the drawing hands down its place too, which CSS cannot move, and so does a symbol.
     let mut my_geom: HashMap<String, String> = HashMap::new();
     for &gprop in GEOMETRY_PROPERTIES {
-        if css_geometry_applies(&geom_tag, gprop, outermost) || (geom_tag == "svg" && matches!(gprop, "x" | "y")) {
+        if css_geometry_applies(&geom_tag, gprop, outermost) || ((geom_tag == "svg" || geom_tag == "symbol") && matches!(gprop, "x" | "y")) {
             if let Some(v) = node.attrs.get(gprop) {
                 my_geom.insert(gprop.to_string(), handed_down(gprop, v));
             }
@@ -14933,6 +15535,8 @@ fn reapply_shadow_root(
                 node.attrs.remove(CSS_USE_VARS_ATTR);
                 let orig_tag = if let Some(sp) = oid.and_then(|i| ctx.orig_snapshots.get(i)) {
                     let soft_vp = node.attrs.get(foreign::SOFT_VP_CLIP).cloned();
+                    let use_w = node.attrs.get(foreign::USE_WIDTH).cloned();
+                    let use_h = node.attrs.get(foreign::USE_HEIGHT).cloned();
                     let tp_tf = node.attrs.get(foreign::TEXTPATH_TRANSFORM_ATTR).cloned();
                     let tp_pl = node.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR).cloned();
                     let tp_path = (sp.tag == "textPath").then(|| node.attrs.get("path").cloned()).flatten();
@@ -14940,7 +15544,11 @@ fn reapply_shadow_root(
                         .then(|| (node.attrs.get("width").cloned(), node.attrs.get("height").cloned()));
                     node.attrs.clear();
                     for (k, v) in &sp.attrs {
-                        if !matches!(k.as_str(), "id" | CSS_USE_ENV_ATTR | CSS_USE_DATA_ATTR | CSS_USE_VARS_ATTR | CSS_USE_ORIG_ATTR) {
+                        if !matches!(
+                            k.as_str(),
+                            "id" | CSS_USE_ENV_ATTR | CSS_USE_DATA_ATTR | CSS_USE_VARS_ATTR
+                                | CSS_USE_ORIG_ATTR | foreign::USE_WIDTH | foreign::USE_HEIGHT
+                        ) {
                             node.attrs.insert(k.clone(), v.clone());
                         }
                     }
@@ -14951,6 +15559,8 @@ fn reapply_shadow_root(
                         }
                     }
                     if let Some(v) = soft_vp { node.attrs.insert(foreign::SOFT_VP_CLIP.to_string(), v); }
+                    if let Some(v) = use_w { node.attrs.insert(foreign::USE_WIDTH.to_string(), v); }
+                    if let Some(v) = use_h { node.attrs.insert(foreign::USE_HEIGHT.to_string(), v); }
                     if let Some(v) = tp_tf { node.attrs.insert(foreign::TEXTPATH_TRANSFORM_ATTR.to_string(), v); }
                     if let Some(v) = tp_pl { node.attrs.insert(foreign::TEXTPATH_PATH_LENGTH_ATTR.to_string(), v); }
                     if let Some(v) = tp_path { node.attrs.insert("path".to_string(), v); }
@@ -15189,7 +15799,7 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
 
                     let mut my_geom: HashMap<String, String> = HashMap::new();
                     for &gprop in GEOMETRY_PROPERTIES {
-                        if css_geometry_applies(geom_tag, gprop, false) || (geom_tag == "svg" && matches!(gprop, "x" | "y")) {
+                        if css_geometry_applies(geom_tag, gprop, false) || ((geom_tag == "svg" || geom_tag == "symbol") && matches!(gprop, "x" | "y")) {
                             if let Some(v) = node.attrs.get(gprop) {
                                 my_geom.insert(gprop.to_string(), handed_down(gprop, v));
                             }
@@ -21815,7 +22425,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 112);
+        assert_eq!(cases.len(), 149);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
@@ -21861,8 +22471,10 @@ mod damaged_path_data_tests {
                     Err(params) if serde_json::json!(said(&params)) == notice["lines"] => {}
                     other => failed.push(format!("{name}: opened, or said {:?}", other.map(|_| ()).map_err(|p| said(&p)))),
                 }
+                let paste_as_svg = c.get("paste_as_svg").and_then(|v| v.as_bool()).unwrap_or(true);
                 match crate::document::op_apply::paste_refused_notice_params(Some(svg)) {
-                    Some(params) if serde_json::json!(said(&params)) == paste_notice["lines"] => {}
+                    Some(params) if paste_as_svg && serde_json::json!(said(&params)) == paste_notice["lines"] => {}
+                    None if !paste_as_svg => {}
                     other => failed.push(format!("{name}: paste refused notice {:?}", other.map(|p| said(&p)))),
                 }
                 let fallback = svg_to_document(svg);
@@ -21911,6 +22523,87 @@ mod damaged_path_data_tests {
             }
         }
         assert!(failed.is_empty(), "broken_xml.json mismatches ({}/{}):\n{}", failed.len(), cases.len(), failed.join("\n"));
+    }
+
+    #[test]
+    fn alignment_baseline_settles_to_tspan_baseline_shift() {
+        let svg = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">"#,
+            r#"<text x="20" y="90" font-family="Helvetica" font-size="40">"#,
+            r#"A<tspan alignment-baseline="middle">B<tspan>C</tspan>"#,
+            r#"<tspan alignment-baseline="inherit">D</tspan></tspan></text>"#,
+            r#"<text x="20" y="90" font-family="Helvetica" font-size="40" dominant-baseline="middle">"#,
+            r#"E<tspan alignment-baseline="alphabetic">F</tspan></text>"#,
+            r#"</svg>"#,
+        );
+        let doc = svg_to_document(svg);
+        let Element::Text(t1) = doc.layers[0].children().unwrap()[0].as_ref() else { panic!("expected Text 1") };
+        let Element::Text(t2) = doc.layers[0].children().unwrap()[1].as_ref() else { panic!("expected Text 2") };
+        let contents1: Vec<&str> = t1.tspans.iter().map(|sp| sp.content.as_str()).collect();
+        assert_eq!(contents1, vec!["A", "B", "C", "D"]);
+        assert!(t1.tspans[0].baseline_shift.is_none());
+        assert!((t1.tspans[1].baseline_shift.unwrap() - (-8.1)).abs() < 1e-6);
+        assert!(t1.tspans[2].baseline_shift.is_none());
+        assert!((t1.tspans[3].baseline_shift.unwrap() - (-8.1)).abs() < 1e-6);
+        let contents2: Vec<&str> = t2.tspans.iter().map(|sp| sp.content.as_str()).collect();
+        assert_eq!(contents2, vec!["E", "F"]);
+        assert!(t2.tspans[0].baseline_shift.is_none());
+        assert!((t2.tspans[1].baseline_shift.unwrap() - 8.1).abs() < 1e-6);
+        assert!(!document_to_svg(&doc).contains("alignment-baseline"));
+
+        // MED-1 + MED-2: <use> fold does not leak non-inherited alignment-baseline,
+        // and <a baseline-shift alignment-baseline> round <textPath> applies shift on
+        // <text> (Item 295 convention; no alignment) to path text while summing both
+        // on direct sibling text.
+        let svg2 = concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160"><defs>"##,
+            r##"<text id="u1" x="10" y="40" font-family="Helvetica" font-size="40">U</text>"##,
+            r##"<text id="u2" x="10" y="40" font-family="Helvetica" font-size="40" alignment-baseline="inherit">V</text>"##,
+            r##"<path id="p" d="M10 100 L210 100"/></defs>"##,
+            r##"<use href="#u1" alignment-baseline="middle"/>"##,
+            r##"<use href="#u2" alignment-baseline="middle"/>"##,
+            r##"<text x="10" y="100" font-family="Helvetica" font-size="40">"##,
+            r##"<a href="#x" baseline-shift="10px" alignment-baseline="middle">A<textPath href="#p">B</textPath></a></text></svg>"##,
+        );
+        let doc2 = svg_to_document(svg2);
+        let Element::Text(u1) = doc2.layers[0].children().unwrap()[0].as_ref() else { panic!("expected u1") };
+        let Element::Text(u2) = doc2.layers[0].children().unwrap()[1].as_ref() else { panic!("expected u2") };
+        assert!(u1.tspans[0].baseline_shift.is_none());
+        assert!((u2.tspans[0].baseline_shift.unwrap() - (-8.1)).abs() < 1e-6);
+        let Element::Text(sib) = doc2.layers[1].children().unwrap()[0].as_ref() else { panic!("expected sib text") };
+        let Element::TextPath(tp) = doc2.layers[1].children().unwrap()[1].as_ref() else { panic!("expected textPath") };
+        assert!((sib.tspans[0].baseline_shift.unwrap() - (-0.6)).abs() < 1e-6);
+        assert_eq!(tp.baseline_shift, "7.5pt");
+        assert!(tp.tspans[0].baseline_shift.is_none());
+    }
+
+    #[test]
+    fn svg_external_dtd_skipped_entities_and_leading_bom() {
+        // Row 893: direct Document assertions for leading BOM vs BOM after DOCTYPE,
+        // and skipped undeclared entities under an external DTD.
+        let ok_bom = "\u{feff}<!DOCTYPE svg><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"b1\" width=\"10\" height=\"10\"/></svg>";
+        let doc_bom = try_svg_to_document(ok_bom).expect("leading BOM opens");
+        assert_eq!(doc_bom.layers[0].children().unwrap()[0].common().id.as_deref(), Some("b1"));
+        let bad_bom = "<!DOCTYPE svg>\u{feff}<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>";
+        assert!(try_svg_to_document(bad_bom).is_none());
+
+        let attr_svg = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd"><svg xmlns="&g;http://www.w3.org/2000/svg"><rect id="&g;r1" width="10" height="10"/></svg>"#;
+        let doc_attr = try_svg_to_document(attr_svg).expect("ext DTD attr opens");
+        assert_eq!(doc_attr.layers[0].children().unwrap()[0].common().id.as_deref(), Some("r1"));
+
+        let text_svg = r#"<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20">a&g;b&amp;g;</text></svg>"#;
+        let doc_text = try_svg_to_document(text_svg).expect("ext DTD text opens");
+        let Element::Text(t) = &*doc_text.layers[0].children().unwrap()[0] else { panic!("expected Text") };
+        assert_eq!(t.content(), "ab&g;");
+
+        let cdata_svg = r#"<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20"><![CDATA[a&g;b]]></text></svg>"#;
+        let doc_cdata = try_svg_to_document(cdata_svg).expect("ext DTD CDATA opens");
+        let Element::Text(tc) = &*doc_cdata.layers[0].children().unwrap()[0] else { panic!("expected Text") };
+        assert_eq!(tc.content(), "a&g;b");
+
+        let ref_svg = r#"<!DOCTYPE svg SYSTEM "x.dtd" [<!ENTITY a "X&b;Y">]><svg xmlns="http://www.w3.org/2000/svg"><rect id="&a;" width="10" height="10"/></svg>"#;
+        let doc_ref = try_svg_to_document(ref_svg).expect("ext DTD internal entity ref opens");
+        assert_eq!(doc_ref.layers[0].children().unwrap()[0].common().id.as_deref(), Some("XY"));
     }
 
     #[test]
@@ -22609,6 +23302,25 @@ mod clip_path_and_mask_save_tests {
                     assert!((g_v - w).abs() < 1e-3, "{name}: tf[{i}]={g_v}, expected {w}");
                 }
             }
+            if c.get("expect_subtree_no_transform").and_then(|v| v.as_bool()).unwrap_or(false) {
+                assert!(sub.common().transform.is_none(), "{name}: expected subtree transform None");
+            }
+            if c.get("expect_inner_child_has_mask").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                assert!(g.children[0].common().mask.is_some(), "{name}: inner child mask missing");
+            }
+            if let Some(want_itf) = c.get("expect_inner_child_transform").and_then(|v| v.as_array()) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                let itf = g.children[0].common().transform
+                    .unwrap_or_else(|| panic!("{name}: inner child transform missing"));
+                let got_itf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f];
+                for (i, (g_v, w_v)) in got_itf.iter().zip(want_itf.iter()).enumerate() {
+                    let w = w_v.as_f64().unwrap();
+                    assert!((g_v - w).abs() < 1e-3, "{name}: inner_tf[{i}]={g_v}, expected {w}");
+                }
+            }
             if let Some(fr) = c.get("expect_fill_rule").and_then(|v| v.as_str()) {
                 let target_leaf = match sub {
                     Element::Group(g) if g.children.len() == 1 => g.children[0].as_ref(),
@@ -22832,8 +23544,23 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 536);
+        assert!(cases.len() >= 540);
         each_twin(cases);
+    }
+
+    /// Row 900: a pattern is not read, and its line stays, in black; a link to nothing has none.
+    #[test]
+    fn a_stroke_with_a_pattern_keeps_its_line() {
+        let said = |src: &str| -> Vec<Option<(Color, f64)>> {
+            svg_to_document(src).layers[0].children().unwrap().iter()
+                .filter(|e| matches!(&***e, Element::Rect(_)))
+                .map(|e| e.stroke().map(|s| (s.color, s.width)))
+                .collect()
+        };
+        let line = Some((Color::BLACK, 9.0));
+        assert_eq!(said(r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg"><defs><g><pattern id="p 1" width="4" height="4"/></g><s:pattern id="q"/></defs><rect width="40" height="40" stroke-width="12" stroke="url(#p%201)"/><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/><rect width="40" height="40" stroke-width="12" stroke="url(#no)"/></svg>"##), [line, line, None]);
+        // The next file does not see the patterns of this one.
+        assert_eq!(said(r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/></svg>"##), [None]);
     }
 
     /// Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity.
@@ -22958,6 +23685,19 @@ mod clip_path_and_mask_save_tests {
 
     /// Row 768: shared URL fragment decoding edge cases + unread-parts traversal.
     #[test]
+    fn only_what_a_live_copy_names_is_kept_for_its_box() {
+        let root = parse_xml(r##"<svg xmlns="http://www.w3.org/2000/svg"><g id="a"><g id="b"><rect id="c" width="9" height="9"/><g><use href="#d"/></g></g></g><rect id="d" width="9" height="9"/><rect id="d" width="1" height="1"/><use href="#c"/><use href="#gone"/></svg>"##).unwrap();
+        let _scope = SvgMasksScope::enter(&root);
+        SVG_MASK_DEFS.with(|c| {
+            let defs = c.borrow();
+            let mut kept: Vec<&str> = defs.by_id.keys().map(String::as_str).collect();
+            kept.sort_unstable();
+            assert_eq!(kept, ["c", "d"], "a copy of every group with an id holds a drawing once a level");
+            assert_eq!(defs.by_id["d"].attrs["width"], "9", "the first of two with one id");
+        });
+    }
+
+    #[test]
     fn link_fragment_id_edge_cases() {
         assert_eq!(link_fragment_id(""), None);
         assert_eq!(link_fragment_id("#"), None);
@@ -22987,8 +23727,13 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(link_fragment_id("#%FF").as_deref(), Some("\u{00ff}"));
         assert_eq!(link_fragment_id("#%C3%20").as_deref(), Some("\u{00c3} "));
         assert_eq!(link_fragment_id("#%EF%BB%BFa").as_deref(), Some("\u{feff}a"));
-        // An id that ends in a tab is read back from its own attribute with a space there.
+        // An id that ends in a tab is read back from its own attribute with a space there;
+        // a carriage return is escaped as `&#13;` in `id="..."` so `link_to` percent-encodes it as `%0D`.
         assert_eq!((link_to("a\t"), link_to("a\tb")), ("#a%20".to_string(), "#a\tb".to_string()));
+        assert_eq!((link_to("a\r"), link_to("a\rb"), link_to("a%0Db")), ("#a%0D".to_string(), "#a%0Db".to_string(), "#a%250Db".to_string()));
+        assert_eq!(link_fragment_id(&link_to("a\r")).as_deref(), Some("a\r"));
+        assert_eq!(link_fragment_id(&link_to("a\rb")).as_deref(), Some("a\rb"));
+        assert_eq!(link_fragment_id(&link_to("a%0Db")).as_deref(), Some("a%0Db"));
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##;
         assert!(svg_unread_parts(svg).contains(&"pattern"));
     }
@@ -23330,6 +24075,25 @@ mod clip_path_and_mask_save_tests {
                 for (i, (gv, wv)) in got.iter().zip(want_tf.iter()).enumerate() {
                     let w = wv.as_f64().unwrap();
                     assert!((gv - w).abs() < 1e-3, "{name}: tf[{i}]={gv}, expected {w}");
+                }
+            }
+            if c.get("expect_subtree_no_transform").and_then(|v| v.as_bool()).unwrap_or(false) {
+                assert!(sub.common().transform.is_none(), "{name}: expected subtree transform None");
+            }
+            if c.get("expect_inner_child_has_mask").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                assert!(g.children[0].common().mask.is_some(), "{name}: inner child mask missing");
+            }
+            if let Some(want_itf) = c.get("expect_inner_child_transform").and_then(|v| v.as_array()) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                let itf = g.children[0].common().transform
+                    .unwrap_or_else(|| panic!("{name}: inner child transform missing"));
+                let got = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f];
+                for (i, (gv, wv)) in got.iter().zip(want_itf.iter()).enumerate() {
+                    let w = wv.as_f64().unwrap();
+                    assert!((gv - w).abs() < 1e-3, "{name}: inner_tf[{i}]={gv}, expected {w}");
                 }
             }
             if let Some(want_crop) = c.get("expect_crop_rect").and_then(|v| v.as_array()) {
@@ -24026,5 +24790,278 @@ mod clip_path_and_mask_save_tests {
             }
         }
         assert!(wrong.is_empty(), "Item 287 {} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[test]
+    fn kept_carriage_return_escaped_and_round_tripped() {
+        assert_eq!(escape_xml("a\r\nb"), "a&#13;\nb");
+        assert_eq!(escape_xml("a\rb"), "a&#13;b");
+        assert_eq!(escape_xml("&\r\""), "&amp;&#13;&quot;");
+
+        let content_of = |d: &Document| -> String {
+            match &**d.layers[0].children().unwrap().first().unwrap() {
+                Element::Text(t) => t.content(),
+                Element::TextPath(tp) => tp.content(),
+                other => panic!("expected Text/TextPath, got {other:?}"),
+            }
+        };
+
+        for (body, want) in [
+            (r#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b</text>"#, "a\r\nb"),
+            (r#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;b</text>"#, "a\rb"),
+            (r#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b&#10;c</text>"#, "a\r\nb\nc"),
+            (r#"<text font-family="sans-serif" font-size="16" xml:space="preserve"><textPath path="M10,50 L180,50">a&#13;&#10;b</textPath></text>"#, "a\r\nb"),
+            (r#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve"><tspan>a&#13;&#10;b</tspan><tspan fill="rgb(255,0,0)">c</tspan></text>"#, "a\r\nbc"),
+        ] {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">{body}</svg>"#);
+            let d1 = svg_to_document(&svg);
+            assert_eq!(content_of(&d1), want, "initial read for {body}");
+            let s1 = document_to_svg(&d1);
+            assert!(!s1.contains('\r'), "raw CR leaked in:\n{s1}");
+            assert!(s1.contains("&#13;"), "missing &#13; in:\n{s1}");
+            assert!(s1.chars().all(|c| is_xml_char(c as u32)) && parse_xml(&s1).is_some(), "strict XML check failed:\n{s1}");
+            let d2 = svg_to_document(&s1);
+            assert_eq!(content_of(&d2), want, "round-trip read for {body}");
+            assert_eq!(document_to_svg(&d2), s1, "save2 != save1 for {body}");
+        }
+
+        let attr_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 100 100"><g inkscape:groupmode="layer" inkscape:label="a&#13;b"><rect width="10" height="10"/></g></svg>"#;
+        let ad1 = svg_to_document(attr_svg);
+        let layer_name = |d: &Document| match &d.layers[0] {
+            Element::Layer(l) => l.name().to_string(),
+            other => panic!("expected Layer, got {other:?}"),
+        };
+        assert_eq!(layer_name(&ad1), "a\rb");
+        let as1 = document_to_svg(&ad1);
+        assert!(!as1.contains('\r'), "raw CR leaked in attr:\n{as1}");
+        assert!(as1.contains(r#"inkscape:label="a&#13;b""#), "missing escaped attr:\n{as1}");
+        assert!(as1.chars().all(|c| is_xml_char(c as u32)) && parse_xml(&as1).is_some(), "strict XML check failed:\n{as1}");
+        let ad2 = svg_to_document(&as1);
+        assert_eq!(layer_name(&ad2), "a\rb");
+        assert_eq!(document_to_svg(&ad2), as1);
+    }
+
+    #[test]
+    fn fill_none_ignores_fill_opacity_when_comparing_ranges() {
+        use crate::geometry::tspan::TspanFill;
+        let first_text = |body: &str| {
+            let doc = svg_to_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="70">{body}</svg>"#));
+            match &**doc.layers[0].children().unwrap().first().unwrap() {
+                Element::Text(t) => t.clone(),
+                other => panic!("expected Text, got {other:?}"),
+            }
+        };
+
+        for body in [
+            r##"<text x="10" y="50" fill="#fc0"><tspan fill="none" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>"##,
+            r##"<text x="10" y="50" fill="#fc0"><tspan fill="none" stroke="#00c">A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>"##,
+            r##"<text x="10" y="50" fill="#fc0"><tspan fill=" NONE " fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>"##,
+        ] {
+            let t = first_text(body);
+            assert!(t.fill.is_none(), "text fill should be lifted none: {body}");
+            assert!(t.tspans[0].fill.is_none(), "span 0 should inherit fill=none: {body}");
+            assert!(t.tspans[1].fill.is_none(), "span 1 should inherit fill=none: {body}");
+        }
+
+        let t_mixed = first_text(
+            r##"<text x="10" y="50" fill="none" fill-opacity=".5"><tspan fill="none" fill-opacity=".2" stroke="#00c">A</tspan><tspan fill="#c00" stroke="#090">N</tspan></text>"##,
+        );
+        assert!(t_mixed.fill.is_none());
+        assert!(t_mixed.tspans[0].fill.is_none());
+        match &t_mixed.tspans[1].fill {
+            Some(TspanFill::Paint(f)) => assert!((f.opacity - 0.5).abs() < 1e-6),
+            other => panic!("expected solid fill with inherited opacity 0.5, got {other:?}"),
+        }
+
+        let t_solid = first_text(
+            r##"<text x="10" y="50" fill="#fc0"><tspan fill="#00c" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="#00c" stroke="#090">N</tspan></text>"##,
+        );
+        assert!(t_solid.fill.is_some());
+        match (&t_solid.tspans[0].fill, &t_solid.tspans[1].fill) {
+            (Some(TspanFill::Paint(f0)), Some(TspanFill::Paint(f1))) => {
+                assert!((f0.opacity - 0.5).abs() < 1e-6);
+                assert!((f1.opacity - 1.0).abs() < 1e-6);
+            }
+            other => panic!("expected distinct solid fills, got {other:?}"),
+        }
+
+        let t_one = first_text(
+            r##"<text x="10" y="50" fill="#fc0"><tspan>A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>"##,
+        );
+        assert!(t_one.fill.is_some());
+        assert!(t_one.tspans[0].fill.is_none());
+        assert!(matches!(t_one.tspans[1].fill, Some(TspanFill::None)));
+    }
+
+    /// Row 759: unnamed and empty-id `<defs>` children are never kept as masters,
+    /// and a `<use>` pointing inside an empty-id `<defs>` wrapper opens cleanly.
+    #[test]
+    fn unnamed_defs_children_are_not_masters() {
+        let unnamed = svg_to_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g><rect width="10" height="10"/></g><rect id="" width="10" height="10"/></defs></svg>"##,
+        );
+        assert!(unnamed.symbols.is_empty());
+
+        let named = svg_to_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id="m"><rect width="10" height="10" fill="#f00"/></g></defs></svg>"##,
+        );
+        let ids: Vec<_> = named.symbols.iter().map(|s| s.common().id.as_deref()).collect();
+        assert_eq!(ids, vec![Some("m")]);
+
+        let empty_wrap = svg_to_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id=""><rect id="inner" width="20" height="20" fill="#f00" stroke="none"/></g></defs><use href="#inner"/></svg>"##,
+        );
+        assert!(empty_wrap.symbols.is_empty());
+        let kids = empty_wrap.layers[0].children().unwrap();
+        assert_eq!(kids.len(), 1);
+        assert!(matches!(*kids[0], Element::Rect(_)));
+    }
+
+    #[test]
+    fn polygon_and_polyline_fill_rule_evenodd() {
+        let pg_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="60,10 100,105 15,45 105,45 20,105" fill="#d33" fill-rule="evenodd"/></svg>"##;
+        assert!(svg_unread_parts(pg_svg).is_empty());
+        let pg_doc = svg_to_document(pg_svg);
+        let Element::Path(pg) = pg_doc.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("expected Path for evenodd polygon, got {:?}", pg_doc.layers[0].children().unwrap()[0]);
+        };
+        assert_eq!(pg.fill_rule, FillRule::EvenOdd);
+        assert_eq!(pg.d.len(), 6);
+        assert!(matches!(pg.d[0], PathCommand::MoveTo { .. }));
+        assert!(matches!(pg.d[5], PathCommand::ClosePath));
+        let pg_saved = document_to_svg(&pg_doc);
+        assert!(pg_saved.contains(r#"fill-rule="evenodd""#), "saved: {pg_saved}");
+        let pg_rt = svg_to_document(&pg_saved);
+        let Element::Path(pg2) = pg_rt.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("expected Path after round-trip");
+        };
+        assert_eq!(pg2.fill_rule, FillRule::EvenOdd);
+        assert!(matches!(pg2.d.last(), Some(PathCommand::ClosePath)));
+
+        let pl_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polyline points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="#115" stroke-width="4" fill-rule="evenodd"/></svg>"##;
+        assert!(svg_unread_parts(pl_svg).is_empty());
+        let pl_doc = svg_to_document(pl_svg);
+        let Element::Path(pl) = pl_doc.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("expected Path for evenodd polyline, got {:?}", pl_doc.layers[0].children().unwrap()[0]);
+        };
+        assert_eq!(pl.fill_rule, FillRule::EvenOdd);
+        assert_eq!(pl.d.len(), 5);
+        assert!(matches!(pl.d[0], PathCommand::MoveTo { .. }));
+        assert!(matches!(pl.d[4], PathCommand::LineTo { .. }));
+        let pl_saved = document_to_svg(&pl_doc);
+        assert!(pl_saved.contains(r#"fill-rule="evenodd""#), "saved: {pl_saved}");
+        assert!(!pl_saved.contains('Z'), "saved polyline path must stay open: {pl_saved}");
+        let pl_rt = svg_to_document(&pl_saved);
+        let Element::Path(pl2) = pl_rt.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("expected Path after polyline round-trip");
+        };
+        assert_eq!(pl2.fill_rule, FillRule::EvenOdd);
+        assert!(!pl2.d.iter().any(|c| matches!(c, PathCommand::ClosePath)));
+
+        // Nonzero / omitted fill-rule stays Polygon / Polyline.
+        let keep_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="0,0 10,0 10,10" fill="#d33" fill-rule="nonzero"/><polyline points="0,0 10,0 10,10" fill="#d33"/></svg>"##;
+        let keep_doc = svg_to_document(keep_svg);
+        assert!(matches!(keep_doc.layers[0].children().unwrap()[0].as_ref(), Element::Polygon(_)));
+        assert!(matches!(keep_doc.layers[0].children().unwrap()[1].as_ref(), Element::Polyline(_)));
+
+        // Empty and single-point evenodd polygon/polyline do not panic.
+        let edge_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="" fill-rule="evenodd"/><polyline points="" fill-rule="evenodd"/><polygon points="10,20" fill-rule="evenodd"/><polyline points="10,20" fill-rule="evenodd"/></svg>"##;
+        let edge_doc = svg_to_document(edge_svg);
+        let edge_kids = edge_doc.layers[0].children().unwrap();
+        for (i, want_len) in [(0, 0), (1, 0), (2, 2), (3, 1)] {
+            let Element::Path(p) = edge_kids[i].as_ref() else { panic!("edge {i}: expected Path"); };
+            assert_eq!(p.fill_rule, FillRule::EvenOdd);
+            assert_eq!(p.d.len(), want_len);
+        }
+
+        // Inside <clipPath>, clip-rule (default nonzero) still overrides fill-rule="evenodd".
+        let clip_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><defs><clipPath id="c"><polygon points="60,10 100,105 15,45 105,45 20,105" fill-rule="evenodd"/></clipPath></defs><rect width="120" height="120" fill="#d33" clip-path="url(#c)"/></svg>"##;
+        let clip_doc = svg_to_document(clip_svg);
+        let Element::Rect(r) = clip_doc.layers[0].children().unwrap()[0].as_ref() else { panic!("expected Rect"); };
+        let mask = r.common.mask.as_ref().expect("clip mask");
+        let Element::Path(cp) = mask.subtree.as_ref() else { panic!("expected Path in clip mask"); };
+        assert_eq!(cp.fill_rule, FillRule::NonZero);
+
+        // Live <defs> polygon master with fill-rule="evenodd" keeps evenodd on the symbol master,
+        // and inherited fill-rule="evenodd" on <g> lowers its child polygon inside Layer/Group.
+        let sym_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="120" height="120"><defs><polygon id="star" points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="none" fill-rule="evenodd"/></defs><g inkscape:groupmode="layer"><use href="#star"/><g id="grp" fill-rule="evenodd"><polygon points="60,10 100,105 15,45 105,45 20,105" fill="#d33"/></g></g></svg>"##;
+        let sym_doc = svg_to_document(sym_svg);
+        assert_eq!(sym_doc.symbols.len(), 1);
+        let Element::Path(sp) = &sym_doc.symbols[0] else { panic!("expected Path symbol master"); };
+        assert_eq!(sp.fill_rule, FillRule::EvenOdd);
+        let Element::Layer(layer) = &sym_doc.layers[0] else { panic!("expected Layer"); };
+        let Element::Group(grp) = layer.children[1].as_ref() else { panic!("expected Group"); };
+        let Element::Path(gp) = grp.children[0].as_ref() else { panic!("expected Path inside Group"); };
+        assert_eq!(gp.fill_rule, FillRule::EvenOdd);
+    }
+
+    #[test]
+    fn missing_stroke_gradient_url_paints_none_or_fallback() {
+        let first_rect = |body: &str| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="60" height="60">{body}</svg>"#);
+            let doc = svg_to_document(&svg);
+            let Element::Layer(l) = &doc.layers[0] else { panic!("layer") };
+            let Element::Rect(r) = &*l.children[0] else { panic!("rect") };
+            r.clone()
+        };
+        for stroke_val in ["url(#no)", "url(#no) none", "url(#no) transparent"] {
+            let r = first_rect(&format!(
+                r#"<rect x="5" y="5" width="40" height="40" fill="none" stroke="{stroke_val}" stroke-width="6"/>"#
+            ));
+            assert!(r.stroke.is_none(), "{stroke_val} must not paint a black stroke: {:?}", r.stroke);
+            assert!(r.stroke_gradient.is_none());
+        }
+        let r_fb = first_rect(r#"<rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#no) red" stroke-width="6"/>"#);
+        assert_eq!(r_fb.stroke.as_ref().map(|s| s.color.to_rgba()), Some((1.0, 0.0, 0.0, 1.0)));
+        assert!(r_fb.stroke_gradient.is_none());
+
+        let r_real = first_rect(
+            r#"<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#g)" stroke-width="6"/>"#,
+        );
+        assert_eq!(r_real.stroke.as_ref().map(|s| s.color.to_rgba()), Some((0.0, 0.0, 0.0, 1.0)));
+        assert!(r_real.stroke_gradient.is_some());
+
+        let jas_grad = r#"{&quot;angle&quot;:0.0,&quot;aspect_ratio&quot;:100.0,&quot;dither&quot;:false,&quot;method&quot;:&quot;classic&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0},{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}"#;
+        let r_jas = first_rect(&format!(
+            r#"<rect jas:stroke-gradient="{jas_grad}" x="5" y="5" width="40" height="40" fill="none" stroke="url(#no)" stroke-width="6"/>"#
+        ));
+        assert!(r_jas.stroke.is_some() && r_jas.stroke_gradient.is_some());
+    }
+
+    #[test]
+    fn doctype_names_match_chrome_and_keep_qname_controls() {
+        let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
+        // Chrome opens <!DOCTYPE a:b>, <!DOCTYPE a:b:c>, <!ELEMENT a:b:c ANY>, and <!ATTLIST svg>
+        for ok in [
+            format!(r#"<!DOCTYPE a:b><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE a:b:c><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ELEMENT a:b:c ANY>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ATTLIST svg>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg[]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY % p "">%p;]><svg {ns}><rect width="10" height="10"/></svg>"#),
+        ] {
+            let doc = try_svg_to_document(&ok).unwrap_or_else(|| panic!("must open: {ok}"));
+            let Element::Layer(l) = &doc.layers[0] else { panic!("layer") };
+            assert_eq!(l.children.len(), 1, "expected 1 rect: {ok}");
+        }
+        // Refused: invalid names inside DOCTYPE / subset declarations & PIs
+        for bad in [
+            format!(r#"<!DOCTYPE 1a><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE ><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE []><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY a:b "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY 1a "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY % :a "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY %a "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!NOTATION a: SYSTEM "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ELEMENT 1a ANY>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ATTLIST svg 1a CDATA #IMPLIED>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ATTLIST svg ok (x|y) "x" 1a CDATA #IMPLIED>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<?a:b x?>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<?xml x?>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!FOO bar>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+        ] {
+            assert!(try_svg_to_document(&bad).is_none(), "must refuse: {bad}");
+        }
     }
 }

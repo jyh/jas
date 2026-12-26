@@ -220,7 +220,21 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 536)
+    _each_twin(SPELLINGS_PATH, 540)
+
+
+def test_a_stroke_with_a_pattern_keeps_its_line():
+    """Row 900: a pattern is not read, and its line stays, in black; a link to nothing has none."""
+    src = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg">'
+        '<defs><g><pattern id="p 1" width="4" height="4"/></g><s:pattern id="q"/></defs>'
+        '<rect width="40" height="40" stroke-width="12" stroke="url(#p%201)"/><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/><rect width="40" height="40" stroke-width="12" stroke="url(#no)"/></svg>'
+    )
+    said = [e.stroke and (e.stroke.color.to_rgba(), e.stroke.width) for e in svg_to_document(src).layers[0].children if hasattr(e, "stroke")]
+    assert said == [((0.0, 0.0, 0.0, 1.0), 9.0), ((0.0, 0.0, 0.0, 1.0), 9.0), None]
+    # The next file does not see the patterns of this one.
+    after = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/></svg>'
+    assert svg_to_document(after).layers[0].children[0].stroke is None
 
 
 def test_text_range_translucent_color_folds_alpha_into_opacity():
@@ -735,4 +749,93 @@ def test_xlink_href_resolved_by_namespace_uri():
         for ch in getattr(el, "children", ()):
             stack.append(ch)
     assert found_ref is not None and found_ref.target == "r"
+
+
+def test_polygon_and_polyline_fill_rule_evenodd():
+    """Item 190: fill-rule='evenodd' on <polygon>/<polyline> lowers to evenodd Path and round-trips through save."""
+    from geometry.element import ClosePath, FillRule, LineTo, MoveTo, Path, Polygon, Polyline, Rect
+    from geometry.svg import document_to_svg, svg_to_document, svg_unread_parts
+
+    pg_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">'
+        '<polygon points="60,10 100,105 15,45 105,45 20,105" fill="#d33" fill-rule="evenodd"/>'
+        '</svg>'
+    )
+    assert svg_unread_parts(pg_svg) == []
+    pg_doc = svg_to_document(pg_svg)
+    pg_el = pg_doc.layers[0].children[0]
+    assert isinstance(pg_el, Path)
+    assert pg_el.fill_rule == FillRule.EVENODD
+    assert isinstance(pg_el.d[0], MoveTo) and isinstance(pg_el.d[-1], ClosePath) and len(pg_el.d) == 6
+    pg_saved = document_to_svg(pg_doc)
+    assert 'fill-rule="evenodd"' in pg_saved
+    pg_rt = svg_to_document(pg_saved).layers[0].children[0]
+    assert isinstance(pg_rt, Path) and pg_rt.fill_rule == FillRule.EVENODD and isinstance(pg_rt.d[-1], ClosePath)
+
+    pl_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">'
+        '<polyline points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="#115" stroke-width="4" fill-rule="evenodd"/>'
+        '</svg>'
+    )
+    assert svg_unread_parts(pl_svg) == []
+    pl_doc = svg_to_document(pl_svg)
+    pl_el = pl_doc.layers[0].children[0]
+    assert isinstance(pl_el, Path)
+    assert pl_el.fill_rule == FillRule.EVENODD
+    assert isinstance(pl_el.d[0], MoveTo) and isinstance(pl_el.d[-1], LineTo) and len(pl_el.d) == 5
+    pl_saved = document_to_svg(pl_doc)
+    assert 'fill-rule="evenodd"' in pl_saved
+    assert "Z" not in pl_saved
+    pl_rt = svg_to_document(pl_saved).layers[0].children[0]
+    assert isinstance(pl_rt, Path) and pl_rt.fill_rule == FillRule.EVENODD and not any(isinstance(c, ClosePath) for c in pl_rt.d)
+
+    # Nonzero / omitted fill-rule stays Polygon / Polyline.
+    keep_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">'
+        '<polygon points="0,0 10,0 10,10" fill="#d33" fill-rule="nonzero"/>'
+        '<polyline points="0,0 10,0 10,10" fill="#d33"/>'
+        '</svg>'
+    )
+    keep_kids = svg_to_document(keep_svg).layers[0].children
+    assert isinstance(keep_kids[0], Polygon)
+    assert isinstance(keep_kids[1], Polyline)
+
+    # Empty and single-point evenodd polygon/polyline do not crash.
+    edge_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">'
+        '<polygon points="" fill-rule="evenodd"/>'
+        '<polyline points="" fill-rule="evenodd"/>'
+        '<polygon points="10,20" fill-rule="evenodd"/>'
+        '<polyline points="10,20" fill-rule="evenodd"/>'
+        '</svg>'
+    )
+    edge_kids = svg_to_document(edge_svg).layers[0].children
+    assert all(isinstance(k, Path) and k.fill_rule == FillRule.EVENODD for k in edge_kids)
+    assert len(edge_kids[0].d) == 0 and len(edge_kids[1].d) == 0
+    assert len(edge_kids[2].d) == 2 and isinstance(edge_kids[2].d[0], MoveTo) and isinstance(edge_kids[2].d[1], ClosePath)
+    assert len(edge_kids[3].d) == 1 and isinstance(edge_kids[3].d[0], MoveTo)
+
+    # Inside <clipPath>, clip-rule (default nonzero) still overrides fill-rule="evenodd".
+    clip_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">'
+        '<defs><clipPath id="c"><polygon points="60,10 100,105 15,45 105,45 20,105" fill-rule="evenodd"/></clipPath></defs>'
+        '<rect width="120" height="120" fill="#d33" clip-path="url(#c)"/>'
+        '</svg>'
+    )
+    clipped = svg_to_document(clip_svg).layers[0].children[0]
+    assert isinstance(clipped, Rect) and clipped.mask is not None
+    clip_shape = clipped.mask.subtree
+    assert isinstance(clip_shape, Path) and clip_shape.fill_rule == FillRule.NONZERO
+
+    # Live <defs> polygon master with fill-rule="evenodd" keeps evenodd on the symbol master.
+    sym_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">'
+        '<defs><polygon id="star" points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="none" fill-rule="evenodd"/></defs>'
+        '<use href="#star"/>'
+        '</svg>'
+    )
+    sym_doc = svg_to_document(sym_svg)
+    assert len(sym_doc.symbols) == 1
+    assert isinstance(sym_doc.symbols[0], Path) and sym_doc.symbols[0].fill_rule == FillRule.EVENODD
+
 

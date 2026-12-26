@@ -161,7 +161,7 @@ def test_broken_xml_corpus():
     with open(BROKEN_XML_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) == 112
+    assert len(cases) == 149
     notice = data["refused_notice"]
     for case in cases:
         name = case["name"]
@@ -288,8 +288,11 @@ def test_a_refused_pasted_svg_says_so():
         name = case["name"]
         params = op_mod.paste_refused_notice_params(case["svg"])
         if not case["well_formed"]:
-            assert params is not None, f"{name}: expected paste notice params"
-            assert said(params) == want["lines"], name
+            if case.get("paste_as_svg", True):
+                assert params is not None, f"{name}: expected paste notice params"
+                assert said(params) == want["lines"], name
+            else:
+                assert params is None, f"{name}: expected no paste notice params"
         else:
             assert params is None, f"{name}: well-formed SVG must not show refused notice"
 
@@ -339,3 +342,33 @@ def test_old_jas_svg_with_bad_xml_char_keeps_miter_and_unread_parts():
     assert doc.layers[0].children[0].stroke.miter_limit == 10.0
     parts, _, _ = svg_mod._svg_unread_parts_counted(old_svg)
     assert "filter" in parts, parts
+
+
+def test_external_dtd_skipped_entities_and_leading_bom():
+    """Row 893: direct Document assertions for skipped entities under an
+    external DTD (attr, text, internal ref, CDATA/builtin preserved) and
+    single leading BOM vs BOM after DOCTYPE."""
+    # Leading BOM before DOCTYPE is valid; BOM after DOCTYPE is refused.
+    ok_bom = '\ufeff<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg"><rect id="b1" width="10" height="10"/></svg>'
+    doc_bom = svg_mod.try_svg_to_document(ok_bom)
+    assert doc_bom is not None and doc_bom.layers[0].children[0].id == "b1"
+    bad_bom = '<!DOCTYPE svg>\ufeff<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
+    assert svg_mod.try_svg_to_document(bad_bom) is None
+
+    # External DTD: undeclared entities are skipped in attrs/text/internal refs,
+    # while CDATA and predefined entities stay intact.
+    attr_svg = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd"><svg xmlns="&g;http://www.w3.org/2000/svg"><rect id="&g;r1" width="10" height="10"/></svg>'
+    doc_attr = svg_mod.try_svg_to_document(attr_svg)
+    assert doc_attr is not None and doc_attr.layers[0].children[0].id == "r1"
+
+    text_svg = '<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20">a&g;b&amp;g;</text></svg>'
+    doc_text = svg_mod.try_svg_to_document(text_svg)
+    assert doc_text is not None and doc_text.layers[0].children[0].content == "ab&g;"
+
+    cdata_svg = '<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20"><![CDATA[a&g;b]]></text></svg>'
+    doc_cdata = svg_mod.try_svg_to_document(cdata_svg)
+    assert doc_cdata is not None and doc_cdata.layers[0].children[0].content == "a&g;b"
+
+    ref_svg = '<!DOCTYPE svg SYSTEM "x.dtd" [<!ENTITY a "X&b;Y">]><svg xmlns="http://www.w3.org/2000/svg"><rect id="&a;" width="10" height="10"/></svg>'
+    doc_ref = svg_mod.try_svg_to_document(ref_svg)
+    assert doc_ref is not None and doc_ref.layers[0].children[0].id == "XY"

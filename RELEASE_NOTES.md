@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A line whose paint the file does not hold is no longer drawn in black (every app)
+
+**Affects:** an opened or pasted SVG where a shape's `stroke` is a link that names nothing in the file (`url(#gone)`, alone or with `none` or `transparent` after it), or names something that is no paint; and a `fill` or a `stroke` that is a link into another file with a colour after it (`url(other.svg#g) #08f`).
+
+**Before:** the line was black, where a browser draws none. The colour after a link into another file was lost, and the shape had no paint.
+
+**Now:** such a line is not there, and the colour after the link is painted.
+
+**Not changed:** a colour after a link to nothing (`url(#gone) #08f`) paints as before. A line with a pattern, which this app does not read, stays in black, and the notice on opening names the pattern. A file that this app saved with the black line keeps it.
+
+**Pinned by** the five `r900_` pairs of `test_fixtures/svg_css/spellings.json`, each judged in Chrome.
+
 ## 2026-12-26 — A paste lands where its copy stood, in a layer that is moved or scaled too (every app)
 
 **Affects:** Copy, Cut and Paste of a shape in a turned, moved or scaled group, and a paste into a layer that has a transform of its own (many programs write one on every layer).
@@ -33,6 +45,76 @@ here.*
 **Not changed:** a paste into a layer without a transform of a shape that no group moves.
 
 **Pinned by** the `paste_into_` cases of `test_fixtures/algorithms/reparent_compose_transform.json`.
+
+## 2026-12-25 — A `<symbol>` is cut by the values its `<use>` gives it (every app)
+
+**Affects:** an opened or pasted SVG with a `<use>` of a `<symbol>` whose `overflow` holds a variable or is settled by a CSS rule that sees the `<use>`, and one whose child says `x: inherit` or `y: inherit`.
+
+**Before:** the symbol was cut, or left uncut, by the value it had before it was used. A child that inherits its place took `0` where the symbol says `x` or `y`.
+
+**Now:** the symbol gets its box after the values of its use are settled, and it hands its `x` and `y` down to such a child, matching Chrome.
+
+**Not changed:** a symbol whose `overflow` is a plain value and whose children do not inherit their place opens and saves identically.
+
+**Pinned by** the fourteen `symbol_var_overflow_`, `symbol_defs_important_` and `symbol_place_` cases of `nested_drawing.json`.
+
+## 2026-12-25 — `alignment-baseline` on text spans shifts each span to its chosen baseline (every app)
+
+**Affects:** an opened or pasted SVG whose `<text>`, `<tspan>`, `<textPath>`, or inline `<a>` sets `alignment-baseline` (as an attribute or in CSS), including beside `dominant-baseline`, `baseline-shift`, or `dy`.
+
+**Before:** `alignment-baseline` was silently dropped on import, leaving shifted spans on the parent's baseline instead of the requested one.
+
+**Now:** `alignment-baseline` is settled to the matching per-span vertical baseline shift (non-inherited unless `inherit` is specified, and overriding `dominant-baseline` when an explicit baseline keyword is given), matching Chrome.
+
+What a `<use>` says and does not hand down (`alignment-baseline`, `baseline-shift`, `overflow` and the like) no longer reaches the one shape inside it, unless that shape says `inherit`: a text used with a `baseline-shift` on its `<use>` stays on its line.
+
+**Not changed:** all other text without `alignment-baseline` opens and saves identically.
+
+**Pinned by** `alignment_baseline_tspan_keywords`, `alignment_baseline_non_inherited_and_explicit_inherit`, `alignment_baseline_with_dominant_baseline_and_baseline_shift`, `alignment_baseline_css_and_invalid_fallback`, `alignment_baseline_textpath_and_inner_tspan` and `alignment_baseline_use_and_symbol_fold_non_inherited` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-25 — Default `<mask>` regions, negative mask sizes, and `<use>` objectBoundingBox bounds (every app)
+
+Imported SVG `<mask>` elements that omit `x`, `y`, `width`, and `height` now crop to the standard `-10%`, `-10%`, `120%`, `120%` region, and masks with zero or negative width or height now hide the masked artwork instead of leaving it uncropped. Live `<use>` references now resolve their target's bounding box when clipped or masked in `objectBoundingBox` units, rather than collapsing to an empty box.
+
+## 2026-12-25 — Chained `<clipPath>` and `<mask>` crop regions wrap transformed or masked subtrees outside (every app)
+
+**Affects:** an opened or pasted SVG whose `<clipPath>` chains another `clip-path` over a transformed or already-clipped subtree, or whose `<mask>` applies an explicit `x`/`y`/`width`/`height` crop region over `maskContentUnits="objectBoundingBox"` or a transformed child.
+
+**Before:** the outer clip or crop region was attached directly onto the mask subtree, evaluating it inside the subtree's transform (doubly transforming the crop/clip) or overwriting a child's own `clip-path`.
+
+**Now:** an outer clip or mask crop wraps any transformed or already-masked subtree in a plain outer group so it applies in the surrounding coordinate space while preserving inner clips and transforms.
+
+**Not changed:** unchained `<clipPath>` elements and `<mask>` regions without transforms or inner clips open identically.
+
+**Pinned by** `clip_chain_child_own_clip_preserved` through `clip_chain_child_transform_and_clip_outside` in `test_fixtures/svg_clips/clip_paths.json` and `mask_obb_content_with_crop_wraps_outside` through `mask_usu_crop_over_transformed_elem` in `test_fixtures/svg_masks/masks_open.json`.
+
+## 2026-12-25 — `objectBoundingBox` clips, masks, and gradients ignore stroke width on groups, paths, lines, and `<use>` (every app)
+
+**Affects:** an opened or pasted SVG using `clipPathUnits="objectBoundingBox"`, `maskContentUnits="objectBoundingBox"`, `maskUnits="objectBoundingBox"`, or `gradientUnits="objectBoundingBox"` on a stroked `<g>`, `<path>`, `<line>`, or `<use>`.
+
+**Before:** the bounding box used to map `objectBoundingBox` coordinates fell through to stroke-inflated bounds on groups, paths, lines, and `<use>` instances, shifting and expanding clips, masks, and gradients by half the stroke width (and letting empty or `display="none"` child elements expand a group's box).
+
+**Now:** `objectBoundingBox` clips, masks, mask crop regions, and linear/radial gradients use the unstroked geometric bounding box (ignoring empty child groups and `display="none"` children), matching Chrome across every port while preserving painter gradient layout.
+
+**Not changed:** `userSpaceOnUse` clips, masks, and gradients, and unstroked shapes open identically.
+
+**Pinned by** `clip_obb_stroked_group` through `clip_obb_group_with_transformed_elem` in `test_fixtures/svg_clips/clip_paths.json`, `mask_obb_content_units_stroked_path` through `mask_obb_content_units_transformed_elem` in `test_fixtures/svg_masks/masks_open.json`, and `i191_linear_grad_obb_stroked_path_fill` through `i191_linear_grad_obb_use_inheriting_stroked_path` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-25 — `fill-rule="evenodd"` on polygons and polylines is kept when opening and saving SVG (every app)
+
+**Affects:** an opened or pasted SVG in which a `<polygon>` or `<polyline>` uses `fill-rule="evenodd"` directly, through CSS, inherited from an ancestor, or via `<use>`.
+
+**Before:** `fill-rule="evenodd"` on `<polygon>` and `<polyline>` was ignored, so self-intersecting stars and similar shapes filled solid under the nonzero rule instead of leaving even-odd holes.
+
+**Now:** even-odd polygons and polylines are imported as even-odd paths (closed for polygons, open for polylines so strokes stay open) and saved with `fill-rule="evenodd"`, matching Chrome.
+
+**Not changed:** polygons and polylines with `fill-rule="nonzero"` or no `fill-rule`, and `clip-rule` precedence inside `<clipPath>`.
+
+**Pinned by** `item190_polygon_fill_rule_evenodd` and `item190_polyline_fill_rule_evenodd` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-25 — A `<use>` inside an empty-id `<defs>` wrapper now draws when opened (every app)
+
+Opening an SVG whose `<defs>` holds a wrapper with an empty `id=""` around a referenced child previously dropped the wrapper and left the `<use>` blank. Every app now treats empty-id `<defs>` children as unnamed, expanding the referenced child so it renders as in Chrome, and ignores unnamed `<defs>` children consistently.
 
 ## 2026-12-25 — A text from another program with an unusual `text-transform` keeps its place when opened (every app)
 

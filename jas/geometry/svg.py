@@ -237,17 +237,20 @@ def _layer_color_attr(color: str | None) -> str:
 
 
 # An attribute value is double-quoted, so double quotes must be escaped too.
-_QUOTE = {'"': "&quot;"}
+# Carriage returns must be written as `&#13;`, because XML 1.0 §2.11 normalizes
+# raw CR / CRLF to LF on read.
+_QUOTE = {'"': "&quot;", "\r": "&#13;"}
 
 
 def _link_to(target: str) -> str:
     """The `#id` of a saved link, such that :func:`_link_fragment_id` (and a
     browser) reads the id back: a `%` before two hex digits would be decoded,
-    and a space at the end would be trimmed. Every other id is written as it is.
+    a CR is preserved as `&#13;` in `id="..."` (so `%0D` in the URL), and a
+    space at the end would be trimmed. Every other id is written as it is.
     Mirrors Rust ``link_to``."""
-    link = re.sub(r"%(?=[0-9A-Fa-f]{2})", "%25", target)
-    if link.endswith((" ", "\t", "\n", "\r")):
-        link = link[:-1] + "%20"  # XML reads a tab or a line end in an id as a space
+    link = re.sub(r"%(?=[0-9A-Fa-f]{2})", "%25", target).replace("\r", "%0D")
+    if link.endswith((" ", "\t", "\n")):
+        link = link[:-1] + "%20"  # XML reads a tab or LF in an id as a space
     return "#" + _escape_xml(link)
 
 
@@ -2225,7 +2228,7 @@ def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
         val = node.get("fill")
     if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
-    if _paint_url_id(val) is not None:
+    if _split_paint_url(val) is not None:
         fb = _paint_fallback(val)
         if not fb or _ascii_lower(fb) == "none":
             return None
@@ -2242,7 +2245,9 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         val = node.get("stroke")
     if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
-    if _paint_url_id(val) is not None:
+    if _split_paint_url(val) is not None:
+        # Black holds the line's width for a gradient, or for a pattern, which is
+        # not read; `_apply_gradient_attrs` takes it off where the link names nothing.
         fb = _paint_fallback(val)
         c = (_parse_color(fb) if fb and _ascii_lower(fb) != "none" else None) or RgbColor(0.0, 0.0, 0.0)
     else:
@@ -2385,6 +2390,8 @@ _STD_GRADIENT_INHERITED = (
 )
 
 _ACTIVE_STD_GRADIENTS: dict[str, dict] = {}
+# The ids of the file's patterns, which are not read (row 900).
+_ACTIVE_PATTERNS: set[str] = set()
 
 
 def _absolute_length_px(s: str) -> float | None:
@@ -2836,6 +2843,113 @@ def _gradient_bbox(elem: Element) -> tuple[float, float, float, float]:
     return elem.bounds()
 
 
+def _rect_to_aabb(r: tuple[float, float, float, float] | None) -> tuple[float, float, float, float] | None:
+    if r is None:
+        return None
+    return (r[0], r[1], r[0] + r[2], r[1] + r[3])
+
+
+def _aabb_to_rect(b: tuple[float, float, float, float] | None) -> tuple[float, float, float, float]:
+    if b is None:
+        return (0.0, 0.0, 0.0, 0.0)
+    return (b[0], b[1], b[2] - b[0], b[3] - b[1])
+
+
+def _transform_obb_aabb(
+    b: tuple[float, float, float, float] | None, tf: Transform | None
+) -> tuple[float, float, float, float] | None:
+    if b is None or tf is None:
+        return b
+    x0, y0, x1, y1 = b
+    pts = (
+        tf.apply_point(x0, y0),
+        tf.apply_point(x1, y0),
+        tf.apply_point(x0, y1),
+        tf.apply_point(x1, y1),
+    )
+    return (
+        min(p[0] for p in pts),
+        min(p[1] for p in pts),
+        max(p[0] for p in pts),
+        max(p[1] for p in pts),
+    )
+
+
+def _union_aabb(
+    a: tuple[float, float, float, float] | None,
+    b: tuple[float, float, float, float] | None,
+) -> tuple[float, float, float, float] | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
+def _leaf_object_bbox(elem: Element) -> tuple[float, float, float, float] | None:
+    if isinstance(elem, Rect):
+        return (elem.x, elem.y, elem.width, elem.height) if elem.width > 0.0 and elem.height > 0.0 else None
+    if isinstance(elem, Circle):
+        return (elem.cx - elem.r, elem.cy - elem.r, elem.r * 2.0, elem.r * 2.0) if elem.r > 0.0 else None
+    if isinstance(elem, Ellipse):
+        if elem.rx <= 0.0 or elem.ry <= 0.0:
+            return None
+        return (elem.cx - elem.rx, elem.cy - elem.ry, elem.rx * 2.0, elem.ry * 2.0)
+    if isinstance(elem, Line):
+        return (min(elem.x1, elem.x2), min(elem.y1, elem.y2), abs(elem.x2 - elem.x1), abs(elem.y2 - elem.y1))
+    if isinstance(elem, (Polyline, Polygon)):
+        if not elem.points:
+            return None
+        xs = [p[0] for p in elem.points]
+        ys = [p[1] for p in elem.points]
+        return (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+    if isinstance(elem, Path):
+        return _path_bounds(elem.d) if elem.d else None
+    if isinstance(elem, TextPath):
+        return _path_bounds(elem.d) if elem.d else None
+    if isinstance(elem, Text):
+        if not (elem.width > 0.0 and elem.height > 0.0) and not elem.content and all(not s.content for s in elem.tspans):
+            return None
+        return elem.bounds()
+    if isinstance(elem, CompoundShape):
+        from geometry.live import DEFAULT_PRECISION, bounds_of_polygon_set
+        ps = elem.evaluate(DEFAULT_PRECISION)
+        return bounds_of_polygon_set(ps) if any(ps) else None
+    return None
+
+
+def _object_bounding_box(elem: Element) -> tuple[float, float, float, float]:
+    """Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
+    coordinate space. A container's box is the union of its children's boxes,
+    each mapped level-by-level into its parent (a box of boxes, matching
+    Chrome 159 `getBBox()`; iterative for deep groups)."""
+    order: list[tuple[Element, int]] = [(elem, -1)]
+    i = 0
+    while i < len(order):
+        cur = order[i][0]
+        if isinstance(cur, (Group, Layer)):
+            order.extend((c, i) for c in cur.children)
+        elif isinstance(cur, TransformedElem):
+            order.append((cur.child, i))
+        i += 1
+    boxes: list[tuple[float, float, float, float] | None] = [None] * len(order)
+    for k in range(len(order) - 1, -1, -1):
+        cur, up = order[k]
+        if not isinstance(cur, (Group, Layer, TransformedElem)):
+            boxes[k] = _rect_to_aabb(_leaf_object_bbox(cur))
+        box = boxes[k]
+        if up < 0:
+            break
+        if box is None or getattr(cur, "visibility", Visibility.PREVIEW) == Visibility.INVISIBLE:
+            continue
+        box = _transform_obb_aabb(box, getattr(cur, "transform", None))
+        parent = order[up][0]
+        if isinstance(parent, TransformedElem):
+            box = _transform_obb_aabb(box, parent.matrix)
+        boxes[up] = _union_aabb(boxes[up], box)
+    return _aabb_to_rect(boxes[0])
+
+
 def _has_empty_object_bbox(elem: Element) -> bool:
     """Whether `elem`'s unstroked geometric objectBoundingBox has zero width or
     height (SVG 2 / Chrome 159: objectBoundingBox paint servers cannot apply
@@ -2911,6 +3025,7 @@ def _resolve_std_gradient(
     defn: dict,
     bbox: tuple[float, float, float, float] | None,
     empty_obb: bool = False,
+    obb_bbox: tuple[float, float, float, float] | None = None,
 ) -> tuple[str, object]:
     """Single reader for standard SVG gradients shared by shapes and text
     (Row 606, Row 677, Row 740). Returns `(kind, payload)` where `kind` is:
@@ -2969,7 +3084,8 @@ def _resolve_std_gradient(
             sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
             return ("first_stop", sol) if sol is not None else ("empty", None)
         bx, by, bw, bh = bbox
-        a = own if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+        ox, oy, ow, oh = obb_bbox if obb_bbox is not None else bbox
+        a = own if user_space else Transform(a=ow, b=0.0, c=0.0, d=oh, e=ox, f=oy).multiply(own)
         q0 = a.apply_point(gx0, gy0)
         q1 = a.apply_point(gx1, gy1)
         det = a.a * a.d - a.b * a.c
@@ -3023,7 +3139,8 @@ def _resolve_std_gradient(
         sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
         return ("first_stop", sol) if sol is not None else ("empty", None)
     bx, by, bw, bh = bbox
-    m = own if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+    ox, oy, ow, oh = obb_bbox if obb_bbox is not None else bbox
+    m = own if user_space else Transform(a=ow, b=0.0, c=0.0, d=oh, e=ox, f=oy).multiply(own)
 
     place: dict[str, float] = {}
     half = max(bw, bh) / 2.0
@@ -3085,7 +3202,12 @@ def _parse_jas_gradient_attr(node: ET.Element, name: str) -> Gradient | None:
         return None
 
 
-def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element) -> Element:
+def _apply_gradient_attrs(
+    node: ET.Element,
+    here: dict[str, str],
+    elem: Element,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> Element:
     """Attach `jas:fill-gradient` / `jas:stroke-gradient` (lossless record wins)
     or fall back to standard SVG `url(#id)` gradients (mirroring Rust
     `svg::apply_gradient_attrs`)."""
@@ -3095,26 +3217,30 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
     if not is_text and not hasattr(elem, "fill_gradient") and not hasattr(elem, "stroke_gradient"):
         return elem
     bbox: tuple[float, float, float, float] | None = None
+    obb_bbox: tuple[float, float, float, float] | None = None
     empty_obb: bool | None = None
 
     def _std(prop: str, text_no_slot: bool = False) -> tuple[str, object, str] | None:
-        nonlocal bbox, empty_obb
-        if not _ACTIVE_STD_GRADIENTS:
-            return None
+        nonlocal bbox, obb_bbox, empty_obb
         raw = here.get(prop)
         if not raw:
             return None
         raw = _resolve_paint_current_color(raw, here.get("color", "rgb(0,0,0)"))
-        gid = _paint_url_id(raw)
-        if not gid or gid not in _ACTIVE_STD_GRADIENTS:
+        if _split_paint_url(raw) is None:
             return None
+        gid = _paint_url_id(raw)
+        if gid not in _ACTIVE_STD_GRADIENTS:
+            # The colour after the link, or nothing. A pattern is there and is not
+            # read: its line stays, in black.
+            return None if gid in _ACTIVE_PATTERNS else ("fallback", None, raw)
         if text_no_slot:
             kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
             return (kind, payload, raw)
         if bbox is None:
             bbox = _gradient_bbox(elem)
+            obb_bbox = target_obb if target_obb is not None else _object_bounding_box(elem)
             empty_obb = _has_empty_object_bbox(elem)
-        kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], bbox, bool(empty_obb))
+        kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], bbox, bool(empty_obb), obb_bbox)
         return (kind, payload, raw)
 
     if hasattr(elem, "fill_gradient"):
@@ -3588,9 +3714,9 @@ def _parse_text_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         val = node.get("stroke")
     if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
-    gid = _paint_url_id(val)
     stop_alpha = 1.0
-    if gid is not None:
+    if _split_paint_url(val) is not None:
+        gid = _paint_url_id(val)
         if gid in _ACTIVE_STD_GRADIENTS:
             kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
             if kind in ("solid", "first_stop") and payload is not None:
@@ -3633,8 +3759,8 @@ def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -
         low = _ascii_lower(_trim_svg_ws(raw_stroke))
         if low in ("none", "transparent"):
             return "none"
-        gid = _paint_url_id(raw_stroke)
-        if gid is not None:
+        if _split_paint_url(raw_stroke) is not None:
+            gid = _paint_url_id(raw_stroke)
             if gid in _ACTIVE_STD_GRADIENTS:
                 kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
                 if kind in ("solid", "first_stop") and payload is not None:
@@ -3768,7 +3894,7 @@ def _parse_tspan(node, parent_px: float = 16.0, parent_stroke: Stroke | None = N
         tspan_fill = "none"
     else:
         tspan_fill = _parse_text_fill(node)
-        if tspan_fill is None and _paint_url_id(raw_fill) is not None and _is_valid_paint_value(raw_fill):
+        if tspan_fill is None and _split_paint_url(raw_fill) is not None and _is_valid_paint_value(raw_fill):
             tspan_fill = "none"
     tspan_stroke = _parse_tspan_stroke(node, parent_stroke)
     font_family = node.get("font-family")
@@ -4044,6 +4170,8 @@ def _text_anchor_from_attr(v: str | None) -> str:
 
 _ACTIVE_CLIP_PATHS: dict[str, ET.Element] = {}
 _ACTIVE_SAVED_MASKS: dict[str, ET.Element] = {}
+_ACTIVE_BY_ID: dict[str, ET.Element] = {}
+_TARGET_AABBS: dict[str, tuple[float, float, float, float] | None] = {}
 _VISITING_CLIPS: set[str] = set()
 _VISITING_MASKS: set[str] = set()
 
@@ -4133,7 +4261,22 @@ def _normalize_clip_element(elem: Element, clip_rule: FillRule) -> Element:
     return dataclasses.replace(elem, **kw)
 
 
-def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
+def _mask_outside(subtree: Element, mask: Mask) -> Element:
+    """``mask`` laid over ``subtree`` in the space AROUND it. A mask that an
+    element holds is read inside that element's own transform, and an element
+    holds one mask: either one wraps it in a plain group first."""
+    if (getattr(subtree, "mask", None) is None
+            and getattr(subtree, "transform", None) is None
+            and not isinstance(subtree, TransformedElem)):
+        return with_mask(subtree, mask)
+    return Group(children=(subtree,), mask=mask)
+
+
+def _resolve_clip_path(
+    clip_id: str,
+    target: Element,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> Mask | None:
     cp_node = _ACTIVE_CLIP_PATHS.get(clip_id)
     if cp_node is None or clip_id in _VISITING_CLIPS:
         return None
@@ -4169,7 +4312,10 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
         _USER_UNIT_SCALE = prev_scale
 
         if is_obb:
-            bx, by, bw, bh = _gradient_bbox(target)
+            bx, by, bw, bh = target_obb if target_obb is not None else _object_bounding_box(target)
+            if not (bw > 0.0 and bh > 0.0):
+                return Mask(subtree=Group(children=()), clip=True, invert=False,
+                            disabled=False, linked=True, unlink_transform=None)
             b_mat = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by)
             combined_tf = cp_transform.multiply(b_mat) if cp_transform is not None else b_mat
         else:
@@ -4186,9 +4332,9 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
         if parent_clip_val:
             parent_cid = _clip_path_url_id(parent_clip_val)
             if parent_cid:
-                parent_mask = _resolve_clip_path(parent_cid, target)
+                parent_mask = _resolve_clip_path(parent_cid, target, target_obb)
                 if parent_mask is not None:
-                    subtree = with_mask(subtree, parent_mask)
+                    subtree = _mask_outside(subtree, parent_mask)
 
         return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
                     linked=True, unlink_transform=None)
@@ -4248,18 +4394,21 @@ def _recolor_alpha_mask_element(elem: Element) -> Element:
     return elem
 
 
-def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float, float, float, float] | None:
-    if not any(m_node.get(k) is not None for k in ("x", "y", "width", "height")):
-        return None
+def _resolve_mask_crop_rect(
+    m_node: ET.Element,
+    target: Element,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> tuple[float, float, float, float] | None:
     usu = m_node.get("maskUnits") == "userSpaceOnUse"
     # `_settle_place` made each one a number.
     x, y, w, h = (_parse_svg_number_strict(m_node.get(k) or "") or 0.0 for k in ("x", "y", "width", "height"))
     if usu:
         rx, ry, rw, rh = _pt(x), _pt(y), _pt(w), _pt(h)
     else:
-        bx, by, bw, bh = _gradient_bbox(target)
+        bx, by, bw, bh = target_obb if target_obb is not None else _object_bounding_box(target)
         rx, ry, rw, rh = bx + x * bw, by + y * bh, w * bw, h * bh
-    return (rx, ry, rw, rh) if (rw >= 0.0 and rh >= 0.0) else None
+    # A region with no width or no height, or less than none, shows nothing of what it masks.
+    return (rx, ry, rw, rh) if (rw > 0.0 and rh > 0.0) else (rx, ry, 0.0, 0.0)
 
 
 def _transformed_element_bounds(elem: Element) -> tuple[float, float, float, float]:
@@ -4686,7 +4835,13 @@ def _mask_url_id(raw: str) -> str | None:
     return found
 
 
-def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = False, mask_mode: str | None = None) -> Mask | None:
+def _resolve_mask_node(
+    mask_id: str,
+    target: Element,
+    force_disabled: bool = False,
+    mask_mode: str | None = None,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> Mask | None:
     m_node = _ACTIVE_SAVED_MASKS.get(mask_id)
     if m_node is None or mask_id in _VISITING_MASKS:
         return None
@@ -4723,7 +4878,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         # child elements inside `<mask>` carry their own transforms.
         is_obb = m_node.get("maskContentUnits") == "objectBoundingBox"
         if is_obb:
-            bx, by, bw, bh = _gradient_bbox(target)
+            bx, by, bw, bh = target_obb if target_obb is not None else _object_bounding_box(target)
             if not (bw > 0.0 and bh > 0.0):
                 return Mask(subtree=Group(children=()), clip=True, invert=False,
                             disabled=False, linked=True, unlink_transform=None)
@@ -4756,7 +4911,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         else:
             subtree = Group(children=tuple(children), transform=combined_tf)
 
-        crop = _resolve_mask_crop_rect(m_node, target)
+        crop = _resolve_mask_crop_rect(m_node, target, target_obb)
         if crop is not None:
             rx, ry, rw, rh = crop
             sx, sy, sw, sh = _transformed_element_bounds(subtree)
@@ -4765,10 +4920,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
                     subtree=Rect(x=rx, y=ry, width=rw, height=rh,
                                  fill=Fill(color=RgbColor(1.0, 1.0, 1.0, 1.0), opacity=1.0)),
                     clip=True, invert=False, disabled=False, linked=True, unlink_transform=None)
-                if getattr(subtree, "mask", None) is not None:
-                    subtree = Group(children=(subtree,), mask=crop_mask)
-                else:
-                    subtree = with_mask(subtree, crop_mask)
+                subtree = _mask_outside(subtree, crop_mask)
 
         return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
                     linked=True, unlink_transform=None)
@@ -4881,14 +5033,18 @@ def _resolve_vp_clip(node: ET.Element, elem: Element) -> Mask | None:
     )
 
 
-def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
+def _apply_clip_and_mask_attrs(
+    node: ET.Element,
+    elem: Element,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> Element:
     styles = _inline_style_map(node)
     clip_val = styles.get("clip-path") or node.get("clip-path")
     explicit_clip: Mask | None = None
     if clip_val:
         cid = _clip_path_url_id(clip_val)
         if cid:
-            explicit_clip = _resolve_clip_path(cid, elem)
+            explicit_clip = _resolve_clip_path(cid, elem, target_obb)
     vp_clip = _resolve_vp_clip(node, elem)
     if vp_clip is not None and explicit_clip is not None:
         clip_mask: Mask | None = dataclasses.replace(
@@ -4902,13 +5058,13 @@ def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
     if jas_mask_val:
         mid = _paint_url_id(jas_mask_val)
         if mid:
-            saved_mask = _resolve_mask_node(mid, elem, force_disabled=True)
+            saved_mask = _resolve_mask_node(mid, elem, force_disabled=True, target_obb=target_obb)
     elif std_mask_val:
         mid = _mask_url_id(std_mask_val)
         if mid:
             raw_mm = _ascii_lower(_trim_svg_ws(node.get("mask-mode") or ""))
             mm = raw_mm if raw_mm in ("alpha", "luminance", "match-source") else None
-            saved_mask = _resolve_mask_node(mid, elem, force_disabled=False, mask_mode=mm)
+            saved_mask = _resolve_mask_node(mid, elem, force_disabled=False, mask_mode=mm, target_obb=target_obb)
     if clip_mask is None and saved_mask is None:
         if (
             isinstance(elem, (Group, Layer))
@@ -4938,18 +5094,35 @@ def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
                  visibility=vis, blend_mode=bm, mask=saved_mask, id=None)
 
 
-def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
-    """Parse an SVG XML element into a document Element, blending and hidden as
-    the node says (`_kept_attrs`)."""
+def _parse_element_with_obb(
+    node: ET.Element, inherited: dict[str, str] | None = None
+) -> tuple[Element, tuple[float, float, float, float] | None] | None:
+    """Parse an SVG XML element alongside its import-time unstroked local AABB
+    for parent `objectBoundingBox` resolution (counting `visibility="hidden"` /
+    `"collapse"` while excluding `display="none"` and zero-size shapes)."""
     inh = inherited or {}
-    elem = _parse_element_body(node, inh)
-    if elem is None:
+    parsed = _parse_element_body_with_obb(node, inh)
+    if parsed is None:
         return None
-    elem = _apply_gradient_attrs(node, _resolve_node_paint(node, inh), elem)
+    elem, own_aabb = parsed
+    own_rect = _aabb_to_rect(own_aabb)
+    elem = _apply_gradient_attrs(node, _resolve_node_paint(node, inh), elem, own_rect)
     mode, visibility = _blend_mode(node), _visibility(node)
     if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
         elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
-    return _apply_clip_and_mask_attrs(node, elem)
+    elem = _apply_clip_and_mask_attrs(node, elem, own_rect)
+    counts = (
+        getattr(elem, "visibility", Visibility.PREVIEW) != Visibility.INVISIBLE
+        or node.get(_CSS_HIDDEN_ATTR) == "1"
+    )
+    return (elem, own_aabb if counts else None)
+
+
+def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
+    """Parse an SVG XML element into a document Element, blending and hidden as
+    the node says (`_kept_attrs`)."""
+    res = _parse_element_with_obb(node, inherited)
+    return res[0] if res is not None else None
 
 
 def _text_path_commands(node: ET.Element) -> tuple[PathCommand, ...]:
@@ -4964,6 +5137,166 @@ def _text_path_commands(node: ET.Element) -> tuple[PathCommand, ...]:
         ):
             d = map_path_commands(d, path_tf)
     return d
+
+
+def _target_aabb(target: str) -> tuple[float, float, float, float] | None:
+    """The box of what a live copy points at, in the space the copy is written in: the
+    original with its own transform. None where it points at nothing, or at itself."""
+    if target in _TARGET_AABBS:
+        return _TARGET_AABBS[target]
+    _TARGET_AABBS[target] = None
+    node = _ACTIVE_BY_ID.get(target)
+    if node is None:
+        return None
+    parsed = _parse_element_with_obb(node)
+    if parsed is not None and parsed[1] is not None:
+        _TARGET_AABBS[target] = _transform_obb_aabb(parsed[1], getattr(parsed[0], "transform", None))
+    return _TARGET_AABBS[target]
+
+
+def _parse_element_body_with_obb(
+    node: ET.Element, inherited: dict[str, str]
+) -> tuple[Element, tuple[float, float, float, float] | None] | None:
+    if _strip_ns(node.tag) != "g":
+        elem = _parse_element_body(node, inherited)
+        if elem is None:
+            return None
+        if isinstance(elem, ReferenceElem):
+            return (elem, _transform_obb_aabb(_target_aabb(elem.target), elem.instance_transform))
+        return (elem, _rect_to_aabb(_leaf_object_bbox(elem)))
+    here = _resolve_node_paint(node, inherited)
+    opacity = _parse_opacity(node)
+    transform = _parse_transform(node)
+    name = (node.get(f"{{{_INKSCAPE_NS}}}label")
+            or node.get("inkscape:label"))
+    if not name:
+        for child in node:
+            if _strip_ns(child.tag) == "title" and child.text:
+                name = child.text
+                break
+    eid = node.get("id") or None
+    locked = _jas_get(node, "locked") == "true"
+    live = _kept_live(node, id=eid, name=name, locked=locked, opacity=opacity, transform=transform)
+    if live is not None:
+        return (live, _rect_to_aabb(_leaf_object_bbox(live)))
+    if node.get("data-jas-live") == "transformed":
+        for child in node:
+            if _strip_ns(child.tag) == "g" and child.get("data-jas-transformed-source") == "true":
+                src_pairs = [
+                    p for sc in child
+                    if _strip_ns(sc.tag) != "title"
+                    and (p := _parse_element_with_obb(sc, {})) is not None
+                ]
+                if len(src_pairs) == 1:
+                    src_elem, src_obb = src_pairs[0]
+                    mat = _parse_matrix_attr(node, "data-jas-matrix")
+                    matrix = mat if mat is not None else (transform if transform is not None else Transform())
+                    own = _parse_matrix_attr(node, "data-jas-own-transform")
+                    if own is None:
+                        own = transform
+                    scale_strokes = node.get("data-jas-scale-strokes") == "true"
+                    wrap_id = eid
+                    if wrap_id is None and getattr(src_elem, "id", None) is not None:
+                        wrap_id = src_elem.id
+                        src_elem = dataclasses.replace(src_elem, id=None)
+                    t_elem = TransformedElem(
+                        child=src_elem,
+                        matrix=matrix,
+                        scale_strokes=scale_strokes,
+                        id=wrap_id,
+                        name=name,
+                        opacity=opacity,
+                        transform=own,
+                        locked=locked,
+                    )
+                    own_obb = (
+                        _transform_obb_aabb(_transform_obb_aabb(src_obb, src_elem.transform), matrix)
+                        if src_obb is not None
+                        else None
+                    )
+                    return (t_elem, own_obb)
+                break
+    children: list[Element] = []
+    child_obbs: list[tuple[float, float, float, float] | None] = []
+    worn_as_saved = []
+    child_inherited = {} if node.get("data-jas-live") is not None else here
+    for child in node:
+        if _strip_ns(child.tag) == "title":
+            continue
+        pair = _parse_element_with_obb(child, child_inherited)
+        if pair is not None:
+            c_elem, c_obb = pair
+            children.append(c_elem)
+            child_obbs.append(c_obb)
+            worn_as_saved.append(
+                _parse_transform(child) if isinstance(c_elem, CompoundShape)
+                else c_elem.transform)
+    if node.get("data-jas-live") == "transformed" and len(children) == 1:
+        mat = _parse_matrix_attr(node, "data-jas-matrix")
+        if mat is not None:
+            matrix = mat
+            own = _parse_matrix_attr(node, "data-jas-own-transform")
+        else:
+            matrix = transform if transform is not None else Transform()
+            own = None
+        scale_strokes = node.get("data-jas-scale-strokes") == "true"
+        wrap_child = children[0]
+        wrap_id = eid
+        if wrap_id is None and getattr(wrap_child, "id", None) is not None:
+            wrap_id = wrap_child.id
+            wrap_child = dataclasses.replace(wrap_child, id=None)
+        t_elem = TransformedElem(
+            child=wrap_child,
+            matrix=matrix,
+            scale_strokes=scale_strokes,
+            id=wrap_id,
+            name=name,
+            opacity=opacity,
+            transform=own,
+            locked=locked,
+        )
+        c_obb = child_obbs[0]
+        own_obb = (
+            _transform_obb_aabb(_transform_obb_aabb(c_obb, children[0].transform), matrix)
+            if c_obb is not None
+            else None
+        )
+        return (t_elem, own_obb)
+    if node.get("data-jas-live") == "compound_shape":
+        op_str = node.get("data-jas-operation") or "union"
+        operation = {
+            "union": CompoundOperation.UNION,
+            "subtract_front": CompoundOperation.SUBTRACT_FRONT,
+            "intersection": CompoundOperation.INTERSECTION,
+            "exclude": CompoundOperation.EXCLUDE,
+        }.get(op_str, CompoundOperation.UNION)
+        if not _says_current_compound_schema(node):
+            transform = without_carried_transform(transform, worn_as_saved)
+        cs = CompoundShape(
+            operation=operation, operands=tuple(children), name=name,
+            fill=_parse_fill(node), stroke=_parse_stroke(node),
+            opacity=opacity, transform=transform, id=eid, locked=locked)
+        return (cs, _rect_to_aabb(_leaf_object_bbox(cs)))
+    own_obb: tuple[float, float, float, float] | None = None
+    for c_elem, c_obb in zip(children, child_obbs):
+        if c_obb is not None:
+            own_obb = _union_aabb(own_obb, _transform_obb_aabb(c_obb, getattr(c_elem, "transform", None)))
+    group_mode = (node.get(f"{{{_INKSCAPE_NS}}}groupmode")
+                  or node.get("inkscape:groupmode"))
+    label = node.get(f"{{{_INKSCAPE_NS}}}label") or node.get("inkscape:label")
+    iso = _jas_get(node, "isolated-blending") == "true" or _isolation_isolate(node)
+    ko = _jas_get(node, "knockout-group") == "true"
+    if group_mode == "layer":
+        return (Layer(children=tuple(children), name=label or "",
+                      opacity=opacity, transform=transform, id=eid,
+                      locked=locked, isolated_blending=iso, knockout_group=ko,
+                      color=normalize_layer_color(_jas_get(node, "layer-color"))),
+                own_obb)
+    return (Group(children=tuple(children),
+                  opacity=opacity, transform=transform,
+                  name=name, id=eid,
+                  locked=locked, isolated_blending=iso, knockout_group=ko),
+            own_obb)
 
 
 def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
@@ -5055,14 +5388,24 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             fill=fill, stroke=stroke, opacity=opacity, transform=transform,
             name=name, id=eid, locked=locked)
 
-    if tag == "polyline":
+    if tag in ("polyline", "polygon"):
         pts = _parse_points(node.get("points", ""))
-        return Polyline(points=pts, fill=fill, stroke=stroke,
+        if node.get("fill-rule") == "evenodd":
+            cmds: list[PathCommand] = []
+            if pts:
+                cmds.append(MoveTo(pts[0][0], pts[0][1]))
+                for px_pt, py_pt in pts[1:]:
+                    cmds.append(LineTo(px_pt, py_pt))
+                if tag == "polygon":
+                    cmds.append(ClosePath())
+            return Path(d=tuple(cmds), fill=fill, stroke=stroke,
                         opacity=opacity, transform=transform,
+                        fill_rule=FillRule.EVENODD,
                         name=name, id=eid, locked=locked)
-
-    if tag == "polygon":
-        pts = _parse_points(node.get("points", ""))
+        if tag == "polyline":
+            return Polyline(points=pts, fill=fill, stroke=stroke,
+                            opacity=opacity, transform=transform,
+                            name=name, id=eid, locked=locked)
         return Polygon(points=pts, fill=fill, stroke=stroke,
                        opacity=opacity, transform=transform,
                        name=name, id=eid, locked=locked)
@@ -5224,125 +5567,6 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         if tspan_children:
             t = dataclasses.replace(t, tspans=tspan_children)
         return t
-
-    if tag == "g":
-        live = _kept_live(node, id=eid, name=name, locked=locked, opacity=opacity, transform=transform)
-        if live is not None:
-            return live
-        # Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign
-        # viewers beside `<g display="none" data-jas-transformed-source="true">`
-        # holding the original child. Parse ONLY the source child so the drawn
-        # fallback is ignored and the operation reopens whole. Mirrors Rust.
-        if node.get("data-jas-live") == "transformed":
-            for child in node:
-                if _strip_ns(child.tag) == "g" and child.get("data-jas-transformed-source") == "true":
-                    src_children = [
-                        e for sc in child
-                        if _strip_ns(sc.tag) != "title"
-                        and (e := _parse_element(sc, {})) is not None
-                    ]
-                    if len(src_children) == 1:
-                        mat = _parse_matrix_attr(node, "data-jas-matrix")
-                        matrix = mat if mat is not None else (transform if transform is not None else Transform())
-                        own = _parse_matrix_attr(node, "data-jas-own-transform")
-                        if own is None:
-                            own = transform
-                        scale_strokes = node.get("data-jas-scale-strokes") == "true"
-                        src_child = src_children[0]
-                        wrap_id = eid
-                        if wrap_id is None and getattr(src_child, "id", None) is not None:
-                            wrap_id = src_child.id
-                            src_child = dataclasses.replace(src_child, id=None)
-                        return TransformedElem(
-                            child=src_child,
-                            matrix=matrix,
-                            scale_strokes=scale_strokes,
-                            id=wrap_id,
-                            name=name,
-                            opacity=opacity,
-                            transform=own,
-                            locked=locked,
-                        )
-                    break
-        children = []
-        # What each child wears AS SAVED: a compound shape of the old schema
-        # has had its own transform rewritten by the time it is a child.
-        worn_as_saved = []
-        child_inherited = {} if node.get("data-jas-live") is not None else here
-        for child in node:
-            if _strip_ns(child.tag) == "title":
-                continue  # title used for name; skip as element
-            elem = _parse_element(child, child_inherited)
-            if elem is not None:
-                children.append(elem)
-                worn_as_saved.append(
-                    _parse_transform(child) if isinstance(elem, CompoundShape)
-                    else elem.transform)
-        # A Transformed wrapper is <g data-jas-live="transformed"> around
-        # exactly ONE child (route 4). Mirrors Rust `parse_element`'s g-arm.
-        if node.get("data-jas-live") == "transformed" and len(children) == 1:
-            mat = _parse_matrix_attr(node, "data-jas-matrix")
-            if mat is not None:
-                matrix = mat
-                own = _parse_matrix_attr(node, "data-jas-own-transform")
-            else:
-                matrix = transform if transform is not None else Transform()
-                own = None
-            scale_strokes = node.get("data-jas-scale-strokes") == "true"
-            wrap_child = children[0]
-            wrap_id = eid
-            if wrap_id is None and getattr(wrap_child, "id", None) is not None:
-                wrap_id = wrap_child.id
-                wrap_child = dataclasses.replace(wrap_child, id=None)
-            return TransformedElem(
-                child=wrap_child,
-                matrix=matrix,
-                scale_strokes=scale_strokes,
-                id=wrap_id,
-                name=name,
-                opacity=opacity,
-                transform=own,
-                locked=locked,
-            )
-        # A live compound shape is <g data-jas-live="compound_shape">
-        # (REFERENCE_GRAPH.md Phase 2): rebuild it instead of demoting
-        # to a plain Group. Operation comes from data-jas-operation
-        # (default union). Mirrors the Rust ``parse_element`` g-arm.
-        if node.get("data-jas-live") == "compound_shape":
-            op_str = node.get("data-jas-operation") or "union"
-            operation = {
-                "union": CompoundOperation.UNION,
-                "subtract_front": CompoundOperation.SUBTRACT_FRONT,
-                "intersection": CompoundOperation.INTERSECTION,
-                "exclude": CompoundOperation.EXCLUDE,
-            }.get(op_str, CompoundOperation.UNION)
-            if not _says_current_compound_schema(node):
-                transform = without_carried_transform(transform, worn_as_saved)
-            return CompoundShape(
-                operation=operation, operands=tuple(children), name=name,
-                fill=_parse_fill(node), stroke=_parse_stroke(node),
-                opacity=opacity, transform=transform, id=eid, locked=locked)
-        # Layer detection: only inkscape:groupmode="layer" promotes a
-        # <g> to a Layer. inkscape:label alone is a Group name now
-        # (was historically Layer-only, but with non-Layer naming
-        # support that heuristic is wrong). Existing fixtures opt in
-        # via the explicit groupmode attribute.
-        group_mode = (node.get(f"{{{_INKSCAPE_NS}}}groupmode")
-                      or node.get("inkscape:groupmode"))
-        label = node.get(f"{{{_INKSCAPE_NS}}}label") or node.get("inkscape:label")
-        # The two container-only blending flags (`_container_blend_attrs`);
-        # absent means false, so every existing file reads as authored.
-        iso = _jas_get(node, "isolated-blending") == "true" or _isolation_isolate(node)
-        ko = _jas_get(node, "knockout-group") == "true"
-        if group_mode == "layer":
-            return Layer(children=tuple(children), name=label or "",
-                         opacity=opacity, transform=transform, id=eid,
-                         locked=locked, isolated_blending=iso, knockout_group=ko,
-                         color=normalize_layer_color(_jas_get(node, "layer-color")))
-        return Group(children=tuple(children),
-                     opacity=opacity, transform=transform,
-                     name=name, id=eid,
-                     locked=locked, isolated_blending=iso, knockout_group=ko)
 
     if tag == "use":
         # Native SVG <use href="#id"> imports as a live reference
@@ -12698,6 +12922,10 @@ _CSS_DOMINANT_BASELINE_WORDS: frozenset[str] = frozenset({
     "hanging", "use-script", "no-change", "reset-size",
     "text-before-edge", "text-after-edge",
 })
+_CSS_ALIGNMENT_BASELINE_WORDS: frozenset[str] = frozenset({
+    "auto", "baseline", "before-edge", "text-before-edge", "middle", "central",
+    "after-edge", "text-after-edge", "ideographic", "alphabetic", "hanging", "mathematical",
+})
 _CSS_DISPLAY_WORDS: frozenset[str] = frozenset({
     "inline", "block", "list-item", "inline-block", "table", "inline-table",
     "table-row-group", "table-header-group", "table-footer-group", "table-row",
@@ -13372,6 +13600,8 @@ def _normalize_css_presentation_value(
         return s if _is_valid_css_geometry_length(s, False) else None
     if prop == "dominant-baseline":
         return low if low in _CSS_DOMINANT_BASELINE_WORDS else None
+    if prop == "alignment-baseline":
+        return low if low in _CSS_ALIGNMENT_BASELINE_WORDS else None
     if prop == "font-family":
         if not is_css:
             return s
@@ -13715,7 +13945,7 @@ def _css_apply_node_style(
         node.attrib[out_prop] = val
 
     # What an attribute says is handed down as what CSS says is. A drawing inside
-    # the drawing hands down its place too, which CSS cannot move.
+    # the drawing hands down its place too, which CSS cannot move, and so does a symbol.
     my_geom = _css_node_hands_down_geom(
         node, geom_tag, is_root_node, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
     )
@@ -14193,7 +14423,7 @@ def _css_node_hands_down_geom(
 ) -> dict[str, str]:
     geom: dict[str, str] = {}
     for gprop in _CSS_GEOMETRY_PROPERTIES:
-        applies = _css_geometry_applies(tag, gprop, is_root_node) or (tag == "svg" and gprop in ("x", "y"))
+        applies = _css_geometry_applies(tag, gprop, is_root_node) or (tag in ("svg", "symbol") and gprop in ("x", "y"))
         if applies and gprop in node.attrib:
             geom[gprop] = _css_handed_down_geom(gprop, node.attrib[gprop], my_font, root_font, root_vw, root_vh)
     return geom
@@ -14689,7 +14919,10 @@ def _reapply_css_shadow_trees(
             node.attrib.pop(_CSS_USE_VARS_ATTR, None)
             src_entry, orig_attrib = orig_snapshots[oid]
             orig_tag = src_entry["tag"]
-            keep_keys = [_SOFT_VP_CLIP_ATTR, _TEXTPATH_TRANSFORM_ATTR, _TEXTPATH_PATH_LENGTH_ATTR]
+            keep_keys = [
+                _SOFT_VP_CLIP_ATTR, _USE_WIDTH_ATTR, _USE_HEIGHT_ATTR,
+                _TEXTPATH_TRANSFORM_ATTR, _TEXTPATH_PATH_LENGTH_ATTR,
+            ]
             if orig_tag == "textPath":
                 keep_keys.append("path")
             if orig_tag in ("symbol", "svg") and _strip_ns(node.tag) == "svg":
@@ -14697,7 +14930,7 @@ def _reapply_css_shadow_trees(
             preserved = {k: node.attrib[k] for k in keep_keys if k in node.attrib}
             node.attrib.clear()
             for k, v in orig_attrib.items():
-                if k != "id":
+                if k not in ("id", _USE_WIDTH_ATTR, _USE_HEIGHT_ATTR):
                     node.attrib[k] = v
             if is_opened_use:
                 node.attrib[_USE_OPENED_ATTR] = ""
@@ -14930,8 +15163,11 @@ _SETTLE_INHERITED_PROPS = frozenset((*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, 
 _USE_DEEPEST = 100
 _USE_LIVE_LIMIT = 32
 _USE_OPENED_ATTR = "data-jas-opened"
+_CSS_HIDDEN_ATTR = "data-jas-css-hidden"
 _CLIP_SKIP_ATTR = "data-jas-clip-skip"
 _SOFT_VP_CLIP_ATTR = "data-jas-soft-vp-clip"
+_USE_WIDTH_ATTR = "data-jas-use-w"
+_USE_HEIGHT_ATTR = "data-jas-use-h"
 _FOREIGN_TEXT_STYLE_ATTR = "data-jas-foreign-text-style"
 _SETTLE_FONT_SIZE_KEYWORDS = {
     "xx-small": 9.0,
@@ -15337,6 +15573,21 @@ def _takes_from_above(prop: str, raw: str) -> bool:
     return _normalize_css_presentation_value(prop, s, allow_css_wide=False, is_css=False) is None
 
 
+_SETTLE_NON_INHERITED_FOLD_DROP: tuple[str, ...] = (
+    "alignment-baseline",
+    "baseline-shift",
+    "overflow",
+    "unicode-bidi",
+    "vector-effect",
+    "clip",
+    "stop-color",
+    "stop-opacity",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+)
+
+
 def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_vw: float, root_vh: float) -> bool:
     """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
     (mirroring Rust `foreign::fold_into_only_child`). Mutates `node` in place."""
@@ -15372,6 +15623,11 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
     for p in list(only.attrib.keys()):
         if p in _SETTLE_INHERITED_PROPS and _takes_from_above(p, only.attrib[p]):
             del only.attrib[p]
+    for p in _SETTLE_NON_INHERITED_FOLD_DROP:
+        if p in node.attrib:
+            parent_v = node.attrib.pop(p)
+            if p in only.attrib and _ascii_lower(_trim_svg_ws(only.attrib[p])) == "inherit":
+                only.attrib[p] = parent_v
     if "text-decoration" in node.attrib and "text-decoration" in only.attrib:
         only.attrib["text-decoration"] = _add_lines(_lines_said(node), _lines_said(only))
     _settle_plain_size(only, font, root_font, root_vw, root_vh)
@@ -15677,7 +15933,7 @@ def _open_uses(root: ET.Element) -> bool:
         kept: list[ET.Element] = []
         gone: list[ET.Element] = []
         for m in masters:
-            if round_num < _USE_LIVE_LIMIT and "id" in m.attrib and target_painted(m, 0) is not None:
+            if round_num < _USE_LIVE_LIMIT and bool(m.attrib.get("id")) and target_painted(m, 0) is not None:
                 kept.append(m)
             else:
                 gone.append(m)
@@ -15725,29 +15981,20 @@ def _open_uses(root: ET.Element) -> bool:
         has_content = len(copy_node) > 0 or (ctag == "text" and bool(copy_node.text))
         if not has_content and ctag not in _SETTLE_SHAPES and ctag != "use":
             return None
-        sized = any("width" in n.attrib or "height" in n.attrib for n in (use_node, copy_node))
-        style_map = _flatten_parse_style_map(copy_node.attrib["style"]) if "style" in copy_node.attrib else None
-        cuts = _flatten_nested_svg_clips(copy_node.attrib, style_map)
-        soft_cut = ctag == "symbol" and not any(p in copy_node.attrib for p in ("viewBox", "x", "y")) and not sized and cuts
-        boxed = ctag == "svg" or (
-            ctag == "symbol"
-            and (
-                "viewBox" in copy_node.attrib
-                or "x" in copy_node.attrib
-                or "y" in copy_node.attrib
-                or (sized and (cuts or _asks_its_box(copy_node)))
-            )
-        )
-        if boxed or ctag == "symbol":
-            copy_node.tag = svg_tag if boxed else g_tag
-        if soft_cut:
-            copy_node.attrib[_SOFT_VP_CLIP_ATTR] = ""
         for p in ("href", f"{{{_XLINK_NS}}}href", "xlink:href"):
             use_node.attrib.pop(p, None)
-        for p in ("width", "height"):
-            v = use_node.attrib.pop(p, None)
-            if v is not None and boxed:
-                copy_node.attrib[p] = v
+        if ctag == "symbol":
+            for p, stash in (("width", _USE_WIDTH_ATTR), ("height", _USE_HEIGHT_ATTR)):
+                copy_node.attrib.pop(stash, None)
+                v = use_node.attrib.pop(p, None)
+                if v is not None:
+                    copy_node.attrib[stash] = v
+        else:
+            is_svg = ctag == "svg"
+            for p in ("width", "height"):
+                v = use_node.attrib.pop(p, None)
+                if v is not None and is_svg:
+                    copy_node.attrib[p] = v
         use_node.tag = g_tag
         use_node.text = ""
         use_node[:] = [copy_node]
@@ -15920,6 +16167,48 @@ def _open_uses(root: ET.Element) -> bool:
     return opened_any[0]
 
 
+def _box_opened_symbols(root: ET.Element) -> None:
+    """Turn opened `<use>` `<symbol>` copies into `<svg>` or `<g>` after CSS
+    re-resolution in `<use>` shadow trees, post-order so inner symbols settle
+    before outer ones call `_asks_its_box`."""
+    ns_prefix = f"{{{_SVG_NS}}}" if root.tag.startswith(f"{{{_SVG_NS}}}") else ""
+    g_tag = f"{ns_prefix}g"
+    svg_tag = f"{ns_prefix}svg"
+    stack: list[tuple[ET.Element, bool]] = [(root, False)]
+    while stack:
+        node, done = stack.pop()
+        if not done:
+            stack.append((node, True))
+            for c in reversed(list(node)):
+                stack.append((c, False))
+            continue
+        if _USE_OPENED_ATTR not in node.attrib or len(node) != 1:
+            continue
+        copy_node = node[0]
+        if _strip_ns(copy_node.tag) != "symbol":
+            continue
+        use_w = copy_node.attrib.pop(_USE_WIDTH_ATTR, None)
+        use_h = copy_node.attrib.pop(_USE_HEIGHT_ATTR, None)
+        sized = (
+            use_w is not None
+            or use_h is not None
+            or "width" in copy_node.attrib
+            or "height" in copy_node.attrib
+        )
+        has_box_attr = any(p in copy_node.attrib for p in ("viewBox", "x", "y"))
+        cuts = _flatten_nested_svg_clips(copy_node.attrib, None)
+        soft_cut = not has_box_attr and not sized and cuts
+        boxed = has_box_attr or (sized and (cuts or _asks_its_box(copy_node)))
+        copy_node.tag = svg_tag if boxed else g_tag
+        if soft_cut:
+            copy_node.attrib[_SOFT_VP_CLIP_ATTR] = ""
+        if boxed:
+            if use_w is not None:
+                copy_node.attrib["width"] = use_w
+            if use_h is not None:
+                copy_node.attrib["height"] = use_h
+
+
 def _update_keep_spaces(node: ET.Element, parent_keep: bool) -> bool:
     """Update `keep_spaces` from `xml:space` and inline `style` `white-space`
     (mirroring Rust `foreign::take_named`)."""
@@ -16087,9 +16376,14 @@ def _text_has_places(node: ET.Element) -> bool:
     return False
 
 
-def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidden: bool = False) -> bool:
+def _settle_text_is_ours(
+    node: ET.Element,
+    here_named: dict[str, str],
+    here_hidden: bool = False,
+    here_ab: str | None = None,
+) -> bool:
     """Mirror Rust `foreign::is_ours`: our own saved `<text>` keeps spaces."""
-    if here_hidden or "visibility" in node.attrib:
+    if here_hidden or "visibility" in node.attrib or here_ab is not None or "alignment-baseline" in node.attrib:
         return False
     if not all(p in node.attrib for p in _SETTLE_FOUR):
         return False
@@ -16112,6 +16406,7 @@ def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidd
             if (
                 "visibility" in c.attrib
                 or "dominant-baseline" in c.attrib
+                or "alignment-baseline" in c.attrib
                 or "baseline-shift" in c.attrib
                 or "direction" in c.attrib
                 or "text-anchor" in c.attrib
@@ -16121,6 +16416,7 @@ def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidd
         elif ctag in ("tspan", "a"):
             if (
                 "visibility" in c.attrib
+                or "alignment-baseline" in c.attrib
                 or "direction" in c.attrib
                 or "text-anchor" in c.attrib
                 or "dominant-baseline" in c.attrib
@@ -16167,7 +16463,7 @@ def _ls_to_em(ls: tuple[str, float] | None, font: float) -> str:
 
 
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls", "in_clip", "clip_rule_evenodd", "overflow_clips", "isolated")
+    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls", "in_clip", "clip_rule_evenodd", "overflow_clips", "isolated", "ab")
 
     def __init__(
         self,
@@ -16187,6 +16483,7 @@ class _SettleAbove:
         clip_rule_evenodd: bool = False,
         overflow_clips: bool = False,
         isolated: bool = False,
+        ab: str | None = None,
     ) -> None:
         self.named = named
         self.wide = wide
@@ -16204,13 +16501,14 @@ class _SettleAbove:
         self.clip_rule_evenodd = clip_rule_evenodd
         self.overflow_clips = overflow_clips
         self.isolated = isolated
+        self.ab = ab
 
     def clone(self) -> "_SettleAbove":
         return _SettleAbove(
             dict(self.named), self.wide, self.tall, self.font,
             self.keep_spaces, self.hidden, self.unit, self.root_font, self.parent_tf,
             self.root_vw, self.root_vh, self.ls, self.in_clip, self.clip_rule_evenodd,
-            self.overflow_clips, self.isolated,
+            self.overflow_clips, self.isolated, self.ab,
         )
 
 
@@ -16227,7 +16525,7 @@ class _SettlePlace:
 
 
 class _SettleRun:
-    __slots__ = ("attrs", "named", "text", "bare", "keep_spaces", "at", "font", "hidden")
+    __slots__ = ("attrs", "named", "text", "bare", "keep_spaces", "at", "font", "hidden", "ab")
 
     def __init__(
         self,
@@ -16239,6 +16537,7 @@ class _SettleRun:
         at: _SettlePlace,
         font: float = 16.0,
         hidden: bool = False,
+        ab: str | None = None,
     ) -> None:
         self.attrs = attrs
         self.named = named
@@ -16248,6 +16547,7 @@ class _SettleRun:
         self.at = at
         self.font = font
         self.hidden = hidden
+        self.ab = ab
 
 
 class _SettleLine:
@@ -16416,6 +16716,18 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
             node.attrib.pop("baseline-shift", None)
         else:
             node.attrib["baseline-shift"] = norm_bs
+    raw_ab = node.attrib.get("alignment-baseline")
+    if raw_ab is None:
+        here.ab = None
+    else:
+        ab_low = _ascii_lower(_trim_svg_ws(raw_ab))
+        if ab_low == "inherit":
+            pass
+        elif ab_low in ("auto", "baseline", "initial", "unset", "revert"):
+            here.ab = None
+        else:
+            norm_ab = _normalize_css_presentation_value("alignment-baseline", raw_ab, allow_css_wide=False, is_css=False)
+            here.ab = None if norm_ab in (None, "auto", "baseline") else norm_ab
     raw_fw = node.attrib.get("font-weight")
     if raw_fw is not None:
         fw_s = _trim_svg_ws(raw_fw)
@@ -16476,8 +16788,10 @@ def _settle_below_baseline(name: str) -> float:
         "central": 0.35,
         "mathematical": 0.5,
         "hanging": 0.75,
+        "before-edge": 0.9,
         "text-before-edge": 0.9,
         "text-top": 0.9,
+        "after-edge": -0.2,
         "text-after-edge": -0.2,
         "text-bottom": -0.2,
         "ideographic": -0.2,
@@ -16626,13 +16940,17 @@ def _add_run_bs(r: _SettleRun, delta_up: float) -> None:
 
 def _apply_run_dom_baseline(runs: list[_SettleRun], base_dom_b: str | None, base_dom_dy: float) -> None:
     """Adjust each run's `baseline-shift` for the difference between its own
-    `dominant-baseline` at its own `font-size` and the text's `base_dom_dy`."""
+    `alignment-baseline` (when set) or `dominant-baseline` at its own
+    `font-size` and the text's `base_dom_dy`."""
     for r in runs:
         if r.text == "":
             continue
-        own_dom = r.named.get("dominant-baseline")
-        run_dom_b = base_dom_b if (own_dom is None or own_dom == "auto") else own_dom
-        run_dom_dy = (_settle_below_baseline(run_dom_b) * r.font) if run_dom_b is not None else 0.0
+        if r.ab is not None:
+            run_dom_dy = _settle_below_baseline(r.ab) * r.font
+        else:
+            own_dom = r.named.get("dominant-baseline")
+            run_dom_b = base_dom_b if (own_dom is None or own_dom == "auto") else own_dom
+            run_dom_dy = (_settle_below_baseline(run_dom_b) * r.font) if run_dom_b is not None else 0.0
         _add_run_bs(r, base_dom_dy - run_dom_dy)
 
 
@@ -16696,6 +17014,7 @@ def _settle_gather_runs(
                     at=at,
                     font=top_here.font,
                     hidden=top_here.hidden,
+                    ab=None if ours else top_here.ab,
                 ))
             else:
                 child = val  # type: ignore[assignment]
@@ -16963,6 +17282,13 @@ _SETTLE_STROKE_INITIALS = {
 }
 
 
+def _settle_fill_key(paint: dict[str, str]) -> tuple[str, str | None] | None:
+    fl = paint["fill"]
+    if _ascii_lower(_trim_svg_ws(fl)) == "none":
+        return None
+    return (fl, paint.get("fill-opacity"))
+
+
 def _settle_stroke_key(paint: dict[str, str]) -> tuple[str | None, ...] | None:
     st = paint.get("stroke")
     if st is None or _ascii_lower(_trim_svg_ws(st)) == "none":
@@ -16990,6 +17316,7 @@ def _settle_write_text(
     if not ours and _ascii_lower(_trim_svg_ws(node.attrib.get("display", ""))) != "none":
         non_empty = [r for r in runs if r.text != ""]
         if (not non_empty and here.hidden) or (non_empty and all(r.hidden for r in non_empty)):
+            node.attrib[_CSS_HIDDEN_ATTR] = "1"
             node.attrib["display"] = "none"
         elif any(r.hidden for r in runs):
             td = named.get("text-decoration")
@@ -17024,10 +17351,7 @@ def _settle_write_text(
                     else:
                         named.pop(p, None)
             else:
-                fill_keys = [
-                    (p.get("fill"), p.get("fill-opacity") if _ascii_lower(p.get("fill") or "") != "none" else None)
-                    for p in non_blank
-                ]
+                fill_keys = [_settle_fill_key(p) for p in non_blank]
                 if all(k == fill_keys[0] for k in fill_keys[1:]):
                     first = non_blank[0]
                     for p in ("fill", "fill-opacity", "fill-rule"):
@@ -17051,14 +17375,11 @@ def _settle_write_text(
     named.setdefault("stroke", "none")
     if not ours:
         text_paint = _settle_paint_of(named, diagonal, here)
+        text_fk = _settle_fill_key(text_paint)
         text_sk = _settle_stroke_key(text_paint)
         for r in runs:
             rp = _run_paint(r)
-            same_fill = (
-                rp.get("fill") == text_paint.get("fill")
-                and rp.get("fill-opacity") == text_paint.get("fill-opacity")
-            )
-            if same_fill:
+            if _settle_fill_key(rp) == text_fk:
                 r.attrs.pop("fill", None)
                 r.attrs.pop("fill-opacity", None)
             else:
@@ -17154,7 +17475,7 @@ def _settle_span_says(span: ET.Element, link: bool, ours: bool) -> dict[str, str
         elif link:
             if k in ("xml:lang", "{http://www.w3.org/XML/1998/namespace}lang") and low not in _SETTLE_TAKES:
                 says[k] = v
-        elif ours or k not in ("direction", "text-anchor"):
+        elif ours or k not in ("direction", "text-anchor", "alignment-baseline"):
             says[k] = v
     return says
 
@@ -17232,6 +17553,7 @@ def _settle_apply_textpath_here(
     _settle_start_offset(text_path, here)
     if ours:
         return (0.0, None, 0.0)
+    text_path.attrib.pop("alignment-baseline", None)
     # `auto` is the outer `<text>`'s baseline, whatever a link between them says.
     if dom_b is None or dom_b == "auto":
         dom_b = text_dom_b
@@ -17332,11 +17654,13 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     links_with_tp = _textpath_links_set(node)
     has_tp = id(node) in links_with_tp
     ours = (
-        _settle_text_is_ours(node, here.named, here.hidden)
+        _settle_text_is_ours(node, here.named, here.hidden, here.ab)
         and not _text_has_places(node)
         and (not has_tp or _text_is_single_plain_textpath(node))
     )
     node.attrib.pop(_FOREIGN_TEXT_STYLE_ATTR, None)
+    if not ours:
+        node.attrib.pop("alignment-baseline", None)
     here.keep_spaces = here.keep_spaces or ours or placed
     start = _SettlePlace()
     dom_dy = 0.0
@@ -17433,6 +17757,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     at=at,
                     font=top_here.font,
                     hidden=top_here.hidden,
+                    ab=top_here.ab,
                 ))
             else:
                 child = val  # type: ignore[assignment]
@@ -17786,6 +18111,8 @@ def _settle_node(
             break
 
         if here.hidden and (local in _SETTLE_SHAPES or local == "use"):
+            if _ascii_lower(_trim_svg_ws(node.attrib.get("display", ""))) != "none":
+                node.attrib[_CSS_HIDDEN_ATTR] = "1"
             node.attrib["display"] = "none"
 
         outer_wide, outer_tall = here.wide, here.tall
@@ -17811,11 +18138,8 @@ def _settle_node(
                         node.attrib[_VP_CLIP_ATTR] = "empty"
                 else:
                     node.attrib.pop(_VP_CLIP_ATTR, None)
-            elif local in ("linearGradient", "radialGradient"):
+            elif local in ("linearGradient", "radialGradient", "mask"):
                 _settle_place(node, local, here)
-            elif local == "mask":
-                if any(k in node.attrib for k in ("x", "y", "width", "height")):
-                    _settle_place(node, local, here)
             elif local == "image":
                 _settle_remake(node, "x", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh))
                 _settle_remake(node, "width", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh, clamp_non_neg=True))
@@ -18991,6 +19315,47 @@ def _mend_svg_namespaces(svg: str, added: list[str] | None = None) -> str:
     return svg[:root_insert_pos] + decl_str + svg[root_insert_pos:]
 
 
+def _expat_fromstring_skipping_ext_entities(src: str) -> ET.Element:
+    """Parse XML with Expat's ``SkippedEntityHandler`` installed so undeclared
+    general entity references in documents with an external DTD subset (or
+    internal-subset parameter entity reference) and not ``standalone="yes"``
+    are skipped in element content as well as attributes (XML 1.0 §4.1,
+    matching Chrome and Expat; row 893)."""
+    import xml.parsers.expat as expat
+
+    tb = ET.TreeBuilder()
+    p = expat.ParserCreate("utf-8", "\x01")
+    p.buffer_text = True
+
+    def _fix(name: str) -> str:
+        if "\x01" in name:
+            uri, local = name.split("\x01", 1)
+            return f"{{{uri}}}{local}"
+        return name
+
+    def _start(tag: str, attrs: dict[str, str]) -> None:
+        tb.start(_fix(tag), {_fix(k): v for k, v in attrs.items()})
+
+    p.StartElementHandler = _start
+    p.EndElementHandler = lambda tag: tb.end(_fix(tag))
+    p.CharacterDataHandler = tb.data
+    p.SkippedEntityHandler = lambda _name, _is_pe: None
+    try:
+        p.Parse(src.encode("utf-8"), True)
+    except expat.ExpatError as exc:
+        raise ET.ParseError(str(exc)) from exc
+    return tb.close()
+
+
+def _et_fromstring(src: str) -> ET.Element:
+    try:
+        return ET.fromstring(src)
+    except ET.ParseError as exc:
+        if "undefined entity" not in str(exc):
+            raise
+        return _expat_fromstring_skipping_ext_entities(src)
+
+
 def _svg_for_parser(svg: str, added: list[str] | None = None) -> str:
     """Clean raw SVG text before ElementTree parses it: strip characters XML
     1.0 cannot hold, and only mend undeclared namespace prefixes when Expat
@@ -18998,7 +19363,7 @@ def _svg_for_parser(svg: str, added: list[str] | None = None) -> str:
     declarations are never scanned or overwritten)."""
     cleaned = _NOT_XML.sub("", svg)
     try:
-        ET.fromstring(cleaned)
+        _et_fromstring(cleaned)
         return cleaned
     except ET.ParseError:
         return _mend_svg_namespaces(cleaned, added)
@@ -19009,14 +19374,14 @@ def _parse_svg_root(svg: str) -> tuple[ET.Element, str, set[str]] | None:
     refuses the raw text. Returns `(root, parsed_svg, added_prefixes)`."""
     cleaned = _NOT_XML.sub("", svg)
     try:
-        return ET.fromstring(cleaned), cleaned, set()
+        return _et_fromstring(cleaned), cleaned, set()
     except ET.ParseError:
         added: list[str] = []
         mended = _mend_svg_namespaces(cleaned, added)
         if not added:
             return None
         try:
-            return ET.fromstring(mended), mended, set(added)
+            return _et_fromstring(mended), mended, set(added)
         except ET.ParseError:
             return None
 
@@ -19071,13 +19436,15 @@ def _svg_root_to_document(
     if not _defer_flatten:
         _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
-    global _ACTIVE_STD_GRADIENTS, _DEFAULT_MITER_LIMIT
-    global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
+    global _ACTIVE_STD_GRADIENTS, _ACTIVE_PATTERNS, _DEFAULT_MITER_LIMIT
+    global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _ACTIVE_BY_ID, _TARGET_AABBS, _VISITING_CLIPS, _VISITING_MASKS
     prev_unit_scale = _USER_UNIT_SCALE
-    prev_grads = _ACTIVE_STD_GRADIENTS
+    prev_grads, prev_patterns = _ACTIVE_STD_GRADIENTS, _ACTIVE_PATTERNS
     prev_miter = _DEFAULT_MITER_LIMIT
     prev_clips = _ACTIVE_CLIP_PATHS
     prev_masks = _ACTIVE_SAVED_MASKS
+    prev_by_id = _ACTIVE_BY_ID
+    prev_target_aabbs = _TARGET_AABBS
     prev_vclips = _VISITING_CLIPS
     prev_vmasks = _VISITING_MASKS
     _USER_UNIT_SCALE = _root_user_unit_pt(root)
@@ -19087,6 +19454,8 @@ def _svg_root_to_document(
         _opened_uses = _open_uses(root)
         if use_css_ctx is not None:
             _reapply_css_vars_in_opened_uses(root, use_css_ctx)
+        if _opened_uses:
+            _box_opened_symbols(root)
         _drop_undrawn(root)
         if _defer_flatten:
             _flatten_deep_groups(root)
@@ -19097,7 +19466,14 @@ def _svg_root_to_document(
         _collect_std_gradients(root, None, found_grads)
         _resolve_std_gradient_hrefs(found_grads)
         _ACTIVE_STD_GRADIENTS = found_grads
+        _ACTIVE_PATTERNS = {n.get("id") for n in root.iter() if _strip_ns(n.tag) == "pattern"} - {None}
         _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
+        _TARGET_AABBS = {}
+        _ACTIVE_BY_ID = {}
+        for n in root.iter():
+            nid = n.get("id")
+            if nid:
+                _ACTIVE_BY_ID.setdefault(nid, n)
         _VISITING_CLIPS = set()
         _VISITING_MASKS = set()
         parsed_setup, parsed_prefs = _parse_jas_print_blocks(root)
@@ -19118,8 +19494,10 @@ def _svg_root_to_document(
             # doc.symbols, never layers.
             if _strip_ns(child.tag) == "defs":
                 for def_child in child:
+                    # A master is named by its id. What another program keeps in
+                    # `<defs>` without one nothing can draw.
                     master = _parse_element(def_child, root_paint)
-                    if master is not None:
+                    if master is not None and master.id is not None:
                         symbols.append(master)
                 continue
             elem = _parse_element(child, root_paint)
@@ -19163,10 +19541,12 @@ def _svg_root_to_document(
             print_preferences=parsed_prefs)))
     finally:
         _USER_UNIT_SCALE = prev_unit_scale
-        _ACTIVE_STD_GRADIENTS = prev_grads
+        _ACTIVE_STD_GRADIENTS, _ACTIVE_PATTERNS = prev_grads, prev_patterns
         _DEFAULT_MITER_LIMIT = prev_miter
         _ACTIVE_CLIP_PATHS = prev_clips
         _ACTIVE_SAVED_MASKS = prev_masks
+        _ACTIVE_BY_ID = prev_by_id
+        _TARGET_AABBS = prev_target_aabbs
         _VISITING_CLIPS = prev_vclips
         _VISITING_MASKS = prev_vmasks
 
@@ -19970,7 +20350,7 @@ def _unread_scan_text(
 
 def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     try:
-        root = ET.fromstring(_svg_for_parser(svg))
+        root = _et_fromstring(_svg_for_parser(svg))
     except ET.ParseError:
         return ([], 0, 0)
 

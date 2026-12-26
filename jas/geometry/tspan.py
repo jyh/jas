@@ -492,12 +492,33 @@ def _fmt_float_clipboard(v: float) -> str:
 
 def _xml_escape(s: str) -> str:
     return (s.replace("&", "&amp;").replace("<", "&lt;")
-             .replace(">", "&gt;").replace('"', "&quot;"))
+             .replace(">", "&gt;").replace('"', "&quot;")
+             .replace("\r", "&#13;"))
+
+
+_XML_ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
+_XML_ENT_RE = None
 
 
 def _xml_unescape(s: str) -> str:
-    return (s.replace("&quot;", '"').replace("&gt;", ">")
-             .replace("&lt;", "<").replace("&amp;", "&"))
+    global _XML_ENT_RE
+    if "&" not in s:
+        return s
+    if _XML_ENT_RE is None:
+        import re
+        _XML_ENT_RE = re.compile(r"&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);")
+
+    def _repl(m) -> str:
+        tok = m.group(1)
+        if tok.startswith("#x"):
+            cp = int(tok[2:], 16)
+            return chr(cp) if 0 < cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF) else m.group(0)
+        if tok.startswith("#"):
+            cp = int(tok[1:], 10)
+            return chr(cp) if 0 < cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF) else m.group(0)
+        return _XML_ENTITIES[tok]
+
+    return _XML_ENT_RE.sub(_repl, s)
 
 
 def tspans_to_svg_fragment(tspans: list[Tspan]) -> str:

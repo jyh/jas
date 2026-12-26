@@ -270,11 +270,16 @@ func linkTo(_ target: String) -> String {
     }
     var link: [UInt8] = []
     for (i, b) in id.enumerated() {
+        if b == 0x0D {
+            link += Array("%0D".utf8)
+            continue
+        }
         link.append(b)
         if b == 0x25, isHex(i + 1), isHex(i + 2) { link += Array("25".utf8) }
     }
-    // XML reads a tab or a line end in an id as a space.
-    if let last = link.last, [0x20, 0x09, 0x0A, 0x0D].contains(last) {
+    // XML reads a tab or LF in an id as a space; CR is preserved as `&#13;` in
+    // `id="..."` and percent-encoded above as `%0D`.
+    if let last = link.last, [0x20, 0x09, 0x0A].contains(last) {
         link.removeLast()
         link += Array("%20".utf8)
     }
@@ -289,6 +294,8 @@ func escapeXml(_ s: String) -> String {
         case "<": out.append(contentsOf: "&lt;".unicodeScalars)
         case ">": out.append(contentsOf: "&gt;".unicodeScalars)
         case "\"": out.append(contentsOf: "&quot;".unicodeScalars)
+        // XML 1.0 §2.11 normalizes raw CR / CRLF to LF on read.
+        case "\r": out.append(contentsOf: "&#13;".unicodeScalars)
         // A character no file can hold is left out: with it the saved
         // drawing would not open again.
         default: if isXmlChar(c.value) { out.append(c) }
@@ -845,6 +852,22 @@ struct StdGradientDef {
 /// duration of `svgToDocument`, exactly as `SvgImportUnit` is.
 private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
+    /// The ids of the file's patterns, which are not read (row 900).
+    @TaskLocal static var patterns: Set<String> = []
+
+    /// The standard gradient that a paint `url(#id) …` names, if the file has it.
+    static func named(by paint: String) -> StdGradientDef? {
+        paintUrlId(paint).flatMap { defs[$0] }
+    }
+}
+
+private func collectPatternIds(_ root: XMLElement) -> Set<String> {
+    var out: Set<String> = [], stack = [root]
+    while let node = stack.popLast() {
+        if node.localName == "pattern", let id = node.said("id") { out.insert(id) }
+        for case let c as XMLElement in node.children ?? [] { stack.append(c) }
+    }
+    return out
 }
 
 private func nodeCurrentColor(_ node: XMLElement, _ inherited: C4CssColor?) -> C4CssColor? {
@@ -1135,6 +1158,121 @@ func gradientBBox(_ elem: Element) -> GradientBBox {
     }
 }
 
+private typealias ObbAabb = (Double, Double, Double, Double)
+
+private func rectToAabb(_ r: GradientBBox?) -> ObbAabb? {
+    guard let (x, y, w, h) = r else { return nil }
+    return (x, y, x + w, y + h)
+}
+
+private func aabbToRect(_ b: ObbAabb?) -> GradientBBox {
+    guard let (x0, y0, x1, y1) = b else { return (0, 0, 0, 0) }
+    return (x0, y0, x1 - x0, y1 - y0)
+}
+
+private func transformObbAabb(_ b: ObbAabb, _ tf: Transform?) -> ObbAabb {
+    guard let t = tf else { return b }
+    let (x0, y0, x1, y1) = b
+    let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+    var cx0 = Double.infinity, cy0 = Double.infinity
+    var cx1 = -Double.infinity, cy1 = -Double.infinity
+    for (x, y) in corners {
+        let wx = t.a * x + t.c * y + t.e
+        let wy = t.b * x + t.d * y + t.f
+        cx0 = min(cx0, wx); cy0 = min(cy0, wy)
+        cx1 = max(cx1, wx); cy1 = max(cy1, wy)
+    }
+    return (cx0, cy0, cx1, cy1)
+}
+
+private func unionAabb(_ a: ObbAabb?, _ b: ObbAabb?) -> ObbAabb? {
+    switch (a, b) {
+    case (nil, let b): return b
+    case (let a, nil): return a
+    case (let a?, let b?): return (min(a.0, b.0), min(a.1, b.1), max(a.2, b.2), max(a.3, b.3))
+    }
+}
+
+private func hasCssHidden(_ node: XMLElement) -> Bool {
+    node.attribute(forName: cssHiddenMark)?.stringValue.map { cssSame($0, "1") } ?? false
+}
+
+private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
+    func pts(_ p: [(Double, Double)]) -> GradientBBox? {
+        guard let f = p.first else { return nil }
+        var (x0, y0, x1, y1) = (f.0, f.1, f.0, f.1)
+        for (x, y) in p { x0 = min(x0, x); y0 = min(y0, y); x1 = max(x1, x); y1 = max(y1, y) }
+        return (x0, y0, x1 - x0, y1 - y0)
+    }
+    switch elem {
+    case .rect(let v): return (v.width > 0 && v.height > 0) ? (v.x, v.y, v.width, v.height) : nil
+    case .ellipse(let v): return (v.rx > 0 && v.ry > 0) ? (v.cx - v.rx, v.cy - v.ry, v.rx * 2, v.ry * 2) : nil
+    case .line(let v): return (min(v.x1, v.x2), min(v.y1, v.y2), abs(v.x2 - v.x1), abs(v.y2 - v.y1))
+    case .polyline(let v): return pts(v.points)
+    case .polygon(let v): return pts(v.points)
+    case .path(let v):
+        guard !v.d.isEmpty else { return nil }
+        let b = pathBounds(v.d)
+        return (b.x, b.y, b.width, b.height)
+    case .textPath(let v):
+        guard !v.d.isEmpty else { return nil }
+        let b = pathBounds(v.d)
+        return (b.x, b.y, b.width, b.height)
+    case .text(let v):
+        if !v.isAreaText && v.tspans.allSatisfy({ $0.content.isEmpty }) { return nil }
+        let b = v.bounds
+        return (b.x, b.y, b.width, b.height)
+    case .live(.compoundShape(let cs)):
+        let ps = cs.evaluate(precision: DEFAULT_PRECISION)
+        guard ps.contains(where: { !$0.isEmpty }) else { return nil }
+        let b = boundsOfPolygonSet(ps)
+        return (b.x, b.y, b.width, b.height)
+    case .group, .layer, .live:
+        return nil
+    }
+}
+
+/// Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
+/// coordinate space. A container's box is the union of its children's boxes,
+/// each mapped level-by-level into its parent (a box of boxes, matching
+/// Chrome 159 `getBBox()`; iterative for deep groups).
+private func objectBoundingBox(_ elem: Element) -> GradientBBox {
+    var order: [(Element, Int?)] = [(elem, nil)]
+    var i = 0
+    while i < order.count {
+        let cur = order[i].0
+        switch cur {
+        case .group(let g):
+            for c in g.children { order.append((c, i)) }
+        case .layer(let l):
+            for c in l.children { order.append((c, i)) }
+        case .live(.transformed(let t)):
+            order.append((t.child, i))
+        default:
+            break
+        }
+        i += 1
+    }
+    var boxes: [ObbAabb?] = Array(repeating: nil, count: order.count)
+    for k in stride(from: order.count - 1, through: 0, by: -1) {
+        let (cur, up) = order[k]
+        switch cur {
+        case .group, .layer, .live(.transformed):
+            break
+        default:
+            boxes[k] = rectToAabb(leafObjectBBox(cur))
+        }
+        guard let up else { break }
+        guard var b = boxes[k], cur.visibility != .invisible else { continue }
+        b = transformObbAabb(b, cur.transform)
+        if case .live(.transformed(let t)) = order[up].0 {
+            b = transformObbAabb(b, t.matrix)
+        }
+        boxes[up] = unionAabb(boxes[up], b)
+    }
+    return aabbToRect(boxes[0])
+}
+
 private enum StdGradientPaint {
     case fallback
     case empty
@@ -1218,7 +1356,7 @@ private func stdGradientAverageSolid(_ stops: [GradientStop], _ rawColors: [Colo
 
 /// Single reader for standard SVG gradients shared by shapes and text
 /// (I1b-2, Row 606, Row 677, Row 740). Mirrors Rust `resolve_std_gradient`.
-private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, emptyObb: Bool) -> StdGradientPaint {
+private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, emptyObb: Bool, obbBBox: GradientBBox? = nil) -> StdGradientPaint {
     if !def.userSpace && emptyObb { return .fallback }
     let own = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
     if abs(own.a * own.d - own.b * own.c) <= 1e-12 { return .fallback }
@@ -1254,9 +1392,10 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
             return .empty
         }
         let (bx, by, bw, bh) = bbox
+        let (ox, oy, ow, oh) = obbBBox ?? bbox
         let a: Transform = def.userSpace
             ? own
-            : Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(own)
+            : Transform(a: ow, b: 0, c: 0, d: oh, e: ox, f: oy).multiply(own)
         let q0 = a.applyPoint(gx0, gy0)
         let q1 = a.applyPoint(gx1, gy1)
         let det = a.a * a.d - a.b * a.c
@@ -1316,9 +1455,10 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
         if let (col, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .firstStop(col, a) }
         return .empty
     }
+    let (ox, oy, ow, oh) = obbBBox ?? (bx, by, bw, bh)
     let m: Transform = def.userSpace
         ? own
-        : Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(own)
+        : Transform(a: ow, b: 0, c: 0, d: oh, e: ox, f: oy).multiply(own)
     // One length of a radial that goes on ends at its last stop.
     var stops = def.stops
     if spread != .pad, let last = stops.last, last.location < 100 {
@@ -1699,22 +1839,31 @@ private func gradientAttrs(_ elem: Element) -> String {
     return s
 }
 
+private func readJasGradientAttr(_ node: XMLElement, _ key: String) -> Gradient? {
+    guard let raw = node.attribute(forName: key)?.stringValue,
+          let data = raw.data(using: .utf8),
+          let v = try? JSONSerialization.jsonObject(with: data) else { return nil }
+    return parseGradient(v)
+}
+
 /// The inverse of ``gradientAttrs(_:)``: an attribute that does not parse is
 /// ignored, as every other unreadable `jas:` attribute is.
-private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element {
-    func read(_ key: String) -> Gradient? {
-        guard let raw = node.attribute(forName: key)?.stringValue,
-              let data = raw.data(using: .utf8),
-              let v = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        return parseGradient(v)
-    }
+private func applyGradientAttrs(
+    _ node: XMLElement, _ elem: Element, targetObb: GradientBBox? = nil
+) -> Element {
+    func read(_ key: String) -> Gradient? { readJasGradientAttr(node, key) }
     func standard(_ key: String, _ e: Element, textNoSlot: Bool = false) -> (StdGradientPaint, String)? {
-        guard let raw = node.attribute(forName: key)?.stringValue, let id = paintUrlId(raw),
-              let def = SvgStdGradients.defs[id] else { return nil }
+        guard let raw = node.attribute(forName: key)?.stringValue, splitPaintUrl(raw) != nil else { return nil }
+        guard let def = SvgStdGradients.named(by: raw) else {
+            // The colour after the link, or nothing. A pattern is there and is not
+            // read: its line stays, in black.
+            if let id = paintUrlId(raw), SvgStdGradients.patterns.contains(id) { return nil }
+            return (.fallback, raw)
+        }
         if textNoSlot {
             return (resolveStdGradient(def, nil, emptyObb: false), raw)
         }
-        return (resolveStdGradient(def, gradientBBox(e), emptyObb: hasEmptyObjectBBox(e)), raw)
+        return (resolveStdGradient(def, gradientBBox(e), emptyObb: hasEmptyObjectBBox(e), obbBBox: targetObb ?? objectBoundingBox(e)), raw)
     }
     var out = elem
     let isText: Bool
@@ -2834,7 +2983,7 @@ private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     if let fill = parseTextFill(node) {
         return .paint(fill)
     }
-    if paintUrlId(val) != nil && isValidSvgPaintValue(val) {
+    if splitPaintUrl(val) != nil && isValidSvgPaintValue(val) {
         return .noFill
     }
     return nil
@@ -2845,8 +2994,8 @@ private func parseTextStroke(_ node: XMLElement) -> Stroke? {
           cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
     var stopAlpha = 1.0
     let color: Color
-    if let gid = paintUrlId(val) {
-        if let def = SvgStdGradients.defs[gid] {
+    if splitPaintUrl(val) != nil {
+        if let def = SvgStdGradients.named(by: val) {
             switch resolveStdGradient(def, nil, emptyObb: false) {
             case .solid(let c, let sa), .firstStop(let c, let sa):
                 color = c
@@ -2854,12 +3003,12 @@ private func parseTextStroke(_ node: XMLElement) -> Stroke? {
             case .empty:
                 return nil
             case .fallback, .gradient:
-                let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                let fb = paintFallback(val)
                 guard !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) else { return nil }
                 color = c
             }
         } else {
-            let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+            let fb = paintFallback(val)
             guard !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) else { return nil }
             color = c
         }
@@ -2895,8 +3044,8 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
         if low == "none" || low == "transparent" {
             return .noStroke
         }
-        if let gid = paintUrlId(val) {
-            if let def = SvgStdGradients.defs[gid] {
+        if splitPaintUrl(val) != nil {
+            if let def = SvgStdGradients.named(by: val) {
                 switch resolveStdGradient(def, nil, emptyObb: false) {
                 case .solid(let c, let sa), .firstStop(let c, let sa):
                     color = c
@@ -2904,7 +3053,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
                 case .empty:
                     return parentStroke != nil ? .noStroke : nil
                 case .fallback, .gradient:
-                    let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                    let fb = paintFallback(val)
                     if !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) {
                         color = c
                     } else {
@@ -2912,7 +3061,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
                     }
                 }
             } else {
-                let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                let fb = paintFallback(val)
                 if !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) {
                     color = c
                 } else if isValidSvgPaintValue(val) {
@@ -3277,7 +3426,7 @@ private func parseTextFill(_ node: XMLElement) -> Fill? {
     guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
     let low = cssAsciiLower(trimSvgWs(val))
     guard low != "none" else { return nil }
-    if let gid = paintUrlId(val), let def = SvgStdGradients.defs[gid] {
+    if let def = SvgStdGradients.named(by: val) {
         switch resolveStdGradient(def, nil, emptyObb: false) {
         case .solid(let color, let stopAlpha), .firstStop(let color, let stopAlpha):
             let opacity = attrF(node, "fill-opacity", 1.0) * stopAlpha
@@ -3297,7 +3446,7 @@ private func parseFill(_ node: XMLElement) -> Fill? {
     guard low != "none" else { return nil }
     // `url(#g) <colour>`: the colour is the element's own fill; a bare
     // `url(#g)` has none (I1b-2, as Rust's `parse_fill`).
-    guard let c = parseColor(paintUrlId(val) != nil ? paintFallback(val) : val) else { return nil }
+    guard let c = parseColor(splitPaintUrl(val)?.rest ?? val) else { return nil }
     let opacity = attrF(node, "fill-opacity", 1.0)
     return Fill(color: c, opacity: opacity)
 }
@@ -3307,8 +3456,10 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     let low = cssAsciiLower(trimSvgWs(val))
     guard low != "none" else { return nil }
     // A `url(#g)` stroke keeps its Stroke, because the width lives there; its
-    // colour is the fallback when given, else black (I1b-2, as Rust).
-    let urlColor: Color? = paintUrlId(val) != nil ? (parseColor(paintFallback(val)) ?? .black) : nil
+    // colour is the fallback when given, else black (I1b-2, as Rust). A pattern,
+    // which is not read, keeps that black; `applyGradientAttrs` takes it off where
+    // the link names nothing.
+    let urlColor: Color? = splitPaintUrl(val).map { parseColor($0.rest) ?? .black }
     guard let c = urlColor ?? parseColor(val) else { return nil }
     let width = toPt(attrF(node, "stroke-width", 1.0))
     let lcStr = node.attribute(forName: "stroke-linecap")?.stringValue ?? "butt"
@@ -3917,9 +4068,16 @@ private func parseId(_ elem: XMLElement) -> String? {
 /// Only the exact string "true" locks: a foreign or malformed value must not
 /// silently protect artwork the artist never protected. Mirrors Rust
 /// `parse_common`.
+private enum CachedObbAabb {
+    case none
+    case some(ObbAabb)
+}
+
 private final class MaskDefsState: @unchecked Sendable {
     var clipPaths: [String: XMLElement] = [:]
     var savedMasks: [String: XMLElement] = [:]
+    var byId: [[UInt8]: XMLElement] = [:]
+    var targetAabbs: [[UInt8]: CachedObbAabb] = [:]
     var visitingClips: Set<String> = []
     var visitingMasks: Set<String> = []
 }
@@ -3941,6 +4099,8 @@ private func collectMaskDefs(_ root: XMLElement, into state: MaskDefsState) {
     while let node = stack.popLast() {
         let tag = node.localName ?? node.name ?? ""
         if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty {
+            let idBytes = Array(id.utf8)
+            if state.byId[idBytes] == nil { state.byId[idBytes] = node }
             if tag == "clipPath" {
                 if state.clipPaths[id] == nil { state.clipPaths[id] = node }
             } else if tag == "mask" {
@@ -4030,7 +4190,22 @@ private func normalizeClipElement(_ elem: Element, clipRule: FillRule) -> Elemen
     }
 }
 
-private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
+/// Lay `mask` over `subtree` in the space AROUND it. A mask that an element
+/// holds is evaluated inside that element's own transform, and an element
+/// holds only one mask: if `subtree` carries a mask, a transform, or is a
+/// `TransformedElem` wrapper, wrap it in a plain group first.
+private func maskOutside(_ subtree: Element, mask: Mask) -> Element {
+    let isTransformed: Bool
+    if case .live(.transformed) = subtree { isTransformed = true } else { isTransformed = false }
+    if subtree.mask == nil && subtree.transform == nil && !isTransformed {
+        return withMask(subtree, mask: mask)
+    }
+    return .group(Group(children: [subtree], mask: mask))
+}
+
+private func resolveClipPath(
+    _ clipId: String, target: Element, targetObb: GradientBBox? = nil
+) -> Mask? {
     guard let state = SvgMaskDefs.state,
           let cpNode = state.clipPaths[clipId],
           state.visitingClips.insert(clipId).inserted else { return nil }
@@ -4069,7 +4244,11 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
 
     let combinedTransform: Transform?
     if isObb {
-        let (bx, by, bw, bh) = gradientBBox(target)
+        let (bx, by, bw, bh) = targetObb ?? objectBoundingBox(target)
+        if !(bw > 0 && bh > 0) {
+            return Mask(subtreeElement: .group(Group(children: [])),
+                        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+        }
         let bMat = Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by)
         combinedTransform = cpTransform.map { $0.multiply(bMat) } ?? bMat
     } else {
@@ -4088,8 +4267,8 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
     // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
     if let parentVal = cpNode.attribute(forName: "clip-path")?.stringValue,
        let parentCid = clipPathUrlId(parentVal),
-       let parentMask = resolveClipPath(parentCid, target: target) {
-        subtree = withMask(subtree, mask: parentMask)
+       let parentMask = resolveClipPath(parentCid, target: target, targetObb: targetObb) {
+        subtree = maskOutside(subtree, mask: parentMask)
     }
 
     return Mask(subtreeElement: subtree, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
@@ -4556,9 +4735,9 @@ private func maskUrlId(_ raw: String) -> String? {
     return found
 }
 
-private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Double, Double, Double, Double)? {
-    let hasExplicit = ["x", "y", "width", "height"].contains { mNode.attribute(forName: $0) != nil }
-    guard hasExplicit else { return nil }
+private func resolveMaskCropRect(
+    _ mNode: XMLElement, target: Element, targetObb: GradientBBox? = nil
+) -> (Double, Double, Double, Double)? {
     let usu = mNode.attribute(forName: "maskUnits")?.stringValue == "userSpaceOnUse"
     // `settlePlace` made each one a number.
     func at(_ k: String) -> Double { mNode.attribute(forName: k)?.stringValue.flatMap(parseSvgNumberStrict) ?? 0 }
@@ -4567,10 +4746,11 @@ private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Doubl
     if usu {
         (rx, ry, rw, rh) = (toPt(x), toPt(y), toPt(w), toPt(h))
     } else {
-        let (bx, by, bw, bh) = gradientBBox(target)
+        let (bx, by, bw, bh) = targetObb ?? objectBoundingBox(target)
         (rx, ry, rw, rh) = (bx + x * bw, by + y * bh, w * bw, h * bh)
     }
-    return (rw >= 0 && rh >= 0) ? (rx, ry, rw, rh) : nil
+    // A region with no width or no height, or less than none, shows nothing of what it masks.
+    return (rw > 0 && rh > 0) ? (rx, ry, rw, rh) : (rx, ry, 0, 0)
 }
 
 private func transformedElementBounds(_ elem: Element) -> (Double, Double, Double, Double) {
@@ -4587,7 +4767,9 @@ private func transformedElementBounds(_ elem: Element) -> (Double, Double, Doubl
     return (x0, y0, max(x1 - x0, 0), max(y1 - y0, 0))
 }
 
-private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: Bool, maskMode: String? = nil) -> Mask? {
+private func resolveMaskNode(
+    _ maskId: String, target: Element, forceDisabled: Bool, maskMode: String? = nil, targetObb: GradientBBox? = nil
+) -> Mask? {
     guard let state = SvgMaskDefs.state,
           let mNode = state.savedMasks[maskId],
           state.visitingMasks.insert(maskId).inserted else { return nil }
@@ -4621,7 +4803,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue == "objectBoundingBox"
     let combinedTransform: Transform?
     if isObb {
-        let (bx, by, bw, bh) = gradientBBox(target)
+        let (bx, by, bw, bh) = targetObb ?? objectBoundingBox(target)
         if !(bw > 0 && bh > 0) {
             return Mask(subtreeElement: .group(Group(children: [])),
                         clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
@@ -4662,18 +4844,14 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
         subtree = .group(Group(children: children, transform: combinedTransform))
     }
 
-    if let (rx, ry, rw, rh) = resolveMaskCropRect(mNode, target: target) {
+    if let (rx, ry, rw, rh) = resolveMaskCropRect(mNode, target: target, targetObb: targetObb) {
         let (sx, sy, sw, sh) = transformedElementBounds(subtree)
         if rx > sx + 1e-3 || ry > sy + 1e-3 || rx + rw < sx + sw - 1e-3 || ry + rh < sy + sh - 1e-3 {
             let cropMask = Mask(
                 subtreeElement: .rect(Rect(x: rx, y: ry, width: rw, height: rh, fill: Fill(color: .white))),
                 clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
             )
-            if subtree.mask != nil {
-                subtree = .group(Group(children: [subtree], mask: cropMask))
-            } else {
-                subtree = withMask(subtree, mask: cropMask)
-            }
+            subtree = maskOutside(subtree, mask: cropMask)
         }
     }
 
@@ -4819,11 +4997,13 @@ private func resolveVpClip(_ node: XMLElement, _ elem: Element) -> Mask? {
     return Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
 }
 
-private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Element {
+private func applyClipAndMaskAttrs(
+    _ node: XMLElement, _ elem: Element, targetObb: GradientBBox? = nil
+) -> Element {
     let clipVal = node.attribute(forName: "clip-path")?.stringValue
     let explicitClip: Mask? = clipVal
         .flatMap(clipPathUrlId)
-        .flatMap { resolveClipPath($0, target: elem) }
+        .flatMap { resolveClipPath($0, target: elem, targetObb: targetObb) }
     let vpClip = resolveVpClip(node, elem)
     let clipMask: Mask?
     if var vp = vpClip, let ex = explicitClip {
@@ -4838,11 +5018,11 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     let stdMaskVal = node.attribute(forName: "mask")?.stringValue
     let savedMask: Mask?
     if let jv = jasMaskVal, let id = paintUrlId(jv) {
-        savedMask = resolveMaskNode(id, target: elem, forceDisabled: true)
+        savedMask = resolveMaskNode(id, target: elem, forceDisabled: true, targetObb: targetObb)
     } else if let sv = stdMaskVal, let id = maskUrlId(sv) {
         let rawMm = node.attribute(forName: "mask-mode")?.stringValue.map({ cssAsciiLower(trimSvgWs($0)) })
         let mm = (rawMm == "alpha" || rawMm == "luminance" || rawMm == "match-source") ? rawMm : nil
-        savedMask = resolveMaskNode(id, target: elem, forceDisabled: false, maskMode: mm)
+        savedMask = resolveMaskNode(id, target: elem, forceDisabled: false, maskMode: mm, targetObb: targetObb)
     } else {
         savedMask = nil
     }
@@ -4879,27 +5059,64 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
 }
 
 private func parseElement(_ node: XMLNode) -> Element? {
-    guard let elem = node as? XMLElement else { return nil }
-    let parsed: Element?
-    if elem.localName == "g" {
-        parsed = parseGroupElement(elem)
-    } else {
-        parsed = parseElementBody(elem)
+    parseElementWithObb(node)?.0
+}
+
+private func targetAabb(_ target: String) -> ObbAabb? {
+    guard let state = SvgMaskDefs.state else { return nil }
+    let key = Array(target.utf8)
+    if let cached = state.targetAabbs[key] {
+        switch cached {
+        case .none: return nil
+        case .some(let b): return b
+        }
     }
-    guard let parsed else { return nil }
+    // `= .none` alone would be Optional's own, and take the key out: then a `<use>` that
+    // reaches itself is never seen to be open.
+    state.targetAabbs[key] = CachedObbAabb.none
+    guard let node = state.byId[key] else { return nil }
+    if let (elem, obb) = parseElementWithObb(node), let b = obb {
+        let res = transformObbAabb(b, elem.transform)
+        state.targetAabbs[key] = .some(res)
+        return res
+    }
+    return nil
+}
+
+private func parseElementWithObb(_ node: XMLNode) -> (Element, ObbAabb?)? {
+    guard let elem = node as? XMLElement else { return nil }
+    let parsedPair: (Element, ObbAabb?)?
+    if elem.localName == "g" {
+        parsedPair = parseGroupElementWithObb(elem)
+    } else if let body = parseElementBody(elem) {
+        if case .live(.reference(let r)) = body {
+            let obb = targetAabb(r.target.id).map { transformObbAabb($0, r.instanceTransform) }
+            parsedPair = (body, obb)
+        } else {
+            parsedPair = (body, rectToAabb(leafObjectBBox(body)))
+        }
+    } else {
+        parsedPair = nil
+    }
+    guard let (parsed, ownObb) = parsedPair else { return nil }
+    let ownRect = aabbToRect(ownObb)
     let locked = elem.attribute(forName: "jas:locked")?.stringValue == "true"
-    let base = applyGradientAttrs(elem, wearKept(elem, parsed.withLocked(locked)))
-    return applyClipAndMaskAttrs(elem, base)
+    let base = applyGradientAttrs(elem, wearKept(elem, parsed.withLocked(locked)), targetObb: ownRect)
+    let finalElem = applyClipAndMaskAttrs(elem, base, targetObb: ownRect)
+    let counts = finalElem.visibility != .invisible || hasCssHidden(elem)
+    return (finalElem, counts ? ownObb : nil)
 }
 
 @inline(never)
-private func parseGroupElement(_ elem: XMLElement) -> Element? {
+private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)? {
     let opacity = parseOpacity(elem)
     let transform = parseTransform(elem)
     let name = parseName(elem)
     let id = parseId(elem)
     if let live = keptLive(elem, name: name, id: id, transform: transform, opacity: opacity,
-                           fill: parseFill(elem), stroke: parseStroke(elem)) { return live }
+                           fill: parseFill(elem), stroke: parseStroke(elem)) {
+        return (live, rectToAabb(leafObjectBBox(live)))
+    }
     // Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign viewers
     // beside `<g display="none" data-jas-transformed-source="true">` holding
     // the original child. Parse ONLY the source child so the drawn fallback is
@@ -4909,30 +5126,34 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
        let srcGroup = kids.compactMap({ $0 as? XMLElement }).first(where: {
            $0.tag == "g" && $0.attribute(forName: "data-jas-transformed-source")?.stringValue == "true"
        }) {
-        let srcChildren = (srcGroup.children ?? []).compactMap { parseElement($0) }
-        if srcChildren.count == 1 {
+        let srcPairs = (srcGroup.children ?? []).compactMap { parseElementWithObb($0) }
+        if srcPairs.count == 1 {
+            let (srcElem, srcObb) = srcPairs[0]
             let matrix = parseMatrixAttr(elem, "data-jas-matrix") ?? transform ?? .identity
             let own = parseMatrixAttr(elem, "data-jas-own-transform") ?? transform
             let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
-            var srcChild = srcChildren[0]
+            var srcChild = srcElem
             var wrapId = id
             if wrapId == nil, let cid = srcChild.id {
                 wrapId = cid
                 srcChild = srcChild.withId(nil)
             }
-            return .live(.transformed(TransformedElem(
+            let ownObb = srcObb.map { transformObbAabb(transformObbAabb($0, srcChild.transform), matrix) }
+            return (.live(.transformed(TransformedElem(
                 child: srcChild, matrix: matrix, scaleStrokes: scaleStrokes,
-                name: name, id: wrapId, transform: own, opacity: opacity)))
+                name: name, id: wrapId, transform: own, opacity: opacity))), ownObb)
         }
     }
     var children: [Element] = []
+    var childObbs: [ObbAabb?] = []
     // What each child wears AS SAVED: a compound shape of the old schema
     // has had its own transform rewritten by the time it is a child.
     var wornAsSaved: [Transform?] = []
     if let childNodes = elem.children {
         for child in childNodes {
-            if let parsed = parseElement(child) {
+            if let (parsed, cObb) = parseElementWithObb(child) {
                 children.append(parsed)
+                childObbs.append(cObb)
                 if case .live(.compoundShape) = parsed, let node = child as? XMLElement {
                     wornAsSaved.append(parseTransform(node))
                 } else {
@@ -4954,10 +5175,11 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
         // `name` came off inkscape:label in the common read above, the
         // same attribute that names a rect or a group. It used to be
         // discarded here for want of a slot.
-        return .live(.compoundShape(CompoundShape(
+        let cs: Element = .live(.compoundShape(CompoundShape(
             operation: operation, operands: children, name: name, id: id,
             fill: parseFill(elem), stroke: parseStroke(elem),
             opacity: opacity, transform: worn)))
+        return (cs, rectToAabb(leafObjectBBox(cs)))
     }
     // A Transformed wrapper is <g data-jas-live="transformed"> around
     // exactly ONE child (route 4). Its `transform` is W·M; the split rides
@@ -4982,9 +5204,16 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
             wrapId = cid
             wrapChild = wrapChild.withId(nil)
         }
-        return .live(.transformed(TransformedElem(
+        let ownObb = childObbs[0].map { transformObbAabb(transformObbAabb($0, wrapChild.transform), matrix) }
+        return (.live(.transformed(TransformedElem(
             child: wrapChild, matrix: matrix, scaleStrokes: scaleStrokes,
-            name: name, id: wrapId, transform: own, opacity: opacity)))
+            name: name, id: wrapId, transform: own, opacity: opacity))), ownObb)
+    }
+    var ownObb: ObbAabb? = nil
+    for (c, cObb) in zip(children, childObbs) {
+        if let b = cObb {
+            ownObb = unionAabb(ownObb, transformObbAabb(b, c.transform))
+        }
     }
     // Layer detection: only explicit inkscape:groupmode="layer"
     // marks a Layer. Plain naming (inkscape:label) on a <g> means
@@ -4997,17 +5226,17 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
     let iso = (elem.attribute(forName: "jas:isolated-blending")?.stringValue == "true") || isolationIsolate(elem)
     let ko = elem.attribute(forName: "jas:knockout-group")?.stringValue == "true"
     if groupMode == "layer" {
-        return .layer(Layer(name: name ?? "", children: children,
-                                opacity: opacity, transform: transform,
-                                isolatedBlending: iso, knockoutGroup: ko,
-                                id: id,
-                                color: normalizeLayerColor(
-                                    elem.attribute(forName: "jas:layer-color")?.stringValue)))
+        return (.layer(Layer(name: name ?? "", children: children,
+                             opacity: opacity, transform: transform,
+                             isolatedBlending: iso, knockoutGroup: ko,
+                             id: id,
+                             color: normalizeLayerColor(
+                                 elem.attribute(forName: "jas:layer-color")?.stringValue))), ownObb)
     }
-    return .group(Group(children: children,
-                            opacity: opacity, transform: transform,
-                            isolatedBlending: iso, knockoutGroup: ko,
-                            name: name, id: id))
+    return (.group(Group(children: children,
+                         opacity: opacity, transform: transform,
+                         isolatedBlending: iso, knockoutGroup: ko,
+                         name: name, id: id)), ownObb)
 }
 
 @inline(never)
@@ -5060,17 +5289,32 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             fill: fill, stroke: stroke, opacity: opacity, transform: transform,
             name: name, id: id))
 
-    case "polyline":
+    case "polyline", "polygon":
         let pts = parsePoints(elem.attribute(forName: "points")?.stringValue ?? "")
-        return .polyline(Polyline(points: pts, fill: fill, stroke: stroke,
+        if let fr = elem.attribute(forName: "fill-rule")?.stringValue, cssSame(fr, "evenodd") {
+            var d: [PathCommand] = []
+            if let first = pts.first {
+                d.reserveCapacity(pts.count + (tag == "polygon" ? 1 : 0))
+                d.append(.moveTo(first.0, first.1))
+                for pt in pts.dropFirst() {
+                    d.append(.lineTo(pt.0, pt.1))
+                }
+                if tag == "polygon" {
+                    d.append(.closePath)
+                }
+            }
+            return .path(Path(d: d, fill: fill, stroke: stroke,
+                              opacity: opacity, transform: transform,
+                              name: name, id: id, fillRule: .evenodd))
+        }
+        if tag == "polyline" {
+            return .polyline(Polyline(points: pts, fill: fill, stroke: stroke,
                                       opacity: opacity, transform: transform,
                                       name: name, id: id))
-
-    case "polygon":
-        let pts = parsePoints(elem.attribute(forName: "points")?.stringValue ?? "")
+        }
         return .polygon(Polygon(points: pts, fill: fill, stroke: stroke,
-                                    opacity: opacity, transform: transform,
-                                    name: name, id: id))
+                                opacity: opacity, transform: transform,
+                                name: name, id: id))
 
     case "path":
         let d = parsePathD(elem.attribute(forName: "d")?.stringValue ?? "")
@@ -5276,7 +5520,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             name: name, id: id))
 
     case "g":
-        return parseGroupElement(elem)
+        return parseGroupElementWithObb(elem)?.0
 
     case "use":
         // Native SVG <use href="#id"> imports as a live reference
@@ -6035,8 +6279,10 @@ private func parseSvgRootElement(
     let doc = SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
-                SvgMaskDefs.$state.withValue(maskDefs) {
-                    svgRootToDocument(root)
+                SvgStdGradients.$patterns.withValue(collectPatternIds(root)) {
+                    SvgMaskDefs.$state.withValue(maskDefs) {
+                        svgRootToDocument(root)
+                    }
                 }
             }
         }
@@ -11265,6 +11511,14 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
              "text-before-edge", "text-after-edge": return low
         default: return nil
         }
+    case "alignment-baseline":
+        guard low.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
+        switch low {
+        case "auto", "baseline", "before-edge", "text-before-edge", "middle", "central",
+             "after-edge", "text-after-edge", "ideographic", "alphabetic",
+             "hanging", "mathematical": return low
+        default: return nil
+        }
     case "font-family":
         if !isCss { return s }
         return isValidCssFontFamily(s) ? s : nil
@@ -12475,8 +12729,9 @@ private func applyCssNode(
         return lengthVp(value, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: nonNeg).map(fmtFull) ?? value
     }
     var myGeom: [String: String] = [:]
+    let placed = cssSame(geomTag, "svg") || cssSame(geomTag, "symbol")
     for gprop in geometryProperties {
-        let applies = cssGeometryApplies(geomTag, gprop, outermost: outermost) || (cssSame(geomTag, "svg") && (gprop == "x" || gprop == "y"))
+        let applies = cssGeometryApplies(geomTag, gprop, outermost: outermost) || (placed && (gprop == "x" || gprop == "y"))
         if applies, let v = node.said(gprop) {
             myGeom[gprop] = handedDown(gprop, v)
         }
@@ -13027,6 +13282,8 @@ private func reapplyShadowRoot(
                 if let i = oid, i >= 0, i < ctx.origSnapshots.count {
                     let sp = ctx.origSnapshots[i]
                     let softVp = node.said(svgSoftVpClipAttr)
+                    let useW = node.said(svgUseWidthAttr)
+                    let useH = node.said(svgUseHeightAttr)
                     let tpTf = node.said(textPathTransformAttr)
                     let tpPl = node.said(textPathPathLengthAttr)
                     let tpPath = cssSame(sp.tag, "textPath") ? node.said("path") : nil
@@ -13038,10 +13295,10 @@ private func reapplyShadowRoot(
                         if let n = a.name { node.removeAttribute(forName: n) }
                     }
                     for (k, v) in sp.attrs {
-                        if !cssSame(k, "id") && !cssSame(k, cssUseEnvAttr) && !cssSame(k, cssUseDataAttr)
-                            && !cssSame(k, cssUseVarsAttr) && !cssSame(k, cssUseOrigAttr) {
-                            node.say(k, v)
-                        }
+                        if cssSame(k, "id") || cssSame(k, cssUseEnvAttr) || cssSame(k, cssUseDataAttr) { continue }
+                        if cssSame(k, cssUseVarsAttr) || cssSame(k, cssUseOrigAttr) { continue }
+                        if cssSame(k, svgUseWidthAttr) || cssSame(k, svgUseHeightAttr) { continue }
+                        node.say(k, v)
                     }
                     if isOpenedUse {
                         node.say(openedMark, "")
@@ -13050,6 +13307,8 @@ private func reapplyShadowRoot(
                         }
                     }
                     if let v = softVp { node.say(svgSoftVpClipAttr, v) }
+                    if let v = useW { node.say(svgUseWidthAttr, v) }
+                    if let v = useH { node.say(svgUseHeightAttr, v) }
                     if let v = tpTf { node.say(textPathTransformAttr, v) }
                     if let v = tpPl { node.say(textPathPathLengthAttr, v) }
                     if let v = tpPath { node.say("path", v) }
@@ -13265,8 +13524,9 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
                 }
 
                 var myGeom: [String: String] = [:]
+                let placed = geomTag == "svg" || geomTag == "symbol"
                 for gprop in geometryProperties {
-                    let applies = cssGeometryApplies(geomTag, gprop, outermost: false) || (geomTag == "svg" && (gprop == "x" || gprop == "y"))
+                    let applies = cssGeometryApplies(geomTag, gprop, outermost: false) || (placed && (gprop == "x" || gprop == "y"))
                     if applies, let v = node.said(gprop) {
                         myGeom[gprop] = handedDown(gprop, v)
                     }

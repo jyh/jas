@@ -786,3 +786,26 @@ class TestTspanFillThreeStates:
             '<tspan text-transform="lowercase">hi</tspan></text>'
         )
         assert legacy is not None and legacy[0].text_transform == "lowercase"
+
+    def test_svg_fragment_carriage_return_round_trip(self):
+        from geometry.tspan import (
+            default_tspan, tspans_to_svg_fragment, tspans_from_svg_fragment,
+        )
+        from dataclasses import replace
+
+        t = replace(default_tspan(), content="a\r\nb", font_family="Font\rName")
+        svg = tspans_to_svg_fragment([t])
+        assert "\r" not in svg
+        assert "a&#13;\nb" in svg
+        assert 'font-family="Font&#13;Name"' in svg
+        back = tspans_from_svg_fragment(svg)
+        assert back is not None and len(back) == 1
+        assert back[0].content == "a\r\nb"
+        assert back[0].font_family == "Font\rName"
+
+        # Rust/Swift clipboard fragment with &#13; and literal &amp;#13; (must not double-unescape).
+        cross = tspans_from_svg_fragment(
+            '<text xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" xml:space="preserve">'
+            '<tspan>a&#13;\nb &amp;#13; &#x0D;</tspan></text>'
+        )
+        assert cross is not None and cross[0].content == "a\r\nb &#13; \r"

@@ -136,9 +136,11 @@ func svgBodyForParser(_ svg: String) -> String? {
     // Every line end is one line feed (XML 1.0 §2.11).
     let one = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     var entities: [(String, String)] = []
-    guard let rest = afterProlog(one, &entities),
-          let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities),
-          !holdsAStrayAmpersand(body) else { return nil }
+    var skipUndefEntities = false
+    guard let rest = afterProlog(one, &entities, &skipUndefEntities),
+          let expanded = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities) else { return nil }
+    let body = skipUndefEntities ? stripSkippedEntities(expanded) : expanded
+    guard !holdsAStrayAmpersand(body) else { return nil }
     return body
 }
 
@@ -844,12 +846,13 @@ private func isXmlWsChar(_ c: Character) -> Bool {
     c.unicodeScalars.count == 1 && isXmlWsScalar(c.unicodeScalars.first!)
 }
 
-/// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (by Unicode scalar values).
-private func isValidXmlNcName(_ s: Substring) -> Bool {
+/// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (by Unicode scalar values);
+/// with `colonAllowed`, an XML 1.0 `Name`.
+private func isValidXmlNcName(_ s: Substring, colonAllowed: Bool = false) -> Bool {
     var it = s.unicodeScalars.makeIterator()
     guard let first = it.next() else { return false }
     func isStart(_ u: UInt32) -> Bool {
-        u == 0x5F
+        u == 0x5F || (colonAllowed && u == 0x3A)
             || (0x41...0x5A).contains(u) || (0x61...0x7A).contains(u)
             || (0xC0...0xD6).contains(u) || (0xD8...0xF6).contains(u)
             || (0xF8...0x2FF).contains(u) || (0x370...0x37D).contains(u)
@@ -869,6 +872,11 @@ private func isValidXmlNcName(_ s: Substring) -> Bool {
     return true
 }
 
+/// Whether `s` is a valid non-empty XML 1.0 `Name` (which may hold `:` anywhere).
+private func isValidXmlName(_ s: Substring) -> Bool {
+    isValidXmlNcName(s, colonAllowed: true)
+}
+
 /// Whether `s` is a valid XML Namespaces 1.0 `QName` (`NCName` or `NCName ':' NCName`).
 private func isValidXmlQName(_ s: Substring) -> Bool {
     if let colon = s.utf8.firstIndex(of: 0x3A) {
@@ -878,14 +886,45 @@ private func isValidXmlQName(_ s: Substring) -> Bool {
     return isValidXmlNcName(s)
 }
 
-/// What follows the comments, instructions and DOCTYPE before a root.
-private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) -> Substring? {
+/// Whether the pseudo-attributes of an `<?xml ...?>` declaration specify
+/// `standalone="yes"` (XML 1.0 §2.9). Mirrors Rust `xml_decl_standalone_yes`.
+private func xmlDeclStandaloneYes(_ body: Substring) -> Bool {
+    var rest = body
+    while true {
+        let trimmed = rest.drop(while: isXmlWsChar)
+        if trimmed.startIndex == rest.startIndex || trimmed.isEmpty { return false }
+        rest = trimmed
+        let nameEnd = rest.firstIndex(where: { isXmlWsChar($0) || $0 == "=" }) ?? rest.endIndex
+        if nameEnd == rest.startIndex { return false }
+        let name = rest[..<nameEnd]
+        rest = rest[nameEnd...].drop(while: isXmlWsChar)
+        guard rest.utf8.first == 0x3D else { return false } // '='
+        rest = rest.dropFirst().drop(while: isXmlWsChar)
+        guard let q = rest.first, q == "\"" || q == "'" else { return false }
+        let afterQ = rest.dropFirst()
+        guard let close = afterQ.firstIndex(of: q) else { return false }
+        let val = afterQ[..<close]
+        if name.utf8.elementsEqual("standalone".utf8) {
+            return val.utf8.elementsEqual("yes".utf8)
+        }
+        rest = afterQ[afterQ.index(after: close)...]
+    }
+}
+
+/// What follows the comments, instructions and DOCTYPE before a root, plus
+/// whether an external DTD subset (or internal-subset parameter entity
+/// reference) without `standalone="yes"` allows skipping undeclared entities
+/// (XML 1.0 §4.1, row 893). Requires the root to begin with `<` so a `U+FEFF`
+/// after a prolog construct is refused instead of dropped by Foundation.
+private func afterProlog(_ svg: String, _ entities: inout [(String, String)], _ skipUndefEntities: inout Bool) -> Substring? {
     var rest = Substring(svg)
     if rest.unicodeScalars.first?.value == 0xFEFF {
         rest = rest[rest.unicodeScalars.index(after: rest.unicodeScalars.startIndex)...]
     }
     var atStart = true
     var seenDoctype = false
+    var standaloneYes = false
+    var hasExternalDtd = false
     while true {
         let trimmed = rest.drop(while: isXmlWsChar)
         if trimmed.startIndex != rest.startIndex {
@@ -908,58 +947,418 @@ private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) ->
             if !isValidXmlNcName(target) { return nil }
             let isXml = target.utf8.elementsEqual("xml".utf8)
             let isXmlCI = target.utf8.count == 3 && target.lowercased().utf8.elementsEqual("xml".utf8)
-            if isXmlCI && (!atStart || !isXml) { return nil }
+            if isXmlCI {
+                if !atStart || !isXml { return nil }
+                standaloneYes = xmlDeclStandaloneYes(body[targetEnd...])
+            }
             rest = after[end.upperBound...]
             atStart = false
         } else if rest.hasPrefix("<!DOCTYPE") {
             let afterKw = rest.dropFirst(9)
             guard !seenDoctype, let first = afterKw.first, isXmlWsChar(first) else { return nil }
             seenDoctype = true
-            guard let after = skipDoctype(rest, &entities) else { return nil }
+            guard let after = skipDoctype(rest, &entities, &hasExternalDtd) else { return nil }
             rest = after
             atStart = false
         } else {
+            guard rest.utf8.first == 0x3C else { return nil }
+            skipUndefEntities = hasExternalDtd && !standaloneYes
             return rest
         }
     }
 }
 
-/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
-/// internal subset. A quoted `>` or `]`, and one in a comment, ends nothing.
-private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)]) -> Substring? {
-    var rest = input.dropFirst(2)
-    var inside = false
-    while let at = rest.firstIndex(where: { "\"'<>[]".contains($0) }) {
-        let here = rest[at...]
-        rest = here.dropFirst()
-        switch here.first! {
-        case let q where q == "\"" || q == "'":
-            guard let close = rest.firstIndex(of: q) else { return nil }
-            rest = rest[close...].dropFirst()
-        case "[": inside = true
-        case "]": inside = false
-        case ">" where !inside: return rest
-        case "<" where here.hasPrefix("<!--"):
-            let after = here.dropFirst(4)
-            guard let end = after.range(of: "-->") else { return nil }
-            let body = after[..<end.lowerBound]
-            if body.contains("--") || body.unicodeScalars.last?.value == 0x2D { return nil }
-            rest = after[end.upperBound...]
-        case "<" where here.hasPrefix("<!ENTITY"):
-            let after = here.dropFirst(8).drop(while: isXmlWsChar)
-            guard let end = after.firstIndex(where: isXmlWsChar) else { return nil }
-            let value = after[end...].drop(while: isXmlWsChar)
-            // A parameter entity (`%`) and an external one (`SYSTEM`) put
-            // nothing in the document.
-            if let q = value.first, q == "\"" || q == "'" {
-                guard let close = value.dropFirst().firstIndex(of: q) else { return nil }
-                entities.append((String(after[..<end]), String(value[value.index(after: value.startIndex)..<close])))
-                rest = value[close...].dropFirst()
+private func isXmlWsByte(_ b: UInt8) -> Bool {
+    b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
+}
+
+private func dropXmlWsUtf8(_ s: Substring) -> Substring {
+    var i = s.utf8.startIndex
+    while i < s.utf8.endIndex && isXmlWsByte(s.utf8[i]) {
+        i = s.utf8.index(after: i)
+    }
+    return s[i...]
+}
+
+private func stripUtf8Prefix(_ s: Substring, _ prefix: String) -> Substring? {
+    let pb = prefix.utf8
+    guard s.utf8.starts(with: pb) else { return nil }
+    return s[s.utf8.index(s.utf8.startIndex, offsetBy: pb.count)...]
+}
+
+private func findUtf8Seq(_ s: Substring, _ needle: [UInt8]) -> String.Index? {
+    let u = s.utf8
+    let count = needle.count
+    guard count > 0 else { return u.startIndex }
+    var i = u.startIndex
+    while i < u.endIndex {
+        if u[i] == needle[0] {
+            var j = u.index(after: i)
+            var k = 1
+            while k < count && j < u.endIndex && u[j] == needle[k] {
+                j = u.index(after: j)
+                k += 1
             }
-        default: break
+            if k == count { return i }
         }
+        i = u.index(after: i)
     }
     return nil
+}
+
+private func skipDtdDeclTail(_ input: Substring) -> Substring? {
+    var s = input
+    while true {
+        guard let at = s.utf8.firstIndex(where: { $0 == 0x22 || $0 == 0x27 || $0 == 0x3E || $0 == 0x3C }) else {
+            return nil
+        }
+        let b = s.utf8[at]
+        s = s[s.utf8.index(after: at)...]
+        if b == 0x22 || b == 0x27 {
+            guard let close = s.utf8.firstIndex(of: b) else { return nil }
+            s = s[s.utf8.index(after: close)...]
+        } else if b == 0x3E {
+            return s
+        } else {
+            return nil
+        }
+    }
+}
+
+private func skipEntityExtTail(_ s: Substring) -> Substring? {
+    let rest: Substring
+    if let a = stripUtf8Prefix(s, "SYSTEM") {
+        let ws = dropXmlWsUtf8(a)
+        guard ws.startIndex != a.startIndex,
+              let q = ws.utf8.first, q == 0x22 || q == 0x27 else { return nil }
+        let inner = ws[ws.utf8.index(after: ws.utf8.startIndex)...]
+        guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+        rest = inner[inner.utf8.index(after: close)...]
+    } else if let a = stripUtf8Prefix(s, "PUBLIC") {
+        let ws1 = dropXmlWsUtf8(a)
+        guard ws1.startIndex != a.startIndex,
+              let q1 = ws1.utf8.first, q1 == 0x22 || q1 == 0x27 else { return nil }
+        let in1 = ws1[ws1.utf8.index(after: ws1.utf8.startIndex)...]
+        guard let c1 = in1.utf8.firstIndex(of: q1) else { return nil }
+        let afterP = in1[in1.utf8.index(after: c1)...]
+        let ws2 = dropXmlWsUtf8(afterP)
+        guard ws2.startIndex != afterP.startIndex,
+              let q2 = ws2.utf8.first, q2 == 0x22 || q2 == 0x27 else { return nil }
+        let in2 = ws2[ws2.utf8.index(after: ws2.utf8.startIndex)...]
+        guard let c2 = in2.utf8.firstIndex(of: q2) else { return nil }
+        rest = in2[in2.utf8.index(after: c2)...]
+    } else {
+        return skipDtdDeclTail(s)
+    }
+    let trimmed = dropXmlWsUtf8(rest)
+    if let afterGt = stripUtf8Prefix(trimmed, ">") { return afterGt }
+    guard trimmed.startIndex != rest.startIndex else { return nil }
+    if let afterNd = stripUtf8Prefix(trimmed, "NDATA") {
+        let afterWs = dropXmlWsUtf8(afterNd)
+        guard afterWs.startIndex != afterNd.startIndex,
+              let end = afterWs.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x3E }),
+              isValidXmlName(afterWs[..<end]) else { return nil }
+        return stripUtf8Prefix(dropXmlWsUtf8(afterWs[end...]), ">")
+    }
+    return skipDtdDeclTail(trimmed)
+}
+
+private func parseAttlistDecl(_ s: Substring) -> Substring? {
+    let afterWs = dropXmlWsUtf8(s)
+    guard afterWs.startIndex != s.startIndex,
+          let elemEnd = afterWs.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x3E }),
+          isValidXmlName(afterWs[..<elemEnd]) else { return nil }
+    var rest = afterWs[elemEnd...]
+    while true {
+        let trimmed = dropXmlWsUtf8(rest)
+        if let afterGt = stripUtf8Prefix(trimmed, ">") { return afterGt }
+        guard trimmed.startIndex != rest.startIndex,
+              let nameEnd = trimmed.utf8.firstIndex(where: isXmlWsByte),
+              isValidXmlName(trimmed[..<nameEnd]) else { return nil }
+        let afterName = dropXmlWsUtf8(trimmed[nameEnd...])
+        let afterType: Substring
+        if let afterLp = stripUtf8Prefix(afterName, "(") {
+            guard let close = afterLp.utf8.firstIndex(of: 0x29) else { return nil }
+            afterType = afterLp[afterLp.utf8.index(after: close)...]
+        } else {
+            guard let tokEnd = afterName.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x28 }) else { return nil }
+            let tok = afterName[..<tokEnd]
+            guard !tok.isEmpty else { return nil }
+            let afterTok = afterName[tokEnd...]
+            if tok.utf8.elementsEqual("NOTATION".utf8) {
+                let ws = dropXmlWsUtf8(afterTok)
+                guard ws.startIndex != afterTok.startIndex,
+                      let afterLp = stripUtf8Prefix(ws, "("),
+                      let close = afterLp.utf8.firstIndex(of: 0x29) else { return nil }
+                afterType = afterLp[afterLp.utf8.index(after: close)...]
+            } else {
+                afterType = afterTok
+            }
+        }
+        let afterTypeWs = dropXmlWsUtf8(afterType)
+        guard afterTypeWs.startIndex != afterType.startIndex else { return nil }
+        if let q = afterTypeWs.utf8.first, q == 0x22 || q == 0x27 {
+            let inner = afterTypeWs[afterTypeWs.utf8.index(after: afterTypeWs.utf8.startIndex)...]
+            guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+            rest = inner[inner.utf8.index(after: close)...]
+        } else if let afterFixed = stripUtf8Prefix(afterTypeWs, "#FIXED") {
+            let val = dropXmlWsUtf8(afterFixed)
+            guard val.startIndex != afterFixed.startIndex,
+                  let q = val.utf8.first, q == 0x22 || q == 0x27 else { return nil }
+            let inner = val[val.utf8.index(after: val.utf8.startIndex)...]
+            guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+            rest = inner[inner.utf8.index(after: close)...]
+        } else if let afterKw = stripUtf8Prefix(afterTypeWs, "#REQUIRED") ?? stripUtf8Prefix(afterTypeWs, "#IMPLIED") {
+            rest = afterKw
+        } else {
+            return nil
+        }
+    }
+}
+
+/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
+/// internal subset, recording whether the DOCTYPE declares an external DTD
+/// (`SYSTEM` / `PUBLIC`) or invokes a parameter entity (`%name;`) in its
+/// internal subset (XML 1.0 §4.1, row 893), and enforcing XML 1.0 / Namespaces
+/// 1.0 name rules matching Chrome (`Name` on DOCTYPE/ELEMENT/ATTLIST, `NCName`
+/// on ENTITY/NOTATION/PI, row 899).
+private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)], _ hasExternalDtd: inout Bool) -> Substring? {
+    guard let afterKw = stripUtf8Prefix(input, "<!DOCTYPE") else { return nil }
+    let afterWs = dropXmlWsUtf8(afterKw)
+    guard afterWs.startIndex != afterKw.startIndex,
+          let nameEnd = afterWs.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x5B || $0 == 0x3E }),
+          isValidXmlName(afterWs[..<nameEnd]) else { return nil }
+    var rest = afterWs[nameEnd...]
+    let afterName = dropXmlWsUtf8(rest)
+    if let afterSys = stripUtf8Prefix(afterName, "SYSTEM"), let b = afterSys.utf8.first, isXmlWsByte(b) {
+        hasExternalDtd = true
+    } else if let afterPub = stripUtf8Prefix(afterName, "PUBLIC"), let b = afterPub.utf8.first, isXmlWsByte(b) {
+        hasExternalDtd = true
+    }
+    while true {
+        rest = dropXmlWsUtf8(rest)
+        if let afterGt = stripUtf8Prefix(rest, ">") { return afterGt }
+        if let afterLb = stripUtf8Prefix(rest, "[") { rest = afterLb; break }
+        if let q = rest.utf8.first, q == 0x22 || q == 0x27 {
+            let inner = rest[rest.utf8.index(after: rest.utf8.startIndex)...]
+            guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+            rest = inner[inner.utf8.index(after: close)...]
+        } else if let b = rest.utf8.first, b != 0x3C && b != 0x5D {
+            guard let next = rest.utf8.firstIndex(where: {
+                isXmlWsByte($0) || $0 == 0x22 || $0 == 0x27 || $0 == 0x5B || $0 == 0x5D || $0 == 0x3C || $0 == 0x3E
+            }) else { return nil }
+            rest = rest[next...]
+        } else {
+            return nil
+        }
+    }
+    let commentClose: [UInt8] = [0x2D, 0x2D, 0x3E]
+    let doubleDash: [UInt8] = [0x2D, 0x2D]
+    let piClose: [UInt8] = [0x3F, 0x3E]
+    while true {
+        rest = dropXmlWsUtf8(rest)
+        if let afterRb = stripUtf8Prefix(rest, "]") {
+            return stripUtf8Prefix(dropXmlWsUtf8(afterRb), ">")
+        }
+        if let afterPct = stripUtf8Prefix(rest, "%") {
+            guard let semi = afterPct.utf8.firstIndex(of: 0x3B),
+                  isValidXmlNcName(afterPct[..<semi]) else { return nil }
+            hasExternalDtd = true
+            rest = afterPct[afterPct.utf8.index(after: semi)...]
+        } else if let after = stripUtf8Prefix(rest, "<!--") {
+            guard let end = findUtf8Seq(after, commentClose) else { return nil }
+            let body = after[..<end]
+            if findUtf8Seq(body, doubleDash) != nil || body.utf8.last == 0x2D { return nil }
+            rest = after[after.utf8.index(end, offsetBy: 3)...]
+        } else if let after = stripUtf8Prefix(rest, "<?") {
+            guard let end = findUtf8Seq(after, piClose) else { return nil }
+            let body = after[..<end]
+            let targetEnd = body.utf8.firstIndex(where: isXmlWsByte) ?? body.endIndex
+            let target = body[..<targetEnd]
+            guard isValidXmlNcName(target) else { return nil }
+            let isXmlCI = target.utf8.count == 3 && cssAsciiLower(String(target)).utf8.elementsEqual("xml".utf8)
+            if isXmlCI { return nil }
+            rest = after[after.utf8.index(end, offsetBy: 2)...]
+        } else if let after = stripUtf8Prefix(rest, "<!ENTITY") {
+            let afterWs = dropXmlWsUtf8(after)
+            guard afterWs.startIndex != after.startIndex else { return nil }
+            if let afterPct = stripUtf8Prefix(afterWs, "%") {
+                let afterPctWs = dropXmlWsUtf8(afterPct)
+                guard afterPctWs.startIndex != afterPct.startIndex,
+                      let end = afterPctWs.utf8.firstIndex(where: isXmlWsByte),
+                      isValidXmlNcName(afterPctWs[..<end]),
+                      let tail = skipDtdDeclTail(afterPctWs[end...]) else { return nil }
+                rest = tail
+            } else {
+                guard let end = afterWs.utf8.firstIndex(where: isXmlWsByte) else { return nil }
+                let name = afterWs[..<end]
+                guard isValidXmlNcName(name) else { return nil }
+                let value = dropXmlWsUtf8(afterWs[end...])
+                if let q = value.utf8.first, q == 0x22 || q == 0x27 {
+                    let inner = value[value.utf8.index(after: value.utf8.startIndex)...]
+                    guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+                    entities.append((String(name), String(inner[..<close])))
+                    guard let afterGt = stripUtf8Prefix(dropXmlWsUtf8(inner[inner.utf8.index(after: close)...]), ">") else {
+                        return nil
+                    }
+                    rest = afterGt
+                } else {
+                    guard let tail = skipEntityExtTail(value) else { return nil }
+                    rest = tail
+                }
+            }
+        } else if let after = stripUtf8Prefix(rest, "<!NOTATION") {
+            let afterWs = dropXmlWsUtf8(after)
+            guard afterWs.startIndex != after.startIndex,
+                  let end = afterWs.utf8.firstIndex(where: isXmlWsByte),
+                  isValidXmlNcName(afterWs[..<end]),
+                  let tail = skipDtdDeclTail(afterWs[end...]) else { return nil }
+            rest = tail
+        } else if let after = stripUtf8Prefix(rest, "<!ELEMENT") {
+            let afterWs = dropXmlWsUtf8(after)
+            guard afterWs.startIndex != after.startIndex,
+                  let end = afterWs.utf8.firstIndex(where: isXmlWsByte),
+                  isValidXmlName(afterWs[..<end]),
+                  let tail = skipDtdDeclTail(afterWs[end...]) else { return nil }
+            rest = tail
+        } else if let after = stripUtf8Prefix(rest, "<!ATTLIST") {
+            guard let tail = parseAttlistDecl(after) else { return nil }
+            rest = tail
+        } else {
+            return nil
+        }
+    }
+}
+
+/// Remove undeclared named entity references (`&name;` where `name` is a valid
+/// XML NCName and not one of the five predefined XML entities) ONLY inside
+/// element character data and quoted attribute values (never in tag markup,
+/// attribute names, comments, PIs, CDATA sections, or epilog) when an external
+/// DTD allows non-validating parsers to skip them (XML 1.0 §4.1, row 893).
+/// Malformed references (`&1a;`, `&a:b;`, `&;`, bare `&`) and references in
+/// tag markup or epilog are left intact so `holdsAStrayAmpersand` and
+/// Foundation refuse them.
+private func stripSkippedEntities(_ body: String) -> String {
+    guard body.utf8.contains(0x26) else { return body }
+    let bytes = Array(body.utf8)
+    let n = bytes.count
+    var out: [UInt8] = []
+    out.reserveCapacity(n)
+    func hasPrefix(_ pat: [UInt8], at pos: Int) -> Bool {
+        guard pos + pat.count <= n else { return false }
+        for k in 0..<pat.count { if bytes[pos + k] != pat[k] { return false } }
+        return true
+    }
+    func findSeq(_ pat: [UInt8], from pos: Int) -> Int? {
+        guard pos + pat.count <= n else { return nil }
+        var j = pos
+        let limit = n - pat.count
+        while j <= limit {
+            var ok = true
+            for k in 0..<pat.count {
+                if bytes[j + k] != pat[k] { ok = false; break }
+            }
+            if ok { return j }
+            j += 1
+        }
+        return nil
+    }
+    let commentStart: [UInt8] = Array("<!--".utf8)
+    let commentEnd: [UInt8] = Array("-->".utf8)
+    let cdataStart: [UInt8] = Array("<![CDATA[".utf8)
+    let cdataEnd: [UInt8] = Array("]]>".utf8)
+    let piStart: [UInt8] = Array("<?".utf8)
+    let piEnd: [UInt8] = Array("?>".utf8)
+    let builtins: [[UInt8]] = ["amp", "lt", "gt", "quot", "apos"].map { Array($0.utf8) }
+    func trySkipEntity(at pos: Int) -> Int? {
+        var j = pos + 1
+        while j < n && bytes[j] != 0x3B && bytes[j] != 0x26 && bytes[j] != 0x3C
+            && bytes[j] != 0x20 && bytes[j] != 0x09 && bytes[j] != 0x0A && bytes[j] != 0x0D {
+            j += 1
+        }
+        guard j < n && bytes[j] == 0x3B && j > pos + 1 && bytes[pos + 1] != 0x23 else { return nil }
+        let nameBytes = bytes[(pos + 1)..<j]
+        if builtins.contains(where: { $0.elementsEqual(nameBytes) }) {
+            return nil
+        }
+        let nameStr = String(decoding: nameBytes, as: UTF8.self)
+        return isValidXmlNcName(Substring(nameStr)) ? (j + 1) : nil
+    }
+    var depth = 0
+    var seenRoot = false
+    var inTag = false
+    var inEndTag = false
+    var quote: UInt8 = 0
+    var sawEq = false
+    var i = 0
+    while i < n {
+        let b = bytes[i]
+        if !inTag {
+            if b == 0x3C { // '<'
+                if hasPrefix(commentStart, at: i), let end = findSeq(commentEnd, from: i + 4) {
+                    out.append(contentsOf: bytes[i..<(end + 3)])
+                    i = end + 3
+                    continue
+                }
+                if hasPrefix(cdataStart, at: i), let end = findSeq(cdataEnd, from: i + 9) {
+                    out.append(contentsOf: bytes[i..<(end + 3)])
+                    i = end + 3
+                    continue
+                }
+                if hasPrefix(piStart, at: i), let end = findSeq(piEnd, from: i + 2) {
+                    out.append(contentsOf: bytes[i..<(end + 2)])
+                    i = end + 2
+                    continue
+                }
+                if i + 1 < n && bytes[i + 1] == 0x2F { // '</'
+                    inTag = true
+                    inEndTag = true
+                    quote = 0
+                    sawEq = false
+                } else if !(seenRoot && depth == 0) {
+                    seenRoot = true
+                    depth += 1
+                    inTag = true
+                    inEndTag = false
+                    quote = 0
+                    sawEq = false
+                }
+            } else if b == 0x26 && depth > 0 { // '&' in element text
+                if let next = trySkipEntity(at: i) {
+                    i = next
+                    continue
+                }
+            }
+        } else if quote != 0 {
+            if b == quote {
+                quote = 0
+            } else if b == 0x26 { // '&' in quoted attribute value
+                if let next = trySkipEntity(at: i) {
+                    i = next
+                    continue
+                }
+            }
+        } else {
+            if !inEndTag && sawEq && (b == 0x22 || b == 0x27) {
+                quote = b
+                sawEq = false
+            } else if b == 0x3E { // '>'
+                if inEndTag || (i > 0 && bytes[i - 1] == 0x2F) {
+                    if depth > 0 { depth -= 1 }
+                }
+                inTag = false
+                inEndTag = false
+                sawEq = false
+            } else if b == 0x3D { // '='
+                sawEq = true
+            } else if b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D {
+                sawEq = false
+            }
+        }
+        out.append(b)
+        i += 1
+    }
+    return String(decoding: out, as: UTF8.self)
 }
 
 /// `&name;` as the DOCTYPE defines it. An entity may use one defined before it.
@@ -2053,6 +2452,7 @@ private let liveDepth = 32
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
 let openedMark = "data-jas-opened"
+let cssHiddenMark = "data-jas-css-hidden"
 let clipSkipAttr = "data-jas-clip-skip"
 
 private func isClipShapeTag(_ t: String) -> Bool {
@@ -2180,7 +2580,7 @@ private func openUses(_ root: XMLElement, _ rootAbove: Above) {
     // holds nothing that was in it, and a master that draws that is none
     // either. (Opening them all is right too, and where it ends.)
     for round in 0... {
-        let stays = masters.map { round < liveDepth && $0.said("id") != nil && opening.paintsItself($0) }
+        let stays = masters.map { round < liveDepth && ($0.said("id").map { !$0.isEmpty } ?? false) && opening.paintsItself($0) }
         for (m, kept) in zip(masters, stays) where !kept { opening.letGo(m) }
         masters = zip(masters, stays).filter(\.1).map(\.0)
         if !stays.contains(false) { break }
@@ -2381,23 +2781,20 @@ private final class Opening {
                 become(useNode, nil)
                 return
             }
-            // A symbol with a box is a drawing in a drawing, as large as the use
-            // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
-            // it. A size that does neither is no box: many programs write each
-            // letter `width="100%" height="100%"` of a symbol that is `visible`,
-            // and that letter is one shape, not a shape in a group.
-            let sized = [useNode, copy].contains { $0.said("width") != nil || $0.said("height") != nil }
-            let cuts = nestedSvgClips(copy)
-            let hasBoxAttr = copy.said("viewBox") != nil || copy.said("x") != nil || copy.said("y") != nil
-            let softCut = copy.tag == "symbol" && !hasBoxAttr && !sized && cuts
-            let boxed = copy.tag == "svg"
-                || (copy.tag == "symbol" && (hasBoxAttr || (sized && (cuts || asksItsBox(copy)))))
-            if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
-            if softCut { copy.say(svgSoftVpClipAttr, "") }
             for p in ["href", svgXlinkHrefAttr] { useNode.removeAttribute(forName: p) }
-            for p in ["width", "height"] {
-                if boxed, let v = useNode.said(p) { copy.say(p, v) }
-                useNode.removeAttribute(forName: p)
+            if copy.tag == "symbol" {
+                copy.removeAttribute(forName: svgUseWidthAttr)
+                copy.removeAttribute(forName: svgUseHeightAttr)
+                if let w = useNode.said("width") { copy.say(svgUseWidthAttr, w) }
+                if let h = useNode.said("height") { copy.say(svgUseHeightAttr, h) }
+                useNode.removeAttribute(forName: "width")
+                useNode.removeAttribute(forName: "height")
+            } else {
+                let isSvg = copy.tag == "svg"
+                for p in ["width", "height"] {
+                    if isSvg, let v = useNode.said(p) { copy.say(p, v) }
+                    useNode.removeAttribute(forName: p)
+                }
             }
             useNode.name = "g"
             move([copy], to: useNode)
@@ -2728,6 +3125,23 @@ private func inheritsTransform(_ node: XMLElement) -> Bool {
     }
 }
 
+/// Non-inherited presentation attributes that do not apply to a `<g>` wrapper
+/// and must not copy onto its sole child on fold unless the child explicitly
+/// asks for `inherit`. Mirrors Rust `NON_INHERITED_FOLD_DROP`.
+private let nonInheritedFoldDrop: [String] = [
+    "alignment-baseline",
+    "baseline-shift",
+    "overflow",
+    "unicode-bidi",
+    "vector-effect",
+    "clip",
+    "stop-color",
+    "stop-opacity",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+]
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -2758,6 +3172,17 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     // What it takes from above, and a size in the size above, are the group's.
     for p in paintNames + fontNames + ["color", "visibility", "clip-rule"] {
         if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
+    }
+    for p in nonInheritedFoldDrop {
+        if let parentV = node.said(p) {
+            node.say(p, nil)
+            if let childV = only.said(p) {
+                let s = trimSvgWs(childV)
+                if isAsciiOnly(s) && cssSame(cssAsciiLower(s), "inherit") {
+                    only.say(p, parentV)
+                }
+            }
+        }
     }
     if let a = node.said(lineName), let b = only.said(lineName) {
         only.say(lineName, addLines(linesSaid(a), linesSaid(b)))
@@ -2841,6 +3266,8 @@ private struct Above {
     var overflowClips = false
     /// Computed `isolation` state for CSS `isolation: inherit`.
     var isolated = false
+    /// Computed non-inherited `alignment-baseline` on this element (`nil` for `auto`/`baseline`).
+    var ab: String? = nil
 
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
@@ -2895,6 +3322,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext
     if let ctx = useCssCtx {
         reapplyCssVarsInOpenedUses(root, ctx)
     }
+    boxOpenedSymbols(root)
     for child in elements(root) where child.tag == undrawnTag { child.detach() }
     if useCssCtx?.hasCtxRules == true {
         flattenDeepGroups(root)
@@ -4405,7 +4833,10 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 }
                 // A group's `visibility` is for what is in it: here, each shape is hidden
                 // or it is not.
-                if here.hidden, shapeTags.contains(tag) || cssSame(tag, "use") { node.say("display", "none") }
+                if here.hidden, shapeTags.contains(tag) || cssSame(tag, "use") {
+                    if !isDisplayNone(node) { node.say(cssHiddenMark, "1") }
+                    node.say("display", "none")
+                }
                 outerWide = here.wide
                 outerTall = here.tall
                 switch tag {
@@ -4449,8 +4880,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                             }
                         }
                     }
-                    let placed = tag == "linearGradient" || tag == "radialGradient"
-                        || (tag == "mask" && ["x", "y", "width", "height"].contains { node.said($0) != nil })
+                    let placed = tag == "linearGradient" || tag == "radialGradient" || tag == "mask"
                     if placed { settlePlace(node, tag, here) }
                     // A live shape's paint is its wrapper's and goes no further.
                     if node.said("data-jas-live") != nil { here.named = [:] }
@@ -4668,6 +5098,22 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         if isCssCalc(fwS) {
             node.say("font-weight", parseCssFontWeightNum(fwS))
         }
+    }
+    if let rawAb = node.said("alignment-baseline") {
+        let abLow = cssAsciiLower(trimSvgWs(rawAb))
+        if cssSame(abLow, "inherit") {
+            // Keep parent's computed alignment-baseline.
+        } else if cssSame(abLow, "auto") || cssSame(abLow, "baseline")
+            || cssSame(abLow, "initial") || cssSame(abLow, "unset") || cssSame(abLow, "revert") {
+            here.ab = nil
+        } else if let normAb = normalizeCssPresentationValue("alignment-baseline", rawAb, allowCssWide: false, isCss: false),
+                  !cssSame(normAb, "auto") && !cssSame(normAb, "baseline") {
+            here.ab = normAb
+        } else {
+            here.ab = nil
+        }
+    } else {
+        here.ab = nil
     }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimSvgWs) else { continue }
@@ -5153,6 +5599,49 @@ let undrawnAttr = "data-jas-undrawn"
 
 let svgVpClipAttr = "data-jas-vp-clip"
 let svgSoftVpClipAttr = "data-jas-soft-vp-clip"
+let svgUseWidthAttr = "data-jas-use-w"
+let svgUseHeightAttr = "data-jas-use-h"
+
+/// Turn opened `<use>` `<symbol>` copies into `<svg>` or `<g>` after CSS
+/// shadow-tree re-resolution, post-order so inner symbols settle before outer
+/// ones call `asksItsBox`.
+private func boxOpenedSymbols(_ root: XMLElement) {
+    var stack: [(XMLElement, Bool)] = [(root, false)]
+    while let (node, done) = stack.popLast() {
+        if !done {
+            stack.append((node, true))
+            for child in elements(node).reversed() {
+                stack.append((child, false))
+            }
+            continue
+        }
+        guard node.said(openedMark) != nil else { continue }
+        let kids = elements(node)
+        guard kids.count == 1 else { continue }
+        let copy = kids[0]
+        guard copy.tag == "symbol" else { continue }
+        let useW = copy.said(svgUseWidthAttr)
+        let useH = copy.said(svgUseHeightAttr)
+        copy.removeAttribute(forName: svgUseWidthAttr)
+        copy.removeAttribute(forName: svgUseHeightAttr)
+        let sized = useW != nil || useH != nil || copy.said("width") != nil || copy.said("height") != nil
+        let hasBoxAttr = copy.said("viewBox") != nil || copy.said("x") != nil || copy.said("y") != nil
+        let cuts = nestedSvgClips(copy)
+        let softCut = !hasBoxAttr && !sized && cuts
+        // A symbol with a box is a drawing in a drawing, as large as the use
+        // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
+        // it. A size that does neither is no box: many programs write each
+        // letter `width="100%" height="100%"` of a symbol that is `visible`,
+        // and that letter is one shape, not a shape in a group.
+        let boxed = hasBoxAttr || (sized && (cuts || asksItsBox(copy)))
+        copy.name = boxed ? "svg" : "g"
+        if softCut { copy.say(svgSoftVpClipAttr, "") }
+        if boxed {
+            if let w = useW { copy.say("width", w) }
+            if let h = useH { copy.say("height", h) }
+        }
+    }
+}
 
 /// Whether something in a symbol is measured by the symbol's own box: a
 /// soft-clipped inner symbol, a viewport-dependent percentage, or a nested
@@ -5288,6 +5777,7 @@ private struct Run {
     var at = Place()
     var font: Double = 16.0
     var hidden: Bool = false
+    var ab: String? = nil
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -5313,6 +5803,7 @@ private struct PlacedRuns {
 /// its double spaces and its line ends are meant.
 private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
     !here.hidden
+        && here.ab == nil
         && here.named["dominant-baseline"] == nil
         && here.named["direction"] == nil
         && (here.named["paint-order"].map({ !cssSame($0, "stroke") }) ?? true)
@@ -5322,7 +5813,7 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
 /// What `isOurs` asks of the text itself. The open notice asks it too, with
 /// what stands above the text as it knows it.
 func isOurText(_ node: XMLElement) -> Bool {
-    if node.said("visibility") != nil { return false }
+    if node.said("visibility") != nil || node.said("alignment-baseline") != nil { return false }
     guard paintAndFont.allSatisfy({ node.said($0) != nil }),
           paintsAsWeDo(node),
           node.said("class") == nil,
@@ -5335,6 +5826,7 @@ func isOurText(_ node: XMLElement) -> Bool {
             hasTp = true
             if c.said("visibility") != nil
                 || c.said("dominant-baseline") != nil
+                || c.said("alignment-baseline") != nil
                 || c.said("baseline-shift") != nil
                 || c.said("direction") != nil
                 || c.said("text-anchor") != nil {
@@ -5343,6 +5835,7 @@ func isOurText(_ node: XMLElement) -> Bool {
             stack.append(contentsOf: elements(c))
         } else if t.utf8.elementsEqual("tspan".utf8) || t.utf8.elementsEqual("a".utf8) {
             if c.said("visibility") != nil
+                || c.said("alignment-baseline") != nil
                 || c.said("direction") != nil
                 || c.said("text-anchor") != nil
                 || c.said("dominant-baseline") != nil
@@ -5521,7 +6014,7 @@ private func spanSays(_ span: XMLElement, link: Bool, ours: Bool) -> [String: St
             }
         } else if link {
             if cssSame(k, "xml:lang"), !takes(low) { says[k] = v }
-        } else if ours || !(cssSame(k, "direction") || cssSame(k, "text-anchor")) {
+        } else if ours || !(cssSame(k, "direction") || cssSame(k, "text-anchor") || cssSame(k, "alignment-baseline")) {
             says[k] = v
         }
     }
@@ -5573,9 +6066,14 @@ private func addRunBs(_ r: inout Run, _ deltaUp: Double) {
 private func applyRunDomBaseline(_ runs: inout [Run], _ baseDomB: String?, _ baseDomDy: Double) {
     for i in runs.indices {
         if runs[i].text.isEmpty { continue }
-        let ownDom = runs[i].named["dominant-baseline"]
-        let runDomB = ownDom.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? baseDomB
-        let runDomDy = runDomB.map { belowBaseline($0) * runs[i].font } ?? 0.0
+        let runDomDy: Double
+        if let ab = runs[i].ab {
+            runDomDy = belowBaseline(ab) * runs[i].font
+        } else {
+            let ownDom = runs[i].named["dominant-baseline"]
+            let runDomB = ownDom.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? baseDomB
+            runDomDy = runDomB.map { belowBaseline($0) * runs[i].font } ?? 0.0
+        }
         addRunBs(&runs[i], baseDomDy - runDomDy)
     }
 }
@@ -5596,6 +6094,7 @@ private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: 
     }
     settleStartOffset(path, here)
     if ours { return (0.0, nil, 0.0) }
+    path.say("alignment-baseline", nil)
     // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
     let domB = named.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? textDomB
     let domBDy = domB.map { belowBaseline($0) * here.font } ?? 0.0
@@ -5721,6 +6220,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let ours = isOurs(node, here)
         && !hasPlaces(node)
         && (!hasTp || textIsSinglePlainTextPath(node))
+    if !ours { node.say("alignment-baseline", nil) }
     here.keepSpaces = here.keepSpaces || ours || placed
     var start = Place()
     var domDy = 0.0
@@ -5821,7 +6321,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 curRuns.append(Run(
                     attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil || text.isEmpty,
                     keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
-                    hidden: topHere.hidden
+                    hidden: topHere.hidden, ab: topHere.ab
                 ))
                 if letters { nxt = Place() }
             } else if let e = child as? XMLElement {
@@ -6198,13 +6698,14 @@ private func points(_ v: Double, _ here: Above) -> String { svgFmt(v * here.unit
 /// How far under a text's `y` its baseline is, in its own size. Fonts differ;
 /// these are the common ones'.
 private func belowBaseline(_ name: String) -> Double {
+    guard isAsciiOnly(name) else { return 0 }
     switch name {
     case "middle": return 0.27
     case "central": return 0.35
     case "mathematical": return 0.5
     case "hanging": return 0.75
-    case "text-before-edge", "text-top": return 0.9
-    case "text-after-edge", "text-bottom", "ideographic": return -0.2
+    case "before-edge", "text-before-edge", "text-top": return 0.9
+    case "after-edge", "text-after-edge", "text-bottom", "ideographic": return -0.2
     default: return 0
     }
 }
@@ -6386,6 +6887,12 @@ private let strokeInitialValues: [String: String] = [
     "stroke-dashoffset": "0",
 ]
 
+private func fillKey(_ paint: [String: String]) -> [[UInt8]?]? {
+    let f = paint["fill"]
+    if let f, cssAsciiLower(trimSvgWs(f)) == "none" { return nil }
+    return [f.map { Array($0.utf8) }, paint["fill-opacity"].map { Array($0.utf8) }]
+}
+
 private func strokeKey(_ paint: [String: String]) -> [String?]? {
     guard let st = paint["stroke"] else { return nil }
     let low = cssAsciiLower(trimSvgWs(st))
@@ -6404,6 +6911,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             let hasNonEmpty = runs.contains { !$0.text.isEmpty }
             let allHidden = !hasNonEmpty ? here.hidden : runs.filter { !$0.text.isEmpty }.allSatisfy { $0.hidden }
             if allHidden {
+                node.say(cssHiddenMark, "1")
                 node.say("display", "none")
             } else if runs.contains(where: { $0.hidden }) {
                 let td = named["text-decoration"]
@@ -6442,11 +6950,6 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             if paints.dropFirst().allSatisfy({ $0 == first }) {
                 for p in paintNames + ["color"] { named[p] = first[p] }
             } else {
-                func fillKey(_ p: [String: String]) -> [String?] {
-                    let f = p["fill"]
-                    let op = (f.map(cssAsciiLower) == "none") ? nil : p["fill-opacity"]
-                    return [f, op]
-                }
                 let fk0 = fillKey(first)
                 if paints.dropFirst().allSatisfy({ fillKey($0) == fk0 }) {
                     for p in ["fill", "fill-opacity", "fill-rule"] { named[p] = first[p] }
@@ -6466,18 +6969,19 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
     if named["stroke"] == nil { named["stroke"] = "none" }
     if !ours {
         let textPaint = paintOf(named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+        let textFk = fillKey(textPaint)
         let textSk = strokeKey(textPaint)
         for i in runs.indices {
             let rp = paintOf(runs[i].named, diagonal, runs[i].font, here.rootFont, here.rootVw, here.rootVh)
-            let sameFill = rp["fill"] == textPaint["fill"] && rp["fill-opacity"] == textPaint["fill-opacity"]
-            if sameFill {
+            let rFk = fillKey(rp)
+            if rFk == textFk {
                 runs[i].attrs.removeValue(forKey: "fill")
                 runs[i].attrs.removeValue(forKey: "fill-opacity")
             } else {
                 if let f = rp["fill"] {
                     runs[i].attrs["fill"] = f
                 }
-                if let op = rp["fill-opacity"], (rp["fill"].map(cssAsciiLower) != "none") {
+                if let op = rp["fill-opacity"], rFk != nil {
                     runs[i].attrs["fill-opacity"] = op
                 } else {
                     runs[i].attrs.removeValue(forKey: "fill-opacity")
@@ -6621,7 +7125,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             afterSpace = endsInSpace(text, here.keepSpaces)
             // What stays takes the place that waits, a blank too.
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
-                           at: next, font: here.font, hidden: here.hidden))
+                           at: next, font: here.font, hidden: here.hidden, ab: ours ? nil : here.ab))
             next = Place()
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && cssAsciiLower(trimSvgWs(disp)) == "none" {

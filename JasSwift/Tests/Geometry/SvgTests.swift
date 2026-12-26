@@ -1968,13 +1968,14 @@ private func spelledMultiplier(_ v: Double) -> String {
         let svg = try #require(c["svg"] as? String)
         let saved1 = documentToSvg(svgToDocument(svg))
         let saved2 = documentToSvg(svgToDocument(saved1))
+        let saved1Bytes = Data(saved1.utf8)
         for bad in try #require(c["forbid"] as? [String]) {
-            #expect(!saved1.contains(bad), "\(name): forbidden \(bad) appeared in save1:\n\(saved1)")
+            #expect(saved1Bytes.range(of: Data(bad.utf8)) == nil, "\(name): forbidden \(bad) appeared in save1:\n\(saved1)")
         }
         for req in try #require(c["require"] as? [String]) {
-            #expect(saved1.contains(req), "\(name): missing \(req) in save1:\n\(saved1)")
+            #expect(saved1Bytes.range(of: Data(req.utf8)) != nil, "\(name): missing \(req) in save1:\n\(saved1)")
         }
-        #expect(saved1 == saved2, "\(name): save2 != save1")
+        #expect(saved1.utf8.elementsEqual(saved2.utf8), "\(name): save2 != save1")
     }
 }
 
@@ -2653,7 +2654,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 112)
+    #expect(cases.count == 149)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
@@ -2689,10 +2690,15 @@ private func everyFieldTspan() -> Tspan {
             } else {
                 Issue.record("\(name): opened")
             }
-            if let pasteParams = pasteRefusedNoticeParams(svg) {
-                #expect(said(pasteParams) == pasteLines, "\(name): paste refused notice")
+            let pasteAsSvg = (c["paste_as_svg"] as? Bool) ?? true
+            if pasteAsSvg {
+                if let pasteParams = pasteRefusedNoticeParams(svg) {
+                    #expect(said(pasteParams) == pasteLines, "\(name): paste refused notice")
+                } else {
+                    Issue.record("\(name): expected paste refused notice")
+                }
             } else {
-                Issue.record("\(name): expected paste refused notice")
+                #expect(pasteRefusedNoticeParams(svg) == nil, "\(name): expected no paste refused notice")
             }
             let fallback = svgToDocument(svg)
             #expect(fallback.layers.count == 1, "\(name): expected 1 layer")
@@ -2722,6 +2728,88 @@ private func everyFieldTspan() -> Tspan {
     for silent in [nil, "", "hello", "<b>not svg</b>", "   "] as [String?] {
         #expect(pasteRefusedNoticeParams(silent) == nil, "silent payload \(String(describing: silent))")
     }
+}
+
+/// Row 893: direct Document assertions for leading BOM vs BOM after DOCTYPE,
+/// and skipped undeclared entities under an external DTD.
+@Test func alignmentBaselineSettlesToTspanBaselineShift() throws {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+      <text x="20" y="90" font-family="Helvetica" font-size="40">A<tspan alignment-baseline="middle">B<tspan>C</tspan><tspan alignment-baseline="inherit">D</tspan></tspan></text>
+      <text x="20" y="90" font-family="Helvetica" font-size="40" dominant-baseline="middle">E<tspan alignment-baseline="alphabetic">F</tspan></text>
+    </svg>
+    """
+    let doc = try svgToDocument(svg)
+    guard case .text(let t1) = doc.layers[0].children[0],
+          case .text(let t2) = doc.layers[0].children[1] else {
+        Issue.record("expected two Text elements")
+        return
+    }
+    #expect(t1.tspans.map(\.content) == ["A", "B", "C", "D"])
+    #expect(t1.tspans[0].baselineShift == nil)
+    #expect(abs((t1.tspans[1].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(t1.tspans[2].baselineShift == nil)
+    #expect(abs((t1.tspans[3].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(t2.tspans.map(\.content) == ["E", "F"])
+    #expect(t2.tspans[0].baselineShift == nil)
+    #expect(abs((t2.tspans[1].baselineShift ?? 0) - 8.1) < 1e-6)
+    #expect(!documentToSvg(doc).contains("alignment-baseline"))
+
+    let svg2 = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+      <defs>
+        <text id="u1" x="10" y="40" font-family="Helvetica" font-size="40">U</text>
+        <text id="u2" x="10" y="40" font-family="Helvetica" font-size="40" alignment-baseline="inherit">V</text>
+        <path id="p" d="M10 100 L210 100"/>
+      </defs>
+      <use href="#u1" alignment-baseline="middle"/>
+      <use href="#u2" alignment-baseline="middle"/>
+      <text x="10" y="100" font-family="Helvetica" font-size="40"><a href="#x" baseline-shift="10px" alignment-baseline="middle">A<textPath href="#p">B</textPath></a></text>
+    </svg>
+    """
+    let doc2 = try svgToDocument(svg2)
+    guard case .text(let u1) = doc2.layers[0].children[0],
+          case .text(let u2) = doc2.layers[0].children[1],
+          case .text(let sib) = doc2.layers[1].children[0],
+          case .textPath(let tp) = doc2.layers[1].children[1] else {
+        Issue.record("expected u1, u2, sib text, and textPath")
+        return
+    }
+    #expect(u1.tspans[0].baselineShift == nil)
+    #expect(abs((u2.tspans[0].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(abs((sib.tspans[0].baselineShift ?? 0) - (-0.6)) < 1e-6)
+    #expect(tp.baselineShift == "7.5pt")
+    #expect(tp.tspans[0].baselineShift == nil)
+}
+
+@Test func svgExternalDtdSkippedEntitiesAndLeadingBom() throws {
+    let okBom = "\u{FEFF}<!DOCTYPE svg><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"b1\" width=\"10\" height=\"10\"/></svg>"
+    let docBom = try #require(trySvgToDocument(okBom))
+    #expect(docBom.layers[0].children[0].id == "b1")
+    let badBom = "<!DOCTYPE svg>\u{FEFF}<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>"
+    #expect(trySvgToDocument(badBom) == nil)
+
+    let attrSvg = ##"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd"><svg xmlns="&g;http://www.w3.org/2000/svg"><rect id="&g;r1" width="10" height="10"/></svg>"##
+    let docAttr = try #require(trySvgToDocument(attrSvg))
+    #expect(docAttr.layers[0].children[0].id == "r1")
+
+    let textSvg = ##"<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20">a&g;b&amp;g;</text></svg>"##
+    let docText = try #require(trySvgToDocument(textSvg))
+    guard case .text(let t) = docText.layers[0].children[0] else {
+        Issue.record("expected Text"); return
+    }
+    #expect(t.content == "ab&g;")
+
+    let cdataSvg = ##"<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20"><![CDATA[a&g;b]]></text></svg>"##
+    let docCdata = try #require(trySvgToDocument(cdataSvg))
+    guard case .text(let tc) = docCdata.layers[0].children[0] else {
+        Issue.record("expected Text"); return
+    }
+    #expect(tc.content == "a&g;b")
+
+    let refSvg = ##"<!DOCTYPE svg SYSTEM "x.dtd" [<!ENTITY a "X&b;Y">]><svg xmlns="http://www.w3.org/2000/svg"><rect id="&a;" width="10" height="10"/></svg>"##
+    let docRef = try #require(trySvgToDocument(refSvg))
+    #expect(docRef.layers[0].children[0].id == "XY")
 }
 
 /// Row 860: undeclared `xlink:href` resolves its target and feeds unread-parts.
@@ -3323,6 +3411,25 @@ private func visName(_ v: Visibility) -> String {
                 #expect(abs(gv - wv) < 1e-3, "\(name): tf[\(i)]=\(gv), expected \(wv)")
             }
         }
+        if (c["expect_subtree_no_transform"] as? Bool) == true {
+            #expect(sub.transform == nil, "\(name): expected subtree transform nil")
+        }
+        if (c["expect_inner_child_has_mask"] as? Bool) == true {
+            guard case .group(let g) = sub, let first = g.children.first else {
+                Issue.record("\(name): expected non-empty Group for inner child"); continue
+            }
+            #expect(first.mask != nil, "\(name): inner child mask missing")
+        }
+        if let wantItf = c["expect_inner_child_transform"] as? [Double] {
+            guard case .group(let g) = sub, let first = g.children.first else {
+                Issue.record("\(name): expected non-empty Group for inner child"); continue
+            }
+            let itf = try #require(first.transform, "\(name): inner child transform missing")
+            let gotItf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f]
+            for (i, (gv, wv)) in zip(gotItf, wantItf).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): inner_tf[\(i)]=\(gv), expected \(wv)")
+            }
+        }
         if let fr = c["expect_fill_rule"] as? String {
             let targetLeaf: Element
             if case .group(let g) = sub, g.children.count == 1 {
@@ -3519,13 +3626,26 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 536)
+    #expect(cases.count >= 540)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 900: a pattern is not read, and its line stays, in black; a link to nothing has none.
+@Test func aStrokeWithAPatternKeepsItsLine() {
+    func said(_ src: String) -> [String] {
+        svgToDocument(src).layers[0].children.compactMap { e in
+            guard case .rect(let r) = e else { return nil }
+            return r.stroke.map { "\($0.color == .black) \($0.width)" } ?? "none"
+        }
+    }
+    #expect(said(##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg"><defs><g><pattern id="p 1" width="4" height="4"/></g><s:pattern id="q"/></defs><rect width="40" height="40" stroke-width="12" stroke="url(#p%201)"/><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/><rect width="40" height="40" stroke-width="12" stroke="url(#no)"/></svg>"##) == ["true 9.0", "true 9.0", "none"])
+    // The next file does not see the patterns of this one.
+    #expect(said(##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/></svg>"##) == ["none"])
 }
 
 /// Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity.
@@ -3642,8 +3762,13 @@ private func visName(_ v: Visibility) -> String {
     #expect(linkFragmentId("#g%20") == "g ")
     #expect(linkFragmentId("#%FF") == "\u{00ff}")
     #expect(linkFragmentId("#%C3%20") == "\u{00c3} ")
-    // An id that ends in a tab is read back from its own attribute with a space there.
+    // An id that ends in a tab is read back from its own attribute with a space there;
+    // a carriage return is escaped as `&#13;` in `id="..."` so `linkTo` percent-encodes it as `%0D`.
     #expect(linkTo("a\t") == "#a%20" && linkTo("a\tb") == "#a\tb")
+    #expect(linkTo("a\r") == "#a%0D" && linkTo("a\rb") == "#a%0Db" && linkTo("a%0Db") == "#a%250Db")
+    #expect(linkFragmentId(linkTo("a\r")) == "a\r")
+    #expect(linkFragmentId(linkTo("a\rb")) == "a\rb")
+    #expect(linkFragmentId(linkTo("a%0Db")) == "a%0Db")
     #expect(linkFragmentId("#%EF%BB%BFa").map { Array($0.unicodeScalars) } == Array("\u{feff}a".unicodeScalars))
     let svg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##
     #expect(svgUnreadParts(svg).contains("pattern"))
@@ -4057,6 +4182,25 @@ private func visName(_ v: Visibility) -> String {
             let gotTf = [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f]
             for (i, (gv, wv)) in zip(gotTf, wantTf).enumerated() {
                 #expect(abs(gv - wv) < 1e-3, "\(name): tf[\(i)]=\(gv), expected \(wv)")
+            }
+        }
+        if (c["expect_subtree_no_transform"] as? Bool) == true {
+            #expect(sub.transform == nil, "\(name): expected subtree transform nil")
+        }
+        if (c["expect_inner_child_has_mask"] as? Bool) == true {
+            guard case .group(let g) = sub, let first = g.children.first else {
+                Issue.record("\(name): expected non-empty Group for inner child"); continue
+            }
+            #expect(first.mask != nil, "\(name): inner child mask missing")
+        }
+        if let wantItf = c["expect_inner_child_transform"] as? [Double] {
+            guard case .group(let g) = sub, let first = g.children.first else {
+                Issue.record("\(name): expected non-empty Group for inner child"); continue
+            }
+            let itf = try #require(first.transform, "\(name): inner child transform missing")
+            let gotItf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f]
+            for (i, (gv, wv)) in zip(gotItf, wantItf).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): inner_tf[\(i)]=\(gv), expected \(wv)")
             }
         }
         if let wantCrop = c["expect_crop_rect"] as? [Double] {
@@ -4595,7 +4739,6 @@ private func visName(_ v: Visibility) -> String {
     #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
 }
 
-
 @Test func cssOnlyAttrsCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -4642,5 +4785,279 @@ private func visName(_ v: Visibility) -> String {
             let elem = try #require(findElementById(doc, tid), "\(name): target \(tid) missing")
             #expect(elem.mask == nil, "\(name): expected no mask")
         }
+    }
+}
+
+@Test func keptCarriageReturnEscapedAndRoundTripped() throws {
+    #expect(escapeXml("a\r\nb").utf8.elementsEqual("a&#13;\nb".utf8))
+    #expect(escapeXml("a\rb").utf8.elementsEqual("a&#13;b".utf8))
+    #expect(escapeXml("&\r\"").utf8.elementsEqual("&amp;&#13;&quot;".utf8))
+
+    func contentOf(_ d: Document) throws -> String {
+        switch try #require(d.layers.first?.children.first) {
+        case .text(let t): return t.content
+        case .textPath(let tp): return tp.content
+        default: throw NSError(domain: "SvgTests", code: 1)
+        }
+    }
+
+    let cases: [(String, String)] = [
+        (#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b</text>"#, "a\r\nb"),
+        (#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;b</text>"#, "a\rb"),
+        (#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b&#10;c</text>"#, "a\r\nb\nc"),
+        (#"<text font-family="sans-serif" font-size="16" xml:space="preserve"><textPath path="M10,50 L180,50">a&#13;&#10;b</textPath></text>"#, "a\r\nb"),
+        (#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve"><tspan>a&#13;&#10;b</tspan><tspan fill="rgb(255,0,0)">c</tspan></text>"#, "a\r\nbc"),
+    ]
+    for (body, want) in cases {
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">"# + body + "</svg>"
+        let d1 = svgToDocument(svg)
+        #expect(try contentOf(d1).utf8.elementsEqual(want.utf8), "initial read for \(body)")
+        let s1 = documentToSvg(d1)
+        let s1Bytes = Data(s1.utf8)
+        #expect(!s1.utf8.contains(0x0D), "raw CR leaked in:\n\(s1)")
+        #expect(s1Bytes.range(of: Data("&#13;".utf8)) != nil, "missing &#13; in:\n\(s1)")
+        #expect((try? XMLDocument(xmlString: s1, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil,
+                "strict XML check failed:\n\(s1)")
+        let d2 = svgToDocument(s1)
+        #expect(try contentOf(d2).utf8.elementsEqual(want.utf8), "round-trip read for \(body)")
+        #expect(documentToSvg(d2).utf8.elementsEqual(s1.utf8), "save2 != save1 for \(body)")
+    }
+
+    let attrSvg = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 100 100"><g inkscape:groupmode="layer" inkscape:label="a&#13;b"><rect width="10" height="10"/></g></svg>"#
+    let ad1 = svgToDocument(attrSvg)
+    #expect(try #require(ad1.layers[0].name).utf8.elementsEqual("a\rb".utf8))
+    let as1 = documentToSvg(ad1)
+    #expect(!as1.utf8.contains(0x0D), "raw CR leaked in attr:\n\(as1)")
+    #expect(Data(as1.utf8).range(of: Data(#"inkscape:label="a&#13;b""#.utf8)) != nil, "missing escaped attr:\n\(as1)")
+    #expect((try? XMLDocument(xmlString: as1, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil)
+    let ad2 = svgToDocument(as1)
+    #expect(try #require(ad2.layers[0].name).utf8.elementsEqual("a\rb".utf8))
+    #expect(documentToSvg(ad2).utf8.elementsEqual(as1.utf8))
+}
+
+@Test func fillNoneIgnoresFillOpacityWhenComparingRanges() throws {
+    func firstText(_ body: String) throws -> Text {
+        let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="70">"# + body + "</svg>")
+        guard case .text(let t) = try #require(doc.layers.first?.children.first) else {
+            throw NSError(domain: "SvgTests", code: 1)
+        }
+        return t
+    }
+
+    for body in [
+        ##"<text x="10" y="50" fill="#fc0"><tspan fill="none" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>"##,
+        ##"<text x="10" y="50" fill="#fc0"><tspan fill="none" stroke="#00c">A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>"##,
+        ##"<text x="10" y="50" fill="#fc0"><tspan fill=" NONE " fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>"##,
+    ] {
+        let t = try firstText(body)
+        #expect(t.fill == nil, "text fill should be lifted none: \(body)")
+        #expect(t.tspans[0].fill == nil, "span 0 should inherit fill=none: \(body)")
+        #expect(t.tspans[1].fill == nil, "span 1 should inherit fill=none: \(body)")
+    }
+
+    let tMixed = try firstText(
+        ##"<text x="10" y="50" fill="none" fill-opacity=".5"><tspan fill="none" fill-opacity=".2" stroke="#00c">A</tspan><tspan fill="#c00" stroke="#090">N</tspan></text>"##
+    )
+    #expect(tMixed.fill == nil)
+    #expect(tMixed.tspans[0].fill == nil)
+    if case .paint(let f) = tMixed.tspans[1].fill {
+        #expect(abs(f.opacity - 0.5) < 1e-6)
+    } else {
+        Issue.record("expected solid fill with inherited opacity 0.5, got \(String(describing: tMixed.tspans[1].fill))")
+    }
+
+    let tSolid = try firstText(
+        ##"<text x="10" y="50" fill="#fc0"><tspan fill="#00c" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="#00c" stroke="#090">N</tspan></text>"##
+    )
+    #expect(tSolid.fill != nil)
+    if case .paint(let f0) = tSolid.tspans[0].fill, case .paint(let f1) = tSolid.tspans[1].fill {
+        #expect(abs(f0.opacity - 0.5) < 1e-6)
+        #expect(abs(f1.opacity - 1.0) < 1e-6)
+    } else {
+        Issue.record("expected distinct solid fills")
+    }
+
+    let tOne = try firstText(
+        ##"<text x="10" y="50" fill="#fc0"><tspan>A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>"##
+    )
+    #expect(tOne.fill != nil)
+    #expect(tOne.tspans[0].fill == nil)
+    #expect(tOne.tspans[1].fill == .noFill)
+}
+
+/// Row 759: unnamed and empty-id `<defs>` children are never kept as masters,
+/// and a `<use>` pointing inside an empty-id `<defs>` wrapper opens cleanly.
+@Test func unnamedDefsChildrenAreNotMasters() throws {
+    let unnamed = svgToDocument(
+        #"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g><rect width="10" height="10"/></g><rect id="" width="10" height="10"/></defs></svg>"#
+    )
+    #expect(unnamed.symbols.isEmpty)
+
+    let named = svgToDocument(
+        ##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id="m"><rect width="10" height="10" fill="#f00"/></g></defs></svg>"##
+    )
+    #expect(named.symbols.map(\.id) == ["m"])
+
+    let emptyWrap = svgToDocument(
+        ##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id=""><rect id="inner" width="20" height="20" fill="#f00" stroke="none"/></g></defs><use href="#inner"/></svg>"##
+    )
+    #expect(emptyWrap.symbols.isEmpty)
+    let kids = emptyWrap.layers[0].children
+    #expect(kids.count == 1)
+    guard case .rect = kids[0] else {
+        Issue.record("expected Rect, got \(kids[0])")
+        return
+    }
+}
+
+@Test func polygonAndPolylineFillRuleEvenOdd() {
+    let pgSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="60,10 100,105 15,45 105,45 20,105" fill="#d33" fill-rule="evenodd"/></svg>"##
+    #expect(svgUnreadParts(pgSvg).isEmpty)
+    let pgDoc = svgToDocument(pgSvg)
+    guard case .path(let pg) = pgDoc.layers[0].children[0] else {
+        Issue.record("expected Path for evenodd polygon, got \(pgDoc.layers[0].children[0])")
+        return
+    }
+    #expect(pg.fillRule == .evenodd)
+    #expect(pg.d.count == 6)
+    if case .moveTo = pg.d[0] {} else { Issue.record("expected moveTo") }
+    if case .closePath = pg.d[5] {} else { Issue.record("expected closePath") }
+    let pgSaved = documentToSvg(pgDoc)
+    #expect(pgSaved.contains(#"fill-rule="evenodd""#))
+    let pgRt = svgToDocument(pgSaved)
+    guard case .path(let pg2) = pgRt.layers[0].children[0] else {
+        Issue.record("expected Path after round-trip")
+        return
+    }
+    #expect(pg2.fillRule == .evenodd)
+    if case .closePath = pg2.d.last {} else { Issue.record("expected closePath after round-trip") }
+
+    let plSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polyline points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="#115" stroke-width="4" fill-rule="evenodd"/></svg>"##
+    #expect(svgUnreadParts(plSvg).isEmpty)
+    let plDoc = svgToDocument(plSvg)
+    guard case .path(let pl) = plDoc.layers[0].children[0] else {
+        Issue.record("expected Path for evenodd polyline, got \(plDoc.layers[0].children[0])")
+        return
+    }
+    #expect(pl.fillRule == .evenodd)
+    #expect(pl.d.count == 5)
+    if case .moveTo = pl.d[0] {} else { Issue.record("expected moveTo") }
+    if case .lineTo = pl.d[4] {} else { Issue.record("expected lineTo") }
+    let plSaved = documentToSvg(plDoc)
+    #expect(plSaved.contains(#"fill-rule="evenodd""#))
+    #expect(!plSaved.contains("Z"))
+    let plRt = svgToDocument(plSaved)
+    guard case .path(let pl2) = plRt.layers[0].children[0] else {
+        Issue.record("expected Path after polyline round-trip")
+        return
+    }
+    #expect(pl2.fillRule == .evenodd)
+    #expect(!pl2.d.contains { if case .closePath = $0 { return true }; return false })
+
+    // Nonzero / omitted fill-rule stays Polygon / Polyline.
+    let keepSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="0,0 10,0 10,10" fill="#d33" fill-rule="nonzero"/><polyline points="0,0 10,0 10,10" fill="#d33"/></svg>"##
+    let keepDoc = svgToDocument(keepSvg)
+    if case .polygon = keepDoc.layers[0].children[0] {} else { Issue.record("expected Polygon") }
+    if case .polyline = keepDoc.layers[0].children[1] {} else { Issue.record("expected Polyline") }
+
+    // Empty and single-point evenodd polygon/polyline do not crash.
+    let edgeSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="" fill-rule="evenodd"/><polyline points="" fill-rule="evenodd"/><polygon points="10,20" fill-rule="evenodd"/><polyline points="10,20" fill-rule="evenodd"/></svg>"##
+    let edgeDoc = svgToDocument(edgeSvg)
+    let wantLens = [0, 0, 2, 1]
+    for (i, wantLen) in wantLens.enumerated() {
+        guard case .path(let p) = edgeDoc.layers[0].children[i] else {
+            Issue.record("edge \(i): expected Path")
+            return
+        }
+        #expect(p.fillRule == .evenodd)
+        #expect(p.d.count == wantLen)
+    }
+
+    // Inside <clipPath>, clip-rule (default nonzero) still overrides fill-rule="evenodd".
+    let clipSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><defs><clipPath id="c"><polygon points="60,10 100,105 15,45 105,45 20,105" fill-rule="evenodd"/></clipPath></defs><rect width="120" height="120" fill="#d33" clip-path="url(#c)"/></svg>"##
+    let clipDoc = svgToDocument(clipSvg)
+    guard case .rect(let r) = clipDoc.layers[0].children[0], let mask = r.mask else {
+        Issue.record("expected clipped Rect")
+        return
+    }
+    guard case .path(let cp) = mask.subtree.first else {
+        Issue.record("expected Path in clip mask")
+        return
+    }
+    #expect(cp.fillRule == .nonzero)
+
+    // Live <defs> polygon master with fill-rule="evenodd" keeps evenodd on the symbol master.
+    let symSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><defs><polygon id="star" points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="none" fill-rule="evenodd"/></defs><use href="#star"/></svg>"##
+    let symDoc = svgToDocument(symSvg)
+    #expect(symDoc.symbols.count == 1)
+    guard case .path(let sp) = symDoc.symbols[0] else {
+        Issue.record("expected Path symbol master")
+        return
+    }
+    #expect(sp.fillRule == .evenodd)
+}
+
+@Test func missingStrokeGradientUrlPaintsNoneOrFallback() throws {
+    func firstRect(_ body: String) throws -> Rect {
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="60" height="60">"# + body + "</svg>"
+        let doc = svgToDocument(svg)
+        guard case .rect(let r) = doc.layers.first?.children.first else {
+            throw NSError(domain: "SvgTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "expected rect"])
+        }
+        return r
+    }
+    for strokeVal in ["url(#no)", "url(#no) none", "url(#no) transparent"] {
+        let r = try firstRect(#"<rect x="5" y="5" width="40" height="40" fill="none" stroke="\#(strokeVal)" stroke-width="6"/>"#)
+        #expect(r.stroke == nil, "\(strokeVal) must not paint a black stroke")
+        #expect(r.strokeGradient == nil)
+    }
+    let rFb = try firstRect(#"<rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#no) red" stroke-width="6"/>"#)
+    let fbColor = try #require(rFb.stroke?.color)
+    let (cr, cg, cb, ca) = fbColor.toRgba()
+    #expect(abs(cr - 1.0) < 1e-6 && abs(cg) < 1e-6 && abs(cb) < 1e-6 && abs(ca - 1.0) < 1e-6)
+    #expect(rFb.strokeGradient == nil)
+
+    let rReal = try firstRect(
+        #"<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#g)" stroke-width="6"/>"#
+    )
+    let realCol = try #require(rReal.stroke?.color)
+    let (rr, rg, rb, ra) = realCol.toRgba()
+    #expect(abs(rr) < 1e-6 && abs(rg) < 1e-6 && abs(rb) < 1e-6 && abs(ra - 1.0) < 1e-6 && rReal.strokeGradient != nil)
+
+    let jasGrad = #"{&quot;angle&quot;:0.0,&quot;aspect_ratio&quot;:100.0,&quot;dither&quot;:false,&quot;method&quot;:&quot;classic&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0},{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}"#
+    let rJas = try firstRect(#"<rect jas:stroke-gradient="\#(jasGrad)" x="5" y="5" width="40" height="40" fill="none" stroke="url(#no)" stroke-width="6"/>"#)
+    #expect(rJas.stroke != nil && rJas.strokeGradient != nil)
+}
+
+@Test func doctypeNamesMatchChromeAndKeepQnameControls() throws {
+    let ns = #"xmlns="http://www.w3.org/2000/svg""#
+    for ok in [
+        #"<!DOCTYPE a:b><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE a:b:c><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ELEMENT a:b:c ANY>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg[]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY % p "">%p;]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+    ] {
+        let doc = try #require(trySvgToDocument(ok), "must open: \(ok)")
+        #expect(doc.layers.first?.children.count == 1, "expected 1 rect: \(ok)")
+    }
+    for bad in [
+        #"<!DOCTYPE 1a><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE ><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE []><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY a:b "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY 1a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY % :a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY %a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!NOTATION a: SYSTEM "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ELEMENT 1a ANY>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg 1a CDATA #IMPLIED>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg ok (x|y) "x" 1a CDATA #IMPLIED>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<?a:b x?>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<?xml x?>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!FOO bar>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+    ] {
+        #expect(trySvgToDocument(bad) == nil, "must refuse: \(bad)")
     }
 }
