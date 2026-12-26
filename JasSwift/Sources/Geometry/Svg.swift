@@ -14517,7 +14517,8 @@ private func unreadScanText(
         } else if stack[topIdx].cidx < stack[topIdx].kids.count {
             let ch = stack[topIdx].kids[stack[topIdx].cidx]
             stack[topIdx].cidx += 1
-            if ch.kind == .text, let s = ch.stringValue {
+            // The mark before a gap is ours, and no letter of the file.
+            if ch.kind == .text, let s = ch.stringValue?.replacingOccurrences(of: svgGapMark, with: "") {
                 let curVis = !stack[topIdx].vh && !stack[topIdx].oz
                 let nid = stack[topIdx].nid
                 let kws = stack[topIdx].kws
