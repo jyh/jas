@@ -10863,45 +10863,168 @@ fn parse_css_percentage(raw: &str) -> Option<f64> {
     s.strip_suffix('%').and_then(parse_svg_number_strict)
 }
 
-fn split_css_top_level_ws(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let bytes = s.as_bytes();
-    let n = bytes.len();
-    let mut i = 0usize;
-    let mut depth = 0usize;
-    let mut in_q: Option<u8> = None;
-    let mut start: Option<usize> = None;
-    while i < n {
-        let b = bytes[i];
-        if let Some(q) = in_q {
-            if b == b'\\' && i + 1 < n {
-                i += 2;
-                continue;
-            }
-            if b == q { in_q = None; }
-            i += 1;
-            continue;
+fn css_would_start_number(b: &[u8], i: usize) -> bool {
+    let Some(&c) = b.get(i) else { return false };
+    if c.is_ascii_digit() {
+        return true;
+    }
+    if c == b'.' {
+        return b.get(i + 1).is_some_and(u8::is_ascii_digit);
+    }
+    if c == b'+' || c == b'-' {
+        if b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            return true;
         }
-        if b == b'\'' || b == b'"' {
-            if start.is_none() { start = Some(i); }
-            in_q = Some(b);
-        } else if b == b'(' {
-            if start.is_none() { start = Some(i); }
-            depth += 1;
-        } else if b == b')' {
-            if start.is_none() { start = Some(i); }
-            depth = depth.saturating_sub(1);
-        } else if depth == 0 && matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
-            if let Some(st) = start.take() {
-                out.push(&s[st..i]);
-            }
-        } else if start.is_none() {
-            start = Some(i);
-        }
+        return b.get(i + 1) == Some(&b'.') && b.get(i + 2).is_some_and(u8::is_ascii_digit);
+    }
+    false
+}
+
+fn css_scan_number_end(b: &[u8], mut i: usize) -> usize {
+    let n = b.len();
+    if i < n && (b[i] == b'+' || b[i] == b'-') {
         i += 1;
     }
-    if let Some(st) = start {
-        out.push(&s[st..n]);
+    while i < n && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i + 1 < n && b[i] == b'.' && b[i + 1].is_ascii_digit() {
+        i += 2;
+        while i < n && b[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    if i < n && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if j < n && (b[j] == b'+' || b[j] == b'-') {
+            j += 1;
+        }
+        if j < n && b[j].is_ascii_digit() {
+            i = j + 1;
+            while i < n && b[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+    }
+    i
+}
+
+fn css_scan_bracket_block_end(s: &str, open: usize, open_ch: u8, close_ch: u8) -> usize {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut depth = 1usize;
+    let mut i = open + 1;
+    while i < n {
+        let c = b[i];
+        if c == b'\\' {
+            i = skip_css_escape(s, i);
+        } else if c == b'\'' || c == b'"' {
+            i = css_string_end(s, i);
+        } else if c == open_ch {
+            depth += 1;
+            i += 1;
+        } else if c == close_ch {
+            depth -= 1;
+            i += 1;
+            if depth == 0 {
+                return i;
+            }
+        } else {
+            i += s[i..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    n
+}
+
+fn split_css_top_level_ws(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    while i < n {
+        while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C | 0x01) {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        let start = i;
+        let ch = b[i];
+        if ch == b'\'' || ch == b'"' {
+            i = css_string_end(s, i);
+            out.push(&s[start..i]);
+            continue;
+        }
+        if ch == b'#' {
+            let mut j = i + 1;
+            while j < n {
+                if b[j] == b'\\' {
+                    let Some((_, nxt)) = css_decode_escape(s, j) else { break };
+                    j = nxt;
+                } else if let Some(c) = s[j..].chars().next()
+                    && is_css_ident_char(c)
+                {
+                    j += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            out.push(&s[start..j]);
+            i = j;
+            continue;
+        }
+        if css_would_start_number(b, i) {
+            let mut j = css_scan_number_end(b, i);
+            if b.get(j) == Some(&b'%') {
+                j += 1;
+            } else if j < n
+                && let Some((_, end)) = css_parse_ident_at(s, j)
+            {
+                j = end;
+            }
+            out.push(&s[start..j]);
+            i = j;
+            continue;
+        }
+        if let Some((name, end)) = css_parse_ident_at(s, i) {
+            if b.get(end) == Some(&b'(') {
+                if name.eq_ignore_ascii_case("url")
+                    && let Some(u_end) = css_unquoted_url_end(s, start)
+                {
+                    out.push(&s[start..u_end]);
+                    i = u_end;
+                    continue;
+                }
+                let tok_end = find_css_matching_paren(s, end).map_or(n, |c| c + 1);
+                out.push(&s[start..tok_end]);
+                i = tok_end;
+                continue;
+            }
+            out.push(&s[start..end]);
+            i = end;
+            continue;
+        }
+        if ch == b'(' {
+            let tok_end = find_css_matching_paren(s, i).map_or(n, |c| c + 1);
+            out.push(&s[start..tok_end]);
+            i = tok_end;
+            continue;
+        }
+        if ch == b'[' {
+            let tok_end = css_scan_bracket_block_end(s, i, b'[', b']');
+            out.push(&s[start..tok_end]);
+            i = tok_end;
+            continue;
+        }
+        if ch == b'{' {
+            let tok_end = css_scan_bracket_block_end(s, i, b'{', b'}');
+            out.push(&s[start..tok_end]);
+            i = tok_end;
+            continue;
+        }
+        let step = s[i..].chars().next().map_or(1, char::len_utf8);
+        out.push(&s[start..i + step]);
+        i += step;
     }
     out
 }
@@ -13029,6 +13152,9 @@ const CSS_FONT_LONGHANDS: [&str; 6] = [
 ];
 const CSS_FONT_VAR_PREFIX: &str = "\0font:";
 const CSS_FV_VAR_PREFIX: &str = "\0fv:";
+const CSS_FS_VAR_PREFIX: &str = "\0fs:";
+const CSS_UNREAD_RESET_VAR_PREFIX: &str = "\0ur:";
+const CSS_UNREAD_SH_VAR_PREFIX: &str = "\0ush:";
 const CSS_MASK_VAR_PREFIX: &str = "\0mask:";
 const CSS_TD_STYLE_VAR_PREFIX: &str = "\0td-style:";
 const CSS_TD_THICK_VAR_PREFIX: &str = "\0td-thick:";
@@ -13202,6 +13328,45 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
         ("line-height", line_norm),
         ("font-family", family.to_string()),
     ])
+}
+
+/// Extract the `<font-width-css3>` keyword from a valid CSS `font` shorthand,
+/// returning `"normal"` when omitted (CSS Fonts 4 §4.3).
+fn css_font_shorthand_stretch(raw: &str) -> String {
+    let s = trim_svg_ws(raw);
+    let low_all = s.to_ascii_lowercase();
+    if is_css_wide_keyword(&low_all) {
+        return low_all;
+    }
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    for _ in 0..5 {
+        let (tok, next_i) = next_css_font_token(s, i);
+        if tok.is_empty() || (next_i < n && b[next_i] == b'/') {
+            break;
+        }
+        let low = tok.to_ascii_lowercase();
+        if CSS_FONT_STRETCH_WORDS.contains(&low.as_str()) {
+            return low;
+        }
+        if low == "oblique" {
+            let (peek, peek_end) = next_css_font_token(s, next_i);
+            if !peek.is_empty()
+                && !(peek_end < n && b[peek_end] == b'/')
+                && parse_css_font_angle_deg(peek).is_some_and(|a| (-90.0..=90.0).contains(&a))
+            {
+                i = peek_end;
+                continue;
+            }
+        } else if !matches!(low.as_str(), "normal" | "italic" | "small-caps" | "bold" | "bolder" | "lighter")
+            && parse_css_font_weight_num(tok).is_none()
+        {
+            break;
+        }
+        i = next_i;
+    }
+    "normal".to_string()
 }
 
 fn split_css_ws_tokens(s: &str) -> Vec<&str> {
@@ -13753,6 +13918,20 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
                 Some(s.to_string())
             }
         }
+        "font-stretch" => {
+            if is_css {
+                unread_is_valid_font_stretch(s).then_some(low)
+            } else {
+                Some(s.to_string())
+            }
+        }
+        "font-size-adjust" => {
+            if is_css {
+                unread_is_valid_font_size_adjust(s).then_some(low)
+            } else {
+                Some(s.to_string())
+            }
+        }
         _ => Some(s.to_string()),
     }
 }
@@ -14250,28 +14429,54 @@ fn css_std_value(prop: &str, substituted: Option<String>, parent_geom: &HashMap<
 }
 
 fn css_font_part_from_shorthand(prop: &str, sub: Option<&str>) -> Option<String> {
-    let expanded = expand_css_font_shorthand(sub?)?;
+    let s = sub?;
+    let expanded = expand_css_font_shorthand(s)?;
     for (lp, lv) in &expanded {
         if *lp == prop {
             return Some(lv.clone());
         }
     }
+    let wk = css_wide_keyword(s);
     if let Some(lh_idx) = unread_fv_attr_index(prop) {
+        if let Some(w) = wk {
+            return Some(w.to_string());
+        }
         let fv_val = expanded
             .iter()
             .find(|(lp, _)| *lp == "font-variant")
             .map(|(_, lv)| lv.as_str())
             .unwrap_or("normal");
-        if is_css_wide_keyword(fv_val) {
-            return Some(fv_val.to_string());
-        }
         return Some(if lh_idx == 0 {
             fv_val.to_string()
         } else {
             "normal".to_string()
         });
     }
+    if matches!(
+        prop,
+        "font-size-adjust" | "font-stretch" | "_u_font-kerning" | "_u_font-feature-settings" | "_u_font-variation-settings"
+    ) {
+        if let Some(w) = wk {
+            return Some(w.to_string());
+        }
+        return Some(match prop {
+            "font-size-adjust" => "none".to_string(),
+            "font-stretch" => css_font_shorthand_stretch(s),
+            "_u_font-kerning" => "auto".to_string(),
+            _ => "normal".to_string(),
+        });
+    }
     None
+}
+
+fn css_fs_part_from_shorthand(prop: &str, sub: Option<&str>) -> Option<String> {
+    let idx = UNREAD_FS_LONGHAND_ATTRS.iter().position(|&p| p == prop)?;
+    let s = sub?;
+    if let Some(wk) = css_wide_keyword(s) {
+        return Some(wk.to_string());
+    }
+    let parts = unread_parse_font_synthesis(s)?;
+    Some(parts[idx].to_string())
 }
 
 fn css_fv_part_from_shorthand(prop: &str, sub: Option<&str>) -> Option<String> {
@@ -14301,6 +14506,23 @@ fn css_resolve_var_std(
         let mut budget = CSS_VAR_MAX_BYTES;
         let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
         return css_fv_part_from_shorthand(prop, sub.as_deref()).unwrap_or_else(|| css_iacvt_value(prop));
+    }
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_FS_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        return css_fs_part_from_shorthand(prop, sub.as_deref()).unwrap_or_else(|| css_iacvt_value(prop));
+    }
+    if raw_v.starts_with(CSS_UNREAD_RESET_VAR_PREFIX) {
+        return String::new();
+    }
+    if let Some(rest) = raw_v.strip_prefix(CSS_UNREAD_SH_VAR_PREFIX) {
+        if let Some((sh_prop, raw_expr)) = rest.split_once(':') {
+            let mut budget = CSS_VAR_MAX_BYTES;
+            let sub = css_substitute_vars(raw_expr, get_custom, 0, &mut budget);
+            return css_unread_sh_part(sh_prop, prop, sub.as_deref())
+                .unwrap_or_else(|| css_iacvt_value(prop));
+        }
+        return css_iacvt_value(prop);
     }
     if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_MASK_VAR_PREFIX) {
         let mut budget = CSS_VAR_MAX_BYTES;
@@ -14396,6 +14618,30 @@ fn css_pick_declared(
                     let v = css_fv_part_from_shorthand(prop, sub.as_deref())
                         .unwrap_or_else(|| css_iacvt_value(prop));
                     return Some((*key, v));
+                }
+            } else if let Some(shorthand_raw) = value.strip_prefix(CSS_FS_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    let v = css_fs_part_from_shorthand(prop, sub.as_deref())
+                        .unwrap_or_else(|| css_iacvt_value(prop));
+                    return Some((*key, v));
+                }
+            } else if let Some(shorthand_raw) = value.strip_prefix(CSS_UNREAD_RESET_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    return Some((*key, String::new()));
+                }
+            } else if let Some(rest) = value.strip_prefix(CSS_UNREAD_SH_VAR_PREFIX) {
+                if let Some((sh_prop, raw_expr)) = rest.split_once(':') {
+                    let mut budget = CSS_VAR_MAX_BYTES;
+                    let sub = css_substitute_vars(raw_expr, get_custom, 0, &mut budget);
+                    if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                        let v = css_unread_sh_part(sh_prop, prop, sub.as_deref())
+                            .unwrap_or_else(|| css_iacvt_value(prop));
+                        return Some((*key, v));
+                    }
                 }
             } else if let Some(shorthand_raw) = value.strip_prefix(CSS_MASK_VAR_PREFIX) {
                 let mut budget = CSS_VAR_MAX_BYTES;
@@ -14788,6 +15034,9 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
                 for &lp in UNREAD_FV_LONGHAND_ATTRS {
                     out.push((lp.to_string(), tagged.clone(), false, false, true));
                 }
+                for &lp in UNREAD_FONT_EXTRA_ATTRS {
+                    out.push((lp.to_string(), tagged.clone(), false, false, true));
+                }
             }
             return out;
         }
@@ -14799,6 +15048,9 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
                 .collect();
             if include_unread_css {
                 for &lp in UNREAD_FV_LONGHAND_ATTRS {
+                    out.push((lp.to_string(), "revert-layer".to_string(), false, false, false));
+                }
+                for &lp in UNREAD_FONT_EXTRA_ATTRS {
                     out.push((lp.to_string(), "revert-layer".to_string(), false, false, false));
                 }
             }
@@ -14815,15 +15067,24 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
             .map(|(p, v)| (p.to_string(), v, false, false, false))
             .collect();
         if include_unread_css {
-            if is_css_wide_keyword(&fv_val) {
+            let vlow = trimmed.to_ascii_lowercase();
+            if is_css_wide_keyword(&vlow) {
                 for &lp in UNREAD_FV_LONGHAND_ATTRS {
-                    out.push((lp.to_string(), fv_val.clone(), false, false, false));
+                    out.push((lp.to_string(), vlow.clone(), false, false, false));
+                }
+                for &lp in UNREAD_FONT_EXTRA_ATTRS {
+                    out.push((lp.to_string(), vlow.clone(), false, false, false));
                 }
             } else {
                 out.push(("_u_font-variant-caps".to_string(), fv_val, false, false, false));
                 for &lp in &UNREAD_FV_LONGHAND_ATTRS[1..] {
                     out.push((lp.to_string(), "normal".to_string(), false, false, false));
                 }
+                out.push(("font-size-adjust".to_string(), "none".to_string(), false, false, false));
+                out.push(("font-stretch".to_string(), css_font_shorthand_stretch(value), false, false, false));
+                out.push(("_u_font-kerning".to_string(), "auto".to_string(), false, false, false));
+                out.push(("_u_font-feature-settings".to_string(), "normal".to_string(), false, false, false));
+                out.push(("_u_font-variation-settings".to_string(), "normal".to_string(), false, false, false));
             }
         }
         return out;
@@ -14836,7 +15097,9 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
                 ("mask-mode".to_string(), format!("{CSS_MASK_VAR_PREFIX}{value}"), false, false, true),
             ];
             if include_unread_css {
-                out.push(("_u_-webkit-mask".to_string(), "none".to_string(), false, false, false));
+                let ur = format!("{CSS_UNREAD_RESET_VAR_PREFIX}{value}");
+                out.push(("_u_-webkit-mask".to_string(), ur.clone(), false, false, true));
+                out.push(("mask-image".to_string(), ur, false, false, true));
             }
             return out;
         }
@@ -14848,6 +15111,7 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
             ];
             if include_unread_css {
                 out.push(("_u_-webkit-mask".to_string(), "revert-layer".to_string(), false, false, false));
+                out.push(("mask-image".to_string(), "revert-layer".to_string(), false, false, false));
             }
             return out;
         }
@@ -14862,7 +15126,8 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
             ("mask-mode".to_string(), mm, false, false, false),
         ];
         if include_unread_css {
-            out.push(("_u_-webkit-mask".to_string(), "none".to_string(), false, false, false));
+            out.push(("_u_-webkit-mask".to_string(), String::new(), false, false, false));
+            out.push(("mask-image".to_string(), String::new(), false, false, false));
         }
         return out;
     }
@@ -14962,6 +15227,49 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
         let Some(n) = normalize_css_presentation_value("writing-mode", value, true, true) else { return Vec::new() };
         return vec![("writing-mode".to_string(), n, false, false, false)];
     }
+    if include_unread_css && prop == "font-width" {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            return vec![("font-stretch".to_string(), value.to_string(), false, false, true)];
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            return vec![("font-stretch".to_string(), "revert-layer".to_string(), false, false, false)];
+        }
+        let Some(n) = normalize_css_presentation_value("font-stretch", value, true, true) else { return Vec::new() };
+        return vec![("font-stretch".to_string(), n, false, false, false)];
+    }
+    if include_unread_css && prop == "font-synthesis" {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            let tagged = format!("{CSS_FS_VAR_PREFIX}{value}");
+            let mut out = vec![(
+                "_u_font-synthesis".to_string(),
+                format!("{CSS_UNREAD_RESET_VAR_PREFIX}{value}"),
+                false,
+                false,
+                true,
+            )];
+            for &lp in UNREAD_FS_LONGHAND_ATTRS {
+                out.push((lp.to_string(), tagged.clone(), false, false, true));
+            }
+            return out;
+        }
+        let vlow = trim_svg_ws(value).to_ascii_lowercase();
+        if vlow == "revert-layer" || is_css_wide_keyword(&vlow) {
+            let mut out = vec![("_u_font-synthesis".to_string(), vlow.clone(), false, false, false)];
+            for &lp in UNREAD_FS_LONGHAND_ATTRS {
+                out.push((lp.to_string(), vlow.clone(), false, false, false));
+            }
+            return out;
+        }
+        let Some(fs_parts) = unread_parse_font_synthesis(value) else { return Vec::new() };
+        let mut out = vec![("_u_font-synthesis".to_string(), String::new(), false, false, false)];
+        for (&lp, &part) in UNREAD_FS_LONGHAND_ATTRS.iter().zip(fs_parts.iter()) {
+            out.push((lp.to_string(), part.to_string(), false, false, false));
+        }
+        return out;
+    }
     if include_unread_css && prop == "font-variant" {
         if css_has_var(value) {
             if !css_validate_var_syntax(value) { return Vec::new(); }
@@ -15009,52 +15317,146 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
         return vec![(dest_u, vlow, false, false, false)];
     }
     if include_unread_css && is_unread_browser_css_only_prop(prop) {
-        let dest_u = if matches!(prop, "-webkit-mask" | "-webkit-mask-image") {
+        let is_wk_mask = matches!(prop, "-webkit-mask" | "-webkit-mask-image");
+        let dest_u = if is_wk_mask {
             "_u_-webkit-mask".to_string()
         } else {
             format!("_u_{prop}")
         };
+        let covered = unread_shorthand_covered(prop);
         if css_has_var(value) {
             if !css_validate_var_syntax(value) { return Vec::new(); }
-            return vec![(dest_u, value.to_string(), false, false, true)];
+            let ur = format!("{CSS_UNREAD_RESET_VAR_PREFIX}{value}");
+            if unread_is_expanded_shorthand(prop) {
+                let sh_val = format!("{CSS_UNREAD_SH_VAR_PREFIX}{prop}:{value}");
+                let mut out = vec![(dest_u, ur.clone(), false, false, true)];
+                for &lp in covered {
+                    let v = if unread_is_intermediate_shorthand_attr(lp) { ur.clone() } else { sh_val.clone() };
+                    out.push((lp.to_string(), v, false, false, true));
+                }
+                return out;
+            }
+            let mut out = vec![(dest_u, value.to_string(), false, false, true)];
+            if is_wk_mask {
+                out.push(("mask-image".to_string(), ur.clone(), false, false, true));
+            }
+            for &lp in covered {
+                out.push((lp.to_string(), ur.clone(), false, false, true));
+            }
+            return out;
         }
         let trimmed = trim_svg_ws(value);
         if trimmed.is_empty() { return Vec::new(); }
-        if trimmed.eq_ignore_ascii_case("revert-layer") {
-            return vec![(dest_u, "revert-layer".to_string(), false, false, false)];
+        let vlow = trimmed.to_ascii_lowercase();
+        if vlow == "revert-layer" {
+            let mut out = vec![(dest_u, "revert-layer".to_string(), false, false, false)];
+            if is_wk_mask {
+                out.push(("mask-image".to_string(), "revert-layer".to_string(), false, false, false));
+            }
+            for &lp in covered {
+                out.push((lp.to_string(), "revert-layer".to_string(), false, false, false));
+            }
+            return out;
         }
         if !unread_is_valid_css_box_prop(prop, trimmed) {
             return Vec::new();
         }
+        if is_css_wide_keyword(&vlow) {
+            let mut out = vec![(dest_u, vlow.clone(), false, false, false)];
+            if is_wk_mask {
+                out.push(("mask-image".to_string(), String::new(), false, false, false));
+            }
+            for &lp in covered {
+                out.push((lp.to_string(), vlow.clone(), false, false, false));
+            }
+            return out;
+        }
+        if prop == "outline" {
+            let Some((st, w, c)) = unread_parse_line_shorthand(trimmed, true) else { return Vec::new() };
+            return vec![
+                ("_u_outline".to_string(), String::new(), false, false, false),
+                ("_u_outline-style".to_string(), st, false, false, false),
+                ("_u_outline-width".to_string(), w, false, false, false),
+                ("_u_outline-color".to_string(), c, false, false, false),
+            ];
+        }
+        if prop == "padding" {
+            let toks = split_css_top_level_ws(trimmed);
+            let sides = unread_box_4_sides(&toks);
+            return vec![
+                ("_u_padding".to_string(), String::new(), false, false, false),
+                ("_u_padding-top".to_string(), sides[0].to_string(), false, false, false),
+                ("_u_padding-right".to_string(), sides[1].to_string(), false, false, false),
+                ("_u_padding-bottom".to_string(), sides[2].to_string(), false, false, false),
+                ("_u_padding-left".to_string(), sides[3].to_string(), false, false, false),
+            ];
+        }
+        if prop == "border" {
+            let Some((st, w, _)) = unread_parse_line_shorthand(trimmed, false) else { return Vec::new() };
+            let mut out: Vec<_> = [
+                "_u_border", "_u_border-top", "_u_border-right", "_u_border-bottom", "_u_border-left",
+                "_u_border-style", "_u_border-width",
+            ]
+            .into_iter()
+            .map(|lp| (lp.to_string(), String::new(), false, false, false))
+            .collect();
+            for s in ["top", "right", "bottom", "left"] {
+                out.push((format!("_u_border-{s}-style"), st.clone(), false, false, false));
+                out.push((format!("_u_border-{s}-width"), w.clone(), false, false, false));
+            }
+            return out;
+        }
+        if matches!(prop, "border-top" | "border-right" | "border-bottom" | "border-left") {
+            let Some((st, w, _)) = unread_parse_line_shorthand(trimmed, false) else { return Vec::new() };
+            return vec![
+                (dest_u.clone(), String::new(), false, false, false),
+                (format!("{dest_u}-style"), st, false, false, false),
+                (format!("{dest_u}-width"), w, false, false, false),
+            ];
+        }
+        if prop == "border-style" {
+            let toks = split_css_top_level_ws(&vlow);
+            let sides = unread_box_4_sides(&toks);
+            return vec![
+                ("_u_border-style".to_string(), String::new(), false, false, false),
+                ("_u_border-top-style".to_string(), sides[0].to_string(), false, false, false),
+                ("_u_border-right-style".to_string(), sides[1].to_string(), false, false, false),
+                ("_u_border-bottom-style".to_string(), sides[2].to_string(), false, false, false),
+                ("_u_border-left-style".to_string(), sides[3].to_string(), false, false, false),
+            ];
+        }
+        if prop == "border-width" {
+            let toks = split_css_top_level_ws(trimmed);
+            let sides = unread_box_4_sides(&toks);
+            return vec![
+                ("_u_border-width".to_string(), String::new(), false, false, false),
+                ("_u_border-top-width".to_string(), sides[0].to_string(), false, false, false),
+                ("_u_border-right-width".to_string(), sides[1].to_string(), false, false, false),
+                ("_u_border-bottom-width".to_string(), sides[2].to_string(), false, false, false),
+                ("_u_border-left-width".to_string(), sides[3].to_string(), false, false, false),
+            ];
+        }
+        if prop == "background" {
+            let Some((bg_col, bg_img)) = unread_parse_background_shorthand(trimmed) else { return Vec::new() };
+            return vec![
+                ("_u_background".to_string(), String::new(), false, false, false),
+                ("_u_background-color".to_string(), bg_col, false, false, false),
+                ("_u_background-image".to_string(), bg_img, false, false, false),
+            ];
+        }
+        if prop == "offset" {
+            let Some(op) = unread_parse_offset_shorthand(trimmed) else { return Vec::new() };
+            return vec![
+                ("_u_offset".to_string(), String::new(), false, false, false),
+                ("_u_offset-path".to_string(), op, false, false, false),
+            ];
+        }
         let mut out = vec![(dest_u, trimmed.to_string(), false, false, false)];
-        match prop {
-            "outline" => {
-                out.push(("_u_outline-style".to_string(), String::new(), false, false, false));
-                out.push(("_u_outline-width".to_string(), String::new(), false, false, false));
-                out.push(("_u_outline-color".to_string(), String::new(), false, false, false));
-            }
-            "font-synthesis" => {
-                for lp in ["_u_font-synthesis-weight", "_u_font-synthesis-style", "_u_font-synthesis-small-caps", "_u_font-synthesis-position"] {
-                    out.push((lp.to_string(), "auto".to_string(), false, false, false));
-                }
-            }
-            "background" => {
-                out.push(("_u_background-color".to_string(), String::new(), false, false, false));
-                out.push(("_u_background-image".to_string(), String::new(), false, false, false));
-            }
-            "border" => {
-                for lp in [
-                    "_u_border-style", "_u_border-width", "_u_border-top", "_u_border-right",
-                    "_u_border-bottom", "_u_border-left", "_u_border-top-style", "_u_border-right-style",
-                    "_u_border-bottom-style", "_u_border-left-style",
-                ] {
-                    out.push((lp.to_string(), String::new(), false, false, false));
-                }
-            }
-            "animation" => {
-                out.push(("_u_animation-name".to_string(), String::new(), false, false, false));
-            }
-            _ => {}
+        if is_wk_mask {
+            out.push(("mask-image".to_string(), String::new(), false, false, false));
+        }
+        for &lp in covered {
+            out.push((lp.to_string(), String::new(), false, false, false));
         }
         return out;
     }
@@ -15064,7 +15466,7 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
         if include_unread_css && prop == "mask-image" {
             return vec![
                 (dest.to_string(), value.to_string(), false, false, true),
-                ("_u_-webkit-mask".to_string(), "none".to_string(), false, false, false),
+                ("_u_-webkit-mask".to_string(), format!("{CSS_UNREAD_RESET_VAR_PREFIX}{value}"), false, false, true),
             ];
         }
         return vec![(dest.to_string(), value.to_string(), false, false, true)];
@@ -15091,7 +15493,7 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
     if include_unread_css && prop == "mask-image" {
         return vec![
             (dest.to_string(), n, false, false, false),
-            ("_u_-webkit-mask".to_string(), "none".to_string(), false, false, false),
+            ("_u_-webkit-mask".to_string(), String::new(), false, false, false),
         ];
     }
     vec![(dest.to_string(), n, false, false, false)]
@@ -16810,7 +17212,512 @@ const UNREAD_FV_LONGHAND_ATTRS: &[&str; 7] = &[
     "_u_font-variant-alternates",
     "_u_font-variant-emoji",
 ];
+const UNREAD_FONT_EXTRA_ATTRS: &[&str; 5] = &[
+    "font-size-adjust",
+    "font-stretch",
+    "_u_font-kerning",
+    "_u_font-feature-settings",
+    "_u_font-variation-settings",
+];
+const UNREAD_FS_LONGHAND_ATTRS: &[&str; 4] = &[
+    "_u_font-synthesis-weight",
+    "_u_font-synthesis-style",
+    "_u_font-synthesis-small-caps",
+    "_u_font-synthesis-position",
+];
 const UNREAD_FV_ALL_BITS: u32 = 0x7F00;
+
+fn unread_parse_font_synthesis(raw: &str) -> Option<[&'static str; 4]> {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    if low == "none" {
+        return Some(["none", "none", "none", "none"]);
+    }
+    let toks: Vec<&str> = low.split(is_svg_ws_char).filter(|t| !t.is_empty()).collect();
+    if toks.is_empty() || toks.len() > 4 {
+        return None;
+    }
+    let (mut has_w, mut has_s, mut has_sc, mut has_p) = (false, false, false, false);
+    for t in toks {
+        match t {
+            "weight" if !has_w => has_w = true,
+            "style" if !has_s => has_s = true,
+            "small-caps" if !has_sc => has_sc = true,
+            "position" if !has_p => has_p = true,
+            _ => return None,
+        }
+    }
+    Some([
+        if has_w { "auto" } else { "none" },
+        if has_s { "auto" } else { "none" },
+        "auto",
+        "auto",
+    ])
+}
+
+fn unread_box_4_sides<'a>(toks: &[&'a str]) -> [&'a str; 4] {
+    match toks.len() {
+        1 => [toks[0], toks[0], toks[0], toks[0]],
+        2 => [toks[0], toks[1], toks[0], toks[1]],
+        3 => [toks[0], toks[1], toks[2], toks[1]],
+        _ => [toks[0], toks[1], toks[2], toks[3]],
+    }
+}
+
+fn unread_is_expanded_shorthand(prop: &str) -> bool {
+    matches!(
+        prop,
+        "outline" | "padding" | "border"
+            | "border-top" | "border-right" | "border-bottom" | "border-left"
+            | "border-style" | "border-width" | "background" | "offset"
+    )
+}
+
+fn unread_is_intermediate_shorthand_attr(lp: &str) -> bool {
+    matches!(
+        lp,
+        "_u_border-top" | "_u_border-right" | "_u_border-bottom" | "_u_border-left"
+            | "_u_border-style" | "_u_border-width"
+    )
+}
+
+const UNREAD_BG_IMAGE_FUNCS: &[&str] = &[
+    "url(", "linear-gradient(", "radial-gradient(", "conic-gradient(",
+    "repeating-linear-gradient(", "repeating-radial-gradient(", "repeating-conic-gradient(",
+    "-webkit-linear-gradient(", "-webkit-radial-gradient(",
+    "-webkit-repeating-linear-gradient(", "-webkit-repeating-radial-gradient(",
+    "-webkit-gradient(", "-webkit-cross-fade(",
+    "image-set(", "-webkit-image-set(", "cross-fade(", "image(", "element(",
+];
+
+fn unread_is_deprecated_system_color(low: &str) -> bool {
+    matches!(
+        low,
+        "activeborder" | "activecaption" | "appworkspace" | "background"
+            | "buttonhighlight" | "buttonshadow" | "captiontext"
+            | "inactiveborder" | "inactivecaption" | "inactivecaptiontext"
+            | "infobackground" | "infotext" | "menu" | "menutext" | "scrollbar"
+            | "threeddarkshadow" | "threedface" | "threedhighlight"
+            | "threedlightshadow" | "threedshadow"
+            | "window" | "windowframe" | "windowtext"
+    )
+}
+
+fn unread_unescape_hash_token(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(n);
+    out.push('#');
+    let mut i = 1usize;
+    while i < n {
+        if b[i] == b'\\' {
+            let (ch, nxt) = css_decode_escape(s, i)?;
+            out.push(ch);
+            i = nxt;
+        } else {
+            let ch = s[i..].chars().next()?;
+            if !is_css_ident_char(ch) {
+                return None;
+            }
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    Some(out)
+}
+
+fn unread_is_css_color(raw: &str, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let s = trim_svg_ws(raw);
+    if s.is_empty() {
+        return false;
+    }
+    if s.starts_with('#') {
+        if s.contains('\\') {
+            let Some(decoded) = unread_unescape_hash_token(s) else { return false };
+            return color4::parse_css_color4_with_current(&decoded, true, Some(color4::BLACK_CSS)).is_some();
+        }
+        return color4::parse_css_color4_with_current(s, true, Some(color4::BLACK_CSS)).is_some();
+    }
+    if !s.contains('(') {
+        if s.contains('\\') {
+            let Some((ident, end)) = css_parse_ident_at(s, 0) else { return false };
+            if end != s.len() {
+                return false;
+            }
+            let low = ident.to_ascii_lowercase();
+            return unread_is_deprecated_system_color(&low)
+                || color4::parse_css_color4_with_current(&ident, true, Some(color4::BLACK_CSS)).is_some();
+        }
+        let low = s.to_ascii_lowercase();
+        return unread_is_deprecated_system_color(&low)
+            || color4::parse_css_color4_with_current(s, true, Some(color4::BLACK_CSS)).is_some();
+    }
+    let Some(lp) = s.find('(') else { return false };
+    if lp == 0 || find_css_matching_paren(s, lp) != Some(s.len() - 1) {
+        return false;
+    }
+    let fn_raw = &s[..lp];
+    let (fn_name, s_norm_owned): (String, Option<String>) = if fn_raw.contains('\\') {
+        let Some((ident, end)) = css_parse_ident_at(fn_raw, 0) else { return false };
+        if end != fn_raw.len() {
+            return false;
+        }
+        let low = ident.to_ascii_lowercase();
+        let rebuilt = format!("{low}{}", &s[lp..]);
+        (low, Some(rebuilt))
+    } else {
+        (fn_raw.to_ascii_lowercase(), None)
+    };
+    if fn_name == "contrast-color" {
+        return unread_is_css_color(&s[lp + 1..s.len() - 1], depth + 1);
+    }
+    let check_s = s_norm_owned.as_deref().unwrap_or(s);
+    color4::parse_css_color4_with_current(check_s, true, Some(color4::BLACK_CSS)).is_some()
+}
+
+fn unread_is_bg_image_token(tok: &str) -> bool {
+    let toks = split_css_top_level_ws(tok);
+    if toks.len() != 1 {
+        return false;
+    }
+    let low = toks[0].to_ascii_lowercase();
+    if low == "none" {
+        return true;
+    }
+    low.ends_with(')') && UNREAD_BG_IMAGE_FUNCS.iter().any(|p| low.starts_with(p))
+}
+
+fn unread_parse_background_shorthand(raw: &str) -> Option<(String, String)> {
+    let layers = split_css_top_level(raw, b',');
+    if layers.is_empty() {
+        return None;
+    }
+    let mut bg_col = "transparent".to_string();
+    let mut bg_img = "none".to_string();
+    let last_idx = layers.len() - 1;
+    for (li, layer) in layers.into_iter().enumerate() {
+        let toks = split_css_top_level_ws(layer);
+        if toks.is_empty() {
+            return None;
+        }
+        let (mut seen_img, mut seen_col, mut seen_slash, mut prev_pos) = (false, false, false, false);
+        let is_last = li == last_idx;
+        for t in toks {
+            let tl = t.to_ascii_lowercase();
+            if tl == "/" {
+                if seen_slash || !prev_pos {
+                    return None;
+                }
+                seen_slash = true;
+                prev_pos = false;
+            } else if unread_is_bg_image_token(t) {
+                if seen_img {
+                    return None;
+                }
+                seen_img = true;
+                prev_pos = false;
+                if tl != "none" && bg_img == "none" {
+                    bg_img = t.to_string();
+                }
+            } else if matches!(
+                tl.as_str(),
+                "repeat" | "repeat-x" | "repeat-y" | "no-repeat" | "space" | "round"
+                    | "scroll" | "fixed" | "local" | "border-box" | "padding-box" | "content-box" | "text"
+            ) {
+                prev_pos = false;
+            } else if matches!(tl.as_str(), "left" | "right" | "top" | "bottom" | "center") {
+                prev_pos = true;
+            } else if matches!(tl.as_str(), "auto" | "cover" | "contain") {
+                prev_pos = false;
+            } else if unread_css_len_px(t, true, true).is_some() {
+                prev_pos = true;
+            } else if is_last && !seen_col && unread_is_css_color(t, 0) {
+                seen_col = true;
+                bg_col = t.to_string();
+                prev_pos = false;
+            } else {
+                return None;
+            }
+        }
+    }
+    Some((bg_col, bg_img))
+}
+
+fn unread_is_offset_func_tok(low: &str) -> bool {
+    low.ends_with(')')
+        && ["path(", "ray(", "circle(", "ellipse(", "inset(", "polygon(", "rect(", "xywh(", "shape(", "url("]
+            .iter()
+            .any(|p| low.starts_with(p))
+}
+
+fn unread_is_offset_path_value(raw: &str) -> bool {
+    let toks = split_css_top_level_ws(raw);
+    if toks.len() == 1 {
+        let tl = toks[0].to_ascii_lowercase();
+        return tl == "none" || unread_is_clip_box_word(&tl) || unread_is_offset_func_tok(&tl);
+    }
+    if toks.len() == 2 {
+        let a = toks[0].to_ascii_lowercase();
+        let b = toks[1].to_ascii_lowercase();
+        let a_shape = unread_is_offset_func_tok(&a);
+        let b_shape = unread_is_offset_func_tok(&b);
+        return (a_shape && unread_is_clip_box_word(&b)) || (unread_is_clip_box_word(&a) && b_shape);
+    }
+    false
+}
+
+fn unread_is_css_angle(tok: &str) -> bool {
+    let low = trim_svg_ws(tok).to_ascii_lowercase();
+    if low == "0" {
+        return true;
+    }
+    foreign::split_css_number_and_unit(&low)
+        .is_some_and(|(_, u)| matches!(u, "deg" | "rad" | "grad" | "turn"))
+}
+
+fn unread_parse_offset_shorthand(raw: &str) -> Option<String> {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    if matches!(low.as_str(), "none" | "auto") {
+        return Some("none".to_string());
+    }
+    let toks = split_css_top_level_ws(raw);
+    if toks.is_empty() {
+        return None;
+    }
+    let mut path_tok: Option<String> = None;
+    let mut seen_func = false;
+    let mut seen_box = false;
+    for t in toks {
+        let tl = t.to_ascii_lowercase();
+        if unread_is_offset_func_tok(&tl) {
+            if seen_func || path_tok.as_deref() == Some("none") {
+                return None;
+            }
+            seen_func = true;
+            path_tok = Some(t.to_string());
+        } else if unread_is_clip_box_word(&tl) {
+            if seen_box || path_tok.as_deref() == Some("none") {
+                return None;
+            }
+            seen_box = true;
+            if path_tok.is_none() {
+                path_tok = Some(tl);
+            }
+        } else if matches!(
+            tl.as_str(),
+            "none" | "auto" | "reverse" | "normal" | "/" | "left" | "right" | "top" | "bottom" | "center"
+        ) {
+            if tl == "none" {
+                if seen_func || seen_box {
+                    return None;
+                }
+                if path_tok.is_none() {
+                    path_tok = Some("none".to_string());
+                }
+            }
+        } else if unread_css_len_px(t, true, true).is_some() || unread_is_css_angle(t) {
+        } else {
+            return None;
+        }
+    }
+    Some(path_tok.unwrap_or_else(|| "none".to_string()))
+}
+
+fn unread_is_valid_font_stretch(raw: &str) -> bool {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if matches!(
+        low.as_str(),
+        "normal" | "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed"
+            | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded"
+    ) {
+        return true;
+    }
+    let Some(v) = parse_css_percentage(&low) else {
+        return false;
+    };
+    if foreign::is_css_calc(&low) { true } else { v >= 0.0 }
+}
+
+fn unread_is_valid_font_size_adjust(raw: &str) -> bool {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if low == "none" {
+        return true;
+    }
+    let toks = split_css_top_level_ws(&low);
+    let val_tok = match toks.len() {
+        1 => toks[0],
+        2 => {
+            if !matches!(toks[0], "ex-height" | "cap-height" | "ch-width" | "ic-width" | "ic-height") {
+                return false;
+            }
+            toks[1]
+        }
+        _ => return false,
+    };
+    if val_tok == "from-font" {
+        return true;
+    }
+    if let Some(v) = parse_svg_number_strict(val_tok) {
+        return v >= 0.0;
+    }
+    if foreign::is_css_calc(val_tok) {
+        return foreign::eval_css_calc(
+            val_tok, foreign::CalcMode::Number, 100.0, 16.0, 16.0, 300.0, 150.0, true, false, false,
+        )
+        .is_some();
+    }
+    false
+}
+
+fn unread_is_4char_ascii_string(tok: &str) -> bool {
+    let b = tok.as_bytes();
+    if b.len() != 6 || !(b[0] == b'"' || b[0] == b'\'') || b[5] != b[0] {
+        return false;
+    }
+    b[1..5].iter().all(|&c| (0x20..=0x7E).contains(&c))
+}
+
+fn unread_is_valid_font_feature_settings(raw: &str) -> bool {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low == "normal" {
+        return true;
+    }
+    let items = split_css_top_level(raw, b',');
+    if items.is_empty() {
+        return false;
+    }
+    for item in items {
+        let toks = split_css_top_level_ws(item);
+        if !(1..=2).contains(&toks.len()) || !unread_is_4char_ascii_string(toks[0]) {
+            return false;
+        }
+        if toks.len() == 2 {
+            let v = toks[1].to_ascii_lowercase();
+            if !matches!(v.as_str(), "on" | "off") {
+                if foreign::is_css_calc(&v) {
+                    if parse_css_number(&v).is_none() {
+                        return false;
+                    }
+                } else {
+                    let digits = v.strip_prefix('+').or_else(|| v.strip_prefix('-')).unwrap_or(&v);
+                    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn unread_is_valid_font_variation_settings(raw: &str) -> bool {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low == "normal" {
+        return true;
+    }
+    let items = split_css_top_level(raw, b',');
+    if items.is_empty() {
+        return false;
+    }
+    for item in items {
+        let toks = split_css_top_level_ws(item);
+        if toks.len() != 2 || !unread_is_4char_ascii_string(toks[0]) || parse_css_number(toks[1]).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+fn css_unread_sh_part(sh_prop: &str, dest_prop: &str, sub: Option<&str>) -> Option<String> {
+    let t = trim_svg_ws(sub?);
+    if t.is_empty() {
+        return None;
+    }
+    let low = t.to_ascii_lowercase();
+    if is_css_wide_keyword(&low) || low == "revert-layer" {
+        return Some(low);
+    }
+    if !unread_is_valid_css_box_prop(sh_prop, t) {
+        return None;
+    }
+    match sh_prop {
+        "outline" => {
+            let (st, w, c) = unread_parse_line_shorthand(t, true)?;
+            match dest_prop {
+                "_u_outline-style" => Some(st),
+                "_u_outline-width" => Some(w),
+                "_u_outline-color" => Some(c),
+                _ => None,
+            }
+        }
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            let (st, w, _) = unread_parse_line_shorthand(t, false)?;
+            Some(if dest_prop.ends_with("-style") { st } else { w })
+        }
+        "border-style" | "border-width" | "padding" => {
+            let toks = split_css_top_level_ws(if sh_prop == "border-style" { &low } else { t });
+            let sides = unread_box_4_sides(&toks);
+            if dest_prop.contains("-top") {
+                Some(sides[0].to_string())
+            } else if dest_prop.contains("-right") {
+                Some(sides[1].to_string())
+            } else if dest_prop.contains("-bottom") {
+                Some(sides[2].to_string())
+            } else if dest_prop.contains("-left") {
+                Some(sides[3].to_string())
+            } else {
+                None
+            }
+        }
+        "background" => {
+            let (bg_col, bg_img) = unread_parse_background_shorthand(t)?;
+            Some(if dest_prop == "_u_background-color" { bg_col } else { bg_img })
+        }
+        "offset" => unread_parse_offset_shorthand(t),
+        _ => None,
+    }
+}
+
+fn unread_shorthand_covered(prop: &str) -> &'static [&'static str] {
+    match prop {
+        "outline" => &["_u_outline-style", "_u_outline-width", "_u_outline-color"],
+        "background" => &["_u_background-color", "_u_background-image"],
+        "offset" => &["_u_offset-path"],
+        "animation" => &["_u_animation-name"],
+        "padding" => &["_u_padding-top", "_u_padding-right", "_u_padding-bottom", "_u_padding-left"],
+        "border" => &[
+            "_u_border-top", "_u_border-right", "_u_border-bottom", "_u_border-left",
+            "_u_border-style", "_u_border-width",
+            "_u_border-top-style", "_u_border-right-style", "_u_border-bottom-style", "_u_border-left-style",
+            "_u_border-top-width", "_u_border-right-width", "_u_border-bottom-width", "_u_border-left-width",
+        ],
+        "border-top" => &["_u_border-top-style", "_u_border-top-width"],
+        "border-right" => &["_u_border-right-style", "_u_border-right-width"],
+        "border-bottom" => &["_u_border-bottom-style", "_u_border-bottom-width"],
+        "border-left" => &["_u_border-left-style", "_u_border-left-width"],
+        "border-style" => &[
+            "_u_border-top-style", "_u_border-right-style", "_u_border-bottom-style", "_u_border-left-style",
+        ],
+        "border-width" => &[
+            "_u_border-top-width", "_u_border-right-width", "_u_border-bottom-width", "_u_border-left-width",
+        ],
+        _ => &[],
+    }
+}
 
 fn unread_fv_longhand_index(prop: &str) -> Option<usize> {
     match prop {
@@ -17046,6 +17953,14 @@ fn unread_css_len_px(tok: &str, allow_pct: bool, allow_neg: bool) -> Option<f64>
     if unit == "%" {
         return allow_pct.then_some(val);
     }
+    if unit.contains('\\') {
+        let (dec, end) = css_parse_ident_at(unit, 0)?;
+        if end != unit.len() {
+            return None;
+        }
+        let u_low = dec.to_ascii_lowercase();
+        return CSS_LENGTH_UNITS.contains(&u_low.as_str()).then_some(val);
+    }
     CSS_LENGTH_UNITS.contains(&unit).then_some(val)
 }
 
@@ -17055,6 +17970,38 @@ fn unread_is_line_width(tok: &str) -> bool {
         return true;
     }
     unread_css_len_px(tok, false, false).is_some()
+}
+
+fn unread_parse_line_shorthand(raw: &str, is_outline: bool) -> Option<(String, String, String)> {
+    let toks = split_css_top_level_ws(raw);
+    if !(1..=3).contains(&toks.len()) {
+        return None;
+    }
+    let mut st = "none".to_string();
+    let mut w = "medium".to_string();
+    let mut c = "currentcolor".to_string();
+    let (mut seen_w, mut seen_s, mut seen_c) = (false, false, false);
+    for t in toks {
+        let tl = t.to_ascii_lowercase();
+        let is_st = if is_outline {
+            tl == "none" || unread_is_outline_style(&tl)
+        } else {
+            matches!(tl.as_str(), "none" | "hidden") || unread_is_line_style(&tl)
+        };
+        if !seen_s && is_st {
+            seen_s = true;
+            st = tl;
+        } else if !seen_w && unread_is_line_width(t) {
+            seen_w = true;
+            w = tl;
+        } else if !seen_c && ((is_outline && tl == "invert") || unread_is_css_color(t, 0)) {
+            seen_c = true;
+            c = t.to_string();
+        } else {
+            return None;
+        }
+    }
+    Some((st, w, c))
 }
 
 fn unread_is_valid_css_box_prop(prop: &str, raw: &str) -> bool {
@@ -17082,37 +18029,37 @@ fn unread_is_valid_css_box_prop(prop: &str, raw: &str) -> bool {
             let max_n = if prop == "border-width" { 4 } else { 1 };
             (1..=max_n).contains(&toks.len()) && toks.iter().all(|t| unread_is_line_width(t))
         }
-        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => {
-            let toks = split_css_top_level_ws(raw);
-            if !(1..=3).contains(&toks.len()) {
-                return false;
-            }
-            let is_outline = prop == "outline";
-            let (mut seen_w, mut seen_s, mut seen_c) = (false, false, false);
-            for t in toks {
-                let tl = t.to_ascii_lowercase();
-                let is_st = if is_outline {
-                    tl == "none" || unread_is_outline_style(&tl)
-                } else {
-                    matches!(tl.as_str(), "none" | "hidden") || unread_is_line_style(&tl)
-                };
-                if !seen_s && is_st {
-                    seen_s = true;
-                } else if !seen_w && unread_is_line_width(t) {
-                    seen_w = true;
-                } else if !seen_c
-                    && ((is_outline && tl == "invert")
-                        || color4::parse_css_color4_with_current(t, true, Some(color4::BLACK_CSS)).is_some())
-                {
-                    seen_c = true;
-                } else {
-                    return false;
-                }
-            }
-            true
+        "border-style"
+        | "border-top-style"
+        | "border-right-style"
+        | "border-bottom-style"
+        | "border-left-style" => {
+            let toks = split_css_top_level_ws(&low);
+            let max_n = if prop == "border-style" { 4 } else { 1 };
+            (1..=max_n).contains(&toks.len())
+                && toks.iter().all(|t| matches!(*t, "none" | "hidden") || unread_is_line_style(t))
         }
-        "box-shadow" => {
-            if low == "none" {
+        "outline-style" => low == "none" || unread_is_outline_style(&low),
+        "outline-color" => low == "invert" || unread_is_css_color(raw, 0),
+        "background-color" => unread_is_css_color(raw, 0),
+        "background-image" => {
+            let layers = split_css_top_level(raw, b',');
+            !layers.is_empty() && layers.iter().all(|l| unread_is_bg_image_token(l))
+        }
+        "background" => unread_parse_background_shorthand(raw).is_some(),
+        "offset-path" => unread_is_offset_path_value(raw),
+        "offset" => unread_parse_offset_shorthand(raw).is_some(),
+        "font-kerning" => matches!(low.as_str(), "auto" | "normal" | "none"),
+        "font-width" => unread_is_valid_font_stretch(raw),
+        "font-feature-settings" => unread_is_valid_font_feature_settings(raw),
+        "font-variation-settings" => unread_is_valid_font_variation_settings(raw),
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => {
+            unread_parse_line_shorthand(raw, prop == "outline").is_some()
+        }
+        "box-shadow" | "text-shadow" => {
+            let is_box = prop == "box-shadow";
+            let max_lens = if is_box { 4 } else { 3 };
+            if css_unescape_prop_name(raw) == "none" {
                 return true;
             }
             let layers = split_css_top_level(raw, b',');
@@ -17127,8 +18074,8 @@ fn unread_is_valid_css_box_prop(prop: &str, raw: &str) -> bool {
                 let (mut seen_inset, mut seen_color, mut in_lens, mut done_lens) = (false, false, false, false);
                 let mut len_count = 0usize;
                 for t in toks {
-                    let tl = t.to_ascii_lowercase();
-                    if tl == "inset" {
+                    let tl = css_unescape_prop_name(t);
+                    if is_box && tl == "inset" {
                         if seen_inset {
                             return false;
                         }
@@ -17138,14 +18085,12 @@ fn unread_is_valid_css_box_prop(prop: &str, raw: &str) -> bool {
                             in_lens = false;
                         }
                     } else if unread_css_len_px(t, false, len_count != 2).is_some() {
-                        if done_lens || len_count >= 4 {
+                        if done_lens || len_count >= max_lens {
                             return false;
                         }
                         in_lens = true;
                         len_count += 1;
-                    } else if !seen_color
-                        && color4::parse_css_color4_with_current(t, true, Some(color4::BLACK_CSS)).is_some()
-                    {
+                    } else if !seen_color && unread_is_css_color(t, 0) {
                         seen_color = true;
                         if in_lens {
                             done_lens = true;
@@ -17155,7 +18100,7 @@ fn unread_is_valid_css_box_prop(prop: &str, raw: &str) -> bool {
                         return false;
                     }
                 }
-                if !(2..=4).contains(&len_count) {
+                if !(2..=max_lens).contains(&len_count) {
                     return false;
                 }
             }
@@ -17210,7 +18155,7 @@ fn unread_update_text_feat_mask(node: &XmlNode, mut mask: u32) -> u32 {
                 let Some(res) = unread_eval_fv_longhand(lh_i, &low) else { continue };
                 res
             }
-            UnreadTextFeatMode::NonHarmless => !harmless.contains(&low.as_str()),
+            UnreadTextFeatMode::NonHarmless => !harmless.contains(&css_unescape_prop_name(raw).as_str()),
             UnreadTextFeatMode::OnlyNone => low == "none",
             UnreadTextFeatMode::WebkitSec => matches!(low.as_str(), "disc" | "circle" | "square"),
             UnreadTextFeatMode::Stretch => {
@@ -17222,8 +18167,9 @@ fn unread_update_text_feat_mask(node: &XmlNode, mut mask: u32) -> u32 {
                         | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded"
                 ) {
                     true
-                } else if let Some(num_s) = low.strip_suffix('%') {
-                    parse_svg_number_strict(num_s).is_some_and(|v| v > 0.0 && (v - 100.0).abs() > 1e-6)
+                } else if let Some(v) = parse_css_percentage(&low) {
+                    let eff = if foreign::is_css_calc(&low) { v.max(0.0) } else { v };
+                    eff >= 0.0 && (eff - 100.0).abs() > 1e-6
                 } else {
                     false
                 }
@@ -17274,11 +18220,12 @@ fn unread_offset_starts_func(low: &str) -> bool {
 fn unread_offset_has_path(node: &XmlNode) -> bool {
     if let Some(op) = node.attrs.get("_u_offset-path").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
         let low = op.to_ascii_lowercase();
-        if !matches!(low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
-            && (unread_offset_starts_func(&low) || unread_is_clip_box_word(&low))
-        {
-            return true;
+        if matches!(low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
+            return false;
         }
+        return split_css_top_level_ws(&low)
+            .into_iter()
+            .any(|tok| unread_offset_starts_func(tok) || unread_is_clip_box_word(tok));
     }
     if let Some(of) = node.attrs.get("_u_offset").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
         let low = of.to_ascii_lowercase();
@@ -17294,11 +18241,11 @@ fn unread_offset_has_path(node: &XmlNode) -> bool {
 }
 
 fn unread_color_is_transparent(raw: &str) -> bool {
-    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    let low = css_unescape_prop_name(raw);
     if matches!(low.as_str(), "transparent" | "none") {
         return true;
     }
-    let Some(c) = color4::parse_css_color4_with_current(raw, true, Some(color4::BLACK_CSS)) else {
+    let Some(c) = color4::parse_css_color4_with_current(&low, true, Some(color4::BLACK_CSS)) else {
         return false;
     };
     let (_, _, _, a) = c.to_rgba();
@@ -17388,17 +18335,17 @@ fn unread_outline_is_visible(node: &XmlNode) -> bool {
     }
     let toks = split_css_top_level_ws(&o_val);
     let has_style = toks.iter().any(|t| unread_is_outline_style(t));
-    let has_zero = toks.iter().any(|t| unread_len_is_zero(t));
-    let has_transp = toks.iter().any(|t| unread_color_is_transparent(t));
+    let has_zero = ow_val.is_empty() && toks.iter().any(|t| unread_len_is_zero(t));
+    let has_transp = oc_val.is_empty() && toks.iter().any(|t| unread_color_is_transparent(t));
     has_style && !has_zero && !has_transp
 }
 
 fn unread_color_is_transparent_or_white(raw: &str) -> bool {
-    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    let low = css_unescape_prop_name(raw);
     if matches!(low.as_str(), "transparent" | "none") {
         return true;
     }
-    let Some(c) = color4::parse_css_color4_with_current(raw, true, Some(color4::BLACK_CSS)) else {
+    let Some(c) = color4::parse_css_color4_with_current(&low, true, Some(color4::BLACK_CSS)) else {
         return false;
     };
     let (r, g, b, a) = c.to_rgba();
@@ -17409,16 +18356,25 @@ fn unread_color_is_transparent_or_white(raw: &str) -> bool {
 }
 
 fn unread_root_box_is_visible(node: &XmlNode) -> bool {
-    if let Some(bg_img) = node.attrs.get("_u_background-image").map(|s| trim_svg_ws(s).to_ascii_lowercase())
-        && !bg_img.is_empty()
+    let bg_img = node
+        .attrs
+        .get("_u_background-image")
+        .map(|s| trim_svg_ws(s).to_ascii_lowercase())
+        .unwrap_or_default();
+    if !bg_img.is_empty()
         && !matches!(bg_img.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
     {
         return true;
     }
-    if let Some(bg_col) = node.attrs.get("_u_background-color").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
-        let low = bg_col.to_ascii_lowercase();
+    let bg_col = node
+        .attrs
+        .get("_u_background-color")
+        .map(|s| trim_svg_ws(s))
+        .unwrap_or("");
+    if !bg_col.is_empty() {
+        let low = css_unescape_prop_name(bg_col);
         if !matches!(low.as_str(), "transparent" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
-            && is_valid_color_value(bg_col)
+            && unread_is_css_color(bg_col, 0)
             && !unread_color_is_transparent_or_white(bg_col)
         {
             return true;
@@ -17427,63 +18383,132 @@ fn unread_root_box_is_visible(node: &XmlNode) -> bool {
     if let Some(bg) = node.attrs.get("_u_background").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
         let low = bg.to_ascii_lowercase();
         if !matches!(low.as_str(), "none" | "transparent" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
-            if [
-                "linear-gradient(", "radial-gradient(", "conic-gradient(",
-                "repeating-linear-gradient(", "repeating-radial-gradient(", "repeating-conic-gradient(",
-                "url(", "image-set(", "cross-fade(",
-            ]
-            .iter()
-            .any(|fn_name| low.contains(fn_name))
-            {
+            if bg_img.is_empty() && UNREAD_BG_IMAGE_FUNCS.iter().any(|fn_name| low.contains(fn_name)) {
                 return true;
             }
-            for tok in split_css_top_level_ws(bg) {
-                if is_valid_color_value(tok) && !unread_color_is_transparent_or_white(tok) {
-                    return true;
+            if bg_col.is_empty() {
+                for tok in split_css_top_level_ws(bg) {
+                    if unread_is_css_color(tok, 0) && !unread_color_is_transparent_or_white(tok) {
+                        return true;
+                    }
                 }
             }
         }
     }
-    for bp in ["_u_border", "_u_border-top", "_u_border-right", "_u_border-bottom", "_u_border-left"] {
-        if let Some(bv) = node.attrs.get(bp).map(|s| trim_svg_ws(s).to_ascii_lowercase())
-            && !bv.is_empty()
-            && !matches!(bv.as_str(), "none" | "0" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+    let b_sh = node
+        .attrs
+        .get("_u_border")
+        .map(|s| trim_svg_ws(s).to_ascii_lowercase())
+        .unwrap_or_default();
+    let b_sh_parsed = if !b_sh.is_empty()
+        && !matches!(b_sh.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+    {
+        unread_parse_line_shorthand(&b_sh, false)
+    } else {
+        None
+    };
+    let bs_sh = node
+        .attrs
+        .get("_u_border-style")
+        .map(|s| trim_svg_ws(s).to_ascii_lowercase())
+        .unwrap_or_default();
+    let bs_sh_toks: Vec<&str> = if !bs_sh.is_empty()
+        && !matches!(bs_sh.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+    {
+        bs_sh.split(is_svg_ws_char).filter(|t| !t.is_empty()).collect()
+    } else {
+        Vec::new()
+    };
+    let bs_sh_sides = (1..=4).contains(&bs_sh_toks.len()).then(|| unread_box_4_sides(&bs_sh_toks));
+    let bw_sh = node.attrs.get("_u_border-width").map(|s| trim_svg_ws(s)).unwrap_or("");
+    let bw_sh_low = bw_sh.to_ascii_lowercase();
+    let bw_sh_toks: Vec<&str> = if !bw_sh.is_empty()
+        && !matches!(bw_sh_low.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+    {
+        split_css_top_level_ws(bw_sh)
+    } else {
+        Vec::new()
+    };
+    let bw_sh_sides = (1..=4).contains(&bw_sh_toks.len()).then(|| unread_box_4_sides(&bw_sh_toks));
+    for (idx, (b_key, bs_key, bw_key)) in [
+        ("_u_border-top", "_u_border-top-style", "_u_border-top-width"),
+        ("_u_border-right", "_u_border-right-style", "_u_border-right-width"),
+        ("_u_border-bottom", "_u_border-bottom-style", "_u_border-bottom-width"),
+        ("_u_border-left", "_u_border-left-style", "_u_border-left-width"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let side_sh = node
+            .attrs
+            .get(b_key)
+            .map(|s| trim_svg_ws(s).to_ascii_lowercase())
+            .unwrap_or_default();
+        let side_sh_parsed = if !side_sh.is_empty()
+            && !matches!(side_sh.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer")
         {
-            let toks = split_css_top_level_ws(&bv);
-            if toks.iter().any(|t| unread_is_line_style(t)) && !toks.iter().any(|t| unread_len_is_zero(t)) {
-                return true;
+            unread_parse_line_shorthand(&side_sh, false)
+        } else {
+            None
+        };
+        let mut st = node
+            .attrs
+            .get(bs_key)
+            .map(|s| trim_svg_ws(s).to_ascii_lowercase())
+            .unwrap_or_default();
+        if st.is_empty() {
+            if let Some(sides) = bs_sh_sides {
+                st = sides[idx].to_string();
+            } else if let Some((ref sst, _, _)) = side_sh_parsed {
+                st = sst.clone();
+            } else if let Some((ref bst, _, _)) = b_sh_parsed {
+                st = bst.clone();
             }
         }
-    }
-    for (bsp, bwp) in [
-        ("_u_border-style", "_u_border-width"),
-        ("_u_border-top-style", "_u_border-top-width"),
-        ("_u_border-right-style", "_u_border-right-width"),
-        ("_u_border-bottom-style", "_u_border-bottom-width"),
-        ("_u_border-left-style", "_u_border-left-width"),
-    ] {
-        if let Some(bsv) = node.attrs.get(bsp).map(|s| trim_svg_ws(s).to_ascii_lowercase())
-            && !bsv.is_empty()
-            && bsv.split(is_svg_ws_char).any(unread_is_line_style)
-        {
-            let bw_v = node
+        if unread_is_line_style(&st) {
+            let mut w = node
                 .attrs
-                .get(bwp)
-                .or_else(|| node.attrs.get("_u_border-width"))
+                .get(bw_key)
                 .map(|s| trim_svg_ws(s).to_ascii_lowercase())
                 .unwrap_or_default();
-            let bw_toks = if bw_v.is_empty() { Vec::new() } else { split_css_top_level_ws(&bw_v) };
-            let all_zero = !bw_toks.is_empty() && bw_toks.iter().all(|t| unread_len_is_zero(t));
-            if !all_zero {
+            if w.is_empty() {
+                if let Some(sides) = bw_sh_sides {
+                    w = sides[idx].to_ascii_lowercase();
+                } else if let Some((_, ref sw, _)) = side_sh_parsed {
+                    w = sw.clone();
+                } else if let Some((_, ref bw, _)) = b_sh_parsed {
+                    w = bw.clone();
+                }
+            }
+            if !(!w.is_empty() && unread_len_is_zero(&w)) {
                 return true;
             }
         }
     }
-    for pp in ["_u_padding", "_u_padding-top", "_u_padding-right", "_u_padding-bottom", "_u_padding-left"] {
-        if let Some(pv) = node.attrs.get(pp).map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+    let p_sh = node.attrs.get("_u_padding").map(|s| trim_svg_ws(s)).unwrap_or("");
+    let p_sh_low = p_sh.to_ascii_lowercase();
+    let p_sh_toks: Vec<&str> = if !p_sh.is_empty()
+        && !matches!(p_sh_low.as_str(), "0" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+    {
+        split_css_top_level_ws(p_sh)
+    } else {
+        Vec::new()
+    };
+    let p_sh_sides = (1..=4).contains(&p_sh_toks.len()).then(|| unread_box_4_sides(&p_sh_toks));
+    for (idx, pk) in ["_u_padding-top", "_u_padding-right", "_u_padding-bottom", "_u_padding-left"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut pv = node.attrs.get(pk).map(|s| trim_svg_ws(s)).unwrap_or("");
+        if pv.is_empty()
+            && let Some(sides) = p_sh_sides
+        {
+            pv = sides[idx];
+        }
+        if !pv.is_empty() {
             let low = pv.to_ascii_lowercase();
             if !matches!(low.as_str(), "0" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
-                && split_css_top_level_ws(pv).iter().any(|t| unread_len_is_pos(t))
+                && unread_len_is_pos(pv)
             {
                 return true;
             }
@@ -17518,12 +18543,20 @@ fn unread_animation_matches_keyframes(node: &XmlNode, keyframes: &std::collectio
             return false;
         }
         for part in an.split(',') {
-            let mut t = trim_svg_ws(part);
+            let t = trim_svg_ws(part);
             let tb = t.as_bytes();
             if tb.len() >= 2 && (tb[0] == b'\'' || tb[0] == b'"') && tb[tb.len() - 1] == tb[0] {
-                t = &t[1..t.len() - 1];
-            }
-            if keyframes.contains(t) {
+                if keyframes.contains(&t[1..t.len() - 1]) {
+                    return true;
+                }
+            } else if t.contains('\\')
+                && let Some((ident, end)) = css_parse_ident_at(t, 0)
+                && end == t.len()
+            {
+                if keyframes.contains(ident.as_str()) {
+                    return true;
+                }
+            } else if keyframes.contains(t) {
                 return true;
             }
         }
@@ -17536,20 +18569,71 @@ fn unread_animation_matches_keyframes(node: &XmlNode, keyframes: &std::collectio
     if matches!(low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
         return false;
     }
-    for layer in a.split(',') {
-        for tok in split_css_top_level_ws(layer) {
-            let tb = tok.as_bytes();
-            if tb.len() >= 2 && (tb[0] == b'\'' || tb[0] == b'"') && tb[tb.len() - 1] == tb[0] {
-                if keyframes.contains(&tok[1..tok.len() - 1]) {
+    for layer in split_css_top_level(a, b',') {
+        let lb = layer.as_bytes();
+        let n = lb.len();
+        let mut i = 0usize;
+        while i < n {
+            while i < n && matches!(lb[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+                i += 1;
+            }
+            if i >= n {
+                break;
+            }
+            if lb[i] == b'\'' || lb[i] == b'"' {
+                let q = lb[i];
+                i += 1;
+                let start = i;
+                while i < n && lb[i] != q {
+                    if lb[i] == b'\\' && i + 1 < n {
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                let s_val = &layer[start..i];
+                if i < n {
+                    i += 1;
+                }
+                if keyframes.contains(s_val) {
                     return true;
                 }
                 continue;
             }
-            if unread_is_anim_kw(&tok.to_ascii_lowercase()) || tok.contains('(') {
+            if let Some((ident, end)) = css_parse_ident_at(layer, i) {
+                if end < n && lb[end] == b'(' {
+                    let mut depth = 0usize;
+                    i = end;
+                    while i < n {
+                        if lb[i] == b'(' {
+                            depth += 1;
+                        } else if lb[i] == b')' {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                i = end;
+                if !unread_is_anim_kw(&ident.to_ascii_lowercase()) && keyframes.contains(ident.as_str()) {
+                    return true;
+                }
                 continue;
             }
-            if keyframes.contains(tok) {
-                return true;
+            let mut depth = 0usize;
+            while i < n {
+                if lb[i] == b'(' {
+                    depth += 1;
+                } else if lb[i] == b')' && depth > 0 {
+                    depth -= 1;
+                } else if depth == 0 && matches!(lb[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+                    break;
+                }
+                i += 1;
             }
         }
     }
@@ -19200,10 +20284,19 @@ fn unread_scan_iterative<'a>(
                 for wmk in ["_u_-webkit-mask", "_u_-webkit-mask-image"] {
                     if let Some(wmv) = node.attrs.get(wmk).map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
                         let wm_low = wmv.to_ascii_lowercase();
-                        if !matches!(wm_low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert")
+                        if !matches!(wm_low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
                             && unread_mask_has_effect(wmv, mask_ids)
                         {
                             found.insert("mask");
+                        } else if matches!(wm_low.as_str(), "none" | "initial" | "unset" | "revert")
+                            && let Some(m_cur) = node.attrs.get("mask").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty())
+                        {
+                            let m_low = m_cur.to_ascii_lowercase();
+                            if !matches!(m_low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+                                && unread_mask_has_effect(m_cur, mask_ids)
+                            {
+                                found.insert("mask");
+                            }
                         }
                     }
                 }
@@ -19293,6 +20386,18 @@ fn unread_scan_iterative<'a>(
         if let Some(m_img) = node.attrs.get("mask-image").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
             if unread_mask_has_effect(m_img, mask_ids) {
                 found.insert("mask");
+            } else if !next_tctx.disp_none
+                && !next_tctx.op_zero
+                && !next_tctx.vis_hidden
+                && matches!(m_img.to_ascii_lowercase().as_str(), "none" | "initial" | "unset" | "revert")
+                && let Some(m_cur) = node.attrs.get("mask").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty())
+            {
+                let m_low = m_cur.to_ascii_lowercase();
+                if !matches!(m_low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+                    && unread_mask_has_effect(m_cur, mask_ids)
+                {
+                    found.insert("mask");
+                }
             }
         }
         if let Some(m_val) = node.attrs.get("mask").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {

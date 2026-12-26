@@ -4562,18 +4562,31 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
     if allow_css_ws
         && !node.attrs.contains_key("white-space")
         && let Some(style) = node.attrs.get("style")
-        && let Some(at) = style.find("white-space")
     {
-        let v = style[at + 11..].trim_start_matches([' ', ':']).to_ascii_lowercase();
-        if v.starts_with("pre-wrap") || v.starts_with("break-spaces") {
-            here.keep_spaces = true;
-            here.drop_ws_only = true;
-        } else if v.starts_with("pre") && !v.starts_with("pre-line") {
-            here.keep_spaces = true;
-            here.drop_ws_only = false;
-        } else {
-            here.keep_spaces = false;
-            here.drop_ws_only = false;
+        for decl in style.split(';') {
+            let Some((raw_prop, raw_val)) = decl.split_once(':') else { continue };
+            if !super::trim_svg_ws(raw_prop).eq_ignore_ascii_case("white-space") {
+                continue;
+            }
+            match super::trim_svg_ws(raw_val).to_ascii_lowercase().as_str() {
+                "pre" => {
+                    here.keep_spaces = true;
+                    here.drop_ws_only = false;
+                }
+                "pre-wrap" | "break-spaces" => {
+                    here.keep_spaces = true;
+                    here.drop_ws_only = true;
+                }
+                "normal" | "nowrap" | "pre-line" | "initial" => {
+                    here.keep_spaces = false;
+                    here.drop_ws_only = false;
+                }
+                "inherit" | "unset" | "revert" => {
+                    here.keep_spaces = parent_keep;
+                    here.drop_ws_only = parent_drop_ws;
+                }
+                _ => {}
+            }
         }
     }
     let font = here.font;

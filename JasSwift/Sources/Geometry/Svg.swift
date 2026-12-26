@@ -9967,43 +9967,146 @@ private func parseCssPercentage(_ raw: String) -> Double? {
     return parseSvgNumberStrict(String(s.dropLast()))
 }
 
+private func cssWouldStartNumber(_ sc: [Unicode.Scalar], _ i: Int) -> Bool {
+    let n = sc.count
+    if i >= n { return false }
+    let c = sc[i]
+    if c >= "0" && c <= "9" { return true }
+    if c == "." { return i + 1 < n && sc[i + 1] >= "0" && sc[i + 1] <= "9" }
+    if c == "+" || c == "-" {
+        if i + 1 < n && sc[i + 1] >= "0" && sc[i + 1] <= "9" { return true }
+        return i + 2 < n && sc[i + 1] == "." && sc[i + 2] >= "0" && sc[i + 2] <= "9"
+    }
+    return false
+}
+
+private func cssScanNumberEnd(_ sc: [Unicode.Scalar], _ start: Int) -> Int {
+    let n = sc.count
+    var i = start
+    if i < n && (sc[i] == "+" || sc[i] == "-") { i += 1 }
+    while i < n && sc[i] >= "0" && sc[i] <= "9" { i += 1 }
+    if i + 1 < n && sc[i] == "." && sc[i + 1] >= "0" && sc[i + 1] <= "9" {
+        i += 2
+        while i < n && sc[i] >= "0" && sc[i] <= "9" { i += 1 }
+    }
+    if i < n && (sc[i] == "e" || sc[i] == "E") {
+        var j = i + 1
+        if j < n && (sc[j] == "+" || sc[j] == "-") { j += 1 }
+        if j < n && sc[j] >= "0" && sc[j] <= "9" {
+            i = j + 1
+            while i < n && sc[i] >= "0" && sc[i] <= "9" { i += 1 }
+        }
+    }
+    return i
+}
+
+private func cssScanBracketBlockEnd(
+    _ sc: [Unicode.Scalar], _ open: Int, _ openCh: Unicode.Scalar, _ closeCh: Unicode.Scalar
+) -> Int {
+    let n = sc.count
+    var depth = 1
+    var i = open + 1
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(sc, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(sc, i)
+        } else if c == openCh {
+            depth += 1
+            i += 1
+        } else if c == closeCh {
+            depth -= 1
+            i += 1
+            if depth == 0 { return i }
+        } else {
+            i += 1
+        }
+    }
+    return n
+}
+
 private func splitCssTopLevelWs(_ s: String) -> [String] {
     var out: [String] = []
-    let bytes = Array(s.utf8)
-    let n = bytes.count
+    let sc = Array(s.unicodeScalars)
+    let n = sc.count
     var i = 0
-    var depth = 0
-    var inQ: UInt8? = nil
-    var start: Int? = nil
     while i < n {
-        let b = bytes[i]
-        if let q = inQ {
-            if b == 92 && i + 1 < n { i += 2; continue }
-            if b == q { inQ = nil }
+        while i < n && isCssTokSepScalar(sc[i]) {
             i += 1
+        }
+        if i >= n { break }
+        let start = i
+        let ch = sc[i]
+        if ch == "'" || ch == "\"" {
+            i = cssStringEnd(sc, i)
+            out.append(String(String.UnicodeScalarView(sc[start..<i])))
             continue
         }
-        if b == 39 || b == 34 {
-            if start == nil { start = i }
-            inQ = b
-        } else if b == 40 {
-            if start == nil { start = i }
-            depth += 1
-        } else if b == 41 {
-            if start == nil { start = i }
-            if depth > 0 { depth -= 1 }
-        } else if depth == 0 && (b == 32 || b == 9 || b == 10 || b == 13 || b == 12) {
-            if let st = start {
-                out.append(String(decoding: bytes[st..<i], as: UTF8.self))
-                start = nil
+        if ch == "#" {
+            var j = i + 1
+            while j < n {
+                let c = sc[j]
+                if c == "\\" {
+                    guard let (_, nxt) = cssDecodeEscape(sc, j) else { break }
+                    j = nxt
+                } else if isCssIdentScalar(c) {
+                    j += 1
+                } else {
+                    break
+                }
             }
-        } else if start == nil {
-            start = i
+            out.append(String(String.UnicodeScalarView(sc[start..<j])))
+            i = j
+            continue
         }
+        if cssWouldStartNumber(sc, i) {
+            var j = cssScanNumberEnd(sc, i)
+            if j < n && sc[j] == "%" {
+                j += 1
+            } else if j < n, let (_, end) = cssParseIdentAt(sc, j) {
+                j = end
+            }
+            out.append(String(String.UnicodeScalarView(sc[start..<j])))
+            i = j
+            continue
+        }
+        if let (name, end) = cssParseIdentAt(sc, i) {
+            if end < n && sc[end] == "(" {
+                if cssAsciiLower(name) == "url", let uEnd = cssUnquotedUrlEnd(sc, start) {
+                    out.append(String(String.UnicodeScalarView(sc[start..<uEnd])))
+                    i = uEnd
+                    continue
+                }
+                let tokEnd = findCssMatchingParen(sc, end).map { $0 + 1 } ?? n
+                out.append(String(String.UnicodeScalarView(sc[start..<tokEnd])))
+                i = tokEnd
+                continue
+            }
+            out.append(String(String.UnicodeScalarView(sc[start..<end])))
+            i = end
+            continue
+        }
+        if ch == "(" {
+            let tokEnd = findCssMatchingParen(sc, i).map { $0 + 1 } ?? n
+            out.append(String(String.UnicodeScalarView(sc[start..<tokEnd])))
+            i = tokEnd
+            continue
+        }
+        if ch == "[" {
+            let tokEnd = cssScanBracketBlockEnd(sc, i, "[", "]")
+            out.append(String(String.UnicodeScalarView(sc[start..<tokEnd])))
+            i = tokEnd
+            continue
+        }
+        if ch == "{" {
+            let tokEnd = cssScanBracketBlockEnd(sc, i, "{", "}")
+            out.append(String(String.UnicodeScalarView(sc[start..<tokEnd])))
+            i = tokEnd
+            continue
+        }
+        out.append(String(String.UnicodeScalarView(sc[start..<(i + 1)])))
         i += 1
-    }
-    if let st = start {
-        out.append(String(decoding: bytes[st..<n], as: UTF8.self))
     }
     return out
 }
@@ -11023,6 +11126,9 @@ private let cssFontLonghands: [String] = [
 ]
 private let cssFontVarPrefix = "\0font:"
 private let cssFvVarPrefix = "\0fv:"
+private let cssFsVarPrefix = "\0fs:"
+private let cssUnreadResetVarPrefix = "\0ur:"
+private let cssUnreadShVarPrefix = "\0ush:"
 private let cssMaskVarPrefix = "\0mask:"
 private let cssTdStyleVarPrefix = "\0td-style:"
 private let cssTdThickVarPrefix = "\0td-thick:"
@@ -11177,6 +11283,42 @@ private func expandCssFontShorthand(_ raw: String) -> [(String, String)]? {
         ("line-height", lineNorm),
         ("font-family", family),
     ]
+}
+
+/// Extract the `<font-width-css3>` keyword from a valid CSS `font` shorthand,
+/// returning `"normal"` when omitted (CSS Fonts 4 §4.3).
+private func cssFontShorthandStretch(_ raw: String) -> String {
+    let s = trimSvgWs(raw)
+    let lowAll = cssAsciiLower(s)
+    if cssSame(lowAll, "inherit") || cssSame(lowAll, "initial") || cssSame(lowAll, "unset") || cssSame(lowAll, "revert") {
+        return lowAll
+    }
+    let scalars = Array(s.unicodeScalars)
+    let n = scalars.count
+    var i = 0
+    for _ in 0..<5 {
+        let (tok, nextI) = nextCssFontToken(scalars, i)
+        if tok.isEmpty || (nextI < n && scalars[nextI] == "/") { break }
+        let low = cssAsciiLower(tok)
+        if isCssFontStretchWord(low) { return low }
+        if cssSame(low, "oblique") {
+            let (peek, peekEnd) = nextCssFontToken(scalars, nextI)
+            if !peek.isEmpty,
+               !(peekEnd < n && scalars[peekEnd] == "/"),
+               let ang = parseCssFontAngleDeg(peek), ang >= -90.0 && ang <= 90.0
+            {
+                i = peekEnd
+                continue
+            }
+        } else if !cssSame(low, "normal") && !cssSame(low, "italic") && !cssSame(low, "small-caps")
+            && !cssSame(low, "bold") && !cssSame(low, "bolder") && !cssSame(low, "lighter")
+            && parseCssFontWeightNum(tok) == nil
+        {
+            break
+        }
+        i = nextI
+    }
+    return "normal"
 }
 
 private func splitCssWsTokens(_ s: String) -> [String] {
@@ -11706,6 +11848,12 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         }
         if cssTextTransformWords.contains(low) { return low }
         return s
+    case "font-stretch":
+        if isCss { return unreadIsValidFontStretch(s) ? low : nil }
+        return s
+    case "font-size-adjust":
+        if isCss { return unreadIsValidFontSizeAdjust(s) ? low : nil }
+        return s
     default: return s
     }
 }
@@ -12122,16 +12270,35 @@ private func cssStdValue(_ prop: String, _ substituted: String?, _ parentGeom: [
 }
 
 private func cssFontPartFromShorthand(_ prop: String, _ sub: String?) -> String? {
-    guard let expanded = sub.flatMap(expandCssFontShorthand) else { return nil }
+    guard let s = sub, let expanded = expandCssFontShorthand(s) else { return nil }
     for (lp, lv) in expanded where cssSame(lp, prop) {
         return lv
     }
+    let wk = cssWideKeyword(s)
     if let lhIdx = unreadFvAttrIndex(prop) {
+        if let w = wk { return w }
         let fvVal = expanded.first(where: { cssSame($0.0, "font-variant") })?.1 ?? "normal"
-        if cssWideKeyword(fvVal) != nil { return fvVal }
         return lhIdx == 0 ? fvVal : "normal"
     }
-    return nil
+    switch prop {
+    case "font-size-adjust", "font-stretch", "_u_font-kerning", "_u_font-feature-settings", "_u_font-variation-settings":
+        if let w = wk { return w }
+        switch prop {
+        case "font-size-adjust": return "none"
+        case "font-stretch": return cssFontShorthandStretch(s)
+        case "_u_font-kerning": return "auto"
+        default: return "normal"
+        }
+    default:
+        return nil
+    }
+}
+
+private func cssFsPartFromShorthand(_ prop: String, _ sub: String?) -> String? {
+    guard let idx = unreadFsLonghandAttrs.firstIndex(of: prop), let s = sub else { return nil }
+    if let wk = cssWideKeyword(s) { return wk }
+    guard let parts = unreadParseFontSynthesis(s) else { return nil }
+    return parts[idx]
 }
 
 private func cssFvPartFromShorthand(_ prop: String, _ sub: String?) -> String? {
@@ -12156,6 +12323,26 @@ private func cssResolveVarStd(_ prop: String, _ rawV: String, _ parentGeom: [Str
         var budget = cssVarMaxBytes
         let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
         return cssFvPartFromShorthand(prop, sub) ?? cssIacvtValue(prop)
+    }
+    if rawV.utf8.starts(with: cssFsVarPrefix.utf8) {
+        let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssFsVarPrefix.utf8.count), as: UTF8.self)
+        var budget = cssVarMaxBytes
+        let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+        return cssFsPartFromShorthand(prop, sub) ?? cssIacvtValue(prop)
+    }
+    if rawV.utf8.starts(with: cssUnreadResetVarPrefix.utf8) {
+        return ""
+    }
+    if rawV.utf8.starts(with: cssUnreadShVarPrefix.utf8) {
+        let rest = String(decoding: rawV.utf8.dropFirst(cssUnreadShVarPrefix.utf8.count), as: UTF8.self)
+        if let colonIdx = rest.firstIndex(of: ":") {
+            let shProp = String(rest[..<colonIdx])
+            let rawExpr = String(rest[rest.index(after: colonIdx)...])
+            var budget = cssVarMaxBytes
+            let sub = cssSubstituteVars(rawExpr, lookup: lookup, depth: 0, budget: &budget)
+            return cssUnreadShPart(shProp, prop, sub) ?? cssIacvtValue(prop)
+        }
+        return cssIacvtValue(prop)
     }
     if rawV.utf8.starts(with: cssMaskVarPrefix.utf8) {
         let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssMaskVarPrefix.utf8.count), as: UTF8.self)
@@ -12234,6 +12421,31 @@ private func cssPickDeclared(_ prop: String, _ cands: [CssCand], _ maxLayerRank:
                 let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
                 if sub.flatMap(cssWideKeyword) != "revert-layer" {
                     return (key, cssFvPartFromShorthand(prop, sub) ?? cssIacvtValue(prop))
+                }
+            } else if value.utf8.starts(with: cssFsVarPrefix.utf8) {
+                let shorthandRaw = String(decoding: value.utf8.dropFirst(cssFsVarPrefix.utf8.count), as: UTF8.self)
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+                if sub.flatMap(cssWideKeyword) != "revert-layer" {
+                    return (key, cssFsPartFromShorthand(prop, sub) ?? cssIacvtValue(prop))
+                }
+            } else if value.utf8.starts(with: cssUnreadResetVarPrefix.utf8) {
+                let shorthandRaw = String(decoding: value.utf8.dropFirst(cssUnreadResetVarPrefix.utf8.count), as: UTF8.self)
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+                if sub.flatMap(cssWideKeyword) != "revert-layer" {
+                    return (key, "")
+                }
+            } else if value.utf8.starts(with: cssUnreadShVarPrefix.utf8) {
+                let rest = String(decoding: value.utf8.dropFirst(cssUnreadShVarPrefix.utf8.count), as: UTF8.self)
+                if let colonIdx = rest.firstIndex(of: ":") {
+                    let shProp = String(rest[..<colonIdx])
+                    let rawExpr = String(rest[rest.index(after: colonIdx)...])
+                    var budget = cssVarMaxBytes
+                    let sub = cssSubstituteVars(rawExpr, lookup: lookup, depth: 0, budget: &budget)
+                    if sub.flatMap(cssWideKeyword) != "revert-layer" {
+                        return (key, cssUnreadShPart(shProp, prop, sub) ?? cssIacvtValue(prop))
+                    }
                 }
             } else if value.utf8.starts(with: cssMaskVarPrefix.utf8) {
                 let shorthandRaw = String(decoding: value.utf8.dropFirst(cssMaskVarPrefix.utf8.count), as: UTF8.self)
@@ -12585,6 +12797,9 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
                 for lp in unreadFvLonghandAttrs {
                     out.append((lp, tagged, false, false, true))
                 }
+                for lp in unreadFontExtraAttrs {
+                    out.append((lp, tagged, false, false, true))
+                }
             }
             return out
         }
@@ -12595,22 +12810,34 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
                 for lp in unreadFvLonghandAttrs {
                     out.append((lp, "revert-layer", false, false, false))
                 }
+                for lp in unreadFontExtraAttrs {
+                    out.append((lp, "revert-layer", false, false, false))
+                }
             }
             return out
         }
         guard let expanded = expandCssFontShorthand(value) else { return [] }
         var out = expanded.map { ($0.0, $0.1, false, false, false) }
         if includeUnreadCss {
-            let fvVal = expanded.first(where: { $0.0 == "font-variant" })?.1 ?? "normal"
-            if cssWideKeyword(fvVal) != nil {
+            let vlow = cssAsciiLower(trimmed)
+            if cssWideKeyword(vlow) != nil {
                 for lp in unreadFvLonghandAttrs {
-                    out.append((lp, fvVal, false, false, false))
+                    out.append((lp, vlow, false, false, false))
+                }
+                for lp in unreadFontExtraAttrs {
+                    out.append((lp, vlow, false, false, false))
                 }
             } else {
+                let fvVal = expanded.first(where: { $0.0 == "font-variant" })?.1 ?? "normal"
                 out.append(("_u_font-variant-caps", fvVal, false, false, false))
                 for lp in unreadFvLonghandAttrs.dropFirst() {
                     out.append((lp, "normal", false, false, false))
                 }
+                out.append(("font-size-adjust", "none", false, false, false))
+                out.append(("font-stretch", cssFontShorthandStretch(value), false, false, false))
+                out.append(("_u_font-kerning", "auto", false, false, false))
+                out.append(("_u_font-feature-settings", "normal", false, false, false))
+                out.append(("_u_font-variation-settings", "normal", false, false, false))
             }
         }
         return out
@@ -12623,7 +12850,9 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
                 ("mask-mode", cssMaskVarPrefix + value, false, false, true),
             ]
             if includeUnreadCss {
-                out.append(("_u_-webkit-mask", "none", false, false, false))
+                let ur = cssUnreadResetVarPrefix + value
+                out.append(("_u_-webkit-mask", ur, false, false, true))
+                out.append(("mask-image", ur, false, false, true))
             }
             return out
         }
@@ -12635,6 +12864,7 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
             ]
             if includeUnreadCss {
                 out.append(("_u_-webkit-mask", "revert-layer", false, false, false))
+                out.append(("mask-image", "revert-layer", false, false, false))
             }
             return out
         }
@@ -12642,7 +12872,8 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
         let mm = cssWideKeyword(n) ?? (maskShorthandMode(n) ?? "match-source")
         var out: [(String, String, Bool, Bool, Bool)] = [("mask", n, false, false, false), ("mask-mode", mm, false, false, false)]
         if includeUnreadCss {
-            out.append(("_u_-webkit-mask", "none", false, false, false))
+            out.append(("_u_-webkit-mask", "", false, false, false))
+            out.append(("mask-image", "", false, false, false))
         }
         return out
     }
@@ -12742,6 +12973,43 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
         guard let n = normalizeCssPresentationValue("writing-mode", value, allowCssWide: true, isCss: true) else { return [] }
         return [("writing-mode", n, false, false, false)]
     }
+    if includeUnreadCss && cssSame(prop, "font-width") {
+        if cssHasVar(value) {
+            guard cssValidateVarSyntax(value) else { return [] }
+            return [("font-stretch", value, false, false, true)]
+        }
+        let trimmed = trimSvgWs(value)
+        if cssSame(cssAsciiLower(trimmed), "revert-layer") {
+            return [("font-stretch", "revert-layer", false, false, false)]
+        }
+        guard let n = normalizeCssPresentationValue("font-stretch", value, allowCssWide: true, isCss: true) else { return [] }
+        return [("font-stretch", n, false, false, false)]
+    }
+    if includeUnreadCss && cssSame(prop, "font-synthesis") {
+        if cssHasVar(value) {
+            guard cssValidateVarSyntax(value) else { return [] }
+            let tagged = cssFsVarPrefix + value
+            var out: [(String, String, Bool, Bool, Bool)] = [("_u_font-synthesis", cssUnreadResetVarPrefix + value, false, false, true)]
+            for lp in unreadFsLonghandAttrs {
+                out.append((lp, tagged, false, false, true))
+            }
+            return out
+        }
+        let vlow = cssAsciiLower(trimSvgWs(value))
+        if vlow == "revert-layer" || cssWideKeyword(vlow) != nil {
+            var out: [(String, String, Bool, Bool, Bool)] = [("_u_font-synthesis", vlow, false, false, false)]
+            for lp in unreadFsLonghandAttrs {
+                out.append((lp, vlow, false, false, false))
+            }
+            return out
+        }
+        guard let fsParts = unreadParseFontSynthesis(value) else { return [] }
+        var out: [(String, String, Bool, Bool, Bool)] = [("_u_font-synthesis", "", false, false, false)]
+        for (lp, part) in zip(unreadFsLonghandAttrs, fsParts) {
+            out.append((lp, part, false, false, false))
+        }
+        return out
+    }
     if includeUnreadCss && cssSame(prop, "font-variant") {
         if cssHasVar(value) {
             guard cssValidateVarSyntax(value) else { return [] }
@@ -12785,46 +13053,135 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
         return [(destU, vlow, false, false, false)]
     }
     if includeUnreadCss && unreadBrowserCssOnlyProps.contains(prop) {
-        let destU = (cssSame(prop, "-webkit-mask") || cssSame(prop, "-webkit-mask-image"))
-            ? "_u_-webkit-mask"
-            : ("_u_" + prop)
+        let isWkMask = cssSame(prop, "-webkit-mask") || cssSame(prop, "-webkit-mask-image")
+        let destU = isWkMask ? "_u_-webkit-mask" : ("_u_" + prop)
+        let covered = unreadShorthandCovered(prop)
         if cssHasVar(value) {
             guard cssValidateVarSyntax(value) else { return [] }
-            return [(destU, value, false, false, true)]
+            let ur = cssUnreadResetVarPrefix + value
+            if unreadIsExpandedShorthand(prop) {
+                let shVal = cssUnreadShVarPrefix + prop + ":" + value
+                var out: [(String, String, Bool, Bool, Bool)] = [(destU, ur, false, false, true)]
+                for lp in covered {
+                    out.append((lp, unreadIsIntermediateShorthandAttr(lp) ? ur : shVal, false, false, true))
+                }
+                return out
+            }
+            var out: [(String, String, Bool, Bool, Bool)] = [(destU, value, false, false, true)]
+            if isWkMask {
+                out.append(("mask-image", ur, false, false, true))
+            }
+            for lp in covered {
+                out.append((lp, ur, false, false, true))
+            }
+            return out
         }
         let trimmed = trimSvgWs(value)
         if trimmed.isEmpty { return [] }
-        if cssSame(cssAsciiLower(trimmed), "revert-layer") {
-            return [(destU, "revert-layer", false, false, false)]
+        let vlow = cssAsciiLower(trimmed)
+        if vlow == "revert-layer" {
+            var out: [(String, String, Bool, Bool, Bool)] = [(destU, "revert-layer", false, false, false)]
+            if isWkMask {
+                out.append(("mask-image", "revert-layer", false, false, false))
+            }
+            for lp in covered {
+                out.append((lp, "revert-layer", false, false, false))
+            }
+            return out
         }
         if !unreadIsValidCssBoxProp(prop, trimmed) {
             return []
         }
+        if cssWideKeyword(vlow) != nil {
+            var out: [(String, String, Bool, Bool, Bool)] = [(destU, vlow, false, false, false)]
+            if isWkMask {
+                out.append(("mask-image", "", false, false, false))
+            }
+            for lp in covered {
+                out.append((lp, vlow, false, false, false))
+            }
+            return out
+        }
+        if prop == "outline" {
+            guard let (st, w, c) = unreadParseLineShorthand(trimmed, isOutline: true) else { return [] }
+            return [
+                ("_u_outline", "", false, false, false),
+                ("_u_outline-style", st, false, false, false),
+                ("_u_outline-width", w, false, false, false),
+                ("_u_outline-color", c, false, false, false),
+            ]
+        }
+        if prop == "padding" {
+            let sides = unreadBox4Sides(splitCssTopLevelWs(trimmed))
+            return [
+                ("_u_padding", "", false, false, false),
+                ("_u_padding-top", sides[0], false, false, false),
+                ("_u_padding-right", sides[1], false, false, false),
+                ("_u_padding-bottom", sides[2], false, false, false),
+                ("_u_padding-left", sides[3], false, false, false),
+            ]
+        }
+        if prop == "border" {
+            guard let (st, w, _) = unreadParseLineShorthand(trimmed, isOutline: false) else { return [] }
+            var out: [(String, String, Bool, Bool, Bool)] = [
+                "_u_border", "_u_border-top", "_u_border-right", "_u_border-bottom", "_u_border-left",
+                "_u_border-style", "_u_border-width",
+            ].map { ($0, "", false, false, false) }
+            for s in ["top", "right", "bottom", "left"] {
+                out.append(("_u_border-\(s)-style", st, false, false, false))
+                out.append(("_u_border-\(s)-width", w, false, false, false))
+            }
+            return out
+        }
+        if prop == "border-top" || prop == "border-right" || prop == "border-bottom" || prop == "border-left" {
+            guard let (st, w, _) = unreadParseLineShorthand(trimmed, isOutline: false) else { return [] }
+            return [
+                (destU, "", false, false, false),
+                (destU + "-style", st, false, false, false),
+                (destU + "-width", w, false, false, false),
+            ]
+        }
+        if prop == "border-style" {
+            let sides = unreadBox4Sides(splitCssTopLevelWs(vlow))
+            return [
+                ("_u_border-style", "", false, false, false),
+                ("_u_border-top-style", sides[0], false, false, false),
+                ("_u_border-right-style", sides[1], false, false, false),
+                ("_u_border-bottom-style", sides[2], false, false, false),
+                ("_u_border-left-style", sides[3], false, false, false),
+            ]
+        }
+        if prop == "border-width" {
+            let sides = unreadBox4Sides(splitCssTopLevelWs(trimmed))
+            return [
+                ("_u_border-width", "", false, false, false),
+                ("_u_border-top-width", sides[0], false, false, false),
+                ("_u_border-right-width", sides[1], false, false, false),
+                ("_u_border-bottom-width", sides[2], false, false, false),
+                ("_u_border-left-width", sides[3], false, false, false),
+            ]
+        }
+        if prop == "background" {
+            guard let (bgCol, bgImg) = unreadParseBackgroundShorthand(trimmed) else { return [] }
+            return [
+                ("_u_background", "", false, false, false),
+                ("_u_background-color", bgCol, false, false, false),
+                ("_u_background-image", bgImg, false, false, false),
+            ]
+        }
+        if prop == "offset" {
+            guard let op = unreadParseOffsetShorthand(trimmed) else { return [] }
+            return [
+                ("_u_offset", "", false, false, false),
+                ("_u_offset-path", op, false, false, false),
+            ]
+        }
         var out: [(String, String, Bool, Bool, Bool)] = [(destU, trimmed, false, false, false)]
-        switch prop {
-        case "outline":
-            out.append(("_u_outline-style", "", false, false, false))
-            out.append(("_u_outline-width", "", false, false, false))
-            out.append(("_u_outline-color", "", false, false, false))
-        case "font-synthesis":
-            for lp in ["_u_font-synthesis-weight", "_u_font-synthesis-style", "_u_font-synthesis-small-caps", "_u_font-synthesis-position"] {
-                out.append((lp, "auto", false, false, false))
-            }
-        case "background":
-            out.append(("_u_background-color", "", false, false, false))
-            out.append(("_u_background-image", "", false, false, false))
-        case "border":
-            for lp in [
-                "_u_border-style", "_u_border-width", "_u_border-top", "_u_border-right",
-                "_u_border-bottom", "_u_border-left", "_u_border-top-style", "_u_border-right-style",
-                "_u_border-bottom-style", "_u_border-left-style",
-            ] {
-                out.append((lp, "", false, false, false))
-            }
-        case "animation":
-            out.append(("_u_animation-name", "", false, false, false))
-        default:
-            break
+        if isWkMask {
+            out.append(("mask-image", "", false, false, false))
+        }
+        for lp in covered {
+            out.append((lp, "", false, false, false))
         }
         return out
     }
@@ -12832,7 +13189,7 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
     if cssHasVar(value) {
         guard cssValidateVarSyntax(value) else { return [] }
         if includeUnreadCss && cssSame(prop, "mask-image") {
-            return [(dest, value, false, false, true), ("_u_-webkit-mask", "none", false, false, false)]
+            return [(dest, value, false, false, true), ("_u_-webkit-mask", cssUnreadResetVarPrefix + value, false, false, true)]
         }
         return [(dest, value, false, false, true)]
     }
@@ -12852,7 +13209,7 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
     }
     guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return [] }
     if includeUnreadCss && cssSame(prop, "mask-image") {
-        return [(dest, n, false, false, false), ("_u_-webkit-mask", "none", false, false, false)]
+        return [(dest, n, false, false, false), ("_u_-webkit-mask", "", false, false, false)]
     }
     return [(dest, n, false, false, false)]
 }
@@ -14623,7 +14980,446 @@ private let unreadFvLonghandAttrs: [String] = [
     "_u_font-variant-alternates",
     "_u_font-variant-emoji",
 ]
+private let unreadFontExtraAttrs: [String] = [
+    "font-size-adjust",
+    "font-stretch",
+    "_u_font-kerning",
+    "_u_font-feature-settings",
+    "_u_font-variation-settings",
+]
+private let unreadFsLonghandAttrs: [String] = [
+    "_u_font-synthesis-weight",
+    "_u_font-synthesis-style",
+    "_u_font-synthesis-small-caps",
+    "_u_font-synthesis-position",
+]
 private let unreadFvAllBits: UInt32 = 0x7F00
+
+private func unreadParseFontSynthesis(_ raw: String) -> [String]? {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty { return nil }
+    if low == "none" { return ["none", "none", "none", "none"] }
+    let toks = splitSvgWs(low)
+    if toks.isEmpty || toks.count > 4 { return nil }
+    var hasW = false
+    var hasS = false
+    var hasSc = false
+    var hasP = false
+    for t in toks {
+        switch t {
+        case "weight" where !hasW: hasW = true
+        case "style" where !hasS: hasS = true
+        case "small-caps" where !hasSc: hasSc = true
+        case "position" where !hasP: hasP = true
+        default: return nil
+        }
+    }
+    return [hasW ? "auto" : "none", hasS ? "auto" : "none", "auto", "auto"]
+}
+
+private func unreadBox4Sides(_ toks: [String]) -> [String] {
+    switch toks.count {
+    case 1: return [toks[0], toks[0], toks[0], toks[0]]
+    case 2: return [toks[0], toks[1], toks[0], toks[1]]
+    case 3: return [toks[0], toks[1], toks[2], toks[1]]
+    default: return [toks[0], toks[1], toks[2], toks[3]]
+    }
+}
+
+private func unreadIsExpandedShorthand(_ prop: String) -> Bool {
+    switch prop {
+    case "outline", "padding", "border",
+         "border-top", "border-right", "border-bottom", "border-left",
+         "border-style", "border-width", "background", "offset":
+        return true
+    default:
+        return false
+    }
+}
+
+private func unreadIsIntermediateShorthandAttr(_ lp: String) -> Bool {
+    switch lp {
+    case "_u_border-top", "_u_border-right", "_u_border-bottom", "_u_border-left",
+         "_u_border-style", "_u_border-width":
+        return true
+    default:
+        return false
+    }
+}
+
+private let unreadBgImageFuncs: [String] = [
+    "url(", "linear-gradient(", "radial-gradient(", "conic-gradient(",
+    "repeating-linear-gradient(", "repeating-radial-gradient(", "repeating-conic-gradient(",
+    "-webkit-linear-gradient(", "-webkit-radial-gradient(",
+    "-webkit-repeating-linear-gradient(", "-webkit-repeating-radial-gradient(",
+    "-webkit-gradient(", "-webkit-cross-fade(",
+    "image-set(", "-webkit-image-set(", "cross-fade(", "image(", "element(",
+]
+
+private func unreadIsDeprecatedSystemColor(_ low: String) -> Bool {
+    switch low {
+    case "activeborder", "activecaption", "appworkspace", "background",
+         "buttonhighlight", "buttonshadow", "captiontext",
+         "inactiveborder", "inactivecaption", "inactivecaptiontext",
+         "infobackground", "infotext", "menu", "menutext", "scrollbar",
+         "threeddarkshadow", "threedface", "threedhighlight",
+         "threedlightshadow", "threedshadow",
+         "window", "windowframe", "windowtext":
+        return true
+    default:
+        return false
+    }
+}
+
+private func unreadUnescapeIdentLower(_ raw: String) -> String {
+    let s = trimSvgWs(raw)
+    if !s.utf8.contains(UInt8(ascii: "\\")) {
+        return cssAsciiLower(s)
+    }
+    let sc = Array(s.unicodeScalars)
+    if let (ident, end) = cssParseIdentAt(sc, 0), end == sc.count {
+        return cssAsciiLower(ident)
+    }
+    return cssAsciiLower(s)
+}
+
+private func unreadUnescapeHashToken(_ s: String) -> String? {
+    let sc = Array(s.unicodeScalars)
+    let n = sc.count
+    var out = String.UnicodeScalarView()
+    out.append("#")
+    var i = 1
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            guard let (dec, nxt) = cssDecodeEscape(sc, i) else { return nil }
+            out.append(dec)
+            i = nxt
+        } else if isCssIdentScalar(c) {
+            out.append(c)
+            i += 1
+        } else {
+            return nil
+        }
+    }
+    return String(out)
+}
+
+private func unreadIsCssColor(_ raw: String, depth: Int = 0) -> Bool {
+    if depth > 8 { return false }
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    if s.utf8.first == UInt8(ascii: "#") {
+        let checkS: String
+        if s.utf8.contains(UInt8(ascii: "\\")) {
+            guard let decoded = unreadUnescapeHashToken(s) else { return false }
+            checkS = decoded
+        } else {
+            checkS = s
+        }
+        return parseCssColor4WithCurrent(checkS, allowTransparent: true, currentColor: c4BlackCss) != nil
+    }
+    if !s.utf8.contains(UInt8(ascii: "(")) {
+        let checkS: String
+        if s.utf8.contains(UInt8(ascii: "\\")) {
+            let sc = Array(s.unicodeScalars)
+            guard let (ident, end) = cssParseIdentAt(sc, 0), end == sc.count else { return false }
+            checkS = ident
+        } else {
+            checkS = s
+        }
+        if unreadIsDeprecatedSystemColor(cssAsciiLower(checkS)) { return true }
+        return parseCssColor4WithCurrent(checkS, allowTransparent: true, currentColor: c4BlackCss) != nil
+    }
+    let sc = Array(s.unicodeScalars)
+    guard let lp = sc.firstIndex(of: "("), lp > 0 else { return false }
+    guard findCssMatchingParen(sc, lp) == sc.count - 1 else { return false }
+    let fnRaw = Array(sc[0..<lp])
+    let fnName: String
+    let checkS: String
+    if fnRaw.contains("\\") {
+        guard let (ident, end) = cssParseIdentAt(fnRaw, 0), end == fnRaw.count else { return false }
+        fnName = cssAsciiLower(ident)
+        checkS = fnName + String(String.UnicodeScalarView(sc[lp..<sc.count]))
+    } else {
+        fnName = cssAsciiLower(String(String.UnicodeScalarView(fnRaw)))
+        checkS = s
+    }
+    if fnName == "contrast-color" {
+        let inner = String(String.UnicodeScalarView(sc[(lp + 1)..<(sc.count - 1)]))
+        return unreadIsCssColor(inner, depth: depth + 1)
+    }
+    return parseCssColor4WithCurrent(checkS, allowTransparent: true, currentColor: c4BlackCss) != nil
+}
+
+private func unreadIsBgImageToken(_ tok: String) -> Bool {
+    let toks = splitCssTopLevelWs(tok)
+    if toks.count != 1 { return false }
+    let low = cssAsciiLower(toks[0])
+    if low == "none" { return true }
+    return low.hasSuffix(")") && unreadBgImageFuncs.contains(where: { low.hasPrefix($0) })
+}
+
+private func unreadParseBackgroundShorthand(_ raw: String) -> (String, String)? {
+    let layers = splitCssTopLevel(raw, sep: ",")
+    if layers.isEmpty { return nil }
+    var bgCol = "transparent"
+    var bgImg = "none"
+    let lastIdx = layers.count - 1
+    for (li, layer) in layers.enumerated() {
+        let toks = splitCssTopLevelWs(layer)
+        if toks.isEmpty { return nil }
+        var seenImg = false
+        var seenCol = false
+        var seenSlash = false
+        var prevPos = false
+        let isLast = (li == lastIdx)
+        for t in toks {
+            let tl = cssAsciiLower(t)
+            if tl == "/" {
+                if seenSlash || !prevPos { return nil }
+                seenSlash = true
+                prevPos = false
+            } else if unreadIsBgImageToken(t) {
+                if seenImg { return nil }
+                seenImg = true
+                prevPos = false
+                if tl != "none" && bgImg == "none" { bgImg = t }
+            } else if tl == "repeat" || tl == "repeat-x" || tl == "repeat-y" || tl == "no-repeat"
+                || tl == "space" || tl == "round" || tl == "scroll" || tl == "fixed" || tl == "local"
+                || tl == "border-box" || tl == "padding-box" || tl == "content-box" || tl == "text"
+            {
+                prevPos = false
+            } else if tl == "left" || tl == "right" || tl == "top" || tl == "bottom" || tl == "center" {
+                prevPos = true
+            } else if tl == "auto" || tl == "cover" || tl == "contain" {
+                prevPos = false
+            } else if unreadCssLenPx(t, allowPct: true, allowNeg: true) != nil {
+                prevPos = true
+            } else if isLast && !seenCol && unreadIsCssColor(t) {
+                seenCol = true
+                bgCol = t
+                prevPos = false
+            } else {
+                return nil
+            }
+        }
+    }
+    return (bgCol, bgImg)
+}
+
+private func unreadIsOffsetFuncTok(_ low: String) -> Bool {
+    low.hasSuffix(")") && unreadOffsetFuncPrefixes.contains(where: { low.hasPrefix($0) })
+}
+
+private func unreadIsOffsetPathValue(_ raw: String) -> Bool {
+    let toks = splitCssTopLevelWs(raw)
+    if toks.count == 1 {
+        let tl = cssAsciiLower(toks[0])
+        return tl == "none" || cssClipBoxWords.contains(tl) || unreadIsOffsetFuncTok(tl)
+    }
+    if toks.count == 2 {
+        let a = cssAsciiLower(toks[0])
+        let b = cssAsciiLower(toks[1])
+        let aShape = unreadIsOffsetFuncTok(a)
+        let bShape = unreadIsOffsetFuncTok(b)
+        return (aShape && cssClipBoxWords.contains(b)) || (cssClipBoxWords.contains(a) && bShape)
+    }
+    return false
+}
+
+private func unreadIsCssAngle(_ tok: String) -> Bool {
+    let low = cssAsciiLower(trimSvgWs(tok))
+    if low == "0" { return true }
+    guard let (_, u) = splitCssNumberAndUnit(low) else { return false }
+    return u == "deg" || u == "rad" || u == "grad" || u == "turn"
+}
+
+private func unreadParseOffsetShorthand(_ raw: String) -> String? {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty { return nil }
+    if low == "none" || low == "auto" { return "none" }
+    let toks = splitCssTopLevelWs(raw)
+    if toks.isEmpty { return nil }
+    var pathTok: String? = nil
+    var seenFunc = false
+    var seenBox = false
+    for t in toks {
+        let tl = cssAsciiLower(t)
+        if unreadIsOffsetFuncTok(tl) {
+            if seenFunc || pathTok == "none" { return nil }
+            seenFunc = true
+            pathTok = t
+        } else if cssClipBoxWords.contains(tl) {
+            if seenBox || pathTok == "none" { return nil }
+            seenBox = true
+            if pathTok == nil { pathTok = tl }
+        } else if tl == "none" || tl == "auto" || tl == "reverse" || tl == "normal" || tl == "/"
+            || tl == "left" || tl == "right" || tl == "top" || tl == "bottom" || tl == "center"
+        {
+            if tl == "none" {
+                if seenFunc || seenBox { return nil }
+                if pathTok == nil { pathTok = "none" }
+            }
+        } else if unreadCssLenPx(t, allowPct: true, allowNeg: true) != nil || unreadIsCssAngle(t) {
+        } else {
+            return nil
+        }
+    }
+    return pathTok ?? "none"
+}
+
+private func unreadIsValidFontStretch(_ raw: String) -> Bool {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty { return false }
+    switch low {
+    case "normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+         "semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
+        return true
+    default:
+        break
+    }
+    guard let v = parseCssPercentage(low) else { return false }
+    return isCssCalc(low) ? true : v >= 0.0
+}
+
+private func unreadIsValidFontSizeAdjust(_ raw: String) -> Bool {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty { return false }
+    if low == "none" { return true }
+    let toks = splitCssTopLevelWs(low)
+    let valTok: String
+    if toks.count == 1 {
+        valTok = toks[0]
+    } else if toks.count == 2 {
+        switch toks[0] {
+        case "ex-height", "cap-height", "ch-width", "ic-width", "ic-height":
+            valTok = toks[1]
+        default:
+            return false
+        }
+    } else {
+        return false
+    }
+    if valTok == "from-font" { return true }
+    if let v = parseSvgNumberStrict(valTok) { return v >= 0.0 }
+    if isCssCalc(valTok) {
+        return evalCssCalc(
+            valTok, mode: .number, whole: 100.0, font: 16.0, rootFont: 16.0,
+            rootVw: 300.0, rootVh: 150.0, allowUnitless: true, allowPct: false, pctAsNumber: false
+        ) != nil
+    }
+    return false
+}
+
+private func unreadIs4CharAsciiString(_ tok: String) -> Bool {
+    let b = Array(tok.utf8)
+    if b.count != 6 || !(b[0] == 34 || b[0] == 39) || b[5] != b[0] { return false }
+    for i in 1..<5 {
+        if b[i] < 0x20 || b[i] > 0x7E { return false }
+    }
+    return true
+}
+
+private func unreadIsValidFontFeatureSettings(_ raw: String) -> Bool {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low == "normal" { return true }
+    let items = splitCssTopLevel(raw, sep: ",")
+    if items.isEmpty { return false }
+    for item in items {
+        let toks = splitCssTopLevelWs(item)
+        if toks.count < 1 || toks.count > 2 || !unreadIs4CharAsciiString(toks[0]) { return false }
+        if toks.count == 2 {
+            let v = cssAsciiLower(toks[1])
+            if v != "on" && v != "off" {
+                if isCssCalc(v) {
+                    if parseCssNumber(v) == nil { return false }
+                } else {
+                    let digits = (v.hasPrefix("+") || v.hasPrefix("-")) ? String(v.dropFirst()) : v
+                    if digits.isEmpty || !digits.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) { return false }
+                }
+            }
+        }
+    }
+    return true
+}
+
+private func unreadIsValidFontVariationSettings(_ raw: String) -> Bool {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low == "normal" { return true }
+    let items = splitCssTopLevel(raw, sep: ",")
+    if items.isEmpty { return false }
+    for item in items {
+        let toks = splitCssTopLevelWs(item)
+        if toks.count != 2 || !unreadIs4CharAsciiString(toks[0]) || parseCssNumber(toks[1]) == nil {
+            return false
+        }
+    }
+    return true
+}
+
+private func cssUnreadShPart(_ shProp: String, _ destProp: String, _ sub: String?) -> String? {
+    guard let s = sub else { return nil }
+    let t = trimSvgWs(s)
+    if t.isEmpty { return nil }
+    let low = cssAsciiLower(t)
+    if cssWideKeyword(low) != nil || low == "revert-layer" { return low }
+    if !unreadIsValidCssBoxProp(shProp, t) { return nil }
+    switch shProp {
+    case "outline":
+        guard let (st, w, c) = unreadParseLineShorthand(t, isOutline: true) else { return nil }
+        switch destProp {
+        case "_u_outline-style": return st
+        case "_u_outline-width": return w
+        case "_u_outline-color": return c
+        default: return nil
+        }
+    case "border", "border-top", "border-right", "border-bottom", "border-left":
+        guard let (st, w, _) = unreadParseLineShorthand(t, isOutline: false) else { return nil }
+        return destProp.hasSuffix("-style") ? st : w
+    case "border-style", "border-width", "padding":
+        let toks = splitCssTopLevelWs((shProp == "border-style") ? low : t)
+        let sides = unreadBox4Sides(toks)
+        if destProp.contains("-top") { return sides[0] }
+        if destProp.contains("-right") { return sides[1] }
+        if destProp.contains("-bottom") { return sides[2] }
+        if destProp.contains("-left") { return sides[3] }
+        return nil
+    case "background":
+        guard let (bgCol, bgImg) = unreadParseBackgroundShorthand(t) else { return nil }
+        return (destProp == "_u_background-color") ? bgCol : bgImg
+    case "offset":
+        return unreadParseOffsetShorthand(t)
+    default:
+        return nil
+    }
+}
+
+private func unreadShorthandCovered(_ prop: String) -> [String] {
+    switch prop {
+    case "outline": return ["_u_outline-style", "_u_outline-width", "_u_outline-color"]
+    case "background": return ["_u_background-color", "_u_background-image"]
+    case "offset": return ["_u_offset-path"]
+    case "animation": return ["_u_animation-name"]
+    case "padding": return ["_u_padding-top", "_u_padding-right", "_u_padding-bottom", "_u_padding-left"]
+    case "border":
+        return [
+            "_u_border-top", "_u_border-right", "_u_border-bottom", "_u_border-left",
+            "_u_border-style", "_u_border-width",
+            "_u_border-top-style", "_u_border-right-style", "_u_border-bottom-style", "_u_border-left-style",
+            "_u_border-top-width", "_u_border-right-width", "_u_border-bottom-width", "_u_border-left-width",
+        ]
+    case "border-top": return ["_u_border-top-style", "_u_border-top-width"]
+    case "border-right": return ["_u_border-right-style", "_u_border-right-width"]
+    case "border-bottom": return ["_u_border-bottom-style", "_u_border-bottom-width"]
+    case "border-left": return ["_u_border-left-style", "_u_border-left-width"]
+    case "border-style":
+        return ["_u_border-top-style", "_u_border-right-style", "_u_border-bottom-style", "_u_border-left-style"]
+    case "border-width":
+        return ["_u_border-top-width", "_u_border-right-width", "_u_border-bottom-width", "_u_border-left-width"]
+    default: return []
+    }
+}
 
 private func unreadFvLonghandIndex(_ prop: String) -> Int? {
     switch prop {
@@ -14813,10 +15609,18 @@ private func unreadCssLenPx(_ tok: String, allowPct: Bool, allowNeg: Bool) -> Do
         ) else { return nil }
         return allowNeg ? v : max(0.0, v)
     }
-    guard let (val, unit) = splitCssNumberAndUnit(low) else { return nil }
+    guard let (val, rawUnit) = splitCssNumberAndUnit(low) else { return nil }
     if !allowNeg && val < 0.0 { return nil }
-    if unit.isEmpty { return val == 0.0 ? 0.0 : nil }
-    if unit == "%" { return allowPct ? val : nil }
+    if rawUnit.isEmpty { return val == 0.0 ? 0.0 : nil }
+    if rawUnit == "%" { return allowPct ? val : nil }
+    let unit: String
+    if rawUnit.utf8.contains(UInt8(ascii: "\\")) {
+        let sc = Array(rawUnit.unicodeScalars)
+        guard let (dec, end) = cssParseIdentAt(sc, 0), end == sc.count else { return nil }
+        unit = cssAsciiLower(dec)
+    } else {
+        unit = rawUnit
+    }
     return cssLengthUnits.contains(unit) ? val : nil
 }
 
@@ -14840,34 +15644,40 @@ private func unreadIsValidCssBoxProp(_ prop: String, _ raw: String) -> Bool {
         let toks = splitCssTopLevelWs(raw)
         let maxN = (prop == "border-width") ? 4 : 1
         return toks.count >= 1 && toks.count <= maxN && toks.allSatisfy(unreadIsLineWidth)
+    case "border-style", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style":
+        let toks = splitCssTopLevelWs(low)
+        let maxN = (prop == "border-style") ? 4 : 1
+        return toks.count >= 1 && toks.count <= maxN
+            && toks.allSatisfy { $0 == "none" || $0 == "hidden" || unreadIsLineStyle($0) }
+    case "outline-style":
+        return low == "none" || unreadIsOutlineStyle(low)
+    case "outline-color":
+        return low == "invert" || unreadIsCssColor(raw)
+    case "background-color":
+        return unreadIsCssColor(raw)
+    case "background-image":
+        let layers = splitCssTopLevel(raw, sep: ",")
+        return !layers.isEmpty && layers.allSatisfy(unreadIsBgImageToken)
+    case "background":
+        return unreadParseBackgroundShorthand(raw) != nil
+    case "offset-path":
+        return unreadIsOffsetPathValue(raw)
+    case "offset":
+        return unreadParseOffsetShorthand(raw) != nil
+    case "font-kerning":
+        return low == "auto" || low == "normal" || low == "none"
+    case "font-width":
+        return unreadIsValidFontStretch(raw)
+    case "font-feature-settings":
+        return unreadIsValidFontFeatureSettings(raw)
+    case "font-variation-settings":
+        return unreadIsValidFontVariationSettings(raw)
     case "border", "border-top", "border-right", "border-bottom", "border-left", "outline":
-        let toks = splitCssTopLevelWs(raw)
-        guard toks.count >= 1 && toks.count <= 3 else { return false }
-        let isOutline = (prop == "outline")
-        var seenW = false
-        var seenS = false
-        var seenC = false
-        for t in toks {
-            let tl = cssAsciiLower(t)
-            let isSt = isOutline
-                ? (tl == "none" || unreadIsOutlineStyle(tl))
-                : (tl == "none" || tl == "hidden" || unreadIsLineStyle(tl))
-            if !seenS && isSt {
-                seenS = true
-            } else if !seenW && unreadIsLineWidth(t) {
-                seenW = true
-            } else if !seenC
-                && ((isOutline && tl == "invert")
-                    || parseCssColor4WithCurrent(t, allowTransparent: true, currentColor: c4BlackCss) != nil)
-            {
-                seenC = true
-            } else {
-                return false
-            }
-        }
-        return true
-    case "box-shadow":
-        if low == "none" { return true }
+        return unreadParseLineShorthand(raw, isOutline: prop == "outline") != nil
+    case "box-shadow", "text-shadow":
+        let isBox = (prop == "box-shadow")
+        let maxLens = isBox ? 4 : 3
+        if unreadUnescapeIdentLower(raw) == "none" { return true }
         let layers = splitCssTopLevel(raw, sep: ",")
         if layers.isEmpty { return false }
         for layer in layers {
@@ -14879,30 +15689,58 @@ private func unreadIsValidCssBoxProp(_ prop: String, _ raw: String) -> Bool {
             var doneLens = false
             var lenCount = 0
             for t in toks {
-                let tl = cssAsciiLower(t)
-                if tl == "inset" {
+                let tl = unreadUnescapeIdentLower(t)
+                if isBox && tl == "inset" {
                     if seenInset { return false }
                     seenInset = true
                     if inLens { doneLens = true; inLens = false }
                 } else if unreadCssLenPx(t, allowPct: false, allowNeg: lenCount != 2) != nil {
-                    if doneLens || lenCount >= 4 { return false }
+                    if doneLens || lenCount >= maxLens { return false }
                     inLens = true
                     lenCount += 1
-                } else if !seenColor
-                    && parseCssColor4WithCurrent(t, allowTransparent: true, currentColor: c4BlackCss) != nil
-                {
+                } else if !seenColor && unreadIsCssColor(t) {
                     seenColor = true
                     if inLens { doneLens = true; inLens = false }
                 } else {
                     return false
                 }
             }
-            if lenCount < 2 || lenCount > 4 { return false }
+            if lenCount < 2 || lenCount > maxLens { return false }
         }
         return true
     default:
         return true
     }
+}
+
+private func unreadParseLineShorthand(_ raw: String, isOutline: Bool) -> (String, String, String)? {
+    let toks = splitCssTopLevelWs(raw)
+    guard toks.count >= 1 && toks.count <= 3 else { return nil }
+    var st = "none"
+    var w = "medium"
+    var c = "currentcolor"
+    var seenW = false
+    var seenS = false
+    var seenC = false
+    for t in toks {
+        let tl = cssAsciiLower(t)
+        let isSt = isOutline
+            ? (tl == "none" || unreadIsOutlineStyle(tl))
+            : (tl == "none" || tl == "hidden" || unreadIsLineStyle(tl))
+        if !seenS && isSt {
+            seenS = true
+            st = tl
+        } else if !seenW && unreadIsLineWidth(t) {
+            seenW = true
+            w = tl
+        } else if !seenC && ((isOutline && tl == "invert") || unreadIsCssColor(t)) {
+            seenC = true
+            c = t
+        } else {
+            return nil
+        }
+    }
+    return (st, w, c)
 }
 
 private func unreadLenIsZero(_ tok: String) -> Bool {
@@ -14951,7 +15789,7 @@ private func unreadUpdateTextFeatMask(_ node: XMLElement, _ startMask: UInt32) -
             guard let res = unreadEvalFvLonghand(lhIdx, low) else { continue }
             fires = res
         case .nonHarmless:
-            fires = !harmless.contains(low)
+            fires = !harmless.contains(unreadUnescapeIdentLower(raw))
         case .onlyNone:
             fires = (low == "none")
         case .webkitSec:
@@ -14964,8 +15802,9 @@ private func unreadUpdateTextFeatMask(_ node: XMLElement, _ startMask: UInt32) -
                 || low == "extra-expanded" || low == "ultra-expanded"
             {
                 fires = true
-            } else if low.hasSuffix("%"), let v = parseSvgNumberStrict(String(low.dropLast())) {
-                fires = v > 0.0 && abs(v - 100.0) > 1e-6
+            } else if let v = parseCssPercentage(low) {
+                let eff = isCssCalc(low) ? max(0.0, v) : v
+                fires = eff >= 0.0 && abs(eff - 100.0) > 1e-6
             } else {
                 fires = false
             }
@@ -15012,11 +15851,10 @@ private func unreadOffsetStartsFunc(_ low: String) -> Bool {
 private func unreadOffsetHasPath(_ node: XMLElement) -> Bool {
     if let op = node.attribute(forName: "_u_offset-path")?.stringValue.map(trimSvgWs), !op.isEmpty {
         let low = cssAsciiLower(op)
-        if low != "none" && low != "initial" && low != "inherit" && low != "unset" && low != "revert" && low != "revert-layer"
-            && (unreadOffsetStartsFunc(low) || unreadIsClipBoxWord(low))
-        {
-            return true
+        if low == "none" || low == "initial" || low == "inherit" || low == "unset" || low == "revert" || low == "revert-layer" {
+            return false
         }
+        return splitCssTopLevelWs(low).contains(where: { unreadOffsetStartsFunc($0) || unreadIsClipBoxWord($0) })
     }
     if let of = node.attribute(forName: "_u_offset")?.stringValue.map(trimSvgWs), !of.isEmpty {
         let low = cssAsciiLower(of)
@@ -15032,9 +15870,9 @@ private func unreadOffsetHasPath(_ node: XMLElement) -> Bool {
 }
 
 private func unreadColorIsTransparent(_ raw: String) -> Bool {
-    let low = cssAsciiLower(trimSvgWs(raw))
+    let low = unreadUnescapeIdentLower(raw)
     if low == "transparent" || low == "none" { return true }
-    guard let c = parseCssColor4WithCurrent(raw, allowTransparent: true, currentColor: c4BlackCss) else { return false }
+    guard let c = parseCssColor4WithCurrent(low, allowTransparent: true, currentColor: c4BlackCss) else { return false }
     let (_, _, _, a) = c.toRgba()
     return a <= 1e-6
 }
@@ -15107,30 +15945,31 @@ private func unreadOutlineIsVisible(_ node: XMLElement) -> Bool {
     }
     let toks = splitCssTopLevelWs(oVal)
     return toks.contains(where: unreadIsOutlineStyle)
-        && !toks.contains(where: unreadLenIsZero)
-        && !toks.contains(where: unreadColorIsTransparent)
+        && !(owVal.isEmpty && toks.contains(where: unreadLenIsZero))
+        && !(ocVal.isEmpty && toks.contains(where: unreadColorIsTransparent))
 }
 
 private func unreadColorIsTransparentOrWhite(_ raw: String) -> Bool {
-    let low = cssAsciiLower(trimSvgWs(raw))
+    let low = unreadUnescapeIdentLower(raw)
     if low == "transparent" || low == "none" { return true }
-    guard let c = parseCssColor4WithCurrent(raw, allowTransparent: true, currentColor: c4BlackCss) else { return false }
+    guard let c = parseCssColor4WithCurrent(low, allowTransparent: true, currentColor: c4BlackCss) else { return false }
     let (r, g, b, a) = c.toRgba()
     if a <= 1e-6 { return true }
     return r >= 0.999 && g >= 0.999 && b >= 0.999 && a >= 0.999
 }
 
 private func unreadRootBoxIsVisible(_ node: XMLElement) -> Bool {
-    if let bgImg = node.attribute(forName: "_u_background-image")?.stringValue.map({ cssAsciiLower(trimSvgWs($0)) }),
-       !bgImg.isEmpty,
-       bgImg != "none" && bgImg != "initial" && bgImg != "inherit" && bgImg != "unset" && bgImg != "revert" && bgImg != "revert-layer"
+    let bgImg = cssAsciiLower(trimSvgWs(node.attribute(forName: "_u_background-image")?.stringValue ?? ""))
+    if !bgImg.isEmpty
+        && bgImg != "none" && bgImg != "initial" && bgImg != "inherit" && bgImg != "unset" && bgImg != "revert" && bgImg != "revert-layer"
     {
         return true
     }
-    if let bgCol = node.attribute(forName: "_u_background-color")?.stringValue.map(trimSvgWs), !bgCol.isEmpty {
-        let low = cssAsciiLower(bgCol)
+    let bgCol = trimSvgWs(node.attribute(forName: "_u_background-color")?.stringValue ?? "")
+    if !bgCol.isEmpty {
+        let low = unreadUnescapeIdentLower(bgCol)
         if low != "transparent" && low != "initial" && low != "inherit" && low != "unset" && low != "revert" && low != "revert-layer"
-            && isValidSvgColorValue(bgCol) && !unreadColorIsTransparentOrWhite(bgCol)
+            && unreadIsCssColor(bgCol) && !unreadColorIsTransparentOrWhite(bgCol)
         {
             return true
         }
@@ -15138,54 +15977,86 @@ private func unreadRootBoxIsVisible(_ node: XMLElement) -> Bool {
     if let bg = node.attribute(forName: "_u_background")?.stringValue.map(trimSvgWs), !bg.isEmpty {
         let low = cssAsciiLower(bg)
         if low != "none" && low != "transparent" && low != "initial" && low != "inherit" && low != "unset" && low != "revert" && low != "revert-layer" {
-            let imgFuncs = [
-                "linear-gradient(", "radial-gradient(", "conic-gradient(",
-                "repeating-linear-gradient(", "repeating-radial-gradient(", "repeating-conic-gradient(",
-                "url(", "image-set(", "cross-fade(",
-            ]
-            if imgFuncs.contains(where: { low.contains($0) }) { return true }
-            for tok in splitCssTopLevelWs(bg) {
-                if isValidSvgColorValue(tok) && !unreadColorIsTransparentOrWhite(tok) { return true }
+            if bgImg.isEmpty && unreadBgImageFuncs.contains(where: { low.contains($0) }) { return true }
+            if bgCol.isEmpty {
+                for tok in splitCssTopLevelWs(bg) {
+                    if unreadIsCssColor(tok) && !unreadColorIsTransparentOrWhite(tok) { return true }
+                }
             }
         }
     }
-    for bp in ["_u_border", "_u_border-top", "_u_border-right", "_u_border-bottom", "_u_border-left"] {
-        if let bv = node.attribute(forName: bp)?.stringValue.map({ cssAsciiLower(trimSvgWs($0)) }),
-           !bv.isEmpty,
-           bv != "none" && bv != "0" && bv != "initial" && bv != "inherit" && bv != "unset" && bv != "revert" && bv != "revert-layer"
-        {
-            let toks = splitCssTopLevelWs(bv)
-            if toks.contains(where: unreadIsLineStyle) && !toks.contains(where: unreadLenIsZero) {
+    let bSh = cssAsciiLower(trimSvgWs(node.attribute(forName: "_u_border")?.stringValue ?? ""))
+    let bShParsed: (String, String, String)? =
+        (!bSh.isEmpty && bSh != "initial" && bSh != "inherit" && bSh != "unset" && bSh != "revert" && bSh != "revert-layer")
+        ? unreadParseLineShorthand(bSh, isOutline: false)
+        : nil
+    let bsSh = cssAsciiLower(trimSvgWs(node.attribute(forName: "_u_border-style")?.stringValue ?? ""))
+    let bsShToks =
+        (!bsSh.isEmpty && bsSh != "initial" && bsSh != "inherit" && bsSh != "unset" && bsSh != "revert" && bsSh != "revert-layer")
+        ? splitSvgWs(bsSh)
+        : []
+    let bsShSides: [String]? = (bsShToks.count >= 1 && bsShToks.count <= 4) ? unreadBox4Sides(bsShToks) : nil
+    let bwSh = trimSvgWs(node.attribute(forName: "_u_border-width")?.stringValue ?? "")
+    let bwShLow = cssAsciiLower(bwSh)
+    let bwShToks =
+        (!bwSh.isEmpty && bwShLow != "initial" && bwShLow != "inherit" && bwShLow != "unset" && bwShLow != "revert" && bwShLow != "revert-layer")
+        ? splitCssTopLevelWs(bwSh)
+        : []
+    let bwShSides: [String]? = (bwShToks.count >= 1 && bwShToks.count <= 4) ? unreadBox4Sides(bwShToks) : nil
+    let borderKeys: [(String, String, String)] = [
+        ("_u_border-top", "_u_border-top-style", "_u_border-top-width"),
+        ("_u_border-right", "_u_border-right-style", "_u_border-right-width"),
+        ("_u_border-bottom", "_u_border-bottom-style", "_u_border-bottom-width"),
+        ("_u_border-left", "_u_border-left-style", "_u_border-left-width"),
+    ]
+    for (idx, (bKey, bsKey, bwKey)) in borderKeys.enumerated() {
+        let sideSh = cssAsciiLower(trimSvgWs(node.attribute(forName: bKey)?.stringValue ?? ""))
+        let sideShParsed: (String, String, String)? =
+            (!sideSh.isEmpty && sideSh != "initial" && sideSh != "inherit" && sideSh != "unset" && sideSh != "revert" && sideSh != "revert-layer")
+            ? unreadParseLineShorthand(sideSh, isOutline: false)
+            : nil
+        var st = cssAsciiLower(trimSvgWs(node.attribute(forName: bsKey)?.stringValue ?? ""))
+        if st.isEmpty {
+            if let sides = bsShSides {
+                st = sides[idx]
+            } else if let sp = sideShParsed {
+                st = sp.0
+            } else if let bp = bShParsed {
+                st = bp.0
+            }
+        }
+        if unreadIsLineStyle(st) {
+            var w = cssAsciiLower(trimSvgWs(node.attribute(forName: bwKey)?.stringValue ?? ""))
+            if w.isEmpty {
+                if let sides = bwShSides {
+                    w = cssAsciiLower(sides[idx])
+                } else if let sp = sideShParsed {
+                    w = sp.1
+                } else if let bp = bShParsed {
+                    w = bp.1
+                }
+            }
+            if !(!w.isEmpty && unreadLenIsZero(w)) {
                 return true
             }
         }
     }
-    for (bsp, bwp) in [
-        ("_u_border-style", "_u_border-width"),
-        ("_u_border-top-style", "_u_border-top-width"),
-        ("_u_border-right-style", "_u_border-right-width"),
-        ("_u_border-bottom-style", "_u_border-bottom-width"),
-        ("_u_border-left-style", "_u_border-left-width"),
-    ] {
-        if let bsv = node.attribute(forName: bsp)?.stringValue.map({ cssAsciiLower(trimSvgWs($0)) }),
-           !bsv.isEmpty,
-           splitSvgWs(bsv).contains(where: unreadIsLineStyle)
-        {
-            let bwV = cssAsciiLower(trimSvgWs(
-                node.attribute(forName: bwp)?.stringValue
-                    ?? node.attribute(forName: "_u_border-width")?.stringValue
-                    ?? ""
-            ))
-            let bwToks = bwV.isEmpty ? [] : splitCssTopLevelWs(bwV)
-            let allZero = !bwToks.isEmpty && bwToks.allSatisfy(unreadLenIsZero)
-            if !allZero { return true }
+    let pSh = trimSvgWs(node.attribute(forName: "_u_padding")?.stringValue ?? "")
+    let pShLow = cssAsciiLower(pSh)
+    let pShToks =
+        (!pSh.isEmpty && pShLow != "0" && pShLow != "initial" && pShLow != "inherit" && pShLow != "unset" && pShLow != "revert" && pShLow != "revert-layer")
+        ? splitCssTopLevelWs(pSh)
+        : []
+    let pShSides: [String]? = (pShToks.count >= 1 && pShToks.count <= 4) ? unreadBox4Sides(pShToks) : nil
+    for (idx, pk) in ["_u_padding-top", "_u_padding-right", "_u_padding-bottom", "_u_padding-left"].enumerated() {
+        var pv = trimSvgWs(node.attribute(forName: pk)?.stringValue ?? "")
+        if pv.isEmpty, let sides = pShSides {
+            pv = sides[idx]
         }
-    }
-    for pp in ["_u_padding", "_u_padding-top", "_u_padding-right", "_u_padding-bottom", "_u_padding-left"] {
-        if let pv = node.attribute(forName: pp)?.stringValue.map(trimSvgWs), !pv.isEmpty {
+        if !pv.isEmpty {
             let low = cssAsciiLower(pv)
             if low != "0" && low != "initial" && low != "inherit" && low != "unset" && low != "revert" && low != "revert-layer"
-                && splitCssTopLevelWs(pv).contains(where: unreadLenIsPos)
+                && unreadLenIsPos(pv)
             {
                 return true
             }
@@ -15219,6 +16090,11 @@ private func unreadAnimationMatchesKeyframes(_ node: XMLElement, _ keyframes: Se
             let tb = Array(t.utf8)
             if tb.count >= 2 && (tb[0] == 39 || tb[0] == 34) && tb[tb.count - 1] == tb[0] {
                 t = String(t.dropFirst().dropLast())
+            } else if t.utf8.contains(UInt8(ascii: "\\")) {
+                let sc = Array(t.unicodeScalars)
+                if let (ident, end) = cssParseIdentAt(sc, 0), end == sc.count {
+                    t = ident
+                }
             }
             if keyframes.contains(t) { return true }
         }
@@ -15229,15 +16105,65 @@ private func unreadAnimationMatchesKeyframes(_ node: XMLElement, _ keyframes: Se
     if low == "none" || low == "initial" || low == "inherit" || low == "unset" || low == "revert" || low == "revert-layer" {
         return false
     }
-    for layer in a.split(separator: ",") {
-        for tok in splitCssTopLevelWs(String(layer)) {
-            let tb = Array(tok.utf8)
-            if tb.count >= 2 && (tb[0] == 39 || tb[0] == 34) && tb[tb.count - 1] == tb[0] {
-                if keyframes.contains(String(tok.dropFirst().dropLast())) { return true }
+    for layer in splitCssTopLevel(a, sep: ",") {
+        let sc = Array(layer.unicodeScalars)
+        let n = sc.count
+        var i = 0
+        while i < n {
+            while i < n && (sc[i] == " " || sc[i] == "\t" || sc[i] == "\n" || sc[i] == "\r" || sc[i] == "\u{000C}") {
+                i += 1
+            }
+            if i >= n { break }
+            if sc[i] == "'" || sc[i] == "\"" {
+                let q = sc[i]
+                i += 1
+                var sBuf = String.UnicodeScalarView()
+                while i < n && sc[i] != q {
+                    if sc[i] == "\\" && i + 1 < n {
+                        sBuf.append(sc[i])
+                        sBuf.append(sc[i + 1])
+                        i += 2
+                    } else {
+                        sBuf.append(sc[i])
+                        i += 1
+                    }
+                }
+                if i < n { i += 1 }
+                if keyframes.contains(String(sBuf)) { return true }
                 continue
             }
-            if unreadAnimKeywords.contains(cssAsciiLower(tok)) || tok.contains("(") { continue }
-            if keyframes.contains(tok) { return true }
+            if let (ident, end) = cssParseIdentAt(sc, i) {
+                if end < n && sc[end] == "(" {
+                    var depth = 0
+                    i = end
+                    while i < n {
+                        if sc[i] == "(" {
+                            depth += 1
+                        } else if sc[i] == ")" {
+                            depth -= 1
+                            if depth == 0 { i += 1; break }
+                        }
+                        i += 1
+                    }
+                    continue
+                }
+                i = end
+                if !unreadAnimKeywords.contains(cssAsciiLower(ident)) && keyframes.contains(ident) {
+                    return true
+                }
+                continue
+            }
+            var depth = 0
+            while i < n {
+                if sc[i] == "(" {
+                    depth += 1
+                } else if sc[i] == ")" && depth > 0 {
+                    depth -= 1
+                } else if depth == 0 && (sc[i] == " " || sc[i] == "\t" || sc[i] == "\n" || sc[i] == "\r" || sc[i] == "\u{000C}") {
+                    break
+                }
+                i += 1
+            }
         }
     }
     return false
@@ -16558,10 +17484,19 @@ private func unreadScanIterative(
                 for wmk in ["_u_-webkit-mask", "_u_-webkit-mask-image"] {
                     if let wmv = node.attribute(forName: wmk)?.stringValue.map(trimSvgWs), !wmv.isEmpty {
                         let wmLow = cssAsciiLower(wmv)
-                        if wmLow != "none" && wmLow != "initial" && wmLow != "inherit" && wmLow != "unset" && wmLow != "revert"
+                        if wmLow != "none" && wmLow != "initial" && wmLow != "inherit" && wmLow != "unset" && wmLow != "revert" && wmLow != "revert-layer"
                             && unreadMaskHasEffect(wmv, maskIds: maskIds)
                         {
                             found.insert("mask")
+                        } else if (wmLow == "none" || wmLow == "initial" || wmLow == "unset" || wmLow == "revert"),
+                                  let mCur = node.attribute(forName: "mask")?.stringValue.map(trimSvgWs), !mCur.isEmpty
+                        {
+                            let mLow = cssAsciiLower(mCur)
+                            if mLow != "none" && mLow != "initial" && mLow != "inherit" && mLow != "unset" && mLow != "revert" && mLow != "revert-layer"
+                                && unreadMaskHasEffect(mCur, maskIds: maskIds)
+                            {
+                                found.insert("mask")
+                            }
                         }
                     }
                 }
@@ -16650,6 +17585,18 @@ private func unreadScanIterative(
         if let mi = attr("mask-image").map(trimSvgWs), !mi.isEmpty {
             if unreadMaskHasEffect(mi, maskIds: maskIds) {
                 found.insert("mask")
+            } else if !nextTctx.dispNone && !nextTctx.opZero && !nextTctx.visHidden {
+                let miLow = cssAsciiLower(mi)
+                if (miLow == "none" || miLow == "initial" || miLow == "unset" || miLow == "revert"),
+                   let mCur = attr("mask").map(trimSvgWs), !mCur.isEmpty
+                {
+                    let mLow = cssAsciiLower(mCur)
+                    if mLow != "none" && mLow != "initial" && mLow != "inherit" && mLow != "unset" && mLow != "revert" && mLow != "revert-layer"
+                        && unreadMaskHasEffect(mCur, maskIds: maskIds)
+                    {
+                        found.insert("mask")
+                    }
+                }
             }
         }
         if let mv = attr("mask").map(trimSvgWs), !mv.isEmpty {

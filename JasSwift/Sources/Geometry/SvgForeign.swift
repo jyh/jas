@@ -5168,17 +5168,27 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         }
     }
     // The CSS step has said it as an attribute; a style is asked only where that step did not run.
-    if allowCssWs, node.said("white-space") == nil, let style = node.said("style"), let at = style.range(of: "white-space") {
-        let v = cssAsciiLower(String(style[at.upperBound...].drop(while: { $0 == " " || $0 == ":" })))
-        if v.hasPrefix("pre-wrap") || v.hasPrefix("break-spaces") {
-            here.keepSpaces = true
-            here.dropWsOnly = true
-        } else if v.hasPrefix("pre") && !v.hasPrefix("pre-line") {
-            here.keepSpaces = true
-            here.dropWsOnly = false
-        } else {
-            here.keepSpaces = false
-            here.dropWsOnly = false
+    if allowCssWs, node.said("white-space") == nil, let style = node.said("style") {
+        for decl in style.split(separator: ";") {
+            guard let colon = decl.firstIndex(of: ":") else { continue }
+            let prop = cssAsciiLower(trimSvgWs(String(decl[..<colon])))
+            guard prop == "white-space" else { continue }
+            let v = cssAsciiLower(trimSvgWs(String(decl[decl.index(after: colon)...])))
+            switch v {
+            case "pre":
+                here.keepSpaces = true
+                here.dropWsOnly = false
+            case "pre-wrap", "break-spaces":
+                here.keepSpaces = true
+                here.dropWsOnly = true
+            case "normal", "nowrap", "pre-line", "initial":
+                here.keepSpaces = false
+                here.dropWsOnly = false
+            case "inherit", "unset", "revert":
+                here.keepSpaces = parentKeep
+                here.dropWsOnly = parentDropWs
+            default: break
+            }
         }
     }
     let (font, rootFont, rootVw, rootVh) = (here.font, here.rootFont, here.rootVw, here.rootVh)
