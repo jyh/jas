@@ -65,24 +65,72 @@ pub(super) fn say_blend(elem: &Element, out: String, name_end: usize) -> String 
     }
 }
 
+fn is_our_text_transform(v: &str) -> bool {
+    if v == "none" {
+        return true;
+    }
+    let mut n_case = 0usize;
+    let mut n_fw = 0usize;
+    let mut n_fsk = 0usize;
+    let mut count = 0usize;
+    for tok in v.split_ascii_whitespace() {
+        count += 1;
+        if count > 3 {
+            return false;
+        }
+        match tok {
+            "uppercase" | "lowercase" | "capitalize" => {
+                n_case += 1;
+                if n_case > 1 {
+                    return false;
+                }
+            }
+            "full-width" => {
+                n_fw += 1;
+                if n_fw > 1 {
+                    return false;
+                }
+            }
+            "full-size-kana" => {
+                n_fsk += 1;
+                if n_fsk > 1 {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    count > 0
+}
+
 /// Whether a `style` is one this app writes on a text: an area text's width and
-/// its wrapping, and a blend mode, and no more.
+/// its wrapping, a `text-transform`, and a blend mode, and no more.
 pub(super) fn is_our_text_style(style: &str) -> bool {
     style.split(';').all(|said| {
         let (p, v) = said.split_once(':').unwrap_or((said, ""));
-        matches!(
-            (super::trim_svg_ws(p), super::trim_svg_ws(v)),
-            ("", _) | ("inline-size" | "mix-blend-mode" | "text-transform", _) | ("white-space", "pre-wrap")
-        )
+        match (super::trim_svg_ws(p), super::trim_svg_ws(v)) {
+            ("", _) | ("inline-size" | "mix-blend-mode", _) | ("white-space", "pre-wrap") => true,
+            ("text-transform", v) => is_our_text_transform(v),
+            _ => false,
+        }
     })
 }
 
-/// Whether a `<tspan>` `style` carries only properties this app writes (`text-transform`).
+/// Whether a `style` is one this app writes on a tspan: only `text-transform`.
 pub(super) fn is_our_tspan_style(style: &str) -> bool {
-    style.split(';').all(|said| {
-        let p = said.split_once(':').map_or(said, |(k, _)| k);
-        matches!(super::trim_svg_ws(p), "" | "text-transform")
-    })
+    let mut saw = false;
+    for said in style.split(';') {
+        let (p, v) = said.split_once(':').unwrap_or((said, ""));
+        let p = super::trim_svg_ws(p);
+        if p.is_empty() {
+            continue;
+        }
+        if p != "text-transform" || !is_our_text_transform(super::trim_svg_ws(v)) {
+            return false;
+        }
+        saw = true;
+    }
+    saw
 }
 
 pub(super) fn blend_mode(node: &XmlNode) -> BlendMode {
