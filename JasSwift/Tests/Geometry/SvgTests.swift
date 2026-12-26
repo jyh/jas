@@ -5330,4 +5330,19 @@ private func visName(_ v: Visibility) -> String {
         return false
     }
     #expect(hasLyrGroup, "expected Group id='lyr_target'")
+
+    // 11. Order 350: pasting a symbol that holds a dangling live copy
+    // (directly or inside its mask) into another page holding the same symbol
+    // reuses it instead of doubling it to msym-2.
+    for key in [
+        "paste_symbol_with_dangling_ref_svg",
+        "paste_symbol_whose_mask_has_dangling_ref_svg",
+    ] {
+        let payload = try #require(fixture[key] as? String)
+        let mDang = Model(document: svgToDocument(payload))
+        #expect(applyPaste(mDang, svg: payload, offset: 24.0, preserveLayers: false), "\(key) paste")
+        #expect(mDang.document.symbols.map(\.id) == ["msym"], "\(key) doubled symbol")
+        let pastedD = try #require(mDang.document.layers[0].children.last)
+        #expect(collectRefTargets(pastedD) == ["msym"], "\(key) target")
+    }
 }

@@ -14565,7 +14565,10 @@ private func unreadStrokeWPosUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
     let low = cssAsciiLower(trimSvgWs(raw))
     if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" { return inherited }
     if low == "initial" { return true }
-    if let (v, _) = unreadParseLen(low) { return v > 0.0 }
+    if let (v, _) = unreadParseLen(low) {
+        if v < 0.0 { return inherited }
+        return v > 0.0
+    }
     return true
 }
 

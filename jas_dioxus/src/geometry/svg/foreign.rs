@@ -5153,10 +5153,8 @@ fn box_opened_symbols(root: &mut XmlNode) {
                     && strip_ns(&finished.children[0].tag) == "symbol"
                 {
                     let copy = &mut finished.children[0];
-                    let use_w = copy.attrs.remove(USE_WIDTH);
-                    let use_h = copy.attrs.remove(USE_HEIGHT);
-                    let sized = use_w.is_some()
-                        || use_h.is_some()
+                    let sized = copy.attrs.contains_key(USE_WIDTH)
+                        || copy.attrs.contains_key(USE_HEIGHT)
                         || copy.attrs.contains_key("width")
                         || copy.attrs.contains_key("height");
                     let has_box_attr = copy.attrs.contains_key("viewBox")
@@ -5174,13 +5172,9 @@ fn box_opened_symbols(root: &mut XmlNode) {
                     if soft_cut {
                         copy.attrs.insert(SOFT_VP_CLIP.into(), String::new());
                     }
-                    if boxed {
-                        if let Some(w) = use_w {
-                            copy.attrs.insert("width".into(), w);
-                        }
-                        if let Some(h) = use_h {
-                            copy.attrs.insert("height".into(), h);
-                        }
+                    if !boxed {
+                        copy.attrs.remove(USE_WIDTH);
+                        copy.attrs.remove(USE_HEIGHT);
                     }
                 }
                 if let Some(parent) = out_stack.last_mut() {
@@ -5212,11 +5206,13 @@ fn asks_its_box(root: &XmlNode) -> bool {
             return true;
         }
         if strip_ns(&n.tag) == "svg"
-            && ["width", "height"].iter().any(|&p| {
-                n.attrs
-                    .get(p)
-                    .and_then(|v| length_vp(v, 1.0, 16.0, 16.0, 300.0, 150.0, false))
-                    .is_none()
+            && [("width", USE_WIDTH), ("height", USE_HEIGHT)].iter().any(|&(p, up)| {
+                ![up, p].iter().any(|&attr| {
+                    n.attrs
+                        .get(attr)
+                        .and_then(|v| length_vp(v, 1.0, 16.0, 16.0, 300.0, 150.0, true))
+                        .is_some_and(|v| v >= 0.0)
+                })
             })
         {
             return true;
@@ -5258,16 +5254,21 @@ pub(super) fn inner_svg_viewport(
     root_vw: f64,
     root_vh: f64,
 ) -> (Option<String>, f64, f64, Option<[f64; 4]>) {
-    let side = |p: &str, whole: f64, or: f64| {
+    let side = |p: &str, use_p: Option<&str>, whole: f64, or: f64| {
         let clamp = matches!(p, "width" | "height");
-        attrs
-            .get(p)
-            .and_then(|v| length_vp(v, whole, font, root_font, root_vw, root_vh, clamp))
-            .filter(|&v| !clamp || v >= 0.0)
-            .unwrap_or(or)
+        let parse_one = |attr: &str| {
+            attrs
+                .get(attr)
+                .and_then(|v| length_vp(v, whole, font, root_font, root_vw, root_vh, clamp))
+                .filter(|&v| !clamp || v >= 0.0)
+        };
+        use_p.and_then(|u| parse_one(u)).or_else(|| parse_one(p)).unwrap_or(or)
     };
-    let (x, y) = (side("x", parent_w, 0.0), side("y", parent_h, 0.0));
-    let (w, h) = (side("width", parent_w, parent_w), side("height", parent_h, parent_h));
+    let (x, y) = (side("x", None, parent_w, 0.0), side("y", None, parent_h, 0.0));
+    let (w, h) = (
+        side("width", Some(USE_WIDTH), parent_w, parent_w),
+        side("height", Some(USE_HEIGHT), parent_h, parent_h),
+    );
     let (mut sx, mut sy, mut tx, mut ty) = (1.0, 1.0, x, y);
     let (mut cw, mut ch) = (w, h);
     if let Some([bx, by, bw, bh]) = view_box_attrs(attrs) {
@@ -5294,6 +5295,8 @@ pub(super) fn inner_svg_viewport(
 /// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
     let (tf, cw, ch, clip) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh);
+    node.attrs.remove(USE_WIDTH);
+    node.attrs.remove(USE_HEIGHT);
     let clips = here.overflow_clips;
     node.tag = "g".into();
     (here.wide, here.tall) = (cw, ch);

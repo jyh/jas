@@ -1902,9 +1902,10 @@ def _settle_names(doc, drawing):
                 continue
             seen.add(n)
             theirs = find_with_masks(drawing, n)
-            if theirs is None or theirs != find_with_masks(doc, n):
+            if theirs != find_with_masks(doc, n):
                 return False
-            waiting += _originals_named([theirs])
+            if theirs is not None:
+                waiting += _originals_named([theirs])
         return True
 
     held = {e.id for layer in drawing.layers for e in _parts_with_masks(layer) if getattr(e, "id", None) is not None}

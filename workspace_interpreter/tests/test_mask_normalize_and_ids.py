@@ -264,3 +264,20 @@ def test_mask_normalize_and_ids_corpus():
         if isinstance(c, Group) and not isinstance(c, Layer) and c.id == "lyr_target"
     ]
     assert len(lyr_groups) == 1, f"expected Group id='lyr_target', got {m_lyr.document.layers[0].children}"
+
+    # 11. Order 350: pasting a symbol that holds a dangling live copy (directly
+    # or inside its mask) into another page holding the same symbol reuses it
+    # instead of doubling it to msym-2.
+    for key in (
+        "paste_symbol_with_dangling_ref_svg",
+        "paste_symbol_whose_mask_has_dangling_ref_svg",
+    ):
+        payload = data[key]
+        m_dang = Model(document=svg_to_document(payload))
+        assert apply_paste(m_dang, payload, 24.0, False), f"{key} paste failed"
+        sym_ids_d = [s.id for s in m_dang.document.symbols]
+        assert sym_ids_d == ["msym"], f"{key} doubled symbol: {sym_ids_d}"
+        pasted_d = m_dang.document.layers[0].children[-1]
+        assert isinstance(pasted_d, ReferenceElem) and pasted_d.target == "msym", (
+            f"{key} pasted copy target: {pasted_d}"
+        )

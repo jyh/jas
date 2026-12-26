@@ -1861,7 +1861,7 @@ fn settle_names(
                 continue;
             }
             let theirs = find_with_masks(&drawing, &id);
-            if theirs.is_none() || theirs != find_with_masks(doc, &id) {
+            if theirs != find_with_masks(doc, &id) {
                 return false;
             }
             waiting.extend(originals_named(&theirs));

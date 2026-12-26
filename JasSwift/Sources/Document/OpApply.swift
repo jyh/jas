@@ -1611,7 +1611,7 @@ func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Element], or
         while let id = waiting.popLast() {
             guard seen.insert(id).inserted else { continue }
             let theirs = findWithMasks(drawing, id)
-            if theirs == nil || theirs != findWithMasks(doc, id) { return false }
+            if theirs != findWithMasks(doc, id) { return false }
             if let theirs { waiting += originalsNamed([theirs]) }
         }
         return true

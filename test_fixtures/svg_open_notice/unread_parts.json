@@ -1385,6 +1385,24 @@
       "expected_kinds": [],
       "expected_sentence": null,
       "expected_overwrite_visible": false
+    },
+    {
+      "name": "paint_order_negative_stroke_width_inherits_default_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"-2\">HM<tspan paint-order=\"stroke\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "paint_order"
+      ],
+      "expected_sentence": "This file has things that were left out: text paint order.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "paint_order_negative_stroke_width_inherits_zero_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g stroke-width=\"0\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"-2\">HM<tspan paint-order=\"stroke\">OH</tspan></text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
     }
   ]
 }

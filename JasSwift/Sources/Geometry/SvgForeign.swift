@@ -5716,8 +5716,6 @@ private func boxOpenedSymbols(_ root: XMLElement) {
         guard copy.tag == "symbol" else { continue }
         let useW = copy.said(svgUseWidthAttr)
         let useH = copy.said(svgUseHeightAttr)
-        copy.removeAttribute(forName: svgUseWidthAttr)
-        copy.removeAttribute(forName: svgUseHeightAttr)
         let sized = useW != nil || useH != nil || copy.said("width") != nil || copy.said("height") != nil
         let hasBoxAttr = copy.said("viewBox") != nil || copy.said("x") != nil || copy.said("y") != nil
         let cuts = nestedSvgClips(copy)
@@ -5730,9 +5728,9 @@ private func boxOpenedSymbols(_ root: XMLElement) {
         let boxed = hasBoxAttr || (sized && (cuts || asksItsBox(copy)))
         copy.name = boxed ? "svg" : "g"
         if softCut { copy.say(svgSoftVpClipAttr, "") }
-        if boxed {
-            if let w = useW { copy.say("width", w) }
-            if let h = useH { copy.say("height", h) }
+        if !boxed {
+            copy.removeAttribute(forName: svgUseWidthAttr)
+            copy.removeAttribute(forName: svgUseHeightAttr)
         }
     }
 }
@@ -5758,9 +5756,13 @@ private func asksItsBox(_ root: XMLElement) -> Bool {
             return true
         }
         if n.tag == "svg"
-            && ["width", "height"].contains(where: { p in
-                guard let v = n.said(p) else { return true }
-                return lengthVp(v, 1.0, 16.0, 16.0, 300.0, 150.0, clampNonNeg: false) == nil
+            && [("width", svgUseWidthAttr), ("height", svgUseHeightAttr)].contains(where: { p, up in
+                ![up, p].contains(where: { attr in
+                    guard let s = n.said(attr),
+                          let v = lengthVp(s, 1.0, 16.0, 16.0, 300.0, 150.0, clampNonNeg: true)
+                    else { return false }
+                    return v >= 0.0
+                })
             })
         {
             return true
@@ -5806,16 +5808,18 @@ private func aspectWords(_ said: String?) -> (String, Bool) {
 }
 
 func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double, rootFont: Double = 16, rootVw: Double = 300.0, rootVh: Double = 150.0) -> (tf: String?, childW: Double, childH: Double, clip: [Double]?) {
-    func side(_ p: String, _ whole: Double, _ or: Double) -> Double {
+    func side(_ p: String, _ useP: String?, _ whole: Double, _ or: Double) -> Double {
         let clamp = (p == "width" || p == "height")
-        if let v = node.said(p).flatMap({ lengthVp($0, whole, font, rootFont, rootVw, rootVh, clampNonNeg: clamp) }),
-           !clamp || v >= 0 {
-            return v
+        for attr in [useP, p].compactMap({ $0 }) {
+            if let v = node.said(attr).flatMap({ lengthVp($0, whole, font, rootFont, rootVw, rootVh, clampNonNeg: clamp) }),
+               !clamp || v >= 0 {
+                return v
+            }
         }
         return or
     }
-    let (x, y) = (side("x", parentW, 0), side("y", parentH, 0))
-    let (w, h) = (side("width", parentW, parentW), side("height", parentH, parentH))
+    let (x, y) = (side("x", nil, parentW, 0), side("y", nil, parentH, 0))
+    let (w, h) = (side("width", svgUseWidthAttr, parentW, parentW), side("height", svgUseHeightAttr, parentH, parentH))
     var (sx, sy, tx, ty) = (1.0, 1.0, x, y)
     var (cw, ch) = (w, h)
     if let vb = viewBox(node) {
@@ -5844,6 +5848,8 @@ func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font
 /// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 private func openInnerDrawing(_ node: XMLElement, _ here: inout Above) {
     let vp = innerSvgViewport(node, parentW: here.wide, parentH: here.tall, font: here.font, rootFont: here.rootFont, rootVw: here.rootVw, rootVh: here.rootVh)
+    node.removeAttribute(forName: svgUseWidthAttr)
+    node.removeAttribute(forName: svgUseHeightAttr)
     let clips = here.overflowClips
     node.name = "g"
     (here.wide, here.tall) = (vp.childW, vp.childH)

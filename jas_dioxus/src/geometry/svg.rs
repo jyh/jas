@@ -16684,7 +16684,11 @@ fn unread_stroke_w_pos_update(raw: Option<&str>, inherited: bool) -> bool {
     if low == "initial" {
         return true;
     }
-    unread_parse_len(Some(&low)).map_or(true, |(v, _)| v > 0.0)
+    match unread_parse_len(Some(&low)) {
+        Some((v, _)) if v < 0.0 => inherited,
+        Some((v, _)) => v > 0.0,
+        None => true,
+    }
 }
 
 fn unread_parse_len(raw: Option<&str>) -> Option<(f64, String)> {

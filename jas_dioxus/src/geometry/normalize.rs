@@ -570,5 +570,29 @@ mod mask_normalize_and_ids_tests {
             matches!(c.as_ref(), Element::Group(g) if g.common.id.as_deref() == Some("lyr_target"))
         });
         assert!(has_lyr_group, "expected Group id='lyr_target'");
+
+        // 11. Order 350: pasting a symbol that holds a dangling live copy
+        // (directly or inside its mask) into another page holding the same
+        // symbol reuses it instead of doubling it to msym-2.
+        for key in [
+            "paste_symbol_with_dangling_ref_svg",
+            "paste_symbol_whose_mask_has_dangling_ref_svg",
+        ] {
+            let payload = data[key].as_str().unwrap();
+            let mut m_dang = crate::document::model::Model::new(
+                crate::geometry::svg::svg_to_document(payload),
+                None,
+            );
+            assert!(
+                crate::document::op_apply::apply_paste(&mut m_dang, payload, 24.0, false),
+                "{key} paste failed",
+            );
+            let sym_ids_d: Vec<Option<&str>> =
+                m_dang.document().symbols.iter().map(|s| s.common().id.as_deref()).collect();
+            assert_eq!(sym_ids_d, vec![Some("msym")], "{key} doubled symbol");
+            let pasted_d =
+                m_dang.document().layers[0].children().unwrap().last().unwrap().as_ref();
+            assert_eq!(collect_ref_targets(pasted_d), vec!["msym".to_string()], "{key} target");
+        }
     }
 }

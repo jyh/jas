@@ -6095,7 +6095,11 @@ def _asks_its_box(root: ET.Element) -> bool:
         if any("%" in v for k, v in n.attrib.items() if k not in _NON_VIEWPORT_PCT_ATTRS):
             return True
         if _strip_ns(n.tag) == "svg" and any(
-            _flatten_svg_length_px(n.attrib.get(p), 1.0) is None for p in ("width", "height")
+            not any(
+                (v := _flatten_svg_length_px(n.attrib.get(attr), 1.0, clamp_non_neg=True)) is not None and v >= 0.0
+                for attr in (up, p)
+            )
+            for p, up in (("width", _USE_WIDTH_ATTR), ("height", _USE_HEIGHT_ATTR))
         ):
             return True
         stack.extend(n)
@@ -7145,19 +7149,20 @@ def _flatten_inner_svg_viewport(
     root_vw: float = 300.0,
     root_vh: float = 150.0,
 ) -> tuple[str | None, float, float, tuple[float, float, float, float] | None]:
-    def side(prop: str, whole: float, default: float) -> float:
+    def side(prop: str, whole: float, default: float, use_prop: str | None = None) -> float:
         clamp = prop in ("width", "height")
-        val = _flatten_svg_length_px(
-            attrib.get(prop), whole, font, root_font, root_vw, root_vh, clamp_non_neg=clamp
-        )
-        if val is None or (clamp and val < 0.0):
-            return default
-        return val
+        for attr in ((use_prop, prop) if use_prop is not None else (prop,)):
+            val = _flatten_svg_length_px(
+                attrib.get(attr), whole, font, root_font, root_vw, root_vh, clamp_non_neg=clamp
+            )
+            if val is not None and (not clamp or val >= 0.0):
+                return val
+        return default
 
     x = side("x", parent_w, 0.0)
     y = side("y", parent_h, 0.0)
-    w = side("width", parent_w, parent_w)
-    h = side("height", parent_h, parent_h)
+    w = side("width", parent_w, parent_w, _USE_WIDTH_ATTR)
+    h = side("height", parent_h, parent_h, _USE_HEIGHT_ATTR)
     sx, sy, tx, ty = 1.0, 1.0, x, y
     cw, ch = w, h
     vb = _flatten_view_box(attrib)
@@ -16337,8 +16342,8 @@ def _box_opened_symbols(root: ET.Element) -> None:
         copy_node = node[0]
         if _strip_ns(copy_node.tag) != "symbol":
             continue
-        use_w = copy_node.attrib.pop(_USE_WIDTH_ATTR, None)
-        use_h = copy_node.attrib.pop(_USE_HEIGHT_ATTR, None)
+        use_w = copy_node.attrib.get(_USE_WIDTH_ATTR)
+        use_h = copy_node.attrib.get(_USE_HEIGHT_ATTR)
         sized = (
             use_w is not None
             or use_h is not None
@@ -16352,11 +16357,9 @@ def _box_opened_symbols(root: ET.Element) -> None:
         copy_node.tag = svg_tag if boxed else g_tag
         if soft_cut:
             copy_node.attrib[_SOFT_VP_CLIP_ATTR] = ""
-        if boxed:
-            if use_w is not None:
-                copy_node.attrib["width"] = use_w
-            if use_h is not None:
-                copy_node.attrib["height"] = use_h
+        if not boxed:
+            copy_node.attrib.pop(_USE_WIDTH_ATTR, None)
+            copy_node.attrib.pop(_USE_HEIGHT_ATTR, None)
 
 
 def _update_keep_spaces(node: ET.Element, parent_keep: bool) -> bool:
@@ -18316,6 +18319,8 @@ def _settle_node(
                 node[:] = [chosen] if chosen is not None else []
             elif local == "svg":
                 vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
+                node.attrib.pop(_USE_WIDTH_ATTR, None)
+                node.attrib.pop(_USE_HEIGHT_ATTR, None)
                 clips = here.overflow_clips
                 node.tag = g_tag
                 here.wide, here.tall = child_w, child_h
@@ -20226,7 +20231,11 @@ def _unread_stroke_w_pos_update(raw: str | None, inherited: bool) -> bool:
     if low == "initial":
         return True
     parsed = _unread_parse_len(low)
-    return (parsed[0] > 0.0) if parsed is not None else True
+    if parsed is not None:
+        if parsed[0] < 0.0:
+            return inherited
+        return parsed[0] > 0.0
+    return True
 
 
 def _unread_bidi_override_update(raw: str | None, effective_rtl: bool, inherited: str | None) -> str | None:
