@@ -2551,6 +2551,32 @@ mod write_on_letters_tests {
     }
 
     #[test]
+    fn identity_omit_uses_piece_font_size_for_auto_leading() {
+        use crate::geometry::tspan::Tspan;
+        let mut elem = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
+        elem.font_size = 30.0;
+        let elem = Element::Text(elem);
+        // 36pt is 120% of the text's 30pt, NOT the 20pt piece's 24pt Auto: stays.
+        let mut keep = Tspan {
+            content: "X".into(),
+            font_size: Some(20.0),
+            line_height: Some(36.0),
+            ..Tspan::default_tspan()
+        };
+        crate::geometry::tspan::identity_omit_tspan(&mut keep, &elem);
+        assert_eq!(keep.line_height, Some(36.0));
+        // 24pt IS 120% of the 20pt piece's own size under Auto: omitted.
+        let mut drop_own = Tspan {
+            content: "X".into(),
+            font_size: Some(20.0),
+            line_height: Some(24.0),
+            ..Tspan::default_tspan()
+        };
+        crate::geometry::tspan::identity_omit_tspan(&mut drop_own, &elem);
+        assert!(drop_own.line_height.is_none());
+    }
+
+    #[test]
     fn identity_omit_clears_text_decoration_empty_matching_none() {
         use crate::geometry::tspan::Tspan;
         let mut t = Tspan {
@@ -4532,6 +4558,7 @@ mod character_panel_apply_tests {
             baseline_shift: v["baseline_shift"].as_f64(), line_height: v["line_height"].as_f64(),
             letter_spacing: v["letter_spacing"].as_f64(), rotate: v["rotate"].as_f64(),
             xml_lang: word("xml_lang"), jas_aa_mode: word("jas_aa_mode"),
+            jas_role: word("jas_role"), text_align: word("text_align"),
             ..crate::geometry::tspan::Tspan::default_tspan()
         }
     }
@@ -4544,6 +4571,7 @@ mod character_panel_apply_tests {
             "font_variant": t.font_variant, "baseline_shift": t.baseline_shift,
             "line_height": t.line_height, "letter_spacing": t.letter_spacing,
             "rotate": t.rotate, "xml_lang": t.xml_lang, "jas_aa_mode": t.jas_aa_mode,
+            "jas_role": t.jas_role, "text_align": t.text_align,
         });
         all.as_object().unwrap().iter().filter(|(_, v)| !v.is_null())
             .map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()

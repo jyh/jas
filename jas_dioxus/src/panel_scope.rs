@@ -425,7 +425,10 @@ pub fn sync_gradient_state(store: &mut StateStore, model: &Model, fill_on_top: b
 pub fn sync_character_state(store: &mut StateStore, model: &Model) {
     use crate::interpreter::character_host::{live_values, CHARACTER_PANEL};
     for (k, v) in live_values(model.document()) {
-        store.set_panel(CHARACTER_PANEL, &k, v);
+        // A blank field (null) has nothing to lay over the store's number.
+        if !v.is_null() {
+            store.set_panel(CHARACTER_PANEL, &k, v);
+        }
     }
 }
 
@@ -928,6 +931,55 @@ mod tests {
                 assert_eq!(own["preview_state"], json!(false));
             }
         }
+    }
+
+    /// Order 380(b): twin of Swift's `aMenuCommandLaysNoBlankOverTheStore`.
+    /// When a selected text has pieces of differing font sizes, `live_values`
+    /// reports `font_size: null` (blank); `sync_character_state` must leave the
+    /// store's numeric `font_size` intact while syncing shared fields.
+    #[test]
+    fn sync_character_state_lays_no_blank_over_the_store() {
+        use std::rc::Rc;
+        use crate::document::document::{Document, ElementSelection};
+        use crate::geometry::element::{CommonProps, Element, LayerElem, TextElem};
+        use crate::geometry::tspan::Tspan;
+        use crate::interpreter::character_host::{live_values, CHARACTER_PANEL};
+        use crate::interpreter::state_store::StateStore;
+
+        let mut t = TextElem::from_string(
+            20.0, 40.0, "", "Helvetica", 30.0, "normal", "normal", "", 0.0, 0.0,
+            None, None, CommonProps::default(),
+        );
+        t.tspans = vec![
+            Tspan { id: 0, content: "ab".into(), font_size: Some(20.0), ..Tspan::default_tspan() },
+            Tspan { id: 1, content: "cd".into(), ..Tspan::default_tspan() },
+        ];
+        let doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(Element::Text(t))],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            })],
+            selected_layer: 0,
+            selection: vec![ElementSelection::all(vec![0, 0])],
+            ..Document::default()
+        };
+        let model = Model::new(doc, None);
+        assert!(live_values(model.document())["font_size"].is_null());
+
+        let mut store = StateStore::new();
+        store.init_panel(CHARACTER_PANEL, std::collections::HashMap::from([
+            ("font_size".to_string(), json!(12.0)),
+            ("font_family".to_string(), json!("sans-serif")),
+            ("all_caps".to_string(), json!(true)),
+        ]));
+        sync_character_state(&mut store, &model);
+        let own = store.panel_scope(CHARACTER_PANEL).unwrap();
+        assert_eq!(own["font_size"], json!(12.0), "blank must not overwrite stored number");
+        assert_eq!(own["font_family"], json!("Helvetica"), "shared field syncs");
+        assert_eq!(own["all_caps"], json!(false), "shared toggle syncs");
     }
 
     #[test]

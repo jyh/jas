@@ -180,12 +180,12 @@ struct CopySiteOmissionTests {
 
     /// SETTING A FONT UNNAMES THE ELEMENT AND ENDS ITS IDENTITY.
     ///
-    /// `Controller.applyTextAttrs` rebuilt `Text` naming 27 of its 31 stored
-    /// properties and `applyTextPathAttrs` named 25 of 29; both lost exactly
-    /// `name`, `id`, `blendMode` and `mask`. Rust's twin
-    /// (`app_state.rs::apply_character_panel_to_selection`) is
-    /// `let mut new_t = t.clone(); set_character_attrs!(new_t, attrs);`, so it
-    /// loses nothing — a live prime-directive divergence.
+    /// The former `Controller.applyTextAttrs` rebuilt `Text` naming 27 of its
+    /// 31 stored properties and `applyTextPathAttrs` named 25 of 29; both lost
+    /// exactly `name`, `id`, `blendMode` and `mask`. Both were replaced by
+    /// clone-then-mutate `applyCharacterAttrs` inside
+    /// `applyCharacterGroupToElement`, matching Rust's
+    /// `character_host::apply_group_to_element` (`let mut new_t = t.clone()`).
     ///
     /// The `id` loss is the sharp end: transcripts/EDIT_SEMANTICS_FREEZE.md
     /// holds that an edit changes what it speaks to and PRESERVES THE REST, and

@@ -1926,8 +1926,10 @@ pub fn identity_omit_tspan(
     }
     // line_height: element as "14.4pt" string; tspan as f64 (pt).
     if let Some(v) = t.line_height {
-        // Empty element line_height = Auto = 120% of font_size.
-        let elem_lh = parse_pt(lh).unwrap_or(fs * 1.2);
+        // Empty element line_height = Auto = 120% of the piece's own size
+        // (falling back to the element's size when the piece inherits it).
+        let piece_fs = t.font_size.unwrap_or(fs);
+        let elem_lh = parse_pt(lh).unwrap_or(piece_fs * 1.2);
         if (v - elem_lh).abs() < 1e-6 { t.line_height = None; }
     }
     // letter_spacing: element as "0.025em"; tspan as f64 (em).
