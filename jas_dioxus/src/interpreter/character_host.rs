@@ -475,8 +475,8 @@ pub fn press_on_piece(
         },
         G::Rotation => t.rotate = Some(a.rotate.parse().unwrap_or(0.0)),
         G::Case(_) => { t.text_transform = Some(a.text_transform); t.font_variant = Some(a.font_variant); }
-        G::Decoration(_) => t.text_decoration = Some(a.text_decoration.split_whitespace()
-            .filter(|w| *w != "none").map(String::from).collect()),
+        G::Decoration(_) => t.text_decoration =
+            Some(a.text_decoration.split_whitespace().map(String::from).collect()),
         G::Language => t.xml_lang = Some(a.xml_lang),
         G::AaMode => t.jas_aa_mode = Some(a.aa_mode),
         G::Kerning | G::VerticalScale | G::HorizontalScale => {}

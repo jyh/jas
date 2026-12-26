@@ -68,7 +68,7 @@ def test_press(case):
 
 
 def test_the_cases_are_not_vacuous():
-    assert len(CASES) >= 18
+    assert len(CASES) >= 21
     assert {"range", "caret"} <= {k for c in CASES for k in c}
     known = {"content", *PIECE_KEYS.values()}
     for c in CASES:

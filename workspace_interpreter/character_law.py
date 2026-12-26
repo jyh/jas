@@ -711,7 +711,11 @@ def range_with_field(
     lo: int, hi: int, panel: dict[str, Any], field: str,
 ) -> list[dict[str, Any]]:
     """The pieces after a press of ``field`` on the letters ``lo`` to ``hi``.
-    Each piece inside keeps what it has of its own and takes the press."""
+    Each piece inside keeps what it has of its own and takes the press; a
+    field no piece can hold (kerning, the glyph scales) changes nothing."""
+    attrs = CHARACTER_GROUP_ATTRS.get(CHARACTER_EDIT_GROUPS.get(field), ())
+    if not any(a in PIECE_KEYS for a in attrs):
+        return pieces
     out, at = [], 0
     for p in pieces:
         text = p["content"]

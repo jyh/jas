@@ -4421,6 +4421,45 @@ mod character_panel_apply_tests {
         }
     }
 
+    /// What a piece is drawn with: each setting of its own over the text's.
+    #[test]
+    fn a_piece_is_drawn_with_its_own_settings_over_the_texts() {
+        use crate::geometry::tspan::Tspan;
+        let base = character_attrs_of(&Element::Text(rich_text())).unwrap();
+        assert_eq!(attrs_over(&base, &Tspan::default_tspan()), base);
+        let own = piece_from(&serde_json::json!({
+            "content": "ab", "font_family": "Futura", "font_size": 7.0, "font_weight": "300", "font_style": "oblique",
+            "text_decoration": ["overline", "underline"], "text_transform": "capitalize", "font_variant": "petite-caps",
+            "baseline_shift": -2.5, "line_height": 9.0, "letter_spacing": 0.125, "rotate": 33.0,
+            "xml_lang": "de", "jas_aa_mode": "Strong"}));
+        let word = String::from;
+        assert_eq!(attrs_over(&base, &own), CharacterAttrs {
+            font_family: word("Futura"), font_size: 7.0, font_weight: word("300"), font_style: word("oblique"),
+            text_decoration: word("overline underline"), text_transform: word("capitalize"),
+            font_variant: word("petite-caps"), baseline_shift: word("-2.5pt"), line_height: word("9pt"),
+            letter_spacing: word("0.125em"), rotate: word("33"), xml_lang: word("de"), aa_mode: word("Strong"),
+            horizontal_scale: base.horizontal_scale.clone(), vertical_scale: base.vertical_scale.clone(),
+            kerning: base.kerning.clone(),
+        });
+        let zero = Tspan { baseline_shift: Some(0.0), letter_spacing: Some(0.0), rotate: Some(0.0), ..Tspan::default_tspan() };
+        let drawn = attrs_over(&base, &zero);
+        assert_eq!([drawn.baseline_shift, drawn.letter_spacing, drawn.rotate], ["", "", ""]);
+    }
+
+    /// The first letter of a paragraph joins its first letters and not its
+    /// marker; in an empty text it joins the empty piece.
+    #[test]
+    fn a_letter_joins_no_paragraph_marker() {
+        use crate::geometry::tspan::Tspan;
+        let marker = Tspan { jas_role: Some("paragraph".into()), ..Tspan::default_tspan() };
+        let bold = |c: &str| Tspan { content: c.into(), font_weight: Some("bold".into()), ..Tspan::default_tspan() };
+        for letters in ["ab", ""] {
+            let pieces = [marker.clone(), bold(letters)];
+            assert_eq!(piece_a_letter_joins(&pieces, 0), Some(&pieces[1]), "{letters:?}");
+        }
+        assert_eq!(piece_a_letter_joins(&[bold("ab")], 3), None);
+    }
+
     /// A piece of `panel_presses.json` as a tspan, and back.
     fn piece_from(v: &serde_json::Value) -> crate::geometry::tspan::Tspan {
         let word = |k: &str| v[k].as_str().map(String::from);
@@ -4460,7 +4499,7 @@ mod character_panel_apply_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "character_apply/panel_presses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).unwrap();
         let cases = data["cases"].as_array().unwrap();
-        assert!(cases.len() >= 18);
+        assert!(cases.len() >= 21);
         let letters = |st: &mut AppState, word: &str| {
             let tab = &mut st.tabs[0];
             tab.tools.get_mut(&ToolKind::Type).unwrap()
