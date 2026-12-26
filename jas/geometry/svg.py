@@ -13944,7 +13944,7 @@ def _css_apply_node_style(
         node.attrib[out_prop] = val
 
     # What an attribute says is handed down as what CSS says is. A drawing inside
-    # the drawing hands down its place too, which CSS cannot move.
+    # the drawing hands down its place too, which CSS cannot move, and so does a symbol.
     my_geom = _css_node_hands_down_geom(
         node, geom_tag, is_root_node, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
     )
@@ -14422,7 +14422,7 @@ def _css_node_hands_down_geom(
 ) -> dict[str, str]:
     geom: dict[str, str] = {}
     for gprop in _CSS_GEOMETRY_PROPERTIES:
-        applies = _css_geometry_applies(tag, gprop, is_root_node) or (tag == "svg" and gprop in ("x", "y"))
+        applies = _css_geometry_applies(tag, gprop, is_root_node) or (tag in ("svg", "symbol") and gprop in ("x", "y"))
         if applies and gprop in node.attrib:
             geom[gprop] = _css_handed_down_geom(gprop, node.attrib[gprop], my_font, root_font, root_vw, root_vh)
     return geom
@@ -14918,7 +14918,10 @@ def _reapply_css_shadow_trees(
             node.attrib.pop(_CSS_USE_VARS_ATTR, None)
             src_entry, orig_attrib = orig_snapshots[oid]
             orig_tag = src_entry["tag"]
-            keep_keys = [_SOFT_VP_CLIP_ATTR, _TEXTPATH_TRANSFORM_ATTR, _TEXTPATH_PATH_LENGTH_ATTR]
+            keep_keys = [
+                _SOFT_VP_CLIP_ATTR, _USE_WIDTH_ATTR, _USE_HEIGHT_ATTR,
+                _TEXTPATH_TRANSFORM_ATTR, _TEXTPATH_PATH_LENGTH_ATTR,
+            ]
             if orig_tag == "textPath":
                 keep_keys.append("path")
             if orig_tag in ("symbol", "svg") and _strip_ns(node.tag) == "svg":
@@ -14926,7 +14929,7 @@ def _reapply_css_shadow_trees(
             preserved = {k: node.attrib[k] for k in keep_keys if k in node.attrib}
             node.attrib.clear()
             for k, v in orig_attrib.items():
-                if k != "id":
+                if k not in ("id", _USE_WIDTH_ATTR, _USE_HEIGHT_ATTR):
                     node.attrib[k] = v
             if is_opened_use:
                 node.attrib[_USE_OPENED_ATTR] = ""
@@ -15162,6 +15165,8 @@ _USE_OPENED_ATTR = "data-jas-opened"
 _CSS_HIDDEN_ATTR = "data-jas-css-hidden"
 _CLIP_SKIP_ATTR = "data-jas-clip-skip"
 _SOFT_VP_CLIP_ATTR = "data-jas-soft-vp-clip"
+_USE_WIDTH_ATTR = "data-jas-use-w"
+_USE_HEIGHT_ATTR = "data-jas-use-h"
 _FOREIGN_TEXT_STYLE_ATTR = "data-jas-foreign-text-style"
 _SETTLE_FONT_SIZE_KEYWORDS = {
     "xx-small": 9.0,
@@ -15975,29 +15980,20 @@ def _open_uses(root: ET.Element) -> bool:
         has_content = len(copy_node) > 0 or (ctag == "text" and bool(copy_node.text))
         if not has_content and ctag not in _SETTLE_SHAPES and ctag != "use":
             return None
-        sized = any("width" in n.attrib or "height" in n.attrib for n in (use_node, copy_node))
-        style_map = _flatten_parse_style_map(copy_node.attrib["style"]) if "style" in copy_node.attrib else None
-        cuts = _flatten_nested_svg_clips(copy_node.attrib, style_map)
-        soft_cut = ctag == "symbol" and not any(p in copy_node.attrib for p in ("viewBox", "x", "y")) and not sized and cuts
-        boxed = ctag == "svg" or (
-            ctag == "symbol"
-            and (
-                "viewBox" in copy_node.attrib
-                or "x" in copy_node.attrib
-                or "y" in copy_node.attrib
-                or (sized and (cuts or _asks_its_box(copy_node)))
-            )
-        )
-        if boxed or ctag == "symbol":
-            copy_node.tag = svg_tag if boxed else g_tag
-        if soft_cut:
-            copy_node.attrib[_SOFT_VP_CLIP_ATTR] = ""
         for p in ("href", f"{{{_XLINK_NS}}}href", "xlink:href"):
             use_node.attrib.pop(p, None)
-        for p in ("width", "height"):
-            v = use_node.attrib.pop(p, None)
-            if v is not None and boxed:
-                copy_node.attrib[p] = v
+        if ctag == "symbol":
+            for p, stash in (("width", _USE_WIDTH_ATTR), ("height", _USE_HEIGHT_ATTR)):
+                copy_node.attrib.pop(stash, None)
+                v = use_node.attrib.pop(p, None)
+                if v is not None:
+                    copy_node.attrib[stash] = v
+        else:
+            is_svg = ctag == "svg"
+            for p in ("width", "height"):
+                v = use_node.attrib.pop(p, None)
+                if v is not None and is_svg:
+                    copy_node.attrib[p] = v
         use_node.tag = g_tag
         use_node.text = ""
         use_node[:] = [copy_node]
@@ -16168,6 +16164,48 @@ def _open_uses(root: ET.Element) -> bool:
                 break
 
     return opened_any[0]
+
+
+def _box_opened_symbols(root: ET.Element) -> None:
+    """Turn opened `<use>` `<symbol>` copies into `<svg>` or `<g>` after CSS
+    re-resolution in `<use>` shadow trees, post-order so inner symbols settle
+    before outer ones call `_asks_its_box`."""
+    ns_prefix = f"{{{_SVG_NS}}}" if root.tag.startswith(f"{{{_SVG_NS}}}") else ""
+    g_tag = f"{ns_prefix}g"
+    svg_tag = f"{ns_prefix}svg"
+    stack: list[tuple[ET.Element, bool]] = [(root, False)]
+    while stack:
+        node, done = stack.pop()
+        if not done:
+            stack.append((node, True))
+            for c in reversed(list(node)):
+                stack.append((c, False))
+            continue
+        if _USE_OPENED_ATTR not in node.attrib or len(node) != 1:
+            continue
+        copy_node = node[0]
+        if _strip_ns(copy_node.tag) != "symbol":
+            continue
+        use_w = copy_node.attrib.pop(_USE_WIDTH_ATTR, None)
+        use_h = copy_node.attrib.pop(_USE_HEIGHT_ATTR, None)
+        sized = (
+            use_w is not None
+            or use_h is not None
+            or "width" in copy_node.attrib
+            or "height" in copy_node.attrib
+        )
+        has_box_attr = any(p in copy_node.attrib for p in ("viewBox", "x", "y"))
+        cuts = _flatten_nested_svg_clips(copy_node.attrib, None)
+        soft_cut = not has_box_attr and not sized and cuts
+        boxed = has_box_attr or (sized and (cuts or _asks_its_box(copy_node)))
+        copy_node.tag = svg_tag if boxed else g_tag
+        if soft_cut:
+            copy_node.attrib[_SOFT_VP_CLIP_ATTR] = ""
+        if boxed:
+            if use_w is not None:
+                copy_node.attrib["width"] = use_w
+            if use_h is not None:
+                copy_node.attrib["height"] = use_h
 
 
 def _update_keep_spaces(node: ET.Element, parent_keep: bool) -> bool:
@@ -19415,6 +19453,8 @@ def _svg_root_to_document(
         _opened_uses = _open_uses(root)
         if use_css_ctx is not None:
             _reapply_css_vars_in_opened_uses(root, use_css_ctx)
+        if _opened_uses:
+            _box_opened_symbols(root)
         _drop_undrawn(root)
         if _defer_flatten:
             _flatten_deep_groups(root)

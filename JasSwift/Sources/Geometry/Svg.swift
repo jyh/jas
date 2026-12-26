@@ -12716,8 +12716,9 @@ private func applyCssNode(
         return lengthVp(value, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: nonNeg).map(fmtFull) ?? value
     }
     var myGeom: [String: String] = [:]
+    let placed = cssSame(geomTag, "svg") || cssSame(geomTag, "symbol")
     for gprop in geometryProperties {
-        let applies = cssGeometryApplies(geomTag, gprop, outermost: outermost) || (cssSame(geomTag, "svg") && (gprop == "x" || gprop == "y"))
+        let applies = cssGeometryApplies(geomTag, gprop, outermost: outermost) || (placed && (gprop == "x" || gprop == "y"))
         if applies, let v = node.said(gprop) {
             myGeom[gprop] = handedDown(gprop, v)
         }
@@ -13268,6 +13269,8 @@ private func reapplyShadowRoot(
                 if let i = oid, i >= 0, i < ctx.origSnapshots.count {
                     let sp = ctx.origSnapshots[i]
                     let softVp = node.said(svgSoftVpClipAttr)
+                    let useW = node.said(svgUseWidthAttr)
+                    let useH = node.said(svgUseHeightAttr)
                     let tpTf = node.said(textPathTransformAttr)
                     let tpPl = node.said(textPathPathLengthAttr)
                     let tpPath = cssSame(sp.tag, "textPath") ? node.said("path") : nil
@@ -13279,10 +13282,10 @@ private func reapplyShadowRoot(
                         if let n = a.name { node.removeAttribute(forName: n) }
                     }
                     for (k, v) in sp.attrs {
-                        if !cssSame(k, "id") && !cssSame(k, cssUseEnvAttr) && !cssSame(k, cssUseDataAttr)
-                            && !cssSame(k, cssUseVarsAttr) && !cssSame(k, cssUseOrigAttr) {
-                            node.say(k, v)
-                        }
+                        if cssSame(k, "id") || cssSame(k, cssUseEnvAttr) || cssSame(k, cssUseDataAttr) { continue }
+                        if cssSame(k, cssUseVarsAttr) || cssSame(k, cssUseOrigAttr) { continue }
+                        if cssSame(k, svgUseWidthAttr) || cssSame(k, svgUseHeightAttr) { continue }
+                        node.say(k, v)
                     }
                     if isOpenedUse {
                         node.say(openedMark, "")
@@ -13291,6 +13294,8 @@ private func reapplyShadowRoot(
                         }
                     }
                     if let v = softVp { node.say(svgSoftVpClipAttr, v) }
+                    if let v = useW { node.say(svgUseWidthAttr, v) }
+                    if let v = useH { node.say(svgUseHeightAttr, v) }
                     if let v = tpTf { node.say(textPathTransformAttr, v) }
                     if let v = tpPl { node.say(textPathPathLengthAttr, v) }
                     if let v = tpPath { node.say("path", v) }
@@ -13506,8 +13511,9 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
                 }
 
                 var myGeom: [String: String] = [:]
+                let placed = geomTag == "svg" || geomTag == "symbol"
                 for gprop in geometryProperties {
-                    let applies = cssGeometryApplies(geomTag, gprop, outermost: false) || (geomTag == "svg" && (gprop == "x" || gprop == "y"))
+                    let applies = cssGeometryApplies(geomTag, gprop, outermost: false) || (placed && (gprop == "x" || gprop == "y"))
                     if applies, let v = node.said(gprop) {
                         myGeom[gprop] = handedDown(gprop, v)
                     }

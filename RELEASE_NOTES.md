@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — A `<symbol>` is cut by the values its `<use>` gives it (every app)
+
+**Affects:** an opened or pasted SVG with a `<use>` of a `<symbol>` whose `overflow` holds a variable or is settled by a CSS rule that sees the `<use>`, and one whose child says `x: inherit` or `y: inherit`.
+
+**Before:** the symbol was cut, or left uncut, by the value it had before it was used. A child that inherits its place took `0` where the symbol says `x` or `y`.
+
+**Now:** the symbol gets its box after the values of its use are settled, and it hands its `x` and `y` down to such a child, matching Chrome.
+
+**Not changed:** a symbol whose `overflow` is a plain value and whose children do not inherit their place opens and saves identically.
+
+**Pinned by** the fourteen `symbol_var_overflow_`, `symbol_defs_important_` and `symbol_place_` cases of `nested_drawing.json`.
+
 ## 2026-12-25 — `alignment-baseline` on text spans shifts each span to its chosen baseline (every app)
 
 **Affects:** an opened or pasted SVG whose `<text>`, `<tspan>`, `<textPath>`, or inline `<a>` sets `alignment-baseline` (as an attribute or in CSS), including beside `dominant-baseline`, `baseline-shift`, or `dy`.

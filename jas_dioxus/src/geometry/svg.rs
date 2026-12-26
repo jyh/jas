@@ -14866,10 +14866,10 @@ fn apply_css_node(
     };
 
     // What an attribute says is handed down as what CSS says is. A drawing inside
-    // the drawing hands down its place too, which CSS cannot move.
+    // the drawing hands down its place too, which CSS cannot move, and so does a symbol.
     let mut my_geom: HashMap<String, String> = HashMap::new();
     for &gprop in GEOMETRY_PROPERTIES {
-        if css_geometry_applies(&geom_tag, gprop, outermost) || (geom_tag == "svg" && matches!(gprop, "x" | "y")) {
+        if css_geometry_applies(&geom_tag, gprop, outermost) || ((geom_tag == "svg" || geom_tag == "symbol") && matches!(gprop, "x" | "y")) {
             if let Some(v) = node.attrs.get(gprop) {
                 my_geom.insert(gprop.to_string(), handed_down(gprop, v));
             }
@@ -15513,6 +15513,8 @@ fn reapply_shadow_root(
                 node.attrs.remove(CSS_USE_VARS_ATTR);
                 let orig_tag = if let Some(sp) = oid.and_then(|i| ctx.orig_snapshots.get(i)) {
                     let soft_vp = node.attrs.get(foreign::SOFT_VP_CLIP).cloned();
+                    let use_w = node.attrs.get(foreign::USE_WIDTH).cloned();
+                    let use_h = node.attrs.get(foreign::USE_HEIGHT).cloned();
                     let tp_tf = node.attrs.get(foreign::TEXTPATH_TRANSFORM_ATTR).cloned();
                     let tp_pl = node.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR).cloned();
                     let tp_path = (sp.tag == "textPath").then(|| node.attrs.get("path").cloned()).flatten();
@@ -15520,7 +15522,11 @@ fn reapply_shadow_root(
                         .then(|| (node.attrs.get("width").cloned(), node.attrs.get("height").cloned()));
                     node.attrs.clear();
                     for (k, v) in &sp.attrs {
-                        if !matches!(k.as_str(), "id" | CSS_USE_ENV_ATTR | CSS_USE_DATA_ATTR | CSS_USE_VARS_ATTR | CSS_USE_ORIG_ATTR) {
+                        if !matches!(
+                            k.as_str(),
+                            "id" | CSS_USE_ENV_ATTR | CSS_USE_DATA_ATTR | CSS_USE_VARS_ATTR
+                                | CSS_USE_ORIG_ATTR | foreign::USE_WIDTH | foreign::USE_HEIGHT
+                        ) {
                             node.attrs.insert(k.clone(), v.clone());
                         }
                     }
@@ -15531,6 +15537,8 @@ fn reapply_shadow_root(
                         }
                     }
                     if let Some(v) = soft_vp { node.attrs.insert(foreign::SOFT_VP_CLIP.to_string(), v); }
+                    if let Some(v) = use_w { node.attrs.insert(foreign::USE_WIDTH.to_string(), v); }
+                    if let Some(v) = use_h { node.attrs.insert(foreign::USE_HEIGHT.to_string(), v); }
                     if let Some(v) = tp_tf { node.attrs.insert(foreign::TEXTPATH_TRANSFORM_ATTR.to_string(), v); }
                     if let Some(v) = tp_pl { node.attrs.insert(foreign::TEXTPATH_PATH_LENGTH_ATTR.to_string(), v); }
                     if let Some(v) = tp_path { node.attrs.insert("path".to_string(), v); }
@@ -15769,7 +15777,7 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
 
                     let mut my_geom: HashMap<String, String> = HashMap::new();
                     for &gprop in GEOMETRY_PROPERTIES {
-                        if css_geometry_applies(geom_tag, gprop, false) || (geom_tag == "svg" && matches!(gprop, "x" | "y")) {
+                        if css_geometry_applies(geom_tag, gprop, false) || ((geom_tag == "svg" || geom_tag == "symbol") && matches!(gprop, "x" | "y")) {
                             if let Some(v) = node.attrs.get(gprop) {
                                 my_geom.insert(gprop.to_string(), handed_down(gprop, v));
                             }

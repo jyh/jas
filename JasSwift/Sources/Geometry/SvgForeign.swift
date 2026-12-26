@@ -2781,23 +2781,20 @@ private final class Opening {
                 become(useNode, nil)
                 return
             }
-            // A symbol with a box is a drawing in a drawing, as large as the use
-            // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
-            // it. A size that does neither is no box: many programs write each
-            // letter `width="100%" height="100%"` of a symbol that is `visible`,
-            // and that letter is one shape, not a shape in a group.
-            let sized = [useNode, copy].contains { $0.said("width") != nil || $0.said("height") != nil }
-            let cuts = nestedSvgClips(copy)
-            let hasBoxAttr = copy.said("viewBox") != nil || copy.said("x") != nil || copy.said("y") != nil
-            let softCut = copy.tag == "symbol" && !hasBoxAttr && !sized && cuts
-            let boxed = copy.tag == "svg"
-                || (copy.tag == "symbol" && (hasBoxAttr || (sized && (cuts || asksItsBox(copy)))))
-            if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
-            if softCut { copy.say(svgSoftVpClipAttr, "") }
             for p in ["href", svgXlinkHrefAttr] { useNode.removeAttribute(forName: p) }
-            for p in ["width", "height"] {
-                if boxed, let v = useNode.said(p) { copy.say(p, v) }
-                useNode.removeAttribute(forName: p)
+            if copy.tag == "symbol" {
+                copy.removeAttribute(forName: svgUseWidthAttr)
+                copy.removeAttribute(forName: svgUseHeightAttr)
+                if let w = useNode.said("width") { copy.say(svgUseWidthAttr, w) }
+                if let h = useNode.said("height") { copy.say(svgUseHeightAttr, h) }
+                useNode.removeAttribute(forName: "width")
+                useNode.removeAttribute(forName: "height")
+            } else {
+                let isSvg = copy.tag == "svg"
+                for p in ["width", "height"] {
+                    if isSvg, let v = useNode.said(p) { copy.say(p, v) }
+                    useNode.removeAttribute(forName: p)
+                }
             }
             useNode.name = "g"
             move([copy], to: useNode)
@@ -3325,6 +3322,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext
     if let ctx = useCssCtx {
         reapplyCssVarsInOpenedUses(root, ctx)
     }
+    boxOpenedSymbols(root)
     for child in elements(root) where child.tag == undrawnTag { child.detach() }
     if useCssCtx?.hasCtxRules == true {
         flattenDeepGroups(root)
@@ -5601,6 +5599,49 @@ let undrawnAttr = "data-jas-undrawn"
 
 let svgVpClipAttr = "data-jas-vp-clip"
 let svgSoftVpClipAttr = "data-jas-soft-vp-clip"
+let svgUseWidthAttr = "data-jas-use-w"
+let svgUseHeightAttr = "data-jas-use-h"
+
+/// Turn opened `<use>` `<symbol>` copies into `<svg>` or `<g>` after CSS
+/// shadow-tree re-resolution, post-order so inner symbols settle before outer
+/// ones call `asksItsBox`.
+private func boxOpenedSymbols(_ root: XMLElement) {
+    var stack: [(XMLElement, Bool)] = [(root, false)]
+    while let (node, done) = stack.popLast() {
+        if !done {
+            stack.append((node, true))
+            for child in elements(node).reversed() {
+                stack.append((child, false))
+            }
+            continue
+        }
+        guard node.said(openedMark) != nil else { continue }
+        let kids = elements(node)
+        guard kids.count == 1 else { continue }
+        let copy = kids[0]
+        guard copy.tag == "symbol" else { continue }
+        let useW = copy.said(svgUseWidthAttr)
+        let useH = copy.said(svgUseHeightAttr)
+        copy.removeAttribute(forName: svgUseWidthAttr)
+        copy.removeAttribute(forName: svgUseHeightAttr)
+        let sized = useW != nil || useH != nil || copy.said("width") != nil || copy.said("height") != nil
+        let hasBoxAttr = copy.said("viewBox") != nil || copy.said("x") != nil || copy.said("y") != nil
+        let cuts = nestedSvgClips(copy)
+        let softCut = !hasBoxAttr && !sized && cuts
+        // A symbol with a box is a drawing in a drawing, as large as the use
+        // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
+        // it. A size that does neither is no box: many programs write each
+        // letter `width="100%" height="100%"` of a symbol that is `visible`,
+        // and that letter is one shape, not a shape in a group.
+        let boxed = hasBoxAttr || (sized && (cuts || asksItsBox(copy)))
+        copy.name = boxed ? "svg" : "g"
+        if softCut { copy.say(svgSoftVpClipAttr, "") }
+        if boxed {
+            if let w = useW { copy.say("width", w) }
+            if let h = useH { copy.say("height", h) }
+        }
+    }
+}
 
 /// Whether something in a symbol is measured by the symbol's own box: a
 /// soft-clipped inner symbol, a viewport-dependent percentage, or a nested

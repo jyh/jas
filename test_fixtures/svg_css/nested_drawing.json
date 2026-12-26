@@ -140,6 +140,76 @@
       "name": "symbol_visible_rgb_pct_stays_unwrapped",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" overflow=\"visible\"><rect width=\"60\" height=\"40\" fill=\"rgb(50%,0%,0%)\"/></symbol></defs><use href=\"#s\" x=\"20\" y=\"20\" width=\"100%\" height=\"100%\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" overflow=\"visible\"><rect width=\"60\" height=\"40\" fill=\"rgb(50%,0%,0%)\"/></symbol></defs><use href=\"#s\" x=\"20\" y=\"20\"/></svg>"
+    },
+    {
+      "name": "symbol_var_overflow_style_own_size_clips",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" style=\"overflow: var(--ov)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g><use href=\"#s\"/></g></svg>"
+    },
+    {
+      "name": "symbol_var_overflow_attr_use_size_clips",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"var(--ov)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\" width=\"60\" height=\"30\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g><use href=\"#s\" width=\"60\" height=\"30\"/></g></svg>"
+    },
+    {
+      "name": "symbol_var_overflow_unsized_use_wh_clips",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" style=\"overflow: var(--ov)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><use href=\"#s\" width=\"60\" height=\"30\" style=\"--ov: hidden\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><use href=\"#s\" width=\"60\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "symbol_var_overflow_class_clips",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>.c{overflow: var(--ov)}</style><defs><symbol id=\"s\" width=\"40\" height=\"40\" class=\"c\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g><use href=\"#s\"/></g></svg>"
+    },
+    {
+      "name": "symbol_var_overflow_nested_use_clips",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" style=\"overflow: var(--ov)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol><g id=\"t\"><use href=\"#s\"/></g></defs><g style=\"--ov: hidden\"><use href=\"#t\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol><g id=\"t\"><use href=\"#s\"/></g></defs><g><use href=\"#t\"/></g></svg>"
+    },
+    {
+      "name": "symbol_var_overflow_root_visible_g_hidden_clips",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>:root{--ov: visible}</style><defs><symbol id=\"s\" width=\"40\" height=\"40\" style=\"overflow: var(--ov)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\" width=\"60\" height=\"30\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g><use href=\"#s\" width=\"60\" height=\"30\"/></g></svg>"
+    },
+    {
+      "name": "symbol_defs_important_visible_overridden_in_use_shadow",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>defs symbol { overflow: visible !important; }</style><defs><symbol id=\"s\" width=\"40\" height=\"40\" style=\"overflow: hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><use href=\"#s\" width=\"60\" height=\"30\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><use href=\"#s\" width=\"60\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "symbol_defs_important_nested_use_preserves_use_wh",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>defs symbol { overflow: visible !important; }</style><defs><symbol id=\"s\" width=\"40\" height=\"40\" style=\"overflow: hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol><g id=\"t\"><use href=\"#s\" width=\"60\" height=\"30\"/></g></defs><use href=\"#t\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol><g id=\"t\"><use href=\"#s\" width=\"60\" height=\"30\"/></g></defs><use href=\"#t\"/></svg>"
+    },
+    {
+      "name": "symbol_var_overflow_soft_cut_in_visible_outer_symbol",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"i\" style=\"overflow: var(--ov)\"><rect width=\"150\" height=\"100\" fill=\"#393\"/></symbol><symbol id=\"s\" overflow=\"visible\"><use href=\"#i\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\" x=\"20\" y=\"20\" width=\"120\" height=\"80\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><g><svg x=\"20\" y=\"20\" width=\"120\" height=\"80\" overflow=\"visible\"><svg width=\"120\" height=\"80\"><rect width=\"150\" height=\"100\" fill=\"#393\"/></svg></svg></g></svg>"
+    },
+    {
+      "name": "symbol_var_overflow_visible_stays_unclipped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>:root{--ov: hidden}</style><defs><symbol id=\"s\" width=\"40\" height=\"40\" style=\"overflow: var(--ov)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g style=\"--ov: visible\"><use href=\"#s\" width=\"60\" height=\"30\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" width=\"40\" height=\"40\" overflow=\"visible\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#2060d0\"/></symbol></defs><g><use href=\"#s\" width=\"60\" height=\"30\"/></g></svg>"
+    },
+    {
+      "name": "symbol_place_is_inherited_by_its_child",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" x=\"20\" y=\"15\"><rect style=\"x: inherit; y: inherit\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><use href=\"#s\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" x=\"20\" y=\"15\"><rect x=\"20\" y=\"15\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><use href=\"#s\"/></svg>"
+    },
+    {
+      "name": "symbol_place_is_inherited_in_use_shadow",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>use + g { overflow: visible }</style><defs><symbol id=\"s\" x=\"20\" y=\"15\" overflow=\"visible\"><rect style=\"x: inherit; y: inherit\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><use href=\"#s\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>use + g { overflow: visible }</style><defs><symbol id=\"s\" x=\"20\" y=\"15\" overflow=\"visible\"><rect x=\"20\" y=\"15\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><use href=\"#s\"/></svg>"
+    },
+    {
+      "name": "symbol_place_is_inherited_beside_use_place_and_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>use + g { overflow: visible }</style><defs><symbol id=\"s\" x=\"20\"><rect style=\"x: inherit\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><use href=\"#s\" x=\"30\" y=\"25\" width=\"60\" height=\"40\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>use + g { overflow: visible }</style><defs><symbol id=\"s\" x=\"20\"><rect x=\"20\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><use href=\"#s\" x=\"30\" y=\"25\" width=\"60\" height=\"40\"/></svg>"
+    },
+    {
+      "name": "symbol_place_var_overflow_is_inherited",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" x=\"20\" y=\"15\" width=\"60\" height=\"40\" style=\"overflow: var(--ov)\"><rect style=\"x: inherit; y: inherit\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" x=\"20\" y=\"15\" width=\"60\" height=\"40\" style=\"overflow: var(--ov)\"><rect x=\"20\" y=\"15\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\"/></g></svg>"
     }
   ]
 }

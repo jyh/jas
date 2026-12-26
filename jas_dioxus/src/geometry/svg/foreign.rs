@@ -1424,6 +1424,8 @@ pub(super) const VP_CLIP: &str = "data-jas-vp-clip";
 /// promotes it to `<svg>` (clipped inner drawing) only when its drawing crosses
 /// `[0, 0, wide, tall]` (capped at depth 8).
 pub(super) const SOFT_VP_CLIP: &str = "data-jas-soft-vp-clip";
+pub(super) const USE_WIDTH: &str = "data-jas-use-w";
+pub(super) const USE_HEIGHT: &str = "data-jas-use-h";
 
 /// An element a `<use>` can name.
 struct Named<'a> {
@@ -1463,6 +1465,7 @@ fn open_uses(root: &mut XmlNode) {
         ab: None,
     };
     open_uses_in(root, &default_above);
+    box_opened_symbols(root);
 }
 
 /// Hoist `id` from a legacy `<g data-jas-live="transformed">` child onto the
@@ -1804,30 +1807,21 @@ impl<'a> Opening<'a> {
             if copy.children.is_empty() && !SHAPES.contains(&tag) && tag != "use" {
                 return nothing();
             }
-            // A symbol with a box is a drawing in a drawing, as large as the use
-            // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
-            // it. A size that does neither is no box: many programs write each
-            // letter `width="100%" height="100%"` of a symbol that is `visible`,
-            // and that letter is one shape, not a shape in a group.
-            let sized = [&use_node, &copy].iter().any(|n| n.attrs.contains_key("width") || n.attrs.contains_key("height"));
-            let cuts = || super::nested_svg_clips(&copy.attrs);
-            let soft_cut = tag == "symbol"
-                && !copy.attrs.contains_key("viewBox")
-                && !copy.attrs.contains_key("x")
-                && !copy.attrs.contains_key("y")
-                && !sized
-                && cuts();
-            let boxed = tag == "svg"
-                || (tag == "symbol"
-                    && (copy.attrs.contains_key("viewBox")
-                        || copy.attrs.contains_key("x")
-                        || copy.attrs.contains_key("y")
-                        || (sized && (cuts() || asks_its_box(&copy)))));
-            if boxed || tag == "symbol" { copy.tag = if boxed { "svg" } else { "g" }.into(); }
-            if soft_cut { copy.attrs.insert(SOFT_VP_CLIP.into(), String::new()); }
             for p in ["href", super::XLINK_HREF_ATTR] { use_node.attrs.remove(p); }
-            for p in ["width", "height"] {
-                if let Some(v) = use_node.attrs.remove(p).filter(|_| boxed) { copy.attrs.insert(p.into(), v); }
+            if tag == "symbol" {
+                for (p, stash) in [("width", USE_WIDTH), ("height", USE_HEIGHT)] {
+                    copy.attrs.remove(stash);
+                    if let Some(v) = use_node.attrs.remove(p) {
+                        copy.attrs.insert(stash.into(), v);
+                    }
+                }
+            } else {
+                let is_svg = tag == "svg";
+                for p in ["width", "height"] {
+                    if let Some(v) = use_node.attrs.remove(p).filter(|_| is_svg) {
+                        copy.attrs.insert(p.into(), v);
+                    }
+                }
             }
             use_node.tag = "g".into();
             use_node.text = String::new();
@@ -2501,6 +2495,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
     if let Some(ctx) = use_css_ctx {
         super::reapply_css_vars_in_opened_uses(root, ctx);
     }
+    box_opened_symbols(root);
     root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
     if use_css_ctx.is_some_and(|c| c.has_ctx_rules) {
         super::flatten_deep_groups(root);
@@ -5030,6 +5025,78 @@ pub(super) fn first_drawn(children: &[XmlNode]) -> Option<usize> {
         let t = strip_ns(&c.tag);
         SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t)
     })
+}
+
+/// Turn opened `<use>` `<symbol>` copies into `<svg>` or `<g>` after CSS
+/// shadow-tree re-resolution, post-order so inner symbols settle before outer
+/// ones call `asks_its_box`.
+fn box_opened_symbols(root: &mut XmlNode) {
+    enum Step {
+        Enter(XmlNode),
+        Exit,
+    }
+    let owned = std::mem::replace(
+        root,
+        XmlNode { tag: String::new(), attrs: HashMap::new(), children: Vec::new(), text: String::new() },
+    );
+    let mut out_stack: Vec<XmlNode> = Vec::new();
+    let mut work: Vec<Step> = vec![Step::Enter(owned)];
+    while let Some(step) = work.pop() {
+        match step {
+            Step::Enter(mut node) => {
+                let children = std::mem::take(&mut node.children);
+                out_stack.push(node);
+                work.push(Step::Exit);
+                for child in children.into_iter().rev() {
+                    work.push(Step::Enter(child));
+                }
+            }
+            Step::Exit => {
+                let mut finished = out_stack.pop().unwrap();
+                if finished.attrs.contains_key(OPENED)
+                    && finished.children.len() == 1
+                    && strip_ns(&finished.children[0].tag) == "symbol"
+                {
+                    let copy = &mut finished.children[0];
+                    let use_w = copy.attrs.remove(USE_WIDTH);
+                    let use_h = copy.attrs.remove(USE_HEIGHT);
+                    let sized = use_w.is_some()
+                        || use_h.is_some()
+                        || copy.attrs.contains_key("width")
+                        || copy.attrs.contains_key("height");
+                    let has_box_attr = copy.attrs.contains_key("viewBox")
+                        || copy.attrs.contains_key("x")
+                        || copy.attrs.contains_key("y");
+                    let cuts = super::nested_svg_clips(&copy.attrs);
+                    let soft_cut = !has_box_attr && !sized && cuts;
+                    // A symbol with a box is a drawing in a drawing, as large as the use
+                    // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
+                    // it. A size that does neither is no box: many programs write each
+                    // letter `width="100%" height="100%"` of a symbol that is `visible`,
+                    // and that letter is one shape, not a shape in a group.
+                    let boxed = has_box_attr || (sized && (cuts || asks_its_box(copy)));
+                    copy.tag = if boxed { "svg" } else { "g" }.into();
+                    if soft_cut {
+                        copy.attrs.insert(SOFT_VP_CLIP.into(), String::new());
+                    }
+                    if boxed {
+                        if let Some(w) = use_w {
+                            copy.attrs.insert("width".into(), w);
+                        }
+                        if let Some(h) = use_h {
+                            copy.attrs.insert("height".into(), h);
+                        }
+                    }
+                }
+                if let Some(parent) = out_stack.last_mut() {
+                    parent.children.push(finished);
+                } else {
+                    *root = finished;
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Whether something in a symbol is measured by the symbol's own box: a
