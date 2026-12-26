@@ -169,7 +169,10 @@ private func drawn(_ doc: Document) -> [String] {
 /// A use of a use of a use, as many as a file likes: the first copies of a shape
 /// that is kept are live, the deeper ones are opened, and past the deepest
 /// nothing is drawn. (It once ended the program.)
-@Test func aLongChainOfUsesEnds() {
+/// Runs `@MainActor`, on the 8 MB stack that File > Open has: the box of a live
+/// copy is asked of its original, 32 originals deep, and a thread of the test
+/// pool has 512 KB.
+@Test @MainActor func aLongChainOfUsesEnds() {
     func chain(_ leaf: String, _ n: Int) -> Document {
         file(leaf + (1...n).map { "<use id=\"u\($0)\" href=\"#u\($0 - 1)\"/>" }.joined(), "<use href=\"#u\(n)\"/>")
     }
