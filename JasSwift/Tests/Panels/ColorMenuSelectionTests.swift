@@ -364,6 +364,26 @@ private func makeColoredTextModel() -> Model {
     }
 }
 
+@Test func aSecondColourWhileTypingLeavesTheLettersAlreadyTyped() throws {
+    let blue = Color.rgb(r: 0, g: 0, b: 1, a: 1)
+    let green = Color.rgb(r: 0, g: 0.5, b: 0, a: 1)
+    let model = makeColoredTextModel()
+    let session = TextEditSession(path: [0, 0], target: .text, content: "Hello world", insertion: 0)
+    model.beginTyping(session)
+    session.setInsertion(0, extend: false)
+    for (color, letter) in [(blue, "X"), (green, "Y")] {
+        ColorPanel.setActiveColor(color, model: model)
+        session.insert(letter)
+        model.writeTyping(try #require(session.applyToDocument(model.document)))
+    }
+    guard case .text(let te) = model.document.getElement([0, 0]) else {
+        Issue.record("expected Text"); return
+    }
+    #expect(te.tspans.prefix(2).map(\.content) == ["X", "Y"])
+    #expect(te.tspans.prefix(2).map(\.fill) == [.paint(Fill(color: blue)), .paint(Fill(color: green))],
+            "each letter has the colour picked before it")
+}
+
 @Test func row623RangeFillSummarySkipsEmptyTspans() throws {
     let blue = Color.rgb(r: 0, g: 0, b: 1, a: 1)
     let svg = """

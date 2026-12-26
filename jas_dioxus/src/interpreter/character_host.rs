@@ -308,41 +308,6 @@ impl CharacterEditGroup {
         use CharacterEditGroup as G;
         !matches!(self, G::Kerning | G::VerticalScale | G::HorizontalScale)
     }
-
-    /// The tspan override fields this group writes, applied to a template
-    /// tspan built by `build_panel_full_overrides`. Fields outside the
-    /// group are cleared to `None` so `merge_tspan_overrides` leaves the
-    /// range's existing values alone.
-    ///
-    /// Groups with no tspan-level field (`writes_tspan_field`) yield an
-    /// override template with nothing set — a range write for those is not
-    /// expressible on a Tspan, and stamping the panel's other attributes
-    /// instead is exactly what this law forbids.
-    pub fn restrict_tspan_overrides(self, t: &mut crate::geometry::tspan::Tspan) {
-        use CharacterEditGroup as G;
-        let keep_family = matches!(self, G::FontFamily);
-        let keep_style = matches!(self, G::Style);
-        let keep_size = matches!(self, G::FontSize);
-        let keep_leading = matches!(self, G::Leading);
-        let keep_tracking = matches!(self, G::Tracking);
-        let keep_baseline = matches!(self, G::BaselineShift(_));
-        let keep_rotation = matches!(self, G::Rotation);
-        let keep_case = matches!(self, G::Case(_));
-        let keep_decoration = matches!(self, G::Decoration(_));
-        let keep_language = matches!(self, G::Language);
-        let keep_aa = matches!(self, G::AaMode);
-        if !keep_family { t.font_family = None; }
-        if !keep_style { t.font_weight = None; t.font_style = None; }
-        if !keep_size { t.font_size = None; }
-        if !keep_leading { t.line_height = None; }
-        if !keep_tracking { t.letter_spacing = None; }
-        if !keep_baseline { t.baseline_shift = None; }
-        if !keep_rotation { t.rotate = None; }
-        if !keep_case { t.text_transform = None; t.font_variant = None; }
-        if !keep_decoration { t.text_decoration = None; }
-        if !keep_language { t.xml_lang = None; }
-        if !keep_aa { t.jas_aa_mode = None; }
-    }
 }
 /// The character attributes a Character-panel edit can reach, lifted out
 /// of a Text / TextPath element as a flat record.
@@ -454,70 +419,84 @@ pub fn kerning_attr(raw: &str) -> String {
         },
     }
 }
-/// The Character panel state ONE group's write should read: the committed
-/// field as the panel holds it, the group's SIBLING fields taken from
-/// `base` — the element (or tspan) being edited.
-///
-/// The law itself reads siblings out of its `base` (`character_with_group`),
-/// which covers the whole-element route. The two TSPAN routes go through
-/// override BUILDERS that read panel state instead, because a tspan stores
-/// these attributes in a different shape (an `Option<f64>` baseline shift, a
-/// token `Vec` decoration). This is the same rule in the builders'
-/// representation, so there is one rule and not two: normalise the panel
-/// state ONCE, hand it to the builder, and every downstream derivation
-/// agrees with the law by construction (`sibling_normalization_agrees_with_
-/// the_law` pins that).
-///
-/// A no-op for the eleven single-field groups: nothing in them has a sibling.
-pub fn cp_with_element_siblings(
-    cp: &CharacterPanelState, base: &CharacterAttrs, group: CharacterEditGroup,
-) -> CharacterPanelState {
-    use CharacterEditGroup as G;
-    let mut out = cp.clone();
-    match group {
-        G::Decoration(field) => {
-            let (u, s) = text_decoration_flags(&base.text_decoration);
-            match field {
-                DecorationField::Underline => out.strikethrough = s,
-                DecorationField::Strikethrough => out.underline = u,
-            }
-        }
-        G::Case(field) => {
-            let (all_caps, small_caps) =
-                case_flags(&base.text_transform, &base.font_variant);
-            match field {
-                // The committed toggle turned ON wins the exclusion, which
-                // the law expresses by ignoring the sibling in that case; in
-                // this representation the sibling has to be cleared for the
-                // builder to reach the same answer.
-                CaseField::AllCaps => out.small_caps = small_caps && !cp.all_caps,
-                CaseField::SmallCaps => out.all_caps = all_caps && !cp.small_caps,
-            }
-        }
-        G::BaselineShift(field) => {
-            let (sup, sub, num) = baseline_shift_state(&base.baseline_shift);
-            match field {
-                BaselineField::Superscript => {
-                    out.subscript = sub && !cp.superscript;
-                    out.baseline_shift = num;
-                }
-                BaselineField::Subscript => {
-                    out.superscript = sup && !cp.subscript;
-                    out.baseline_shift = num;
-                }
-                BaselineField::Number => {
-                    // A committed 0 carries no intent, so the element's
-                    // super / sub stands; an explicit shift replaces it.
-                    let explicit = cp.baseline_shift != 0.0;
-                    out.superscript = sup && !explicit;
-                    out.subscript = sub && !explicit;
-                }
-            }
-        }
-        _ => {}
-    }
-    out
+// ── the law on a part of a text: a range, and the letter typed next ──
+//
+// The reference states it (`character_law.py`, the same names): a piece is
+// asked by the law of a whole text, with its own settings laid over the
+// text's for the base. So each piece supplies its own siblings.
+
+/// The settings a piece is drawn with: its own, and the text's where it has
+/// none.
+pub fn attrs_over(base: &CharacterAttrs, t: &crate::geometry::tspan::Tspan) -> CharacterAttrs {
+    let mut a = base.clone();
+    let unit = |n: f64, u: &str| match fmt_num(n).as_str() {
+        "0" => String::new(),
+        word => format!("{word}{u}"),
+    };
+    if let Some(v) = &t.font_family { a.font_family = v.clone(); }
+    if let Some(v) = t.font_size { a.font_size = v; }
+    if let Some(v) = &t.font_weight { a.font_weight = v.clone(); }
+    if let Some(v) = &t.font_style { a.font_style = v.clone(); }
+    if let Some(v) = &t.text_decoration { a.text_decoration = v.join(" "); }
+    if let Some(v) = &t.text_transform { a.text_transform = v.clone(); }
+    if let Some(v) = &t.font_variant { a.font_variant = v.clone(); }
+    if let Some(v) = t.baseline_shift { a.baseline_shift = unit(v, "pt"); }
+    if let Some(v) = t.line_height { a.line_height = format!("{}pt", fmt_num(v)); }
+    if let Some(v) = t.letter_spacing { a.letter_spacing = unit(v, "em"); }
+    if let Some(v) = t.rotate { a.rotate = unit(v, ""); }
+    if let Some(v) = &t.xml_lang { a.xml_lang = v.clone(); }
+    if let Some(v) = &t.jas_aa_mode { a.aa_mode = v.clone(); }
+    a
 }
+
+/// Write on `t` what a press of `group` gives a piece drawn with `drawn`.
+/// Nothing of another group is touched, and a setting equal to the text's is
+/// written too: `identity_omit_tspan` takes it out where the text is known.
+///
+/// Super / sub writes nothing, for a piece holds its shift as a number
+/// (CHARACTER.md, Super / sub on a part of a text); nor does a shift the panel can not read.
+pub fn press_on_piece(
+    t: &mut crate::geometry::tspan::Tspan, drawn: CharacterAttrs,
+    cp: &CharacterPanelState, group: CharacterEditGroup,
+) {
+    use crate::geometry::tspan::{parse_em_as_thousandths, parse_pt};
+    use CharacterEditGroup as G;
+    let a = character_with_group(drawn, cp, group);
+    match group {
+        G::FontFamily => t.font_family = Some(a.font_family),
+        G::Style => { t.font_weight = Some(a.font_weight); t.font_style = Some(a.font_style); }
+        G::FontSize => t.font_size = Some(a.font_size),
+        G::Leading => t.line_height = Some(parse_pt(&a.line_height).unwrap_or(a.font_size * 1.2)),
+        G::Tracking => t.letter_spacing =
+            Some(parse_em_as_thousandths(&a.letter_spacing).unwrap_or(0.0) / 1000.0),
+        G::BaselineShift(_) => match a.baseline_shift.as_str() {
+            "" => t.baseline_shift = Some(0.0),
+            word => if let Some(n) = parse_pt(word) { t.baseline_shift = Some(n) },
+        },
+        G::Rotation => t.rotate = Some(a.rotate.parse().unwrap_or(0.0)),
+        G::Case(_) => { t.text_transform = Some(a.text_transform); t.font_variant = Some(a.font_variant); }
+        G::Decoration(_) => t.text_decoration =
+            Some(a.text_decoration.split_whitespace().map(String::from).collect()),
+        G::Language => t.xml_lang = Some(a.xml_lang),
+        G::AaMode => t.jas_aa_mode = Some(a.aa_mode),
+        G::Kerning | G::VerticalScale | G::HorizontalScale => {}
+    }
+}
+
+/// The piece a letter typed at `at` becomes part of, as
+/// `tspan::reconcile_content` decides it: between two, the one before the caret.
+pub fn piece_a_letter_joins(
+    pieces: &[crate::geometry::tspan::Tspan], mut at: usize,
+) -> Option<&crate::geometry::tspan::Tspan> {
+    for t in pieces {
+        let n = t.content.chars().count();
+        if n == 0 && crate::geometry::tspan::is_paragraph_marker(t) { continue; }
+        if at <= n { return Some(t); }
+        at -= n;
+    }
+    None
+}
+
 /// `(all_caps, small_caps)` implied by an element's `text-transform` /
 /// `font-variant`. The element side of the CASE group's sibling rule; also
 /// what the panel display mirror reads. Mirrors the reference `case_flags`.
@@ -756,6 +735,8 @@ pub fn format_style_name(font_weight: &str, font_style: &str) -> String {
 /// One law for the web's panel body (`dock_panel::build_live_panel_overrides`),
 /// the web's menu (`panel_menu::live_panel_state`) and the engine's scope
 /// (`panel_scope::engine_scope`). Swift's is `characterPanelLiveOverrides`.
+/// While a text is being typed in the web asks [`shown_on_letters`] or
+/// [`shown_at_caret`] instead (`AppState::shown_character_values`).
 ///
 /// ⛔ The fields describe the selection, so a scope read from the STORE is
 /// wrong for them, and visibly so for the two exclusive pairs (STATUS-flask
@@ -764,14 +745,56 @@ pub fn format_style_name(font_weight: &str, font_style: &str) -> String {
 /// element carries no transform. Since a toggle writes the NEGATION of what
 /// it reads, that stale key also turns the next All Caps into a dead click.
 /// It is W2b-7's law again (`paragraph_host::live_values`).
-pub fn live_values(doc: &crate::document::document::Document)
-    -> serde_json::Map<String, serde_json::Value> {
+pub fn live_values(doc: &crate::document::document::Document) -> ShownValues {
+    doc.selection.first()
+        .and_then(|es| doc.get_element(&es.path))
+        .and_then(character_attrs_of)
+        .map_or_else(ShownValues::new, |a| shown_values(&a))
+}
+
+/// The panel's fields by name; a null is a blank field (the letters differ).
+pub type ShownValues = serde_json::Map<String, serde_json::Value>;
+
+/// What the panel shows of the letters `lo..hi`: a field what all of them
+/// share, else null; a button on only if every letter has it. Pieces are
+/// compared as SHOWN, so a weight of 700 and a `bold` agree.
+pub fn shown_on_letters(
+    base: &CharacterAttrs, pieces: &[crate::geometry::tspan::Tspan], lo: usize, hi: usize,
+) -> ShownValues {
+    use serde_json::Value as J;
+    let mut out: Option<ShownValues> = None;
+    let mut end = 0;
+    for t in pieces {
+        let start = end;
+        end += t.content.chars().count();
+        if lo.max(start) >= hi.min(end) { continue; }
+        let own = shown_values(&attrs_over(base, t));
+        match &mut out {
+            None => out = Some(own),
+            Some(all) => for (k, v) in all.iter_mut().filter(|(k, v)| own[*k] != **v) {
+                *v = if own[k].is_boolean() { J::Bool(false) } else { J::Null };
+            },
+        }
+    }
+    out.unwrap_or_else(|| shown_values(base))
+}
+
+/// What the panel shows at a caret: what a letter typed there gets.
+pub fn shown_at_caret(
+    base: &CharacterAttrs, pieces: &[crate::geometry::tspan::Tspan], at: usize,
+    waiting: Option<&crate::geometry::tspan::Tspan>,
+) -> ShownValues {
+    let lands = piece_a_letter_joins(pieces, at)
+        .map_or_else(|| base.clone(), |t| attrs_over(base, t));
+    shown_values(&waiting.map_or_else(|| lands.clone(), |w| attrs_over(&lands, w)))
+}
+
+/// What the panel shows of letters drawn with `a`, in the panel's units: every
+/// field that owns an attribute. The reference's `shown_values`.
+pub fn shown_values(a: &CharacterAttrs) -> ShownValues {
     use crate::geometry::tspan::{parse_em_as_thousandths, parse_pt};
     use serde_json::{json, Value as J};
-    let mut m = serde_json::Map::new();
-    let Some(a) = doc.selection.first()
-        .and_then(|es| doc.get_element(&es.path))
-        .and_then(character_attrs_of) else { return m };
+    let mut m = ShownValues::new();
     let (u, s) = text_decoration_flags(&a.text_decoration);
     // Numeric baseline-shift: only read when super/sub isn't set.
     let bshift_pt = if a.baseline_shift == "super" || a.baseline_shift == "sub" {

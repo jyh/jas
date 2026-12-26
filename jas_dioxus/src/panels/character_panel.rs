@@ -77,7 +77,7 @@ mod tests {
     /// STATUS-flask §944 on the web: an exclusive toggle unchecks its sibling
     /// in the MENU, and the next click on the sibling acts. The typed slot
     /// keeps the stale sibling (a toggle writes one key), so the menu reads the
-    /// selection as the panel body does (`character_host::live_values`). The
+    /// selection as the panel body does (`shown_character_values`). The
     /// engine's arm is `an_exclusive_character_toggle_unchecks_its_sibling_…`.
     #[test]
     fn an_exclusive_character_toggle_unchecks_its_sibling_in_the_web_menu() {

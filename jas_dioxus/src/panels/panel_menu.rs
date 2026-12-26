@@ -604,14 +604,12 @@ fn live_panel_state(
         ],
         "character_panel_content" => {
             // The four toggles describe the SELECTION, as the panel body shows
-            // them (`character_host::live_values`); the typed slot is the
+            // them (`AppState::shown_character_values`); the typed slot is the
             // fallback with no text selected. The slot keeps a stale sibling,
             // because a toggle writes one key, so reading it checked All Caps
             // beside Small Caps and made the next All Caps a dead click
             // (STATUS-flask §944).
-            let live = st.tab()
-                .map(|tab| crate::interpreter::character_host::live_values(tab.model.document()))
-                .unwrap_or_default();
+            let live = st.shown_character_values();
             let cp = &st.character_panel;
             let shown = |k: &str, typed: bool| live.get(k).cloned().unwrap_or(b(typed));
             vec![

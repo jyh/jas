@@ -1678,13 +1678,7 @@ struct YamlElementView: View {
         // there (transcripts/CORPUS_CENSUS.md §7.1 item 2). The fallback for a
         // non-number binding is the declared min, or 0 when none is declared —
         // jas_dioxus's `min` with its `unwrap_or(0.0)`.
-        let currentValue: Double = {
-            if let e = valueExpr {
-                let result = evaluate(e, context: context)
-                if case .number(let n) = result { return n }
-            }
-            return minClamp ?? 0
-        }()
+        let currentValue = numberInputValue(valueExpr, least: minClamp ?? 0, context: context)
         // YAML style.width: "100%" → fill the parent column, so inputs
         // align with neighboring dropdowns sharing the same col cell.
         // Numeric/missing → fixed-width 45pt (legacy default for align /

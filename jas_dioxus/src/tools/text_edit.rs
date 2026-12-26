@@ -430,16 +430,14 @@ impl TextEditSession {
     }
 
     /// Prime the next-typed-character state. Non-`None` fields of
-    /// `overrides` are merged into the existing pending template; the
-    /// anchor position is captured on the first call (later calls
-    /// layer on more attributes without moving the anchor).
+    /// `overrides` are merged into the existing pending template, and wait
+    /// for the letters typed after THIS call: one typed since the last call
+    /// is in the document with what waited then, and keeps it.
     pub fn set_pending_override(&mut self, overrides: &crate::geometry::tspan::Tspan) {
-        if self.pending_override.is_none() {
-            self.pending_override = Some(crate::geometry::tspan::Tspan::default_tspan());
-            self.pending_char_start = Some(self.insertion);
-        }
-        let target = self.pending_override.as_mut().unwrap();
+        let target = self.pending_override
+            .get_or_insert_with(crate::geometry::tspan::Tspan::default_tspan);
         crate::geometry::tspan::merge_tspan_overrides(target, overrides);
+        self.pending_char_start = Some(self.insertion);
     }
 
     pub fn clear_pending_override(&mut self) {
@@ -1274,6 +1272,7 @@ mod tests {
         use crate::geometry::tspan::Tspan;
         let mut s = session("hello");
         s.set_pending_override(&bold_pending());
+        s.insert("x");
         let italic = Tspan {
             font_style: Some("italic".into()),
             ..Tspan::default_tspan()
@@ -1282,8 +1281,8 @@ mod tests {
         let p = s.pending_override.as_ref().expect("pending");
         assert_eq!(p.font_weight.as_deref(), Some("bold"));
         assert_eq!(p.font_style.as_deref(), Some("italic"));
-        // Anchor is not moved by the second call.
-        assert_eq!(s.pending_char_start, Some(0));
+        // The letters after the second call: the `x` has what waited before it.
+        assert_eq!(s.pending_char_start, Some(1));
     }
 
     #[test]

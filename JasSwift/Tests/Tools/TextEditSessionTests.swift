@@ -352,12 +352,13 @@ private func boldPending() -> Tspan {
 @Test func setPendingOverrideMergesAcrossCalls() {
     let s = session("hello")
     s.setPendingOverride(boldPending())
+    s.insert("x")
     s.setPendingOverride(Tspan(fontStyle: "italic"))
     let p = s.pendingOverride!
     #expect(p.fontWeight == "bold")
     #expect(p.fontStyle == "italic")
-    // Anchor is not moved by the second call.
-    #expect(s.pendingCharStart == 0)
+    // The letters after the second call: the `x` has what waited before it.
+    #expect(s.pendingCharStart == 1)
 }
 
 @Test func setInsertionToDifferentPositionClearsPending() {
@@ -531,10 +532,8 @@ private func row636ToolContext(model: Model, ctrl: Controller) -> ToolContext {
     guard case .text(let afterBold) = model.document.getElement([0, 0]) else {
         Issue.record("expected Text"); return
     }
-    let coloredTspans = applyOverridesToTspanRange(
-        afterBold.tspans, charStart: lo, charEnd: hi,
-        overrides: Tspan(id: 0, content: "", fill: red),
-        elem: .text(afterBold))
+    let coloredTspans = writeOnLetters(
+        afterBold.tspans, charStart: lo, charEnd: hi, elem: .text(afterBold)) { $0.fill = red }
     model.setDocumentForTest(model.document.replaceElement([0, 0], with: .text(afterBold.withTspans(coloredTspans))))
 
     guard case .text(let finalText) = model.document.getElement([0, 0]) else {
@@ -600,10 +599,8 @@ private func row636ToolContext(model: Model, ctrl: Controller) -> ToolContext {
     #expect(session.selectionRange == (1, 6))
     let blue = TspanFill.paint(Fill(color: Color(r: 0, g: 0, b: 1)))
     let (eLo, eHi) = session.selectionRange
-    let coloredEmoji = applyOverridesToTspanRange(
-        afterB.tspans, charStart: eLo, charEnd: eHi,
-        overrides: Tspan(id: 0, content: "", fill: blue),
-        elem: .text(afterB))
+    let coloredEmoji = writeOnLetters(
+        afterB.tspans, charStart: eLo, charEnd: eHi, elem: .text(afterB)) { $0.fill = blue }
     #expect(coloredEmoji.map(\.content) == ["a", emoji, "b"])
     #expect(coloredEmoji[0].fill == nil)
     #expect(coloredEmoji[1].fill == blue)

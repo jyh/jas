@@ -1878,100 +1878,6 @@ private let characterPanelKeys: Set<String> = [
 /// Called after any write to a character-panel key so the two
 /// surfaces (in-panel controls and the selected element) stay in
 /// sync.
-/// Build a `Tspan` override template from the Character panel state
-/// that forces every panel-scoped field onto the targeted tspans
-/// regardless of the element-level defaults. Used by the per-range
-/// Character-panel write path. Scope matches
-/// `buildPanelPendingTemplate`: font-family, font-size, font-weight,
-/// font-style, text-decoration, text-transform, font-variant,
-/// xml-lang, rotate.
-///
-/// Unlike the pending template, this builder does NOT diff against
-/// element values — clicking Regular with a bold range should clear
-/// the bold explicitly, which requires emitting `"normal"`, not
-/// "nothing changed".
-func buildPanelFullOverrides(_ panel: [String: Any], base: CharacterAttrs? = nil) -> Tspan {
-    let fontFamily = (panel["font_family"] as? String) ?? "sans-serif"
-    let fontSize = jsonNumber(panel["font_size"]) ?? 12.0
-    var fw: String? = nil
-    var fst: String? = nil
-    if let style = panel["style_name"] as? String {
-        switch style.trimmingCharacters(in: .whitespaces) {
-        case "Regular":       fw = "normal"; fst = "normal"
-        case "Italic":        fw = "normal"; fst = "italic"
-        case "Bold":          fw = "bold";   fst = "normal"
-        case "Bold Italic", "Italic Bold": fw = "bold"; fst = "italic"
-        default: break
-        }
-    }
-    let underline = jsonBool(panel["underline"]) ?? false
-    let strikethrough = jsonBool(panel["strikethrough"]) ?? false
-    let td: [String] = textDecorationWithFlags(
-        existing: base?.textDecoration ?? "",
-        underline: underline,
-        strikethrough: strikethrough
-    )
-    .split(whereSeparator: { $0.isWhitespace })
-    .map(String.init)
-    .filter { $0 != "none" && !$0.isEmpty }
-    let allCaps = jsonBool(panel["all_caps"]) ?? false
-    let smallCaps = jsonBool(panel["small_caps"]) ?? false
-    let tt: String = {
-        if allCaps { return "uppercase" }
-        guard let b = base else { return "" }
-        return b.textTransform == "uppercase" ? "" : b.textTransform
-    }()
-    let fv: String = {
-        if smallCaps && !allCaps { return "small-caps" }
-        guard let b = base else { return "" }
-        return b.fontVariant == "small-caps" ? "" : b.fontVariant
-    }()
-    let lang = panel["language"] as? String ?? ""
-    let rot = jsonNumber(panel["character_rotation"]) ?? 0.0
-    // Leading → line_height (pt). Always emitted; identity-omission TBD.
-    let leading = jsonNumber(panel["leading"]) ?? (fontSize * 1.2)
-    // Tracking → letter_spacing (em); sub-4dp rounds to +0.0 (Item 269/271).
-    let tracking = jsonNumber(panel["tracking"]) ?? 0.0
-    let rawLs = tracking / 1000.0
-    let letterSpacing = abs(rawLs) < 0.00005 ? 0.0 : rawLs
-    // Super/sub on a range can't ride as a "super"/"sub" keyword on
-    // the tspan (Tspan.baselineShift is Double pt only), so encode the
-    // same visual the canvas applies at element level: shrink fontSize
-    // to 70%, shift baseline by ±35%/20% of the parent fontSize.
-    // Numeric baseline_shift wins when super/sub is off; unreadable
-    // element shifts (4px/30%) stay untouched when numeric shift is 0 (Item 271).
-    let superOn = jsonBool(panel["superscript"]) ?? false
-    let subOn = jsonBool(panel["subscript"]) ?? false
-    let bsNum = jsonNumber(panel["baseline_shift"]) ?? 0.0
-    let effFontSize: Double = (superOn || subOn) ? fontSize * 0.7 : fontSize
-    // + = up (CHARACTER.md:434, CanvasSubwindow.swift:434/1419/1610/2356,
-    // Rust build_panel_full_overrides, and Swift caret route — Item 288).
-    let baselineShift: Double? = {
-        if superOn { return fontSize * 0.35 }
-        if subOn { return -fontSize * 0.20 }
-        if bsNum == 0.0, let b = base, !isKnownBaselineShift(b.baselineShift) {
-            return nil
-        }
-        return bsNum == 0.0 ? 0.0 : bsNum
-    }()
-    // Anti-aliasing → jas_aa_mode. "Sharp" / empty are the defaults.
-    let aaRaw = (panel["anti_aliasing"] as? String) ?? "Sharp"
-    let aaMode = (aaRaw == "Sharp" || aaRaw.isEmpty) ? "" : aaRaw
-    return Tspan(
-        id: 0, content: "",
-        baselineShift: baselineShift,
-        fontFamily: fontFamily, fontSize: effFontSize,
-        fontStyle: fst, fontVariant: fv,
-        fontWeight: fw,
-        jasAaMode: aaMode,
-        letterSpacing: letterSpacing,
-        lineHeight: leading,
-        rotate: rot,
-        textDecoration: td,
-        textTransform: tt,
-        xmlLang: lang)
-}
-
 /// Drop any tspan override field that matches the parent element's
 /// effective value (TSPAN.md "Character attribute writes (from
 /// panels)" step 3). After this pass, the tspan only retains
@@ -2085,200 +1991,29 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     return out
 }
 
-/// Apply `overrides` to every tspan covered by `[charStart, charEnd)`
-/// of `tspans`. Runs TSPAN.md's per-range algorithm: splitTspanRange
-/// to isolate the targeted tspans, mergeTspanOverrides to copy the
-/// override fields onto each one, mergeTspans to collapse adjacent-
-/// equal tspans. If `elem` is supplied, runs identity-omission
-/// (TSPAN.md step 3) between the merge-overrides and merge steps so
-/// fields matching the parent's effective value get dropped.
-func applyOverridesToTspanRange(
-    _ tspans: [Tspan], charStart: Int, charEnd: Int, overrides: Tspan,
-    elem: Element? = nil
+/// Change the letters `[charStart, charEnd)`: each piece of them is split off,
+/// given to `write`, left without what is the text's own in any case, and
+/// joined again with a neighbour that is the same. TSPAN.md, "Character
+/// attribute writes (from panels)". Rust `write_on_letters`.
+func writeOnLetters(
+    _ tspans: [Tspan], charStart: Int, charEnd: Int, elem: Element,
+    _ write: (inout Tspan) -> Void
 ) -> [Tspan] {
     // An empty, inverted, or OVERRUNNING range passes through unchanged. The
     // range comes from the live edit session and the tspans from the
     // document, and `splitTspanRange` preconditions on an overrun, so a
-    // document shortened under a session would trap here. Twin: Rust
-    // `apply_overrides_to_tspan_range_with_elem`.
+    // document shortened under a session would trap here.
     let total = tspans.reduce(0) { $0 + $1.content.unicodeScalars.count }
     guard charStart < charEnd, charEnd <= total else { return tspans }
-    let (split, first, last) = splitTspanRange(tspans,
-                                                 charStart: charStart,
-                                                 charEnd: charEnd)
+    let (split, first, last) = splitTspanRange(tspans, charStart: charStart, charEnd: charEnd)
     guard let f = first, let l = last else { return split }
     var out = split
     // Not a paragraph's marker inside the range: it is empty.
     for i in f...l where !out[i].content.isEmpty {
-        var merged = mergeTspanOverrides(out[i], overrides)
-        if let e = elem {
-            merged = identityOmitTspan(merged, e)
-        }
-        out[i] = merged
+        write(&out[i])
+        out[i] = identityOmitTspan(out[i], elem)
     }
     return mergeTspans(out)
-}
-
-/// Build a `Tspan` override template from the Character panel state
-/// that contains only the fields where the panel differs from the
-/// currently-edited element. Returns `nil` when everything matches.
-/// Scope (Phase 3 MVP, mirrors Rust 390513e): font-family, font-size,
-/// font-weight, font-style, text-decoration, text-transform,
-/// font-variant, xml-lang, rotate. Complex attributes (baseline-shift
-/// with super/sub, kerning modes, scales, line-height) aren't yet
-/// supported as pending overrides and are left out of the template.
-func buildPanelPendingTemplate(_ panel: [String: Any], _ elem: Element) -> Tspan? {
-    let (elemFF, elemFS, elemFW, elemFSt, elemTD, elemTT, elemFV, elemXL,
-         elemRot, elemLH, elemLS, elemBS, elemAA):
-        (String, Double, String, String, String, String, String, String,
-         String, String, String, String, String)
-    switch elem {
-    case .text(let t):
-        (elemFF, elemFS, elemFW, elemFSt, elemTD, elemTT, elemFV, elemXL,
-         elemRot, elemLH, elemLS, elemBS, elemAA) =
-            (t.fontFamily, t.fontSize, t.fontWeight, t.fontStyle,
-             t.textDecoration, t.textTransform, t.fontVariant,
-             t.xmlLang, t.rotate, t.lineHeight, t.letterSpacing,
-             t.baselineShift, t.aaMode)
-    case .textPath(let tp):
-        (elemFF, elemFS, elemFW, elemFSt, elemTD, elemTT, elemFV, elemXL,
-         elemRot, elemLH, elemLS, elemBS, elemAA) =
-            (tp.fontFamily, tp.fontSize, tp.fontWeight, tp.fontStyle,
-             tp.textDecoration, tp.textTransform, tp.fontVariant,
-             tp.xmlLang, tp.rotate, tp.lineHeight, tp.letterSpacing,
-             tp.baselineShift, tp.aaMode)
-    default:
-        return nil
-    }
-    var any = false
-    var fontFamily: String? = nil
-    var fontSize: Double? = nil
-    var fontWeight: String? = nil
-    var fontStyle: String? = nil
-    var textDecoration: [String]? = nil
-    var textTransform: String? = nil
-    var fontVariant: String? = nil
-    var xmlLang: String? = nil
-    var rotate: Double? = nil
-    var lineHeight: Double? = nil
-    var letterSpacing: Double? = nil
-    var baselineShift: Double? = nil
-    var jasAaMode: String? = nil
-
-    if let v = panel["font_family"] as? String, v != elemFF {
-        fontFamily = v; any = true
-    }
-    if let v = jsonNumber(panel["font_size"]),
-       abs(v - elemFS) > 1e-6 {
-        fontSize = v; any = true
-    }
-    if let style = panel["style_name"] as? String {
-        let (fw, fst): (String?, String?) = {
-            switch style.trimmingCharacters(in: .whitespaces) {
-            case "Regular":      return ("normal", "normal")
-            case "Italic":       return ("normal", "italic")
-            case "Bold":         return ("bold",   "normal")
-            case "Bold Italic", "Italic Bold": return ("bold", "italic")
-            default: return (nil, nil)
-            }
-        }()
-        if let fw = fw, fw != elemFW { fontWeight = fw; any = true }
-        if let fst = fst, fst != elemFSt { fontStyle = fst; any = true }
-    }
-    // text-decoration: preserve foreign element tokens (e.g. `overline`)
-    // via `textDecorationWithFlags`, splitting on whitespace (Item 271).
-    let underline = jsonBool(panel["underline"]) ?? false
-    let strikethrough = jsonBool(panel["strikethrough"]) ?? false
-    let panelTdOrdered: [String] = textDecorationWithFlags(
-        existing: elemTD,
-        underline: underline,
-        strikethrough: strikethrough
-    )
-    .split(whereSeparator: { $0.isWhitespace })
-    .map(String.init)
-    .filter { $0 != "none" && !$0.isEmpty }
-    let panelTd = panelTdOrdered.sorted()
-    let elemTdParsed: [String] = elemTD
-        .split(whereSeparator: { $0.isWhitespace })
-        .map(String.init)
-        .filter { $0 != "none" && !$0.isEmpty }
-        .sorted()
-    if panelTd != elemTdParsed {
-        textDecoration = panelTdOrdered; any = true
-    }
-    // text-transform: preserve foreign values (e.g. `lowercase`/`capitalize`).
-    let allCaps = jsonBool(panel["all_caps"]) ?? false
-    let tt = allCaps ? "uppercase" : (elemTT == "uppercase" ? "" : elemTT)
-    if tt != elemTT { textTransform = tt; any = true }
-    // font-variant: preserve foreign values (e.g. `petite-caps`).
-    let smallCaps = jsonBool(panel["small_caps"]) ?? false
-    let fv = (smallCaps && !allCaps) ? "small-caps" : (elemFV == "small-caps" ? "" : elemFV)
-    if fv != elemFV { fontVariant = fv; any = true }
-    if let v = panel["language"] as? String, v != elemXL {
-        xmlLang = v; any = true
-    }
-    // Character rotation: Double on the panel, string on the element.
-    let rot = jsonNumber(panel["character_rotation"]) ?? 0.0
-    let rotStr = rot == 0.0 ? "" : _fmtNum(rot)
-    if rotStr != elemRot {
-        rotate = rot == 0.0 ? nil : rot
-        if rotate != nil { any = true }
-    }
-    // Leading → line_height (pt). Element stores as CSS length
-    // string; empty round-trips to auto (120% of font_size).
-    let leading = jsonNumber(panel["leading"])
-    let elemLhVal = _parsePtValue(elemLH) ?? (elemFS * 1.2)
-    if let leading = leading, abs(leading - elemLhVal) > 1e-6 {
-        lineHeight = leading; any = true
-    }
-    // Tracking → letter_spacing (em). Leave untouched element letter-spacing
-    // alone (including sub-4dp values on unrelated presses); when changed,
-    // clamp sub-4dp values to +0.0 (Item 269/271).
-    let tracking = jsonNumber(panel["tracking"]) ?? 0.0
-    let elemTracking = (_parseEmValue(elemLS) ?? 0.0) * 1000.0
-    if abs(tracking - elemTracking) > 1e-6 {
-        let rawLs = tracking / 1000.0
-        let panelLs = abs(rawLs) < 0.00005 ? 0.0 : rawLs
-        let elemLsVal = elemTracking / 1000.0
-        if abs(panelLs - elemLsVal) > 1e-9 {
-            letterSpacing = panelLs; any = true
-        }
-    }
-    // Baseline shift numeric: preserve unreadable element shifts (4px/30%)
-    // when numeric shift is 0 and super/sub are off (Item 271).
-    let superOn = jsonBool(panel["superscript"]) ?? false
-    let subOn = jsonBool(panel["subscript"]) ?? false
-    if !superOn && !subOn {
-        let bs = jsonNumber(panel["baseline_shift"]) ?? 0.0
-        if bs != 0.0 || isKnownBaselineShift(elemBS) {
-            let elemBsVal = _parsePtValue(elemBS) ?? 0.0
-            if abs(bs - elemBsVal) > 1e-6 {
-                baselineShift = bs; any = true
-            }
-        }
-    }
-    // Anti-aliasing → jas_aa_mode.
-    let aaRaw = (panel["anti_aliasing"] as? String) ?? "Sharp"
-    let aaMode = (aaRaw == "Sharp" || aaRaw.isEmpty) ? "" : aaRaw
-    if aaMode != elemAA {
-        jasAaMode = aaMode; any = true
-    }
-
-    if !any { return nil }
-    return Tspan(
-        id: 0, content: "",
-        baselineShift: baselineShift,
-        fontFamily: fontFamily, fontSize: fontSize,
-        fontStyle: fontStyle, fontVariant: fontVariant,
-        fontWeight: fontWeight,
-        jasAaMode: jasAaMode,
-        letterSpacing: letterSpacing,
-        lineHeight: lineHeight,
-        rotate: rotate,
-        textDecoration: textDecoration,
-        textTransform: textTransform,
-        xmlLang: xmlLang
-    )
 }
 
 /// Parse a CSS pt-length ("5pt") into a Double. Empty → nil.
@@ -2325,102 +2060,41 @@ func applyCharacterPanelToSelection(
 ) {
     // A field owning no element attribute must not reach the document.
     guard let group = CharacterEditGroup.fromField(edited) else { return }
-    applyCharacterPanelGroupToSelection(store: store, controller: controller,
-                                        group: group)
-}
 
-private func applyCharacterPanelGroupToSelection(
-    store: StateStore, controller: Controller, group: CharacterEditGroup
-) {
-    // Caret-only edit session: prime the session's pending override so
-    // the next-typed character picks up the new attrs, then return
-    // WITHOUT rewriting the element. A bare caret has no character range
-    // to restyle, so the panel click is purely "set the next-typed
-    // style"; the existing text in the element is left untouched.
-    // Mirrors Rust apply_character_panel_to_selection's caret route,
-    // which returns early after priming the pending override.
-    if let session = controller.model.currentEditSession,
-       !session.hasSelection {
-        var p = store.getPanelState("character_panel_content")
+    // While a text is being typed in, the press is for a part of it: the
+    // letters selected, or, at a bare caret, the letter typed next. The law is
+    // the whole text's, asked with what each piece is drawn with (CHARACTER.md,
+    // The same law on a part of a text).
+    if let session = controller.model.currentEditSession {
+        // A group no piece can hold writes nothing, not even an undo step.
+        guard group.writesTspanField else { return }
         let doc = controller.model.document
-        if pathIsValid(doc, session.path) {
-            let elem = doc.getElement(session.path)
-            // The group's SIBLING fields come from the element here too (see
-            // characterPanelWithElementSiblings), so priming the next-typed
-            // character cannot drop a decoration token the element has.
-            // Restricting the template to the edited group is banked in
-            // CHARACTER.md's follow-ups: replacing the WHOLE template is this
-            // route's existing semantic.
-            if let base = CharacterAttrs(element: elem) {
-                p = characterPanelWithElementSiblings(p, base: base, group: group)
-            }
-            let template = buildPanelPendingTemplate(p, elem)
-            // Preserve any pending fill override from the Color panel (TSPAN.md,
-            // Row 623): the Character panel owns typographic fields, not fill.
-            let preservedFill = session.pendingOverride?.fill
-            session.clearPendingOverride()
-            if let tpl = template {
-                let merged = (tpl.fill == nil && preservedFill != nil)
-                    ? mergeFields(tpl, fill: preservedFill)
-                    : tpl
-                session.setPendingOverride(merged)
-            } else if let fill = preservedFill {
-                session.setPendingOverride(mergeFields(Tspan.defaultTspan(), fill: fill))
-            }
+        guard pathIsValid(doc, session.path) else { return }
+        let elem = doc.getElement(session.path)
+        guard let base = CharacterAttrs(element: elem) else { return }
+        let pieces: [Tspan]
+        let holding: ([Tspan]) -> Element
+        switch elem {
+        case .text(let t): pieces = t.tspans; holding = { .text(t.withTspans($0)) }
+        case .textPath(let tp): pieces = tp.tspans; holding = { .textPath(tp.withTspans($0)) }
+        default: return
+        }
+        guard session.hasSelection else {
+            let lands = pieceALetterJoins(pieces, session.insertion).map { attrsOver(base, $0) } ?? base
+            var letter = session.pendingOverride ?? Tspan.defaultTspan()
+            let drawn = attrsOver(lands, letter)
+            pressOnPiece(&letter, drawn: drawn, store: store, group: group)
+            session.setPendingOverride(letter)
             return
         }
-    }
-
-    // Per-range write: when the active edit session has a range
-    // selection, apply the panel state to that range only via
-    // splitTspanRange + mergeTspanOverrides + mergeTspans. The
-    // rest of the edited element is left untouched.
-    if let session = controller.model.currentEditSession,
-       session.hasSelection {
-        // A group with no tspan-level representation can express nothing on a
-        // range, so it must not push an undo step that changes nothing — the
-        // same clause a UI-only field gets.
-        if !group.writesTspanField { return }
-        var p = store.getPanelState("character_panel_content")
-        let doc = controller.model.document
-        if pathIsValid(doc, session.path) {
-            let elem = doc.getElement(session.path)
-            let (lo, hi) = session.selectionRange
-            // Field-scoped here too: build the panel's override template,
-            // then clear every field outside the edited group so
-            // mergeTspanOverrides leaves the range's other attributes alone.
-            // Without the restriction a Tracking edit on a selected range
-            // stamped the panel's family / size / weight / decoration over
-            // it — the same clobber as the whole-element route. The edited
-            // group's SIBLING fields come from the ELEMENT, never from panel
-            // state (characterPanelWithElementSiblings).
-            let baseOpt = CharacterAttrs(element: elem)
-            if let base = baseOpt {
-                p = characterPanelWithElementSiblings(p, base: base, group: group)
-            }
-            let overrides = restrictTspanOverrides(buildPanelFullOverrides(p, base: baseOpt),
-                                                   to: group)
-            let newElem: Element?
-            switch elem {
-            case .text(let t):
-                let newTspans = applyOverridesToTspanRange(
-                    t.tspans, charStart: lo, charEnd: hi,
-                    overrides: overrides, elem: elem)
-                newElem = .text(t.withTspans(newTspans))
-            case .textPath(let tp):
-                let newTspans = applyOverridesToTspanRange(
-                    tp.tspans, charStart: lo, charEnd: hi,
-                    overrides: overrides, elem: elem)
-                newElem = .textPath(tp.withTspans(newTspans))
-            default:
-                newElem = nil
-            }
-            if let ne = newElem {
-                // controller.setDocument -> editDocument self-brackets one step.
-                controller.setDocument(doc.replaceElement(session.path, with: ne))
-            }
-            return
+        let (lo, hi) = session.selectionRange
+        let pressed = writeOnLetters(pieces, charStart: lo, charEnd: hi, elem: elem) { piece in
+            let drawn = attrsOver(base, piece)
+            pressOnPiece(&piece, drawn: drawn, store: store, group: group)
         }
+        // controller.setDocument -> editDocument self-brackets one step.
+        controller.setDocument(doc.replaceElement(session.path, with: holding(pressed)))
+        return
     }
 
     // Whole-element route. PER ELEMENT: the group's attributes come from
@@ -3216,22 +2890,6 @@ public func notifyPanelStateChanged(
     default:
         break
     }
-}
-
-/// Format a number for CSS length / value output: integers have no
-/// decimal, fractions drop trailing zeros. Matches the Rust
-/// `fmt_num` helper.
-/// Internal rather than private so `R9GuardedCastTests` can hold it to that
-/// mirror. (A verbatim second copy of CharacterPanelSync's `fmtNum`.)
-func _fmtNum(_ n: Double) -> String {
-    // saturatingInt mirrors Rust's `n as i64` — see fmtNum (risk R9).
-    if n == n.rounded(.towardZero) {
-        return String(saturatingInt(n))
-    }
-    var s = String(format: "%.4f", n)
-    while s.hasSuffix("0") { s.removeLast() }
-    if s.hasSuffix(".") { s.removeLast() }
-    return s
 }
 
 // MARK: - Align panel
