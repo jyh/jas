@@ -3250,7 +3250,7 @@ public class Controller {
         var copyPaths: [ElementPath] = []
         var insertedPaths: [ElementPath] = []
         var seenTargets: Set<ElementPath> = []
-        var normalized: [(ElementPath, SelectionKind)] = []
+        var normalized: [ElementPath] = []
         for es in sourceSelection {
             guard origDoc.tryGetElement(es.path) != nil else { continue }
             let targetPath = origDoc.deletionTarget(es.path)
@@ -3259,17 +3259,19 @@ public class Controller {
                 let parent = Array(targetPath.dropLast())
                 guard origDoc.tryGetElement(parent)?.members != nil else { continue }
             }
-            let kind: SelectionKind = (targetPath != es.path) ? .all : es.kind
-            normalized.append((targetPath, kind))
+            normalized.append(targetPath)
         }
         // Sort paths in reverse so insertions don't shift the sources not yet read.
-        normalized.sort { $1.0.lexicographicallyPrecedes($0.0) }
-        for (targetPath, kind) in normalized {
+        normalized.sort { $1.lexicographicallyPrecedes($0) }
+        // A copy goes as a whole, however its source was chosen (SELECTION.md
+        // Copy / Alt+drag): moving by `es.kind` bent the copy on the first
+        // frame while every later move translated all of it.
+        for targetPath in normalized {
             guard let elem = origDoc.tryGetElement(targetPath) else { continue }
-            let (ldx, ldy) = documentDeltaToLocal(origDoc, targetPath, dx: dx, dy: dy, elem, kind)
+            let (ldx, ldy) = documentDeltaToLocal(origDoc, targetPath, dx: dx, dy: dy, elem, .all)
             // A copy must not inherit the source's stable id (no two
             // elements may share an identity); it is born id-less.
-            let copied = elem.moveControlPoints(kind, dx: ldx, dy: ldy).clearingIds()
+            let copied = elem.moveControlPoints(.all, dx: ldx, dy: ldy).clearingIds()
             doc = doc.insertElementAfter(targetPath, element: copied)
             var copyPath = targetPath
             copyPath[copyPath.count - 1] += 1

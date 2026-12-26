@@ -1758,7 +1758,7 @@ class Controller:
         copy_paths: list[ElementPath] = []
         inserted_paths: list[ElementPath] = []
         seen_targets: set[ElementPath] = set()
-        normalized: list[tuple[ElementPath, object]] = []
+        normalized: list[ElementPath] = []
         for es in source_selection:
             if doc.get_element_opt(es.path) is None:
                 continue
@@ -1768,17 +1768,20 @@ class Controller:
             if len(target_path) > 1 and not isinstance(doc.get_element_opt(target_path[:-1]), Group):
                 continue
             seen_targets.add(target_path)
-            kind = selection_all() if target_path != es.path else es.kind
-            normalized.append((target_path, kind))
+            normalized.append(target_path)
         # Sort paths in reverse so insertions don't shift the SOURCE paths
         # still to be walked.
-        normalized.sort(key=lambda item: item[0], reverse=True)
-        for target_path, kind in normalized:
+        normalized.sort(reverse=True)
+        # A copy goes as a whole, however its source was chosen (SELECTION.md
+        # Copy / Alt+drag): moved by es.kind, the first frame of an Alt-drag
+        # of some anchors bent the copy and every later one moved all of it.
+        whole = selection_all()
+        for target_path in normalized:
             elem = doc.get_element_opt(target_path)
             if elem is None:
                 continue
-            ldx, ldy = _document_delta_to_local(doc, target_path, dx, dy, elem, kind)
-            copied = move_control_points(elem, kind, ldx, ldy)
+            ldx, ldy = _document_delta_to_local(doc, target_path, dx, dy, elem, whole)
+            copied = move_control_points(elem, whole, ldx, ldy)
             # A copy must not inherit the source's stable id (no two elements
             # may share an identity); it is born id-less.
             copied = clear_ids(copied)

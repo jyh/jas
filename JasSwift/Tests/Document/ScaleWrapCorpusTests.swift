@@ -504,4 +504,62 @@ struct ScaleWrapCorpusTests {
                     "\(name): moved by (\(gdx), \(gdy)), expected (\(dx), \(dy))")
         }
     }
+
+    @Test func copySelectionWholeCorpus() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("test_fixtures")
+            .appendingPathComponent("algorithms/copy_selection_whole.json")
+        let data = try Data(contentsOf: url)
+        let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cases = try #require(corpus["cases"] as? [[String: Any]])
+        for tc in cases {
+            let name = try #require(tc["name"] as? String)
+            let selPath = try #require((tc["select_path"] as? [NSNumber])?.map { $0.intValue })
+            var copyPath = selPath
+            copyPath[copyPath.count - 1] += 1
+            let cps = try #require((tc["partial_cps"] as? [NSNumber])?.map { $0.intValue })
+            let dx1 = try #require((tc["dx1"] as? NSNumber)?.doubleValue)
+            let dy1 = try #require((tc["dy1"] as? NSNumber)?.doubleValue)
+            let dx2 = try #require((tc["dx2"] as? NSNumber)?.doubleValue)
+            let dy2 = try #require((tc["dy2"] as? NSNumber)?.doubleValue)
+            let baseDoc = svgToDocument(try #require(tc["svg"] as? String))
+            let origElem = try #require(baseDoc.tryGetElement(selPath))
+
+            let mSplit = Model(document: baseDoc.replacing(selection: [
+                ElementSelection(path: selPath, kind: .partial(SortedCps(cps)))
+            ]))
+            let cSplit = Controller(model: mSplit)
+            cSplit.copySelection(dx: dx1, dy: dy1)
+            cSplit.moveSelection(dx: dx2, dy: dy2)
+            #expect(mSplit.document.tryGetElement(selPath) == origElem, "\(name): split moved original")
+            let copySplit = try #require(mSplit.document.tryGetElement(copyPath))
+
+            let mOne = Model(document: baseDoc.replacing(selection: [
+                ElementSelection(path: selPath, kind: .partial(SortedCps(cps)))
+            ]))
+            let cOne = Controller(model: mOne)
+            cOne.copySelection(dx: dx1 + dx2, dy: dy1 + dy2)
+            #expect(mOne.document.tryGetElement(selPath) == origElem, "\(name): one moved original")
+            let copyOne = try #require(mOne.document.tryGetElement(copyPath))
+
+            let mAll = Model(document: baseDoc.replacing(selection: [ElementSelection.all(selPath)]))
+            let cAll = Controller(model: mAll)
+            cAll.copySelection(dx: dx1 + dx2, dy: dy1 + dy2)
+            #expect(mAll.document.tryGetElement(selPath) == origElem, "\(name): all moved original")
+            let copyAll = try #require(mAll.document.tryGetElement(copyPath))
+
+            #expect(copyOne == copyAll, "\(name): partial copy(dx1+dx2) != whole copy")
+            let cpsSplit = copySplit.controlPointPositions
+            let cpsAll = copyAll.controlPointPositions
+            #expect(cpsSplit.count == cpsAll.count, "\(name): cp count \(cpsSplit.count) != \(cpsAll.count)")
+            for (i, (sp, ap)) in zip(cpsSplit, cpsAll).enumerated() {
+                #expect(
+                    abs(sp.0 - ap.0) < 1e-9 && abs(sp.1 - ap.1) < 1e-9,
+                    "\(name): cp[\(i)] (\(sp.0), \(sp.1)) != (\(ap.0), \(ap.1))"
+                )
+            }
+        }
+    }
 }

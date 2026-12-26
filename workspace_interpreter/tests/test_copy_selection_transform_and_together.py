@@ -20,11 +20,11 @@ JAS_DIR = os.path.join(REPO_ROOT, "jas")
 if JAS_DIR not in sys.path:
     sys.path.insert(0, JAS_DIR)
 
-from document.controller import _accumulated_transform
-from document.document import ElementSelection, Selection
+from document.controller import Controller, _accumulated_transform
+from document.document import ElementSelection, Selection, selection_partial
 from document.model import Model
 from document.op_apply import op_apply
-from geometry.element import aabb_through
+from geometry.element import aabb_through, control_points
 from geometry.live import resolver_from_document
 from geometry.svg import svg_to_document
 import workspace_interpreter.effects as effects
@@ -95,3 +95,63 @@ def test_copy_selection_transform_and_together_corpus():
         assert abs(got_dx - dx) < 1e-3 and abs(got_dy - dy) < 1e-3, (
             f"{name}: moved by ({got_dx:.3f}, {got_dy:.3f}), expected ({dx}, {dy})"
         )
+
+
+WHOLE_CORPUS_PATH = os.path.join(
+    REPO_ROOT, "test_fixtures", "algorithms", "copy_selection_whole.json"
+)
+
+
+def test_copy_selection_whole_corpus():
+    with open(WHOLE_CORPUS_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+
+    for case in data["cases"]:
+        name = case["name"]
+        sel_path = tuple(case["select_path"])
+        copy_path = sel_path[:-1] + (sel_path[-1] + 1,)
+        cps = list(case["partial_cps"])
+        dx1, dy1 = float(case["dx1"]), float(case["dy1"])
+        dx2, dy2 = float(case["dx2"]), float(case["dy2"])
+        doc = svg_to_document(case["svg"])
+        orig_elem = doc.get_element(sel_path)
+
+        # Road A: partial selection -> copy(dx1, dy1) -> move(dx2, dy2)
+        m_split = Model(document=dataclasses.replace(
+            doc, selection=Selection([ElementSelection(sel_path, selection_partial(cps))])
+        ))
+        c_split = Controller(m_split)
+        c_split.copy_selection(dx1, dy1)
+        c_split.move_selection(dx2, dy2)
+        assert m_split.document.get_element(sel_path) == orig_elem, f"{name}: split moved original"
+        copy_split = m_split.document.get_element(copy_path)
+
+        # Road B: partial selection -> copy(dx1 + dx2, dy1 + dy2)
+        m_one = Model(document=dataclasses.replace(
+            doc, selection=Selection([ElementSelection(sel_path, selection_partial(cps))])
+        ))
+        c_one = Controller(m_one)
+        c_one.copy_selection(dx1 + dx2, dy1 + dy2)
+        assert m_one.document.get_element(sel_path) == orig_elem, f"{name}: one moved original"
+        copy_one = m_one.document.get_element(copy_path)
+
+        # Road C: whole selection -> copy(dx1 + dx2, dy1 + dy2)
+        m_all = Model(document=dataclasses.replace(
+            doc, selection=Selection([ElementSelection.all(sel_path)])
+        ))
+        c_all = Controller(m_all)
+        c_all.copy_selection(dx1 + dx2, dy1 + dy2)
+        assert m_all.document.get_element(sel_path) == orig_elem, f"{name}: all moved original"
+        copy_all = m_all.document.get_element(copy_path)
+
+        assert copy_one == copy_all, f"{name}: partial copy(dx1+dx2) != whole copy: {copy_one!r} vs {copy_all!r}"
+        assert type(copy_split) is type(copy_all), (
+            f"{name}: copy(dx1)+move(dx2) changed element type: {type(copy_split).__name__} vs {type(copy_all).__name__}"
+        )
+        cps_split = control_points(copy_split)
+        cps_all = control_points(copy_all)
+        assert len(cps_split) == len(cps_all), f"{name}: cp count {len(cps_split)} != {len(cps_all)}"
+        for i, ((sx, sy), (ax, ay)) in enumerate(zip(cps_split, cps_all)):
+            assert abs(sx - ax) < 1e-9 and abs(sy - ay) < 1e-9, (
+                f"{name}: cp[{i}] ({sx}, {sy}) != ({ax}, {ay})"
+            )
