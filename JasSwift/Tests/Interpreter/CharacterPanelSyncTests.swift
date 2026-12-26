@@ -805,6 +805,37 @@ private func pieces(_ model: Model) -> [Tspan] {
     #expect(model.panelStateVersion == before, "nothing changed")
 }
 
+/// Letters of several sizes show no size, so a cleared Leading takes 120 % of
+/// the text's own; letters of one size, of theirs.
+@MainActor @Test func aClearedLeadingOverSeveralSizesIsTheTextsOwn() throws {
+    let text = Text(x: 20, y: 40, tspans: [Tspan(id: 0, content: "ab", fontSize: 20, lineHeight: 50), Tspan(id: 1, content: "cd")],
+                    fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal",
+                    lineHeight: "50pt", fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+    let panel = try #require(WorkspaceData.load()?.panel(characterPanel))
+    let widget = try #require(WidgetEvent.findWidget(in: panel["content"], id: "ch_leading"))
+    for (hi, want) in [(4, 36.0), (2, 24.0)] {
+        let (model, _) = try typing(text, 0, hi)
+        _ = PanelWidgetEvents(
+            model: model, panelId: characterPanel,
+            scope: ["panel": model.stateStore.getPanelState(characterPanel), "state": model.stateStore.getAll()]
+        ).commit(widget, text: "")
+        #expect(pieces(model).first?.lineHeight == want, "the first \(hi) letters")
+    }
+}
+
+/// A text on a path shows its letters too.
+@MainActor @Test func aRangeOfATextOnAPathIsShown() throws {
+    let model = Model()
+    let tp = TextPath(d: [.moveTo(0, 100), .lineTo(200, 100)],
+                      tspans: [Tspan(id: 0, content: "ab", fontWeight: "bold"), Tspan(id: 1, content: "cd")])
+    model.setDocumentForTest(Document(layers: [Layer(name: "Layer", children: [.textPath(tp)])],
+                                      selectedLayer: 0, selection: [ElementSelection(path: [0, 0])]))
+    let session = TextEditSession(path: [0, 0], target: .textPath, content: "abcd", insertion: 0)
+    model.beginTyping(session)
+    session.setInsertion(2, extend: true)
+    #expect(characterPanelLiveOverrides(model: model)?["style_name"] as? String == "Bold")
+}
+
 /// A menu command over letters that differ leaves the store its numbers.
 @MainActor @Test func aMenuCommandLaysNoBlankOverTheStore() throws {
     let text = Text(x: 20, y: 40, tspans: [Tspan(id: 0, content: "ab", fontSize: 20), Tspan(id: 1, content: "cd")],

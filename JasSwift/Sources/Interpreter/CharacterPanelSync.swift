@@ -854,6 +854,16 @@ private func parseEmAsThousandths(_ s: String) -> Double? {
 /// stored value is not rounded. No number, a blank field.
 func numberInputText(_ value: Double?) -> String { value.map(fmtNum) ?? "" }
 
+/// The number a `number_input` shows. A null is a blank field: letters that
+/// differ have no one size.
+func numberInputValue(_ bound: String?, least: Double, context: [String: Any]) -> Double? {
+    switch bound.map({ evaluate($0, context: context) }) {
+    case .number(let n)?: return n
+    case .null?: return nil
+    default: return least
+    }
+}
+
 /// Trim trailing zeros from a decimal render — integers have no
 /// decimal point. Mirrors Rust's `fmt_num`.
 /// Internal rather than private so `R9GuardedCastTests` can hold it to that

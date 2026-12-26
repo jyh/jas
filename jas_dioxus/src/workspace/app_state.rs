@@ -4211,6 +4211,42 @@ mod character_panel_apply_tests {
                    "a cleared leading restores Auto, not the panel's 14.4pt");
     }
 
+    /// Letters of several sizes show no size, so a cleared Leading takes the
+    /// text's own (CHARACTER.md, The same law on a part of a text).
+    #[test]
+    fn a_cleared_leading_over_several_sizes_is_the_texts_own() {
+        let mut t = text_hello_at_100();
+        t.tspans = [serde_json::json!({"content": "ab", "font_size": 20.0}), serde_json::json!({"content": "cd"})]
+            .iter().map(piece_from).collect();
+        let st = state_with_text_range(t.clone(), 0, 4);
+        assert!(st.shown_character_values()["font_size"].is_null());
+        assert_eq!(st.character_auto_leading(), 36.0, "120% of 30, and not of the panel's 12");
+        assert_eq!(state_with_text_range(t, 0, 2).character_auto_leading(), 24.0, "of the range's 20");
+    }
+
+    /// A text on a path shows its letters too, by its own tool's session.
+    #[test]
+    fn a_range_of_a_text_on_a_path_is_shown() {
+        use crate::geometry::element::{CommonProps, PathCommand, TextPathElem};
+        use crate::tools::tool::ToolKind;
+        let mut tp = TextPathElem::from_string(
+            vec![PathCommand::MoveTo { x: 0.0, y: 100.0 }, PathCommand::LineTo { x: 200.0, y: 100.0 }],
+            "", 0.0, "sans-serif", 16.0, "normal", "normal", "none", None, None, CommonProps::default());
+        tp.tspans = [serde_json::json!({"content": "ab", "font_weight": "bold"}), serde_json::json!({"content": "cd"})]
+            .iter().map(piece_from).collect();
+        let mut st = state_with_element(Element::TextPath(tp), true);
+        st.active_tool = ToolKind::TypeOnPath;
+        let tab = &mut st.tabs[0];
+        (tab.model.zoom_level, tab.model.view_offset_x, tab.model.view_offset_y) = (1.0, 0.0, 0.0);
+        let tool = tab.tools.get_mut(&ToolKind::TypeOnPath).unwrap();
+        tool.on_press(&mut tab.model, 10.0, 100.0, false, false);
+        tool.on_release(&mut tab.model, 10.0, 100.0, false, false);
+        let session = tool.edit_session_mut().expect("the press opened the text");
+        session.set_insertion(0, false);
+        session.set_insertion(2, true);
+        assert_eq!(st.shown_character_values()["style_name"], "Bold");
+    }
+
     #[test]
     fn auto_leading_falls_back_to_the_panel_when_no_text_is_selected() {
         let st = state_with_element(Element::Text(text12()), false);
