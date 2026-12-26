@@ -1215,6 +1215,7 @@ def _ungroup_all(model: Model) -> None:
 def _copy_selection(model: Model) -> None:
     """Copy selected elements to the system clipboard as SVG."""
     from document.document import Document
+    from document.keep_place import keep_place_from_moves
     from geometry.element import Layer
     from geometry.svg import document_to_svg
 
@@ -1223,17 +1224,19 @@ def _copy_selection(model: Model) -> None:
         return
     # Gather selected elements
     elements = []
+    moves = []
     for es in doc.selection:
         try:
             elem = doc.get_element(es.path)
+            moves.append((es.path, (0, len(elements))))
             elements.append(elem)
         except (IndexError, ValueError):
             pass
     if not elements:
         return
-    # Wrap in a minimal document and export as SVG
+    # Wrap in a minimal document, as it stands on the page, and export as SVG
     temp_doc = Document(layers=(Layer(children=tuple(elements)),))
-    svg = document_to_svg(temp_doc)
+    svg = document_to_svg(keep_place_from_moves(doc, temp_doc, moves))
     clipboard = QApplication.clipboard()
     clipboard.setText(svg)
 

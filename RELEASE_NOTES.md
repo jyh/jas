@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A paste lands where its copy stood, in a layer that is moved or scaled too (every app)
+
+**Affects:** Copy, Cut and Paste of a shape in a turned, moved or scaled group, and a paste into a layer that has a transform of its own (many programs write one on every layer).
+
+**Before:** the shape left its group's transform behind and landed elsewhere.
+
+**Now:** what is copied is what stands on the page, and a paste takes out what the layer it lands in wears, so Paste in Place lands on the original. The offset of a plain Paste is measured on the page, not in the layer.
+
+**Not changed:** a paste into a layer without a transform of a shape that no group moves.
+
+**Pinned by** the `paste_into_` cases of `test_fixtures/algorithms/reparent_compose_transform.json`.
+
 ## 2026-12-25 — Saved masks on scaled shapes and live copies match the canvas picture (every app)
 
 **Affects:** a saved SVG containing a masked shape scaled with Scale Strokes on, or an inverted or Clip-off mask on a live copy, a group or layer holding a live copy, or a scaled shape.
