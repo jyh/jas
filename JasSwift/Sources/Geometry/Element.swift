@@ -1492,11 +1492,13 @@ public func closedPathTwins(_ d: [PathCommand]) -> [(Int, Int)] {
         case .moveTo(let x, let y):
             start = (anchorIdx, x, y)
             end = (x, y)
-        case .lineTo(let x, let y), .curveTo(_, _, _, _, let x, let y):
+        case .lineTo(let x, let y),
+             .curveTo(_, _, _, _, let x, let y),
+             .smoothCurveTo(_, _, let x, let y),
+             .quadTo(_, _, let x, let y),
+             .smoothQuadTo(let x, let y),
+             .arcTo(_, _, _, _, _, let x, let y):
             end = (x, y)
-        default:
-            // An anchor whose endpoint the mover does not move can never be a twin.
-            end = (.nan, .nan)
         }
         last = (anchorIdx, end.0, end.1)
         anchorIdx += 1
@@ -1504,51 +1506,97 @@ public func closedPathTwins(_ d: [PathCommand]) -> [(Int, Int)] {
     return out
 }
 
+fileprivate func translatePathCommandsList(
+    _ d: [PathCommand], dx: Double, dy: Double
+) -> [PathCommand] {
+    d.map { cmd in
+        switch cmd {
+        case .moveTo(let x, let y): return .moveTo(x + dx, y + dy)
+        case .lineTo(let x, let y): return .lineTo(x + dx, y + dy)
+        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            return .curveTo(
+                x1: x1 + dx, y1: y1 + dy,
+                x2: x2 + dx, y2: y2 + dy,
+                x: x + dx, y: y + dy)
+        case .smoothCurveTo(let x2, let y2, let x, let y):
+            return .smoothCurveTo(
+                x2: x2 + dx, y2: y2 + dy,
+                x: x + dx, y: y + dy)
+        case .quadTo(let x1, let y1, let x, let y):
+            return .quadTo(
+                x1: x1 + dx, y1: y1 + dy,
+                x: x + dx, y: y + dy)
+        case .smoothQuadTo(let x, let y): return .smoothQuadTo(x + dx, y + dy)
+        case .arcTo(let rx, let ry, let rot, let la, let sw, let x, let y):
+            return .arcTo(
+                rx: rx, ry: ry, rotation: rot,
+                largeArc: la, sweep: sw,
+                x: x + dx, y: y + dy)
+        case .closePath: return .closePath
+        }
+    }
+}
+
 fileprivate func movePathCommandPoints(_ d: [PathCommand], _ kind: SelectionKind,
                                        dx: Double, dy: Double) -> [PathCommand] {
+    let anchorCount = d.reduce(0) { acc, cmd in
+        if case .closePath = cmd { return acc }
+        return acc + 1
+    }
+    if kind.isAll(total: anchorCount) {
+        return translatePathCommandsList(d, dx: dx, dy: dy)
+    }
     let twins = closedPathTwins(d)
     func selected(_ i: Int) -> Bool {
         kind.contains(i)
             || twins.contains { (i == $0.0 && kind.contains($0.1)) || (i == $0.1 && kind.contains($0.0)) }
     }
-    var cmds = d
+    var out: [PathCommand] = []
+    out.reserveCapacity(d.count)
     var anchorIdx = 0
-    for ci in 0..<cmds.count {
-        switch cmds[ci] {
-        case .closePath:
+    var before = false
+    for cmd in d {
+        if case .closePath = cmd {
+            out.append(.closePath)
+            before = false
             continue
-        default:
-            break
         }
-        if selected(anchorIdx) {
-            switch cmds[ci] {
-            case .moveTo(let x, let y):
-                cmds[ci] = .moveTo(x + dx, y + dy)
-                if ci + 1 < cmds.count,
-                   case .curveTo(let x1, let y1, let x2, let y2, let ex, let ey) = cmds[ci + 1] {
-                    cmds[ci + 1] = .curveTo(x1: x1 + dx, y1: y1 + dy, x2: x2, y2: y2, x: ex, y: ey)
-                }
-            case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
-                cmds[ci] = .curveTo(x1: x1, y1: y1, x2: x2 + dx, y2: y2 + dy, x: x + dx, y: y + dy)
-                if ci + 1 < cmds.count,
-                   case .curveTo(let nx1, let ny1, let nx2, let ny2, let nx, let ny) = cmds[ci + 1] {
-                    cmds[ci + 1] = .curveTo(x1: nx1 + dx, y1: ny1 + dy, x2: nx2, y2: ny2, x: nx, y: ny)
-                }
-            case .lineTo(let x, let y):
-                cmds[ci] = .lineTo(x + dx, y + dy)
-                // The anchor's out-handle is the next CurveTo's (x1, y1), as
-                // for the other two arms (Rust moves it too).
-                if ci + 1 < cmds.count,
-                   case .curveTo(let nx1, let ny1, let nx2, let ny2, let nx, let ny) = cmds[ci + 1] {
-                    cmds[ci + 1] = .curveTo(x1: nx1 + dx, y1: ny1 + dy, x2: nx2, y2: ny2, x: nx, y: ny)
-                }
-            default:
-                break
-            }
-        }
+        let here = selected(anchorIdx)
         anchorIdx += 1
+        let (ax, ay) = here ? (dx, dy) : (0.0, 0.0)
+        let (bx, by) = before ? (dx, dy) : (0.0, 0.0)
+        switch cmd {
+        case .moveTo(let x, let y):
+            out.append(.moveTo(x + ax, y + ay))
+        case .lineTo(let x, let y):
+            out.append(.lineTo(x + ax, y + ay))
+        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            out.append(.curveTo(
+                x1: x1 + bx, y1: y1 + by,
+                x2: x2 + ax, y2: y2 + ay,
+                x: x + ax, y: y + ay))
+        case .smoothCurveTo(let x2, let y2, let x, let y):
+            out.append(.smoothCurveTo(
+                x2: x2 + ax, y2: y2 + ay,
+                x: x + ax, y: y + ay))
+        case .quadTo(let x1, let y1, let x, let y):
+            let (qx, qy) = (here && before) ? (dx, dy) : (0.0, 0.0)
+            out.append(.quadTo(
+                x1: x1 + qx, y1: y1 + qy,
+                x: x + ax, y: y + ay))
+        case .smoothQuadTo(let x, let y):
+            out.append(.smoothQuadTo(x + ax, y + ay))
+        case .arcTo(let rx, let ry, let rot, let la, let sw, let x, let y):
+            out.append(.arcTo(
+                rx: rx, ry: ry, rotation: rot,
+                largeArc: la, sweep: sw,
+                x: x + ax, y: y + ay))
+        case .closePath:
+            out.append(.closePath)
+        }
+        before = here
     }
-    return cmds
+    return out
 }
 
 /// An SVG document element. All elements are immutable value types.
