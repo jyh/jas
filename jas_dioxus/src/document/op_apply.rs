@@ -1771,6 +1771,8 @@ pub fn wrap_scale_over_paths(
         let wrapped = match elem {
             Element::Live(LiveVariant::Transformed(mut t))
                 if t.scale_strokes == scale_strokes
+                    // A linked mask scales with the element, so wrap outside both.
+                    && t.common.mask.as_deref().is_none_or(|m| !m.linked)
                     && t.common.transform.is_none_or(|w| w.a == 1.0 && w.b == 0.0 && w.c == 0.0 && w.d == 1.0) =>
             {
                 let w = t.common.transform.take().unwrap_or_default();

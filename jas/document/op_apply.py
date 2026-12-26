@@ -1171,6 +1171,8 @@ def wrap_scale_over_paths(doc, paths, matrix, scale_strokes: bool, corners):
         if (
             isinstance(elem, TransformedElem)
             and elem.scale_strokes == scale_strokes
+            # A linked mask scales with the element, so wrap outside both.
+            and (elem.mask is None or not elem.mask.linked)
             and (
                 elem.transform is None
                 or (

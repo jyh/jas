@@ -1526,10 +1526,25 @@ private func exportMaskAttr(_ elem: Element) -> String {
     let seq = box.maskSeq
     let id = "jas-m\(seq)"
 
-    let elemTf = elem.transform
+    let ownTf = elem.transform
+    // The `<g>` of an operation that scales strokes wears W·M, and its mask goes
+    // by W alone, as the canvas paints it.
+    let underMatrix: Transform?
+    if case .live(.transformed(let t)) = elem, t.scaleStrokes {
+        underMatrix = t.matrix
+    } else {
+        underMatrix = nil
+    }
+    let elemTf: Transform?
+    switch (ownTf, underMatrix) {
+    case (let w?, let m?): elemTf = w.multiply(m)
+    case (nil, let m?): elemTf = m
+    case (let w?, nil): elemTf = w
+    case (nil, nil): elemTf = nil
+    }
     let undoTf: Transform?
     if mask.linked {
-        undoTf = nil
+        undoTf = underMatrix.flatMap(invertSvgTransform).flatMap { isIdentityTransform($0) ? nil : $0 }
     } else {
         let raw: Transform?
         if let e = elemTf {
@@ -1542,8 +1557,9 @@ private func exportMaskAttr(_ elem: Element) -> String {
         undoTf = raw.flatMap { isIdentityTransform($0) ? nil : $0 }
     }
 
-    var (ex, ey, ew, eh) = gradientBBox(elem)
-    let pad = maskStrokePad(elem)
+    let seen = drawnInside(elem)
+    var (ex, ey, ew, eh) = gradientBBox(seen)
+    let pad = maskStrokePad(seen)
     if pad > 0 && ew >= 0 && eh >= 0 {
         ex -= pad; ey -= pad; ew += pad * 2; eh += pad * 2
     }
@@ -1563,7 +1579,7 @@ private func exportMaskAttr(_ elem: Element) -> String {
     var revealBoxLocal: (Double, Double, Double, Double)? = nil
     var revealHoleXml: String? = nil
     if !mask.clip && !mask.invert {
-        let maskXf = mask.linked ? elemTf : mask.unlinkTransform
+        let maskXf = mask.linked ? ownTf : mask.unlinkTransform
         let parentTf: Transform?
         switch (maskXf, subTf) {
         case (let m?, let s?): parentTf = m.multiply(s)

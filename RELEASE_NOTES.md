@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Saved masks on scaled shapes and live copies match the canvas picture (every app)
+
+**Affects:** a saved SVG containing a masked shape scaled with Scale Strokes on, or an inverted or Clip-off mask on a live copy, a group or layer holding a live copy, or a scaled shape.
+
+**Before:** saving a Scale Strokes on wrapper placed its mask inside the scale matrix without compensating (`M^-1` for linked, `(W·M)^-1·U` for unlinked) and projected Clip-off reveal holes through `W·M` instead of `W`, shifting the mask relative to the canvas picture; inverted and Clip-off masks on live copies measured `0x0` bounds and clipped off the copy in other viewers.
+
+**Now:** saved masks compensate for the wrapper's scale matrix, project Clip-off reveal holes from `W`, and measure the resolved drawn bounds of live copies and scaled wrappers so other SVG viewers match the canvas picture.
+
+**Not changed:** masks on unscaled plain shapes save byte for byte as before.
+
+**Pinned by** `svg_mask_cases` in `test_fixtures/algorithms/scaled_shape_mask.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.

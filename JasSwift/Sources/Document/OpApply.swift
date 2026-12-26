@@ -1616,6 +1616,8 @@ func wrapScaleOverPaths(
         guard let elem = newDoc.tryGetElement(path) else { continue }
         let wrapped: Element
         if case .live(.transformed(var t)) = elem, t.scaleStrokes == scaleStrokes,
+           // A linked mask scales with the element, so wrap outside both.
+           !(t.mask?.linked ?? false),
            t.transform.map({ $0.a == 1 && $0.b == 0 && $0.c == 0 && $0.d == 1 }) ?? true {
             let w = t.transform ?? Transform()
             t.transform = nil

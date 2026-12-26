@@ -1621,10 +1621,27 @@ fn export_mask_attr(elem: &Element) -> String {
     };
     let id = format!("jas-m{seq}");
 
-    // Compensating local transform for unlinked masks: E * undo = mask_xf.
-    let elem_tf = elem.common().transform.as_ref();
+    // Compensating local transform for masks:
+    // - The `<g>` of a Scale Strokes ON `TransformedElem` wears W·M, while the
+    //   painter draws its mask under W (linked) or U (unlinked).
+    // - Linked: M^-1 when under W·M, else None.
+    // - Unlinked: inv(E) * U where E = W·M (under_matrix) or W.
+    let own_tf = elem.common().transform.as_ref();
+    let under_matrix = match elem {
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) if t.scale_strokes => Some(&t.matrix),
+        _ => None,
+    };
+    let elem_tf_owned: Option<Transform> = match (own_tf, under_matrix) {
+        (Some(w), Some(m)) => Some(w.multiply(m)),
+        (None, Some(m)) => Some(*m),
+        (Some(w), None) => Some(*w),
+        (None, None) => None,
+    };
+    let elem_tf = elem_tf_owned.as_ref();
     let undo_tf: Option<Transform> = if mask.linked {
-        None
+        under_matrix
+            .and_then(invert_svg_transform)
+            .filter(|t| !is_identity_transform(t))
     } else {
         let raw = match elem_tf {
             Some(e) => invert_svg_transform(e).map(|e_inv| match &mask.unlink_transform {
@@ -1636,9 +1653,11 @@ fn export_mask_attr(elem: &Element) -> String {
         raw.filter(|t| !is_identity_transform(t))
     };
 
-    // Element local visual bbox (inflated for unstroked gradient_bbox primitives).
-    let (mut ex, mut ey, mut ew, mut eh) = crate::painter::element_render::gradient_bbox(elem);
-    let pad = mask_stroke_pad(elem);
+    // Element local visual bbox (inflated for unstroked gradient_bbox primitives),
+    // resolving live copies and scaled wrappers into what `<g>` actually draws.
+    let seen = kept::drawn_inside(elem);
+    let (mut ex, mut ey, mut ew, mut eh) = crate::painter::element_render::gradient_bbox(&seen);
+    let pad = mask_stroke_pad(&seen);
     if pad > 0.0 && ew >= 0.0 && eh >= 0.0 {
         ex -= pad;
         ey -= pad;
@@ -1662,7 +1681,7 @@ fn export_mask_attr(elem: &Element) -> String {
     let mut reveal_box_local: Option<(f64, f64, f64, f64)> = None;
     let mut reveal_hole_xml: Option<String> = None;
     if !mask.clip && !mask.invert {
-        let mask_xf = if mask.linked { elem_tf } else { mask.unlink_transform.as_ref() };
+        let mask_xf = if mask.linked { own_tf } else { mask.unlink_transform.as_ref() };
         let (pbx, pby, pbw, pbh) = crate::geometry::element::mask_reveal_box(
             sub_bounds,
             mask.subtree.common().transform.as_ref(),
@@ -21319,5 +21338,164 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(sp_init.font_weight.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
+    }
+
+    #[test]
+    fn scaled_shape_mask_corpus() {
+        use crate::document::document::ElementPath;
+        use crate::document::op_apply::wrap_scale_over_paths;
+        use crate::geometry::test_json::{document_to_test_json, test_json_to_document};
+        use serde_json::Value;
+
+        fn find_mask<'a>(node: &'a XmlNode) -> Option<&'a XmlNode> {
+            if strip_ns(&node.tag) == "mask" && node.attrs.get("id").map(String::as_str) == Some("jas-m1") {
+                return Some(node);
+            }
+            for ch in &node.children {
+                if let Some(found) = find_mask(ch) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+
+        fn collect_helpers(node: &XmlNode, unlinks: &mut Vec<String>, bbox_rects: &mut Vec<(f64, f64, f64, f64)>) {
+            match node.attrs.get("data-jas-mask-helper").map(String::as_str) {
+                Some("unlink") => unlinks.push(node.attrs.get("transform").cloned().unwrap_or_default()),
+                Some("bbox") if strip_ns(&node.tag) == "rect" => {
+                    let g = |k: &str| node.attrs.get(k).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    bbox_rects.push((g("x"), g("y"), g("width"), g("height")));
+                }
+                _ => {}
+            }
+            for ch in &node.children {
+                collect_helpers(ch, unlinks, bbox_rects);
+            }
+        }
+
+        fn parse_matrix_nums(raw: &str) -> Vec<f64> {
+            let trimmed = raw.trim();
+            let inner = trimmed
+                .strip_prefix("matrix(")
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("expected matrix(...), got {raw:?}"));
+            inner
+                .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.parse::<f64>().unwrap_or_else(|e| panic!("bad float {s:?}: {e}")))
+                .collect()
+        }
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/scaled_shape_mask.json"));
+        let root: Value = serde_json::from_str(raw).expect("parse scaled_shape_mask.json");
+
+        let wrap_cases = root["wrap_cases"].as_array().expect("wrap_cases array");
+        assert!(!wrap_cases.is_empty());
+        for case in wrap_cases {
+            let name = case["name"].as_str().unwrap_or("<unnamed>");
+            let doc = test_json_to_document(&serde_json::to_string(&case["document"]).unwrap());
+            let paths: Vec<ElementPath> = case["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect())
+                .collect();
+            let m = &case["matrix"];
+            let matrix = Transform {
+                a: m["a"].as_f64().unwrap(),
+                b: m["b"].as_f64().unwrap(),
+                c: m["c"].as_f64().unwrap(),
+                d: m["d"].as_f64().unwrap(),
+                e: m["e"].as_f64().unwrap(),
+                f: m["f"].as_f64().unwrap(),
+            };
+            let scale_strokes = case["scale_strokes"].as_bool().unwrap();
+            let corners = match &case["corners"] {
+                Value::Null => None,
+                Value::Array(a) => Some((a[0].as_f64().unwrap(), a[1].as_f64().unwrap())),
+                other => panic!("{name}: unexpected corners {other}"),
+            };
+            let out = wrap_scale_over_paths(&doc, &paths, &matrix, scale_strokes, corners);
+            let got: Value = serde_json::from_str(&document_to_test_json(&out)).unwrap();
+            assert_eq!(got, case["expected"], "{name}: wrapped document mismatch");
+        }
+
+        let svg_cases = root["svg_mask_cases"].as_array().expect("svg_mask_cases array");
+        assert!(!svg_cases.is_empty());
+        for case in svg_cases {
+            let name = case["name"].as_str().unwrap_or("<unnamed>");
+            let doc = test_json_to_document(&serde_json::to_string(&case["document"]).unwrap());
+            let svg = document_to_svg(&doc);
+            let tree = parse_xml(&svg).unwrap_or_else(|| panic!("{name}: parse_xml failed"));
+            let mask_node = find_mask(&tree).unwrap_or_else(|| panic!("{name}: missing jas-m1"));
+            let attr_f = |k: &str| mask_node.attrs.get(k).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let (mx, my, mw, mh) = (attr_f("x"), attr_f("y"), attr_f("width"), attr_f("height"));
+            let mut unlinks = Vec::new();
+            let mut bbox_rects = Vec::new();
+            collect_helpers(mask_node, &mut unlinks, &mut bbox_rects);
+
+            if case["expect_unlink_matrix_px"].is_null() {
+                assert!(unlinks.is_empty(), "{name}: expected no unlink helper, got {unlinks:?}");
+            } else {
+                let exp: Vec<f64> = case["expect_unlink_matrix_px"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_f64().unwrap())
+                    .collect();
+                assert_eq!(unlinks.len(), 1, "{name}: expected 1 unlink helper, got {unlinks:?}");
+                let got = parse_matrix_nums(&unlinks[0]);
+                assert_eq!(got.len(), 6, "{name}: matrix length");
+                for (idx, (gv, ev)) in got.iter().zip(exp.iter()).enumerate() {
+                    assert!((gv - ev).abs() <= 1e-3, "{name}: unlink[{idx}]={gv}, expected {ev}");
+                }
+            }
+
+            if let Some(cov) = case["expect_mask_covers_px"].as_array() {
+                let (x0, y0, x1, y1) = (
+                    cov[0].as_f64().unwrap(),
+                    cov[1].as_f64().unwrap(),
+                    cov[2].as_f64().unwrap(),
+                    cov[3].as_f64().unwrap(),
+                );
+                assert!(mx <= x0 + 0.05, "{name}: mask x={mx} > {x0}");
+                assert!(my <= y0 + 0.05, "{name}: mask y={my} > {y0}");
+                assert!(mx + mw >= x1 - 0.05, "{name}: mask x+w={} < {x1}", mx + mw);
+                assert!(my + mh >= y1 - 0.05, "{name}: mask y+h={} < {y1}", my + mh);
+            }
+
+            if let Some(hole) = case["expect_bbox_hole_rect_px"].as_array() {
+                assert_eq!(bbox_rects.len(), 1, "{name}: expected 1 bbox hole rect, got {bbox_rects:?}");
+                let (rx, ry, rw, rh) = bbox_rects[0];
+                let got = [rx, ry, rw, rh];
+                for (i, gv) in got.iter().enumerate() {
+                    let ev = hole[i].as_f64().unwrap();
+                    assert!((gv - ev).abs() <= 0.05, "{name}: hole[{i}]={gv}, expected {ev}");
+                }
+            }
+
+            if let Some(exp_rt) = case["expect_roundtrip_mask"].as_object() {
+                let reopened = svg_to_document(&svg);
+                let mask_on_layer = case["mask_on_layer"].as_bool().unwrap_or(false);
+                let (orig_m, back_m) = if mask_on_layer {
+                    (doc.layers[0].common().mask.as_deref(), reopened.layers[0].common().mask.as_deref())
+                } else {
+                    (
+                        doc.layers[0].children().unwrap()[0].common().mask.as_deref(),
+                        reopened.layers[0].children().unwrap()[0].common().mask.as_deref(),
+                    )
+                };
+                let orig_m = orig_m.unwrap_or_else(|| panic!("{name}: missing orig mask"));
+                let back_m = back_m.unwrap_or_else(|| panic!("{name}: mask lost on round-trip"));
+                assert_eq!(back_m.clip, exp_rt["clip"].as_bool().unwrap(), "{name}: clip");
+                assert_eq!(back_m.invert, exp_rt["invert"].as_bool().unwrap(), "{name}: invert");
+                assert_eq!(back_m.linked, exp_rt["linked"].as_bool().unwrap(), "{name}: linked");
+                assert_eq!(
+                    std::mem::discriminant(&*orig_m.subtree),
+                    std::mem::discriminant(&*back_m.subtree),
+                    "{name}: subtree kind changed on round-trip"
+                );
+            }
+        }
     }
 }

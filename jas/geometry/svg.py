@@ -758,6 +758,41 @@ def _mask_stroke_pad(elem: Element) -> float:
     return 0.0
 
 
+def _drawn_inside(elem: Element) -> Element:
+    """What ``elem`` draws inside the ``<g>`` that wears its mask: a live copy its
+    original and a scaled shape its child, which ``bounds`` alone does not follow."""
+    if isinstance(elem, TransformedElem):
+        from geometry.transformed import keeps_its_operation, map_element_geometry
+        if elem.scale_strokes:
+            return Group(children=(_drawn_under(elem.child),))
+        if not keeps_its_operation(elem.child):
+            return Group(children=(_drawn_under(map_element_geometry(elem.child, elem.matrix)),))
+        return Group(children=(Group(children=(_drawn_under(elem.child),), transform=elem.matrix),))
+    if isinstance(elem, ReferenceElem) and _EXPORT_ORIGINALS is not None:
+        drawn = elem.drawn(_EXPORT_ORIGINALS)
+        if drawn is None:
+            return elem
+        _EXPORT_ORIGINALS.inside.append(elem.target)
+        try:
+            return Group(children=(_drawn_under(drawn),))
+        finally:
+            _EXPORT_ORIGINALS.inside.pop()
+    if isinstance(elem, (Group, Layer)):
+        return dataclasses.replace(elem, children=tuple(_drawn_under(c) for c in elem.children))
+    return elem
+
+
+def _drawn_under(elem: Element) -> Element:
+    """``_drawn_inside(elem)`` under the transform that its ``<g>`` wears."""
+    inside = _drawn_inside(elem)
+    if inside is elem or isinstance(elem, (Group, Layer)):
+        return inside
+    tf = elem.transform
+    if isinstance(elem, TransformedElem) and elem.scale_strokes:
+        tf = elem.matrix if tf is None else tf.multiply(elem.matrix)
+    return dataclasses.replace(inside, transform=tf)
+
+
 def _export_mask_attr(elem: Element) -> str:
     """Serialize ``elem.mask`` as ``<mask id="jas-mN" ...>`` in ``<defs>``
     during ``document_to_svg`` and return `` mask="url(#jas-mN)"`` (enabled)
@@ -771,9 +806,17 @@ def _export_mask_attr(elem: Element) -> str:
     seq = seq_box[0]
     mid = f"jas-m{seq}"
 
-    elem_tf = getattr(elem, "transform", None)
+    own_tf = getattr(elem, "transform", None)
+    # The `<g>` of an operation that scales strokes wears W·M, and its mask goes
+    # by W alone, as the canvas paints it.
+    under_matrix = isinstance(elem, TransformedElem) and elem.scale_strokes
+    elem_tf = elem.matrix if under_matrix else own_tf
+    if under_matrix and own_tf is not None:
+        elem_tf = own_tf.multiply(elem.matrix)
     if mask.linked:
-        undo_tf: Transform | None = None
+        undo_tf: Transform | None = _invert_svg_transform(elem.matrix) if under_matrix else None
+        if undo_tf is not None and _is_identity_transform(undo_tf):
+            undo_tf = None
     else:
         if elem_tf is not None:
             e_inv = _invert_svg_transform(elem_tf)
@@ -787,8 +830,9 @@ def _export_mask_attr(elem: Element) -> str:
             raw = mask.unlink_transform
         undo_tf = None if (raw is None or _is_identity_transform(raw)) else raw
 
-    ex, ey, ew, eh = _gradient_bbox(elem)
-    pad = _mask_stroke_pad(elem)
+    seen = _drawn_inside(elem)
+    ex, ey, ew, eh = _gradient_bbox(seen)
+    pad = _mask_stroke_pad(seen)
     if pad > 0.0 and ew >= 0.0 and eh >= 0.0:
         ex -= pad
         ey -= pad
@@ -806,7 +850,7 @@ def _export_mask_attr(elem: Element) -> str:
     reveal_box_local: tuple[float, float, float, float] | None = None
     reveal_hole_xml: str | None = None
     if not mask.clip and not mask.invert:
-        mask_xf = elem_tf if mask.linked else mask.unlink_transform
+        mask_xf = own_tf if mask.linked else mask.unlink_transform
         if mask_xf is not None and sub_tf is not None:
             parent_tf: Transform | None = mask_xf.multiply(sub_tf)
         else:
