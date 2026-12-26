@@ -666,7 +666,8 @@ def without_the_texts_own(
     """``piece`` with every setting left out that is the text's in any case."""
     text = normalize_character(base)
     same = {key for attr, key in PIECE_KEYS.items()
-            if key in piece and _same_as_the_text(text, attr, piece[key])}
+            if key in piece and _same_as_the_text(
+                text, attr, piece[key], piece.get("font_size", text["font_size"]))}
     return {k: v for k, v in piece.items() if k not in same}
 
 
@@ -680,12 +681,12 @@ def piece_with_field(
         **piece, **_group_on_a_piece(attrs_over(base, piece), panel, field)})
 
 
-def _same_as_the_text(text: dict[str, Any], attr: str, own: Any) -> bool:
+def _same_as_the_text(text: dict[str, Any], attr: str, own: Any, size: float) -> bool:
     word = text[attr]
     if attr == "text_decoration":
         return sorted(own) == sorted(t for t in word.split() if t != "none")
     if attr == "line_height" and word == "":
-        return abs(own - text["font_size"] * 1.2) < 1e-6
+        return abs(own - size * 1.2) < 1e-6
     if attr in _PIECE_UNITS:
         try:
             return abs(own - float(word.removesuffix(_PIECE_UNITS[attr]) or 0.0)) < 1e-6
@@ -695,15 +696,58 @@ def _same_as_the_text(text: dict[str, Any], attr: str, own: Any) -> bool:
 
 
 def joined_pieces(pieces: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Neighbours that hold the same settings are one piece."""
+    """Neighbours that hold the same settings are one piece; paragraph markers
+    stay separate and intact."""
     out: list[dict[str, Any]] = []
     for p in pieces:
+        is_marker = not p["content"] and p.get("jas_role") == "paragraph"
+        if is_marker:
+            out.append(dict(p))
+            continue
         own = {k: v for k, v in p.items() if k != "content"}
-        if out and own == {k: v for k, v in out[-1].items() if k != "content"}:
+        if (
+            out
+            and not (not out[-1]["content"] and out[-1].get("jas_role") == "paragraph")
+            and own == {k: v for k, v in out[-1].items() if k != "content"}
+        ):
             out[-1]["content"] += p["content"]
         elif p["content"]:
             out.append(dict(p))
     return out
+
+
+def element_with_field(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]],
+    panel: dict[str, Any], field: str,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """A text selected as an object after a press of ``field`` (row 912;
+    CHARACTER.md, Selection model rule 4). The text takes the press as now;
+    each piece takes it over what it is drawn with, and keeps a setting of the
+    group only where that differs from the text's new setting. A field no piece
+    can hold (kerning, the glyph scales) touches only the text; paragraph
+    markers stay untouched."""
+    now = character_with_field(base, panel, field)
+    attrs = [a for a in CHARACTER_GROUP_ATTRS.get(CHARACTER_EDIT_GROUPS.get(field), ())
+             if a in PIECE_KEYS]
+    if not attrs or not pieces:
+        return now, [dict(p) for p in pieces]
+    out: list[dict[str, Any]] = []
+    piece_changed = False
+    for p in pieces:
+        if not p.get("content") and p.get("jas_role") == "paragraph":
+            out.append(dict(p))
+            continue
+        drawn = attrs_over(base, p)
+        want = character_with_field(drawn, panel, field)
+        q = {**p, **_group_on_a_piece(drawn, panel, field)}
+        q = without_the_texts_own(now, q)
+        for a in attrs:
+            if want[a] == now[a]:
+                q.pop(PIECE_KEYS[a], None)
+        if q != p:
+            piece_changed = True
+        out.append(q)
+    return now, joined_pieces(out) if piece_changed else [dict(p) for p in pieces]
 
 
 def range_with_field(
@@ -718,6 +762,9 @@ def range_with_field(
         return pieces
     out, at = [], 0
     for p in pieces:
+        if not p.get("content") and p.get("jas_role") == "paragraph":
+            out.append(dict(p))
+            continue
         text = p["content"]
         a, b = (min(max(x - at, 0), len(text)) for x in (lo, hi))
         out.append({**p, "content": text[:a]})
@@ -732,8 +779,10 @@ def piece_a_letter_joins(
     pieces: list[dict[str, Any]], at: int,
 ) -> dict[str, Any]:
     """The piece a letter typed at ``at`` becomes part of: between two pieces,
-    the one before the caret."""
+    the one before the caret. Paragraph markers are passed over."""
     for p in pieces:
+        if not p.get("content") and p.get("jas_role") == "paragraph":
+            continue
         if at <= len(p["content"]):
             return p
         at -= len(p["content"])
@@ -809,6 +858,17 @@ def _number_or(word: str, otherwise: float) -> float:
     return otherwise if n is None else n
 
 
+def _merge_shown(all_v: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
+    """Intersect two shown-value maps: shared fields stand, differing value
+    fields go blank (`None`), and differing booleans go off (`False`)."""
+    return {
+        k: v if v == own[k] else (
+            False if isinstance(v, bool) or isinstance(own[k], bool) else None
+        )
+        for k, v in all_v.items()
+    }
+
+
 def shown_on_range(
     base: dict[str, Any] | None, pieces: list[dict[str, Any]], lo: int, hi: int,
 ) -> dict[str, Any]:
@@ -823,10 +883,30 @@ def shown_on_range(
         if max(lo, start) >= min(hi, at):
             continue
         own = shown_values(attrs_over(base, p))
-        out = own if out is None else {
-            k: v if v == own[k] else (False if isinstance(own[k], bool) else None)
-            for k, v in out.items()}
+        out = own if out is None else _merge_shown(out, own)
     return shown_values(base) if out is None else out
+
+
+def shown_on_element(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """What the panel shows of a text selected as an object (row 912): as if
+    every letter in it were selected. A text with no letters shows its own
+    settings."""
+    total = sum(len(p["content"]) for p in pieces)
+    return shown_on_range(base, pieces, 0, total)
+
+
+def shown_on_selection(
+    texts: list[tuple[dict[str, Any] | None, list[dict[str, Any]]]],
+) -> dict[str, Any] | None:
+    """What the panel shows across one or more texts selected as objects: what
+    all of their letters share, blank or off where they differ."""
+    out: dict[str, Any] | None = None
+    for base, pieces in texts:
+        own = shown_on_element(base, pieces)
+        out = own if out is None else _merge_shown(out, own)
+    return out
 
 
 def shown_at_caret(

@@ -1950,8 +1950,10 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     }
     var lineHeight = t.lineHeight
     if let v = lineHeight {
-        // Empty element line_height = Auto = 120% of font_size.
-        let elemLh = _parsePtValue(lh) ?? (fs * 1.2)
+        // Empty element line_height = Auto = 120% of the piece's own size
+        // (falling back to the element's size when the piece inherits it).
+        let pieceFs = fontSize ?? fs
+        let elemLh = _parsePtValue(lh) ?? (pieceFs * 1.2)
         if abs(v - elemLh) < 1e-6 { lineHeight = nil }
     }
     var letterSpacing = t.letterSpacing
@@ -2097,18 +2099,23 @@ func applyCharacterPanelToSelection(
         return
     }
 
-    // Whole-element route. PER ELEMENT: the group's attributes come from
-    // panel state and every other attribute is lifted from THIS element, so
-    // a multi-element selection keeps each element's own values (and the
-    // Leading group's Auto test reads each element's own font size).
-    // setSelectionTextAttributes -> editDocument self-brackets one undo step,
-    // and is a no-op when nothing in the selection is text.
-    if !controller.model.document.selection.isEmpty {
-        controller.setSelectionTextAttributes(perElement: { elem in
-            guard let base = CharacterAttrs(element: elem) else { return [:] }
-            return characterAttrsForGroup(base, store: store, group: group)
-        })
+    // Whole-element route (row 912; CHARACTER.md, Selection model rule 4).
+    // PER ELEMENT: the group's attributes come from panel state and every
+    // other attribute is lifted from THIS element; each piece takes the press
+    // over what it is drawn with and drops any group setting that matches the
+    // element's new one. One undo step across the selection, and no undo step
+    // when nothing changed.
+    var doc = controller.model.document
+    guard !doc.selection.isEmpty else { return }
+    var changed = false
+    for es in doc.selection {
+        guard let elem = doc.tryGetElement(es.path),
+              let updated = applyCharacterGroupToElement(elem, store: store, group: group)
+        else { continue }
+        doc = doc.replaceElement(es.path, with: updated)
+        changed = true
     }
+    if changed { controller.model.editDocument(doc) }
 }
 
 /// Check if a state key lives under the Character-panel scope.

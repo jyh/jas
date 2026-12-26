@@ -639,6 +639,18 @@ private let bold = Tspan(id: 0, fontWeight: "bold")
     #expect(out.lineHeight == nil)
 }
 
+@Test func identityOmitUsesPieceFontSizeForAutoLeading() {
+    var base = emptyTextElem(x: 0, y: 0, width: 0, height: 0)
+    base.fontSize = 30.0
+    let elem = Element.text(base)
+    // 36pt is 120% of the text's 30pt, NOT the 20pt piece's 24pt Auto: stays.
+    let keep = Tspan(id: 0, content: "X", fontSize: 20.0, lineHeight: 36.0)
+    #expect(identityOmitTspan(keep, elem).lineHeight == 36.0)
+    // 24pt IS 120% of the 20pt piece's own size under Auto: omitted.
+    let dropOwn = Tspan(id: 0, content: "X", fontSize: 20.0, lineHeight: 24.0)
+    #expect(identityOmitTspan(dropOwn, elem).lineHeight == nil)
+}
+
 // MARK: - one law for a part of a text
 
 private let characterPanel = "character_panel_content"
@@ -672,6 +684,8 @@ private func pieceFrom(_ settings: [String: Any]) -> Tspan {
         case "rotate": t.rotate = jsonNumber(v)
         case "xml_lang": t.xmlLang = v as? String
         case "jas_aa_mode": t.jasAaMode = v as? String
+        case "jas_role": t.jasRole = v as? String
+        case "text_align": t.textAlign = v as? String
         default: Issue.record("a piece's setting this runner does not read: \(key)")
         }
     }
@@ -685,6 +699,7 @@ private func settings(_ t: Tspan) -> [String: Any] {
         "font_style": t.fontStyle, "text_decoration": t.textDecoration, "text_transform": t.textTransform,
         "font_variant": t.fontVariant, "baseline_shift": t.baselineShift, "line_height": t.lineHeight,
         "letter_spacing": t.letterSpacing, "rotate": t.rotate, "xml_lang": t.xmlLang, "jas_aa_mode": t.jasAaMode,
+        "jas_role": t.jasRole, "text_align": t.textAlign,
     ]
     return all.compactMapValues { $0 }
 }
@@ -741,10 +756,20 @@ private func pieces(_ model: Model) -> [Tspan] {
             t.id = UInt32(i)
             return t
         }
-        let caret = c["caret"] as? Int
-        let range = c["range"] as? [Int] ?? [caret ?? 0, caret ?? 0]
-        let (model, letter) = try typing(text, range[0], range[1])
-        if caret == nil && c["range"] == nil { model.endTyping() }
+        let model: Model
+        let letter: (String) -> Void
+        if let caret = c["caret"] as? Int {
+            (model, letter) = try typing(text, caret, caret)
+        } else if let range = c["range"] as? [Int] {
+            (model, letter) = try typing(text, range[0], range[1])
+        } else {
+            model = Model()
+            model.setDocumentForTest(Document(layers: [Layer(name: "Layer", children: [.text(text)])],
+                                              selectedLayer: 0, selection: [ElementSelection(path: [0, 0])]))
+            model.stateStore.initPanel(characterPanel,
+                                       defaults: try #require(WorkspaceData.load()).panelStateDefaults(characterPanel))
+            letter = { _ in Issue.record("\(name): type press needs a typing session") }
+        }
         let shown = { try #require(characterPanelLiveOverrides(model: model)?[$0], "\(name): \($0)") }
         for press in try #require(c["presses"] as? [[Any]]) {
             let field = try #require(press[0] as? String)
@@ -835,6 +860,76 @@ private func pieces(_ model: Model) -> [Tspan] {
     model.beginTyping(session)
     session.setInsertion(2, extend: true)
     #expect(characterPanelLiveOverrides(model: model)?["style_name"] as? String == "Bold")
+}
+
+/// Row 912: a text (or text on a path, or several texts selected at once)
+/// selected as an object shows what all its pieces share, blank or off where
+/// they differ, while a text with no pieces shows its own settings.
+@Test func objectSelectionReadsPiecesMultiSelectionAndTextPath() throws {
+    let tMixed = Element.text(Text(
+        x: 0, y: 0,
+        tspans: [Tspan(id: 0, content: "Hello "), Tspan(id: 1, content: "World", fontWeight: "bold")],
+        fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal"
+    ))
+    let tEmpty = Element.text(Text(
+        x: 0, y: 40, tspans: [],
+        fontFamily: "Georgia", fontSize: 24, fontWeight: "bold", fontStyle: "normal",
+        textDecoration: "underline"
+    ))
+    let tpMixed = Element.textPath(TextPath(
+        d: [.moveTo(0, 80), .lineTo(200, 80)],
+        tspans: [Tspan(id: 0, content: "ab", fontWeight: "bold"), Tspan(id: 1, content: "cd")],
+        fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal"
+    ))
+    let tpBold = Element.textPath(TextPath(
+        d: [.moveTo(0, 120), .lineTo(200, 120)],
+        tspans: [Tspan(id: 0, content: "ab", fontWeight: "bold"), Tspan(id: 1, content: "cd", fontWeight: "700")],
+        fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal"
+    ))
+    let rect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10))
+    let tUnder = Element.text(Text(
+        x: 0, y: 160,
+        tspans: [Tspan(id: 0, content: "u", textDecoration: ["underline"])],
+        fontFamily: "Helvetica", fontSize: 20, fontWeight: "bold", fontStyle: "normal"
+    ))
+    let children = [tMixed, tEmpty, tpMixed, tpBold, rect, tUnder]
+    func live(_ indices: [Int]) -> [String: Any]? {
+        let model = Model()
+        model.setDocumentForTest(Document(
+            layers: [Layer(name: "Layer", children: children)],
+            selectedLayer: 0,
+            selection: indices.map { ElementSelection(path: [0, $0]) }
+        ))
+        return characterPanelLiveOverrides(model: model)
+    }
+
+    let vMixed = try #require(live([0]))
+    #expect(vMixed["style_name"] is NSNull)
+    #expect(vMixed["font_family"] as? String == "Helvetica")
+    #expect(jsonNumber(vMixed["font_size"]) == 30.0)
+
+    let vEmpty = try #require(live([1]))
+    #expect(vEmpty["font_family"] as? String == "Georgia")
+    #expect(vEmpty["style_name"] as? String == "Bold")
+    #expect(vEmpty["underline"] as? Bool == true)
+
+    let vTpMixed = try #require(live([2]))
+    #expect(vTpMixed["style_name"] is NSNull)
+    #expect(jsonNumber(vTpMixed["font_size"]) == 30.0)
+    let vTpBold = try #require(live([3]))
+    #expect(vTpBold["style_name"] as? String == "Bold")
+
+    let vTwo = try #require(live([1, 5]))
+    #expect(vTwo["style_name"] as? String == "Bold")
+    #expect(vTwo["underline"] as? Bool == true)
+    #expect(vTwo["font_family"] is NSNull)
+    #expect(vTwo["font_size"] is NSNull)
+
+    let vRectText = try #require(live([4, 0]))
+    #expect(vRectText["style_name"] is NSNull)
+    #expect(jsonNumber(vRectText["font_size"]) == 30.0)
+
+    #expect(live([4]) == nil)
 }
 
 /// A menu command over letters that differ leaves the store its numbers.
@@ -962,4 +1057,83 @@ private func pieces(_ model: Model) -> [Tspan] {
             }
         }
     }
+}
+
+/// Row 912 write half: object-selection press updates pieces across two texts
+/// in one undo step, works on TextPath, preserves sibling settings and
+/// paragraph markers, clears numeric shift on Superscript, and pushes no undo
+/// step when nothing changes.
+@MainActor @Test func objectSelectionWriteTwoTextsTextPathParagraphMarkerAndUndo() throws {
+    let marker = Tspan(id: 1, content: "", jasRole: "paragraph", textAlign: "center")
+    let t1 = Element.text(Text(
+        x: 0, y: 0,
+        tspans: [
+            Tspan(id: 0, content: "Hello "),
+            marker,
+            Tspan(id: 2, content: "World", baselineShift: 5.0,
+                  fontWeight: "bold", textDecoration: ["line-through"]),
+        ],
+        fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal"
+    ))
+    let tp = Element.textPath(TextPath(
+        d: [.moveTo(0, 80), .lineTo(200, 80)],
+        tspans: [
+            Tspan(id: 0, content: "ab", fontWeight: "bold"),
+            Tspan(id: 1, content: "cd"),
+        ],
+        fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal"
+    ))
+    let model = Model()
+    model.setDocumentForTest(Document(
+        layers: [Layer(name: "Layer", children: [t1, tp])],
+        selectedLayer: 0,
+        selection: [ElementSelection(path: [0, 0]), ElementSelection(path: [0, 1])]
+    ))
+    model.stateStore.initPanel(characterPanel,
+                               defaults: try #require(WorkspaceData.load()).panelStateDefaults(characterPanel))
+    #expect(!model.canUndo)
+
+    // 1. Regular across both selected elements in ONE undo step.
+    commitPanelWidgetValue(model: model, panelId: characterPanel, key: "style_name", value: "Regular")
+    #expect(model.canUndo)
+    if case .text(let updatedT) = model.document.getElement([0, 0]) {
+        #expect(updatedT.tspans.count == 3, "paragraph marker stays intact")
+        #expect(updatedT.tspans[1].jasRole == "paragraph")
+        #expect(updatedT.tspans[1].textAlign == "center")
+        #expect(updatedT.tspans[2].fontWeight == nil)
+        #expect(updatedT.tspans[2].textDecoration == ["line-through"])
+    } else {
+        Issue.record("expected Text at [0, 0]")
+    }
+    if case .textPath(let updatedTp) = model.document.getElement([0, 1]) {
+        #expect(updatedTp.tspans.count == 1)
+        #expect(updatedTp.tspans[0].content == "abcd")
+        #expect(updatedTp.tspans[0].fontWeight == nil)
+    } else {
+        Issue.record("expected TextPath at [0, 1]")
+    }
+
+    // One undo restores both; re-applying then pressing again pushes no undo step.
+    model.undo()
+    #expect(!model.canUndo)
+    commitPanelWidgetValue(model: model, panelId: characterPanel, key: "style_name", value: "Regular")
+    let clean = Model()
+    clean.setDocumentForTest(model.document)
+    clean.stateStore.initPanel(characterPanel,
+                               defaults: try #require(WorkspaceData.load()).panelStateDefaults(characterPanel))
+    commitPanelWidgetValue(model: clean, panelId: characterPanel, key: "style_name", value: "Regular")
+    #expect(!clean.canUndo, "no-op press must push no undo step")
+
+    // 2. Underline preserves piece strikethrough; Superscript drops its 5pt shift.
+    commitPanelWidgetValue(model: model, panelId: characterPanel, key: "underline", value: true)
+    if case .text(let updatedT) = model.document.getElement([0, 0]) {
+        #expect(updatedT.textDecoration == "underline")
+        #expect(updatedT.tspans[2].textDecoration == ["line-through", "underline"])
+    }
+    commitPanelWidgetValue(model: model, panelId: characterPanel, key: "superscript", value: true)
+    if case .text(let updatedT) = model.document.getElement([0, 0]) {
+        #expect(updatedT.baselineShift == "super")
+        #expect(updatedT.tspans[2].baselineShift == nil)
+    }
+    #expect(characterPanelLiveOverrides(model: model)?["superscript"] as? Bool == true)
 }

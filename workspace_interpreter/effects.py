@@ -2399,13 +2399,15 @@ def apply_character_panel_to_selection(
     This bridge exists because the Stroke law's one reference-only divergence
     (a lossy colour round trip) hid at exactly this level: the law was right
     and the wiring around it was not. Everything here routes through
-    :func:`~workspace_interpreter.character_law.character_with_field` rather
-    than re-deriving any part of the mapping.
+    :func:`~workspace_interpreter.character_law.element_with_field` rather
+    than re-deriving any part of the mapping, and pushes no undo step when
+    nothing changed.
     """
     import dataclasses
 
+    from geometry.tspan import Tspan
     from workspace_interpreter.character_law import (
-        character_edit_group, character_with_field,
+        character_edit_group, element_with_field, normalize_character,
     )
 
     if character_edit_group(edited) is None:
@@ -2414,6 +2416,8 @@ def apply_character_panel_to_selection(
     model = controller.model
     doc = model.document
     new_doc = doc
+    changed = False
+    tspan_fields = [f.name for f in dataclasses.fields(Tspan) if f.name != "id"]
     for es in doc.selection:
         try:
             elem = new_doc.get_element(es.path)
@@ -2422,10 +2426,38 @@ def apply_character_panel_to_selection(
         base = _character_attrs_of(elem)
         if base is None:
             continue
-        attrs = character_with_field(base, panel, edited)
+        norm_base = normalize_character(base)
+        pieces: list[dict] = []
+        for t in elem.tspans:
+            d: dict = {"content": t.content}
+            for fname in tspan_fields:
+                if fname == "content":
+                    continue
+                val = getattr(t, fname)
+                if val is not None:
+                    d[fname] = list(val) if fname == "text_decoration" else val
+            pieces.append(d)
+        attrs, new_pieces = element_with_field(base, pieces, panel, edited)
+        attrs_changed = attrs != norm_base
+        pieces_changed = new_pieces != pieces
+        if not attrs_changed and not pieces_changed:
+            continue
+        updates: dict = dict(attrs) if attrs_changed else {}
+        if pieces_changed:
+            updates["tspans"] = tuple(
+                Tspan(
+                    id=i,
+                    **{
+                        k: (tuple(v) if k == "text_decoration" else v)
+                        for k, v in p.items()
+                    },
+                )
+                for i, p in enumerate(new_pieces)
+            )
         new_doc = new_doc.replace_element(
-            es.path, dataclasses.replace(elem, **attrs))
-    if new_doc is not doc:
+            es.path, dataclasses.replace(elem, **updates))
+        changed = True
+    if changed:
         model.edit_document(new_doc)
 
 

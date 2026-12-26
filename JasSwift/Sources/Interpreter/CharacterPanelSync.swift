@@ -225,9 +225,9 @@ public struct CharacterAttrs: Equatable {
         }
     }
 
-    /// The attribute dict `Controller.setSelectionTextAttributes` consumes.
-    /// Every key is present, so the caller decides scope by choosing WHICH
-    /// attributes to hand over — see `characterAttrsForGroup`.
+    /// The sixteen character attributes keyed by their shared fixture names.
+    /// Every key is present so corpus tests can compare group scope against
+    /// `characterGroupAttrKeys`.
     public var asAttrDict: [String: Any] {
         [
             "font_family": fontFamily,
@@ -511,20 +511,6 @@ public func characterWithGroup(
     return c
 }
 
-/// The attribute dict a `group` edit hands to
-/// `Controller.setSelectionTextAttributes`: the group's keys only, so every
-/// other attribute of the element is left untouched.
-public func characterAttrsForGroup(
-    _ base: CharacterAttrs, store: StateStore, group: CharacterEditGroup
-) -> [String: Any] {
-    let full = characterWithGroup(base, store: store, group: group).asAttrDict
-    var out: [String: Any] = [:]
-    for key in characterGroupAttrKeys(group) {
-        out[key] = full[key]
-    }
-    return out
-}
-
 // MARK: - The law on a part of a text: a range, and the letter typed next
 //
 // The reference states it (`character_law.py`): a piece is asked by the law of
@@ -590,6 +576,147 @@ func pressOnPiece(_ t: inout Tspan, drawn: CharacterAttrs, store: StateStore,
     case .language: t.xmlLang = a.xmlLang
     case .aaMode: t.jasAaMode = a.aaMode
     case .kerning, .verticalScale, .horizontalScale: break
+    }
+}
+
+/// Apply `a` onto a cloned `Text` in place.
+///
+/// CLONE-THEN-MUTATE, and it must stay that way. The former
+/// `Controller.applyTextAttrs` rebuilt `Text` naming 27 of its 31 stored
+/// properties and lost `name`, `id`, `blendMode` and `mask` — the Swift
+/// copy-site omission class (EDIT_SEMANTICS_FREEZE.md §3.1). With
+/// `var nt = t; applyCharacterAttrs(now, to: &nt)` there is no field list left
+/// to fall behind. Gated by
+/// `CopySiteOmissionTests.characterApplyKeepsTextIdentityAndPaint` and
+/// structurally by `scripts/check_swift_copy_sites.py`.
+private func applyCharacterAttrs(_ a: CharacterAttrs, to t: inout Text) {
+    t.fontFamily = a.fontFamily
+    t.fontSize = a.fontSize
+    t.fontWeight = a.fontWeight
+    t.fontStyle = a.fontStyle
+    t.textDecoration = a.textDecoration
+    t.textTransform = a.textTransform
+    t.fontVariant = a.fontVariant
+    t.baselineShift = a.baselineShift
+    t.lineHeight = a.lineHeight
+    t.letterSpacing = a.letterSpacing
+    t.xmlLang = a.xmlLang
+    t.aaMode = a.aaMode
+    t.rotate = a.rotate
+    t.horizontalScale = a.horizontalScale
+    t.verticalScale = a.verticalScale
+    t.kerning = a.kerning
+}
+
+private func applyCharacterAttrs(_ a: CharacterAttrs, to tp: inout TextPath) {
+    tp.fontFamily = a.fontFamily
+    tp.fontSize = a.fontSize
+    tp.fontWeight = a.fontWeight
+    tp.fontStyle = a.fontStyle
+    tp.textDecoration = a.textDecoration
+    tp.textTransform = a.textTransform
+    tp.fontVariant = a.fontVariant
+    tp.baselineShift = a.baselineShift
+    tp.lineHeight = a.lineHeight
+    tp.letterSpacing = a.letterSpacing
+    tp.xmlLang = a.xmlLang
+    tp.aaMode = a.aaMode
+    tp.rotate = a.rotate
+    tp.horizontalScale = a.horizontalScale
+    tp.verticalScale = a.verticalScale
+    tp.kerning = a.kerning
+}
+
+/// Apply one Character-panel group to the tspans of a Text / TextPath selected
+/// as an object (row 912). Each non-marker piece takes the press over what it
+/// is drawn with (`attrsOver` of the OLD element) and keeps a setting of the
+/// group only where it differs from `now`. Returns `nil` when no piece changed.
+private func applyCharacterGroupToPieces(
+    base: CharacterAttrs,
+    now: CharacterAttrs,
+    newElem: Element,
+    pieces: [Tspan],
+    store: StateStore,
+    group: CharacterEditGroup
+) -> [Tspan]? {
+    guard group.writesTspanField, !pieces.isEmpty else { return nil }
+    var out = pieces
+    var anyPiece = false
+    for i in out.indices {
+        if out[i].content.isEmpty && isParagraphMarker(out[i]) { continue }
+        let orig = out[i]
+        let drawn = attrsOver(base, out[i])
+        let want = characterWithGroup(drawn, store: store, group: group)
+        pressOnPiece(&out[i], drawn: drawn, store: store, group: group)
+        out[i] = identityOmitTspan(out[i], newElem)
+        switch group {
+        case .fontFamily:
+            if want.fontFamily == now.fontFamily { out[i].fontFamily = nil }
+        case .style:
+            if want.fontWeight == now.fontWeight { out[i].fontWeight = nil }
+            if want.fontStyle == now.fontStyle { out[i].fontStyle = nil }
+        case .fontSize:
+            if abs(want.fontSize - now.fontSize) < 1e-6 { out[i].fontSize = nil }
+        case .leading:
+            if want.lineHeight == now.lineHeight { out[i].lineHeight = nil }
+        case .tracking:
+            if want.letterSpacing == now.letterSpacing { out[i].letterSpacing = nil }
+        case .baselineShift:
+            if want.baselineShift == now.baselineShift { out[i].baselineShift = nil }
+        case .rotation:
+            if want.rotate == now.rotate { out[i].rotate = nil }
+        case .textCase:
+            if want.textTransform == now.textTransform { out[i].textTransform = nil }
+            if want.fontVariant == now.fontVariant { out[i].fontVariant = nil }
+        case .decoration:
+            if want.textDecoration == now.textDecoration { out[i].textDecoration = nil }
+        case .language:
+            if want.xmlLang == now.xmlLang { out[i].xmlLang = nil }
+        case .aaMode:
+            if want.aaMode == now.aaMode { out[i].jasAaMode = nil }
+        case .kerning, .verticalScale, .horizontalScale:
+            break
+        }
+        if out[i] != orig { anyPiece = true }
+    }
+    guard anyPiece else { return nil }
+    let merged = mergeTspans(out)
+    return merged != pieces ? merged : nil
+}
+
+/// Apply one Character-panel group to a single Text / TextPath selected as an
+/// object (row 912; CHARACTER.md, Selection model rule 4). The element takes
+/// the press as before; each piece takes it over what it is drawn with and
+/// keeps a setting of the group only where it differs from the element's new
+/// setting. Returns `nil` when nothing changed so callers push no undo step.
+/// Mirrors Rust `character_host::apply_group_to_element`.
+func applyCharacterGroupToElement(
+    _ elem: Element, store: StateStore, group: CharacterEditGroup
+) -> Element? {
+    guard let base = CharacterAttrs(element: elem) else { return nil }
+    let now = characterWithGroup(base, store: store, group: group)
+    let attrsChanged = now != base
+    switch elem {
+    case .text(let t):
+        var nt = t
+        applyCharacterAttrs(now, to: &nt)
+        let probe = Element.text(nt)
+        let newTspans = applyCharacterGroupToPieces(
+            base: base, now: now, newElem: probe, pieces: t.tspans, store: store, group: group)
+        let piecesChanged = newTspans != nil
+        if let ts = newTspans { nt = nt.withTspans(ts) }
+        return (attrsChanged || piecesChanged) ? .text(nt) : nil
+    case .textPath(let tp):
+        var ntp = tp
+        applyCharacterAttrs(now, to: &ntp)
+        let probe = Element.textPath(ntp)
+        let newTspans = applyCharacterGroupToPieces(
+            base: base, now: now, newElem: probe, pieces: tp.tspans, store: store, group: group)
+        let piecesChanged = newTspans != nil
+        if let ts = newTspans { ntp = ntp.withTspans(ts) }
+        return (attrsChanged || piecesChanged) ? .textPath(ntp) : nil
+    default:
+        return nil
     }
 }
 
@@ -666,8 +793,13 @@ private func asDoubleValue(_ v: Any) -> Double? {
 public func characterPanelLiveOverrides(model: Model) -> [String: Any]? {
     let doc = model.document
     guard let session = model.currentEditSession else {
-        guard let first = doc.selection.first else { return nil }
-        return CharacterAttrs(element: doc.getElement(first.path)).map(shownValues)?.mapValues(\.base)
+        var out: [String: AnyHashable]?
+        for es in doc.selection {
+            guard pathIsValid(doc, es.path),
+                  let own = shownOnElement(doc.getElement(es.path)) else { continue }
+            out = out.map { mergeShown($0, own) } ?? own
+        }
+        return out?.mapValues(\.base)
     }
     guard pathIsValid(doc, session.path) else { return nil }
     let elem = doc.getElement(session.path)
@@ -688,6 +820,30 @@ public func characterPanelLiveOverrides(model: Model) -> [String: Any]? {
     return shown.mapValues(\.base)
 }
 
+/// Intersect two shown-value maps: shared fields stand, differing value fields
+/// become `NSNull` (blank), and differing booleans become `false`.
+private func mergeShown(_ all: [String: AnyHashable], _ own: [String: AnyHashable]) -> [String: AnyHashable] {
+    all.merging(own) { a, b in
+        if a == b { return a }
+        return (a.base is Bool || b.base is Bool) ? AnyHashable(false) : AnyHashable(NSNull())
+    }
+}
+
+/// What the panel shows of one text element selected as an object (row 912):
+/// as if every letter in it were selected; a text with no letters shows its
+/// own settings.
+private func shownOnElement(_ elem: Element) -> [String: AnyHashable]? {
+    guard let base = CharacterAttrs(element: elem) else { return nil }
+    let pieces: [Tspan]
+    switch elem {
+    case .text(let t): pieces = t.tspans
+    case .textPath(let tp): pieces = tp.tspans
+    default: return shownValues(base)
+    }
+    let total = pieces.reduce(0) { $0 + $1.content.unicodeScalars.count }
+    return shownOnLetters(base, pieces, 0, total)
+}
+
 /// What the panel shows of the letters `lo..<hi`: a field what all of them
 /// share, else `NSNull`; a button on only if every letter has it. Pieces are
 /// compared as SHOWN, so a weight of 700 and a `bold` agree.
@@ -700,10 +856,7 @@ func shownOnLetters(_ base: CharacterAttrs, _ pieces: [Tspan], _ lo: Int, _ hi: 
         if max(lo, start) >= min(hi, end) { continue }
         let own = shownValues(attrsOver(base, t))
         guard let all = out else { out = own; continue }
-        out = all.merging(own) { a, b in
-            if a == b { return a }
-            return b.base is Bool ? AnyHashable(false) : AnyHashable(NSNull())
-        }
+        out = mergeShown(all, own)
     }
     return out ?? shownValues(base)
 }

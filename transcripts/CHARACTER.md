@@ -686,9 +686,8 @@ underlined underlines them all. Letters are compared as they are shown,
 so a weight of 700 and a `bold` are both Bold. The kerning and the glyph
 scales are the text's own, for no piece holds one.
 
-Two limits. A button that some of the letters have is drawn off, for no
-app draws the third state that rule 3 above asks for. And a text selected
-as an object shows the text's own settings, without asking its pieces.
+One limit. A button that some of the letters have is drawn off, for no
+app draws the third state that rule 3 above asks for.
 
 One case differs between the apps and the reference. A cleared Leading
 (Auto) hands on 120% of the size that is shown. Over letters of several

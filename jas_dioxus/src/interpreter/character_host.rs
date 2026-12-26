@@ -728,9 +728,11 @@ pub fn format_style_name(font_weight: &str, font_style: &str) -> String {
     }
 }
 
-/// **The Character panel's fields as the SELECTION holds them**: the first
-/// selected Text / TextPath's attributes in the panel's units. Empty when no
-/// text element is selected, and then the panel shows its stored values.
+/// **The Character panel's fields as the SELECTION holds them**: across every
+/// selected Text / TextPath, what all of their letters share (via
+/// [`shown_on_letters`], row 912), blank (`null`) or off (`false`) where they
+/// differ. Empty when no text element is selected, and then the panel shows
+/// its stored values.
 ///
 /// One law for the web's panel body (`dock_panel::build_live_panel_overrides`),
 /// the web's menu (`panel_menu::live_panel_state`) and the engine's scope
@@ -746,14 +748,52 @@ pub fn format_style_name(font_weight: &str, font_style: &str) -> String {
 /// it reads, that stale key also turns the next All Caps into a dead click.
 /// It is W2b-7's law again (`paragraph_host::live_values`).
 pub fn live_values(doc: &crate::document::document::Document) -> ShownValues {
-    doc.selection.first()
-        .and_then(|es| doc.get_element(&es.path))
-        .and_then(character_attrs_of)
-        .map_or_else(ShownValues::new, |a| shown_values(&a))
+    let mut out: Option<ShownValues> = None;
+    for es in &doc.selection {
+        let Some(own) = doc.get_element(&es.path).and_then(shown_on_element) else {
+            continue;
+        };
+        match &mut out {
+            None => out = Some(own),
+            Some(all) => merge_shown(all, &own),
+        }
+    }
+    out.unwrap_or_default()
 }
 
 /// The panel's fields by name; a null is a blank field (the letters differ).
 pub type ShownValues = serde_json::Map<String, serde_json::Value>;
+
+/// Intersect two shown-value maps: shared fields stand, differing value fields
+/// become `null` (blank), and differing booleans become `false`.
+fn merge_shown(all: &mut ShownValues, own: &ShownValues) {
+    use serde_json::Value as J;
+    for (k, v) in all.iter_mut() {
+        if let Some(other) = own.get(k) && v != other {
+            *v = if v.is_boolean() || other.is_boolean() {
+                J::Bool(false)
+            } else {
+                J::Null
+            };
+        }
+    }
+}
+
+/// What the panel shows of one text element selected as an object (row 912):
+/// as if every letter in it were selected; a text with no letters shows its
+/// own settings.
+fn shown_on_element(elem: &crate::geometry::element::Element) -> Option<ShownValues> {
+    use crate::geometry::element::{Element, TextElem, TextPathElem};
+    let base = character_attrs_of(elem)?;
+    let pieces = match elem {
+        Element::Text(TextElem { tspans, .. }) | Element::TextPath(TextPathElem { tspans, .. }) => {
+            tspans.as_slice()
+        }
+        _ => return Some(shown_values(&base)),
+    };
+    let total: usize = pieces.iter().map(|t| t.content.chars().count()).sum();
+    Some(shown_on_letters(&base, pieces, 0, total))
+}
 
 /// What the panel shows of the letters `lo..hi`: a field what all of them
 /// share, else null; a button on only if every letter has it. Pieces are
@@ -761,7 +801,6 @@ pub type ShownValues = serde_json::Map<String, serde_json::Value>;
 pub fn shown_on_letters(
     base: &CharacterAttrs, pieces: &[crate::geometry::tspan::Tspan], lo: usize, hi: usize,
 ) -> ShownValues {
-    use serde_json::Value as J;
     let mut out: Option<ShownValues> = None;
     let mut end = 0;
     for t in pieces {
@@ -771,9 +810,7 @@ pub fn shown_on_letters(
         let own = shown_values(&attrs_over(base, t));
         match &mut out {
             None => out = Some(own),
-            Some(all) => for (k, v) in all.iter_mut().filter(|(k, v)| own[*k] != **v) {
-                *v = if own[k].is_boolean() { J::Bool(false) } else { J::Null };
-            },
+            Some(all) => merge_shown(all, &own),
         }
     }
     out.unwrap_or_else(|| shown_values(base))
@@ -913,6 +950,125 @@ impl CharacterPanelState {
     }
 }
 
+/// Apply one Character-panel group to the tspans of a Text / TextPath selected
+/// as an object (row 912). Each non-marker piece takes the press over what it
+/// is drawn with (`attrs_over` of the OLD element) and keeps a group setting
+/// only where it differs from `now`. Returns `Some(merged)` only when at least
+/// one piece changed.
+fn apply_group_to_pieces(
+    base: &CharacterAttrs,
+    now: &CharacterAttrs,
+    new_elem: &crate::geometry::element::Element,
+    pieces: &[crate::geometry::tspan::Tspan],
+    cp: &CharacterPanelState,
+    group: CharacterEditGroup,
+) -> Option<Vec<crate::geometry::tspan::Tspan>> {
+    use crate::geometry::tspan::{identity_omit_tspan, is_paragraph_marker, merge};
+    use CharacterEditGroup as G;
+    if !group.writes_tspan_field() || pieces.is_empty() {
+        return None;
+    }
+    let mut out = pieces.to_vec();
+    let mut any_piece = false;
+    for t in &mut out {
+        if t.content.is_empty() && is_paragraph_marker(t) {
+            continue;
+        }
+        let orig = t.clone();
+        let drawn = attrs_over(base, t);
+        let want = character_with_group(drawn.clone(), cp, group);
+        press_on_piece(t, drawn, cp, group);
+        identity_omit_tspan(t, new_elem);
+        match group {
+            G::FontFamily => {
+                if want.font_family == now.font_family { t.font_family = None; }
+            }
+            G::Style => {
+                if want.font_weight == now.font_weight { t.font_weight = None; }
+                if want.font_style == now.font_style { t.font_style = None; }
+            }
+            G::FontSize => {
+                if (want.font_size - now.font_size).abs() < 1e-6 { t.font_size = None; }
+            }
+            G::Leading => {
+                if want.line_height == now.line_height { t.line_height = None; }
+            }
+            G::Tracking => {
+                if want.letter_spacing == now.letter_spacing { t.letter_spacing = None; }
+            }
+            G::BaselineShift(_) => {
+                if want.baseline_shift == now.baseline_shift { t.baseline_shift = None; }
+            }
+            G::Rotation => {
+                if want.rotate == now.rotate { t.rotate = None; }
+            }
+            G::Case(_) => {
+                if want.text_transform == now.text_transform { t.text_transform = None; }
+                if want.font_variant == now.font_variant { t.font_variant = None; }
+            }
+            G::Decoration(_) => {
+                if want.text_decoration == now.text_decoration { t.text_decoration = None; }
+            }
+            G::Language => {
+                if want.xml_lang == now.xml_lang { t.xml_lang = None; }
+            }
+            G::AaMode => {
+                if want.aa_mode == now.aa_mode { t.jas_aa_mode = None; }
+            }
+            G::Kerning | G::VerticalScale | G::HorizontalScale => {}
+        }
+        if *t != orig {
+            any_piece = true;
+        }
+    }
+    if !any_piece {
+        return None;
+    }
+    let merged = merge(&out);
+    (merged != pieces).then_some(merged)
+}
+
+/// Apply one Character-panel group to a single Text / TextPath selected as an
+/// object (row 912; CHARACTER.md, Selection model rule 4). The element takes
+/// the press as before; each piece takes it over what it is drawn with and
+/// keeps a setting of the group only where it differs from the element's new
+/// setting. Returns `None` when nothing changed so callers push no undo step.
+pub fn apply_group_to_element(
+    elem: &crate::geometry::element::Element,
+    cp: &CharacterPanelState,
+    group: CharacterEditGroup,
+) -> Option<crate::geometry::element::Element> {
+    use crate::geometry::element::Element;
+    let base = character_attrs_of(elem)?;
+    let now = character_with_group(base.clone(), cp, group);
+    let attrs_changed = now != base;
+    match elem {
+        Element::Text(t) => {
+            let mut nt = t.clone();
+            set_character_attrs!(nt, now);
+            let probe = Element::Text(nt.clone());
+            let new_tspans = apply_group_to_pieces(&base, &now, &probe, &t.tspans, cp, group);
+            let pieces_changed = new_tspans.is_some();
+            if let Some(ts) = new_tspans {
+                nt.tspans = ts;
+            }
+            (attrs_changed || pieces_changed).then(|| Element::Text(nt))
+        }
+        Element::TextPath(tp) => {
+            let mut ntp = tp.clone();
+            set_character_attrs!(ntp, now);
+            let probe = Element::TextPath(ntp.clone());
+            let new_tspans = apply_group_to_pieces(&base, &now, &probe, &tp.tspans, cp, group);
+            let pieces_changed = new_tspans.is_some();
+            if let Some(ts) = new_tspans {
+                ntp.tspans = ts;
+            }
+            (attrs_changed || pieces_changed).then(|| Element::TextPath(ntp))
+        }
+        _ => None,
+    }
+}
+
 /// **Push a Character-panel edit onto every Text / TextPath in the selection,
 /// field-scoped.** Returns whether the document changed.
 ///
@@ -925,7 +1081,8 @@ impl CharacterPanelState {
 /// and that is correct: there is no panel here to display it.**
 ///
 /// One `edit_document` for the whole selection, so a multi-element font change
-/// is ONE undo step (OP_LOG.md Increment 1).
+/// is ONE undo step (OP_LOG.md Increment 1), and a press that changes nothing
+/// pushes NO undo step (row 912).
 pub fn apply_to_selection(
     model: &mut crate::document::model::Model, cp: &CharacterPanelState, edited: &str,
 ) -> bool {
@@ -943,22 +1100,9 @@ pub fn apply_to_selection(
         // PER ELEMENT: the group's attributes come from panel state and every
         // other attribute is lifted from THIS element, so a multi-element
         // selection keeps each element's own values.
-        let new_elem = match doc.get_element(&path) {
-            Some(Element::Text(t)) => {
-                let attrs = character_with_group(character_attrs_for!(t), cp, group);
-                let mut nt = t.clone();
-                set_character_attrs!(nt, attrs);
-                Some(Element::Text(nt))
-            }
-            Some(Element::TextPath(tp)) => {
-                let attrs = character_with_group(character_attrs_for!(tp), cp, group);
-                let mut ntp = tp.clone();
-                set_character_attrs!(ntp, attrs);
-                Some(Element::TextPath(ntp))
-            }
-            _ => None,
-        };
-        if let Some(e) = new_elem {
+        if let Some(e) = doc.get_element(&path)
+            .and_then(|el| apply_group_to_element(el, cp, group))
+        {
             doc = doc.replace_element(&path, e);
             changed = true;
         }
@@ -1239,5 +1383,236 @@ mod tests {
             .filter(|k| !CharacterEditGroup::from_field(k).unwrap().writes_tspan_field())
             .collect();
         assert_eq!(cannot, vec!["kerning", "vertical_scale", "horizontal_scale"]);
+    }
+
+    /// Row 912: a text (or text on a path, or several texts selected at once)
+    /// selected as an object shows what all its pieces share, blank or off
+    /// where they differ, while a text with no pieces shows its own settings.
+    #[test]
+    fn live_values_reads_pieces_multi_selection_and_text_path() {
+        use std::rc::Rc;
+        use crate::document::document::{Document, ElementSelection};
+        use crate::geometry::element::{
+            CommonProps, Element, LayerElem, PathCommand, RectElem, TextElem, TextPathElem,
+        };
+        use crate::geometry::tspan::Tspan;
+
+        let span = |content: &str, weight: Option<&str>, size: Option<f64>, deco: Option<&[&str]>| Tspan {
+            content: content.into(),
+            font_weight: weight.map(String::from),
+            font_size: size,
+            text_decoration: deco.map(|d| d.iter().map(|s| (*s).to_string()).collect()),
+            ..Tspan::default_tspan()
+        };
+
+        // 0: plain text with one bold word
+        let mut t_mixed = TextElem::from_string(
+            0.0, 0.0, "", "Helvetica", 30.0, "normal", "normal", "", 0.0, 0.0,
+            None, None, CommonProps::default(),
+        );
+        t_mixed.tspans = vec![span("Hello ", None, None, None), span("World", Some("bold"), None, None)];
+
+        // 1: text with no pieces (must keep its own settings)
+        let mut t_empty = TextElem::from_string(
+            0.0, 40.0, "", "Georgia", 24.0, "bold", "normal", "underline", 0.0, 0.0,
+            None, None, CommonProps::default(),
+        );
+        t_empty.tspans = Vec::new();
+
+        // 2: text on a path with one bold word
+        let mut tp_mixed = TextPathElem::from_string(
+            vec![PathCommand::MoveTo { x: 0.0, y: 80.0 }, PathCommand::LineTo { x: 200.0, y: 80.0 }],
+            "", 0.0, "Helvetica", 30.0, "normal", "normal", "", None, None, CommonProps::default(),
+        );
+        tp_mixed.tspans = vec![span("ab", Some("bold"), None, None), span("cd", None, None, None)];
+
+        // 3: text on a path whose pieces all share Bold (mixed spellings)
+        let mut tp_bold = TextPathElem::from_string(
+            vec![PathCommand::MoveTo { x: 0.0, y: 120.0 }, PathCommand::LineTo { x: 200.0, y: 120.0 }],
+            "", 0.0, "Helvetica", 30.0, "normal", "normal", "", None, None, CommonProps::default(),
+        );
+        tp_bold.tspans = vec![span("ab", Some("bold"), None, None), span("cd", Some("700"), None, None)];
+
+        // 4: non-text rect
+        let r = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, common: CommonProps::default(),
+            fill_gradient: None, stroke_gradient: None,
+        });
+
+        // 5: all-underlined text via span (size 20)
+        let mut t_under = TextElem::from_string(
+            0.0, 160.0, "", "Helvetica", 20.0, "bold", "normal", "", 0.0, 0.0,
+            None, None, CommonProps::default(),
+        );
+        t_under.tspans = vec![span("u", None, None, Some(&["underline"]))];
+
+        let doc_sel = |indices: &[usize]| Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![
+                    Rc::new(Element::Text(t_mixed.clone())),
+                    Rc::new(Element::Text(t_empty.clone())),
+                    Rc::new(Element::TextPath(tp_mixed.clone())),
+                    Rc::new(Element::TextPath(tp_bold.clone())),
+                    Rc::new(r.clone()),
+                    Rc::new(Element::Text(t_under.clone())),
+                ],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            })],
+            selected_layer: 0,
+            selection: indices.iter().map(|&i| ElementSelection::all(vec![0, i])).collect(),
+            ..Document::default()
+        };
+
+        // Single mixed text selected as object
+        let v_mixed = live_values(&doc_sel(&[0]));
+        assert!(v_mixed["style_name"].is_null());
+        assert_eq!(v_mixed["font_family"], "Helvetica");
+        assert_eq!(v_mixed["font_size"], 30.0);
+
+        // Empty-pieces text keeps its own settings
+        let v_empty = live_values(&doc_sel(&[1]));
+        assert_eq!(v_empty["font_family"], "Georgia");
+        assert_eq!(v_empty["style_name"], "Bold");
+        assert_eq!(v_empty["underline"], true);
+
+        // TextPath with mixed pieces vs all-Bold pieces
+        let v_tp_mixed = live_values(&doc_sel(&[2]));
+        assert!(v_tp_mixed["style_name"].is_null());
+        assert_eq!(v_tp_mixed["font_size"], 30.0);
+        let v_tp_bold = live_values(&doc_sel(&[3]));
+        assert_eq!(v_tp_bold["style_name"], "Bold");
+
+        // Multi-selection: two texts sharing Bold & underline (t_empty + t_under), differing family & size
+        let v_two = live_values(&doc_sel(&[1, 5]));
+        assert_eq!(v_two["style_name"], "Bold");
+        assert_eq!(v_two["underline"], true);
+        assert!(v_two["font_family"].is_null());
+        assert!(v_two["font_size"].is_null());
+
+        // Multi-selection: rect + mixed text skips rect and reads the text's pieces
+        let v_rect_text = live_values(&doc_sel(&[4, 0]));
+        assert!(v_rect_text["style_name"].is_null());
+        assert_eq!(v_rect_text["font_size"], 30.0);
+
+        // Non-text alone still returns empty
+        assert!(live_values(&doc_sel(&[4])).is_empty());
+    }
+
+    /// Row 912 write half: object-selection press updates pieces across two
+    /// texts in one undo step, works on TextPath, preserves sibling settings
+    /// and paragraph markers, clears numeric shift on Superscript, and pushes
+    /// no undo step when nothing changes.
+    #[test]
+    fn object_press_updates_pieces_siblings_markers_textpath_and_undo() {
+        use std::rc::Rc;
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::Model;
+        use crate::geometry::element::{
+            CommonProps, Element, LayerElem, PathCommand, TextElem, TextPathElem,
+        };
+        use crate::geometry::tspan::Tspan;
+
+        // 0: text with bold word, strikethrough word, shifted word, and paragraph marker
+        let mut t1 = TextElem::from_string(
+            0.0, 0.0, "", "Helvetica", 30.0, "normal", "normal", "", 0.0, 0.0,
+            None, None, CommonProps::default(),
+        );
+        let marker = Tspan {
+            id: 1,
+            content: String::new(),
+            jas_role: Some("paragraph".into()),
+            text_align: Some("center".into()),
+            ..Tspan::default_tspan()
+        };
+        t1.tspans = vec![
+            Tspan { id: 0, content: "Hello ".into(), ..Tspan::default_tspan() },
+            marker.clone(),
+            Tspan {
+                id: 2,
+                content: "World".into(),
+                font_weight: Some("bold".into()),
+                text_decoration: Some(vec!["line-through".into()]),
+                baseline_shift: Some(5.0),
+                ..Tspan::default_tspan()
+            },
+        ];
+
+        // 1: TextPath with a bold piece
+        let mut tp = TextPathElem::from_string(
+            vec![PathCommand::MoveTo { x: 0.0, y: 80.0 }, PathCommand::LineTo { x: 200.0, y: 80.0 }],
+            "", 0.0, "Helvetica", 30.0, "normal", "normal", "",
+            None, None, CommonProps::default(),
+        );
+        tp.tspans = vec![
+            Tspan { id: 0, content: "ab".into(), font_weight: Some("bold".into()), ..Tspan::default_tspan() },
+            Tspan { id: 1, content: "cd".into(), ..Tspan::default_tspan() },
+        ];
+
+        let doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(Element::Text(t1)), Rc::new(Element::TextPath(tp))],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            })],
+            selected_layer: 0,
+            selection: vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])],
+            ..Document::default()
+        };
+        let mut model = Model::new(doc, None);
+        assert!(!model.can_undo());
+
+        // 1. Regular across both selected elements (1 undo step): bold gone, marker & strikethrough stay.
+        let mut cp = panel();
+        cp.style_name = "Regular".into();
+        assert!(apply_to_selection(&mut model, &cp, "style_name"));
+        assert!(model.can_undo());
+        if let Some(Element::Text(t)) = model.document().get_element(&vec![0, 0]) {
+            assert_eq!(t.tspans.len(), 3, "paragraph marker stays intact");
+            assert_eq!(t.tspans[1].jas_role.as_deref(), Some("paragraph"));
+            assert_eq!(t.tspans[1].text_align.as_deref(), Some("center"));
+            assert!(t.tspans[2].font_weight.is_none(), "bold cleared");
+            assert_eq!(t.tspans[2].text_decoration.as_deref(), Some(&["line-through".to_string()][..]));
+        } else {
+            panic!("expected Text");
+        }
+        if let Some(Element::TextPath(tp_now)) = model.document().get_element(&vec![0, 1]) {
+            assert_eq!(tp_now.tspans.len(), 1, "merged into one plain piece");
+            assert_eq!(tp_now.tspans[0].content, "abcd");
+            assert!(tp_now.tspans[0].font_weight.is_none());
+        } else {
+            panic!("expected TextPath");
+        }
+
+        // 2. Pressing Regular a second time changes nothing and pushes NO undo step.
+        model.undo();
+        assert!(!model.can_undo(), "one undo step undid both elements");
+        assert!(apply_to_selection(&mut model, &cp, "style_name"));
+        let mut clean_model = Model::new(model.document().clone(), None);
+        assert!(!apply_to_selection(&mut clean_model, &cp, "style_name"));
+        assert!(!clean_model.can_undo(), "no-op press must push no undo step");
+
+        // 3. Underline preserves the piece's own strikethrough; Superscript drops its 5pt shift.
+        cp.underline = true;
+        assert!(apply_to_selection(&mut model, &cp, "underline"));
+        if let Some(Element::Text(t)) = model.document().get_element(&vec![0, 0]) {
+            assert_eq!(t.text_decoration, "underline");
+            assert_eq!(
+                t.tspans[2].text_decoration.as_deref(),
+                Some(&["line-through".to_string(), "underline".to_string()][..]),
+            );
+        }
+        cp.superscript = true;
+        assert!(apply_to_selection(&mut model, &cp, "superscript"));
+        if let Some(Element::Text(t)) = model.document().get_element(&vec![0, 0]) {
+            assert_eq!(t.baseline_shift, "super");
+            assert!(t.tspans[2].baseline_shift.is_none(), "5pt shift dropped under super");
+        }
+        assert_eq!(live_values(model.document())["superscript"], true);
     }
 }
