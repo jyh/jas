@@ -5948,6 +5948,44 @@ mod stroke_panel_field_scope_tests {
     }
 
     #[test]
+    fn a_second_colour_while_typing_leaves_the_letters_already_typed() {
+        use crate::geometry::tspan::TspanFill;
+        use crate::tools::tool::{KeyMods, ToolKind};
+
+        let mut st = state_with_colored_text();
+        st.set_tool(ToolKind::Type);
+        {
+            let tab = st.tab_mut().unwrap();
+            tab.model.zoom_level = 1.0;
+            tab.model.view_offset_x = 0.0;
+            tab.model.view_offset_y = 0.0;
+            let tool = tab.tools.get_mut(&ToolKind::Type).unwrap();
+            tool.on_press(&mut tab.model, 105.0, 105.0, false, false);
+            tool.on_release(&mut tab.model, 105.0, 105.0, false, false);
+            tool.edit_session_mut().unwrap().set_insertion(0, false);
+        }
+        let green = Color::rgb(0.0, 0.5, 0.0);
+        for (color, letter) in [(BLUE, "X"), (green, "Y")] {
+            st.set_active_color(color);
+            let tab = st.tab_mut().unwrap();
+            let tool = tab.tools.get_mut(&ToolKind::Type).unwrap();
+            tool.on_key_event(&mut tab.model, letter, KeyMods::default());
+        }
+        let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+            panic!("expected Text");
+        };
+        let typed: Vec<_> = te.tspans.iter().take(2).map(|t| (t.content.as_str(), t.fill)).collect();
+        assert_eq!(
+            typed,
+            [
+                ("X", Some(TspanFill::Paint(Fill::new(BLUE)))),
+                ("Y", Some(TspanFill::Paint(Fill::new(green)))),
+            ],
+            "each letter has the colour picked before it"
+        );
+    }
+
+    #[test]
     fn row623_range_fill_summary_skips_empty_tspans() {
         use crate::document::controller::{element_range_fill_summary, FillSummary};
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 256 128"><g><text fill="rgb(0,0,0)" stroke="none" font-family="sans-serif" font-size="16" x="0" y="20" xml:space="preserve"><tspan jas:role="paragraph"></tspan><tspan fill="rgb(0,0,255)">First</tspan><tspan jas:role="paragraph"></tspan><tspan fill="rgb(0,0,255)">Second</tspan></text></g></svg>"#;
