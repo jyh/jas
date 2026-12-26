@@ -2030,6 +2030,120 @@ private func preservationPinReport(
     }
 }
 
+@Test func operationToolEffectsFocusAndSelectionRemap() throws {
+    let raw = readFixture("operations/tool_effects_focus_and_selection_remap.json")
+    let data = raw.data(using: .utf8)!
+    let root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    let cases = root["cases"] as! [[String: Any]]
+
+    func buildMask(_ item: [String: Any], _ id: String) -> Mask? {
+        guard (item["masked"] as? Bool) == true else { return nil }
+        let mc = Element.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m_\(id)"))
+        return Mask(
+            subtreeElement: .group(Group(children: [mc])),
+            clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+        )
+    }
+
+    func buildItem(_ item: [String: Any], _ name: String) -> Element? {
+        let id = item["id"] as! String
+        let mask = buildMask(item, id)
+        switch item["type"] as! String {
+        case "rect":
+            let x = (item["x"] as! NSNumber).doubleValue
+            let y = (item["y"] as? NSNumber)?.doubleValue ?? 0.0
+            return .rect(Rect(x: x, y: y, width: 10, height: 10, mask: mask, id: id))
+        case "path":
+            var cmds: [PathCommand] = []
+            for c in item["d"] as! [[String: Any]] {
+                switch c["cmd"] as! String {
+                case "M":
+                    cmds.append(.moveTo((c["x"] as! NSNumber).doubleValue, (c["y"] as! NSNumber).doubleValue))
+                case "L":
+                    cmds.append(.lineTo((c["x"] as! NSNumber).doubleValue, (c["y"] as! NSNumber).doubleValue))
+                case "Z":
+                    cmds.append(.closePath)
+                default:
+                    Issue.record("\(name): unexpected path cmd")
+                    return nil
+                }
+            }
+            let fill: Fill? = (item["fill"] as? String).flatMap { Color.fromHex($0) }.map { Fill(color: $0) }
+            let stroke: Stroke? = fill != nil ? nil : Stroke(color: Color.fromHex("#000000")!, width: 1.0)
+            let toolOrigin = item["tool_origin"] as? String
+            return .path(Path(
+                d: cmds, fill: fill, stroke: stroke,
+                mask: mask, toolOrigin: toolOrigin, id: id, fillRule: .nonzero
+            ))
+        default:
+            Issue.record("\(name): unknown item type")
+            return nil
+        }
+    }
+
+    func checkExpect(_ model: Model, _ exp: [String: Any], _ label: String) {
+        if let wantArr = exp["selection"] as? [[Int]] {
+            let got = model.document.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
+            let want = wantArr.sorted { $0.lexicographicallyPrecedes($1) }
+            #expect(got == want, "\(label): selection got \(got) want \(want)")
+        }
+        if exp.keys.contains("editing_target_mask") {
+            let want = exp["editing_target_mask"] as? [Int]
+            let got: [Int]?
+            if case .mask(let p) = model.editingTarget { got = p } else { got = nil }
+            #expect(got == want, "\(label): editing_target_mask got \(String(describing: got)) want \(String(describing: want))")
+        }
+        if exp.keys.contains("mask_isolation") {
+            let want = exp["mask_isolation"] as? [Int]
+            #expect(model.maskIsolationPath == want, "\(label): mask_isolation got \(String(describing: model.maskIsolationPath)) want \(String(describing: want))")
+        }
+        if let wantId = exp["mask_target_id"] as? String {
+            guard case .mask(let mp) = model.editingTarget else {
+                Issue.record("\(label): expected open mask target")
+                return
+            }
+            let el = model.document.tryGetElement(mp)
+            #expect(el?.id == wantId, "\(label): mask_target_id got \(String(describing: el?.id)) want \(wantId)")
+        }
+    }
+
+    for tc in cases {
+        let name = tc["name"] as! String
+        let children: [Element] = (tc["items"] as! [[String: Any]]).compactMap { buildItem($0, name) }
+        let sel = (tc["initial_selection"] as! [[Int]]).map { ElementSelection.all($0) }
+        let doc = Document(layers: [Layer(name: "L1", children: children)], selectedLayer: 0, selection: sel)
+        let model = Model(document: doc)
+        let initFocus = tc["initial_focus"] as! [String: Any]
+        if let mp = initFocus["editing_target_mask"] as? [Int] {
+            model.editingTarget = EditingTarget.mask(mp)
+        }
+        if let ip = initFocus["mask_isolation"] as? [Int] {
+            model.maskIsolationPath = ip
+        }
+
+        let store = StateStore()
+        store.set("fill_color", "#ff0000")
+        store.set("blob_brush_size", 10.0)
+        store.set("blob_brush_angle", 0.0)
+        store.set("blob_brush_roundness", 100.0)
+        if let buf = tc["buffer"] as? [String: Any] {
+            let bname = buf["name"] as! String
+            pointBuffersClear(bname)
+            for pt in buf["points"] as! [[Any]] {
+                pointBuffersPush(bname, (pt[0] as! NSNumber).doubleValue, (pt[1] as! NSNumber).doubleValue)
+            }
+        }
+
+        let effects = buildYamlToolEffects(model: model)
+        let effectObj = tc["effect"] as! [String: Any]
+        runEffects([effectObj], ctx: [:], store: store, platformEffects: effects)
+
+        checkExpect(model, tc["expect_after"] as! [String: Any], "\(name) [after]")
+        model.undo()
+        checkExpect(model, tc["expect_after_undo"] as! [String: Any], "\(name) [after undo]")
+    }
+}
+
 // P5 — group / layer wrapping (multi-step → one op).
 @Test func operationWrapInGroup() throws { try runOperationFixture("wrap_in_group.json") }
 @Test func operationWrapInLayer() throws { try runOperationFixture("wrap_in_layer.json") }

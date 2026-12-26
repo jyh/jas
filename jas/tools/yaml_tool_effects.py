@@ -1026,7 +1026,6 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
         elem = controller.document.get_element(path)
         if not isinstance(elem, PathElem):
             return None
-        controller.model.begin_txn()
         new_cmds = path_ops.delete_anchor_from_path(elem.d, anchor_idx)
         if new_cmds is not None:
             new_elem = _path_with_commands(elem, new_cmds)
@@ -1037,7 +1036,13 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
             import dataclasses
             controller.set_document(dataclasses.replace(doc, selection=frozenset(sel)))
         else:
-            controller.set_document(controller.document.delete_element(path))
+            from document.op_apply import PathRemap, _remap_selection_and_layer
+            doc = controller.document
+            actual_del = doc.deletion_target(path)
+            remapped, remap = _remap_selection_and_layer(
+                doc, doc.delete_element(path), PathRemap.delete(actual_del)
+            )
+            controller.model.edit_document_with_remap(remapped, remap)
         return None
 
     def _projection_distance(cmds, seg_idx, x, y):
@@ -1134,15 +1139,19 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
         max_y = max(last_y, y) + eraser_size
 
         import dataclasses
+        from document.op_apply import PathRemap
         doc = controller.document
         layers = list(doc.layers)
         changed = False
+        steps: list[PathRemap] = []
         for li, layer in enumerate(layers):
             if not isinstance(layer, Layer):
                 continue
             new_children: list[Element] = []
             layer_changed = False
             for child in layer.children:
+                out_idx = len(new_children)
+                live_path = (li, out_idx)
                 if isinstance(child, PathElem) and not child.locked:
                     flat = flatten_path_commands(child.d)
                     if len(flat) < 2:
@@ -1155,14 +1164,21 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
                         continue
                     bx, by, bw, bh = child.bounds()
                     if bw <= eraser_size * 2 and bh <= eraser_size * 2:
+                        steps.append(PathRemap.delete(live_path))
                         layer_changed = True
                         continue  # delete entirely
                     is_closed = any(isinstance(c, ClosePath) for c in child.d)
                     results = path_ops.split_path_at_eraser(child.d, hit, is_closed)
+                    emitted: list[Element] = []
                     for cmds in results:
                         if len(cmds) >= 2:
                             open_cmds = [c for c in cmds if not isinstance(c, ClosePath)]
-                            new_children.append(_path_with_commands(child, open_cmds))
+                            emitted.append(_path_with_commands(child, open_cmds))
+                    if len(emitted) != 1:
+                        steps.append(PathRemap.delete(live_path))
+                        for k in range(len(emitted)):
+                            steps.append(PathRemap.insert((li,), out_idx + k))
+                    new_children.extend(emitted)
                     layer_changed = True
                 else:
                     new_children.append(child)
@@ -1172,7 +1188,11 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
         if changed:
             new_doc = dataclasses.replace(doc, layers=tuple(layers),
                                           selection=frozenset())
-            controller.set_document(new_doc)
+            if steps:
+                controller.model.edit_document_with_remap(
+                    new_doc, PathRemap.sequence(steps))
+            else:
+                controller.set_document(new_doc)
         return None
 
     def _encode_path(path):
@@ -1566,18 +1586,31 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
             width_points=(),
             tool_origin="blob_brush",
         )
+        from document.op_apply import PathRemap, _remap_selection_and_layer
+        # 1 -> 1 replaces in place so no path shifts and selection/focus survive.
+        if len(matches) == 1:
+            new_doc = doc.replace_element(list(matches[0]), new_elem)
+            controller.set_document(new_doc)
+            return None
         # Remove matches in reverse so earlier indices stay valid.
         new_doc = doc
-        for path in sorted(matches, reverse=True):
+        deleted_rev = [tuple(p) for p in sorted(matches, reverse=True)]
+        for path in deleted_rev:
             new_doc = new_doc.delete_element(list(path))
         if insert_idx is not None:
             new_doc = _blob_brush_insert_at(
                 new_doc, insert_layer, insert_idx, new_elem)
+            remap = PathRemap.sequence([
+                PathRemap.delete_many(deleted_rev),
+                PathRemap.insert((insert_layer,), insert_idx),
+            ])
         else:
             n = len(new_doc.layers[insert_layer].children)
             new_doc = _blob_brush_insert_at(
                 new_doc, insert_layer, n, new_elem)
-        controller.set_document(new_doc)
+            remap = PathRemap.insert((insert_layer,), n)
+        remapped, remap = _remap_selection_and_layer(doc, new_doc, remap)
+        controller.model.edit_document_with_remap(remapped, remap)
         return None
 
     def doc_blob_brush_commit_erasing(spec, ctx, store):
@@ -1600,8 +1633,10 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
         swept = _blob_brush_sweep_region(points, tip)
         if not swept:
             return None
+        from document.op_apply import PathRemap, _remap_selection_and_layer
         doc = controller.document
         new_doc = doc
+        deleted: list[tuple[int, ...]] = []
         # Iterate in reverse so deletions don't invalidate earlier
         # indices.
         for li in range(len(doc.layers) - 1, -1, -1):
@@ -1620,10 +1655,17 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
                 new_d = path_ops.polygon_set_to_path(remainder)
                 if not new_d:
                     new_doc = new_doc.delete_element(path)
+                    deleted.append((li, ci))
                 else:
                     new_pe = dataclasses.replace(child, d=tuple(new_d))
                     new_doc = new_doc.replace_element(path, new_pe)
-        controller.set_document(new_doc)
+        if deleted:
+            remapped, remap = _remap_selection_and_layer(
+                doc, new_doc, PathRemap.delete_many(deleted)
+            )
+            controller.model.edit_document_with_remap(remapped, remap)
+        else:
+            controller.set_document(new_doc)
         return None
 
     def doc_path_smooth_at_cursor(spec, ctx, store):
