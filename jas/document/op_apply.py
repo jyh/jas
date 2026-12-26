@@ -1291,7 +1291,7 @@ def apply_wrap_in_layer(model: Model, paths: list[tuple[int, ...]], name: str, i
     ``name`` literal (always APPENDED). Returns ``(changed, targets)``. Mirrors
     the Rust ``apply_wrap_in_layer``."""
     import dataclasses
-    from document.keep_place import keep_place_from_moves
+    from document.keep_place import keep_place_from_moves_preserving_off
     from geometry.element import Layer
     doc = model.document
     children, child_ids, sorted_paths = _collect_children_for_wrap(doc, paths)
@@ -1311,13 +1311,15 @@ def apply_wrap_in_layer(model: Model, paths: list[tuple[int, ...]], name: str, i
     new_layer_idx = len(new_doc.layers)
     new_doc = dataclasses.replace(new_doc, layers=new_doc.layers + (new_layer,))
     moves = [(old_p, (new_layer_idx, j)) for j, old_p in enumerate(sorted_paths)]
-    new_doc = keep_place_from_moves(doc, new_doc, moves)
+    new_doc, wrapped = keep_place_from_moves_preserving_off(doc, new_doc, moves)
 
     remapped, remap = _remap_selection_and_layer(
         doc,
         new_doc,
         PathRemap.wrap_in_layer(sorted_paths, new_layer_idx, deleted_rev=deleted_rev),
     )
+    if wrapped:
+        remap = PathRemap.sequence([remap] + [PathRemap.unpack_group(p, 1).inverse() for p in wrapped])
     model.edit_document_with_remap(remapped, remap)
     return (True, targets)
 
@@ -1455,7 +1457,7 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
     re-insert the children at the vacated position (children keep their ids — NO
     minting). A non-Group target (or absent path) is a journal-nothing no-op.
     Returns ``(changed, targets)``. Mirrors the Rust ``apply_unpack_group_at``."""
-    from document.keep_place import keep_place_from_moves
+    from document.keep_place import keep_place_from_moves_preserving_off
     from geometry.element import Group, Layer
     doc = model.document
     try:
@@ -1476,9 +1478,11 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
         new_doc = _document_insert_element_at(new_doc, landed, child)
         moves.append((path + (j,), landed))
         insert_path[-1] += 1
-    new_doc = keep_place_from_moves(doc, new_doc, moves)
+    new_doc, wrapped = keep_place_from_moves_preserving_off(doc, new_doc, moves)
     unpack_remap = PathRemap.unpack_group(path, len(children), del_target)
     remapped, remap = _remap_selection_and_layer(doc, new_doc, unpack_remap)
+    if wrapped:
+        remap = PathRemap.sequence([remap] + [PathRemap.unpack_group(p, 1).inverse() for p in wrapped])
     model.edit_document_with_remap(remapped, remap)
     return (True, targets)
 

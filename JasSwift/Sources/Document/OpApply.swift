@@ -1310,12 +1310,17 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     let moves: [(ElementPath, ElementPath)] = sorted.enumerated().map { j, oldP in
         (oldP, [newLayerIdx, j])
     }
-    let wrapped = KeepPlace.keepPlaceFromMoves(doc, withLayers(newDoc, layers), moves)
-    let (remapped, remap) = remapSelectionAndLayer(
+    let (wrapped, wrappedPaths) = KeepPlace.keepPlaceFromMovesPreservingOff(
+        doc, withLayers(newDoc, layers), moves
+    )
+    let (remapped, baseRemap) = remapSelectionAndLayer(
         doc,
         wrapped,
         .wrapInLayer(removed: sorted, deletedRev: deletedRev, newLayerIndex: newLayerIdx)
     )
+    let remap: PathRemap = wrappedPaths.isEmpty
+        ? baseRemap
+        : .sequence([baseRemap] + wrappedPaths.map { .rewrapGroup(path: $0, childCount: 1) })
     model.editDocument(remapped, remap: remap)
     return (true, targets)
 }
@@ -1902,7 +1907,8 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
         newDoc = insertElementAtPath(newDoc, Array(insertPath.dropLast()), insertPath[insertPath.count - 1], child)
         insertPath[insertPath.count - 1] += 1
     }
-    newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
+    let (keptDoc, wrappedPaths) = KeepPlace.keepPlaceFromMovesPreservingOff(doc, newDoc, moves)
+    newDoc = keptDoc
     if !delTarget.isEmpty {
         let unpackRemap: PathRemap
         if delTarget == path {
@@ -1910,7 +1916,10 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
         } else {
             unpackRemap = .unpackWrappedGroup(path: path, target: delTarget, childCount: n)
         }
-        let (remapped, remap) = remapSelectionAndLayer(doc, newDoc, unpackRemap)
+        let (remapped, baseRemap) = remapSelectionAndLayer(doc, newDoc, unpackRemap)
+        let remap: PathRemap = wrappedPaths.isEmpty
+            ? baseRemap
+            : .sequence([baseRemap] + wrappedPaths.map { .rewrapGroup(path: $0, childCount: 1) })
         model.editDocument(remapped, remap: remap)
     } else {
         model.setDocument(newDoc)

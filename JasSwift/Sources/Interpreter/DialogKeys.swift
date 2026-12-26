@@ -160,10 +160,7 @@ final class DialogKeyView: NSView {
         acts = nil
         // One turn later: the dialog's views leave the window first. A view that
         // took the focus since then keeps it.
-        DispatchQueue.main.async { [weak home] in
-            guard let home, home.firstResponder === home, let canvas = Self.first(CanvasNSView.self, in: home.contentView) else { return }
-            home.makeFirstResponder(canvas)
-        }
+        if let home { CanvasNSView.giveCanvasTheKeysLater(in: home) }
     }
 
     override func viewDidMoveToWindow() {
@@ -239,6 +236,17 @@ final class DialogKeyView: NSView {
 
     /// With no control of the dialog focused a key is nobody's.
     override func keyDown(with event: NSEvent) {}
+
+    /// Whether any open dialog currently sits in `window`'s content tree.
+    static func hasOpenDialog(in window: NSWindow) -> Bool {
+        containsOpenDialog(in: window.contentView)
+    }
+
+    private static func containsOpenDialog(in view: NSView?) -> Bool {
+        guard let view else { return false }
+        if let dialog = view as? DialogKeyView, dialog.acts != nil { return true }
+        return view.subviews.contains { containsOpenDialog(in: $0) }
+    }
 
     private static func first<T: NSView>(_ kind: T.Type, in view: NSView?) -> T? {
         if let found = view as? T { return found }

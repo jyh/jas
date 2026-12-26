@@ -286,6 +286,308 @@ pub fn keep_place_from_moves(
     keep_place(new_doc, &moved)
 }
 
+/// One ancestor frame step, tracking whether it scales stroke widths.
+#[derive(Clone, Copy, Debug)]
+pub struct AncestorStep {
+    pub transform: Transform,
+    pub scale_strokes: bool,
+}
+
+/// Ordered ancestor frame steps (outer -> inner) of `path` in `doc`.
+pub fn ancestor_steps(doc: &Document, path: &ElementPath) -> Vec<AncestorStep> {
+    let mut out = Vec::new();
+    for depth in 1..path.len() {
+        let prefix = path[..depth].to_vec();
+        let Some(anc) = doc.get_element(&prefix) else {
+            break;
+        };
+        if let Some(tf) = anc.transform() {
+            out.push(AncestorStep { transform: *tf, scale_strokes: true });
+        }
+        if let Element::Live(LiveVariant::Transformed(t)) = anc {
+            out.push(AncestorStep { transform: t.matrix, scale_strokes: t.scale_strokes });
+        }
+    }
+    out
+}
+
+fn product_steps(steps: &[AncestorStep]) -> Transform {
+    let mut acc = Transform::IDENTITY;
+    for st in steps {
+        acc = acc.multiply(&st.transform);
+    }
+    acc
+}
+
+fn safe_uniform_scale(t: &Transform) -> f64 {
+    let s = t.a.abs().max(t.b.abs()).max(t.c.abs()).max(t.d.abs());
+    if s == 0.0 {
+        return 0.0;
+    }
+    if !s.is_finite() {
+        return f64::INFINITY;
+    }
+    let (a, b, c, d) = (t.a / s, t.b / s, t.c / s, t.d / s);
+    s * (a * d - b * c).abs().sqrt()
+}
+
+fn stroke_scale(steps: &[AncestorStep]) -> f64 {
+    let mut acc = 1.0_f64;
+    for st in steps {
+        if st.scale_strokes {
+            acc *= safe_uniform_scale(&st.transform);
+        }
+    }
+    acc
+}
+
+fn is_similarity_with_scale(m: &Transform, k: f64) -> bool {
+    let s = m.a.abs().max(m.b.abs()).max(m.c.abs()).max(m.d.abs()).max(k.abs());
+    if s == 0.0 {
+        return true;
+    }
+    if !s.is_finite() {
+        return false;
+    }
+    let (a, b, c, d, ks) = (m.a / s, m.b / s, m.c / s, m.d / s, k / s);
+    let n1 = a * a + b * b;
+    let n2 = c * c + d * d;
+    let dot = a * c + b * d;
+    let k2 = ks * ks;
+    let tol = 1e-9 * k2.max(n1).max(n2).max(1e-30);
+    (n1 - k2).abs() <= tol && (n2 - k2).abs() <= tol && dot.abs() <= tol
+}
+
+fn relative_frame(
+    old_anc: &[AncestorStep],
+    new_anc: &[AncestorStep],
+) -> Option<(Transform, f64, bool)> {
+    let mut i = 0usize;
+    let limit = old_anc.len().min(new_anc.len());
+    while i < limit
+        && old_anc[i].scale_strokes == new_anc[i].scale_strokes
+        && transforms_near(&old_anc[i].transform, &new_anc[i].transform)
+    {
+        i += 1;
+    }
+    let b = product_steps(&old_anc[i..]);
+    let c = product_steps(&new_anc[i..]);
+    let m = if transforms_near(&c, &Transform::IDENTITY) {
+        b
+    } else {
+        let c_inv = c.inverse()?;
+        c_inv.multiply(&b)
+    };
+    if !transform_is_finite(&m) {
+        return None;
+    }
+    let has_off = old_anc[i..].iter().any(|s| !s.scale_strokes)
+        || new_anc[i..].iter().any(|s| !s.scale_strokes);
+    if !has_off {
+        return (!transforms_near(&m, &Transform::IDENTITY)).then_some((m, 1.0, false));
+    }
+    let s_old = stroke_scale(&old_anc[i..]);
+    let s_new = stroke_scale(&new_anc[i..]);
+    if !s_old.is_finite() || !s_new.is_finite() || s_new == 0.0 {
+        return (!transforms_near(&m, &Transform::IDENTITY)).then_some((m, 1.0, false));
+    }
+    let mut k = s_old / s_new;
+    if !k.is_finite() {
+        return (!transforms_near(&m, &Transform::IDENTITY)).then_some((m, 1.0, false));
+    }
+    if (k - 1.0).abs() <= 1e-9 {
+        k = 1.0;
+    }
+    if k == 0.0 || is_similarity_with_scale(&m, k) {
+        return (!transforms_near(&m, &Transform::IDENTITY)).then_some((m, k, false));
+    }
+    if k != 1.0 {
+        let inv_k = 1.0 / k;
+        if !inv_k.is_finite() || !transform_is_finite(&m.multiply(&Transform::scale(inv_k, inv_k))) {
+            return (!transforms_near(&m, &Transform::IDENTITY)).then_some((m, k, false));
+        }
+    }
+    Some((m, k, true))
+}
+
+fn has_off_ancestor(doc: &Document, moved: &HashMap<ElementPath, Vec<AncestorStep>>) -> bool {
+    if moved.values().any(|anc| anc.iter().any(|s| !s.scale_strokes)) {
+        return true;
+    }
+    for p in moved.keys() {
+        for depth in 1..p.len() {
+            let prefix = p[..depth].to_vec();
+            let Some(anc) = doc.get_element(&prefix) else {
+                break;
+            };
+            if let Element::Live(LiveVariant::Transformed(t)) = anc
+                && !t.scale_strokes
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Opt-in 4-act `keep_place` preserving Scale Strokes OFF wrappers.
+///
+/// Fast-paths directly to untouched [`keep_place`] whenever no OFF wrapper
+/// stands above any moved path in its old or new location. Returns
+/// `(new_doc, wrapped_paths)` where `wrapped_paths` (in post-order) lists every
+/// path newly wrapped in `TransformedElem` by `kept`, so callers can append
+/// `RewrapGroup` remaps and preserve mask/typing focus.
+pub fn keep_place_preserving_off(
+    mut doc: Document,
+    moved: &HashMap<ElementPath, Vec<AncestorStep>>,
+) -> (Document, Vec<ElementPath>) {
+    if moved.is_empty() {
+        return (doc, Vec::new());
+    }
+    if !has_off_ancestor(&doc, moved) {
+        let plain: HashMap<ElementPath, Vec<Transform>> = moved
+            .iter()
+            .map(|(p, anc)| (p.clone(), anc.iter().map(|s| s.transform).collect()))
+            .collect();
+        return (keep_place(doc, &plain), Vec::new());
+    }
+
+    let mut ancestor_prefixes: HashSet<ElementPath> = HashSet::new();
+    for p in moved.keys() {
+        for depth in 1..p.len() {
+            ancestor_prefixes.insert(p[..depth].to_vec());
+        }
+    }
+
+    let mut named: HashMap<String, Transform> = HashMap::new();
+    let mut wrapped_paths: Vec<ElementPath> = Vec::new();
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        elem: &mut Element,
+        path: &mut ElementPath,
+        new_anc: &[AncestorStep],
+        moved: &HashMap<ElementPath, Vec<AncestorStep>>,
+        ancestor_prefixes: &HashSet<ElementPath>,
+        named: &mut HashMap<String, Transform>,
+        wrapped_paths: &mut Vec<ElementPath>,
+    ) {
+        let own_tf = elem.transform().copied();
+        let old_anc = moved.get(path);
+        let mut rel = old_anc.and_then(|oa| relative_frame(oa, new_anc));
+        if let Some((m, k, use_kept)) = rel
+            && use_kept
+            && k != 1.0
+        {
+            let sk = Transform::scale(k, k);
+            if !transform_is_finite(&sk)
+                || own_tf.is_some_and(|tf| !transform_is_finite(&sk.multiply(&tf)))
+            {
+                rel = (!transforms_near(&m, &Transform::IDENTITY)).then_some((m, k, false));
+            }
+        }
+        let mut child_anc: Vec<AncestorStep> = if let Some((m, k, use_kept)) = rel {
+            if let Some(eid) = elem.common().id.clone() {
+                if use_kept {
+                    let delta = if k == 1.0 { Transform::IDENTITY } else { Transform::scale(k, k) };
+                    named.entry(eid).or_insert(delta);
+                } else {
+                    named.entry(eid).or_insert(m);
+                }
+            }
+            old_anc.unwrap().clone()
+        } else {
+            new_anc.to_vec()
+        };
+        if let Some(tf) = own_tf {
+            child_anc.push(AncestorStep { transform: tf, scale_strokes: true });
+        }
+
+        if ancestor_prefixes.contains(path) {
+            if let Element::Live(LiveVariant::Transformed(t)) = elem {
+                child_anc.push(AncestorStep {
+                    transform: t.matrix,
+                    scale_strokes: t.scale_strokes,
+                });
+                path.push(0);
+                walk(
+                    Rc::make_mut(&mut t.child),
+                    path,
+                    &child_anc,
+                    moved,
+                    ancestor_prefixes,
+                    named,
+                    wrapped_paths,
+                );
+                path.pop();
+            } else if let Some(kids) = elem.children_mut() {
+                for (i, c) in kids.iter_mut().enumerate() {
+                    path.push(i);
+                    walk(
+                        Rc::make_mut(c),
+                        path,
+                        &child_anc,
+                        moved,
+                        ancestor_prefixes,
+                        named,
+                        wrapped_paths,
+                    );
+                    path.pop();
+                }
+            }
+        }
+
+        if let Some((m, k, use_kept)) = rel {
+            if use_kept {
+                let wrapped = crate::geometry::transformed::kept(elem, &m, k);
+                *elem = Element::Live(LiveVariant::Transformed(wrapped));
+                wrapped_paths.push(path.clone());
+            } else {
+                apply_frame_change(elem, &m);
+            }
+        }
+    }
+
+    let mut path = Vec::new();
+    for (i, layer) in doc.layers.iter_mut().enumerate() {
+        path.push(i);
+        walk(
+            layer,
+            &mut path,
+            &[],
+            moved,
+            &ancestor_prefixes,
+            &mut named,
+            &mut wrapped_paths,
+        );
+        path.pop();
+    }
+
+    named.retain(|_, v| !transforms_near(v, &Transform::IDENTITY));
+    if !named.is_empty() {
+        for layer in &mut doc.layers {
+            compensate_references(layer, &named);
+        }
+        for sym in &mut doc.symbols {
+            compensate_references(sym, &named);
+        }
+    }
+    (doc, wrapped_paths)
+}
+
+/// Apply [`keep_place_preserving_off`] given `(old_path, new_path)` pairs.
+pub fn keep_place_from_moves_preserving_off(
+    old_doc: &Document,
+    new_doc: Document,
+    moves: &[(ElementPath, ElementPath)],
+) -> (Document, Vec<ElementPath>) {
+    let mut moved: HashMap<ElementPath, Vec<AncestorStep>> = HashMap::with_capacity(moves.len());
+    for (old_p, new_p) in moves {
+        moved.insert(new_p.clone(), ancestor_steps(old_doc, old_p));
+    }
+    keep_place_preserving_off(new_doc, &moved)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -177,7 +177,7 @@ def _scaled_widths(points: tuple[StrokeWidthPoint, ...], k: float) -> tuple[Stro
                  for p in points)
 
 
-def _kept(child: Element, m: Transform, k: float) -> TransformedElem:
+def kept(child: Element, m: Transform, k: float) -> TransformedElem:
     """``child`` under ``m``, its stroke scaled by ``k`` and not by ``m``: a live
     operation of its own, for a child whose coordinates cannot hold it. ``k``
     goes onto the child as a plain scale, which scales a stroke, and comes out
@@ -404,7 +404,7 @@ def _map_shape(elem: Element, m_in: Transform, k_in: float) -> Element:
                 k * uniform_scale(elem.matrix),
             ), None)
             return dataclasses.replace(out, locked=out.locked or elem.locked)
-        inner = _kept(elem.child, m.multiply(elem.matrix), k)
+        inner = kept(elem.child, m.multiply(elem.matrix), k)
         return dataclasses.replace(
             elem,
             child=inner.child,
@@ -420,7 +420,7 @@ def _map_shape(elem: Element, m_in: Transform, k_in: float) -> Element:
             transform=None,
         )
     if keeps_its_operation(elem):
-        return _kept(elem, m_in, k_in)
+        return kept(elem, m_in, k_in)
     # Text / TextPath keep their glyphs and take the matrix on their transform;
     # divide any stroke by the matrix's uniform scale so the rendered width
     # stays k times the authored width (Scale Strokes OFF).

@@ -512,6 +512,42 @@ class EditingTargetTest(absltest.TestCase):
         model.edit_document_with_remap(doc, PathRemap.clear_all())
         self.assertFalse(model.editing_target.is_mask)
 
+    def test_sync_viewport_size_first_report_888x900_keeps_pan_on_resize(self):
+        # Row 915: a canvas whose first real size happens to equal the
+        # construction-time default 888x900 must still count as measured so a
+        # subsequent resize or repaint does not wipe the user's pan/zoom.
+        from document.artboard import Artboard
+        doc = Document(artboards=(Artboard(id="ab1", x=0.0, y=0.0, width=612.0, height=792.0),))
+        model = Model(document=doc)
+        self.assertFalse(model.viewport_measured)
+        # Displace offset before the first positive report so centering is observed.
+        model.view_offset_x = 99.0
+        model.view_offset_y = 77.0
+        # Zero and NaN reports must not mark the viewport measured or move pan.
+        model.sync_viewport_size(0.0, 0.0)
+        model.sync_viewport_size(float("nan"), 900.0)
+        self.assertFalse(model.viewport_measured)
+        self.assertEqual((model.view_offset_x, model.view_offset_y), (99.0, 77.0))
+        # First positive report is 888x900: runs opening view (99, 77 -> 138, 54) and marks measured.
+        model.sync_viewport_size(888.0, 900.0)
+        self.assertTrue(model.viewport_measured)
+        self.assertEqual((model.viewport_w, model.viewport_h), (888.0, 900.0))
+        self.assertAlmostEqual(model.zoom_level, 1.0)
+        self.assertAlmostEqual(model.view_offset_x, 138.0)
+        self.assertAlmostEqual(model.view_offset_y, 54.0)
+        # User zooms and pans.
+        model.zoom_level = 2.5
+        model.view_offset_x = -140.0
+        model.view_offset_y = -65.0
+        # Second report (resize) updates viewport dimensions only; pan/zoom hold.
+        model.sync_viewport_size(1024.0, 768.0)
+        self.assertEqual((model.viewport_w, model.viewport_h), (1024.0, 768.0))
+        self.assertEqual((model.zoom_level, model.view_offset_x, model.view_offset_y), (2.5, -140.0, -65.0))
+        # Third report back to 888x900 also leaves pan/zoom untouched.
+        model.sync_viewport_size(888.0, 900.0)
+        self.assertEqual((model.viewport_w, model.viewport_h), (888.0, 900.0))
+        self.assertEqual((model.zoom_level, model.view_offset_x, model.view_offset_y), (2.5, -140.0, -65.0))
+
 
 if __name__ == "__main__":
     absltest.main()

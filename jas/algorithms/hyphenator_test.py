@@ -46,3 +46,42 @@ def test_min_after_suppresses_late_breaks():
 def test_en_us_sample_breaks_repeat():
     breaks = hyphenate("repeat", EN_US_PATTERNS_SAMPLE, 1, 1)
     assert breaks[2] is True
+
+
+def test_shared_hyphenator_corpus():
+    """Shared corpus ``test_fixtures/algorithms/hyphenator.json``."""
+    import json
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "hyphenator.json")
+    with open(fixture, encoding="utf-8") as fh:
+        vectors = [v for v in json.load(fh)["vectors"] if not v.get("_skip", False)]
+
+    checked = 0
+    for tc in vectors:
+        fn = tc["function"]
+        want = tc["expected"]
+        if fn == "split_pattern":
+            assert set(want.keys()) == {"letters", "digits"}, (
+                f"{tc['name']}: unexpected keys {sorted(want.keys())}"
+            )
+            letters, digits = split_pattern(tc.get("pattern", ""))
+            assert letters == want["letters"], f"{tc['name']}: letters {letters!r} != {want['letters']!r}"
+            assert digits == want["digits"], f"{tc['name']}: digits {digits!r} != {want['digits']!r}"
+        elif fn == "hyphenate":
+            assert set(want.keys()) == {"breaks", "spelled"}, (
+                f"{tc['name']}: unexpected keys {sorted(want.keys())}"
+            )
+            word = tc.get("word", "")
+            breaks = hyphenate(word, tc["patterns"], tc.get("min_before", 0), tc.get("min_after", 0))
+            spelled = "".join(
+                ("-" + ch if i > 0 and i < len(breaks) and breaks[i] else ch)
+                for i, ch in enumerate(word)
+            )
+            assert breaks == want["breaks"], f"{tc['name']}: breaks {breaks!r} != {want['breaks']!r}"
+            assert spelled == want["spelled"], f"{tc['name']}: spelled {spelled!r} != {want['spelled']!r}"
+        else:
+            raise AssertionError(f"Unknown hyphenator function: {fn}")
+        checked += 1
+    assert checked >= 19, f"expected >= 19 vectors, checked {checked}"

@@ -14,6 +14,7 @@ from document.document import Document, ElementSelection
 from document.model import Model
 from geometry.element import (
     Color, CompoundOperation, CompoundShape, Fill, Group, Layer, Polygon, Rect,
+    Transform, TransformedElem,
 )
 from panels.boolean_apply import (
     BooleanOptions,
@@ -330,6 +331,65 @@ class CompoundStaysInItsGroupTest(absltest.TestCase):
             act(m)
             self.assertEqual(self._state(m), ([name, name, [name, name]], [
                 (0, 0), (0, 1), (0, 2, 0), (0, 2, 1)]))
+
+
+class WrappedCompoundShapeTest(absltest.TestCase):
+    """Release and expand on a CompoundShape inside a TransformedElem wrapper
+    splice into ``deletion_target(cs_path)``'s parent, compose the wrapper's
+    scale via ``keep_place``, and shift later wrapped compounds' ``moved``
+    entries when an earlier compound replaces 1 slot with N != 1 parts."""
+
+    def _wrapped(self, sx, sy, x2=5):
+        cs = CompoundShape(
+            operation=CompoundOperation.UNION,
+            operands=(_rect(0, 0), _rect(x2, 0)),
+        )
+        return TransformedElem(
+            child=cs,
+            matrix=Transform.scale(sx, sy),
+            scale_strokes=False,
+        )
+
+    def test_release_wrapped_compound_splices_into_wrapper_parent(self):
+        m = _model_with_rects([self._wrapped(2.0, 3.0), _rect(90, 0)], [(0, 0, 0)])
+        apply_release_compound_shape(m)
+        children = m.document.layers[0].children
+        self.assertEqual([type(c).__name__ for c in children], ["Rect", "Rect", "Rect"])
+        self.assertEqual(children[0].transform, Transform.scale(2.0, 3.0))
+        self.assertEqual(children[1].transform, Transform.scale(2.0, 3.0))
+        self.assertIsNone(children[2].transform)
+        self.assertEqual(sorted(es.path for es in m.document.selection), [(0, 0), (0, 1)])
+
+    def test_expand_wrapped_compound_splices_into_wrapper_parent(self):
+        m = _model_with_rects([self._wrapped(2.0, 3.0), _rect(90, 0)], [(0, 0, 0)])
+        apply_expand_compound_shape(m)
+        children = m.document.layers[0].children
+        self.assertEqual([type(c).__name__ for c in children], ["Polygon", "Rect"])
+        self.assertEqual(children[0].transform, Transform.scale(2.0, 3.0))
+        self.assertIsNone(children[1].transform)
+        self.assertEqual(sorted(es.path for es in m.document.selection), [(0, 0)])
+
+    def test_release_two_wrapped_compounds_shifts_later_moved_entries(self):
+        m = _model_with_rects(
+            [self._wrapped(2.0, 3.0), self._wrapped(4.0, 5.0)],
+            [(0, 0, 0), (0, 1, 0)],
+        )
+        apply_release_compound_shape(m)
+        children = m.document.layers[0].children
+        self.assertEqual([type(c).__name__ for c in children], ["Rect", "Rect", "Rect", "Rect"])
+        self.assertEqual(
+            [c.transform for c in children],
+            [
+                Transform.scale(2.0, 3.0),
+                Transform.scale(2.0, 3.0),
+                Transform.scale(4.0, 5.0),
+                Transform.scale(4.0, 5.0),
+            ],
+        )
+        self.assertEqual(
+            sorted(es.path for es in m.document.selection),
+            [(0, 0), (0, 1), (0, 2), (0, 3)],
+        )
 
 
 class BooleanOptionsTest(absltest.TestCase):

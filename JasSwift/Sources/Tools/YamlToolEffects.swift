@@ -2712,11 +2712,13 @@ private func paintbrushEditCommit(
     let lo = min(entryIdx, exitIdx), hi = max(entryIdx, exitIdx)
     if piece.of[lo] == piece.of[hi] { return }
 
-    // Reverse drag if user dragged back-to-front so splice matches
-    // the path's flow.
-    pieces[k].cmds = piece.refit(
-        from: lo, to: hi, through: exitIdx < entryIdx ? dragPoints.reversed() : dragPoints,
-        error: fitError, place: place, back: back)
+    let cross = piece.shorterArcCrossesSeam(lo: lo, hi: hi)
+    // Reverse drag if user dragged against the piece's flow along the
+    // replaced arc (non-crossing runs lo → hi; seam-crossing runs hi → seam → lo).
+    let through = ((exitIdx < entryIdx) != cross) ? Array(dragPoints.reversed()) : dragPoints
+    pieces[k].cmds = cross
+        ? piece.refitAcrossSeam(lo: lo, hi: hi, through: through, error: fitError, place: place, back: back)
+        : piece.refit(from: lo, to: hi, through: through, error: fitError, place: place, back: back)
     let newCmds = pieces.flatMap(\.cmds)
 
     let newDoc = model.document.replaceElement(

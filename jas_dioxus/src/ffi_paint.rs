@@ -2565,7 +2565,15 @@ mod tests {
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
         // ⛔ 159 → 160 (2026-12-26, row 928): `strokes_at_the_edges` (two rects and a line, their strokes inside, inside and
         // outside, the last one hidden). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        assert_eq!(total, 160, "the fixture corpus changed size");
+        // ⛔ 160 → 161 (2026-12-26, row 919): `wrapped_compound` (a scale-wrapped compound shape of two solid-fill
+        // rects beside a solid-fill rect). PREDICTED to present; the Windows lane measures it. Both pins bumped in
+        // the same edit.
+        // ⛔ 161 → 162 (2026-12-26, row 919): `two_wrapped_compounds` (two scale-wrapped compound shapes of solid-fill
+        // rects in one layer). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        // ⛔ 162 → 163 (2026-12-26, row 839): `paintbrush_edit_seam` (eight plain stroked paths with no fill for
+        // closed-path seam splice gesture cases). PREDICTED to present; the Windows lane measures it. Both pins bumped in
+        // the same edit.
+        assert_eq!(total, 163, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2777,6 +2785,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 160, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 163, "the whole corpus presents");
     }
 }

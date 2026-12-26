@@ -245,3 +245,36 @@ def test_format_unknown_unit_falls_back_to_pt():
     # Defensive: if the YAML supplies an unsupported unit string, format
     # in pt rather than producing a malformed output.
     assert format_length(12.0, "dpi", 2) == "12 pt"
+
+
+def test_shared_length_corpus():
+    """Shared corpus ``test_fixtures/algorithms/length.json``."""
+    import json
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "length.json")
+    with open(fixture, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    vectors = raw if isinstance(raw, list) else raw["vectors"]
+    vectors = [v for v in vectors if not v.get("_skip", False)]
+
+    checked = 0
+    for tc in vectors:
+        fn = tc["function"]
+        want = tc["expected"]
+        if fn == "parse":
+            got = parse_length(tc["input"], tc["default_unit"])
+            if want is None:
+                assert got is None, f"{tc['name']}: expected None, got {got!r}"
+            else:
+                assert got is not None and abs(got - want) <= 1e-9, (
+                    f"{tc['name']}: {got!r} != {want!r}"
+                )
+        elif fn == "format":
+            got = format_length(tc.get("pt"), tc["unit"], tc["precision"])
+            assert got == want, f"{tc['name']}: {got!r} != {want!r}"
+        else:
+            raise AssertionError(f"Unknown length function: {fn}")
+        checked += 1
+    assert checked >= 19, f"expected >= 19 vectors, checked {checked}"

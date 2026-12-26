@@ -181,7 +181,7 @@ private func scaledWidths(_ points: [StrokeWidthPoint], _ k: Double) -> [StrokeW
 /// `child` under `m`, its stroke scaled by `k` and not by `m`: a live operation
 /// of its own, for a child whose coordinates cannot hold it. `k` goes onto the
 /// child as a plain scale, which scales a stroke, and comes out of the matrix.
-private func kept(_ child: Element, _ m: Transform, _ k: Double) -> TransformedElem {
+func kept(_ child: Element, _ m: Transform, _ k: Double) -> TransformedElem {
     if k == 1 || k == 0 { return TransformedElem(child: child, matrix: m, scaleStrokes: false) }
     return TransformedElem(child: placedUnder(.scale(k, k), child),
                            matrix: m.multiply(.scale(1 / k, 1 / k)), scaleStrokes: false)

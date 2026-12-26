@@ -1486,12 +1486,23 @@ pub fn apply_wrap_in_layer(
         .enumerate()
         .map(|(j, old_p)| (old_p.clone(), vec![new_layer_idx, j]))
         .collect();
-    new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
-    let (new_doc, remap) = remap_selection_and_layer(
+    let (new_doc, wrapped) =
+        super::keep_place::keep_place_from_moves_preserving_off(&doc, new_doc, &moves);
+    let (new_doc, base_remap) = remap_selection_and_layer(
         &doc,
         new_doc,
         PathRemap::WrapInLayer { removed: sorted, deleted_rev, new_layer_index: new_layer_idx },
     );
+    let remap = if wrapped.is_empty() {
+        base_remap
+    } else {
+        let mut seq = Vec::with_capacity(1 + wrapped.len());
+        seq.push(base_remap);
+        for wp in wrapped {
+            seq.push(PathRemap::RewrapGroup { path: wp, child_count: 1 });
+        }
+        PathRemap::Sequence(seq)
+    };
     model.edit_document_with_remap(new_doc, remap);
     (true, targets)
 }
@@ -2269,7 +2280,8 @@ pub fn apply_unpack_group_at(
         let last = insert_path.len() - 1;
         insert_path[last] += 1;
     }
-    new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
+    let (new_doc, wrapped) =
+        super::keep_place::keep_place_from_moves_preserving_off(&doc, new_doc, &moves);
     if !del_target.is_empty() {
         let unpack_remap = if del_target == *path {
             PathRemap::UnpackGroup { path: path.clone(), child_count: n }
@@ -2280,7 +2292,17 @@ pub fn apply_unpack_group_at(
                 child_count: n,
             }
         };
-        let (remapped, remap) = remap_selection_and_layer(&doc, new_doc, unpack_remap);
+        let (remapped, base_remap) = remap_selection_and_layer(&doc, new_doc, unpack_remap);
+        let remap = if wrapped.is_empty() {
+            base_remap
+        } else {
+            let mut seq = Vec::with_capacity(1 + wrapped.len());
+            seq.push(base_remap);
+            for wp in wrapped {
+                seq.push(PathRemap::RewrapGroup { path: wp, child_count: 1 });
+            }
+            PathRemap::Sequence(seq)
+        };
         model.edit_document_with_remap(remapped, remap);
     } else {
         model.edit_document(new_doc);
@@ -5903,5 +5925,262 @@ mod scale_wrap_corpus_tests {
             g_model.document().layers[0].children().unwrap()[0].children().unwrap()[0].common().id.as_deref(),
             Some("extra"),
         );
+    }
+
+    #[test]
+    fn o424_four_acts_preserve_scale_strokes_off_mask_focus_and_dup_id() {
+        use crate::document::controller::Controller;
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::{EditingTarget, Model};
+        use crate::geometry::element::{
+            Color, CommonProps, Element, GroupElem, LayerElem, Mask, RectElem, Stroke, Transform,
+        };
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem, TransformedElem};
+        use std::rc::Rc;
+
+        fn drawn_stroke_and_ctm(doc: &Document, target_id: &str) -> (f64, Transform) {
+            fn walk<'a>(
+                el: &'a Element,
+                anc: &[(Transform, bool)],
+                target_id: &str,
+                out: &mut Vec<(&'a Element, Vec<(Transform, bool)>)>,
+            ) {
+                if el.common().id.as_deref() == Some(target_id) {
+                    out.push((el, anc.to_vec()));
+                }
+                let mut nxt = anc.to_vec();
+                if let Some(tf) = el.transform() {
+                    nxt.push((*tf, true));
+                }
+                match el {
+                    Element::Live(LiveVariant::Transformed(t)) => {
+                        nxt.push((t.matrix, t.scale_strokes));
+                        walk(&t.child, &nxt, target_id, out);
+                    }
+                    Element::Group(g) => {
+                        for c in &g.children {
+                            walk(c, &nxt, target_id, out);
+                        }
+                    }
+                    Element::Layer(l) => {
+                        for c in &l.children {
+                            walk(c, &nxt, target_id, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut hits = Vec::new();
+            for lay in &doc.layers {
+                walk(lay, &[], target_id, &mut hits);
+            }
+            assert_eq!(hits.len(), 1, "{target_id}: found {}", hits.len());
+            let (el, mut steps) = hits.pop().unwrap();
+            if let Some(tf) = el.transform() {
+                steps.push((*tf, true));
+            }
+            let mut ctm = Transform::IDENTITY;
+            let mut s_scale = 1.0_f64;
+            for (t, sc) in steps {
+                ctm = ctm.multiply(&t);
+                if sc {
+                    let s = t.a.abs().max(t.b.abs()).max(t.c.abs()).max(t.d.abs());
+                    if s == 0.0 {
+                        s_scale = 0.0;
+                    } else {
+                        let (a, b, c, d) = (t.a / s, t.b / s, t.c / s, t.d / s);
+                        s_scale *= s * (a * d - b * c).abs().sqrt();
+                    }
+                }
+            }
+            let sw = el.stroke().map_or(0.0, |st| st.width * s_scale);
+            (sw, ctm)
+        }
+
+        let approx = |a: &Transform, b: &Transform| -> bool {
+            [(a.a, b.a), (a.b, b.b), (a.c, b.c), (a.d, b.d), (a.e, b.e), (a.f, b.f)]
+                .iter()
+                .all(|&(x, y)| (x - y).abs() <= 1e-5 * 1.0_f64.max(x.abs()).max(y.abs()))
+        };
+
+        let mk_rect = |id: &str, x: f64, mask: Option<Box<Mask>>| -> Element {
+            Element::Rect(RectElem {
+                x, y: 10.0, width: 20.0, height: 20.0, rx: 0.0, ry: 0.0,
+                fill: None,
+                stroke: Some(Stroke::new(Color::black(), 2.0)),
+                fill_gradient: None,
+                stroke_gradient: None,
+                common: CommonProps { id: Some(id.into()), mask, ..Default::default() },
+            })
+        };
+        let mk_mask = || -> Option<Box<Mask>> {
+            Some(Box::new(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: vec![Rc::new(mk_rect("mc", 0.0, None))],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+            }))
+        };
+
+        // 1. All 4 acts on scale2 OFF > Group + M2 mask focus + undo
+        for act in ["group_selection", "wrap_in_layer", "unpack_group_at", "ungroup_selection"] {
+            let grp = Element::Group(GroupElem {
+                children: vec![Rc::new(mk_rect("a", 0.0, None)), Rc::new(mk_rect("b", 30.0, mk_mask()))],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+            });
+            let w = Element::Live(LiveVariant::Transformed(TransformedElem::new(
+                Rc::new(grp), Transform::scale(2.0, 2.0), false,
+            )));
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(w), Rc::new(mk_rect("after", 80.0, None))],
+                    common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                ..Document::default()
+            };
+            let mut m = Model::new(doc, None);
+            let orig_focus = vec![0, 0, 0, 1];
+            m.editing_target = EditingTarget::Mask(orig_focus.clone());
+            m.mask_isolation_path = Some(orig_focus.clone());
+            m.begin_txn();
+            match act {
+                "group_selection" => {
+                    Controller::set_selection(&mut m, vec![ElementSelection::all(orig_focus.clone()), ElementSelection::all(vec![0, 1])]);
+                    Controller::group_selection(&mut m);
+                }
+                "wrap_in_layer" => {
+                    apply_wrap_in_layer(&mut m, &[orig_focus.clone()], "L2", None);
+                }
+                "unpack_group_at" => {
+                    apply_unpack_group_at(&mut m, &vec![0, 0, 0]);
+                }
+                _ => {
+                    Controller::set_selection(&mut m, vec![ElementSelection::all(vec![0, 0, 0])]);
+                    Controller::ungroup_selection(&mut m);
+                }
+            }
+            m.commit_txn();
+            let (sw_b, ctm_b) = drawn_stroke_and_ctm(m.document(), "b");
+            assert!((sw_b - 2.0).abs() <= 1e-6, "{act}: drawn stroke {sw_b} != 2.0");
+            assert!(approx(&ctm_b, &Transform::scale(2.0, 2.0)), "{act}: ctm {ctm_b:?}");
+            let EditingTarget::Mask(ref fp) = m.editing_target else {
+                panic!("{act}: mask focus lost");
+            };
+            assert_eq!(m.mask_isolation_path.as_ref(), Some(fp), "{act}: mask_isolation_path mismatch");
+            let focused = m.document().get_element(fp).expect("focused element");
+            assert_eq!(focused.common().id.as_deref(), Some("b"));
+            assert!(focused.common().mask.is_some());
+            m.undo();
+            assert_eq!(m.editing_target, EditingTarget::Mask(orig_focus.clone()));
+            assert_eq!(m.mask_isolation_path, Some(orig_focus));
+        }
+
+        // 2. Nested OFF-in-ON, ON-in-OFF, L1 (k==0), L2 (small), L3 (huge)
+        let nested_cases = [
+            ("off_in_on", Transform::scale(3.0, 3.0), true, Transform::scale(2.0, 2.0), false),
+            ("on_in_off", Transform::scale(2.0, 2.0), false, Transform::scale(3.0, 3.0), true),
+            ("l1_rank1_on_in_off", Transform::scale(2.0, 2.0), false, Transform::scale(2.0, 0.0), true),
+            ("l2_small_on_in_off", Transform::scale(2.0, 2.0), false, Transform::scale(1e-5, 1e-5), true),
+            ("l3_huge_on_in_off", Transform::scale(2.0, 2.0), false, Transform::scale(1e200, 1e200), true),
+        ];
+        for (label, om, oon, im, ion) in nested_cases {
+            let grp = Element::Group(GroupElem {
+                children: vec![Rc::new(mk_rect("r1", 10.0, None)), Rc::new(mk_rect("r2", 40.0, None))],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+            });
+            let inner = Element::Live(LiveVariant::Transformed(TransformedElem::new(Rc::new(grp), im, ion)));
+            let outer = Element::Live(LiveVariant::Transformed(TransformedElem::new(Rc::new(inner), om, oon)));
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(outer)],
+                    common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                ..Document::default()
+            };
+            let (sw0, ctm0) = drawn_stroke_and_ctm(&doc, "r1");
+            let mut m = Model::new(doc, None);
+            m.begin_txn();
+            apply_unpack_group_at(&mut m, &vec![0, 0, 0, 0]);
+            m.commit_txn();
+            let (sw1, ctm1) = drawn_stroke_and_ctm(m.document(), "r1");
+            assert!((sw1 - sw0).abs() <= 1e-5 * 1.0_f64.max(sw0.abs()), "{label}: stroke {sw1} != {sw0}");
+            assert!(approx(&ctm1, &ctm0), "{label}: ctm {ctm1:?} != {ctm0:?}");
+        }
+
+        // 3. M1: Duplicate-ID <use> (non-OFF, OFF with k=2, and pure OFF with k=1)
+        let turn = Transform::rotate(30.0);
+        for (mode, want_u) in [
+            ("non_off", Transform::scale(0.5, 0.5)),
+            ("off_k2", Transform::scale(0.5, 0.5)),
+            ("off_k1", Transform::IDENTITY),
+        ] {
+            let g_inner = Element::Group(GroupElem {
+                children: vec![Rc::new(mk_rect("dup", 5.0, None))],
+                common: CommonProps { transform: Some(turn), ..Default::default() },
+                isolated_blending: false,
+                knockout_group: false,
+            });
+            let lay_mid = Element::Layer(LayerElem {
+                children: vec![Rc::new(g_inner)],
+                common: CommonProps { id: Some("dup".into()), name: Some("Mid".into()), ..Default::default() },
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            });
+            let g_outer = Element::Group(GroupElem {
+                children: vec![Rc::new(lay_mid)],
+                common: CommonProps {
+                    transform: if mode == "off_k1" { None } else { Some(Transform::scale(2.0, 2.0)) },
+                    ..Default::default()
+                },
+                isolated_blending: false,
+                knockout_group: false,
+            });
+            let top_child = if mode == "non_off" {
+                g_outer
+            } else {
+                Element::Live(LiveVariant::Transformed(TransformedElem::new(
+                    Rc::new(g_outer), Transform::scale(3.0, 3.0), false,
+                )))
+            };
+            let use_el = Element::Live(LiveVariant::Reference(ReferenceElem::new(
+                ElementRef("dup".into()),
+                CommonProps { id: Some("u1".into()), ..Default::default() },
+            )));
+            let g_outer_p = if mode == "non_off" { vec![0, 0] } else { vec![0, 0, 0] };
+            let g_inner_p = if mode == "non_off" { vec![0, 0, 0, 0] } else { vec![0, 0, 0, 0, 0] };
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(top_child), Rc::new(use_el)],
+                    common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selection: vec![ElementSelection::all(g_outer_p), ElementSelection::all(g_inner_p)],
+                ..Document::default()
+            };
+            let mut m = Model::new(doc, None);
+            m.begin_txn();
+            Controller::ungroup_selection(&mut m);
+            m.commit_txn();
+            let u1 = m.document().layers[0].children().unwrap().last().unwrap().as_ref();
+            assert_eq!(u1.common().id.as_deref(), Some("u1"));
+            let got_u = u1.transform().copied().unwrap_or(Transform::IDENTITY);
+            assert!(approx(&got_u, &want_u), "M1 {mode}: u1.transform={got_u:?}, want={want_u:?}");
+        }
     }
 }

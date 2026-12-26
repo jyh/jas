@@ -1858,10 +1858,12 @@ class Controller:
             deleted_rev.append(new_doc.deletion_target(p))
             new_doc = new_doc.delete_element(p)
         new_doc = _insert_element_at(new_doc, insert_path, Group(children=tuple(elements)))
-        from document.keep_place import keep_place_from_moves
+        from document.keep_place import keep_place_from_moves_preserving_off
         moves = [(r, insert_path + (j,)) for j, r in enumerate(roots)]
-        new_doc = keep_place_from_moves(doc, new_doc, moves)
+        new_doc, wrapped = keep_place_from_moves_preserving_off(doc, new_doc, moves)
         remap = PathRemap.wrap_in_group(roots, insert_path[:-1], insert_path[-1], deleted_rev=deleted_rev)
+        if wrapped:
+            remap = PathRemap.sequence([remap] + [PathRemap.unpack_group(p, 1).inverse() for p in wrapped])
         self._model.edit_document_with_remap(
             replace(new_doc, selection=frozenset({ElementSelection.all(insert_path)})),
             remap,
@@ -1884,7 +1886,7 @@ class Controller:
             return
         # Reverse path order ungroups a descendant before its ancestor; the
         # selection is remapped in the same walk (STATUS-jas item 20).
-        from document.keep_place import ancestor_transforms, keep_place
+        from document.keep_place import AncestorStep, ancestor_steps, keep_place_preserving_off
         new_doc = doc
         recorded: list[tuple[int, ...]] = []
         steps: list[PathRemap] = []
@@ -1895,8 +1897,8 @@ class Controller:
             group = new_doc.get_element_opt(gpath)
             if not isinstance(group, Group):
                 continue
-            g_anc = ancestor_transforms(new_doc, gpath)
-            child_anc = g_anc + ([group.transform] if group.transform is not None else [])
+            g_anc = ancestor_steps(new_doc, gpath)
+            child_anc = g_anc + ([AncestorStep(group.transform, True)] if group.transform is not None else [])
             n = len(group.children)
             target = new_doc.deletion_target(gpath)
             if len(target) < 2:
@@ -1928,7 +1930,9 @@ class Controller:
             recorded = remapped + [parent + (idx + j,) for j in range(n)]
         if not steps:
             return
-        new_doc = keep_place(new_doc, moved)
+        new_doc, wrapped = keep_place_preserving_off(new_doc, moved)
+        for wp in wrapped:
+            steps.append(PathRemap.unpack_group(wp, 1).inverse())
         new_selection = [ElementSelection.all(p) for p in sorted(set(recorded))
                          if new_doc.get_element_opt(p) is not None]
         self._model.edit_document_with_remap(

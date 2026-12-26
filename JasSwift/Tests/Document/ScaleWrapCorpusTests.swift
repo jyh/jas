@@ -721,4 +721,161 @@ struct ScaleWrapCorpusTests {
             }
         }
     }
+
+    @Test func o424FourActsPreserveScaleStrokesOffMaskFocusAndDupId() throws {
+        func drawnStrokeAndCtm(_ doc: Document, _ targetId: String) throws -> (Double, Transform) {
+            var hits: [(Element, [(Transform, Bool)])] = []
+            func walk(_ el: Element, _ anc: [(Transform, Bool)]) {
+                if el.id == targetId { hits.append((el, anc)) }
+                var nxt = anc
+                if let tf = el.transform { nxt.append((tf, true)) }
+                switch el {
+                case .live(.transformed(let t)):
+                    nxt.append((t.matrix, t.scaleStrokes))
+                    walk(t.child, nxt)
+                case .group(let g):
+                    for c in g.children { walk(c, nxt) }
+                case .layer(let l):
+                    for c in l.children { walk(c, nxt) }
+                default:
+                    break
+                }
+            }
+            for lay in doc.layers { walk(.layer(lay), []) }
+            try #require(hits.count == 1, "\(targetId): found \(hits.count)")
+            let (el, baseSteps) = hits[0]
+            var steps = baseSteps
+            if let tf = el.transform { steps.append((tf, true)) }
+            var ctm = Transform.identity
+            var sScale = 1.0
+            for (t, sc) in steps {
+                ctm = ctm.multiply(t)
+                if sc {
+                    let s = max(max(abs(t.a), abs(t.b)), max(abs(t.c), abs(t.d)))
+                    if s == 0.0 {
+                        sScale = 0.0
+                    } else {
+                        let a = t.a / s, b = t.b / s, c = t.c / s, d = t.d / s
+                        sScale *= s * abs(a * d - b * c).squareRoot()
+                    }
+                }
+            }
+            let sw = (el.stroke?.width ?? 0.0) * sScale
+            return (sw, ctm)
+        }
+
+        func approx(_ a: Transform, _ b: Transform) -> Bool {
+            [(a.a, b.a), (a.b, b.b), (a.c, b.c), (a.d, b.d), (a.e, b.e), (a.f, b.f)]
+                .allSatisfy { x, y in abs(x - y) <= 1e-5 * max(1.0, max(abs(x), abs(y))) }
+        }
+
+        func mkRect(_ id: String, _ x: Double, mask: Mask? = nil) -> Element {
+            .rect(Rect(x: x, y: 10.0, width: 20.0, height: 20.0,
+                       stroke: Stroke(color: .black, width: 2.0), mask: mask, id: id))
+        }
+        func mkMask() -> Mask {
+            Mask(subtreeElement: .group(Group(children: [mkRect("mc", 0.0)])),
+                 clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+        }
+
+        // 1. All 4 acts on scale2 OFF > Group + M2 mask focus + undo
+        for act in ["group_selection", "wrap_in_layer", "unpack_group_at", "ungroup_selection"] {
+            let w = Element.live(.transformed(TransformedElem(
+                child: .group(Group(children: [mkRect("a", 0.0), mkRect("b", 30.0, mask: mkMask())])),
+                matrix: .scale(2.0, 2.0),
+                scaleStrokes: false
+            )))
+            let doc = Document(layers: [Layer(name: "L1", children: [w, mkRect("after", 80.0)])])
+            let m = Model(document: doc)
+            let ctrl = Controller(model: m)
+            let origFocus: ElementPath = [0, 0, 0, 1]
+            m.editingTarget = .mask(origFocus)
+            m.maskIsolationPath = origFocus
+            m.beginTxn()
+            switch act {
+            case "group_selection":
+                ctrl.setSelection([.all(origFocus), .all([0, 1])])
+                ctrl.groupSelection()
+            case "wrap_in_layer":
+                _ = applyWrapInLayer(m, [origFocus], "L2", nil)
+            case "unpack_group_at":
+                _ = applyUnpackGroupAt(m, [0, 0, 0])
+            default:
+                ctrl.setSelection([.all([0, 0, 0])])
+                ctrl.ungroupSelection()
+            }
+            m.commitTxn()
+            let (swB, ctmB) = try drawnStrokeAndCtm(m.document, "b")
+            #expect(abs(swB - 2.0) <= 1e-6, "\(act): drawn stroke \(swB) != 2.0")
+            #expect(approx(ctmB, .scale(2.0, 2.0)), "\(act): ctm \(ctmB)")
+            guard case .mask(let fp) = m.editingTarget else {
+                Issue.record("\(act): mask focus lost")
+                continue
+            }
+            #expect(m.maskIsolationPath == fp, "\(act): maskIsolationPath mismatch")
+            let focused = try #require(m.document.tryGetElement(fp))
+            #expect(focused.id == "b")
+            #expect(focused.mask != nil)
+            m.undo()
+            #expect(m.editingTarget == .mask(origFocus))
+            #expect(m.maskIsolationPath == origFocus)
+        }
+
+        // 2. Nested OFF-in-ON, ON-in-OFF, L1 (k==0), L2 (small), L3 (huge)
+        let nestedCases: [(String, Transform, Bool, Transform, Bool)] = [
+            ("off_in_on", .scale(3.0, 3.0), true, .scale(2.0, 2.0), false),
+            ("on_in_off", .scale(2.0, 2.0), false, .scale(3.0, 3.0), true),
+            ("l1_rank1_on_in_off", .scale(2.0, 2.0), false, .scale(2.0, 0.0), true),
+            ("l2_small_on_in_off", .scale(2.0, 2.0), false, .scale(1e-5, 1e-5), true),
+            ("l3_huge_on_in_off", .scale(2.0, 2.0), false, .scale(1e200, 1e200), true),
+        ]
+        for (label, om, oon, im, ion) in nestedCases {
+            let grp = Element.group(Group(children: [mkRect("r1", 10.0), mkRect("r2", 40.0)]))
+            let inner = Element.live(.transformed(TransformedElem(child: grp, matrix: im, scaleStrokes: ion)))
+            let outer = Element.live(.transformed(TransformedElem(child: inner, matrix: om, scaleStrokes: oon)))
+            let doc = Document(layers: [Layer(name: "L1", children: [outer])])
+            let (sw0, ctm0) = try drawnStrokeAndCtm(doc, "r1")
+            let m = Model(document: doc)
+            m.beginTxn()
+            _ = applyUnpackGroupAt(m, [0, 0, 0, 0])
+            m.commitTxn()
+            let (sw1, ctm1) = try drawnStrokeAndCtm(m.document, "r1")
+            #expect(abs(sw1 - sw0) <= 1e-5 * max(1.0, abs(sw0)), "\(label): stroke \(sw1) != \(sw0)")
+            #expect(approx(ctm1, ctm0), "\(label): ctm \(ctm1) != \(ctm0)")
+        }
+
+        // 3. M1: Duplicate-ID <use> (non-OFF, OFF with k=2, and pure OFF with k=1)
+        let turn = Transform.rotate(30.0)
+        for (mode, wantU) in [
+            ("non_off", Transform.scale(0.5, 0.5)),
+            ("off_k2", Transform.scale(0.5, 0.5)),
+            ("off_k1", Transform.identity),
+        ] {
+            let gInner = Element.group(Group(children: [mkRect("dup", 5.0)], transform: turn))
+            let layMid = Element.layer(Layer(name: "Mid", children: [gInner], id: "dup"))
+            let gOuter = Element.group(Group(
+                children: [layMid],
+                transform: mode == "off_k1" ? nil : .scale(2.0, 2.0)
+            ))
+            let topChild: Element = mode == "non_off"
+                ? gOuter
+                : .live(.transformed(TransformedElem(child: gOuter, matrix: .scale(3.0, 3.0), scaleStrokes: false)))
+            let useEl = Element.live(.reference(ReferenceElem(target: ElementRef("dup"), name: nil, id: "u1")))
+            let gOuterP: ElementPath = mode == "non_off" ? [0, 0] : [0, 0, 0]
+            let gInnerP: ElementPath = mode == "non_off" ? [0, 0, 0, 0] : [0, 0, 0, 0, 0]
+            let doc = Document(
+                layers: [Layer(name: "L1", children: [topChild, useEl])],
+                selection: [.all(gOuterP), .all(gInnerP)]
+            )
+            let m = Model(document: doc)
+            let ctrl = Controller(model: m)
+            m.beginTxn()
+            ctrl.ungroupSelection()
+            m.commitTxn()
+            let u1 = try #require(m.document.layers[0].children.last)
+            #expect(u1.id == "u1")
+            let gotU = u1.transform ?? .identity
+            #expect(approx(gotU, wantU), "M1 \(mode): u1.transform=\(gotU), want=\(wantU)")
+        }
+    }
 }

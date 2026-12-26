@@ -102,3 +102,62 @@ def test_open_polyline_endpoints_are_not_corners():
     pts = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]
     corners = detect_corners(pts, DEFAULT_CORNER_ANGLE, False)
     assert corners == [], f"got {corners}"
+
+
+def test_shared_simplify_corpus():
+    """Shared corpus ``test_fixtures/algorithms/simplify.json``."""
+    import json
+    import os
+    from geometry.element import QuadTo
+    from algorithms.simplify import simplify_polyline_with_angle
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "simplify.json")
+    with open(fixture, encoding="utf-8") as fh:
+        vectors = [v for v in json.load(fh)["vectors"] if not v.get("_skip", False)]
+
+    def _cmd_to_json(c):
+        if isinstance(c, MoveTo):
+            return {"cmd": "M", "x": c.x, "y": c.y}
+        if isinstance(c, LineTo):
+            return {"cmd": "L", "x": c.x, "y": c.y}
+        if isinstance(c, CurveTo):
+            return {"cmd": "C", "x1": c.x1, "y1": c.y1, "x2": c.x2, "y2": c.y2, "x": c.x, "y": c.y}
+        if isinstance(c, QuadTo):
+            return {"cmd": "Q", "x1": c.x1, "y1": c.y1, "x": c.x, "y": c.y}
+        if isinstance(c, ClosePath):
+            return {"cmd": "Z"}
+        raise AssertionError(f"unexpected command: {c!r}")
+
+    checked_goldens = 0
+    ran_total = 0
+    for tc in vectors:
+        pts = [(p[0], p[1]) for p in tc["points"]]
+        precision = tc.get("precision", 1.0)
+        closed = tc.get("closed", False)
+        if tc.get("corner_angle") is not None:
+            out = simplify_polyline_with_angle(pts, precision, closed, tc["corner_angle"])
+        else:
+            out = simplify_polyline(pts, precision, closed)
+        got = [_cmd_to_json(c) for c in out]
+        ran_total += 1
+        if "expected" not in tc:
+            # Comparison-only vectors without hand-derived goldens still run
+            # and must emit well-formed commands.
+            assert len(got) > 0, f"{tc['name']}: unexpectedly empty output"
+            continue
+        want = tc["expected"]
+        assert len(got) == len(want), f"{tc['name']}: cmd count {len(got)} != {len(want)}"
+        for gc, wc in zip(got, want, strict=True):
+            assert set(gc.keys()) == set(wc.keys()), (
+                f"{tc['name']}: cmd keys {sorted(gc.keys())} != {sorted(wc.keys())}"
+            )
+            assert gc["cmd"] == wc["cmd"], f"{tc['name']}: {gc} != {wc}"
+            for k in wc:
+                if k == "cmd":
+                    continue
+                assert abs(gc[k] - wc[k]) <= 1e-9, f"{tc['name']}: {k} {gc[k]} != {wc[k]}"
+        checked_goldens += 1
+    assert checked_goldens >= 7 and ran_total >= 11, (
+        f"expected >= 7 goldens / >= 11 total, got {checked_goldens}/{ran_total}"
+    )

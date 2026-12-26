@@ -12,9 +12,10 @@ private func renderModel(_ doc: Document, w: Int, h: Int) -> NSBitmapImageRep? {
     view.frame = NSRect(x: 0, y: 0, width: w, height: h)
     let model = Model(document: doc)
     // Pin the view transform so doc coords == view points (no first-paint
-    // re-center: viewport must not read as the 888x900 construction default).
+    // re-center: mark viewportMeasured true so draw() keeps our pinned view).
     model.viewportW = Double(w)
     model.viewportH = Double(h)
+    model.viewportMeasured = true
     model.zoomLevel = 1.0
     model.viewOffsetX = 0.0
     model.viewOffsetY = 0.0

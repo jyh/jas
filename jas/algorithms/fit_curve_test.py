@@ -151,3 +151,37 @@ def test_circular_arc_returns_some_segments():
 
 def test_two_coincident_points_does_not_crash():
     fit_curve([(5.0, 5.0), (5.0, 5.0)], 1.0)
+
+
+def test_shared_fit_curve_corpus():
+    """Shared corpus ``test_fixtures/algorithms/fit_curve.json``."""
+    import json
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "fit_curve.json")
+    with open(fixture, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    vectors = raw if isinstance(raw, list) else raw["vectors"]
+    vectors = [v for v in vectors if not v.get("_skip", False)]
+
+    checked = 0
+    for tc in vectors:
+        pts = [(p[0], p[1]) for p in tc["points"]]
+        segs = fit_curve(pts, tc["error"])
+        want = tc["expected"]
+        assert set(want.keys()) == {"segment_count", "segments"}, (
+            f"{tc['name']}: unexpected keys {sorted(want.keys())}"
+        )
+        assert len(segs) == want["segment_count"], (
+            f"{tc['name']}: segment_count {len(segs)} != {want['segment_count']}"
+        )
+        assert len(segs) == len(want["segments"]), (
+            f"{tc['name']}: segment list length {len(segs)} != {len(want['segments'])}"
+        )
+        for gs, ws in zip(segs, want["segments"], strict=True):
+            assert len(gs) == len(ws), f"{tc['name']}: segment tuple length {len(gs)} != {len(ws)}"
+            for g, w in zip(gs, ws, strict=True):
+                assert abs(g - w) <= 0.5, f"{tc['name']}: {gs} != {ws}"
+        checked += 1
+    assert checked >= 14, f"expected >= 14 vectors, checked {checked}"
