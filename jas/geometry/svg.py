@@ -79,6 +79,13 @@ def fmt_matrix_entry(v: float) -> str:
     return "-" + out if neg else out
 
 
+def _fmt_full(v: float) -> str:
+    """Full-precision f64 spelling matching Rust `f64::to_string()` and Swift
+    `fmtFull` (FLOATSPELL: fixed notation, no exponent, no trailing `.0`)."""
+    s = fmt_matrix_entry(v)
+    return s[:-2] if s.endswith(".0") else s
+
+
 def _color_str(c: Color) -> str:
     r_val, g_val, b_val, a_val = c.to_rgba()
     r = int(round(r_val * 255))
@@ -13861,7 +13868,7 @@ def _normalize_css_presentation_value(
             return None
         clamped = max(0.0, min(1.0, v))
         if clamped != v or _parse_svg_number_strict(s) is None:
-            return repr(clamped)
+            return _fmt_full(clamped)
         return s
     if prop == "stroke-width":
         return s if _is_valid_css_geometry_length(s, True) else None
@@ -16222,7 +16229,7 @@ def _settle_plain_size(
     v = _settle_font_size(s, parent, root_font, root_vw, root_vh)
     if v is None:
         return None
-    node.attrib["font-size"] = s if _settle_is_plain_float(s) else repr(v)
+    node.attrib["font-size"] = s if _settle_is_plain_float(s) else _fmt_full(v)
     return v
 
 
@@ -16269,7 +16276,7 @@ def _settle_start_offset(text_path: ET.Element, here: "_SettleAbove") -> None:
     if "%" not in t:
         v = read(0.0)
         if v is not None:
-            text_path.attrib["startOffset"] = repr(v)
+            text_path.attrib["startOffset"] = _fmt_full(v)
         return
     if not _is_css_calc(t):
         return
@@ -16280,13 +16287,13 @@ def _settle_start_offset(text_path: ET.Element, here: "_SettleAbove") -> None:
     if not (whole > 0.0 and math.isfinite(whole)):
         v = read(0.0)
         if v:
-            text_path.attrib["startOffset"] = repr(v)
+            text_path.attrib["startOffset"] = _fmt_full(v)
             return
         whole = 1.0
     v = read(whole)
     if v is not None:
         share = v / whole * 100.0
-        text_path.attrib["startOffset"] = f"{share!r}%" if math.isfinite(share) else repr(v)
+        text_path.attrib["startOffset"] = f"{_fmt_full(share)}%" if math.isfinite(share) else _fmt_full(v)
 
 
 def _settle_gradient_hrefs(root: ET.Element) -> None:
@@ -16317,7 +16324,7 @@ def _settle_remake(node: ET.Element, prop: str, read_fn, non_negative: bool = Fa
         return
     v = read_fn(s)
     if v is not None and (not non_negative or v >= 0.0):
-        node.attrib[prop] = repr(v)
+        node.attrib[prop] = _fmt_full(v)
     else:
         node.attrib.pop(prop, None)
 
@@ -16347,12 +16354,12 @@ def _resolve_stroke_pct(
                 v = _flatten_svg_length_px(t, diagonal, font, root_font, root_vw, root_vh, clamp_non_neg=True)
                 if v is None:
                     return val
-                out.append(repr(v))
+                out.append(_fmt_full(v))
             else:
                 out.append(t)
         return " ".join(out)
     v = _flatten_svg_length_px(val, diagonal, font, root_font, root_vw, root_vh, clamp_non_neg=non_neg)
-    return repr(v) if v is not None else val
+    return _fmt_full(v) if v is not None else val
 
 
 def _settle_write_named(
@@ -17669,7 +17676,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                 else:
                     clamped = max(0.0, min(1.0, v))
                     if clamped != v or _parse_svg_number_strict(op_s) is None:
-                        node.attrib[p] = repr(clamped)
+                        node.attrib[p] = _fmt_full(clamped)
     _settle_remake_keep_pct(node, "stroke-width", font, root_font, root_vw, root_vh, non_negative=True)
     def _read_ml(s: str) -> float | None:
         if _is_css_calc(s):
@@ -17709,7 +17716,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                             break
                         if any("a" <= _ascii_lower(c) <= "z" for c in t):
                             changed_da = True
-                        resolved_da.append(repr(v))
+                        resolved_da.append(_fmt_full(v))
                 if valid_da:
                     if changed_da:
                         node.attrib["stroke-dasharray"] = " ".join(resolved_da)
@@ -19759,7 +19766,7 @@ def _flatten_carried(
                 v = _flatten_svg_length_px(t, math.nan, font, root_font, root_vw, root_vh, clamp_non_neg=True)
                 if v is None:
                     return raw
-                out.append(repr(v))
+                out.append(_fmt_full(v))
         return " ".join(out)
     if attr == "font-size":
         got: list[float | None] = [font if math.isfinite(font) else None]
@@ -19771,7 +19778,7 @@ def _flatten_carried(
         return raw
     if not got or None in got or all(_parse_svg_number_strict(t) is not None for t in _split_comma_wsp(raw) or []):
         return raw
-    return " ".join(repr(v) for v in got)
+    return " ".join(_fmt_full(v) for v in got)
 
 
 def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
