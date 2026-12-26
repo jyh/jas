@@ -474,3 +474,83 @@ def test_recognize_element_square_returns_square_kind():
     kind, el = result
     assert kind == ShapeKind.SQUARE
     assert isinstance(el, Rect)
+
+
+def test_shared_shape_recognize_corpus():
+    """Shared corpus ``test_fixtures/algorithms/shape_recognize.json``."""
+    import json
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "shape_recognize.json")
+    with open(fixture, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    vectors = raw if isinstance(raw, list) else raw["vectors"]
+    vectors = [v for v in vectors if not v.get("_skip", False)]
+
+    def _to_dict(shape):
+        if shape is None:
+            return None
+        if isinstance(shape, RecognizedLine):
+            return {"kind": "line", "params": {
+                "ax": shape.a[0], "ay": shape.a[1], "bx": shape.b[0], "by": shape.b[1],
+            }}
+        if isinstance(shape, RecognizedTriangle):
+            return {"kind": "triangle", "params": {
+                "pts": [[p[0], p[1]] for p in shape.pts],
+            }}
+        if isinstance(shape, RecognizedRectangle):
+            k = "square" if abs(shape.w - shape.h) < 1e-9 else "rectangle"
+            return {"kind": k, "params": {
+                "x": shape.x, "y": shape.y, "w": shape.w, "h": shape.h,
+            }}
+        if isinstance(shape, RecognizedRoundRect):
+            return {"kind": "round_rect", "params": {
+                "x": shape.x, "y": shape.y, "w": shape.w, "h": shape.h, "r": shape.r,
+            }}
+        if isinstance(shape, RecognizedCircle):
+            return {"kind": "circle", "params": {"cx": shape.cx, "cy": shape.cy, "r": shape.r}}
+        if isinstance(shape, RecognizedEllipse):
+            return {"kind": "ellipse", "params": {
+                "cx": shape.cx, "cy": shape.cy, "rx": shape.rx, "ry": shape.ry,
+            }}
+        if isinstance(shape, RecognizedArrow):
+            return {"kind": "arrow", "params": {
+                "tail_x": shape.tail[0], "tail_y": shape.tail[1],
+                "tip_x": shape.tip[0], "tip_y": shape.tip[1],
+                "head_len": shape.head_len, "head_half_width": shape.head_half_width,
+                "shaft_half_width": shape.shaft_half_width,
+            }}
+        raise AssertionError(f"unexpected recognized shape: {shape!r}")
+
+    checked = 0
+    for tc in vectors:
+        c = RecognizeConfig()
+        if tc.get("config"):
+            c = RecognizeConfig(tolerance=tc["config"].get("tolerance", c.tolerance))
+        got = _to_dict(recognize([(p[0], p[1]) for p in tc["points"]], c))
+        want = tc["expected"]
+        if want is None:
+            assert got is None, f"{tc['name']}: expected None, got {got!r}"
+        else:
+            assert got is not None and got["kind"] == want["kind"], (
+                f"{tc['name']}: got {got!r}, expected {want!r}"
+            )
+            assert set(got.keys()) == set(want.keys()), (
+                f"{tc['name']}: top-level keys {sorted(got.keys())} != {sorted(want.keys())}"
+            )
+            assert set(got["params"].keys()) == set(want["params"].keys()), (
+                f"{tc['name']}: param keys {sorted(got['params'].keys())} != {sorted(want['params'].keys())}"
+            )
+            if want["kind"] == "triangle":
+                gp = got["params"]["pts"]
+                wp = want["params"]["pts"]
+                assert len(gp) == len(wp), f"{tc['name']}: pts count {len(gp)} != {len(wp)}"
+                for (gx, gy), (wx, wy) in zip(gp, wp, strict=True):
+                    assert abs(gx - wx) <= 0.5 and abs(gy - wy) <= 0.5, f"{tc['name']}: {gp} != {wp}"
+            else:
+                for k, wv in want["params"].items():
+                    gv = got["params"][k]
+                    assert abs(gv - wv) <= 0.5, f"{tc['name']}.{k}: {gv} != {wv}"
+        checked += 1
+    assert checked >= 6, f"expected >= 6 vectors, checked {checked}"

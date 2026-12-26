@@ -6251,13 +6251,19 @@ fn path_paintbrush_edit_commit(
         return; // degenerate range
     }
 
-    // A drag that went against the path's flow is turned round, so the splice
-    // matches it.
+    let cross = piece.shorter_arc_crosses_seam(lo, hi);
+    // A drag that went against the piece's flow along the replaced arc is
+    // turned round, so the splice matches it (non-crossing runs lo → hi;
+    // seam-crossing runs hi → seam → lo).
     let mut through = drag_points;
-    if exit_idx < entry_idx {
+    if (exit_idx < entry_idx) != cross {
         through.reverse();
     }
-    pieces[k].cmds = piece.refit((lo, hi), through, fit_error, place, back);
+    pieces[k].cmds = if cross {
+        piece.refit_across_seam((lo, hi), through, fit_error, place, back)
+    } else {
+        piece.refit((lo, hi), through, fit_error, place, back)
+    };
     let new_cmds: Vec<PathCommand> = pieces.into_iter().flat_map(|piece| piece.cmds).collect();
 
     // Struct update, not a field list: only `d` changes (Ship of Theseus law,

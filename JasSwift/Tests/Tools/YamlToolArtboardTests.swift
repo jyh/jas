@@ -341,6 +341,7 @@ private func makeCtx(model: Model) -> ToolContext {
     let view = CanvasNSView()
     view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
     (model.viewportW, model.viewportH, model.zoomLevel, model.viewOffsetX, model.viewOffsetY) = (400, 300, 1, 0, 0)
+    model.viewportMeasured = true
     view.document = model.document
     view.controller = Controller(model: model)
     view.onToolRead = { .artboard }

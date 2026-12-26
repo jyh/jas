@@ -22,6 +22,8 @@ def test_empty_content_is_empty_layout():
     l = layout_path_text(straight(), "", 0.0, 16.0, fixed(10.0))
     assert l.char_count == 0
     assert l.glyphs == []
+    x, y, ang = l.cursor_pos(0)
+    assert approx(x, 0.0) and approx(y, 0.0) and approx(ang, 0.0)
 
 
 def test_glyphs_advance_along_straight_path():
@@ -76,6 +78,7 @@ def test_cursor_pos_for_index_in_middle():
 def test_empty_path_has_zero_total_length():
     l = layout_path_text((), "abc", 0.0, 16.0, fixed(10.0))
     assert l.total_length == 0.0
+    assert layout_path_text((), "", 0.0, 16.0, fixed(10.0)).cursor_pos(0) is None
 
 
 def test_glyphs_overflow_when_path_too_short():
@@ -153,20 +156,22 @@ def test_the_shared_layout_cases():
     }
     asked = 0
     for case in cases:
-        if "pairs" in case or not case["content"]:
-            continue  # a pair's own width needs the apps' measurer; an empty layout has no caret here
+        if "pairs" in case:
+            continue  # a pair's own width needs the apps' measurer
         d = tuple(kinds[c["cmd"]](c) for c in case["path"])
         got = layout_path_text(d, case["content"], case["start_offset"], case["font_size"],
                                fixed(case["char_width"]), case.get("letter_spacing", 0.0))
         want = case["expected"]
         assert approx(got.total_length, want["total_length"], 1e-4), case["name"]
         assert len(got.glyphs) == len(want["glyphs"]), case["name"]
-        for g, w in zip(got.glyphs, want["glyphs"]):
+        for g, w in zip(got.glyphs, want["glyphs"], strict=True):
             assert g.overflow == w["overflow"], (case["name"], g)
             for a, b in ((g.cx, w["cx"]), (g.cy, w["cy"]), (g.angle, w["angle"])):
                 assert approx(a, b, 1e-4), (case["name"], g)
         if want["caret"] is not None:
-            for a, b in zip(got.cursor_pos(0), (want["caret"][k] for k in ("x", "y", "angle"))):
-                assert approx(a, b, 1e-4), case["name"]
+            caret = got.cursor_pos(0)
+            assert caret is not None, case["name"]
+            for a, b in zip(caret, (want["caret"][k] for k in ("x", "y", "angle")), strict=True):
+                assert approx(a, b, 1e-4), (case["name"], caret, want["caret"])
         asked += 1
-    assert asked >= 20
+    assert asked >= 23

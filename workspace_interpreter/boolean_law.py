@@ -840,42 +840,71 @@ def _selected_compounds(doc) -> list[tuple[int, ...]]:
 
 def _replace_selected_compounds(model, parts_of) -> None:
     """Put ``parts_of(compound)`` in place of every compound shape the selection
-    holds, each in the compound's OWN parent at its own place, at any depth, and
-    select the parts. ``parts_of`` answering ``None`` abandons the whole edit.
-    Mirrors Rust's ``Controller::replace_selected_compounds``.
+    holds, each in the compound's OWN parent (or its enclosing ``TransformedElem``
+    wrapper's parent when wrapped, composing the wrapper's transform via
+    ``keep_place``), at any depth, and select the parts. ``parts_of`` answering
+    ``None`` abandons the whole edit. Mirrors Rust's
+    ``Controller::replace_selected_compounds``.
     """
     from document.controller import _insert_element_at
     from document.document import ElementSelection, Selection
+    from document.keep_place import ancestor_transforms, keep_place
+    from document.op_apply import PathRemap
     from geometry.element import CompoundShape
 
     doc = model.document
     paths = _selected_compounds(doc)
     if not paths:
         return
-    counts: dict[tuple[int, ...], int] = {}
+    steps: list[PathRemap] = []
+    recorded: list[tuple[int, ...]] = []
+    moved: dict[tuple[int, ...], list] = {}
     # In reverse, so an earlier sibling's index stands.
     for path in reversed(paths):
         compound = doc.get_element_opt(path)
         parts = parts_of(compound) if isinstance(compound, CompoundShape) else None
         if parts is None:
             return
-        counts[path] = len(parts)
+        old_anc = ancestor_transforms(doc, path)
+        target = doc.deletion_target(path)
+        if len(target) < 2:
+            return
+        parent, idx = target[:-1], target[-1]
+        n = len(parts)
         doc = doc.delete_element(path)
+        steps.append(PathRemap.delete(target))
         for j, part in enumerate(parts):
-            doc = _insert_element_at(doc, path[:-1] + (path[-1] + j,), part)
+            doc = _insert_element_at(doc, parent + (idx + j,), part)
+            steps.append(PathRemap.insert(parent, idx + j))
+        new_moved: dict[tuple[int, ...], list] = {}
+        for p, anc in moved.items():
+            if len(p) > len(parent) and p[:len(parent)] == parent and p[len(parent)] > idx:
+                p = p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:]
+            new_moved[p] = anc
+        if target != path:
+            for j in range(n):
+                new_moved[parent + (idx + j,)] = old_anc
+        moved = new_moved
+        recorded = [
+            (p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:])
+            if len(p) > len(parent) and p[:len(parent)] == parent and p[len(parent)] > idx
+            else p
+            for p in recorded
+        ]
+        for j in range(n):
+            recorded.append(parent + (idx + j,))
 
-    # Each earlier compound IN THE SAME PARENT shifted this one by (its part
-    # count - 1); one in another parent did not.
-    selected: list[ElementSelection] = []
-    for k, path in enumerate(paths):
-        first = path[-1] + sum(
-            counts[p] - 1 for p in paths[:k] if p[:-1] == path[:-1])
-        for j in range(counts[path]):
-            at = path[:-1] + (first + j,)
-            if doc.get_element_opt(at) is not None:
-                selected.append(ElementSelection.all(at))
-    model.edit_document(
-        dataclasses.replace(doc, selection=Selection.of(selected)))
+    if moved:
+        doc = keep_place(doc, moved)
+    selected = [
+        ElementSelection.all(p)
+        for p in sorted(set(recorded))
+        if doc.get_element_opt(p) is not None
+    ]
+    model.edit_document_with_remap(
+        dataclasses.replace(doc, selection=Selection.of(selected)),
+        PathRemap.sequence(steps),
+    )
 
 
 def release_compound_shape(model) -> None:

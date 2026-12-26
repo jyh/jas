@@ -257,6 +257,56 @@ struct FlatPiece {
         }
         return Array(cmds[..<first]) + curves + Array(cmds[(last + 1)...])
     }
+
+    /// Whether this piece is closed (`closePath` at the end) and the arc
+    /// crossing the seam between `lo` and `hi` (`lo <= hi`) is shorter by
+    /// flattened length (closing line included) than the arc that does not
+    /// cross by more than `1e-9` of the whole ring's perimeter. Ties (within
+    /// `1e-9` of the perimeter) go to the non-crossing arc.
+    /// Twin of Rust `FlatPiece::shorter_arc_crosses_seam` (same running sum order).
+    func shorterArcCrossesSeam(lo: Int, hi: Int) -> Bool {
+        guard case .closePath? = cmds.last, points.count >= 2 else { return false }
+        func seg(_ a: (Double, Double), _ b: (Double, Double)) -> Double {
+            hypot(b.0 - a.0, b.1 - a.1)
+        }
+        var directLen = 0.0
+        for i in lo..<hi {
+            directLen += seg(points[i], points[i + 1])
+        }
+        let last = points.count - 1
+        var seamLen = 0.0
+        for i in hi..<last {
+            seamLen += seg(points[i], points[i + 1])
+        }
+        seamLen += seg(points[last], points[0])
+        for i in 0..<lo {
+            seamLen += seg(points[i], points[i + 1])
+        }
+        return directLen - seamLen > 1e-9 * (directLen + seamLen)
+    }
+
+    /// Replace the seam-crossing arc (from `hi` across `closePath` to `lo`,
+    /// with `lo < hi` and `of[lo] != of[hi]`) on a closed piece with curves
+    /// fitted to `through` (running in the piece's forward direction, from
+    /// `hi` across the seam to `lo`). Twin of Rust `FlatPiece::refit_across_seam`.
+    func refitAcrossSeam(
+        lo: Int, hi: Int, through: [(Double, Double)], error: Double,
+        place: ((Double, Double)) -> (Double, Double),
+        back: ((Double, Double)) -> (Double, Double)
+    ) -> [PathCommand] {
+        let cLo = of[lo], cHi = of[hi]
+        let atEnd = (hi + 1 == points.count) || (of[hi + 1] != cHi)
+        let keepStart = cLo + 1
+        let keepEnd = atEnd ? (cHi + 1) : cHi
+        let startPt = cmdEndpoint(cmds[cLo]) ?? (0, 0)
+        let endPt = cmdEndpoint(cmds[keepEnd - 1]) ?? (0, 0)
+        let begin = place(endPt)
+        let curves: [PathCommand] = fitCurve(points: [begin] + through, error: error).map { c in
+            let h1 = back((c.c1x, c.c1y)), h2 = back((c.c2x, c.c2y)), end = back((c.p2x, c.p2y))
+            return .curveTo(x1: h1.0, y1: h1.1, x2: h2.0, y2: h2.1, x: end.0, y: end.1)
+        }
+        return [.moveTo(startPt.0, startPt.1)] + Array(cmds[keepStart..<keepEnd]) + curves + [.closePath]
+    }
 }
 
 /// The pieces of `d`, each flattened by itself. `place` says where a point of the path is

@@ -391,3 +391,42 @@ def test_path_anchor_ops_corpus():
         )
         want = [_cmd_from_json(c) for c in case["expect_commands"]]
         _assert_cmds_close(ins.commands, want, name, tol=1e-2)
+
+
+def test_shared_path_project_corpus():
+    """Shared corpus ``test_fixtures/algorithms/path_project.json``."""
+    import json
+
+    path = os.path.join(_REPO_ROOT, "test_fixtures", "algorithms", "path_project.json")
+    with open(path, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    vectors = raw if isinstance(raw, list) else raw["vectors"]
+    vectors = [v for v in vectors if not v.get("_skip", False)]
+
+    checked = 0
+    for tc in vectors:
+        fn = tc["function"]
+        a = tc["args"]
+        scale = tc.get("scale", 1.0)
+        if fn == "closest_on_line":
+            dist, t = path_ops.closest_on_line(*a)
+        elif fn == "closest_on_cubic":
+            dist, t = path_ops.closest_on_cubic(*a)
+        else:
+            raise AssertionError(f"Unknown path_project function: {fn}")
+        want = tc["expected"]
+        assert set(want.keys()) == {"distance_over_scale", "t"}, (
+            f"{tc['name']}: unexpected keys {sorted(want.keys())}"
+        )
+        got_d = dist / scale
+        assert math.isfinite(got_d) and math.isfinite(t), (
+            f"{tc['name']}: non-finite result ({got_d}, {t})"
+        )
+        assert abs(got_d - want["distance_over_scale"]) <= 1e-9, (
+            f"{tc['name']}: distance_over_scale {got_d} != {want['distance_over_scale']}"
+        )
+        assert abs(t - want["t"]) <= 1e-9, (
+            f"{tc['name']}: t {t} != {want['t']}"
+        )
+        checked += 1
+    assert checked >= 7, f"expected >= 7 vectors, checked {checked}"

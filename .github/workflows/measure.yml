@@ -1,0 +1,46 @@
+# A measurement on a branch of its own: it is never merged.
+name: Measure
+on:
+  push:
+    branches: ['jas/measure-**']
+jobs:
+  rust:
+    name: The Rust tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - shell: bash
+        run: |
+          export CARGO_TERM_COLOR=never; rc=0; (cd jas_dioxus && cargo test --no-fail-fast) > rust-test.log 2>&1 || rc=$?
+          grep -A14 -E '^error' rust-test.log | head -400 || true
+          grep -E 'panicked at|FAILED|^test result' rust-test.log | sort | uniq -c | head -120 || true
+          tail -40 rust-test.log
+          exit "$rc"
+  swift:
+    name: The Swift tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - shell: bash
+        timeout-minutes: 40
+        run: |
+          rc=0; (cd JasSwift && swift test) > swift-test.log 2>&1 || rc=$?
+          grep -aE 'recorded an issue|failed after|Test run with|Fatal' swift-test.log | cut -c1-420 | head -80 || true
+          echo "== how it ended"; grep -aoE "exited with unexpected[^']{0,80}|unexpected signal[^']{0,60}|signal code [0-9]+" swift-test.log | sort | uniq -c || true
+          echo "== begun and not ended"; python3 - <<'PY'
+          import re
+          s=open('swift-test.log',errors='replace').read(); b=re.findall(r'Test (.+?) started\.',s); e=set(re.findall(r'Test (.+?) (?:passed|failed) after',s)); m=[x for x in b if x not in e]; print(len(b),'begun',len(e),'ended',len(m),'open'); print('\n'.join(m[:80]))
+          PY
+          echo "== the last lines"; tail -c 6000 swift-test.log
+          echo "== crash reports"; sleep 20; ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -5
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -2); do python3 - "$f" <<'PY'
+          import sys,json
+          t=open(sys.argv[1]).read(); h,b=t.split('\n',1); j=json.loads(b); print(sys.argv[1],j.get('exception'),j.get('termination')); th=j['threads'][j.get('faultingThread',0)]; im=j['usedImages']
+          fr=th['frames']; print(len(fr),'frames'); print('\n'.join('  %s %s'%(im[x['imageIndex']].get('name'),x.get('symbol')) for x in fr[:40])); print('  ...'); print('\n'.join('  %s %s'%(im[x['imageIndex']].get('name'),x.get('symbol')) for x in fr[-25:]))
+          PY
+          done
+          echo "swift test ended with $rc"; exit "$rc"

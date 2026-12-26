@@ -66,6 +66,7 @@ private func liveCanvas(_ children: [Element]) -> (NSWindow, CanvasNSView, Model
     let model = Model(document: doc)
     model.viewportW = 300
     model.viewportH = 200
+    model.viewportMeasured = true
     model.zoomLevel = 2.0
     model.viewOffsetX = 30
     model.viewOffsetY = 40

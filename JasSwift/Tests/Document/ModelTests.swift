@@ -616,3 +616,44 @@ private func appendToLayer0(_ doc: Document, _ elem: Element) -> Document {
     #expect(model.document.layers.count == 2)
     #expect(model.editingTarget == .mask([0, 1]))
 }
+
+@Test func syncViewportSizeFirstReport888x900DoesNotResetPanOnResize() {
+    let model = Model(document: Document.newEmptyDocument())
+    #expect(!model.viewportMeasured)
+    // Displace offset before the first positive report so centering is observed.
+    model.viewOffsetX = 99.0
+    model.viewOffsetY = 77.0
+    // Zero and NaN reports must not mark the viewport measured or move pan.
+    model.syncViewportSize(width: 0.0, height: 0.0, artboardsPanelSelection: [])
+    model.syncViewportSize(width: Double.nan, height: 900.0, artboardsPanelSelection: [])
+    #expect(!model.viewportMeasured)
+    #expect(model.viewOffsetX == 99.0)
+    #expect(model.viewOffsetY == 77.0)
+    // First positive report is literally the default 888x900: runs opening
+    // centering once (99, 77 -> 138, 54) and flips the measured flag.
+    model.syncViewportSize(width: 888.0, height: 900.0, artboardsPanelSelection: [])
+    #expect(model.viewportMeasured)
+    #expect(model.viewportW == 888.0)
+    #expect(model.viewportH == 900.0)
+    #expect(model.zoomLevel == 1.0)
+    #expect(model.viewOffsetX == 138.0)
+    #expect(model.viewOffsetY == 54.0)
+    // User zooms and pans.
+    model.zoomLevel = 2.5
+    model.viewOffsetX = -140.0
+    model.viewOffsetY = -65.0
+    // Second report (resize) updates viewport dimensions only; pan/zoom hold.
+    model.syncViewportSize(width: 1024.0, height: 768.0, artboardsPanelSelection: [])
+    #expect(model.viewportW == 1024.0)
+    #expect(model.viewportH == 768.0)
+    #expect(model.zoomLevel == 2.5)
+    #expect(model.viewOffsetX == -140.0)
+    #expect(model.viewOffsetY == -65.0)
+    // A later report of 888x900 also leaves pan/zoom untouched.
+    model.syncViewportSize(width: 888.0, height: 900.0, artboardsPanelSelection: [])
+    #expect(model.viewportW == 888.0)
+    #expect(model.viewportH == 900.0)
+    #expect(model.zoomLevel == 2.5)
+    #expect(model.viewOffsetX == -140.0)
+    #expect(model.viewOffsetY == -65.0)
+}

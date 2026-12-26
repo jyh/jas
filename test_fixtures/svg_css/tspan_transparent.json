@@ -70,6 +70,11 @@
       "name": "tspan_fill_transparent_with_stroke",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">A<tspan fill=\"transparent\" stroke=\"#06c\" stroke-width=\"2\">B</tspan></text></svg>",
       "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">A<tspan fill=\"none\" stroke=\"#06c\" stroke-width=\"2\">B</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_stroke_transparent_width_0pct_vs_0",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 200\" width=\"300\" height=\"200\"><text stroke=\"transparent\" stroke-width=\"0%\"><tspan stroke-width=\"0\"/></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 200\" width=\"300\" height=\"200\"><text stroke=\"transparent\" stroke-width=\"0\"><tspan stroke-width=\"0\"/></text></svg>"
     }
   ]
 }
