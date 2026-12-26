@@ -469,7 +469,7 @@
       ]
     },
     "fit_in_window": {
-      "description": "Adjust zoom and pan so the bounding box of all elements in the document fits within the visible canvas area with preferences.viewport.fit_padding_px screen-space padding. If the document is empty, resets to 100% zoom centered on the document origin. Distinct from fit_active_artboard (fits the current artboard's rectangle) and fit_all_artboards (fits the union of all artboard rectangles).\n",
+      "description": "Adjust zoom and pan so the bounding box of all elements in the document fits within the visible canvas area with preferences.viewport.fit_padding_px screen-space padding. The box is the union of the elements' preview bounds (ALIGN.md, Bounding box selection): each element where the page shows it, its stroke included on the side that it is on. A hidden element counts. What occupies nothing (an empty layer or group, an instance whose symbol is missing) is left out; when nothing is left, the document counts as empty. If the document is empty, resets to 100% zoom centered on the document origin. Distinct from fit_active_artboard (fits the current artboard's rectangle) and fit_all_artboards (fits the union of all artboard rectangles).\n",
       "category": "view",
       "tier": 3,
       "enabled_when": "state.tab_count > 0",

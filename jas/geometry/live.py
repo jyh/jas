@@ -606,68 +606,18 @@ def _ellipse_to_ring(
 
 
 def flatten_path_to_rings(d) -> PolygonSet:
-    """Flatten path commands into one ring per subpath. MoveTo starts
-    a new ring; ClosePath finalizes the current ring. Open subpaths
-    are finalized at the next MoveTo or end-of-commands. Rings with
-    fewer than 3 points are dropped.
+    """The rings a boolean reads: the flattened points of each piece of ``d``
+    (``path_pieces``), so a piece drawn right after a close begins where the closed one
+    began. A close adds no point: the reader of a ring closes it, an open piece too. A
+    piece of fewer than three points is no ring. Rust ``flatten_path_to_rings``.
 
     Exposed so path_ops can bridge PathCommand lists into the boolean
     module's PolygonSet shape, per BLOB_BRUSH_TOOL.md Commit pipeline.
     """
-    from geometry.element import (
-        ArcTo,
-        ClosePath,
-        CurveTo,
-        LineTo,
-        MoveTo,
-        QuadTo,
-        SmoothCurveTo,
-        SmoothQuadTo,
-    )
+    from geometry.element import ClosePath, flatten_path_commands, path_pieces
 
-    rings: PolygonSet = []
-    cur: list[tuple[float, float]] = []
-    cx = cy = 0.0
-    FLATTEN_STEPS = 20
-
-    def flush():
-        nonlocal cur
-        if len(cur) >= 3:
-            rings.append(cur)
-        cur = []
-
-    for cmd in d:
-        if isinstance(cmd, MoveTo):
-            flush()
-            cur.append((cmd.x, cmd.y))
-            cx, cy = cmd.x, cmd.y
-        elif isinstance(cmd, LineTo):
-            cur.append((cmd.x, cmd.y))
-            cx, cy = cmd.x, cmd.y
-        elif isinstance(cmd, CurveTo):
-            for i in range(1, FLATTEN_STEPS + 1):
-                t = i / FLATTEN_STEPS
-                mt = 1.0 - t
-                px = (mt ** 3 * cx + 3.0 * mt ** 2 * t * cmd.x1
-                      + 3.0 * mt * t ** 2 * cmd.x2 + t ** 3 * cmd.x)
-                py = (mt ** 3 * cy + 3.0 * mt ** 2 * t * cmd.y1
-                      + 3.0 * mt * t ** 2 * cmd.y2 + t ** 3 * cmd.y)
-                cur.append((px, py))
-            cx, cy = cmd.x, cmd.y
-        elif isinstance(cmd, QuadTo):
-            for i in range(1, FLATTEN_STEPS + 1):
-                t = i / FLATTEN_STEPS
-                mt = 1.0 - t
-                px = mt ** 2 * cx + 2.0 * mt * t * cmd.x1 + t ** 2 * cmd.x
-                py = mt ** 2 * cy + 2.0 * mt * t * cmd.y1 + t ** 2 * cmd.y
-                cur.append((px, py))
-            cx, cy = cmd.x, cmd.y
-        elif isinstance(cmd, ClosePath):
-            flush()
-        elif isinstance(cmd, (SmoothCurveTo, SmoothQuadTo, ArcTo)):
-            # Approximate as line-to-endpoint, matching existing
-            # flatten_path_commands behavior.
-            cur.append((cmd.x, cmd.y))
-            cx, cy = cmd.x, cmd.y
-    flush()
-    return rings
+    rings = [
+        flatten_path_commands(piece[:-1] if isinstance(piece[-1], ClosePath) else piece)
+        for piece in path_pieces(d)
+    ]
+    return [ring for ring in rings if len(ring) >= 3]

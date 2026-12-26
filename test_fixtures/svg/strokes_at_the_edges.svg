@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 240 120" width="240" height="120">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect x="40" y="40" width="40" height="40" fill="none" stroke="rgb(255,0,0)" stroke-width="8" jas:stroke-align="inside"/>
+    <line x1="100" y1="20" x2="140" y2="20" stroke="rgb(0,128,0)" stroke-width="8" jas:stroke-align="inside"/>
+    <rect display="none" x="160" y="40" width="32" height="32" fill="none" stroke="rgb(0,0,255)" stroke-width="8" jas:stroke-align="outside"/>
+  </g>
+</svg>
