@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 800 800" width="800" height="800">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <path id="line-ring" d="M40 40 L80 40 L240 40 L240 200 L40 200 L40 80 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="long-close" d="M320 40 L340 40 L340 200 L320 200 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="zero-close" d="M440 40 L480 40 L640 40 L640 200 L440 200 L440 80 L440 40 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="curve-ring" d="M80 320 C100 300 120 300 140 320 C240 320 280 360 280 440 C280 520 200 560 120 560 C40 560 20 480 40 360 C48 336 64 320 80 320 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="curves-vs-lines" d="M400 320 C412 312 428 312 440 320 L600 320 L600 520 L360 520 L360 320 C372 312 388 312 400 320 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="second-piece" d="M40 640 L160 640 L200 680 M320 640 L360 640 L520 640 L520 760 L320 760 L320 680 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="open-touching" d="M640 640 L680 640 L760 640 L760 760 L640 760 L640 680 L640 640" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="curve-tie-ring" d="M784 320 C784 342 756 360 724 360 C692 360 664 342 664 320 C664 298 692 280 724 280 C756 280 784 298 784 320 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+  </g>
+</svg>
