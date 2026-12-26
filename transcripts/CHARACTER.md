@@ -676,18 +676,36 @@ written on the piece. Every other setting of the piece stays as it is.
   nothing at all, not even an undo step. Superscript and Subscript are in
   the follow-ups below.
 
-One case differs between the apps and the reference. A Leading that is
-cleared (Auto) on a piece with a size of its own takes 120% of the
-TEXT's size in both apps, whose Leading field hands on that number when
-it is cleared, and of the piece's size in the reference, whose panel
-can hold no leading at all.
+**The panel shows those same letters.** A field shows what all the letters
+of the range share, and is blank where they differ; a button is on only if
+every letter has it. At a caret the panel shows what the next letter will
+get, so a button pressed there is seen on before anything is typed. A
+button writes the opposite of what is shown: a second press gives back
+what the first gave, and a press over letters of which some are
+underlined underlines them all. Letters are compared as they are shown,
+so a weight of 700 and a `bold` are both Bold. The kerning and the glyph
+scales are the text's own, for no piece holds one.
+
+Two limits. A button that some of the letters have is drawn off, for no
+app draws the third state that rule 3 above asks for. And a text selected
+as an object shows the text's own settings, without asking its pieces.
+
+One case differs between the apps and the reference. A cleared Leading
+(Auto) hands on 120% of the size that is shown. Over letters of several
+sizes none is shown, and both apps take the TEXT's size for all of them;
+the reference, whose panel can hold no leading at all, takes each piece's
+own.
 
 The reference states it as `attrs_over` (what a piece is drawn with),
-`range_with_field` and `letter_with_field`; the apps as `attrs_over` /
-`attrsOver`, `press_on_piece` / `pressOnPiece` and `piece_a_letter_joins`
-/ `pieceALetterJoins`. Two shared files pin it:
+`range_with_field` and `letter_with_field`, and what is shown as
+`shown_values`, `shown_on_range` and `shown_at_caret`; the apps as
+`attrs_over` / `attrsOver`, `press_on_piece` / `pressOnPiece`,
+`piece_a_letter_joins` / `pieceALetterJoins`, `shown_values` /
+`shownValues`, `shown_on_letters` / `shownOnLetters` and
+`shown_at_caret` / `shownAtCaret`. Two shared files pin it:
 `test_fixtures/character_apply/panel_presses.json`, whole presses in a
-typing session with every piece at the end, and `panel_edit_routes.json`,
+typing session with every piece and every shown field at the end, and
+`panel_edit_routes.json`,
 one press on one piece in a text whose value the panel can not write.
 
 ### Follow-ups banked here
