@@ -47,16 +47,18 @@ def _typed(text, pieces, at, letters, waiting):
 
 def run(case):
     text, pieces = {**PLAIN, **case["text"]}, case["pieces"]
-    panel, waiting = dict(CHARACTER_PANEL_FIELDS), {}
+    panel, waiting, caret = dict(CHARACTER_PANEL_FIELDS), {}, case.get("caret")
     for field, value in case["presses"]:
+        if field == "type":
+            pieces = _typed(text, pieces, caret, value, waiting)
+            caret += len(value)
+            continue
         panel[field] = value
         if "range" in case:
             pieces = range_with_field(text, pieces, *case["range"], panel, field)
         else:
             waiting = letter_with_field(
-                text, pieces, case["caret"], waiting, panel, field)
-    if "type" in case:
-        pieces = _typed(text, pieces, case["caret"], case["type"], waiting)
+                text, pieces, caret, waiting, panel, field)
     return pieces
 
 
@@ -66,7 +68,7 @@ def test_press(case):
 
 
 def test_the_cases_are_not_vacuous():
-    assert len(CASES) >= 17
+    assert len(CASES) >= 18
     assert {"range", "caret"} <= {k for c in CASES for k in c}
     known = {"content", *PIECE_KEYS.values()}
     for c in CASES:

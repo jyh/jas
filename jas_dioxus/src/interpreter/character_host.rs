@@ -308,41 +308,6 @@ impl CharacterEditGroup {
         use CharacterEditGroup as G;
         !matches!(self, G::Kerning | G::VerticalScale | G::HorizontalScale)
     }
-
-    /// The tspan override fields this group writes, applied to a template
-    /// tspan built by `build_panel_full_overrides`. Fields outside the
-    /// group are cleared to `None` so `merge_tspan_overrides` leaves the
-    /// range's existing values alone.
-    ///
-    /// Groups with no tspan-level field (`writes_tspan_field`) yield an
-    /// override template with nothing set — a range write for those is not
-    /// expressible on a Tspan, and stamping the panel's other attributes
-    /// instead is exactly what this law forbids.
-    pub fn restrict_tspan_overrides(self, t: &mut crate::geometry::tspan::Tspan) {
-        use CharacterEditGroup as G;
-        let keep_family = matches!(self, G::FontFamily);
-        let keep_style = matches!(self, G::Style);
-        let keep_size = matches!(self, G::FontSize);
-        let keep_leading = matches!(self, G::Leading);
-        let keep_tracking = matches!(self, G::Tracking);
-        let keep_baseline = matches!(self, G::BaselineShift(_));
-        let keep_rotation = matches!(self, G::Rotation);
-        let keep_case = matches!(self, G::Case(_));
-        let keep_decoration = matches!(self, G::Decoration(_));
-        let keep_language = matches!(self, G::Language);
-        let keep_aa = matches!(self, G::AaMode);
-        if !keep_family { t.font_family = None; }
-        if !keep_style { t.font_weight = None; t.font_style = None; }
-        if !keep_size { t.font_size = None; }
-        if !keep_leading { t.line_height = None; }
-        if !keep_tracking { t.letter_spacing = None; }
-        if !keep_baseline { t.baseline_shift = None; }
-        if !keep_rotation { t.rotate = None; }
-        if !keep_case { t.text_transform = None; t.font_variant = None; }
-        if !keep_decoration { t.text_decoration = None; }
-        if !keep_language { t.xml_lang = None; }
-        if !keep_aa { t.jas_aa_mode = None; }
-    }
 }
 /// The character attributes a Character-panel edit can reach, lifted out
 /// of a Text / TextPath element as a flat record.
@@ -453,70 +418,6 @@ pub fn kerning_attr(raw: &str) -> String {
             Err(_) => String::new(),
         },
     }
-}
-/// The Character panel state ONE group's write should read: the committed
-/// field as the panel holds it, the group's SIBLING fields taken from
-/// `base` — the element (or tspan) being edited.
-///
-/// The law itself reads siblings out of its `base` (`character_with_group`),
-/// which covers the whole-element route. The two TSPAN routes go through
-/// override BUILDERS that read panel state instead, because a tspan stores
-/// these attributes in a different shape (an `Option<f64>` baseline shift, a
-/// token `Vec` decoration). This is the same rule in the builders'
-/// representation, so there is one rule and not two: normalise the panel
-/// state ONCE, hand it to the builder, and every downstream derivation
-/// agrees with the law by construction (`sibling_normalization_agrees_with_
-/// the_law` pins that).
-///
-/// A no-op for the eleven single-field groups: nothing in them has a sibling.
-pub fn cp_with_element_siblings(
-    cp: &CharacterPanelState, base: &CharacterAttrs, group: CharacterEditGroup,
-) -> CharacterPanelState {
-    use CharacterEditGroup as G;
-    let mut out = cp.clone();
-    match group {
-        G::Decoration(field) => {
-            let (u, s) = text_decoration_flags(&base.text_decoration);
-            match field {
-                DecorationField::Underline => out.strikethrough = s,
-                DecorationField::Strikethrough => out.underline = u,
-            }
-        }
-        G::Case(field) => {
-            let (all_caps, small_caps) =
-                case_flags(&base.text_transform, &base.font_variant);
-            match field {
-                // The committed toggle turned ON wins the exclusion, which
-                // the law expresses by ignoring the sibling in that case; in
-                // this representation the sibling has to be cleared for the
-                // builder to reach the same answer.
-                CaseField::AllCaps => out.small_caps = small_caps && !cp.all_caps,
-                CaseField::SmallCaps => out.all_caps = all_caps && !cp.small_caps,
-            }
-        }
-        G::BaselineShift(field) => {
-            let (sup, sub, num) = baseline_shift_state(&base.baseline_shift);
-            match field {
-                BaselineField::Superscript => {
-                    out.subscript = sub && !cp.superscript;
-                    out.baseline_shift = num;
-                }
-                BaselineField::Subscript => {
-                    out.superscript = sup && !cp.subscript;
-                    out.baseline_shift = num;
-                }
-                BaselineField::Number => {
-                    // A committed 0 carries no intent, so the element's
-                    // super / sub stands; an explicit shift replaces it.
-                    let explicit = cp.baseline_shift != 0.0;
-                    out.superscript = sup && !explicit;
-                    out.subscript = sub && !explicit;
-                }
-            }
-        }
-        _ => {}
-    }
-    out
 }
 // ── the law on a part of a text: a range, and the letter typed next ──
 //

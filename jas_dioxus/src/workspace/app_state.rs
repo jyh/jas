@@ -37,14 +37,10 @@ pub(crate) use crate::interpreter::character_host::{
     CharacterPanelState,
     character_attrs_of,
     character_with_group,
-    cp_with_element_siblings,
 };
+use crate::interpreter::character_host::{attrs_over, piece_a_letter_joins, press_on_piece};
 pub(crate) use crate::interpreter::character_host::{
-    character_attrs_for, set_character_attrs,
-};
-pub(crate) use crate::interpreter::character_host::{
-    fmt_num, is_known_baseline_shift, parse_style_name, text_decoration_flags,
-    text_decoration_from_flags, text_decoration_with_flags,
+    fmt_num, parse_style_name, text_decoration_from_flags,
 };
 
 // W2b-7: the Paragraph apply law lives in the ungated `paragraph_host` so the
@@ -1951,127 +1947,54 @@ impl AppState {
     /// No-op when no tab is active, when the selection is empty, or when
     /// the selected element is not a Text / TextPath.
     pub(crate) fn apply_character_panel_to_selection(&mut self, edited: &str) {
-        use crate::geometry::element::Element;
+        use crate::geometry::element::{Element, TextElem, TextPathElem};
         // A field owning no element attribute must not reach the document.
         let Some(group) = CharacterEditGroup::from_field(edited) else { return };
         let cp = self.character_panel.clone();
         let active_tool = self.active_tool;
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
 
-        // Phase 3: route to next-typed-character state when there is
-        // an active edit session with a bare caret (no range
-        // selection). The panel's widget click should prime the
-        // session's pending override rather than rewrite the whole
-        // element.
-        let pending_route: Option<(Vec<usize>, Option<crate::geometry::tspan::Tspan>)> = {
-            let doc = tab.model.document();
-            let session_path_and_selection =
-                tab.tools.get_mut(&active_tool).and_then(|tool| {
-                    let s = tool.edit_session_mut()?;
-                    if s.has_selection() { return None; }
-                    Some(s.path.clone())
-                });
-            session_path_and_selection.and_then(|path| {
-                let elem = doc.get_element(&path)?;
-                // The group's SIBLING fields come from the element here too
-                // (see `cp_with_element_siblings`), so priming the next-typed
-                // character cannot drop a decoration token the element has.
-                // Restricting the template to the edited group is banked in
-                // CHARACTER.md's follow-ups: replacing the WHOLE template is
-                // this route's existing semantic.
-                let cp = match character_attrs_of(elem) {
-                    Some(base) => cp_with_element_siblings(&cp, &base, group),
-                    None => cp.clone(),
-                };
-                let template = build_panel_pending_template(&cp, elem);
-                Some((path, template))
-            })
-        };
-        if let Some((_path, template)) = pending_route {
-            let tool = tab.tools.get_mut(&active_tool).unwrap();
-            let session = tool.edit_session_mut().unwrap();
-            // Replace semantics for typographic fields, preserving any pending
-            // fill primed by the Color panel (TSPAN.md, Row 623).
-            let preserved_fill = session.pending_override.as_ref().and_then(|p| p.fill);
-            session.clear_pending_override();
-            if let Some(mut tspan) = template {
-                if tspan.fill.is_none() {
-                    tspan.fill = preserved_fill;
-                }
-                session.set_pending_override(&tspan);
-            } else if let Some(fill) = preserved_fill {
-                let mut tspan = crate::geometry::tspan::Tspan::default_tspan();
-                tspan.fill = Some(fill);
-                session.set_pending_override(&tspan);
-            }
-            return;
-        }
-
-        // Per-range write: when the active edit session has a range
-        // selection, apply the panel state to that range only via
-        // split_range + merge_tspan_overrides + merge. The rest of
-        // the edited element is left untouched (per TSPAN.md
-        // "Character attribute writes (from panels)").
-        let range_route: Option<(Vec<usize>, usize, usize)> = {
-            tab.tools.get_mut(&active_tool).and_then(|tool| {
-                let s = tool.edit_session_mut()?;
-                if !s.has_selection() { return None; }
-                let (lo, hi) = s.selection_range();
-                Some((s.current_path(), lo, hi))
-            })
-        };
-        if let Some((path, lo, hi)) = range_route {
-            // A group with no tspan-level representation can express nothing
-            // on a range, so it must not push an undo step that changes
-            // nothing — the same clause a UI-only field gets.
+        // While a text is being typed in, the press is for a part of it: the
+        // letters selected, or, at a bare caret, the letter typed next. The
+        // law is the whole text's, asked with what each piece is drawn with
+        // (CHARACTER.md, The same law on a part of a text).
+        if let Some(session) = tab.tools.get_mut(&active_tool).and_then(|t| t.edit_session_mut()) {
+            // A group no piece can hold writes nothing, not even an undo step.
             if !group.writes_tspan_field() { return; }
-            let doc = tab.model.document().clone();
-            // Field-scoped here too: build the panel's override template,
-            // then clear every field outside the edited group so
-            // merge_tspan_overrides leaves the range's other attributes
-            // alone. Without the restriction a Tracking edit on a selected
-            // range stamped the panel's family / size / weight / decoration
-            // over it — the same clobber as the whole-element route. The
-            // edited group's SIBLING fields come from the ELEMENT, never from
-            // panel state (`cp_with_element_siblings`).
-            let base_opt = doc.get_element(&path).and_then(character_attrs_of);
-            let cp = match &base_opt {
-                Some(base) => cp_with_element_siblings(&cp, base, group),
-                None => cp.clone(),
-            };
-            let mut overrides = build_panel_full_overrides_with_base(&cp, base_opt.as_ref());
-            group.restrict_tspan_overrides(&mut overrides);
-            if let Some(elem) = doc.get_element(&path) {
-                let new_elem = match elem {
-                    Element::Text(t) => {
-                        let new_tspans = apply_overrides_to_tspan_range_with_elem(
-                            &t.tspans, lo, hi, &overrides, Some(elem));
-                        let mut new_t = t.clone();
-                        new_t.tspans = new_tspans;
-                        Some(Element::Text(new_t))
-                    }
-                    Element::TextPath(tp) => {
-                        let new_tspans = apply_overrides_to_tspan_range_with_elem(
-                            &tp.tspans, lo, hi, &overrides, Some(elem));
-                        let mut new_tp = tp.clone();
-                        new_tp.tspans = new_tspans;
-                        Some(Element::TextPath(new_tp))
-                    }
-                    _ => None,
-                };
-                if let Some(new_elem) = new_elem {
-                    let new_doc = doc.replace_element(&path, new_elem);
-                    tab.model.edit_document(new_doc);
-                }
+            let path = session.current_path();
+            let doc = tab.model.document();
+            let Some(elem) = doc.get_element(&path) else { return };
+            let Some(base) = character_attrs_of(elem) else { return };
+            let (Element::Text(TextElem { tspans, .. }) | Element::TextPath(TextPathElem { tspans, .. })) = elem
+                else { return };
+            if !session.has_selection() {
+                let lands = piece_a_letter_joins(tspans, session.insertion)
+                    .map_or_else(|| base.clone(), |t| attrs_over(&base, t));
+                let mut letter = session.pending_override.clone().unwrap_or_default();
+                let drawn = attrs_over(&lands, &letter);
+                press_on_piece(&mut letter, drawn, &cp, group);
+                session.set_pending_override(&letter);
+                return;
             }
+            let (lo, hi) = session.selection_range();
+            let pressed = write_on_letters(tspans, lo, hi, elem, |t| {
+                let drawn = attrs_over(&base, t);
+                press_on_piece(t, drawn, &cp, group);
+            });
+            let mut new_elem = elem.clone();
+            if let Element::Text(TextElem { tspans, .. }) | Element::TextPath(TextPathElem { tspans, .. }) = &mut new_elem {
+                *tspans = pressed;
+            }
+            let new_doc = doc.replace_element(&path, new_elem);
+            tab.model.edit_document(new_doc);
             return;
         }
 
         // WHOLE-ELEMENT ROUTE: the one route the engine also has, so it is
-        // the shared host's (W2b-6). The two routes above are NOT shared —
-        // both read the active tool's edit session, which the engine has no
-        // instance of. Self-bracketing single write, so a multi-element font
-        // change is one undo step (OP_LOG.md Increment 1).
+        // the shared host's (W2b-6). The route above is NOT shared: it reads
+        // the active tool's edit session, which the engine has no instance of.
+        // Self-bracketing single write, so a multi-element font change is one
+        // undo step (OP_LOG.md Increment 1).
         crate::interpreter::character_host::apply_to_selection(&mut tab.model, &cp, edited);
     }
 
@@ -2364,148 +2287,18 @@ impl AppState {
     }
 }
 
-/// Map the seven alignment radio bools to a `(text_align,
-/// text_align_last)` pair per PARAGRAPH.md §Alignment sub-mapping
-/// (area text). Returns `(None, None)` for the default
-/// `ALIGN_LEFT_BUTTON` so it is omitted per identity-value rule.
-/// Normalize the paragraph-wrapper layout for a text element's
-/// tspans, returning the wrapper indices (always >= 1 after this
-/// call). Wrapper tspans must be **empty**-content markers — the
-/// paragraph's body lives in subsequent body tspans until the next
-/// wrapper or end-of-tspans. Two corruption modes are repaired
-/// here:
-///
-/// 1. No wrapper at all → prepend a fresh empty wrapper at index 0.
-/// 2. A wrapper carries non-empty content (legacy "promote first
-///    tspan" path) → demote it to a body tspan (clear `jas_role`,
-///    keep its content) and prepend a fresh empty wrapper that
-///    inherits the legacy wrapper's paragraph attributes.
-///
-/// `build_segments_from_text` doesn't count wrapper-tspan content
-/// toward the segment's char range, so leaving body chars on a
-/// wrapper makes the layout's effective slice shorter than the
-/// rendered string — the user sees the paragraph collapse to a
-/// single line the moment any Paragraph-panel control is clicked.
-///
-/// Used by every paragraph apply path, all in `paragraph_host`:
-/// `apply_to_selection`, `apply_justification_dialog` and
-/// `apply_hyphenation_dialog`.
-/// Build a `Tspan` override template from the Character panel state
-/// that forces every panel-driven field onto the targeted tspans
-/// regardless of element-level defaults. Used by the per-range
-/// Character-panel write path.
-///
-/// Scope mirrors [`build_panel_pending_template`]: font-family,
-/// font-size, font-weight, font-style, text-decoration,
-/// text-transform, font-variant, xml-lang, rotate. Complex
-/// attributes still write to the element.
-///
-/// Unlike the pending template, this builder does NOT diff against
-/// element values — clicking Regular with a bold range should clear
-/// the bold explicitly, which requires emitting `Some("normal")`,
-/// not "nothing changed". Identity-omission (collapsing overrides
-/// that match the parent element) is a future optimization.
-pub(crate) fn build_panel_full_overrides(
-    cp: &CharacterPanelState,
-) -> crate::geometry::tspan::Tspan {
-    build_panel_full_overrides_with_base(cp, None)
-}
-
-/// Same as [`build_panel_full_overrides`] but preserves foreign element values
-/// (`overline`, `lowercase`/`capitalize`, foreign `font-variant`, unreadable
-/// `baseline-shift` like `4px`/`30%`) matching `character_with_group` (Item 271).
-pub(crate) fn build_panel_full_overrides_with_base(
-    cp: &CharacterPanelState,
-    base: Option<&CharacterAttrs>,
-) -> crate::geometry::tspan::Tspan {
-    use crate::geometry::tspan::Tspan;
-    let mut t = Tspan::default_tspan();
-    t.font_family = Some(cp.font_family.clone());
-    t.font_size = Some(cp.font_size);
-    // Unknown style names leave font_weight/font_style alone (matching
-    // the element-write semantics) — pasteStyleName returns None.
-    if let Some((fw, fst)) = parse_style_name(&cp.style_name) {
-        t.font_weight = Some(fw);
-        t.font_style = Some(fst);
-    }
-    let base_td = base.map(|b| b.text_decoration.as_str()).unwrap_or("");
-    let td_str = text_decoration_with_flags(base_td, cp.underline, cp.strikethrough);
-    let parts: Vec<String> = td_str
-        .split_whitespace()
-        .filter(|tok| *tok != "none")
-        .map(String::from)
-        .collect();
-    t.text_decoration = Some(parts);
-    t.text_transform = Some(if cp.all_caps {
-        "uppercase".into()
-    } else if let Some(b) = base {
-        if b.text_transform == "uppercase" { String::new() } else { b.text_transform.clone() }
-    } else {
-        String::new()
-    });
-    t.font_variant = Some(if cp.small_caps && !cp.all_caps {
-        "small-caps".into()
-    } else if let Some(b) = base {
-        if b.font_variant == "small-caps" { String::new() } else { b.font_variant.clone() }
-    } else {
-        String::new()
-    });
-    t.xml_lang = Some(cp.language.clone());
-    t.rotate = Some(cp.character_rotation);
-    // Leading → line_height (pt). No explicit Auto state in the tspan
-    // model, so always emit the value; identity-omission is a follow-up.
-    t.line_height = Some(cp.leading);
-    // Tracking (panel units: 1/1000 em) → letter_spacing (em); sub-4dp rounds to +0.0.
-    let raw_ls = cp.tracking / 1000.0;
-    t.letter_spacing = Some(if raw_ls.abs() < 0.00005 { 0.0 } else { raw_ls });
-    // Baseline shift numeric (pt). Keep unreadable element shifts (4px/30%)
-    // when numeric shift is 0 and super/sub are off (Item 271).
-    if !cp.superscript && !cp.subscript
-        && (cp.baseline_shift != 0.0
-            || base.is_none_or(|b| is_known_baseline_shift(&b.baseline_shift)))
-    {
-        t.baseline_shift = Some(cp.baseline_shift);
-    }
-    // Anti-aliasing: "Sharp" (and empty) are the panel default; write
-    // the mode name otherwise.
-    if cp.anti_aliasing != "Sharp" && !cp.anti_aliasing.is_empty() {
-        t.jas_aa_mode = Some(cp.anti_aliasing.clone());
-    } else {
-        t.jas_aa_mode = Some(String::new());
-    }
-    t
-}
-
-
-/// Apply `overrides` to the tspans covering the character range
-/// `[char_start, char_end)`. Uses `split_range` to isolate the
-/// targeted tspans, copies every `Some(...)` field from `overrides`
-/// onto each one via `merge_tspan_overrides`, then calls `merge` to
-/// collapse adjacent-equal tspans. Mirrors TSPAN.md's "Character
-/// attribute writes (from panels)" algorithm (steps 1, 2, and 4;
-/// step 3's identity-omission is a follow-up).
-pub(crate) fn apply_overrides_to_tspan_range(
+/// Change the letters `[char_start, char_end)`: each piece of them is split
+/// off, given to `write`, left without what is the text's own in any case,
+/// and joined again with a neighbour that is the same. TSPAN.md, "Character
+/// attribute writes (from panels)".
+pub(crate) fn write_on_letters(
     tspans: &[crate::geometry::tspan::Tspan],
     char_start: usize,
     char_end: usize,
-    overrides: &crate::geometry::tspan::Tspan,
+    elem: &crate::geometry::element::Element,
+    write: impl Fn(&mut crate::geometry::tspan::Tspan),
 ) -> Vec<crate::geometry::tspan::Tspan> {
-    apply_overrides_to_tspan_range_with_elem(
-        tspans, char_start, char_end, overrides, None)
-}
-
-/// Same as [`apply_overrides_to_tspan_range`] but runs TSPAN.md's
-/// identity-omission step when an `elem` is supplied: override fields
-/// that match the parent's effective value are cleared before the
-/// final `merge` so adjacent tspans can collapse freely.
-pub(crate) fn apply_overrides_to_tspan_range_with_elem(
-    tspans: &[crate::geometry::tspan::Tspan],
-    char_start: usize,
-    char_end: usize,
-    overrides: &crate::geometry::tspan::Tspan,
-    elem: Option<&crate::geometry::element::Element>,
-) -> Vec<crate::geometry::tspan::Tspan> {
-    use crate::geometry::tspan::{merge, merge_tspan_overrides, split_range};
+    use crate::geometry::tspan::{identity_omit_tspan, merge, split_range};
     // An empty, inverted, or OVERRUNNING range passes through unchanged. The
     // range comes from the live edit session and the tspans from the
     // document, and `split_range` asserts on an overrun, so a document
@@ -2518,181 +2311,12 @@ pub(crate) fn apply_overrides_to_tspan_range_with_elem(
     if let (Some(f), Some(l)) = (first, last) {
         // Not a paragraph's marker inside the range: it is empty.
         for t in split[f..=l].iter_mut().filter(|t| !t.content.is_empty()) {
-            merge_tspan_overrides(t, overrides);
-            if let Some(e) = elem {
-                crate::geometry::tspan::identity_omit_tspan(t, e);
-            }
+            write(t);
+            identity_omit_tspan(t, elem);
         }
-        merge(&split)
-    } else {
-        split
     }
+    merge(&split)
 }
-
-/// Build a `Tspan` override template from the Character panel state
-/// that contains only the fields where the panel differs from the
-/// currently-edited element. Returns `None` when everything matches.
-///
-/// Scope (Phase 3 MVP): font-family, font-size, font-weight,
-/// font-style, text-decoration, text-transform, font-variant,
-/// xml-lang, rotate. Complex attributes (baseline-shift with
-/// super/sub, kerning modes, transform-based scales) aren't yet
-/// supported as pending overrides and are left out of the template —
-/// the panel still writes those to the element normally.
-pub(crate) fn build_panel_pending_template(
-    cp: &CharacterPanelState,
-    elem: &crate::geometry::element::Element,
-) -> Option<crate::geometry::tspan::Tspan> {
-    use crate::geometry::element::Element;
-    use crate::geometry::tspan::Tspan;
-    let (elem_ff, elem_fs, elem_fw, elem_fst, elem_td, elem_tt, elem_fv,
-         elem_xl, elem_rot, elem_lh_str, elem_ls_str, elem_bs_str,
-         elem_aa_str) = match elem {
-        Element::Text(t) => (
-            &t.font_family, t.font_size, &t.font_weight, &t.font_style,
-            &t.text_decoration, &t.text_transform, &t.font_variant,
-            &t.xml_lang, &t.rotate,
-            &t.line_height, &t.letter_spacing, &t.baseline_shift, &t.aa_mode,
-        ),
-        Element::TextPath(tp) => (
-            &tp.font_family, tp.font_size, &tp.font_weight, &tp.font_style,
-            &tp.text_decoration, &tp.text_transform, &tp.font_variant,
-            &tp.xml_lang, &tp.rotate,
-            &tp.line_height, &tp.letter_spacing, &tp.baseline_shift, &tp.aa_mode,
-        ),
-        _ => return None,
-    };
-    let mut t = Tspan::default_tspan();
-    let mut any = false;
-    if cp.font_family != *elem_ff {
-        t.font_family = Some(cp.font_family.clone());
-        any = true;
-    }
-    if (cp.font_size - elem_fs).abs() > 1e-6 {
-        t.font_size = Some(cp.font_size);
-        any = true;
-    }
-    if let Some((fw, fst)) = parse_style_name(&cp.style_name) {
-        if fw != *elem_fw {
-            t.font_weight = Some(fw);
-            any = true;
-        }
-        if fst != *elem_fst {
-            t.font_style = Some(fst);
-            any = true;
-        }
-    }
-    // text-decoration: preserve foreign element tokens (e.g. `overline`)
-    // via `text_decoration_with_flags`, comparing sorted sets so "none" and
-    // "" collapse while keeping token order on emit (Item 271).
-    let panel_td_ordered: Vec<String> =
-        text_decoration_with_flags(elem_td, cp.underline, cp.strikethrough)
-            .split_whitespace()
-            .filter(|tok| *tok != "none")
-            .map(String::from)
-            .collect();
-    let mut panel_td = panel_td_ordered.clone();
-    panel_td.sort();
-    let elem_td_parsed: Vec<String> = {
-        let mut v: Vec<String> = elem_td
-            .split_whitespace()
-            .filter(|tok| *tok != "none")
-            .map(String::from)
-            .collect();
-        v.sort();
-        v
-    };
-    if panel_td != elem_td_parsed {
-        t.text_decoration = Some(panel_td_ordered);
-        any = true;
-    }
-    // text-transform: preserve foreign values (e.g. `lowercase`/`capitalize`).
-    let tt = if cp.all_caps {
-        "uppercase"
-    } else if elem_tt == "uppercase" {
-        ""
-    } else {
-        elem_tt.as_str()
-    };
-    if tt != elem_tt.as_str() {
-        t.text_transform = Some(tt.to_string());
-        any = true;
-    }
-    // font-variant: preserve foreign values (e.g. `petite-caps`).
-    let fv = if cp.small_caps && !cp.all_caps {
-        "small-caps"
-    } else if elem_fv == "small-caps" {
-        ""
-    } else {
-        elem_fv.as_str()
-    };
-    if fv != elem_fv.as_str() {
-        t.font_variant = Some(fv.to_string());
-        any = true;
-    }
-    if cp.language != *elem_xl {
-        t.xml_lang = Some(cp.language.clone());
-        any = true;
-    }
-    // Character rotation: f64 on the panel, string on the element.
-    let rot_str = if cp.character_rotation == 0.0 {
-        String::new()
-    } else {
-        fmt_num(cp.character_rotation)
-    };
-    if rot_str != *elem_rot {
-        t.rotate = if cp.character_rotation == 0.0 {
-            None
-        } else {
-            Some(cp.character_rotation)
-        };
-        if t.rotate.is_some() { any = true; }
-    }
-    // Leading → line_height. Element stores as a CSS length string
-    // ("14.4pt") or empty; empty means "Auto" (120% of font_size).
-    let elem_lh = parse_pt(elem_lh_str).unwrap_or(elem_fs * 1.2);
-    if (cp.leading - elem_lh).abs() > 1e-6 {
-        t.line_height = Some(cp.leading);
-        any = true;
-    }
-    // Tracking → letter_spacing. Leave untouched element letter-spacing alone
-    // (including sub-4dp values like 0.00004em on unrelated presses); when the
-    // panel value differs, clamp sub-4dp values to +0.0 (Item 269/271).
-    let elem_tracking = parse_em_as_thousandths(elem_ls_str).unwrap_or(0.0);
-    if (cp.tracking - elem_tracking).abs() > 1e-6 {
-        let raw_ls = cp.tracking / 1000.0;
-        let panel_ls = if raw_ls.abs() < 0.00005 { 0.0 } else { raw_ls };
-        let elem_ls = elem_tracking / 1000.0;
-        if (panel_ls - elem_ls).abs() > 1e-9 {
-            t.letter_spacing = Some(panel_ls);
-            any = true;
-        }
-    }
-    // Baseline shift numeric. Preserve unreadable element shifts (4px/30%)
-    // when numeric shift is 0 and super/sub are off (Item 271).
-    if !cp.superscript && !cp.subscript
-        && (cp.baseline_shift != 0.0 || is_known_baseline_shift(elem_bs_str))
-    {
-        let elem_bs = parse_pt(elem_bs_str).unwrap_or(0.0);
-        if (cp.baseline_shift - elem_bs).abs() > 1e-6 {
-            t.baseline_shift = Some(cp.baseline_shift);
-            any = true;
-        }
-    }
-    // Anti-aliasing → jas_aa_mode. "Sharp" and empty both round-trip
-    // to an empty element attribute.
-    let aa = if cp.anti_aliasing == "Sharp" || cp.anti_aliasing.is_empty() {
-        String::new()
-    } else {
-        cp.anti_aliasing.clone()
-    };
-    if aa != *elem_aa_str {
-        t.jas_aa_mode = Some(aa);
-        any = true;
-    }
-    if any { Some(t) } else { None }
-}
-
 
 // ⭐ ROW DU: `parse_pt` / `parse_em_as_thousandths` now live in
 // `geometry::tspan` beside `identity_omit_tspan`, which needs them and must
@@ -2789,214 +2413,38 @@ mod editing_target_tests {
 }
 
 #[cfg(test)]
-mod pending_override_tests {
+mod write_on_letters_tests {
     use super::*;
     use crate::geometry::element::Element;
 
-    // ── build_panel_pending_template direct tests ──────────
+    use crate::geometry::tspan::{merge_tspan_overrides, Tspan};
 
-    #[test]
-    fn template_empty_when_panel_matches_element() {
-        // Align the panel defaults to the element's defaults first,
-        // then verify no diff. The empty element has font_size=16 with
-        // line_height="" (auto = 120% → 19.2pt) and blank letter-
-        // spacing / baseline-shift / aa-mode.
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        let mut cp = CharacterPanelState::default();
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.leading = t.font_size * 1.2;  // matches the auto default
-        cp.tracking = 0.0;
-        cp.baseline_shift = 0.0;
-        cp.anti_aliasing = "Sharp".into();
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t));
-        assert!(tpl.is_none());
+    /// `overrides` laid on the letters `[lo, hi)` of a text at its defaults.
+    fn laid(base: &[Tspan], lo: usize, hi: usize, overrides: &Tspan) -> Vec<Tspan> {
+        let elem = Element::Text(crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0));
+        write_on_letters(base, lo, hi, &elem, |t| merge_tspan_overrides(t, overrides))
+    }
+
+    fn bold() -> Tspan {
+        Tspan { font_weight: Some("bold".into()), ..Tspan::default_tspan() }
     }
 
     #[test]
-    fn template_bold_sets_font_weight_only() {
-        let mut cp = CharacterPanelState::default();
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.style_name = "Bold".into();
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t)).unwrap();
-        assert_eq!(tpl.font_weight.as_deref(), Some("bold"));
-        // Regular element's font_style is "normal" and Bold parses to
-        // ("bold", "normal") — so font_style doesn't differ and is omitted.
-        assert!(tpl.font_style.is_none());
-        assert!(tpl.font_family.is_none());
-        assert!(tpl.font_size.is_none());
-    }
-
-    #[test]
-    fn template_font_size_differs() {
-        let mut cp = CharacterPanelState::default();
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        cp.font_family = t.font_family.clone();
-        cp.font_size = 24.0;  // element has 16
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t)).unwrap();
-        assert_eq!(tpl.font_size, Some(24.0));
-    }
-
-    #[test]
-    fn template_text_decoration_underline_flag() {
-        let mut cp = CharacterPanelState::default();
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.underline = true;
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t)).unwrap();
-        assert_eq!(tpl.text_decoration, Some(vec!["underline".to_string()]));
-    }
-
-    #[test]
-    fn template_all_caps_sets_text_transform() {
-        let mut cp = CharacterPanelState::default();
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.all_caps = true;
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t)).unwrap();
-        assert_eq!(tpl.text_transform.as_deref(), Some("uppercase"));
-    }
-
-    // ── full-override template for range writes ──────────────
-
-    #[test]
-    fn full_overrides_sets_every_scope_field() {
-        let mut cp = CharacterPanelState::default();
-        cp.style_name = "Bold".into();
-        cp.all_caps = true;
-        cp.underline = true;
-        let t = build_panel_full_overrides(&cp);
-        assert_eq!(t.font_family.as_deref(), Some("sans-serif"));
-        assert_eq!(t.font_size, Some(12.0));
-        assert_eq!(t.font_weight.as_deref(), Some("bold"));
-        assert_eq!(t.font_style.as_deref(), Some("normal"));
-        assert_eq!(t.text_transform.as_deref(), Some("uppercase"));
-        assert_eq!(t.text_decoration.as_ref().unwrap(), &vec!["underline".to_string()]);
-        // Complex attrs are part of the template now too.
-        assert!(t.line_height.is_some());
-        assert!(t.letter_spacing.is_some());
-        assert!(t.baseline_shift.is_some());
-        assert!(t.jas_aa_mode.is_some());
-    }
-
-    #[test]
-    fn template_leading_differs_from_auto() {
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        let mut cp = CharacterPanelState::default();
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.leading = t.font_size * 2.0;  // 2x = non-auto leading
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t)).unwrap();
-        assert_eq!(tpl.line_height, Some(cp.leading));
-    }
-
-    #[test]
-    fn template_tracking_differs_from_zero() {
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        let mut cp = CharacterPanelState::default();
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.leading = t.font_size * 1.2;
-        cp.tracking = 50.0;  // 50/1000 = 0.05 em
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t)).unwrap();
-        assert!((tpl.letter_spacing.unwrap() - 0.05).abs() < 1e-9);
-    }
-
-    #[test]
-    fn template_baseline_shift_numeric_differs() {
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        let mut cp = CharacterPanelState::default();
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.leading = t.font_size * 1.2;
-        cp.baseline_shift = 3.0;
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t)).unwrap();
-        assert_eq!(tpl.baseline_shift, Some(3.0));
-    }
-
-    #[test]
-    fn template_baseline_shift_numeric_skipped_when_super_on() {
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        let mut cp = CharacterPanelState::default();
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.leading = t.font_size * 1.2;
-        cp.superscript = true;
-        cp.baseline_shift = 3.0;  // ignored when super is on
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t));
-        // Super/sub are still element-level; the tspan template
-        // should not carry baseline_shift in this case.
-        if let Some(t) = tpl {
-            assert!(t.baseline_shift.is_none());
-        }
-    }
-
-    #[test]
-    fn template_anti_aliasing_differs_from_sharp() {
-        let t = crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        let mut cp = CharacterPanelState::default();
-        cp.font_size = t.font_size;
-        cp.font_family = t.font_family.clone();
-        cp.language = t.xml_lang.clone();
-        cp.leading = t.font_size * 1.2;
-        cp.anti_aliasing = "Smooth".into();
-        let tpl = build_panel_pending_template(&cp, &Element::Text(t)).unwrap();
-        assert_eq!(tpl.jas_aa_mode.as_deref(), Some("Smooth"));
-    }
-
-    #[test]
-    fn full_overrides_regular_style_forces_normal_not_none() {
-        // The key distinction from the pending template: clicking
-        // Regular on a bold range must emit Some("normal") so the
-        // range's bold override gets replaced, not skipped.
-        let mut cp = CharacterPanelState::default();
-        cp.style_name = "Regular".into();
-        let t = build_panel_full_overrides(&cp);
-        assert_eq!(t.font_weight.as_deref(), Some("normal"));
-        assert_eq!(t.font_style.as_deref(), Some("normal"));
-    }
-
-    // ── apply_overrides_to_tspan_range ───────────────────────
-
-    #[test]
-    fn apply_overrides_to_range_bolds_partial_word() {
-        use crate::geometry::tspan::Tspan;
+    fn a_part_of_a_word_is_split_off() {
         let base = vec![Tspan { content: "hello".into(), ..Tspan::default_tspan() }];
-        let mut cp = CharacterPanelState::default();
-        cp.style_name = "Bold".into();
-        let overrides = build_panel_full_overrides(&cp);
-        // Apply Bold to "ell" (chars [1..4)).
-        let out = apply_overrides_to_tspan_range(&base, 1, 4, &overrides);
-        assert_eq!(out.len(), 3);
-        assert_eq!(out[0].content, "h");
-        assert_eq!(out[1].content, "ell");
-        assert_eq!(out[1].font_weight.as_deref(), Some("bold"));
-        assert_eq!(out[2].content, "o");
-        assert!(out[2].font_weight.as_deref() != Some("bold"));
+        let out = laid(&base, 1, 4, &bold());
+        let seen: Vec<_> = out.iter().map(|t| (t.content.as_str(), t.font_weight.as_deref())).collect();
+        assert_eq!(seen, [("h", None), ("ell", Some("bold")), ("o", None)]);
     }
 
     /// Letters of two paragraphs made bold together: the marker between them
     /// is no letter, and takes nothing.
     #[test]
     fn a_range_over_two_paragraphs_leaves_the_marker_between_alone() {
-        use crate::geometry::tspan::Tspan;
         let marker = |id| Tspan { id, jas_role: Some("paragraph".into()), text_align: Some("center".into()), ..Tspan::default_tspan() };
         let body = |id, letters: &str| Tspan { id, content: letters.into(), ..Tspan::default_tspan() };
         let base = vec![marker(0), body(1, "one"), marker(2), body(3, "two")];
-        let bold = Tspan { font_weight: Some("bold".into()), ..Tspan::default_tspan() };
-        let out = apply_overrides_to_tspan_range(&base, 2, 5, &bold);
+        let out = laid(&base, 2, 5, &bold());
         let seen: Vec<_> = out.iter().map(|t| (t.content.as_str(), t.jas_role.is_some(), t.font_weight.is_some())).collect();
         assert_eq!(seen, [
             ("", true, false), ("on", false, false), ("e", false, true),
@@ -3005,13 +2453,9 @@ mod pending_override_tests {
     }
 
     #[test]
-    fn apply_overrides_to_empty_range_is_passthrough() {
-        use crate::geometry::tspan::Tspan;
+    fn an_empty_range_changes_nothing() {
         let base = vec![Tspan { content: "hello".into(), ..Tspan::default_tspan() }];
-        let overrides = Tspan { font_weight: Some("bold".into()),
-                                ..Tspan::default_tspan() };
-        let out = apply_overrides_to_tspan_range(&base, 2, 2, &overrides);
-        assert_eq!(out, base);
+        assert_eq!(laid(&base, 2, 2, &bold()), base);
     }
 
     /// A range that runs PAST the content passes through unchanged, as an
@@ -3022,27 +2466,18 @@ mod pending_override_tests {
     /// `tspan.rs:686`. Twin: Swift
     /// `applyOverridesToARangePastTheContentIsPassthrough`.
     #[test]
-    fn apply_overrides_to_a_range_past_the_content_is_passthrough() {
-        use crate::geometry::tspan::Tspan;
+    fn a_range_past_the_content_changes_nothing() {
         let base = vec![Tspan { content: "hi".into(), ..Tspan::default_tspan() }];
-        let overrides = Tspan { font_weight: Some("bold".into()),
-                                ..Tspan::default_tspan() };
-        let out = apply_overrides_to_tspan_range(&base, 1, 5, &overrides);
-        assert_eq!(out, base);
+        assert_eq!(laid(&base, 1, 5, &bold()), base);
     }
 
     #[test]
-    fn apply_overrides_to_range_merges_adjacent_equal() {
-        use crate::geometry::tspan::Tspan;
-        // Two adjacent plain tspans become one bold tspan after the
-        // merge step collapses the adjacent-equal pair.
+    fn neighbours_that_become_the_same_are_joined() {
         let base = vec![
             Tspan { content: "foo".into(), ..Tspan::default_tspan() },
             Tspan { id: 1, content: "bar".into(), ..Tspan::default_tspan() },
         ];
-        let overrides = Tspan { font_weight: Some("bold".into()),
-                                ..Tspan::default_tspan() };
-        let out = apply_overrides_to_tspan_range(&base, 0, 6, &overrides);
+        let out = laid(&base, 0, 6, &bold());
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].content, "foobar");
         assert_eq!(out[0].font_weight.as_deref(), Some("bold"));
@@ -3107,29 +2542,11 @@ mod pending_override_tests {
     }
 
     #[test]
-    fn identity_omit_end_to_end_per_range_write() {
-        // Apply font_weight="normal" to a range in an element whose
-        // element-level font_weight is already "normal". After the
-        // per-range write, the range should have no override — the
-        // merge pass can collapse everything back into one tspan.
-        use crate::geometry::tspan::Tspan;
-        let base = vec![
-            Tspan { content: "foo".into(), font_weight: Some("bold".into()),
-                    ..Tspan::default_tspan() },
-        ];
-        let overrides = Tspan {
-            font_weight: Some("normal".into()),
-            ..Tspan::default_tspan()
-        };
-        let elem = Element::Text(
-            crate::tools::text_edit::empty_text_elem(0.0, 0.0, 0.0, 0.0));
-        let out = apply_overrides_to_tspan_range_with_elem(
-            &base, 0, 3, &overrides, Some(&elem));
-        // After identity-omission, the Some("normal") matches the
-        // element's "normal" → cleared. Then merge collapses.
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].content, "foo");
-        assert!(out[0].font_weight.is_none());
+    fn what_is_the_texts_own_in_any_case_is_left_out() {
+        let base = vec![Tspan { content: "foo".into(), ..bold() }];
+        let normal = Tspan { font_weight: Some("normal".into()), ..Tspan::default_tspan() };
+        let out = laid(&base, 0, 3, &normal);
+        assert_eq!(out, [Tspan { content: "foo".into(), ..Tspan::default_tspan() }]);
     }
 }
 
@@ -4780,11 +4197,7 @@ mod character_panel_apply_tests {
 
     // ── the per-range route (M1: Swift gated this, Rust did not) ──
     //
-    // The range route composes build_panel_full_overrides ->
-    // cp_with_element_siblings -> restrict_tspan_overrides ->
-    // apply_overrides_to_tspan_range_with_elem. These tests drive it through
-    // a REAL edit session so the composition is what is gated, not a
-    // hand-rebuilt imitation of it. Mirrors Swift's
+    // Driven through a REAL edit session. Mirrors Swift's
     // charRangeEditWritesOnlyTheEditedGroupOntoTheRange.
 
     /// A 5-char "hello" Text at (100, 100) with a live Type session whose
@@ -4926,119 +4339,8 @@ mod character_panel_apply_tests {
     }
 
     #[test]
-    fn restrict_tspan_overrides_keeps_exactly_its_own_groups_fields() {
-        // The clear list is hand-written, so it is pinned field by field
-        // against the group table: for every group, restricting a template
-        // with EVERY field set must leave set exactly the fields that group
-        // owns at tspan level.
-        use crate::geometry::tspan::Tspan;
-        let full = || {
-            let mut t = Tspan::default_tspan();
-            t.font_family = Some("Georgia".into());
-            t.font_size = Some(30.0);
-            t.font_weight = Some("bold".into());
-            t.font_style = Some("italic".into());
-            t.line_height = Some(40.0);
-            t.letter_spacing = Some(0.08);
-            t.baseline_shift = Some(4.0);
-            t.rotate = Some(15.0);
-            t.text_transform = Some("uppercase".into());
-            t.font_variant = Some("small-caps".into());
-            t.text_decoration = Some(vec!["underline".into()]);
-            t.xml_lang = Some("fr".into());
-            t.jas_aa_mode = Some("Crisp".into());
-            t
-        };
-        let set_fields = |t: &Tspan| -> Vec<&'static str> {
-            let mut out = vec![];
-            if t.font_family.is_some() { out.push("font_family"); }
-            if t.font_size.is_some() { out.push("font_size"); }
-            if t.font_weight.is_some() { out.push("font_weight"); }
-            if t.font_style.is_some() { out.push("font_style"); }
-            if t.line_height.is_some() { out.push("line_height"); }
-            if t.letter_spacing.is_some() { out.push("letter_spacing"); }
-            if t.baseline_shift.is_some() { out.push("baseline_shift"); }
-            if t.rotate.is_some() { out.push("rotate"); }
-            if t.text_transform.is_some() { out.push("text_transform"); }
-            if t.font_variant.is_some() { out.push("font_variant"); }
-            if t.text_decoration.is_some() { out.push("text_decoration"); }
-            if t.xml_lang.is_some() { out.push("xml_lang"); }
-            if t.jas_aa_mode.is_some() { out.push("jas_aa_mode"); }
-            out
-        };
-        let cases: &[(&str, &[&str])] = &[
-            ("font_family", &["font_family"]),
-            ("style_name", &["font_weight", "font_style"]),
-            ("font_size", &["font_size"]),
-            ("leading", &["line_height"]),
-            ("tracking", &["letter_spacing"]),
-            ("baseline_shift", &["baseline_shift"]),
-            ("superscript", &["baseline_shift"]),
-            ("subscript", &["baseline_shift"]),
-            ("character_rotation", &["rotate"]),
-            ("all_caps", &["text_transform", "font_variant"]),
-            ("small_caps", &["text_transform", "font_variant"]),
-            ("underline", &["text_decoration"]),
-            ("strikethrough", &["text_decoration"]),
-            ("language", &["xml_lang"]),
-            ("anti_aliasing", &["jas_aa_mode"]),
-            // The three with no tspan representation clear everything.
-            ("kerning", &[]),
-            ("vertical_scale", &[]),
-            ("horizontal_scale", &[]),
-        ];
-        for (field, want) in cases {
-            let group = CharacterEditGroup::from_field(field).unwrap();
-            let mut t = full();
-            group.restrict_tspan_overrides(&mut t);
-            assert_eq!(set_fields(&t), want.to_vec(), "{field}");
-        }
-    }
-
-    #[test]
-    fn sibling_normalization_agrees_with_the_law() {
-        // ONE rule, two representations. `cp_with_element_siblings` exists
-        // because the tspan builders read panel state instead of a base, so
-        // it must be exactly the law's own sibling read: normalising the
-        // panel first may never change the law's answer.
-        let rich = character_attrs_for!(rich_text());
-        let bases = [
-            rich.clone(),
-            CharacterAttrs { text_decoration: "line-through".into(), ..rich.clone() },
-            CharacterAttrs { text_decoration: "line-through underline".into(), ..rich.clone() },
-            CharacterAttrs { text_transform: String::new(),
-                             font_variant: "small-caps".into(), ..rich.clone() },
-            CharacterAttrs { baseline_shift: "super".into(), ..rich.clone() },
-            CharacterAttrs { baseline_shift: "sub".into(), ..rich.clone() },
-            CharacterAttrs { baseline_shift: String::new(), ..rich.clone() },
-        ];
-        let fields = ["all_caps", "small_caps", "underline", "strikethrough",
-                      "baseline_shift", "superscript", "subscript",
-                      "font_family", "leading", "tracking"];
-        for base in &bases {
-            for field in fields {
-                let group = CharacterEditGroup::from_field(field).unwrap();
-                for flag in [false, true] {
-                    let mut cp = CharacterPanelState::default();
-                    cp.all_caps = flag;
-                    cp.small_caps = flag;
-                    cp.underline = flag;
-                    cp.strikethrough = flag;
-                    cp.superscript = flag;
-                    cp.subscript = flag;
-                    cp.baseline_shift = if flag { 3.0 } else { 0.0 };
-                    let direct = character_with_group(base.clone(), &cp, group);
-                    let normalized = cp_with_element_siblings(&cp, base, group);
-                    let via = character_with_group(base.clone(), &normalized, group);
-                    assert_eq!(direct, via,
-                               "{field} (flag={flag}) disagrees for {base:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn foreign_values_agree_across_all_three_routes() {
+        use crate::geometry::tspan::Tspan;
         let raw = include_str!(concat!("../../../test_fixtures/", "character_apply/panel_edit_routes.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid panel_edit_routes.json");
         let cases = data["cases"].as_array().expect("cases array");
@@ -5092,83 +4394,28 @@ mod character_panel_apply_tests {
                 if let Some(v) = p.get("subscript").and_then(|v| v.as_bool()) { cp.subscript = v; }
                 if let Some(v) = p.get("baseline_shift").and_then(|v| v.as_f64()) { cp.baseline_shift = v; }
             }
-            let norm_cp = cp_with_element_siblings(&cp, &base, group);
-
-            if route == "range" {
-                let mut ov = build_panel_full_overrides_with_base(&norm_cp, Some(&base));
-                group.restrict_tspan_overrides(&mut ov);
-                if let Some(want) = c.get("expect_text_decoration").and_then(|v| v.as_array()) {
-                    let w: Vec<String> = want.iter().map(|x| x.as_str().unwrap().to_string()).collect();
-                    assert_eq!(ov.text_decoration, Some(w), "{name}: range text_decoration");
-                }
-                if let Some(want) = c.get("expect_text_transform").and_then(|v| v.as_str()) {
-                    assert_eq!(ov.text_transform.as_deref(), Some(want), "{name}: range text_transform");
-                }
-                if let Some(want) = c.get("expect_font_variant").and_then(|v| v.as_str()) {
-                    assert_eq!(ov.font_variant.as_deref(), Some(want), "{name}: range font_variant");
-                }
-                if let Some(want) = c.get("expect_letter_spacing").and_then(|v| v.as_f64()) {
-                    let got = ov.letter_spacing.unwrap_or_else(|| panic!("{name}: expected Some letter_spacing"));
-                    assert!((got - want).abs() <= 1e-12, "{name}: range letter_spacing got={got} want={want}");
-                    if want == 0.0 {
-                        assert!(got.is_sign_positive(), "{name}: range letter_spacing should be +0.0");
-                    }
-                }
-                if c.get("expect_letter_spacing_none").and_then(|v| v.as_bool()) == Some(true) {
-                    assert_eq!(ov.letter_spacing, None, "{name}: range letter_spacing should stay None");
-                }
-                if let Some(want) = c.get("expect_baseline_shift").and_then(|v| v.as_f64()) {
-                    let got = ov.baseline_shift.unwrap_or_else(|| panic!("{name}: expected Some baseline_shift"));
-                    assert!((got - want).abs() <= 1e-12, "{name}: range baseline_shift got={got} want={want}");
-                }
-                if c.get("expect_baseline_shift_none").and_then(|v| v.as_bool()) == Some(true) {
-                    assert_eq!(ov.baseline_shift, None, "{name}: range baseline_shift should stay None");
-                }
-            } else {
-                let tpl = build_panel_pending_template(&norm_cp, &elem);
-                if c.get("expect_template_none").and_then(|v| v.as_bool()) == Some(true) {
-                    assert!(tpl.is_none(), "{name}: expected None template, got {tpl:?}");
-                    continue;
-                }
-                let tpl = tpl.unwrap_or_else(|| panic!("{name}: expected Some template"));
-                if let Some(want) = c.get("expect_font_size").and_then(|v| v.as_f64()) {
-                    assert_eq!(tpl.font_size, Some(want), "{name}: caret font_size");
-                }
-                if let Some(want) = c.get("expect_text_decoration").and_then(|v| v.as_array()) {
-                    let w: Vec<String> = want.iter().map(|x| x.as_str().unwrap().to_string()).collect();
-                    assert_eq!(tpl.text_decoration, Some(w), "{name}: caret text_decoration");
-                }
-                if c.get("expect_text_decoration_none").and_then(|v| v.as_bool()) == Some(true) {
-                    assert_eq!(tpl.text_decoration, None, "{name}: caret text_decoration should stay None");
-                }
-                if let Some(want) = c.get("expect_text_transform").and_then(|v| v.as_str()) {
-                    assert_eq!(tpl.text_transform.as_deref(), Some(want), "{name}: caret text_transform");
-                }
-                if c.get("expect_text_transform_none").and_then(|v| v.as_bool()) == Some(true) {
-                    assert_eq!(tpl.text_transform, None, "{name}: caret text_transform should stay None");
-                }
-                if let Some(want) = c.get("expect_font_variant").and_then(|v| v.as_str()) {
-                    assert_eq!(tpl.font_variant.as_deref(), Some(want), "{name}: caret font_variant");
-                }
-                if c.get("expect_font_variant_none").and_then(|v| v.as_bool()) == Some(true) {
-                    assert_eq!(tpl.font_variant, None, "{name}: caret font_variant should stay None");
-                }
-                if let Some(want) = c.get("expect_letter_spacing").and_then(|v| v.as_f64()) {
-                    let got = tpl.letter_spacing.unwrap_or_else(|| panic!("{name}: expected Some letter_spacing"));
-                    assert!((got - want).abs() <= 1e-12, "{name}: caret letter_spacing got={got} want={want}");
-                    if want == 0.0 {
-                        assert!(got.is_sign_positive(), "{name}: caret letter_spacing should be +0.0");
-                    }
-                }
-                if c.get("expect_letter_spacing_none").and_then(|v| v.as_bool()) == Some(true) {
-                    assert_eq!(tpl.letter_spacing, None, "{name}: caret letter_spacing should stay None");
-                }
-                if let Some(want) = c.get("expect_baseline_shift").and_then(|v| v.as_f64()) {
-                    let got = tpl.baseline_shift.unwrap_or_else(|| panic!("{name}: expected Some baseline_shift"));
-                    assert!((got - want).abs() <= 1e-12, "{name}: caret baseline_shift got={got} want={want}");
-                }
-                if c.get("expect_baseline_shift_none").and_then(|v| v.as_bool()) == Some(true) {
-                    assert_eq!(tpl.baseline_shift, None, "{name}: caret baseline_shift should stay None");
+            // A caret's letter leaves out what is the text's own, as it does
+            // when it is typed; a range's piece is shown before that.
+            let mut piece = Tspan::default_tspan();
+            press_on_piece(&mut piece, base.clone(), &cp, group);
+            if route == "caret" {
+                crate::geometry::tspan::identity_omit_tspan(&mut piece, &elem);
+            }
+            if c["expect_template_none"] == true {
+                assert_eq!(piece, Tspan::default_tspan(), "{name}");
+                continue;
+            }
+            let got = piece_to(&piece);
+            for (k, want) in c.as_object().unwrap() {
+                let Some(k) = k.strip_prefix("expect_") else { continue };
+                if let Some(k) = k.strip_suffix("_none") {
+                    assert_eq!(got[k], serde_json::Value::Null, "{name}: {k}");
+                } else if let Some(want) = want.as_f64() {
+                    let n = got[k].as_f64().unwrap_or_else(|| panic!("{name}: no {k}"));
+                    assert!((n - want).abs() <= 1e-12 && n.is_sign_negative() == want.is_sign_negative(),
+                            "{name}: {k} got={n} want={want}");
+                } else {
+                    assert_eq!(&got[k], want, "{name}: {k}");
                 }
             }
         }
@@ -5213,7 +4460,12 @@ mod character_panel_apply_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "character_apply/panel_presses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).unwrap();
         let cases = data["cases"].as_array().unwrap();
-        assert!(cases.len() >= 17);
+        assert!(cases.len() >= 18);
+        let letters = |st: &mut AppState, word: &str| {
+            let tab = &mut st.tabs[0];
+            tab.tools.get_mut(&ToolKind::Type).unwrap()
+                .on_key_event(&mut tab.model, word, KeyMods::default());
+        };
         let mut wrong = vec![];
         for c in cases {
             let mut t = text_hello_at_100();
@@ -5242,7 +4494,9 @@ mod character_panel_apply_tests {
             let mut st = state_with_text_range(t, lo, hi);
             for press in c["presses"].as_array().unwrap() {
                 let (field, value) = (press[0].as_str().unwrap(), &press[1]);
-                if value.is_null() {
+                if field == "type" {
+                    letters(&mut st, value.as_str().unwrap());
+                } else if value.is_null() {
                     // The cleared Leading field, as the input clears it.
                     st.character_panel.leading = st.character_auto_leading();
                     st.apply_character_panel_to_selection(field);
@@ -5250,11 +4504,6 @@ mod character_panel_apply_tests {
                     crate::interpreter::renderer::commit_panel_field(
                         &mut st, Some(crate::workspace::workspace::PanelKind::Character), field, value);
                 }
-            }
-            if let Some(letters) = c["type"].as_str() {
-                let tab = &mut st.tabs[0];
-                tab.tools.get_mut(&ToolKind::Type).unwrap()
-                    .on_key_event(&mut tab.model, letters, KeyMods::default());
             }
             let got: serde_json::Value = get_text(&st).tspans.iter().map(piece_to).collect();
             if got != c["expected"] {
