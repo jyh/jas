@@ -262,7 +262,7 @@ trap cleanup EXIT
 # verdict too (GIT_INDEX_FILE is exported only to shadow the caller's index).
 # (prove_commit_msg_scrub.sh holds the same guard in its own words, with a directory of its own for the two repositories.)
 drop_git_env() {
-  for _gv in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+  for _gv in $(env | LC_ALL=C sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
     case "$_gv" in
       GIT_AUTHOR_NAME|GIT_AUTHOR_EMAIL|GIT_AUTHOR_DATE) ;;
       GIT_COMMITTER_NAME|GIT_COMMITTER_EMAIL|GIT_COMMITTER_DATE) ;;

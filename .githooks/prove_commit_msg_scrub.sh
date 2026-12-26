@@ -20,7 +20,7 @@ SCRATCH="$(cd "$(dirname "$0")" && pwd)"
 # proven twice: a VICTIM repository is planted in GIT_DIR and GIT_INDEX_FILE and the drop runs again, and the FIRST drop is proven by an
 # OUTER repository, written by hand (no git call, so no guard of its own), exported before it. Both must be byte-identical at the verdict.
 drop_git_env() {
-  for _gv in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+  for _gv in $(env | LC_ALL=C sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
     case "$_gv" in
       GIT_AUTHOR_NAME|GIT_AUTHOR_EMAIL|GIT_AUTHOR_DATE) ;;
       GIT_COMMITTER_NAME|GIT_COMMITTER_EMAIL|GIT_COMMITTER_DATE) ;;

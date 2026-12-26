@@ -119,7 +119,12 @@ func withCanvasRefResolver<T>(_ resolver: ElementResolver, _ body: () throws -> 
 // resolver above. `draw(_:)` installs the store's `boolean_precision`, as the
 // web's `render::render` and the engine's frame paint (Rust
 // `ffi_pointer::engine_paint_precision`); outside a draw it is the default.
-private var _currentPaintPrecision: Double = DEFAULT_PRECISION
+// Each thread has its own, as it has its own resolver.
+private let paintPrecisionKey = "jas.canvas.paintPrecision"
+private var _currentPaintPrecision: Double {
+    get { Thread.current.threadDictionary[paintPrecisionKey] as? Double ?? DEFAULT_PRECISION }
+    set { Thread.current.threadDictionary[paintPrecisionKey] = newValue }
+}
 
 /// The store's `boolean_precision`, read as the Boolean ops read it
 /// (`booleanOptionsFromStore`), or the default when absent.
@@ -552,19 +557,26 @@ private func applyTransform(_ ctx: CGContext, _ t: Transform?) {
 //
 // Per-paint context for the dirty-rect / viewport cull, installed by `draw(_:)`
 // around the Layer-3 document pass only (chrome / overlays / carets draw in
-// other passes and are never culled). Mirrors the existing per-paint globals
-// (`_currentRefResolver`, recompute-cache generation): `draw` is a free-function
-// pipeline, so this shared state is cleaner than threading a param through every
-// recursive `drawElement` call site. `_cullDirtyDoc == nil` disables culling.
-private var _cullDirtyDoc: CGRect? = nil
-/// Inverse of the doc→device CTM captured right after `draw` applies the view
-/// transform. Used to convert an element's local→device matrix (from `ctx.ctm`,
-/// which folds in the backing scale) back into backing-scale-free doc space.
-private var _cullDocToDeviceInv: CGAffineTransform = .identity
+// other passes and are never culled). TASK-LOCAL, as the knockout shape mode is:
+// bound for the paint that entered it. It was one variable of the process, and a
+// drawing made on another thread meanwhile lost what lay outside this canvas's
+// rectangle (a live copy missing in one run of main's tests). No frame, no cull.
+private struct CanvasCullFrame {
+    let dirtyDoc: CGRect
+    /// Inverse of the doc→device CTM captured right after `draw` applies the view
+    /// transform. Used to convert an element's local→device matrix (from `ctx.ctm`,
+    /// which folds in the backing scale) back into backing-scale-free doc space.
+    let docToDeviceInv: CGAffineTransform
+}
 
-func setCanvasCull(dirtyDoc: CGRect?, docToDevice: CGAffineTransform) {
-    _cullDirtyDoc = dirtyDoc
-    _cullDocToDeviceInv = docToDevice.inverted()
+private enum CanvasCullMode {
+    @TaskLocal static var frame: CanvasCullFrame?
+}
+
+/// Run `body` with what can not touch `dirtyDoc` left out; nil leaves nothing out.
+func withCanvasCull<T>(dirtyDoc: CGRect?, docToDevice: CGAffineTransform, _ body: () throws -> T) rethrows -> T {
+    let frame = dirtyDoc.map { CanvasCullFrame(dirtyDoc: $0, docToDeviceInv: docToDevice.inverted()) }
+    return try CanvasCullMode.$frame.withValue(frame, operation: body)
 }
 
 /// Element kinds safe to cull: simple filled/stroked geometry whose `.bounds`
@@ -2124,11 +2136,11 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
     // space → device; compose the element's own transform, then strip the
     // doc→device (backing-scale-carrying) part to land in doc space, where the
     // dirty rect lives. Conservative margin absorbs stroke / miter / AA bleed.
-    if let dirty = _cullDirtyDoc, isCullableLeaf(elem) {
+    if let cull = CanvasCullMode.frame, isCullableLeaf(elem) {
         let own: CGAffineTransform = elem.transform.map {
             CGAffineTransform(a: $0.a, b: $0.b, c: $0.c, d: $0.d, tx: $0.e, ty: $0.f)
         } ?? .identity
-        let localToDoc = own.concatenating(ctx.ctm).concatenating(_cullDocToDeviceInv)
+        let localToDoc = own.concatenating(ctx.ctm).concatenating(cull.docToDeviceInv)
         let maxStrokeW: Double = {
             switch elem {
             case .text(let v):
@@ -2140,7 +2152,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             }
         }()
         if !CanvasCull.mayDraw(bounds: elem.bounds, strokeWidth: maxStrokeW,
-                               localToDoc: localToDoc, dirtyDoc: dirty) {
+                               localToDoc: localToDoc, dirtyDoc: cull.dirtyDoc) {
             return
         }
     }
@@ -4152,48 +4164,48 @@ class CanvasNSView: NSView {
         // (OPACITY.md §Preview interactions), render only the mask
         // subtree of the isolated element — everything else on the
         // canvas is hidden until the user exits isolation.
-        // Culling is active only across this pass; cleared immediately after.
-        setCanvasCull(dirtyDoc: cullDirtyDoc, docToDevice: docToDevice)
-        let isolationPath = controller?.model.maskIsolationPath
-        if let path = isolationPath,
-           let mask = document.getElement(path).mask {
-            drawElement(ctx, mask.subtreeElement)
-        } else {
-            // Row 192 B1 (OPACITY.md §Page-level items; the Rust walks'
-            // `emit_layers` / `draw_page_layers`): an isolated page draws its
-            // layers in ONE transparency layer, which composites onto the
-            // artboard fills once, so a blended layer never blends with them.
-            // Row 209 (AMENDMENT A7): a knockout page draws each top-level
-            // layer as one child of a knockout group (`drawKnockoutLayers`),
-            // inside the isolated layer when both are set.
-            let isolatedPage = document.documentSetup.pageIsolatedBlending
-            if isolatedPage { beginLayer(ctx) }
-            if document.documentSetup.pageKnockoutGroup {
-                // B0 is what the target holds when the group opens: the
-                // pasteboard and the artboard fills, re-emitted (CoreGraphics
-                // cannot read the window's pixels back); transparent inside
-                // the isolated layer.
-                let view = CGAffineTransform(translationX: CGFloat(controller?.model.viewOffsetX ?? 0),
-                                             y: CGFloat(controller?.model.viewOffsetY ?? 0))
-                    .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
-                              y: CGFloat(controller?.model.zoomLevel ?? 1))
-                let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
-                    c.saveGState()
-                    c.concatenate(view.inverted())
-                    c.setFillColor(canvasBackgroundColor)
-                    c.fill(bounds)
-                    c.restoreGState()
-                    drawArtboardFills(c, document)
-                }
-                drawKnockoutLayers(ctx, document.layers, backdrop: backdrop)
+        // Culling is active only across this pass.
+        withCanvasCull(dirtyDoc: cullDirtyDoc, docToDevice: docToDevice) {
+            let isolationPath = controller?.model.maskIsolationPath
+            if let path = isolationPath,
+               let mask = document.getElement(path).mask {
+                drawElement(ctx, mask.subtreeElement)
             } else {
-                for layer in document.layers {
-                    drawElement(ctx, .layer(layer))
+                // Row 192 B1 (OPACITY.md §Page-level items; the Rust walks'
+                // `emit_layers` / `draw_page_layers`): an isolated page draws its
+                // layers in ONE transparency layer, which composites onto the
+                // artboard fills once, so a blended layer never blends with them.
+                // Row 209 (AMENDMENT A7): a knockout page draws each top-level
+                // layer as one child of a knockout group (`drawKnockoutLayers`),
+                // inside the isolated layer when both are set.
+                let isolatedPage = document.documentSetup.pageIsolatedBlending
+                if isolatedPage { beginLayer(ctx) }
+                if document.documentSetup.pageKnockoutGroup {
+                    // B0 is what the target holds when the group opens: the
+                    // pasteboard and the artboard fills, re-emitted (CoreGraphics
+                    // cannot read the window's pixels back); transparent inside
+                    // the isolated layer.
+                    let view = CGAffineTransform(translationX: CGFloat(controller?.model.viewOffsetX ?? 0),
+                                                 y: CGFloat(controller?.model.viewOffsetY ?? 0))
+                        .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
+                                  y: CGFloat(controller?.model.zoomLevel ?? 1))
+                    let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
+                        c.saveGState()
+                        c.concatenate(view.inverted())
+                        c.setFillColor(canvasBackgroundColor)
+                        c.fill(bounds)
+                        c.restoreGState()
+                        drawArtboardFills(c, document)
+                    }
+                    drawKnockoutLayers(ctx, document.layers, backdrop: backdrop)
+                } else {
+                    for layer in document.layers {
+                        drawElement(ctx, .layer(layer))
+                    }
                 }
+                if isolatedPage { ctx.endTransparencyLayer() }
             }
-            if isolatedPage { ctx.endTransparencyLayer() }
         }
-        setCanvasCull(dirtyDoc: nil, docToDevice: .identity)
         // Layer 4: fade overlay (dims regions outside any artboard).
         drawFadeOverlay(ctx, document, bounds: bounds)
         // Layer 5: artboard borders.
