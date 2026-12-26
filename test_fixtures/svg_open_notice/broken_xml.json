@@ -253,7 +253,7 @@
     },
     {
       "name": "stray_amp_and_an_accent_in_default_namespace",
-      "svg": "<svg xmlns=\"a&\u0301b\"><rect width=\"10\" height=\"10\"/></svg>",
+      "svg": "<svg xmlns=\"a&́b\"><rect width=\"10\" height=\"10\"/></svg>",
       "well_formed": false
     },
     {
@@ -332,7 +332,7 @@
     },
     {
       "name": "opens_without_a_noncharacter_in_a_prolog_comment",
-      "svg": "<!-- a\uffffb --><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"9\" height=\"9\"/></svg>",
+      "svg": "<!-- a￿b --><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"9\" height=\"9\"/></svg>",
       "well_formed": true,
       "expected_elements": 1
     },
@@ -586,6 +586,93 @@
       "name": "duplicate_expanded_attr_beside_an_entity",
       "svg": "<!DOCTYPE svg [<!ENTITY e \"http://example.com/ns\">]><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"http://example.com/ns\" xmlns:b=\"&e;\"><rect a:k=\"1\" b:k=\"2\" width=\"10\" height=\"10\"/></svg>",
       "well_formed": false
+    },
+    {
+      "name": "doctype_entity_name_colon",
+      "svg": "<!DOCTYPE svg [<!ENTITY a:b \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_entity_name_digit",
+      "svg": "<!DOCTYPE svg [<!ENTITY 1a \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_notation_name_colon",
+      "svg": "<!DOCTYPE svg [<!NOTATION a: SYSTEM \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_notation_name_digit",
+      "svg": "<!DOCTYPE svg [<!NOTATION 1a SYSTEM \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_pe_name_leading_colon",
+      "svg": "<!DOCTYPE svg [<!ENTITY % :a \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_pe_name_digit",
+      "svg": "<!DOCTYPE svg [<!ENTITY % 1a \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_subset_pi_target_colon",
+      "svg": "<!DOCTYPE svg [<?a:b x?>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_subset_pi_target_digit",
+      "svg": "<!DOCTYPE svg [<?1a x?>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_subset_pi_target_xml",
+      "svg": "<!DOCTYPE svg [<?xml x?>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_name_digit",
+      "svg": "<!DOCTYPE 1a><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_name_missing",
+      "svg": "<!DOCTYPE ><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_element_name_digit",
+      "svg": "<!DOCTYPE svg [<!ELEMENT 1a ANY>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_attlist_attr_name_digit",
+      "svg": "<!DOCTYPE svg [<!ATTLIST svg 1a CDATA #IMPLIED>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_attlist_elem_name_digit",
+      "svg": "<!DOCTYPE svg [<!ATTLIST 1a b CDATA #IMPLIED>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_attlist_second_attr_name_digit",
+      "svg": "<!DOCTYPE svg [<!ATTLIST svg ok CDATA #IMPLIED 1a CDATA #IMPLIED>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "valid_doctype_qname_two_halves",
+      "svg": "<!DOCTYPE a:b><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "valid_doctype_subset_decls",
+      "svg": "<!DOCTYPE a:b [<!ENTITY x \"10\"><!ENTITY % p \"\"><!NOTATION n SYSTEM \"u\"><!ELEMENT a:b ANY><!ATTLIST a:b c:d CDATA #IMPLIED e (x|y) \"x\" f CDATA #FIXED \"z\"><?pi ok?>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"&x;\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
     }
   ],
   "refused_notice": {
@@ -613,16 +700,62 @@
       "Nothing was pasted."
     ],
     "_byte_order_marks": "Each row: how many U+FEFF the reader puts before the text, the text, and whether that begins as an SVG. They are not written in the text, because Apple's JSON reader drops a U+FEFF that begins a string.",
-    "after_byte_order_marks": [[1, "<svg>", true], [1, " <svg>", true], [2, "<svg>", false]],
+    "after_byte_order_marks": [
+      [
+        1,
+        "<svg>",
+        true
+      ],
+      [
+        1,
+        " <svg>",
+        true
+      ],
+      [
+        2,
+        "<svg>",
+        false
+      ]
+    ],
     "begins_as_svg": [
-      "<svg>", "<svg/>", "<svg x", "<svg\n", " \t\n<svg ", "<s:svg>", "<é:svg>",
-      "<?xml version=\"1.0\"?><html>", "<?pi it's?><svg>", "<!-- it's --><svg>", "<!-- a -- b --><svg>",
-      "<!bang><svg>", "<!DOCTYPE svg [<!ENTITY a \"]>\">]><svg>", "<!DOCTYPE svg [<!-- ' ]> --> ]>\n<svg>"
+      "<svg>",
+      "<svg/>",
+      "<svg x",
+      "<svg\n",
+      " \t\n<svg ",
+      "<s:svg>",
+      "<é:svg>",
+      "<?xml version=\"1.0\"?><html>",
+      "<?pi it's?><svg>",
+      "<!-- it's --><svg>",
+      "<!-- a -- b --><svg>",
+      "<!bang><svg>",
+      "<!DOCTYPE svg [<!ENTITY a \"]>\">]><svg>",
+      "<!DOCTYPE svg [<!-- ' ]> --> ]>\n<svg>"
     ],
     "begins_as_text": [
-      "<svg", " <svg", "<svgx>", "<SVG>", "< svg>", "</svg>", "<a:b:svg>", "<:svg>", "<svg:>", "<1:svg>", "<svg:g>", "<<s:svg>",
-      "<svg\u00a0>", "<svg\f>", "\f<svg>", "\u00a0<svg>", "x<svg>", "<html><svg>",
-      "<!-- <svg>", "<? <svg>", "<!DOCTYPE svg [ <svg>", "<!DOCTYPE svg \"><svg>"
+      "<svg",
+      " <svg",
+      "<svgx>",
+      "<SVG>",
+      "< svg>",
+      "</svg>",
+      "<a:b:svg>",
+      "<:svg>",
+      "<svg:>",
+      "<1:svg>",
+      "<svg:g>",
+      "<<s:svg>",
+      "<svg >",
+      "<svg\f>",
+      "\f<svg>",
+      " <svg>",
+      "x<svg>",
+      "<html><svg>",
+      "<!-- <svg>",
+      "<? <svg>",
+      "<!DOCTYPE svg [ <svg>",
+      "<!DOCTYPE svg \"><svg>"
     ]
   }
 }

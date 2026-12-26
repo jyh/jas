@@ -924,42 +924,261 @@ private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) ->
     }
 }
 
-/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
-/// internal subset. A quoted `>` or `]`, and one in a comment, ends nothing.
-private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)]) -> Substring? {
-    var rest = input.dropFirst(2)
-    var inside = false
-    while let at = rest.firstIndex(where: { "\"'<>[]".contains($0) }) {
-        let here = rest[at...]
-        rest = here.dropFirst()
-        switch here.first! {
-        case let q where q == "\"" || q == "'":
-            guard let close = rest.firstIndex(of: q) else { return nil }
-            rest = rest[close...].dropFirst()
-        case "[": inside = true
-        case "]": inside = false
-        case ">" where !inside: return rest
-        case "<" where here.hasPrefix("<!--"):
-            let after = here.dropFirst(4)
-            guard let end = after.range(of: "-->") else { return nil }
-            let body = after[..<end.lowerBound]
-            if body.contains("--") || body.unicodeScalars.last?.value == 0x2D { return nil }
-            rest = after[end.upperBound...]
-        case "<" where here.hasPrefix("<!ENTITY"):
-            let after = here.dropFirst(8).drop(while: isXmlWsChar)
-            guard let end = after.firstIndex(where: isXmlWsChar) else { return nil }
-            let value = after[end...].drop(while: isXmlWsChar)
-            // A parameter entity (`%`) and an external one (`SYSTEM`) put
-            // nothing in the document.
-            if let q = value.first, q == "\"" || q == "'" {
-                guard let close = value.dropFirst().firstIndex(of: q) else { return nil }
-                entities.append((String(after[..<end]), String(value[value.index(after: value.startIndex)..<close])))
-                rest = value[close...].dropFirst()
+/// Whether `s` is a valid XML Namespaces `NCName` (a `Name` without `:`).
+private func isValidXmlNcname(_ s: Substring) -> Bool {
+    isValidXmlName(s) && !s.unicodeScalars.contains(where: { $0.value == 0x3A })
+}
+
+private func isXmlWsByte(_ b: UInt8) -> Bool {
+    b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
+}
+
+private func dropXmlWsUtf8(_ s: Substring) -> Substring {
+    var i = s.utf8.startIndex
+    while i < s.utf8.endIndex && isXmlWsByte(s.utf8[i]) {
+        i = s.utf8.index(after: i)
+    }
+    return s[i...]
+}
+
+private func stripUtf8Prefix(_ s: Substring, _ prefix: String) -> Substring? {
+    let pb = prefix.utf8
+    guard s.utf8.starts(with: pb) else { return nil }
+    return s[s.utf8.index(s.utf8.startIndex, offsetBy: pb.count)...]
+}
+
+private func findUtf8Seq(_ s: Substring, _ needle: [UInt8]) -> String.Index? {
+    let u = s.utf8
+    let count = needle.count
+    guard count > 0 else { return u.startIndex }
+    var i = u.startIndex
+    while i < u.endIndex {
+        if u[i] == needle[0] {
+            var j = u.index(after: i)
+            var k = 1
+            while k < count && j < u.endIndex && u[j] == needle[k] {
+                j = u.index(after: j)
+                k += 1
             }
-        default: break
+            if k == count { return i }
         }
+        i = u.index(after: i)
     }
     return nil
+}
+
+private func skipDtdDeclTail(_ input: Substring) -> Substring? {
+    var s = input
+    while true {
+        guard let at = s.utf8.firstIndex(where: { $0 == 0x22 || $0 == 0x27 || $0 == 0x3E || $0 == 0x3C }) else {
+            return nil
+        }
+        let b = s.utf8[at]
+        s = s[s.utf8.index(after: at)...]
+        if b == 0x22 || b == 0x27 {
+            guard let close = s.utf8.firstIndex(of: b) else { return nil }
+            s = s[s.utf8.index(after: close)...]
+        } else if b == 0x3E {
+            return s
+        } else {
+            return nil
+        }
+    }
+}
+
+private func skipEntityExtTail(_ s: Substring) -> Substring? {
+    let rest: Substring
+    if let a = stripUtf8Prefix(s, "SYSTEM") {
+        let ws = dropXmlWsUtf8(a)
+        guard ws.startIndex != a.startIndex,
+              let q = ws.utf8.first, q == 0x22 || q == 0x27 else { return nil }
+        let inner = ws[ws.utf8.index(after: ws.utf8.startIndex)...]
+        guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+        rest = inner[inner.utf8.index(after: close)...]
+    } else if let a = stripUtf8Prefix(s, "PUBLIC") {
+        let ws1 = dropXmlWsUtf8(a)
+        guard ws1.startIndex != a.startIndex,
+              let q1 = ws1.utf8.first, q1 == 0x22 || q1 == 0x27 else { return nil }
+        let in1 = ws1[ws1.utf8.index(after: ws1.utf8.startIndex)...]
+        guard let c1 = in1.utf8.firstIndex(of: q1) else { return nil }
+        let afterP = in1[in1.utf8.index(after: c1)...]
+        let ws2 = dropXmlWsUtf8(afterP)
+        guard ws2.startIndex != afterP.startIndex,
+              let q2 = ws2.utf8.first, q2 == 0x22 || q2 == 0x27 else { return nil }
+        let in2 = ws2[ws2.utf8.index(after: ws2.utf8.startIndex)...]
+        guard let c2 = in2.utf8.firstIndex(of: q2) else { return nil }
+        rest = in2[in2.utf8.index(after: c2)...]
+    } else {
+        return skipDtdDeclTail(s)
+    }
+    let trimmed = dropXmlWsUtf8(rest)
+    if let afterGt = stripUtf8Prefix(trimmed, ">") { return afterGt }
+    guard trimmed.startIndex != rest.startIndex else { return nil }
+    if let afterNd = stripUtf8Prefix(trimmed, "NDATA") {
+        let afterWs = dropXmlWsUtf8(afterNd)
+        guard afterWs.startIndex != afterNd.startIndex,
+              let end = afterWs.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x3E }),
+              isValidXmlName(afterWs[..<end]) else { return nil }
+        return stripUtf8Prefix(dropXmlWsUtf8(afterWs[end...]), ">")
+    }
+    return skipDtdDeclTail(trimmed)
+}
+
+private func parseAttlistDecl(_ s: Substring) -> Substring? {
+    let afterWs = dropXmlWsUtf8(s)
+    guard afterWs.startIndex != s.startIndex,
+          let elemEnd = afterWs.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x3E }),
+          isValidXmlName(afterWs[..<elemEnd]) else { return nil }
+    var rest = afterWs[elemEnd...]
+    while true {
+        let trimmed = dropXmlWsUtf8(rest)
+        if let afterGt = stripUtf8Prefix(trimmed, ">") { return afterGt }
+        guard trimmed.startIndex != rest.startIndex,
+              let nameEnd = trimmed.utf8.firstIndex(where: isXmlWsByte),
+              isValidXmlName(trimmed[..<nameEnd]) else { return nil }
+        let afterName = dropXmlWsUtf8(trimmed[nameEnd...])
+        let afterType: Substring
+        if let afterLp = stripUtf8Prefix(afterName, "(") {
+            guard let close = afterLp.utf8.firstIndex(of: 0x29) else { return nil }
+            afterType = afterLp[afterLp.utf8.index(after: close)...]
+        } else {
+            guard let tokEnd = afterName.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x28 }) else { return nil }
+            let tok = afterName[..<tokEnd]
+            guard !tok.isEmpty else { return nil }
+            let afterTok = afterName[tokEnd...]
+            if tok.utf8.elementsEqual("NOTATION".utf8) {
+                let ws = dropXmlWsUtf8(afterTok)
+                guard ws.startIndex != afterTok.startIndex,
+                      let afterLp = stripUtf8Prefix(ws, "("),
+                      let close = afterLp.utf8.firstIndex(of: 0x29) else { return nil }
+                afterType = afterLp[afterLp.utf8.index(after: close)...]
+            } else {
+                afterType = afterTok
+            }
+        }
+        let afterTypeWs = dropXmlWsUtf8(afterType)
+        guard afterTypeWs.startIndex != afterType.startIndex else { return nil }
+        if let q = afterTypeWs.utf8.first, q == 0x22 || q == 0x27 {
+            let inner = afterTypeWs[afterTypeWs.utf8.index(after: afterTypeWs.utf8.startIndex)...]
+            guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+            rest = inner[inner.utf8.index(after: close)...]
+        } else if let afterFixed = stripUtf8Prefix(afterTypeWs, "#FIXED") {
+            let val = dropXmlWsUtf8(afterFixed)
+            guard val.startIndex != afterFixed.startIndex,
+                  let q = val.utf8.first, q == 0x22 || q == 0x27 else { return nil }
+            let inner = val[val.utf8.index(after: val.utf8.startIndex)...]
+            guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+            rest = inner[inner.utf8.index(after: close)...]
+        } else if let afterKw = stripUtf8Prefix(afterTypeWs, "#REQUIRED") ?? stripUtf8Prefix(afterTypeWs, "#IMPLIED") {
+            rest = afterKw
+        } else {
+            return nil
+        }
+    }
+}
+
+/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
+/// internal subset and enforcing XML 1.0 / Namespaces 1.0 name rules matching
+/// Chrome (`Name` on DOCTYPE/ELEMENT/ATTLIST, `NCName` on ENTITY/NOTATION/PI).
+private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)]) -> Substring? {
+    guard let afterKw = stripUtf8Prefix(input, "<!DOCTYPE") else { return nil }
+    let afterWs = dropXmlWsUtf8(afterKw)
+    guard afterWs.startIndex != afterKw.startIndex,
+          let nameEnd = afterWs.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x5B || $0 == 0x3E }),
+          isValidXmlName(afterWs[..<nameEnd]) else { return nil }
+    var rest = afterWs[nameEnd...]
+    while true {
+        rest = dropXmlWsUtf8(rest)
+        if let afterGt = stripUtf8Prefix(rest, ">") { return afterGt }
+        if let afterLb = stripUtf8Prefix(rest, "[") { rest = afterLb; break }
+        if let q = rest.utf8.first, q == 0x22 || q == 0x27 {
+            let inner = rest[rest.utf8.index(after: rest.utf8.startIndex)...]
+            guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+            rest = inner[inner.utf8.index(after: close)...]
+        } else if let b = rest.utf8.first, b != 0x3C && b != 0x5D {
+            guard let next = rest.utf8.firstIndex(where: {
+                isXmlWsByte($0) || $0 == 0x22 || $0 == 0x27 || $0 == 0x5B || $0 == 0x5D || $0 == 0x3C || $0 == 0x3E
+            }) else { return nil }
+            rest = rest[next...]
+        } else {
+            return nil
+        }
+    }
+    let commentClose: [UInt8] = [0x2D, 0x2D, 0x3E]
+    let doubleDash: [UInt8] = [0x2D, 0x2D]
+    let piClose: [UInt8] = [0x3F, 0x3E]
+    while true {
+        rest = dropXmlWsUtf8(rest)
+        if let afterRb = stripUtf8Prefix(rest, "]") {
+            return stripUtf8Prefix(dropXmlWsUtf8(afterRb), ">")
+        }
+        if let afterPct = stripUtf8Prefix(rest, "%") {
+            guard let semi = afterPct.utf8.firstIndex(of: 0x3B),
+                  isValidXmlNcname(afterPct[..<semi]) else { return nil }
+            rest = afterPct[afterPct.utf8.index(after: semi)...]
+        } else if let after = stripUtf8Prefix(rest, "<!--") {
+            guard let end = findUtf8Seq(after, commentClose) else { return nil }
+            let body = after[..<end]
+            if findUtf8Seq(body, doubleDash) != nil || body.utf8.last == 0x2D { return nil }
+            rest = after[after.utf8.index(end, offsetBy: 3)...]
+        } else if let after = stripUtf8Prefix(rest, "<?") {
+            guard let end = findUtf8Seq(after, piClose) else { return nil }
+            let body = after[..<end]
+            let targetEnd = body.utf8.firstIndex(where: isXmlWsByte) ?? body.endIndex
+            let target = body[..<targetEnd]
+            guard isValidXmlNcname(target) else { return nil }
+            let isXmlCI = target.utf8.count == 3 && cssAsciiLower(String(target)).utf8.elementsEqual("xml".utf8)
+            if isXmlCI { return nil }
+            rest = after[after.utf8.index(end, offsetBy: 2)...]
+        } else if let after = stripUtf8Prefix(rest, "<!ENTITY") {
+            let afterWs = dropXmlWsUtf8(after)
+            guard afterWs.startIndex != after.startIndex else { return nil }
+            if let afterPct = stripUtf8Prefix(afterWs, "%") {
+                let afterPctWs = dropXmlWsUtf8(afterPct)
+                guard afterPctWs.startIndex != afterPct.startIndex,
+                      let end = afterPctWs.utf8.firstIndex(where: isXmlWsByte),
+                      isValidXmlNcname(afterPctWs[..<end]),
+                      let tail = skipDtdDeclTail(afterPctWs[end...]) else { return nil }
+                rest = tail
+            } else {
+                guard let end = afterWs.utf8.firstIndex(where: isXmlWsByte) else { return nil }
+                let name = afterWs[..<end]
+                guard isValidXmlNcname(name) else { return nil }
+                let value = dropXmlWsUtf8(afterWs[end...])
+                if let q = value.utf8.first, q == 0x22 || q == 0x27 {
+                    let inner = value[value.utf8.index(after: value.utf8.startIndex)...]
+                    guard let close = inner.utf8.firstIndex(of: q) else { return nil }
+                    entities.append((String(name), String(inner[..<close])))
+                    guard let afterGt = stripUtf8Prefix(dropXmlWsUtf8(inner[inner.utf8.index(after: close)...]), ">") else {
+                        return nil
+                    }
+                    rest = afterGt
+                } else {
+                    guard let tail = skipEntityExtTail(value) else { return nil }
+                    rest = tail
+                }
+            }
+        } else if let after = stripUtf8Prefix(rest, "<!NOTATION") {
+            let afterWs = dropXmlWsUtf8(after)
+            guard afterWs.startIndex != after.startIndex,
+                  let end = afterWs.utf8.firstIndex(where: isXmlWsByte),
+                  isValidXmlNcname(afterWs[..<end]),
+                  let tail = skipDtdDeclTail(afterWs[end...]) else { return nil }
+            rest = tail
+        } else if let after = stripUtf8Prefix(rest, "<!ELEMENT") {
+            let afterWs = dropXmlWsUtf8(after)
+            guard afterWs.startIndex != after.startIndex,
+                  let end = afterWs.utf8.firstIndex(where: isXmlWsByte),
+                  isValidXmlName(afterWs[..<end]),
+                  let tail = skipDtdDeclTail(afterWs[end...]) else { return nil }
+            rest = tail
+        } else if let after = stripUtf8Prefix(rest, "<!ATTLIST") {
+            guard let tail = parseAttlistDecl(after) else { return nil }
+            rest = tail
+        } else {
+            return nil
+        }
+    }
 }
 
 /// `&name;` as the DOCTYPE defines it. An entity may use one defined before it.

@@ -2654,7 +2654,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 112)
+    #expect(cases.count == 129)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
@@ -4889,4 +4889,37 @@ private func visName(_ v: Visibility) -> String {
     let jasGrad = #"{&quot;angle&quot;:0.0,&quot;aspect_ratio&quot;:100.0,&quot;dither&quot;:false,&quot;method&quot;:&quot;classic&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0},{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}"#
     let rJas = try firstRect(#"<rect jas:stroke-gradient="\#(jasGrad)" x="5" y="5" width="40" height="40" fill="none" stroke="url(#no)" stroke-width="6"/>"#)
     #expect(rJas.stroke != nil && rJas.strokeGradient != nil)
+}
+
+@Test func doctypeNamesMatchChromeAndKeepQnameControls() throws {
+    let ns = #"xmlns="http://www.w3.org/2000/svg""#
+    for ok in [
+        #"<!DOCTYPE a:b><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE a:b:c><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ELEMENT a:b:c ANY>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg[]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY % p "">%p;]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+    ] {
+        let doc = try #require(trySvgToDocument(ok), "must open: \(ok)")
+        #expect(doc.layers.first?.children.count == 1, "expected 1 rect: \(ok)")
+    }
+    for bad in [
+        #"<!DOCTYPE 1a><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE ><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE []><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY a:b "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY 1a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY % :a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY %a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!NOTATION a: SYSTEM "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ELEMENT 1a ANY>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg 1a CDATA #IMPLIED>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg ok (x|y) "x" 1a CDATA #IMPLIED>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<?a:b x?>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<?xml x?>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!FOO bar>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+    ] {
+        #expect(trySvgToDocument(bad) == nil, "must refuse: \(bad)")
+    }
 }
