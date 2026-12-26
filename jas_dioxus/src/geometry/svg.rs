@@ -8,7 +8,7 @@ mod foreign;
 mod kept;
 mod lines;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::document::document::Document;
@@ -757,22 +757,38 @@ thread_local! {
     /// as [`USER_UNIT_PT`] is, so one import cannot leak into the next.
     static STD_GRADIENTS: std::cell::RefCell<HashMap<String, StdGradientDef>> =
         std::cell::RefCell::new(HashMap::new());
+    /// The ids of the file's patterns, which are not read (row 900).
+    static PATTERN_IDS: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
 }
 
-struct StdGradientScope(HashMap<String, StdGradientDef>);
+/// The standard gradient that a paint `url(#id) …` names, if the file has it.
+fn std_gradient(paint: &str) -> Option<StdGradientDef> {
+    let id = paint_url_id(paint)?;
+    STD_GRADIENTS.with(|c| c.borrow().get(id.as_str()).cloned())
+}
+
+struct StdGradientScope(HashMap<String, StdGradientDef>, HashSet<String>);
 
 impl StdGradientScope {
     fn enter(root: &XmlNode) -> Self {
         let mut found = HashMap::new();
         collect_std_gradients(root, None, &mut found);
         resolve_std_gradient_hrefs(&mut found);
-        StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)))
+        let (mut patterns, mut stack) = (HashSet::new(), vec![root]);
+        while let Some(n) = stack.pop() {
+            if strip_ns(&n.tag) == "pattern" && let Some(id) = n.attrs.get("id") {
+                patterns.insert(id.clone());
+            }
+            stack.extend(n.children.iter());
+        }
+        StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)), PATTERN_IDS.with(|c| c.replace(patterns)))
     }
 }
 
 impl Drop for StdGradientScope {
     fn drop(&mut self) {
         STD_GRADIENTS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.0));
+        PATTERN_IDS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.1));
     }
 }
 
@@ -2000,8 +2016,13 @@ fn apply_gradient_attrs(
     let read = |key: &str| read_jas_gradient_attr(node, key);
     let standard = |key: &str, elem: &Element, text_no_slot: bool| -> Option<(StdGradientPaint, &str)> {
         let raw = node.attrs.get(key)?;
-        let id = paint_url_id(raw)?;
-        let def = STD_GRADIENTS.with(|c| c.borrow().get(id.as_str()).cloned())?;
+        split_paint_url(raw)?;
+        let Some(def) = std_gradient(raw) else {
+            // The colour after the link, or nothing. A pattern is there and is not
+            // read: its line stays, in black.
+            let pattern = paint_url_id(raw).is_some_and(|id| PATTERN_IDS.with(|c| c.borrow().contains(&id)));
+            return (!pattern).then_some((StdGradientPaint::Fallback, raw.as_str()));
+        };
         if text_no_slot {
             return Some((resolve_std_gradient(&def, None, false, None), raw.as_str()));
         }
@@ -4924,7 +4945,7 @@ fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill>
     if let Some(fill) = parse_text_fill(node) {
         return Some(crate::geometry::tspan::TspanFill::Paint(fill));
     }
-    if paint_url_id(val).is_some() && is_valid_paint_value(val) {
+    if split_paint_url(val).is_some() && is_valid_paint_value(val) {
         return Some(crate::geometry::tspan::TspanFill::None);
     }
     None
@@ -4936,8 +4957,8 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
         return None;
     }
     let mut stop_alpha = 1.0f64;
-    let color = if let Some(gid) = paint_url_id(val) {
-        if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
+    let color = if split_paint_url(val).is_some() {
+        if let Some(def) = std_gradient(val) {
             match resolve_std_gradient(&def, None, false, None) {
                 StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                     stop_alpha = sa;
@@ -4945,7 +4966,7 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
                 }
                 StdGradientPaint::Empty => return None,
                 StdGradientPaint::Fallback | StdGradientPaint::Gradient(_) => {
-                    let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                    let fb = paint_fallback(val);
                     if fb.is_empty() || fb.eq_ignore_ascii_case("none") {
                         return None;
                     }
@@ -4953,7 +4974,7 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
                 }
             }
         } else {
-            let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+            let fb = paint_fallback(val);
             if fb.is_empty() || fb.eq_ignore_ascii_case("none") {
                 return None;
             }
@@ -4984,8 +5005,8 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
         if matches!(trim_svg_ws(val).to_ascii_lowercase().as_str(), "none" | "transparent") {
             return Some(crate::geometry::tspan::TspanStroke::None);
         }
-        if let Some(gid) = paint_url_id(val) {
-            if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
+        if split_paint_url(val).is_some() {
+            if let Some(def) = std_gradient(val) {
                 match resolve_std_gradient(&def, None, false, None) {
                     StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                         stop_alpha = sa;
@@ -4995,7 +5016,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
                         return parent_stroke.map(|_| crate::geometry::tspan::TspanStroke::None);
                     }
                     StdGradientPaint::Fallback | StdGradientPaint::Gradient(_) => {
-                        let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                        let fb = paint_fallback(val);
                         match (!fb.is_empty() && !fb.eq_ignore_ascii_case("none")).then(|| parse_color(fb)).flatten() {
                             Some(c) => c,
                             None => return parent_stroke.map(|_| crate::geometry::tspan::TspanStroke::None),
@@ -5003,7 +5024,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
                     }
                 }
             } else {
-                let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                let fb = paint_fallback(val);
                 match (!fb.is_empty() && !fb.eq_ignore_ascii_case("none")).then(|| parse_color(fb)).flatten() {
                     Some(c) => c,
                     None => {
@@ -5477,9 +5498,7 @@ fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
     if trim_svg_ws(val).eq_ignore_ascii_case("none") {
         return None;
     }
-    if let Some(gid) = paint_url_id(val)
-        && let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid.as_str()).cloned())
-    {
+    if let Some(def) = std_gradient(val) {
         match resolve_std_gradient(&def, None, false, None) {
             StdGradientPaint::Solid(color, stop_alpha) | StdGradientPaint::FirstStop(color, stop_alpha) => {
                 let opacity = get_f(node, "fill-opacity", 1.0) * stop_alpha;
@@ -5500,10 +5519,7 @@ fn parse_fill(node: &XmlNode) -> Option<Fill> {
     let opacity = get_f(node, "fill-opacity", 1.0);
     // `url(#g) <colour>`: the colour is SVG's fallback paint and is the
     // element's own fill; a bare `url(#g)` has none (I1b-2).
-    let val = match paint_url_id(val) {
-        Some(_) => paint_fallback(val),
-        None => val.as_str(),
-    };
+    let val = if split_paint_url(val).is_some() { paint_fallback(val) } else { val.as_str() };
     Some(Fill { color: parse_color(val)?, opacity })
 }
 
@@ -5513,19 +5529,14 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
         return None;
     }
     // `url(#g) <colour>` strokes with a gradient whose WIDTH, caps and joins
-    // live on the Stroke, so a bare `url(#g)` keeps a black placeholder ONLY
-    // when `#g` is a known gradient or `jas:stroke-gradient` is present;
-    // otherwise a missing server with no colour fallback paints nothing (row 900).
-    let color = match paint_url_id(val) {
-        Some(gid) => match parse_color(paint_fallback(val)) {
-            Some(c) => c,
-            None => {
-                let has_grad = STD_GRADIENTS.with(|c| c.borrow().contains_key(gid.as_str()))
-                    || read_jas_gradient_attr(node, "jas:stroke-gradient").is_some();
-                if has_grad { Color::BLACK } else { return None; }
-            }
-        },
-        None => parse_color(val)?,
+    // live on the Stroke, so a bare `url(#g)` still yields one: its colour is
+    // the fallback when given, else black (I1b-2). A pattern, which is not read,
+    // keeps that black; `apply_gradient_attrs` takes it off where the link names
+    // nothing.
+    let color = if split_paint_url(val).is_some() {
+        parse_color(paint_fallback(val)).unwrap_or(Color::BLACK)
+    } else {
+        parse_color(val)?
     };
     let width = pt(get_f(node, "stroke-width", 1.0));
     let lc = match get_s(node, "stroke-linecap", "butt") {
@@ -23798,8 +23809,23 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 536);
+        assert!(cases.len() >= 540);
         each_twin(cases);
+    }
+
+    /// Row 900: a pattern is not read, and its line stays, in black; a link to nothing has none.
+    #[test]
+    fn a_stroke_with_a_pattern_keeps_its_line() {
+        let said = |src: &str| -> Vec<Option<(Color, f64)>> {
+            svg_to_document(src).layers[0].children().unwrap().iter()
+                .filter(|e| matches!(&***e, Element::Rect(_)))
+                .map(|e| e.stroke().map(|s| (s.color, s.width)))
+                .collect()
+        };
+        let line = Some((Color::BLACK, 9.0));
+        assert_eq!(said(r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg"><defs><g><pattern id="p 1" width="4" height="4"/></g><s:pattern id="q"/></defs><rect width="40" height="40" stroke-width="12" stroke="url(#p%201)"/><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/><rect width="40" height="40" stroke-width="12" stroke="url(#no)"/></svg>"##), [line, line, None]);
+        // The next file does not see the patterns of this one.
+        assert_eq!(said(r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/></svg>"##), [None]);
     }
 
     /// Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity.

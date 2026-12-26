@@ -852,6 +852,22 @@ struct StdGradientDef {
 /// duration of `svgToDocument`, exactly as `SvgImportUnit` is.
 private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
+    /// The ids of the file's patterns, which are not read (row 900).
+    @TaskLocal static var patterns: Set<String> = []
+
+    /// The standard gradient that a paint `url(#id) …` names, if the file has it.
+    static func named(by paint: String) -> StdGradientDef? {
+        paintUrlId(paint).flatMap { defs[$0] }
+    }
+}
+
+private func collectPatternIds(_ root: XMLElement) -> Set<String> {
+    var out: Set<String> = [], stack = [root]
+    while let node = stack.popLast() {
+        if node.localName == "pattern", let id = node.said("id") { out.insert(id) }
+        for case let c as XMLElement in node.children ?? [] { stack.append(c) }
+    }
+    return out
 }
 
 private func nodeCurrentColor(_ node: XMLElement, _ inherited: C4CssColor?) -> C4CssColor? {
@@ -1837,8 +1853,13 @@ private func applyGradientAttrs(
 ) -> Element {
     func read(_ key: String) -> Gradient? { readJasGradientAttr(node, key) }
     func standard(_ key: String, _ e: Element, textNoSlot: Bool = false) -> (StdGradientPaint, String)? {
-        guard let raw = node.attribute(forName: key)?.stringValue, let id = paintUrlId(raw),
-              let def = SvgStdGradients.defs[id] else { return nil }
+        guard let raw = node.attribute(forName: key)?.stringValue, splitPaintUrl(raw) != nil else { return nil }
+        guard let def = SvgStdGradients.named(by: raw) else {
+            // The colour after the link, or nothing. A pattern is there and is not
+            // read: its line stays, in black.
+            if let id = paintUrlId(raw), SvgStdGradients.patterns.contains(id) { return nil }
+            return (.fallback, raw)
+        }
         if textNoSlot {
             return (resolveStdGradient(def, nil, emptyObb: false), raw)
         }
@@ -2962,7 +2983,7 @@ private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     if let fill = parseTextFill(node) {
         return .paint(fill)
     }
-    if paintUrlId(val) != nil && isValidSvgPaintValue(val) {
+    if splitPaintUrl(val) != nil && isValidSvgPaintValue(val) {
         return .noFill
     }
     return nil
@@ -2973,8 +2994,8 @@ private func parseTextStroke(_ node: XMLElement) -> Stroke? {
           cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
     var stopAlpha = 1.0
     let color: Color
-    if let gid = paintUrlId(val) {
-        if let def = SvgStdGradients.defs[gid] {
+    if splitPaintUrl(val) != nil {
+        if let def = SvgStdGradients.named(by: val) {
             switch resolveStdGradient(def, nil, emptyObb: false) {
             case .solid(let c, let sa), .firstStop(let c, let sa):
                 color = c
@@ -2982,12 +3003,12 @@ private func parseTextStroke(_ node: XMLElement) -> Stroke? {
             case .empty:
                 return nil
             case .fallback, .gradient:
-                let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                let fb = paintFallback(val)
                 guard !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) else { return nil }
                 color = c
             }
         } else {
-            let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+            let fb = paintFallback(val)
             guard !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) else { return nil }
             color = c
         }
@@ -3023,8 +3044,8 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
         if low == "none" || low == "transparent" {
             return .noStroke
         }
-        if let gid = paintUrlId(val) {
-            if let def = SvgStdGradients.defs[gid] {
+        if splitPaintUrl(val) != nil {
+            if let def = SvgStdGradients.named(by: val) {
                 switch resolveStdGradient(def, nil, emptyObb: false) {
                 case .solid(let c, let sa), .firstStop(let c, let sa):
                     color = c
@@ -3032,7 +3053,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
                 case .empty:
                     return parentStroke != nil ? .noStroke : nil
                 case .fallback, .gradient:
-                    let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                    let fb = paintFallback(val)
                     if !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) {
                         color = c
                     } else {
@@ -3040,7 +3061,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
                     }
                 }
             } else {
-                let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                let fb = paintFallback(val)
                 if !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) {
                     color = c
                 } else if isValidSvgPaintValue(val) {
@@ -3405,7 +3426,7 @@ private func parseTextFill(_ node: XMLElement) -> Fill? {
     guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
     let low = cssAsciiLower(trimSvgWs(val))
     guard low != "none" else { return nil }
-    if let gid = paintUrlId(val), let def = SvgStdGradients.defs[gid] {
+    if let def = SvgStdGradients.named(by: val) {
         switch resolveStdGradient(def, nil, emptyObb: false) {
         case .solid(let color, let stopAlpha), .firstStop(let color, let stopAlpha):
             let opacity = attrF(node, "fill-opacity", 1.0) * stopAlpha
@@ -3425,31 +3446,21 @@ private func parseFill(_ node: XMLElement) -> Fill? {
     guard low != "none" else { return nil }
     // `url(#g) <colour>`: the colour is the element's own fill; a bare
     // `url(#g)` has none (I1b-2, as Rust's `parse_fill`).
-    guard let c = parseColor(paintUrlId(val) != nil ? paintFallback(val) : val) else { return nil }
+    guard let c = parseColor(splitPaintUrl(val)?.rest ?? val) else { return nil }
     let opacity = attrF(node, "fill-opacity", 1.0)
     return Fill(color: c, opacity: opacity)
 }
 
 private func parseStroke(_ node: XMLElement) -> Stroke? {
-    guard let val = node.attribute(forName: "stroke")?.stringValue,
-          cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
-    // A `url(#g)` stroke keeps a placeholder Stroke (for width, caps, joins)
-    // ONLY when `#g` is a known gradient or `jas:stroke-gradient` is present;
-    // otherwise a missing server with no colour fallback paints nothing (row 900).
-    let c: Color
-    if let gid = paintUrlId(val) {
-        if let fc = parseColorOpt(paintFallback(val)) {
-            c = fc
-        } else if SvgStdGradients.defs[gid] != nil || readJasGradientAttr(node, "jas:stroke-gradient") != nil {
-            c = .black
-        } else {
-            return nil
-        }
-    } else if let sc = parseColor(val) {
-        c = sc
-    } else {
-        return nil
-    }
+    guard let val = node.attribute(forName: "stroke")?.stringValue else { return nil }
+    let low = cssAsciiLower(trimSvgWs(val))
+    guard low != "none" else { return nil }
+    // A `url(#g)` stroke keeps its Stroke, because the width lives there; its
+    // colour is the fallback when given, else black (I1b-2, as Rust). A pattern,
+    // which is not read, keeps that black; `applyGradientAttrs` takes it off where
+    // the link names nothing.
+    let urlColor: Color? = splitPaintUrl(val).map { parseColor($0.rest) ?? .black }
+    guard let c = urlColor ?? parseColor(val) else { return nil }
     let width = toPt(attrF(node, "stroke-width", 1.0))
     let lcStr = node.attribute(forName: "stroke-linecap")?.stringValue ?? "butt"
     let ljStr = node.attribute(forName: "stroke-linejoin")?.stringValue ?? "miter"
@@ -6271,8 +6282,10 @@ private func parseSvgRootElement(
     let doc = SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
-                SvgMaskDefs.$state.withValue(maskDefs) {
-                    svgRootToDocument(root)
+                SvgStdGradients.$patterns.withValue(collectPatternIds(root)) {
+                    SvgMaskDefs.$state.withValue(maskDefs) {
+                        svgRootToDocument(root)
+                    }
                 }
             }
         }
