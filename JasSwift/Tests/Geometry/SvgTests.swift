@@ -2732,6 +2732,56 @@ private func everyFieldTspan() -> Tspan {
 
 /// Row 893: direct Document assertions for leading BOM vs BOM after DOCTYPE,
 /// and skipped undeclared entities under an external DTD.
+@Test func alignmentBaselineSettlesToTspanBaselineShift() throws {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+      <text x="20" y="90" font-family="Helvetica" font-size="40">A<tspan alignment-baseline="middle">B<tspan>C</tspan><tspan alignment-baseline="inherit">D</tspan></tspan></text>
+      <text x="20" y="90" font-family="Helvetica" font-size="40" dominant-baseline="middle">E<tspan alignment-baseline="alphabetic">F</tspan></text>
+    </svg>
+    """
+    let doc = try svgToDocument(svg)
+    guard case .text(let t1) = doc.layers[0].children[0],
+          case .text(let t2) = doc.layers[0].children[1] else {
+        Issue.record("expected two Text elements")
+        return
+    }
+    #expect(t1.tspans.map(\.content) == ["A", "B", "C", "D"])
+    #expect(t1.tspans[0].baselineShift == nil)
+    #expect(abs((t1.tspans[1].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(t1.tspans[2].baselineShift == nil)
+    #expect(abs((t1.tspans[3].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(t2.tspans.map(\.content) == ["E", "F"])
+    #expect(t2.tspans[0].baselineShift == nil)
+    #expect(abs((t2.tspans[1].baselineShift ?? 0) - 8.1) < 1e-6)
+    #expect(!documentToSvg(doc).contains("alignment-baseline"))
+
+    let svg2 = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+      <defs>
+        <text id="u1" x="10" y="40" font-family="Helvetica" font-size="40">U</text>
+        <text id="u2" x="10" y="40" font-family="Helvetica" font-size="40" alignment-baseline="inherit">V</text>
+        <path id="p" d="M10 100 L210 100"/>
+      </defs>
+      <use href="#u1" alignment-baseline="middle"/>
+      <use href="#u2" alignment-baseline="middle"/>
+      <text x="10" y="100" font-family="Helvetica" font-size="40"><a href="#x" baseline-shift="10px" alignment-baseline="middle">A<textPath href="#p">B</textPath></a></text>
+    </svg>
+    """
+    let doc2 = try svgToDocument(svg2)
+    guard case .text(let u1) = doc2.layers[0].children[0],
+          case .text(let u2) = doc2.layers[0].children[1],
+          case .text(let sib) = doc2.layers[1].children[0],
+          case .textPath(let tp) = doc2.layers[1].children[1] else {
+        Issue.record("expected u1, u2, sib text, and textPath")
+        return
+    }
+    #expect(u1.tspans[0].baselineShift == nil)
+    #expect(abs((u2.tspans[0].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(abs((sib.tspans[0].baselineShift ?? 0) - (-0.6)) < 1e-6)
+    #expect(tp.baselineShift == "7.5pt")
+    #expect(tp.tspans[0].baselineShift == nil)
+}
+
 @Test func svgExternalDtdSkippedEntitiesAndLeadingBom() throws {
     let okBom = "\u{FEFF}<!DOCTYPE svg><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"b1\" width=\"10\" height=\"10\"/></svg>"
     let docBom = try #require(trySvgToDocument(okBom))

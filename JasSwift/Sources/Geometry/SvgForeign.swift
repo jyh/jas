@@ -3127,6 +3127,23 @@ private func inheritsTransform(_ node: XMLElement) -> Bool {
     }
 }
 
+/// Non-inherited presentation attributes that do not apply to a `<g>` wrapper
+/// and must not copy onto its sole child on fold unless the child explicitly
+/// asks for `inherit`. Mirrors Rust `NON_INHERITED_FOLD_DROP`.
+private let nonInheritedFoldDrop: [String] = [
+    "alignment-baseline",
+    "baseline-shift",
+    "overflow",
+    "unicode-bidi",
+    "vector-effect",
+    "clip",
+    "stop-color",
+    "stop-opacity",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+]
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -3157,6 +3174,17 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     // What it takes from above, and a size in the size above, are the group's.
     for p in paintNames + fontNames + ["color", "visibility", "clip-rule"] {
         if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
+    }
+    for p in nonInheritedFoldDrop {
+        if let parentV = node.said(p) {
+            node.say(p, nil)
+            if let childV = only.said(p) {
+                let s = trimSvgWs(childV)
+                if isAsciiOnly(s) && cssSame(cssAsciiLower(s), "inherit") {
+                    only.say(p, parentV)
+                }
+            }
+        }
     }
     if let a = node.said(lineName), let b = only.said(lineName) {
         only.say(lineName, addLines(linesSaid(a), linesSaid(b)))
@@ -3240,6 +3268,8 @@ private struct Above {
     var overflowClips = false
     /// Computed `isolation` state for CSS `isolation: inherit`.
     var isolated = false
+    /// Computed non-inherited `alignment-baseline` on this element (`nil` for `auto`/`baseline`).
+    var ab: String? = nil
 
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
@@ -5072,6 +5102,22 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
             node.say("font-weight", parseCssFontWeightNum(fwS))
         }
     }
+    if let rawAb = node.said("alignment-baseline") {
+        let abLow = cssAsciiLower(trimSvgWs(rawAb))
+        if cssSame(abLow, "inherit") {
+            // Keep parent's computed alignment-baseline.
+        } else if cssSame(abLow, "auto") || cssSame(abLow, "baseline")
+            || cssSame(abLow, "initial") || cssSame(abLow, "unset") || cssSame(abLow, "revert") {
+            here.ab = nil
+        } else if let normAb = normalizeCssPresentationValue("alignment-baseline", rawAb, allowCssWide: false, isCss: false),
+                  !cssSame(normAb, "auto") && !cssSame(normAb, "baseline") {
+            here.ab = normAb
+        } else {
+            here.ab = nil
+        }
+    } else {
+        here.ab = nil
+    }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimSvgWs) else { continue }
         let low = cssAsciiLower(v)
@@ -5691,6 +5737,7 @@ private struct Run {
     var at = Place()
     var font: Double = 16.0
     var hidden: Bool = false
+    var ab: String? = nil
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -5715,7 +5762,7 @@ private struct PlacedRuns {
 /// are then taken as they are: the flat text of an old file does not say that
 /// its double spaces and its line ends are meant.
 private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
-    if here.hidden || node.said("visibility") != nil { return false }
+    if here.hidden || node.said("visibility") != nil || here.ab != nil || node.said("alignment-baseline") != nil { return false }
     guard paintAndFont.allSatisfy({ node.said($0) != nil }),
           paintsAsWeDo(node),
           node.said("class") == nil,
@@ -5731,6 +5778,7 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
             hasTp = true
             if c.said("visibility") != nil
                 || c.said("dominant-baseline") != nil
+                || c.said("alignment-baseline") != nil
                 || c.said("baseline-shift") != nil
                 || c.said("direction") != nil
                 || c.said("text-anchor") != nil {
@@ -5739,6 +5787,7 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
             stack.append(contentsOf: elements(c))
         } else if t.utf8.elementsEqual("tspan".utf8) || t.utf8.elementsEqual("a".utf8) {
             if c.said("visibility") != nil
+                || c.said("alignment-baseline") != nil
                 || c.said("direction") != nil
                 || c.said("text-anchor") != nil
                 || c.said("dominant-baseline") != nil
@@ -5913,7 +5962,7 @@ private func spanSays(_ span: XMLElement, link: Bool, ours: Bool) -> [String: St
             }
         } else if link {
             if cssSame(k, "xml:lang"), !takes(low) { says[k] = v }
-        } else if ours || !(cssSame(k, "direction") || cssSame(k, "text-anchor")) {
+        } else if ours || !(cssSame(k, "direction") || cssSame(k, "text-anchor") || cssSame(k, "alignment-baseline")) {
             says[k] = v
         }
     }
@@ -5965,9 +6014,14 @@ private func addRunBs(_ r: inout Run, _ deltaUp: Double) {
 private func applyRunDomBaseline(_ runs: inout [Run], _ baseDomB: String?, _ baseDomDy: Double) {
     for i in runs.indices {
         if runs[i].text.isEmpty { continue }
-        let ownDom = runs[i].named["dominant-baseline"]
-        let runDomB = ownDom.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? baseDomB
-        let runDomDy = runDomB.map { belowBaseline($0) * runs[i].font } ?? 0.0
+        let runDomDy: Double
+        if let ab = runs[i].ab {
+            runDomDy = belowBaseline(ab) * runs[i].font
+        } else {
+            let ownDom = runs[i].named["dominant-baseline"]
+            let runDomB = ownDom.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? baseDomB
+            runDomDy = runDomB.map { belowBaseline($0) * runs[i].font } ?? 0.0
+        }
         addRunBs(&runs[i], baseDomDy - runDomDy)
     }
 }
@@ -5988,6 +6042,7 @@ private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: 
     }
     settleStartOffset(path, here)
     if ours { return (0.0, nil, 0.0) }
+    path.say("alignment-baseline", nil)
     // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
     let domB = named.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? textDomB
     let domBDy = domB.map { belowBaseline($0) * here.font } ?? 0.0
@@ -6113,6 +6168,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let ours = isOurs(node, here)
         && !hasPlaces(node)
         && (!hasTp || textIsSinglePlainTextPath(node))
+    if !ours { node.say("alignment-baseline", nil) }
     here.keepSpaces = here.keepSpaces || ours || placed
     var start = Place()
     var domDy = 0.0
@@ -6213,7 +6269,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 curRuns.append(Run(
                     attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil || text.isEmpty,
                     keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
-                    hidden: topHere.hidden
+                    hidden: topHere.hidden, ab: topHere.ab
                 ))
                 if letters { nxt = Place() }
             } else if let e = child as? XMLElement {
@@ -6590,13 +6646,14 @@ private func points(_ v: Double, _ here: Above) -> String { svgFmt(v * here.unit
 /// How far under a text's `y` its baseline is, in its own size. Fonts differ;
 /// these are the common ones'.
 private func belowBaseline(_ name: String) -> Double {
+    guard isAsciiOnly(name) else { return 0 }
     switch name {
     case "middle": return 0.27
     case "central": return 0.35
     case "mathematical": return 0.5
     case "hanging": return 0.75
-    case "text-before-edge", "text-top": return 0.9
-    case "text-after-edge", "text-bottom", "ideographic": return -0.2
+    case "before-edge", "text-before-edge", "text-top": return 0.9
+    case "after-edge", "text-after-edge", "text-bottom", "ideographic": return -0.2
     default: return 0
     }
 }
@@ -7016,7 +7073,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             afterSpace = endsInSpace(text, here.keepSpaces)
             // What stays takes the place that waits, a blank too.
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
-                           at: next, font: here.font, hidden: here.hidden))
+                           at: next, font: here.font, hidden: here.hidden, ab: ours ? nil : here.ab))
             next = Place()
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && cssAsciiLower(trimSvgWs(disp)) == "none" {

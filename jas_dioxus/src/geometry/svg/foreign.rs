@@ -1460,6 +1460,7 @@ fn open_uses(root: &mut XmlNode) {
         clip_rule_evenodd: false,
         overflow_clips: false,
         isolated: false,
+        ab: None,
     };
     open_uses_in(root, &default_above);
 }
@@ -2279,6 +2280,23 @@ fn inherits_transform(node: &XmlNode) -> bool {
     })
 }
 
+/// Non-inherited presentation attributes that do not apply to a `<g>` wrapper
+/// and must not copy onto its sole child on fold unless the child explicitly
+/// asks for `inherit`.
+const NON_INHERITED_FOLD_DROP: &[&str] = &[
+    "alignment-baseline",
+    "baseline-shift",
+    "overflow",
+    "unicode-bidi",
+    "vector-effect",
+    "clip",
+    "stop-color",
+    "stop-opacity",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+];
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -2320,6 +2338,13 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     only.attrs.retain(|p, v| {
         !PAINT.iter().chain(FONT).chain(&["color", "visibility", "clip-rule"]).any(|q| q == p) || !takes_from_above(p, v)
     });
+    for &p in NON_INHERITED_FOLD_DROP {
+        if let Some(parent_v) = node.attrs.remove(p) {
+            if only.attrs.get(p).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit")) {
+                only.attrs.insert(p.into(), parent_v);
+            }
+        }
+    }
     if let (Some(a), Some(b)) = (node.attrs.get(LINE), only.attrs.get(LINE)) {
         let both = add_lines(Some(&lines_said(Some(a))), lines_said(Some(b)));
         only.attrs.insert(LINE.into(), both);
@@ -2431,6 +2456,8 @@ struct Above {
     overflow_clips: bool,
     /// Computed `isolation` state for CSS `isolation: inherit`.
     isolated: bool,
+    /// Computed non-inherited `alignment-baseline` on this element (`None` for `auto`/`baseline`).
+    ab: Option<String>,
 }
 
 /// Settle a whole file, its style sheet already applied.
@@ -2467,6 +2494,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         clip_rule_evenodd: false,
         overflow_clips: false,
         isolated: false,
+        ab: None,
     };
     hoist_legacy_transformed_ids(root);
     open_uses_in(root, &root_above);
@@ -4444,6 +4472,20 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             None => { node.attrs.remove("baseline-shift"); }
         }
     }
+    match node.attrs.get("alignment-baseline") {
+        None => { here.ab = None; }
+        Some(raw_ab) => {
+            let ab_low = super::trim_svg_ws(raw_ab).to_ascii_lowercase();
+            if ab_low == "inherit" {
+                // Keep parent's computed alignment-baseline.
+            } else if matches!(ab_low.as_str(), "auto" | "baseline" | "initial" | "unset" | "revert") {
+                here.ab = None;
+            } else {
+                here.ab = super::normalize_css_presentation_value("alignment-baseline", raw_ab, false, false)
+                    .filter(|n| !matches!(n.as_str(), "auto" | "baseline"));
+            }
+        }
+    }
     if let Some(raw_fw) = node.attrs.get("font-weight").cloned() {
         let fw_s = super::trim_svg_ws(&raw_fw);
         if is_css_calc(fw_s) {
@@ -5121,6 +5163,7 @@ struct Run {
     at: Place,
     font: f64,
     hidden: bool,
+    ab: Option<String>,
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -5146,7 +5189,7 @@ struct Line {
 /// words are then taken as they are: the flat text of an old file does not say
 /// that its double spaces and its line ends are meant.
 fn is_ours(node: &XmlNode, here: &Above) -> bool {
-    if here.hidden || node.attrs.contains_key("visibility") {
+    if here.hidden || node.attrs.contains_key("visibility") || here.ab.is_some() || node.attrs.contains_key("alignment-baseline") {
         return false;
     }
     if !(FOUR.iter().all(|p| node.attrs.contains_key(*p))
@@ -5167,6 +5210,7 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
                 has_tp = true;
                 if c.attrs.contains_key("visibility")
                     || c.attrs.contains_key("dominant-baseline")
+                    || c.attrs.contains_key("alignment-baseline")
                     || c.attrs.contains_key("baseline-shift")
                     || c.attrs.contains_key("direction")
                     || c.attrs.contains_key("text-anchor")
@@ -5177,6 +5221,7 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
             }
             "tspan" | "a" => {
                 if c.attrs.contains_key("visibility")
+                    || c.attrs.contains_key("alignment-baseline")
                     || c.attrs.contains_key("direction")
                     || c.attrs.contains_key("text-anchor")
                     || c.attrs.contains_key("dominant-baseline")
@@ -5340,7 +5385,7 @@ fn span_says(span: &XmlNode, link: bool, ours: bool) -> HashMap<String, String> 
         } else if link {
             (k == "xml:lang" && !takes(&low)).then(|| v.clone())
         } else {
-            (ours || !matches!(k.as_str(), "direction" | "text-anchor")).then(|| v.clone())
+            (ours || !matches!(k.as_str(), "direction" | "text-anchor" | "alignment-baseline")).then(|| v.clone())
         };
         if let Some(said) = said {
             says.insert(k.clone(), said);
@@ -5406,9 +5451,13 @@ fn apply_run_dom_baseline(runs: &mut [Run], base_dom_b: Option<&str>, base_dom_d
         if r.text.is_empty() {
             continue;
         }
-        let own_dom = r.named.get("dominant-baseline").map(String::as_str);
-        let run_dom_b = own_dom.filter(|b| *b != "auto").or(base_dom_b);
-        let run_dom_dy = run_dom_b.map_or(0.0, |b| below_baseline(b) * r.font);
+        let run_dom_dy = if let Some(ref ab) = r.ab {
+            below_baseline(ab) * r.font
+        } else {
+            let own_dom = r.named.get("dominant-baseline").map(String::as_str);
+            let run_dom_b = own_dom.filter(|b| *b != "auto").or(base_dom_b);
+            run_dom_b.map_or(0.0, |b| below_baseline(b) * r.font)
+        };
         add_run_bs(r, base_dom_dy - run_dom_dy);
     }
 }
@@ -5435,6 +5484,7 @@ fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_
     if ours {
         return (0.0, None, 0.0);
     }
+    tp.attrs.remove("alignment-baseline");
     // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
     let resolved_dom_b = dom_b.filter(|b| b != "auto").or_else(|| text_dom_b.map(str::to_string));
     let dom_b_dy = resolved_dom_b.as_deref().map_or(0.0, |b| below_baseline(b) * here.font);
@@ -5615,6 +5665,9 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     let ours = is_ours(node, &here)
         && !lines::has_places(node)
         && (!has_tp || text_is_single_plain_textpath(node));
+    if !ours {
+        node.attrs.remove("alignment-baseline");
+    }
     here.keep_spaces |= ours || placed;
     let mut start = Place::default();
     let mut dom_dy = 0.0;
@@ -5695,6 +5748,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             at: if letters { std::mem::take(&mut nxt) } else { Place::default() },
                             font: top.here.font,
                             hidden: top.here.hidden,
+                            ab: top.here.ab.clone(),
                         });
                     }
                     "textPath" => {
@@ -6128,8 +6182,8 @@ fn below_baseline(name: &str) -> f64 {
         "central" => 0.35,
         "mathematical" => 0.5,
         "hanging" => 0.75,
-        "text-before-edge" | "text-top" => 0.9,
-        "text-after-edge" | "text-bottom" | "ideographic" => -0.2,
+        "before-edge" | "text-before-edge" | "text-top" => 0.9,
+        "after-edge" | "text-after-edge" | "text-bottom" | "ideographic" => -0.2,
         _ => 0.0,
     }
 }
@@ -6645,6 +6699,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                         at,
                         font: top.here.font,
                         hidden: top.here.hidden,
+                        ab: if ours { None } else { top.here.ab.clone() },
                     });
                 }
                 "tspan" | "a" => {
@@ -6704,6 +6759,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                     at: Place::default(),
                     font: done.here.font,
                     hidden: done.here.hidden,
+                    ab: None,
                 });
             }
         }

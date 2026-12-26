@@ -11544,6 +11544,14 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
              "text-before-edge", "text-after-edge": return low
         default: return nil
         }
+    case "alignment-baseline":
+        guard low.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
+        switch low {
+        case "auto", "baseline", "before-edge", "text-before-edge", "middle", "central",
+             "after-edge", "text-after-edge", "ideographic", "alphabetic",
+             "hanging", "mathematical": return low
+        default: return nil
+        }
     case "font-family":
         if !isCss { return s }
         return isValidCssFontFamily(s) ? s : nil
