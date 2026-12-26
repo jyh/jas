@@ -55,6 +55,40 @@ private func selPaths(_ selection: Selection) -> Set<ElementPath> {
     #expect(ctrl.document.layers[0].name == "B")
 }
 
+@Test func controllerRemoveLayerRemapsSelectionFocusAndUndo() {
+    let mask = Mask(
+        subtreeElement: .group(Group(children: [.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m"))])),
+        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+    )
+    let r0 = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10, id: "r0"))
+    let r1 = Element.rect(Rect(x: 20, y: 0, width: 10, height: 10, mask: mask, id: "r1"))
+    let doc = Document(
+        layers: [Layer(name: "A", children: [r0]), Layer(name: "B", children: [r1])],
+        selectedLayer: 1,
+        selection: [ElementSelection.all([1, 0])]
+    )
+    let model = Model(document: doc)
+    model.editingTarget = .mask([1, 0])
+    model.maskIsolationPath = [1, 0]
+    let marker: [String: Any] = ["__path__": [1, 0]]
+    model.stateStore.initPanel("align_panel_content", defaults: [:])
+    model.stateStore.set("align_key_object_path", marker)
+    model.stateStore.setPanel("align_panel_content", "key_object_path", marker)
+    let ctrl = Controller(model: model)
+    ctrl.removeLayer(at: 0)
+    #expect(model.document.selectedLayer == 0)
+    #expect(model.document.selection.map(\.path) == [[0, 0]])
+    #expect(model.editingTarget == .mask([0, 0]))
+    #expect(model.maskIsolationPath == [0, 0])
+    #expect(alignPathValue(model.stateStore.getPanel("align_panel_content", "key_object_path")) == [0, 0])
+    model.undo()
+    #expect(model.document.selectedLayer == 1)
+    #expect(model.document.selection.map(\.path) == [[1, 0]])
+    #expect(model.editingTarget == .mask([1, 0]))
+    #expect(model.maskIsolationPath == [1, 0])
+    #expect(alignPathValue(model.stateStore.getPanel("align_panel_content", "key_object_path")) == [1, 0])
+}
+
 @Test func controllerSetDocument() {
     let ctrl = Controller()
     ctrl.setDocument(Document(layers: []))

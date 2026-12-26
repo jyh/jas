@@ -572,3 +572,47 @@ private func appendToLayer0(_ doc: Document, _ elem: Element) -> Document {
     let brushes = (store.getDataPath("brush_libraries.default_brushes.brushes") as? [Any])?.count
     #expect(brushes == 9, "default_brushes holds \(String(describing: brushes))")
 }
+
+@Test func plainWriteGuardDetectsUnremappedStructuralWritesAndAllowsInplaceAndAppend() {
+    func maskedRect(_ id: String, _ x: Double) -> Element {
+        let m = Mask(
+            subtreeElement: .group(Group(children: [.rect(Rect(x: 0, y: 0, width: 5, height: 5))])),
+            clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+        )
+        return .rect(Rect(x: x, y: 0, width: 10, height: 10, mask: m, id: id))
+    }
+    let r0 = maskedRect("a", 0)
+    let r1 = maskedRect("b", 20)
+    let doc = Document(layers: [Layer(name: "L1", children: [r0, r1])])
+    let model = Model(document: doc)
+    model.editingTarget = .mask([0, 1])
+
+    // Structural delete, insert-before, reorder, and wrap are all detected.
+    #expect(model.plainWriteMovedOpenFocus(doc.deleteElement([0, 0])))
+    #expect(model.plainWriteMovedOpenFocus(doc.insertElementAfter([0, 0], element: idRect("ins"))))
+    let swapped = doc.replacing(layers: [Layer(name: "L1", children: [r1, r0])])
+    #expect(model.plainWriteMovedOpenFocus(swapped))
+    let wrapped = doc.replaceElement(
+        [0, 1],
+        with: .live(.transformed(TransformedElem(child: r1, matrix: Transform.scale(2, 2), scaleStrokes: true)))
+    )
+    #expect(model.plainWriteMovedOpenFocus(wrapped))
+
+    // Controls: in-place edit, pure end-append, and paste with
+    // preserve_layers (appending to an existing layer AND creating a new layer)
+    // are allowed without tripping the guard.
+    let edited = doc.replaceElement([0, 1], with: maskedRect("b", 25))
+    #expect(!model.plainWriteMovedOpenFocus(edited))
+    let appended = appendToLayer0(doc, idRect("tail"))
+    #expect(!model.plainWriteMovedOpenFocus(appended))
+    model.editDocument(appended)
+    #expect(model.document.layers[0].children.count == 3)
+    var l0 = model.document.layers[0]
+    l0.children.append(idRect("pasted"))
+    let l1 = Layer(name: "Ground", children: [idRect("other")])
+    let pastedNewLayer = model.document.replacing(layers: [l0, l1])
+    #expect(!model.plainWriteMovedOpenFocus(pastedNewLayer))
+    model.editDocument(pastedNewLayer)
+    #expect(model.document.layers.count == 2)
+    #expect(model.editingTarget == .mask([0, 1]))
+}

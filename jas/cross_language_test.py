@@ -1197,7 +1197,7 @@ class CrossLanguageTest(absltest.TestCase):
         from document.model import EditingTarget, Model
         from document.controller import Controller
         from document.op_apply import op_apply as apply_op
-        from geometry.element import Group, Layer, Mask, Rect, Text
+        from geometry.element import Group, Layer, Mask, Rect, Text, Transform, TransformedElem
 
         class _TypingSession:
             def __init__(self, path):
@@ -1208,6 +1208,8 @@ class CrossLanguageTest(absltest.TestCase):
             def walk(elem):
                 if getattr(elem, "id", None) == target_id:
                     return elem
+                if isinstance(elem, TransformedElem):
+                    return walk(elem.child)
                 if isinstance(elem, Group):
                     for c in elem.children:
                         hit = walk(c)
@@ -1226,17 +1228,39 @@ class CrossLanguageTest(absltest.TestCase):
             sub = elem.mask.subtree
             return [getattr(c, "id", None) for c in getattr(sub, "children", ())]
 
+        def _build_mask(item):
+            if not item.get("masked"):
+                return None
+            m_child = Rect(x=0, y=0, width=5, height=5, id=f"m_{item['id']}")
+            return Mask(subtree=Group(children=(m_child,)), clip=True, invert=False, disabled=False, linked=True)
+
+        def _build_mode(item):
+            from geometry.element import BlendMode
+            m = item.get("mode")
+            return BlendMode.MULTIPLY if m == "multiply" else BlendMode.NORMAL
+
         def _build_item(item):
+            from geometry.element import ReferenceElem
+            opacity = float(item.get("opacity", 1.0))
+            mode = _build_mode(item)
             if item["type"] == "rect":
-                mask = None
-                if item.get("masked"):
-                    m_child = Rect(x=0, y=0, width=5, height=5, id=f"m_{item['id']}")
-                    mask = Mask(subtree=Group(children=(m_child,)), clip=True, invert=False, disabled=False, linked=True)
-                return Rect(x=float(item["x"]), y=0.0, width=10.0, height=10.0, id=item["id"], mask=mask)
+                return Rect(x=float(item["x"]), y=0.0, width=10.0, height=10.0, id=item["id"], mask=_build_mask(item), opacity=opacity, blend_mode=mode)
             if item["type"] == "text":
                 return Text(x=float(item["x"]), y=float(item["y"]), content=item["content"], font_size=12.0, id=item["id"])
             if item["type"] == "group":
-                return Group(children=tuple(_build_item(c) for c in item["children"]), id=item["id"])
+                return Group(children=tuple(_build_item(c) for c in item["children"]), id=item["id"], mask=_build_mask(item), opacity=opacity, blend_mode=mode)
+            if item["type"] == "reference":
+                return ReferenceElem(target=item["target"], id=item["id"], mask=_build_mask(item), opacity=opacity, blend_mode=mode)
+            if item["type"] == "transformed":
+                return TransformedElem(
+                    child=_build_item(item["child"]),
+                    matrix=Transform.scale(2.0, 2.0),
+                    scale_strokes=bool(item.get("scale_strokes", True)),
+                    id=item.get("id"),
+                    mask=_build_mask(item),
+                    opacity=opacity,
+                    blend_mode=mode,
+                )
             raise ValueError(f"unknown item type: {item['type']}")
 
         data = json.loads(_read_fixture("operations/focus_paths_after_structural_edits.json"))
@@ -1267,6 +1291,8 @@ class CrossLanguageTest(absltest.TestCase):
                     model.undo()
                 elif step.get("redo"):
                     model.redo()
+                elif step.get("release_transform"):
+                    ctrl.release_transform()
                 elif "add_stroke" in step:
                     ctrl.add_element(Rect(x=1, y=1, width=3, height=3, id=step["add_stroke"]["id"]))
                 elif "type_key" in step:

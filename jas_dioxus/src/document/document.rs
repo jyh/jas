@@ -703,36 +703,36 @@ fn replace_in_children(node: &mut Element, rest: &[usize], new_elem: Element) {
 }
 
 fn insert_at_in_children(node: &mut Element, rest: &[usize], new_elem: Element) {
-    if let Some(children) = node.children_mut() {
-        if rest.len() == 1 {
+    if rest.len() == 1 {
+        if let Some(children) = node.children_mut() {
             let idx = rest[0].min(children.len());
             children.insert(idx, Rc::new(new_elem));
-        } else if rest[0] < children.len() {
-            insert_at_in_children(Rc::make_mut(&mut children[rest[0]]), &rest[1..], new_elem);
         }
+    } else if let Some(slot) = node.path_child_mut(rest[0]) {
+        insert_at_in_children(Rc::make_mut(slot), &rest[1..], new_elem);
     }
 }
 
 fn insert_after_in_children(node: &mut Element, rest: &[usize], new_elem: Element) {
-    if let Some(children) = node.children_mut() {
-        if rest.len() == 1 {
+    if rest.len() == 1 {
+        if let Some(children) = node.children_mut() {
             let idx = (rest[0] + 1).min(children.len());
             children.insert(idx, Rc::new(new_elem));
-        } else if rest[0] < children.len() {
-            insert_after_in_children(Rc::make_mut(&mut children[rest[0]]), &rest[1..], new_elem);
         }
+    } else if let Some(slot) = node.path_child_mut(rest[0]) {
+        insert_after_in_children(Rc::make_mut(slot), &rest[1..], new_elem);
     }
 }
 
 fn remove_from_children(node: &mut Element, rest: &[usize]) {
-    if let Some(children) = node.children_mut() {
-        if rest.len() == 1 {
+    if rest.len() == 1 {
+        if let Some(children) = node.children_mut() {
             if rest[0] < children.len() {
                 children.remove(rest[0]);
             }
-        } else if rest[0] < children.len() {
-            remove_from_children(Rc::make_mut(&mut children[rest[0]]), &rest[1..]);
         }
+    } else if let Some(slot) = node.path_child_mut(rest[0]) {
+        remove_from_children(Rc::make_mut(slot), &rest[1..]);
     }
 }
 

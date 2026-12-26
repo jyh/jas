@@ -386,12 +386,146 @@ public class Model: ObservableObject {
     ///   executes correctly either way. The fall-through below logs loudly
     ///   and self-brackets the stray write (``editDocument(_:)`` semantics):
     ///   the journal stays complete and the app survives.
+    /// True if a plain (unremapped) document write moved, removed, wrapped, or
+    /// unwrapped an open focus path (or shifted its ancestor container in a way
+    /// that is not a pure end-append). Checked by `assert` in `setDocument(_:)`
+    /// and `editDocument(_:)` so any future structural writer that forgets
+    /// `editDocument(_:remap:)` fails immediately in debug/test builds.
+    /// Mirrors Rust `Model::plain_write_moved_open_focus`.
+    public func plainWriteMovedOpenFocus(_ newDoc: Document) -> Bool {
+        var openPaths: [ElementPath] = []
+        if case .mask(let p) = editingTarget { openPaths.append(p) }
+        if let p = maskIsolationPath { openPaths.append(p) }
+        if let s = currentEditSession, s.isOpen { openPaths.append(s.path) }
+        if let kp = alignPathValue(stateStore.getPanel("align_panel_content", "key_object_path"))
+            ?? alignPathValue(stateStore.get("align_key_object_path")) {
+            openPaths.append(kp)
+        }
+        if openPaths.isEmpty { return false }
+
+        func sameElementKind(_ a: Element, _ b: Element) -> Bool {
+            switch (a, b) {
+            case (.rect, .rect), (.ellipse, .ellipse), (.line, .line), (.polyline, .polyline),
+                 (.polygon, .polygon), (.path, .path), (.text, .text), (.textPath, .textPath),
+                 (.group, .group), (.layer, .layer):
+                return true
+            case (.live(.compoundShape), .live(.compoundShape)),
+                 (.live(.reference), .live(.reference)),
+                 (.live(.recorded), .live(.recorded)),
+                 (.live(.generated), .live(.generated)),
+                 (.live(.transformed), .live(.transformed)):
+                return true
+            default:
+                return false
+            }
+        }
+
+        func slotUnchangedOrAppended(_ oldEl: Element, _ newEl: Element) -> Bool {
+            if oldEl == newEl { return true }
+            if !sameElementKind(oldEl, newEl) || oldEl.id != newEl.id { return false }
+            switch (oldEl, newEl) {
+            case (.layer(let ol), .layer(let nl)):
+                guard ol.name == nl.name, nl.children.count >= ol.children.count else { return false }
+                return zip(ol.children, nl.children).allSatisfy { slotUnchangedOrAppended($0, $1) }
+            case (.group(let og), .group(let ng)):
+                guard ng.children.count >= og.children.count else { return false }
+                return zip(og.children, ng.children).allSatisfy { slotUnchangedOrAppended($0, $1) }
+            default:
+                return false
+            }
+        }
+
+        let oldDoc = document
+        for p in openPaths {
+            guard let oldEl = oldDoc.tryGetElement(p) else { continue }
+            guard let newEl = newDoc.tryGetElement(p) else { return true }
+            for d in 0..<p.count {
+                let idx = p[d]
+                if d == 0 {
+                    if newDoc.layers.count < oldDoc.layers.count { return true }
+                    if newDoc.layers.count > oldDoc.layers.count {
+                        for i in 0..<idx {
+                            if !slotUnchangedOrAppended(.layer(oldDoc.layers[i]), .layer(newDoc.layers[i])) {
+                                return true
+                            }
+                        }
+                        let oi = Element.layer(oldDoc.layers[idx])
+                        let ni = Element.layer(newDoc.layers[idx])
+                        if d + 1 < p.count {
+                            if oldDoc.layers[idx].id != newDoc.layers[idx].id
+                                || oldDoc.layers[idx].name != newDoc.layers[idx].name {
+                                return true
+                            }
+                        } else if !slotUnchangedOrAppended(oi, ni)
+                            && (oi.id == nil || oi.id != ni.id) {
+                            return true
+                        }
+                    }
+                } else {
+                    let prefix = Array(p.prefix(d))
+                    let oldKids = oldDoc.tryGetElement(prefix)?.pathChildren ?? []
+                    let newKids = newDoc.tryGetElement(prefix)?.pathChildren ?? []
+                    if newKids.count < oldKids.count { return true }
+                    if newKids.count > oldKids.count {
+                        for i in 0..<idx {
+                            if !slotUnchangedOrAppended(oldKids[i], newKids[i]) {
+                                return true
+                            }
+                        }
+                        let oi = oldKids[idx]
+                        let ni = newKids[idx]
+                        if d + 1 < p.count {
+                            let sameLayerName: Bool
+                            if case .layer(let ol) = oi, case .layer(let nl) = ni {
+                                sameLayerName = ol.name == nl.name
+                            } else {
+                                sameLayerName = true
+                            }
+                            if !sameElementKind(oi, ni) || oi.id != ni.id || !sameLayerName {
+                                return true
+                            }
+                        } else if !slotUnchangedOrAppended(oi, ni)
+                            && (oi.id == nil || oi.id != ni.id) {
+                            return true
+                        }
+                    }
+                }
+            }
+            for d in 1...p.count {
+                let q = Array(p.prefix(d))
+                guard let oe = oldDoc.tryGetElement(q), let ne = newDoc.tryGetElement(q) else {
+                    return true
+                }
+                let oeTr: Bool
+                if case .live(.transformed) = oe { oeTr = true } else { oeTr = false }
+                let neTr: Bool
+                if case .live(.transformed) = ne { neTr = true } else { neTr = false }
+                if oeTr != neTr { return true }
+
+                let oeGrp: Bool
+                if case .group = oe { oeGrp = true } else { oeGrp = false }
+                let neGrp: Bool
+                if case .group = ne { neGrp = true } else { neGrp = false }
+                let oeRef: Bool
+                if case .live(.reference) = oe { oeRef = true } else { oeRef = false }
+                if oeGrp != neGrp && !oeRef { return true }
+            }
+            if let oldId = oldEl.id, newEl.id != oldId {
+                if newDoc.elementIds.contains(oldId) { return true }
+            }
+        }
+        return false
+    }
+
     public func setDocument(_ doc: Document) {
         assert(isInTxn,
             "setDocument outside a transaction: undoable edits use beginTxn/" +
             "commitTxn or withTxn; Controller mutators use editDocument; " +
             "non-undoable writes (selection, preview, live-drag, test setup) " +
             "use setDocumentUnbracketed.")
+        assert(typingWrites || !plainWriteMovedOpenFocus(doc),
+            "setDocument moved or removed an open focus path without a PathRemap: " +
+            "use editDocument(_:remap:) for structural edits.")
         if !isInTxn {
             // Release fail-safe (S1c): reachable only when the assert above
             // is stripped (release). Log loudly, then self-bracket so the
@@ -416,6 +550,9 @@ public class Model: ObservableObject {
     /// ``setDocumentUnbracketed(_:)`` (non-undoable). Mirrors the Rust
     /// `edit_document`.
     public func editDocument(_ doc: Document) {
+        assert(typingWrites || !plainWriteMovedOpenFocus(doc),
+            "editDocument moved or removed an open focus path without a PathRemap: " +
+            "use editDocument(_:remap:) for structural edits.")
         let opened = !isInTxn
         if opened { beginTxn() }
         document = doc

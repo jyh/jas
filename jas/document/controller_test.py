@@ -51,6 +51,40 @@ class ControllerTest(absltest.TestCase):
         self.assertEqual(len(ctrl.document.layers), 1)
         self.assertEqual(ctrl.document.layers[0].name, "B")
 
+    def test_remove_layer_remaps_selection_and_focus_and_undo(self):
+        from document.model import EditingTarget
+        from geometry.element import Mask
+        mask = Mask(
+            subtree=Group(children=(Rect(x=0, y=0, width=5, height=5, id="m"),)),
+            clip=True, invert=False, disabled=False, linked=True,
+        )
+        r0 = Rect(x=0, y=0, width=10, height=10, id="r0")
+        r1 = Rect(x=20, y=0, width=10, height=10, id="r1", mask=mask)
+        l0 = Layer(children=(r0,), name="A")
+        l1 = Layer(children=(r1,), name="B")
+        doc = Document(
+            layers=(l0, l1),
+            selected_layer=1,
+            selection=frozenset({ElementSelection.all((1, 0))}),
+        )
+        model = Model(document=doc)
+        model.editing_target = EditingTarget.mask((1, 0))
+        model.mask_isolation_path = (1, 0)
+        model.align_key_object_path = (1, 0)
+        ctrl = Controller(model=model)
+        ctrl.remove_layer(0)
+        self.assertEqual(model.document.selected_layer, 0)
+        self.assertEqual({es.path for es in model.document.selection}, {(0, 0)})
+        self.assertEqual(model.editing_target.mask_path, (0, 0))
+        self.assertEqual(model.mask_isolation_path, (0, 0))
+        self.assertEqual(model.align_key_object_path, (0, 0))
+        model.undo()
+        self.assertEqual(model.document.selected_layer, 1)
+        self.assertEqual({es.path for es in model.document.selection}, {(1, 0)})
+        self.assertEqual(model.editing_target.mask_path, (1, 0))
+        self.assertEqual(model.mask_isolation_path, (1, 0))
+        self.assertEqual(model.align_key_object_path, (1, 0))
+
     def test_set_document(self):
         ctrl = Controller()
         new_doc = Document(layers=())

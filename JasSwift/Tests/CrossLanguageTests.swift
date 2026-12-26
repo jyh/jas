@@ -1838,6 +1838,8 @@ private func preservationPinReport(
                 for c in g.children { if let h = walk(c) { return h } }
             case .layer(let l):
                 for c in l.children { if let h = walk(c) { return h } }
+            case .live(.transformed(let t)):
+                if let h = walk(t.child) { return h }
             default: break
             }
             return nil
@@ -1856,20 +1858,23 @@ private func preservationPinReport(
         return []
     }
 
+    func buildMask(_ item: [String: Any], _ id: String) -> Mask? {
+        guard (item["masked"] as? Bool) == true else { return nil }
+        let mc = Element.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m_\(id)"))
+        return Mask(
+            subtreeElement: .group(Group(children: [mc])),
+            clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+        )
+    }
+
     func buildItem(_ item: [String: Any], _ name: String) -> Element? {
         let id = item["id"] as! String
+        let opacity = (item["opacity"] as? NSNumber)?.doubleValue ?? 1.0
+        let mode: BlendMode = (item["mode"] as? String) == "multiply" ? .multiply : .normal
         switch item["type"] as! String {
         case "rect":
-            var mask: Mask? = nil
-            if (item["masked"] as? Bool) == true {
-                let mc = Element.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m_\(id)"))
-                mask = Mask(
-                    subtreeElement: .group(Group(children: [mc])),
-                    clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
-                )
-            }
             let x = (item["x"] as! NSNumber).doubleValue
-            return .rect(Rect(x: x, y: 0, width: 10, height: 10, mask: mask, id: id))
+            return .rect(Rect(x: x, y: 0, width: 10, height: 10, opacity: opacity, blendMode: mode, mask: buildMask(item, id), id: id))
         case "text":
             let x = (item["x"] as! NSNumber).doubleValue
             let y = (item["y"] as! NSNumber).doubleValue
@@ -1877,7 +1882,28 @@ private func preservationPinReport(
             return .text(Text(x: x, y: y, content: content, fontSize: 12, id: id))
         case "group":
             let sub = (item["children"] as! [[String: Any]]).compactMap { buildItem($0, name) }
-            return .group(Group(children: sub, id: id))
+            return .group(Group(children: sub, opacity: opacity, blendMode: mode, mask: buildMask(item, id), id: id))
+        case "reference":
+            let target = item["target"] as! String
+            return .live(.reference(ReferenceElem(
+                target: ElementRef(target), name: nil, id: id, opacity: opacity, blendMode: mode, mask: buildMask(item, id)
+            )))
+        case "transformed":
+            guard let childDict = item["child"] as? [String: Any],
+                  let child = buildItem(childDict, name) else {
+                Issue.record("\(name): missing transformed child")
+                return nil
+            }
+            let scaleStrokes = (item["scale_strokes"] as? Bool) ?? true
+            return .live(.transformed(TransformedElem(
+                child: child,
+                matrix: Transform.scale(2.0, 2.0),
+                scaleStrokes: scaleStrokes,
+                id: id,
+                opacity: opacity,
+                blendMode: mode,
+                mask: buildMask(item, id)
+            )))
         default:
             Issue.record("\(name): unknown item type")
             return nil
@@ -1941,6 +1967,8 @@ private func preservationPinReport(
                 model.undo()
             } else if (step["redo"] as? Bool) == true {
                 model.redo()
+            } else if (step["release_transform"] as? Bool) == true {
+                ctrl.releaseTransform()
             } else if let st = step["add_stroke"] as? [String: Any] {
                 let sid = st["id"] as! String
                 ctrl.addElement(.rect(Rect(x: 1, y: 1, width: 3, height: 3, id: sid)))

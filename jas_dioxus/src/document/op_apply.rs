@@ -654,6 +654,17 @@ pub enum PathRemap {
     UndeleteMany {
         deleted_paths: Vec<ElementPath>,
     },
+    InsertMany {
+        inserted_paths: Vec<ElementPath>,
+    },
+    UninsertMany {
+        inserted_paths: Vec<ElementPath>,
+    },
+    Sequence(Vec<PathRemap>),
+    ClearAll,
+    ClearSubtree {
+        path: ElementPath,
+    },
 }
 
 impl PathRemap {
@@ -728,6 +739,17 @@ impl PathRemap {
             PathRemap::UndeleteMany { deleted_paths } => {
                 PathRemap::DeleteMany { deleted_paths: deleted_paths.clone() }
             }
+            PathRemap::InsertMany { inserted_paths } => {
+                PathRemap::UninsertMany { inserted_paths: inserted_paths.clone() }
+            }
+            PathRemap::UninsertMany { inserted_paths } => {
+                PathRemap::InsertMany { inserted_paths: inserted_paths.clone() }
+            }
+            PathRemap::Sequence(steps) => {
+                PathRemap::Sequence(steps.iter().rev().map(|s| s.inverse()).collect())
+            }
+            PathRemap::ClearAll => PathRemap::ClearAll,
+            PathRemap::ClearSubtree { path } => PathRemap::ClearSubtree { path: path.clone() },
         }
     }
 
@@ -909,6 +931,39 @@ impl PathRemap {
                     }
                 }
                 Some(q)
+            }
+            PathRemap::InsertMany { inserted_paths } => {
+                let mut q = path.to_vec();
+                for ip in inserted_paths {
+                    if let Some((&idx, parent)) = ip.split_last() {
+                        q = remap_path_after_insert(&q, parent, idx);
+                    }
+                }
+                Some(q)
+            }
+            PathRemap::UninsertMany { inserted_paths } => {
+                let mut q = path.to_vec();
+                for ip in inserted_paths.iter().rev() {
+                    if !ip.is_empty() {
+                        q = remap_path_after_delete(&q, ip)?;
+                    }
+                }
+                Some(q)
+            }
+            PathRemap::Sequence(steps) => {
+                let mut q = path.to_vec();
+                for step in steps {
+                    q = step.map_path(&q)?;
+                }
+                Some(q)
+            }
+            PathRemap::ClearAll => None,
+            PathRemap::ClearSubtree { path: prefix } => {
+                if path.starts_with(prefix) {
+                    None
+                } else {
+                    Some(path.to_vec())
+                }
             }
         }
     }
@@ -1233,9 +1288,10 @@ pub fn apply_wrap_in_group(
     if children.is_empty() {
         return (false, Vec::new());
     }
-    // The insertion site is the topmost (smallest) source path: split into the
-    // shared parent + the final index. An empty topmost path is malformed.
-    let first = &sorted[0];
+    // The insertion site is the topmost (smallest) source path, lifted out of
+    // any TransformedElem wrapper (which deletion_target removes along with its
+    // child). An empty topmost path is malformed.
+    let first = doc.deletion_target(&sorted[0]);
     if first.is_empty() {
         return (false, Vec::new());
     }
@@ -2257,13 +2313,16 @@ pub fn compose_matrix_over_paths(
 /// - Each selection entry naming a wrapped path becomes `All` (a partial
 ///   entry's indices would otherwise name the wrapper's points).
 /// Twin: JasSwift `wrapScaleOverPaths`.
-pub fn wrap_scale_over_paths(
+/// Like [`wrap_scale_over_paths`], also returning the exact [`PathRemap`] for
+/// the paths actually newly wrapped (in execution order), so focus paths track
+/// them even when both an ancestor and a descendant are selected.
+pub fn wrap_scale_over_paths_with_remap(
     doc: &crate::document::document::Document,
     paths: &[ElementPath],
     matrix: &crate::geometry::element::Transform,
     scale_strokes: bool,
     corners: Option<(f64, f64)>,
-) -> crate::document::document::Document {
+) -> (crate::document::document::Document, Option<PathRemap>) {
     use crate::document::document::{ElementSelection, SelectionKind};
     use crate::geometry::element::Element;
     use crate::geometry::live::{LiveVariant, TransformedElem};
@@ -2277,6 +2336,7 @@ pub fn wrap_scale_over_paths(
         }
     }
     let mut new_doc = doc.clone();
+    let mut steps: Vec<PathRemap> = Vec::new();
     for path in &targets {
         let Some(elem) = new_doc.get_element(path).cloned() else { continue };
         let wrapped = match elem {
@@ -2295,6 +2355,10 @@ pub fn wrap_scale_over_paths(
                 if let Some((sx_abs, sy_abs)) = corners {
                     scale_elem_corners(&mut child, sx_abs, sy_abs);
                 }
+                steps.push(PathRemap::RewrapGroup {
+                    path: path.clone(),
+                    child_count: 1,
+                });
                 Element::Live(LiveVariant::Transformed(TransformedElem::new(
                     std::rc::Rc::new(child), *matrix, scale_strokes)))
             }
@@ -2308,7 +2372,22 @@ pub fn wrap_scale_over_paths(
             es.clone()
         }
     }).collect();
-    new_doc
+    let remap = if steps.is_empty() {
+        None
+    } else {
+        Some(PathRemap::Sequence(steps))
+    };
+    (new_doc, remap)
+}
+
+pub fn wrap_scale_over_paths(
+    doc: &crate::document::document::Document,
+    paths: &[ElementPath],
+    matrix: &crate::geometry::element::Transform,
+    scale_strokes: bool,
+    corners: Option<(f64, f64)>,
+) -> crate::document::document::Document {
+    wrap_scale_over_paths_with_remap(doc, paths, matrix, scale_strokes, corners).0
 }
 
 /// The factor the STORED stroke width is multiplied by, so the DRAWN width is
@@ -2418,12 +2497,18 @@ pub fn apply_scale(
     let paths = selection_paths(model.document());
     // `wrap` (route 4 slice 5, opt-in on the op so recorded ops without it
     // replay as they always did): a wrapper, and no stroke compensation.
-    let new_doc = if wrap {
-        wrap_scale_over_paths(model.document(), &paths, &matrix, scale_strokes, corners)
+    if wrap {
+        let (new_doc, remap) =
+            wrap_scale_over_paths_with_remap(model.document(), &paths, &matrix, scale_strokes, corners);
+        if let Some(rm) = remap {
+            model.edit_document_with_remap(new_doc, rm);
+        } else {
+            model.edit_document(new_doc);
+        }
     } else {
-        compose_matrix_over_paths(model.document(), &paths, &matrix, stroke_factor, corners)
-    };
-    model.edit_document(new_doc);
+        let new_doc = compose_matrix_over_paths(model.document(), &paths, &matrix, stroke_factor, corners);
+        model.edit_document(new_doc);
+    }
     (true, targets)
 }
 
@@ -2825,12 +2910,17 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             Controller::move_selection(model, num_field(op, "dx"), num_field(op, "dy"));
         }
         "copy_by_ids" => {
-            // Set the working selection from the OP's `from` ids, then run the
-            // SAME mutator `copy_selection` uses. targets = the source ids (the
-            // produced copies are born id-less, so the source is the operand).
+            // Resolve source selection directly without an intermediate
+            // unbracketed selection write so focus/typing state stays aligned
+            // until the single remapped copy edit runs.
             let from = str_list_field(op, "from");
-            targets = apply_select_by_ids(model, &from);
-            Controller::copy_selection(model, num_field(op, "dx"), num_field(op, "dy"));
+            let mut src_sel = selection_for_ids(model.document(), &from);
+            crate::document::document::outermost(&mut src_sel);
+            targets = src_sel
+                .iter()
+                .filter_map(|es| model.document().get_element(&es.path).and_then(|e| e.common().id.clone()))
+                .collect();
+            Controller::copy_selection_of(model, &src_sel, num_field(op, "dx"), num_field(op, "dy"));
         }
         "select_rect" => {
             // `root` (G11): the innermost isolation entry, written by the
