@@ -2962,6 +2962,71 @@ def _leaf_object_bbox(elem: Element) -> tuple[float, float, float, float] | None
     return None
 
 
+def _has_unresolved_live(elem: Element) -> bool:
+    """Whether `elem` or a descendant container/wrapper/compound holds a
+    by-id or concept live element (`ReferenceElem`, `GeneratedElem`,
+    `RecordedElem`) that `CompoundShape.evaluate()` cannot resolve without a
+    document resolver."""
+    stack: list[Element] = [elem]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ReferenceElem, GeneratedElem, RecordedElem)):
+            return True
+        if isinstance(cur, (Group, Layer)):
+            stack.extend(cur.children)
+        elif isinstance(cur, TransformedElem):
+            stack.append(cur.child)
+        elif isinstance(cur, CompoundShape):
+            stack.extend(cur.operands)
+    return False
+
+
+def _compound_shape_obb(
+    cs: CompoundShape,
+    child_obbs: list[tuple[float, float, float, float] | None],
+) -> tuple[float, float, float, float] | None:
+    """Import-time unstroked local AABB for a `CompoundShape`. Plain operand
+    trees evaluate the exact boolean result (`_leaf_object_bbox`); when any
+    operand subtree holds an unresolved live copy whose box was read bottom-up
+    from its `<g>` or `<use>`, combine the operands' placed boxes by operation."""
+    if not _has_unresolved_live(cs):
+        return _rect_to_aabb(_leaf_object_bbox(cs))
+    placed = [
+        _transform_obb_aabb(b, getattr(c, "transform", None)) if b is not None else None
+        for c, b in zip(cs.operands, child_obbs)
+    ]
+    if cs.operation == CompoundOperation.SUBTRACT_FRONT:
+        if not placed:
+            return None
+        survivors = placed if len(placed) < 2 else placed[:-1]
+        own_obb: tuple[float, float, float, float] | None = None
+        for b in survivors:
+            own_obb = _union_aabb(own_obb, b)
+        return own_obb
+    if cs.operation == CompoundOperation.INTERSECTION:
+        if not placed:
+            return None
+        acc: tuple[float, float, float, float] | None = None
+        for b in placed:
+            if b is None:
+                return None
+            if acc is None:
+                acc = b
+            else:
+                x0 = max(acc[0], b[0])
+                y0 = max(acc[1], b[1])
+                x1 = min(acc[2], b[2])
+                y1 = min(acc[3], b[3])
+                if x0 >= x1 or y0 >= y1:
+                    return None
+                acc = (x0, y0, x1, y1)
+        return acc
+    own_obb = None
+    for b in placed:
+        own_obb = _union_aabb(own_obb, b)
+    return own_obb
+
+
 def _object_bounding_box(elem: Element) -> tuple[float, float, float, float]:
     """Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
     coordinate space. A container's box is the union of its children's boxes,
@@ -5332,7 +5397,7 @@ def _parse_element_body_with_obb(
             operation=operation, operands=tuple(children), name=name,
             fill=_parse_fill(node), stroke=_parse_stroke(node),
             opacity=opacity, transform=transform, id=eid, locked=locked)
-        return (cs, _rect_to_aabb(_leaf_object_bbox(cs)))
+        return (cs, _compound_shape_obb(cs, child_obbs))
     own_obb: tuple[float, float, float, float] | None = None
     for c_elem, c_obb in zip(children, child_obbs):
         if c_obb is not None:

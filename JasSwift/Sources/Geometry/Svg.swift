@@ -1232,6 +1232,75 @@ private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
     }
 }
 
+private func hasUnresolvedLive(_ elem: Element) -> Bool {
+    var stack: [Element] = [elem]
+    while let cur = stack.popLast() {
+        switch cur {
+        case .live(.reference), .live(.generated), .live(.recorded):
+            return true
+        case .group(let g):
+            stack.append(contentsOf: g.children)
+        case .layer(let l):
+            stack.append(contentsOf: l.children)
+        case .live(.transformed(let t)):
+            stack.append(t.child)
+        case .live(.compoundShape(let cs)):
+            stack.append(contentsOf: cs.operands)
+        default:
+            break
+        }
+    }
+    return false
+}
+
+private func compoundShapeObb(
+    _ cs: CompoundShape,
+    elem: Element,
+    childObbs: [ObbAabb?]
+) -> ObbAabb? {
+    guard hasUnresolvedLive(elem) else {
+        return rectToAabb(leafObjectBBox(elem))
+    }
+    let placed: [ObbAabb?] = zip(cs.operands, childObbs).map { c, cObb in
+        cObb.map { transformObbAabb($0, c.transform) }
+    }
+    switch cs.operation {
+    case .subtractFront:
+        guard !placed.isEmpty else { return nil }
+        let survivors = placed.count < 2 ? placed[...] : placed.dropLast()
+        var ownObb: ObbAabb? = nil
+        for b in survivors {
+            ownObb = unionAabb(ownObb, b)
+        }
+        return ownObb
+    case .intersection:
+        guard !placed.isEmpty else { return nil }
+        var acc: ObbAabb? = nil
+        for b in placed {
+            guard let b else { return nil }
+            if let a = acc {
+                let x0 = max(a.0, b.0)
+                let y0 = max(a.1, b.1)
+                let x1 = min(a.2, b.2)
+                let y1 = min(a.3, b.3)
+                if x0 >= x1 || y0 >= y1 {
+                    return nil
+                }
+                acc = (x0, y0, x1, y1)
+            } else {
+                acc = b
+            }
+        }
+        return acc
+    case .union, .exclude:
+        var ownObb: ObbAabb? = nil
+        for b in placed {
+            ownObb = unionAabb(ownObb, b)
+        }
+        return ownObb
+    }
+}
+
 /// Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
 /// coordinate space. A container's box is the union of its children's boxes,
 /// each mapped level-by-level into its parent (a box of boxes, matching
@@ -5196,11 +5265,12 @@ private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)
         // `name` came off inkscape:label in the common read above, the
         // same attribute that names a rect or a group. It used to be
         // discarded here for want of a slot.
-        let cs: Element = .live(.compoundShape(CompoundShape(
+        let csVal = CompoundShape(
             operation: operation, operands: children, name: name, id: id,
             fill: parseFill(elem), stroke: parseStroke(elem),
-            opacity: opacity, transform: worn)))
-        return (cs, rectToAabb(leafObjectBBox(cs)))
+            opacity: opacity, transform: worn)
+        let cs: Element = .live(.compoundShape(csVal))
+        return (cs, compoundShapeObb(csVal, elem: cs, childObbs: childObbs))
     }
     // A Transformed wrapper is <g data-jas-live="transformed"> around
     // exactly ONE child (route 4). Its `transform` is W·M; the split rides

@@ -50,13 +50,13 @@ here.*
 
 The `<g>` that the apps write for a copy, a concept or a recorded drawing, with a clip or a mask in `objectBoundingBox` units.
 
-**Before:** it had no box, so the clip was empty and the copy was not drawn. A plain group round it took its box from its other shapes alone.
+**Before:** it had no box, so the clip was empty and the copy was not drawn. A plain group round it, and a compound shape with one among its parts, took their box from the other shapes alone.
 
-**Now:** its box is that of what the `<g>` holds in the file, as for any group.
+**Now:** its box is that of what the `<g>` holds in the file, as for any group. A compound shape with one among its parts puts its box together from the boxes of the parts, by its operation.
 
-**Not changed:** a `<g>` that holds nothing has no box.
+**Not changed:** a `<g>` that holds nothing has no box, and a compound shape of plain parts has the box of its result.
 
-**Pinned by** the cases with `kept_live` in their name in `test_fixtures/svg_clips/clip_paths.json` and `test_fixtures/svg_masks/masks_open.json`.
+**Pinned by** the cases that begin with `clip_obb_compound` in `test_fixtures/svg_clips/clip_paths.json` and those with `kept_live` in their name in `test_fixtures/svg_masks/masks_open.json`.
 
 ## 2026-12-26 — The notice on opening names motion paths, extra text features and CSS box styles (every app)
 

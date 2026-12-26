@@ -1212,6 +1212,97 @@ fn leaf_object_bbox(elem: &Element) -> Option<(f64, f64, f64, f64)> {
     }
 }
 
+fn has_unresolved_live(elem: &Element) -> bool {
+    let mut stack: Vec<&Element> = vec![elem];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            Element::Live(
+                crate::geometry::live::LiveVariant::Reference(_)
+                | crate::geometry::live::LiveVariant::Generated(_)
+                | crate::geometry::live::LiveVariant::Recorded(_),
+            ) => return true,
+            Element::Group(g) => stack.extend(g.children.iter().map(|c| c.as_ref())),
+            Element::Layer(l) => stack.extend(l.children.iter().map(|c| c.as_ref())),
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+                stack.push(t.child.as_ref());
+            }
+            Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs)) => {
+                stack.extend(cs.operands.iter().map(|c| c.as_ref()));
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn compound_shape_obb(
+    cs_elem: &Element,
+    child_obbs: &[Option<(f64, f64, f64, f64)>],
+) -> Option<(f64, f64, f64, f64)> {
+    let Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs)) = cs_elem else {
+        return rect_to_aabb(leaf_object_bbox(cs_elem));
+    };
+    if !has_unresolved_live(cs_elem) {
+        return rect_to_aabb(leaf_object_bbox(cs_elem));
+    }
+    let placed: Vec<Option<(f64, f64, f64, f64)>> = cs
+        .operands
+        .iter()
+        .zip(child_obbs.iter())
+        .map(|(c, c_obb)| {
+            c_obb.map(|b| transform_obb_aabb(b, c.common().transform.as_ref()))
+        })
+        .collect();
+    match cs.operation {
+        crate::geometry::live::CompoundOperation::SubtractFront => {
+            if placed.is_empty() {
+                return None;
+            }
+            let survivors = if placed.len() < 2 {
+                &placed[..]
+            } else {
+                &placed[..placed.len() - 1]
+            };
+            let mut own_obb: Option<(f64, f64, f64, f64)> = None;
+            for &b in survivors {
+                own_obb = union_aabb(own_obb, b);
+            }
+            own_obb
+        }
+        crate::geometry::live::CompoundOperation::Intersection => {
+            if placed.is_empty() {
+                return None;
+            }
+            let mut acc: Option<(f64, f64, f64, f64)> = None;
+            for &b in &placed {
+                let b = b?;
+                acc = match acc {
+                    None => Some(b),
+                    Some(a) => {
+                        let x0 = a.0.max(b.0);
+                        let y0 = a.1.max(b.1);
+                        let x1 = a.2.min(b.2);
+                        let y1 = a.3.min(b.3);
+                        if x0 >= x1 || y0 >= y1 {
+                            return None;
+                        }
+                        Some((x0, y0, x1, y1))
+                    }
+                };
+            }
+            acc
+        }
+        crate::geometry::live::CompoundOperation::Union
+        | crate::geometry::live::CompoundOperation::Exclude => {
+            let mut own_obb: Option<(f64, f64, f64, f64)> = None;
+            for &b in &placed {
+                own_obb = union_aabb(own_obb, b);
+            }
+            own_obb
+        }
+    }
+}
+
 /// Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
 /// coordinate space. A container's box is the union of its children's boxes,
 /// each mapped level-by-level into its parent (a box of boxes, matching
@@ -7726,7 +7817,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                             fill: parse_fill(node), stroke: parse_stroke(node), common,
                         },
                     ));
-                    let own_obb = rect_to_aabb(leaf_object_bbox(&cs));
+                    let own_obb = compound_shape_obb(&cs, &child_obbs);
                     Some((cs, own_obb))
                 } else if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed")
                     && children.len() == 1
