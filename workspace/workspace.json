@@ -24709,25 +24709,27 @@
           {
             "let": {
               "hit": "hit_test(event.doc_x, event.doc_y)",
-              "leaf": "hit_test_deep(event.doc_x, event.doc_y)"
+              "leaf": "hit_test_deep(event.doc_x, event.doc_y, true)"
             },
             "in": [
               {
-                "if": "hit == null",
+                "if": "event.modifiers.alt and state.eyedropper_cache != null",
                 "then": [
-                  {}
-                ],
-                "else": [
                   {
-                    "if": "event.modifiers.alt and state.eyedropper_cache != null",
+                    "if": "hit != null",
                     "then": [
                       {
                         "doc.eyedropper.apply_loaded": {
                           "target": "hit"
                         }
                       }
-                    ],
-                    "else": [
+                    ]
+                  }
+                ],
+                "else": [
+                  {
+                    "if": "leaf != null",
+                    "then": [
                       {
                         "doc.eyedropper.sample": {
                           "source": "leaf"

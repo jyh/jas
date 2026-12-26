@@ -58,29 +58,28 @@ handlers:
 
   on_mousedown:
     - "doc.snapshot": {}
-    # A click takes the look of the innermost shape under it (`leaf`): a
-    # group has no look of its own. A look is written to what the click
-    # names (`hit`), so to every shape of a group.
+    # A click takes the look of the innermost shape under it (`leaf`),
+    # including locked shapes (EYEDROPPER_TOOL.md §Eligibility: locked is a
+    # source, hidden is not). A look is written to what `hit` names (skipping
+    # locked), so Alt+click writes to every unlocked shape of a group and
+    # never to a locked shape.
     - let:
         hit: "hit_test(event.doc_x, event.doc_y)"
-        leaf: "hit_test_deep(event.doc_x, event.doc_y)"
+        leaf: "hit_test_deep(event.doc_x, event.doc_y, true)"
       in:
-        - if: "hit == null"
+        - if: "event.modifiers.alt and state.eyedropper_cache != null"
           then:
-            # Click on empty document space — no-op.
-            - {}
-          else:
-            - if: "event.modifiers.alt and state.eyedropper_cache != null"
+            # Alt+click → apply cached appearance to an unlocked target.
+            - if: "hit != null"
               then:
-                # Alt+click → apply cached appearance. With an empty
-                # cache it is a plain click, so that it still does
-                # something useful.
                 - "doc.eyedropper.apply_loaded":
                     target: "hit"
-              else:
-                # Plain click → sample. The effect also writes
-                # attrs to every eligible target in the current
-                # selection when the selection is non-empty.
+          else:
+            # Plain click (or Alt+click with an empty cache) → sample.
+            # The effect also writes attrs to every eligible target in the
+            # current selection when the selection is non-empty.
+            - if: "leaf != null"
+              then:
                 - "doc.eyedropper.sample":
                     source: "leaf"
 

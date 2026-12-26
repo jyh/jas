@@ -102,6 +102,131 @@ class TestDocPrimitives:
             assert v.type == ValueType.PATH
             assert tuple(v.value) == (1, 0)
 
+    def test_hit_test_deep_include_locked_and_hidden(self):
+        from geometry.element import Color, Fill, Group, Layer, Rect, Transform, TransformedElem, Visibility
+        from document.document import Document
+
+        red = Fill(color=Color.from_hex("#ff0000"))
+        blue = Fill(color=Color.from_hex("#0000ff"))
+        doc = Document(layers=(
+            Layer(name="L1", children=(
+                Rect(x=0, y=0, width=20, height=20, fill=blue),
+                Rect(x=0, y=0, width=20, height=20, fill=red, locked=True),
+                Group(children=(Rect(x=30, y=0, width=20, height=20, fill=red),), locked=True),
+                Rect(x=60, y=0, width=20, height=20, fill=red, visibility=Visibility.INVISIBLE),
+                Group(children=(Rect(x=90, y=0, width=20, height=20, fill=red, locked=True),),
+                      visibility=Visibility.INVISIBLE),
+                TransformedElem(
+                    child=Rect(x=60, y=20, width=10, height=10, fill=red, locked=True),
+                    matrix=Transform.scale(2.0, 2.0),
+                    scale_strokes=True,
+                    locked=True,
+                ),
+            )),
+            Layer(name="L2", locked=True, children=(
+                Rect(x=120, y=0, width=20, height=20, fill=red),
+            )),
+        ))
+        with doc_primitives.with_doc(doc):
+            # Default / false / null skip locked (hitting blue behind locked red).
+            assert tuple(evaluate("hit_test_deep(10, 10)", {}).value) == (0, 0)
+            assert tuple(evaluate("hit_test_deep(10, 10, false)", {}).value) == (0, 0)
+            assert tuple(evaluate("hit_test_deep(10, 10, null)", {}).value) == (0, 0)
+            # true hits locked self, locked group member, locked layer member, locked wrapper.
+            assert tuple(evaluate("hit_test_deep(10, 10, true)", {}).value) == (0, 1)
+            assert tuple(evaluate("hit_test_deep(40, 10, true)", {}).value) == (0, 2, 0)
+            assert tuple(evaluate("hit_test_deep(130, 10, true)", {}).value) == (1, 0)
+            assert tuple(evaluate("hit_test_deep(130, 50, true)", {}).value) == (0, 5)
+            assert evaluate("hit_test_deep(130, 50)", {}).type == ValueType.NULL
+            # Hidden shape and hidden container stay excluded even with true.
+            assert evaluate("hit_test_deep(70, 10, true)", {}).type == ValueType.NULL
+            assert evaluate("hit_test_deep(100, 10, true)", {}).type == ValueType.NULL
+            # Wrong 3rd-arg types or wrong arity return null.
+            for bad in ("1", "'true'", "#ff0000"):
+                assert evaluate(f"hit_test_deep(10, 10, {bad})", {}).type == ValueType.NULL
+            assert evaluate("hit_test_deep(10, 10, true, false)", {}).type == ValueType.NULL
+
+    def test_hit_test_deep_include_locked_transformed_kept_stroke_child(self):
+        """Order 370 (c) / row 896: TransformedElem(scale_strokes=False) with
+        a locked child is hit only when include_locked=true; a hidden child
+        stays excluded."""
+        from geometry.element import Color, Fill, Layer, Rect, Transform, TransformedElem, Visibility
+        from document.document import Document
+
+        red = Fill(color=Color.from_hex("#ff0000"))
+        locked_wrapped = TransformedElem(
+            child=Rect(x=10, y=10, width=20, height=20, fill=red, locked=True),
+            matrix=Transform.scale(2.0, 2.0),
+            scale_strokes=False,
+        )
+        hidden_wrapped = TransformedElem(
+            child=Rect(x=50, y=10, width=20, height=20, fill=red, locked=True, visibility=Visibility.INVISIBLE),
+            matrix=Transform.scale(2.0, 2.0),
+            scale_strokes=False,
+        )
+        doc = Document(layers=(Layer(name="L1", children=(locked_wrapped, hidden_wrapped)),))
+        with doc_primitives.with_doc(doc):
+            assert evaluate("hit_test_deep(40, 40)", {}).type == ValueType.NULL
+            assert evaluate("hit_test_deep(40, 40, false)", {}).type == ValueType.NULL
+            assert evaluate("hit_test_deep(40, 40, null)", {}).type == ValueType.NULL
+            assert tuple(evaluate("hit_test_deep(40, 40, true)", {}).value) == (0, 0)
+            assert evaluate("hit_test_deep(120, 40, true)", {}).type == ValueType.NULL
+
+    def test_eyedropper_locked_and_hidden_shared_gesture(self):
+        import json, os
+        from dataclasses import replace
+        from document.controller import Controller
+        from document.document import ElementSelection
+        from document.model import Model
+        from geometry.test_json import document_to_test_json, test_json_to_document
+        from tools.tool import ToolContext
+        from tools.yaml_tool import YamlTool
+
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        ws = json.load(open(os.path.join(root, "workspace", "workspace.json"), encoding="utf-8"))
+        cases = json.load(open(
+            os.path.join(root, "test_fixtures", "gestures", "eyedropper_locked_and_hidden.json"),
+            encoding="utf-8",
+        ))
+        assert len(cases) == 5
+        for tc in cases:
+            setup_text = open(
+                os.path.join(root, "test_fixtures", "expected", tc["setup_test_json"]),
+                encoding="utf-8",
+            ).read()
+            doc = test_json_to_document(setup_text)
+            if tc.get("selection"):
+                doc = replace(doc, selection=frozenset(
+                    ElementSelection.all(tuple(p)) for p in tc["selection"]
+                ))
+            model = Model(document=doc)
+            ctrl = Controller(model=model)
+            ctx = ToolContext(
+                model=model,
+                controller=ctrl,
+                hit_test_selection=lambda x, y: False,
+                hit_test_handle=lambda x, y: None,
+                hit_test_text=lambda x, y: None,
+                hit_test_path_curve=lambda x, y: None,
+                request_update=lambda: None,
+            )
+            tool = YamlTool.from_workspace_tool(ws["tools"][tc["tool"]])
+            tool.activate(ctx)
+            for ev in tc["events"]:
+                x, y = float(ev["x"]), float(ev["y"])
+                shift = bool(ev.get("shift", False))
+                alt = bool(ev.get("alt", False))
+                if ev["kind"] == "press":
+                    tool.on_press(ctx, x, y, shift, alt)
+                elif ev["kind"] == "release":
+                    tool.on_release(ctx, x, y, shift, alt)
+            expected = open(
+                os.path.join(root, "test_fixtures", "gestures", tc["expected_json"]),
+                encoding="utf-8",
+            ).read()
+            assert document_to_test_json(model.document) == expected, tc["name"]
+            assert model.can_undo is tc["expected_can_undo"], tc["name"]
+
     def test_hit_test_misses_outside(self):
         with doc_primitives.with_doc(_doc_with_rect()):
             v = evaluate("hit_test(100, 100)", {})

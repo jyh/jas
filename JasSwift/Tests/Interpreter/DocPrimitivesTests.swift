@@ -78,6 +78,34 @@ private func docWithRect() -> Document {
     _ = h
 }
 
+@Test func hitTestDeepIncludeLockedTransformedKeptStrokeChild() {
+    let lockedChild = Element.rect(Rect(
+        x: 10, y: 10, width: 20, height: 20,
+        fill: Fill(color: .black), locked: true
+    ))
+    let lockedWrapped = Element.live(.transformed(TransformedElem(
+        child: lockedChild, matrix: .scale(2, 2), scaleStrokes: false
+    )))
+    let hiddenChild = Element.rect(Rect(
+        x: 50, y: 10, width: 20, height: 20,
+        fill: Fill(color: .black), locked: true, visibility: .invisible
+    ))
+    let hiddenWrapped = Element.live(.transformed(TransformedElem(
+        child: hiddenChild, matrix: .scale(2, 2), scaleStrokes: false
+    )))
+    let doc = Document(
+        layers: [Layer(name: "L1", children: [lockedWrapped, hiddenWrapped])],
+        selectedLayer: 0, selection: []
+    )
+    let handle = registerDocument(doc)
+    #expect(evaluate("hit_test_deep(40, 40)", context: [:]) == .null)
+    #expect(evaluate("hit_test_deep(40, 40, false)", context: [:]) == .null)
+    #expect(evaluate("hit_test_deep(40, 40, null)", context: [:]) == .null)
+    #expect(evaluate("hit_test_deep(40, 40, true)", context: [:]) == .path([0, 0]))
+    #expect(evaluate("hit_test_deep(120, 40, true)", context: [:]) == .null)
+    _ = handle
+}
+
 // MARK: - Math primitives
 
 @Test func minMaxAbs() {

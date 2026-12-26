@@ -372,17 +372,19 @@ def is_container(elem) -> bool:
     return isinstance(elem, Group)  # Layer is a Group
 
 
-def blocks_hit(elem, cap):
+def blocks_hit(elem, cap, *, include_locked: bool = False):
     """The effective visibility of `elem` under `cap`, or None when the
-    element (and everything inside it) cannot be hit."""
+    element (and everything inside it) cannot be hit. With ``include_locked``
+    (Eyedropper source sampling, row 896), locked elements and containers remain
+    hittable while hidden ones stay excluded."""
     from geometry.element import Visibility
-    if getattr(elem, "locked", False):
+    if not include_locked and getattr(elem, "locked", False):
         return None
     vis = min(cap, getattr(elem, "visibility", Visibility.PREVIEW))
     return None if vis == Visibility.INVISIBLE else vis
 
 
-def painted_hit(elem, px, py, cap, resolver, to_doc=None) -> bool:
+def painted_hit(elem, px, py, cap, resolver, to_doc=None, *, include_locked: bool = False) -> bool:
     """Whether `elem` is hit at (px, py), given in its PARENT's
     coordinates, under the inherited visibility `cap`. ``to_doc`` maps parent
     coordinates to document coordinates (``None`` for identity). A group is
@@ -392,7 +394,7 @@ def painted_hit(elem, px, py, cap, resolver, to_doc=None) -> bool:
     stack = [(elem, px, py, cap, resolver, 0, to_doc)]
     while stack:
         cur, cx, cy, cur_cap, cur_res, ref_depth, cur_to_doc = stack.pop()
-        vis = blocks_hit(cur, cur_cap)
+        vis = blocks_hit(cur, cur_cap, include_locked=include_locked)
         if vis is None:
             continue
         if is_container(cur):
@@ -418,7 +420,7 @@ def painted_hit(elem, px, py, cap, resolver, to_doc=None) -> bool:
                     _compose_to_doc(after_own, cur.matrix),
                 ))
                 continue
-            if blocks_hit(cur.child, vis) is None:
+            if blocks_hit(cur.child, vis, include_locked=include_locked) is None:
                 continue
             is_ref = isinstance(cur.child, ReferenceElem)
             if is_ref and ref_depth >= 64:
@@ -453,13 +455,13 @@ def painted_hit(elem, px, py, cap, resolver, to_doc=None) -> bool:
     return False
 
 
-def deep_hit(elem, path, px, py, cap, resolver, to_doc=None):
+def deep_hit(elem, path, px, py, cap, resolver, to_doc=None, *, include_locked: bool = False):
     """The deepest painted leaf under (px, py) inside `elem`, as a path,
     or None. Coordinates are in `elem`'s PARENT's space."""
     stack = [(elem, path, px, py, cap, to_doc)]
     while stack:
         cur, cur_path, cx, cy, cur_cap, cur_to_doc = stack.pop()
-        vis = blocks_hit(cur, cur_cap)
+        vis = blocks_hit(cur, cur_cap, include_locked=include_locked)
         if vis is None:
             continue
         if is_container(cur):
@@ -470,6 +472,6 @@ def deep_hit(elem, path, px, py, cap, resolver, to_doc=None):
             for i, c in enumerate(cur.children):
                 stack.append((c, cur_path + [i], local[0], local[1], vis, next_to_doc))
             continue
-        if painted_hit(cur, cx, cy, vis, resolver, cur_to_doc):
+        if painted_hit(cur, cx, cy, vis, resolver, cur_to_doc, include_locked=include_locked):
             return cur_path
     return None

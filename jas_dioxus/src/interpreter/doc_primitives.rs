@@ -161,6 +161,25 @@ pub fn hit_test_deep(x: f64, y: f64) -> Value {
     })
 }
 
+/// `hit_test_deep(x, y, true)` → `Path | null`. Same as [`hit_test_deep`],
+/// except locked elements and containers remain hittable while hidden ones
+/// stay excluded (Eyedropper source sampling, row 896).
+pub fn hit_test_deep_including_locked(x: f64, y: f64) -> Value {
+    use super::hit_law;
+    use crate::geometry::element::Visibility;
+    with_doc(Value::Null, |doc| {
+        let resolver = DocResolver::new(doc);
+        for (li, layer) in doc.layers.iter().enumerate().rev() {
+            if let Some(path) = hit_law::deep_hit_including_locked(
+                layer, vec![li], x, y, Visibility::Preview, &resolver,
+            ) {
+                return Value::Path(path);
+            }
+        }
+        Value::Null
+    })
+}
+
 /// `selection_contains(path)` → `bool`. True iff the given path is
 /// currently selected.
 /// `is_group(path)`: whether the registered document resolves `path` to a
@@ -486,5 +505,156 @@ mod tests {
         });
         let v = eval("hit_test(event.x, event.y)", &ctx);
         assert_eq!(v, Value::Path(vec![0, 0]));
+    }
+
+    #[test]
+    fn evaluator_hit_test_deep_include_locked_arg() {
+        use crate::geometry::element::{GroupElem, Visibility};
+        let unlocked = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 20.0, height: 20.0,
+            rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: None,
+            common: CommonProps::default(),
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let locked_self = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 20.0, height: 20.0,
+            rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: None,
+            common: CommonProps { locked: true, ..Default::default() },
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let locked_group = Element::Group(GroupElem {
+            children: vec![std::rc::Rc::new(Element::Rect(RectElem {
+                x: 30.0, y: 0.0, width: 20.0, height: 20.0,
+                rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::BLACK)),
+                stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None,
+                stroke_gradient: None,
+            }))],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { locked: true, ..Default::default() },
+        });
+        let hidden = Element::Rect(RectElem {
+            x: 60.0, y: 0.0, width: 20.0, height: 20.0,
+            rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: None,
+            common: CommonProps { visibility: Visibility::Invisible, ..Default::default() },
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let layer1 = Element::Layer(LayerElem {
+            children: vec![
+                std::rc::Rc::new(unlocked),
+                std::rc::Rc::new(locked_self),
+                std::rc::Rc::new(locked_group),
+                std::rc::Rc::new(hidden),
+            ],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L1".to_string()), ..Default::default() },
+            color: None,
+        });
+        let layer2 = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(Element::Rect(RectElem {
+                x: 90.0, y: 0.0, width: 20.0, height: 20.0,
+                rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::BLACK)),
+                stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None,
+                stroke_gradient: None,
+            }))],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L2".to_string()), locked: true, ..Default::default() },
+            color: None,
+        });
+        let doc = Document {
+            layers: vec![layer1, layer2],
+            selected_layer: 0,
+            selection: Vec::new(),
+            ..Document::default()
+        };
+        let _g = register_document(doc);
+        let empty = serde_json::json!({});
+        assert_eq!(eval("hit_test_deep(10, 10)", &empty), Value::Path(vec![0, 0]));
+        assert_eq!(eval("hit_test_deep(10, 10, false)", &empty), Value::Path(vec![0, 0]));
+        assert_eq!(eval("hit_test_deep(10, 10, null)", &empty), Value::Path(vec![0, 0]));
+        assert_eq!(eval("hit_test_deep(10, 10, true)", &empty), Value::Path(vec![0, 1]));
+        assert_eq!(eval("hit_test_deep(40, 10, true)", &empty), Value::Path(vec![0, 2, 0]));
+        assert_eq!(eval("hit_test_deep(100, 10, true)", &empty), Value::Path(vec![1, 0]));
+        assert_eq!(eval("hit_test_deep(70, 10, true)", &empty), Value::Null);
+        assert_eq!(eval("hit_test_deep(10, 10, 1)", &empty), Value::Null);
+        assert_eq!(eval("hit_test_deep(10, 10, \"true\")", &empty), Value::Null);
+        assert_eq!(eval("hit_test_deep(10, 10, true, false)", &empty), Value::Null);
+    }
+
+    #[test]
+    fn evaluator_hit_test_deep_include_locked_transformed_kept_stroke_child() {
+        use crate::geometry::element::{Transform, Visibility};
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let locked_child = Element::Rect(RectElem {
+            x: 10.0, y: 10.0, width: 20.0, height: 20.0,
+            rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: None,
+            common: CommonProps { locked: true, ..Default::default() },
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let locked_wrapped = Element::Live(LiveVariant::Transformed(TransformedElem::new(
+            std::rc::Rc::new(locked_child),
+            Transform::scale(2.0, 2.0),
+            false,
+        )));
+        let hidden_child = Element::Rect(RectElem {
+            x: 50.0, y: 10.0, width: 20.0, height: 20.0,
+            rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: None,
+            common: CommonProps {
+                locked: true,
+                visibility: Visibility::Invisible,
+                ..Default::default()
+            },
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let hidden_wrapped = Element::Live(LiveVariant::Transformed(TransformedElem::new(
+            std::rc::Rc::new(hidden_child),
+            Transform::scale(2.0, 2.0),
+            false,
+        )));
+        let doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![
+                    std::rc::Rc::new(locked_wrapped),
+                    std::rc::Rc::new(hidden_wrapped),
+                ],
+                isolated_blending: false,
+                knockout_group: false,
+                common: CommonProps { name: Some("L1".to_string()), ..Default::default() },
+                color: None,
+            })],
+            selected_layer: 0,
+            selection: Vec::new(),
+            ..Document::default()
+        };
+        let _g = register_document(doc);
+        let empty = serde_json::json!({});
+        assert_eq!(eval("hit_test_deep(40, 40)", &empty), Value::Null);
+        assert_eq!(eval("hit_test_deep(40, 40, false)", &empty), Value::Null);
+        assert_eq!(eval("hit_test_deep(40, 40, null)", &empty), Value::Null);
+        assert_eq!(eval("hit_test_deep(40, 40, true)", &empty), Value::Path(vec![0, 0]));
+        assert_eq!(eval("hit_test_deep(120, 40, true)", &empty), Value::Null);
     }
 }

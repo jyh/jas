@@ -314,7 +314,8 @@ func hitLawToLocal(_ elem: Element, _ px: Double, _ py: Double) -> (Double, Doub
 /// PARENT's coordinates. `toDoc` maps parent coordinates to document
 /// coordinates (`nil` for identity).
 func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode: Bool,
-                          _ resolver: ElementResolver, toDoc: Transform? = nil) -> Bool {
+                          _ resolver: ElementResolver, toDoc: Transform? = nil,
+                          includeLocked: Bool = false) -> Bool {
     let (docX, docY) = toDoc?.applyPoint(x, y) ?? (x, y)
     guard let (px, py) = hitLawToLocal(elem, x, y) else { return false }
     let leafToDoc = hitLawComposeToDoc(toDoc, elem.transform)
@@ -325,20 +326,22 @@ func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode
             let (lx, ly) = inv.applyPoint(px, py)
             return hitLawPaintedHit(
                 t.child, lx, ly, vis, resolver,
-                toDoc: hitLawComposeToDoc(leafToDoc, t.matrix)
+                toDoc: hitLawComposeToDoc(leafToDoc, t.matrix),
+                includeLocked: includeLocked
             )
         }
-        guard hitLawBlocksHit(t.child, vis) != nil,
+        guard hitLawBlocksHit(t.child, vis, includeLocked: includeLocked) != nil,
               let (drawn, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else {
             return false
         }
-        return hitLawPaintedHit(drawn, px, py, vis, within, toDoc: leafToDoc)
+        return hitLawPaintedHit(drawn, px, py, vis, within, toDoc: leafToDoc, includeLocked: includeLocked)
     }
     if case .live(.reference(let r)) = elem {
         guard let original = r.drawn(resolver) else { return false }
         return hitLawPaintedHit(
             original, px, py, outlineMode ? .outline : .preview,
-            Within(outside: resolver, original: r.target), toDoc: leafToDoc
+            Within(outside: resolver, original: r.target), toDoc: leafToDoc,
+            includeLocked: includeLocked
         )
     }
     guard let outline = hitOutline(elem, resolver) else {
@@ -364,9 +367,11 @@ func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode
 }
 
 /// The effective visibility of `elem` under `cap`, or nil when the element
-/// (and everything inside it) cannot be hit.
-func hitLawBlocksHit(_ elem: Element, _ cap: Visibility) -> Visibility? {
-    if elem.isLocked { return nil }
+/// (and everything inside it) cannot be hit. With `includeLocked` (Eyedropper
+/// source sampling, row 896), locked elements and containers remain hittable
+/// while hidden ones stay excluded.
+func hitLawBlocksHit(_ elem: Element, _ cap: Visibility, includeLocked: Bool = false) -> Visibility? {
+    if !includeLocked && elem.isLocked { return nil }
     let vis = min(cap, elem.visibility)
     return vis == .invisible ? nil : vis
 }
@@ -384,28 +389,41 @@ private func hitChildren(_ elem: Element) -> [Element]? {
 /// document coordinates (`nil` for identity). A group is hit when any child
 /// is, and a live copy where what it draws is.
 func hitLawPaintedHit(_ elem: Element, _ px: Double, _ py: Double, _ cap: Visibility,
-                      _ resolver: ElementResolver, toDoc: Transform? = nil) -> Bool {
-    guard let vis = hitLawBlocksHit(elem, cap) else { return false }
+                      _ resolver: ElementResolver, toDoc: Transform? = nil,
+                      includeLocked: Bool = false) -> Bool {
+    guard let vis = hitLawBlocksHit(elem, cap, includeLocked: includeLocked) else { return false }
     if let children = hitChildren(elem) {
         guard let (lx, ly) = hitLawToLocal(elem, px, py) else { return false }
         let nextToDoc = hitLawComposeToDoc(toDoc, elem.transform)
-        return children.reversed().contains { hitLawPaintedHit($0, lx, ly, vis, resolver, toDoc: nextToDoc) }
+        return children.reversed().contains {
+            hitLawPaintedHit($0, lx, ly, vis, resolver, toDoc: nextToDoc, includeLocked: includeLocked)
+        }
     }
-    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline, resolver, toDoc: toDoc)
+    return hitLawLeafPaintedHit(
+        elem, px, py, outlineMode: vis == .outline, resolver,
+        toDoc: toDoc, includeLocked: includeLocked
+    )
 }
 
 /// The deepest painted leaf under (px, py) inside `elem`, as a path.
 /// Coordinates are in `elem`'s PARENT's space.
 func hitLawDeepHit(_ elem: Element, _ path: [Int], _ px: Double, _ py: Double,
-                   _ cap: Visibility, _ resolver: ElementResolver, toDoc: Transform? = nil) -> [Int]? {
-    guard let vis = hitLawBlocksHit(elem, cap) else { return nil }
+                   _ cap: Visibility, _ resolver: ElementResolver, toDoc: Transform? = nil,
+                   includeLocked: Bool = false) -> [Int]? {
+    guard let vis = hitLawBlocksHit(elem, cap, includeLocked: includeLocked) else { return nil }
     if let children = hitChildren(elem) {
         guard let (lx, ly) = hitLawToLocal(elem, px, py) else { return nil }
         let nextToDoc = hitLawComposeToDoc(toDoc, elem.transform)
         for (i, child) in children.enumerated().reversed() {
-            if let r = hitLawDeepHit(child, path + [i], lx, ly, vis, resolver, toDoc: nextToDoc) { return r }
+            if let r = hitLawDeepHit(
+                child, path + [i], lx, ly, vis, resolver,
+                toDoc: nextToDoc, includeLocked: includeLocked
+            ) { return r }
         }
         return nil
     }
-    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline, resolver, toDoc: toDoc) ? path : nil
+    return hitLawLeafPaintedHit(
+        elem, px, py, outlineMode: vis == .outline, resolver,
+        toDoc: toDoc, includeLocked: includeLocked
+    ) ? path : nil
 }
