@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Default `<mask>` regions, negative mask sizes, and `<use>` objectBoundingBox bounds (every app)
+
+Imported SVG `<mask>` elements that omit `x`, `y`, `width`, and `height` now crop to the standard `-10%`, `-10%`, `120%`, `120%` region, and masks with zero or negative width or height now hide the masked artwork instead of leaving it uncropped. Live `<use>` references now resolve their target's bounding box when clipped or masked in `objectBoundingBox` units, rather than collapsing to an empty box.
+
 ## 2026-12-25 — Chained `<clipPath>` and `<mask>` crop regions wrap transformed or masked subtrees outside (every app)
 
 **Affects:** an opened or pasted SVG whose `<clipPath>` chains another `clip-path` over a transformed or already-clipped subtree, or whose `<mask>` applies an explicit `x`/`y`/`width`/`height` crop region over `maskContentUnits="objectBoundingBox"` or a transformed child.

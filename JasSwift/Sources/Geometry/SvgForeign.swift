@@ -4373,8 +4373,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                             }
                         }
                     }
-                    let placed = tag == "linearGradient" || tag == "radialGradient"
-                        || (tag == "mask" && ["x", "y", "width", "height"].contains { node.said($0) != nil })
+                    let placed = tag == "linearGradient" || tag == "radialGradient" || tag == "mask"
                     if placed { settlePlace(node, tag, here) }
                     // A live shape's paint is its wrapper's and goes no further.
                     if node.said("data-jas-live") != nil { here.named = [:] }

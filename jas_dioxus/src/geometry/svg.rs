@@ -1116,7 +1116,7 @@ fn aabb_to_rect(b: Option<(f64, f64, f64, f64)>) -> (f64, f64, f64, f64) {
     }
 }
 
-fn transform_aabb(b: (f64, f64, f64, f64), tf: Option<&Transform>) -> (f64, f64, f64, f64) {
+fn transform_obb_aabb(b: (f64, f64, f64, f64), tf: Option<&Transform>) -> (f64, f64, f64, f64) {
     let Some(t) = tf else { return b };
     let (x0, y0, x1, y1) = b;
     let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
@@ -1232,9 +1232,9 @@ fn object_bounding_box(elem: &Element) -> (f64, f64, f64, f64) {
         if cur.visibility() == Visibility::Invisible {
             continue;
         }
-        b = transform_aabb(b, cur.common().transform.as_ref());
+        b = transform_obb_aabb(b, cur.common().transform.as_ref());
         if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = order[up].0 {
-            b = transform_aabb(b, Some(&t.matrix));
+            b = transform_obb_aabb(b, Some(&t.matrix));
         }
         boxes[up] = union_aabb(boxes[up], Some(b));
     }
@@ -5805,6 +5805,8 @@ fn text_anchor_from_attr(v: &str) -> String {
 struct SvgMaskDefs {
     clip_paths: HashMap<String, XmlNode>,
     saved_masks: HashMap<String, XmlNode>,
+    by_id: HashMap<String, XmlNode>,
+    target_aabbs: HashMap<String, Option<(f64, f64, f64, f64)>>,
     visiting_clips: Vec<String>,
     visiting_masks: Vec<String>,
 }
@@ -5822,6 +5824,7 @@ impl SvgMasksScope {
         while let Some(node) = stack.pop() {
             let tag = strip_ns(&node.tag);
             if let Some(id) = node.attrs.get("id").filter(|s| !s.is_empty()) {
+                defs.by_id.entry(id.clone()).or_insert_with(|| node.clone());
                 if tag == "clipPath" {
                     defs.clip_paths.entry(id.clone()).or_insert_with(|| node.clone());
                 } else if tag == "mask" {
@@ -6307,10 +6310,6 @@ fn resolve_mask_crop_rect(
     target: &Element,
     target_obb: Option<(f64, f64, f64, f64)>,
 ) -> Option<(f64, f64, f64, f64)> {
-    let has_explicit = ["x", "y", "width", "height"].iter().any(|k| m_node.attrs.contains_key(*k));
-    if !has_explicit {
-        return None;
-    }
     let usu = m_node.attrs.get("maskUnits").is_some_and(|v| v == "userSpaceOnUse");
     // `foreign::settle_place` made each one a number.
     let [x, y, w, h] = ["x", "y", "width", "height"]
@@ -6321,7 +6320,8 @@ fn resolve_mask_crop_rect(
         let (bx, by, bw, bh) = target_obb.unwrap_or_else(|| object_bounding_box(target));
         (bx + x * bw, by + y * bh, w * bw, h * bh)
     };
-    if rw >= 0.0 && rh >= 0.0 { Some((rx, ry, rw, rh)) } else { None }
+    // A region with no width or no height, or less than none, shows nothing of what it masks.
+    Some(if rw > 0.0 && rh > 0.0 { (rx, ry, rw, rh) } else { (rx, ry, 0.0, 0.0) })
 }
 
 fn transformed_element_bounds(elem: &Element) -> (f64, f64, f64, f64) {
@@ -6665,6 +6665,29 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
     parse_element_with_obb(root).map(|(e, _)| e)
 }
 
+fn target_aabb(target: &str) -> Option<(f64, f64, f64, f64)> {
+    let lookup: Result<Option<XmlNode>, Option<(f64, f64, f64, f64)>> = SVG_MASK_DEFS.with(|c| {
+        let mut defs = c.borrow_mut();
+        if let Some(&cached) = defs.target_aabbs.get(target) {
+            return Err(cached);
+        }
+        defs.target_aabbs.insert(target.to_string(), None);
+        Ok(defs.by_id.get(target).cloned())
+    });
+    let node = match lookup {
+        Err(cached) => return cached,
+        Ok(Some(n)) => n,
+        Ok(None) => return None,
+    };
+    let res = parse_element_with_obb(&node).and_then(|(elem, obb)| {
+        obb.map(|b| transform_obb_aabb(b, elem.common().transform.as_ref()))
+    });
+    SVG_MASK_DEFS.with(|c| {
+        c.borrow_mut().target_aabbs.insert(target.to_string(), res);
+    });
+    res
+}
+
 fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
     fn finish_with_obb(
         node: &XmlNode,
@@ -6684,7 +6707,11 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
 
     fn finish_leaf(node: &XmlNode) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
         let raw = parse_element_body(node)?;
-        let own_obb = rect_to_aabb(leaf_object_bbox(&raw));
+        let own_obb = if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = &raw {
+            target_aabb(&r.target.0).map(|b| transform_obb_aabb(b, r.transform.as_ref()))
+        } else {
+            rect_to_aabb(leaf_object_bbox(&raw))
+        };
         Some(finish_with_obb(node, raw, own_obb))
     }
 
@@ -6724,7 +6751,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                     let child = children.remove(0);
                     let c_obb = child_obbs.remove(0);
                     let own_obb = c_obb.map(|b| {
-                        transform_aabb(transform_aabb(b, child.common().transform.as_ref()), Some(&matrix))
+                        transform_obb_aabb(transform_obb_aabb(b, child.common().transform.as_ref()), Some(&matrix))
                     });
                     let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
                     t.common = CommonProps { transform: own, ..common };
@@ -6765,7 +6792,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                     let child = children.remove(0);
                     let c_obb = child_obbs.remove(0);
                     let own_obb = c_obb.map(|b| {
-                        transform_aabb(transform_aabb(b, child.common().transform.as_ref()), Some(&matrix))
+                        transform_obb_aabb(transform_obb_aabb(b, child.common().transform.as_ref()), Some(&matrix))
                     });
                     let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
                     t.common = CommonProps { transform: own, ..common };
@@ -6776,7 +6803,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                         if let Some(b) = *c_obb {
                             own_obb = union_aabb(
                                 own_obb,
-                                Some(transform_aabb(b, c.common().transform.as_ref())),
+                                Some(transform_obb_aabb(b, c.common().transform.as_ref())),
                             );
                         }
                     }
@@ -6837,7 +6864,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                     let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
                     let own_obb = src_obb.map(|b| {
-                        transform_aabb(transform_aabb(b, src_elem.common().transform.as_ref()), Some(&matrix))
+                        transform_obb_aabb(transform_obb_aabb(b, src_elem.common().transform.as_ref()), Some(&matrix))
                     });
                     let mut t = crate::geometry::live::TransformedElem::new(Rc::new(src_elem), matrix, scale_strokes);
                     t.common = CommonProps { transform: own, ..common };

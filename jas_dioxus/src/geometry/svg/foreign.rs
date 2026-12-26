@@ -3978,10 +3978,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     node.children = chosen.into_iter().collect();
                 }
                 "svg" if !is_root => open_inner_drawing(node, &mut here),
-                "linearGradient" | "radialGradient" => settle_place(node, &tag, &here),
-                "mask" if ["x", "y", "width", "height"].iter().any(|k| node.attrs.contains_key(*k)) => {
-                    settle_place(node, &tag, &here);
-                }
+                "linearGradient" | "radialGradient" | "mask" => settle_place(node, &tag, &here),
                 "text" => {
                     let (rw, rh, rf, rrf, ru, rpt, rvw, rvh, in_clip) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh, here.in_clip);
                     settle_text(node, here);

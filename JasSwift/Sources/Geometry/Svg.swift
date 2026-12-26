@@ -1138,7 +1138,7 @@ private func aabbToRect(_ b: ObbAabb?) -> GradientBBox {
     return (x0, y0, x1 - x0, y1 - y0)
 }
 
-private func transformAabb(_ b: ObbAabb, _ tf: Transform?) -> ObbAabb {
+private func transformObbAabb(_ b: ObbAabb, _ tf: Transform?) -> ObbAabb {
     guard let t = tf else { return b }
     let (x0, y0, x1, y1) = b
     let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
@@ -1232,9 +1232,9 @@ private func objectBoundingBox(_ elem: Element) -> GradientBBox {
         }
         guard let up else { break }
         guard var b = boxes[k], cur.visibility != .invisible else { continue }
-        b = transformAabb(b, cur.transform)
+        b = transformObbAabb(b, cur.transform)
         if case .live(.transformed(let t)) = order[up].0 {
-            b = transformAabb(b, t.matrix)
+            b = transformObbAabb(b, t.matrix)
         }
         boxes[up] = unionAabb(boxes[up], b)
     }
@@ -3998,9 +3998,16 @@ private func parseId(_ elem: XMLElement) -> String? {
 /// Only the exact string "true" locks: a foreign or malformed value must not
 /// silently protect artwork the artist never protected. Mirrors Rust
 /// `parse_common`.
+private enum CachedObbAabb {
+    case none
+    case some(ObbAabb)
+}
+
 private final class MaskDefsState: @unchecked Sendable {
     var clipPaths: [String: XMLElement] = [:]
     var savedMasks: [String: XMLElement] = [:]
+    var byId: [[UInt8]: XMLElement] = [:]
+    var targetAabbs: [[UInt8]: CachedObbAabb] = [:]
     var visitingClips: Set<String> = []
     var visitingMasks: Set<String> = []
 }
@@ -4022,6 +4029,8 @@ private func collectMaskDefs(_ root: XMLElement, into state: MaskDefsState) {
     while let node = stack.popLast() {
         let tag = node.localName ?? node.name ?? ""
         if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty {
+            let idBytes = Array(id.utf8)
+            if state.byId[idBytes] == nil { state.byId[idBytes] = node }
             if tag == "clipPath" {
                 if state.clipPaths[id] == nil { state.clipPaths[id] = node }
             } else if tag == "mask" {
@@ -4289,8 +4298,6 @@ private func maskHasAlphaType(_ node: XMLElement) -> Bool {
 private func resolveMaskCropRect(
     _ mNode: XMLElement, target: Element, targetObb: GradientBBox? = nil
 ) -> (Double, Double, Double, Double)? {
-    let hasExplicit = ["x", "y", "width", "height"].contains { mNode.attribute(forName: $0) != nil }
-    guard hasExplicit else { return nil }
     let usu = mNode.attribute(forName: "maskUnits")?.stringValue == "userSpaceOnUse"
     // `settlePlace` made each one a number.
     func at(_ k: String) -> Double { mNode.attribute(forName: k)?.stringValue.flatMap(parseSvgNumberStrict) ?? 0 }
@@ -4302,7 +4309,8 @@ private func resolveMaskCropRect(
         let (bx, by, bw, bh) = targetObb ?? objectBoundingBox(target)
         (rx, ry, rw, rh) = (bx + x * bw, by + y * bh, w * bw, h * bh)
     }
-    return (rw >= 0 && rh >= 0) ? (rx, ry, rw, rh) : nil
+    // A region with no width or no height, or less than none, shows nothing of what it masks.
+    return (rw > 0 && rh > 0) ? (rx, ry, rw, rh) : (rx, ry, 0, 0)
 }
 
 private func transformedElementBounds(_ elem: Element) -> (Double, Double, Double, Double) {
@@ -4541,13 +4549,37 @@ private func parseElement(_ node: XMLNode) -> Element? {
     parseElementWithObb(node)?.0
 }
 
+private func targetAabb(_ target: String) -> ObbAabb? {
+    guard let state = SvgMaskDefs.state else { return nil }
+    let key = Array(target.utf8)
+    if let cached = state.targetAabbs[key] {
+        switch cached {
+        case .none: return nil
+        case .some(let b): return b
+        }
+    }
+    state.targetAabbs[key] = .none
+    guard let node = state.byId[key] else { return nil }
+    if let (elem, obb) = parseElementWithObb(node), let b = obb {
+        let res = transformObbAabb(b, elem.transform)
+        state.targetAabbs[key] = .some(res)
+        return res
+    }
+    return nil
+}
+
 private func parseElementWithObb(_ node: XMLNode) -> (Element, ObbAabb?)? {
     guard let elem = node as? XMLElement else { return nil }
     let parsedPair: (Element, ObbAabb?)?
     if elem.localName == "g" {
         parsedPair = parseGroupElementWithObb(elem)
     } else if let body = parseElementBody(elem) {
-        parsedPair = (body, rectToAabb(leafObjectBBox(body)))
+        if case .live(.reference(let r)) = body {
+            let obb = targetAabb(r.target.id).map { transformObbAabb($0, r.instanceTransform) }
+            parsedPair = (body, obb)
+        } else {
+            parsedPair = (body, rectToAabb(leafObjectBBox(body)))
+        }
     } else {
         parsedPair = nil
     }
@@ -4585,7 +4617,7 @@ private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)
             let matrix = parseMatrixAttr(elem, "data-jas-matrix") ?? transform ?? .identity
             let own = parseMatrixAttr(elem, "data-jas-own-transform") ?? transform
             let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
-            let ownObb = srcObb.map { transformAabb(transformAabb($0, srcElem.transform), matrix) }
+            let ownObb = srcObb.map { transformObbAabb(transformObbAabb($0, srcElem.transform), matrix) }
             return (.live(.transformed(TransformedElem(
                 child: srcElem, matrix: matrix, scaleStrokes: scaleStrokes,
                 name: name, id: id, transform: own, opacity: opacity))), ownObb)
@@ -4645,7 +4677,7 @@ private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)
             own = nil
         }
         let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
-        let ownObb = childObbs[0].map { transformAabb(transformAabb($0, children[0].transform), matrix) }
+        let ownObb = childObbs[0].map { transformObbAabb(transformObbAabb($0, children[0].transform), matrix) }
         return (.live(.transformed(TransformedElem(
             child: children[0], matrix: matrix, scaleStrokes: scaleStrokes,
             name: name, id: id, transform: own, opacity: opacity))), ownObb)
@@ -4653,7 +4685,7 @@ private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)
     var ownObb: ObbAabb? = nil
     for (c, cObb) in zip(children, childObbs) {
         if let b = cObb {
-            ownObb = unionAabb(ownObb, transformAabb(b, c.transform))
+            ownObb = unionAabb(ownObb, transformObbAabb(b, c.transform))
         }
     }
     // Layer detection: only explicit inkscape:groupmode="layer"

@@ -628,6 +628,24 @@
       "expect_subtree_transform": [45.0, 0.0, 0.0, 30.0, 45.0, 37.5],
       "expect_child_count": 1,
       "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_live_copy_reference",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath><g id=\"src\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"#c03020\" stroke=\"#2060d0\" stroke-width=\"20\"/></g></defs><use id=\"t\" href=\"#src\" x=\"10\" y=\"5\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_live_copy_with_target_and_instance_transform",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath><g id=\"src\" transform=\"translate(20, 10)\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"#c03020\" stroke=\"#2060d0\" stroke-width=\"20\"/></g></defs><use id=\"t\" href=\"#src\" data-jas-instance-transform=\"matrix(1,0,0,1,10,5)\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 52.5, 26.25],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
     }
   ]
 }
