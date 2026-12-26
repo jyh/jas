@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from dataclasses import dataclass, replace as dreplace
+from dataclasses import dataclass
 
 from algorithms.boolean import (
     boolean_exclude,
@@ -105,11 +105,27 @@ def _frontmost_paint(frontmost: Element):
     )
 
 
-def _replace_layer_children(doc, layer_idx: int, new_children: tuple):
-    layer = doc.layers[layer_idx]
-    new_layer = dreplace(layer, children=tuple(new_children))
-    new_layers = doc.layers[:layer_idx] + (new_layer,) + doc.layers[layer_idx + 1:]
-    return dreplace(doc, layers=tuple(new_layers))
+def _insert_at(doc, path: tuple[int, ...], elements: tuple):
+    """[elements] into the parent of [path], from its place on, at any depth."""
+    at, i = path[:-1], path[-1]
+    parent = doc.get_element(at)
+    return doc.replace_element(at, dataclasses.replace(
+        parent, children=parent.children[:i] + tuple(elements) + parent.children[i:]))
+
+
+def _placed(paths: list[tuple[int, ...]], counts: list[int]) -> frozenset[ElementSelection]:
+    """Where the parts of each compound stand: each earlier compound shifted
+    what follows it IN ITS PARENT, a later compound or a group that holds one,
+    by (its part count - 1)."""
+    placed = []
+    for k, path in enumerate(paths):
+        at = list(path)
+        for (*parent, last), n in zip(paths[:k], counts):
+            d = len(parent)
+            if path[:d] == tuple(parent) and len(path) > d and path[d] > last:
+                at[d] += n - 1
+        placed += [ElementSelection.all((*at[:-1], at[-1] + j)) for j in range(counts[k])]
+    return frozenset(placed)
 
 
 # ── Make ────────────────────────────────────────────────────────
@@ -161,17 +177,18 @@ def apply_make_compound_shape(model, operation: CompoundOperation = CompoundOper
     # Delete selected elements in reverse order.
     for p in reversed(paths):
         new_doc = new_doc.delete_element(p)
+    # Into the operands' OWN parent, where the first of them stood.
     insert_path = paths[0]
-    layer_idx, child_idx = insert_path[0], insert_path[1]
-    layer = new_doc.layers[layer_idx]
-    new_children = (
-        layer.children[:child_idx] + (compound,) + layer.children[child_idx:]
-    )
-    new_doc = _replace_layer_children(new_doc, layer_idx, new_children)
+    new_doc = _insert_at(new_doc, insert_path, (compound,))
+    from document.op_apply import PathRemap
     new_doc = dataclasses.replace(
         new_doc, selection=frozenset([ElementSelection.all(insert_path)])
     )
-    model.edit_document(new_doc)
+    steps = [PathRemap.delete(p) for p in reversed(paths)]
+    steps.append(PathRemap.insert(insert_path[:-1], insert_path[-1]))
+    model.edit_document_with_remap(new_doc, PathRemap.sequence(steps))
+
+
 def apply_compound_creation(model, op_name: str) -> None:
     """Alt/Option+click variant on the four Shape Mode buttons.
     Creates a live compound shape with the chosen [op_name] instead
@@ -204,43 +221,23 @@ def apply_release_compound_shape(model) -> None:
             cs_paths.append(es.path)
     if not cs_paths:
         return
-    cs_paths.sort()
-    orig_doc = doc
+    cs_paths = sorted(set(cs_paths))
+    counts: list[int] = []
     new_doc = doc
+    from document.op_apply import PathRemap
+    steps: list[PathRemap] = []
     for cs_path in reversed(cs_paths):
-        elem = new_doc.get_element(cs_path)
-        if not isinstance(elem, CompoundShape):
-            continue
-        operands = elem.operands
-        new_doc = new_doc.delete_element(cs_path)
-        layer_idx, child_idx = cs_path[0], cs_path[1]
-        layer = new_doc.layers[layer_idx]
-        new_children = (
-            layer.children[:child_idx] + operands + layer.children[child_idx:]
-        )
-        new_doc = _replace_layer_children(new_doc, layer_idx, new_children)
+        operands = new_doc.get_element(cs_path).operands
+        counts.append(len(operands))
+        new_doc = _insert_at(new_doc.delete_element(cs_path), cs_path, operands)
+        steps.append(PathRemap.delete(cs_path))
+        for j in range(len(operands)):
+            steps.append(PathRemap.insert(cs_path[:-1], cs_path[-1] + j))
 
-    # Build selection of released operands (forward pass).
-    new_selection: set[ElementSelection] = set()
-    offset = 0
-    for cs_path in cs_paths:
-        orig = orig_doc.get_element(cs_path)
-        if not isinstance(orig, CompoundShape):
-            continue
-        n = len(orig.operands)
-        layer_idx = cs_path[0]
-        child_idx = cs_path[1] + offset
-        for j in range(n):
-            path = (layer_idx, child_idx + j)
-            try:
-                new_doc.get_element(path)
-                new_selection.add(ElementSelection.all(path))
-            except (IndexError, ValueError):
-                pass
-        offset += n - 1
+    new_doc = dataclasses.replace(new_doc, selection=_placed(cs_paths, counts[::-1]))
+    model.edit_document_with_remap(new_doc, PathRemap.sequence(steps))
 
-    new_doc = dataclasses.replace(new_doc, selection=frozenset(new_selection))
-    model.edit_document(new_doc)
+
 # ── Destructive boolean operations ──────────────────────────────
 
 def _polygon_from_ring(ring, fill, stroke, opacity, transform, locked, visibility):
@@ -436,11 +433,16 @@ def apply_destructive_boolean(
     # Into the operands' OWN parent, where the first of them stood, at any
     # depth: a product made inside a group stays in the group (as in the apps).
     at, i = paths[0][:-1], paths[0][-1]
-    parent = new_doc.get_element(at)
-    new_doc = new_doc.replace_element(at, dataclasses.replace(
-        parent, children=parent.children[:i] + tuple(new_elements) + parent.children[i:]))
-    model.edit_document(dataclasses.replace(new_doc, selection=frozenset(
-        ElementSelection.all(at + (i + n,)) for n in range(len(new_elements)))))
+    new_doc = _insert_at(new_doc, paths[0], tuple(new_elements))
+    from document.op_apply import PathRemap
+    steps = [PathRemap.delete(p) for p in reversed(paths)]
+    for n in range(len(new_elements)):
+        steps.append(PathRemap.insert(at, i + n))
+    model.edit_document_with_remap(
+        dataclasses.replace(new_doc, selection=frozenset(
+            ElementSelection.all(at + (i + n,)) for n in range(len(new_elements)))),
+        PathRemap.sequence(steps),
+    )
 
 
 # ── Expand ──────────────────────────────────────────────────────
@@ -464,42 +466,23 @@ def apply_expand_compound_shape(model) -> None:
             cs_paths.append(es.path)
     if not cs_paths:
         return
-    cs_paths.sort()
+    cs_paths = sorted(set(cs_paths))
+    from document.op_apply import PathRemap
+    steps: list[PathRemap] = []
     expanded_counts: list[int] = []
     new_doc = doc
     for cs_path in reversed(cs_paths):
-        elem = new_doc.get_element(cs_path)
-        if not isinstance(elem, CompoundShape):
-            expanded_counts.append(0)
-            continue
-        expanded = tuple(elem.expand(DEFAULT_PRECISION))
+        expanded = tuple(new_doc.get_element(cs_path).expand(DEFAULT_PRECISION))
         expanded_counts.append(len(expanded))
-        new_doc = new_doc.delete_element(cs_path)
-        layer_idx, child_idx = cs_path[0], cs_path[1]
-        layer = new_doc.layers[layer_idx]
-        new_children = (
-            layer.children[:child_idx] + expanded + layer.children[child_idx:]
-        )
-        new_doc = _replace_layer_children(new_doc, layer_idx, new_children)
-    expanded_counts.reverse()  # forward order
+        new_doc = _insert_at(new_doc.delete_element(cs_path), cs_path, expanded)
+        steps.append(PathRemap.delete(cs_path))
+        for j in range(len(expanded)):
+            steps.append(PathRemap.insert(cs_path[:-1], cs_path[-1] + j))
 
-    # Build selection of expanded polygons.
-    new_selection: set[ElementSelection] = set()
-    offset = 0
-    for cs_path, n in zip(cs_paths, expanded_counts):
-        layer_idx = cs_path[0]
-        child_idx = cs_path[1] + offset
-        for j in range(n):
-            path = (layer_idx, child_idx + j)
-            try:
-                new_doc.get_element(path)
-                new_selection.add(ElementSelection.all(path))
-            except (IndexError, ValueError):
-                pass
-        offset += n - 1
+    new_doc = dataclasses.replace(new_doc, selection=_placed(cs_paths, expanded_counts[::-1]))
+    model.edit_document_with_remap(new_doc, PathRemap.sequence(steps))
 
-    new_doc = dataclasses.replace(new_doc, selection=frozenset(new_selection))
-    model.edit_document(new_doc)
+
 # ── Repeat + Reset ──────────────────────────────────────────────
 
 # Op names whose "_compound" suffix indicates a compound-creating

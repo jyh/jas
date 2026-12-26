@@ -124,8 +124,10 @@ def hit_test(x: float, y: float, root=None):
     return None
 
 
-def hit_test_deep(x: float, y: float):
-    """Recurse into groups; returns the path of the deepest painted leaf."""
+def hit_test_deep(x: float, y: float, *, include_locked: bool = False):
+    """Recurse into groups; returns the path of the deepest painted leaf.
+    With ``include_locked=True`` (Eyedropper source sampling, row 896), locked
+    elements and containers remain hittable while hidden ones stay excluded."""
     from geometry.live import DocResolver
     from workspace_interpreter import hit_law
     if _current is None:
@@ -133,7 +135,10 @@ def hit_test_deep(x: float, y: float):
     layers = _current.layers
     resolver = DocResolver(_current)
     for li in range(len(layers) - 1, -1, -1):
-        r = hit_law.deep_hit(layers[li], [li], x, y, _layer_cap(), resolver)
+        r = hit_law.deep_hit(
+            layers[li], [li], x, y, _layer_cap(), resolver,
+            include_locked=include_locked,
+        )
         if r is not None:
             return r
     return None

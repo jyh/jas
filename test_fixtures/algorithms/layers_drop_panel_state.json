@@ -1,0 +1,240 @@
+{
+  "description": "Row 891 (v2): Layers panel path-keyed state (collapsed rows, isolation stack, row being renamed, panel selection) carried through PathRemap in one seam (apply_focus_remaps_and_watch / applyFocusRemaps / _apply_focus_remaps) across drop, delete, group, ungroup, undo, and redo. A deleted group comes back open after an undo.",
+  "setup_svg": "layers_drop.svg",
+  "cases": [
+    {
+      "name": "collapsed_follows_shifted_siblings",
+      "dragged": [[1, 0]],
+      "row": [0, 0],
+      "at": 0.9,
+      "before": {
+        "collapsed": [[0, 1], [0, 2]],
+        "isolation_stack": [],
+        "renaming": null,
+        "panel_selection": [[1, 0]]
+      },
+      "after": {
+        "collapsed": [[0, 2], [0, 3]],
+        "isolation_stack": [],
+        "renaming": null,
+        "panel_selection": [[0, 0]]
+      }
+    },
+    {
+      "name": "collapsed_follows_moved_group",
+      "dragged": [[0, 1]],
+      "row": [1],
+      "at": 0.5,
+      "before": {
+        "collapsed": [[0, 1]],
+        "isolation_stack": [],
+        "renaming": null,
+        "panel_selection": [[0, 1]]
+      },
+      "after": {
+        "collapsed": [[1, 1]],
+        "isolation_stack": [],
+        "renaming": null,
+        "panel_selection": [[1, 1]]
+      }
+    },
+    {
+      "name": "isolation_stack_follows_shifted_and_moved",
+      "dragged": [[1]],
+      "row": [0],
+      "at": 0.9,
+      "before": {
+        "collapsed": [],
+        "isolation_stack": [[0], [0, 1]],
+        "renaming": null,
+        "panel_selection": [[1]]
+      },
+      "after": {
+        "collapsed": [],
+        "isolation_stack": [[1], [1, 1]],
+        "renaming": null,
+        "panel_selection": [[0]]
+      }
+    },
+    {
+      "name": "renaming_row_follows_shifted_target",
+      "dragged": [[1, 0]],
+      "row": [0, 0],
+      "at": 0.9,
+      "before": {
+        "collapsed": [],
+        "isolation_stack": [],
+        "renaming": [0, 1],
+        "panel_selection": [[1, 0]]
+      },
+      "after": {
+        "collapsed": [],
+        "isolation_stack": [],
+        "renaming": [0, 2],
+        "panel_selection": [[0, 0]]
+      }
+    },
+    {
+      "name": "panel_selection_keeps_member_beside_its_group",
+      "dragged": [[0, 1], [0, 1, 0]],
+      "row": [1],
+      "at": 0.5,
+      "before": {
+        "collapsed": [],
+        "isolation_stack": [],
+        "renaming": null,
+        "panel_selection": [[0, 1], [0, 1, 0]]
+      },
+      "after": {
+        "collapsed": [],
+        "isolation_stack": [],
+        "renaming": null,
+        "panel_selection": [[1, 1], [1, 1, 0]]
+      }
+    }
+  ],
+  "op_cases": [
+    {
+      "name": "delete_sibling_below_collapsed_group",
+      "op": {"op": "delete_at", "path": [0, 0]},
+      "before": {
+        "collapsed": [[0, 1], [0, 2]],
+        "isolation_stack": [[0], [0, 1]],
+        "renaming": [0, 1, 0],
+        "panel_selection": [[0, 0], [0, 1]]
+      },
+      "after": {
+        "collapsed": [[0, 0], [0, 1]],
+        "isolation_stack": [[0], [0, 0]],
+        "renaming": [0, 0, 0],
+        "panel_selection": [[0, 0]]
+      }
+    },
+    {
+      "name": "delete_group_holding_renamed_row",
+      "op": {"op": "delete_at", "path": [0, 1]},
+      "before": {
+        "collapsed": [[0, 1], [0, 2]],
+        "isolation_stack": [[0], [0, 1]],
+        "renaming": [0, 1, 0],
+        "panel_selection": [[0, 1], [0, 1, 0], [0, 2]]
+      },
+      "after": {
+        "collapsed": [[0, 1]],
+        "isolation_stack": [[0]],
+        "renaming": null,
+        "panel_selection": [[0, 1]]
+      }
+    },
+    {
+      "name": "group_two_rows_below_collapsed_and_renaming",
+      "op": {"op": "wrap_in_group", "paths": [[0, 0], [0, 1]]},
+      "before": {
+        "collapsed": [[0, 1], [0, 2]],
+        "isolation_stack": [[0], [0, 2]],
+        "renaming": [0, 2, 0],
+        "panel_selection": [[0, 0], [0, 1], [0, 2]]
+      },
+      "after": {
+        "collapsed": [[0, 0, 1], [0, 1]],
+        "isolation_stack": [[0], [0, 1]],
+        "renaming": [0, 1, 0],
+        "panel_selection": [[0, 0, 0], [0, 0, 1], [0, 1]]
+      }
+    },
+    {
+      "name": "ungroup_pair_below_collapsed_inner",
+      "op": {"op": "unpack_group_at", "path": [0, 1]},
+      "before": {
+        "collapsed": [[0, 1], [0, 2]],
+        "isolation_stack": [[0], [0, 1]],
+        "renaming": [0, 1, 1],
+        "panel_selection": [[0, 1], [0, 1, 0], [0, 2]]
+      },
+      "after": {
+        "collapsed": [[0, 3]],
+        "isolation_stack": [[0]],
+        "renaming": [0, 2],
+        "panel_selection": [[0, 1], [0, 3]]
+      }
+    },
+    {
+      "name": "ungroup_cuts_isolation_stack_at_gone_entry",
+      "setup_ops": [
+        {"op": "wrap_in_group", "paths": [[0, 1], [0, 2]]}
+      ],
+      "op": {"op": "unpack_group_at", "path": [0, 1]},
+      "before": {
+        "collapsed": [[0, 1], [0, 1, 1]],
+        "isolation_stack": [[0], [0, 1], [0, 1, 1]],
+        "renaming": [0, 1, 0, 1],
+        "panel_selection": [[0, 1], [0, 1, 0], [0, 1, 1]]
+      },
+      "after": {
+        "collapsed": [[0, 2]],
+        "isolation_stack": [[0]],
+        "renaming": [0, 1, 1],
+        "panel_selection": [[0, 1], [0, 2]]
+      }
+    },
+    {
+      "name": "undo_redo_of_drop",
+      "dragged": [[0, 1], [0, 1, 0]],
+      "row": [1],
+      "at": 0.5,
+      "before": {
+        "collapsed": [[0, 1], [0, 2]],
+        "isolation_stack": [[0], [0, 1]],
+        "renaming": [0, 1, 0],
+        "panel_selection": [[0, 1], [0, 1, 0]]
+      },
+      "after": {
+        "collapsed": [[0, 1], [1, 1]],
+        "isolation_stack": [[0], [1, 1]],
+        "renaming": [1, 1, 0],
+        "panel_selection": [[1, 1], [1, 1, 0]]
+      },
+      "after_undo": {
+        "collapsed": [[0, 1], [0, 2]],
+        "isolation_stack": [[0], [0, 1]],
+        "renaming": [0, 1, 0],
+        "panel_selection": [[0, 1], [0, 1, 0]]
+      },
+      "after_redo": {
+        "collapsed": [[0, 1], [1, 1]],
+        "isolation_stack": [[0], [1, 1]],
+        "renaming": [1, 1, 0],
+        "panel_selection": [[1, 1], [1, 1, 0]]
+      }
+    },
+    {
+      "name": "undo_redo_of_delete",
+      "note": "A deleted group comes back open after an undo; its rename stays closed and its dropped isolation/selection entries do not reappear, while surviving siblings shift back to their pre-delete paths.",
+      "op": {"op": "delete_at", "path": [0, 1]},
+      "before": {
+        "collapsed": [[0, 1], [0, 2]],
+        "isolation_stack": [[0], [0, 1]],
+        "renaming": [0, 1, 0],
+        "panel_selection": [[0, 1], [0, 2]]
+      },
+      "after": {
+        "collapsed": [[0, 1]],
+        "isolation_stack": [[0]],
+        "renaming": null,
+        "panel_selection": [[0, 1]]
+      },
+      "after_undo": {
+        "collapsed": [[0, 2]],
+        "isolation_stack": [[0]],
+        "renaming": null,
+        "panel_selection": [[0, 2]]
+      },
+      "after_redo": {
+        "collapsed": [[0, 1]],
+        "isolation_stack": [[0]],
+        "renaming": null,
+        "panel_selection": [[0, 1]]
+      }
+    }
+  ]
+}

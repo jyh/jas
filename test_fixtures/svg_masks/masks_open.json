@@ -203,6 +203,53 @@
       "target_id": "t",
       "expect_subtree_kind": "rect",
       "expect_crop_rect": [24.0, 10.5, 72.0, 54.0]
+    },
+    {
+      "name": "mask_obb_content_units_kept_live_reference",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><rect id=\"dot\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"rgb(0,0,255)\"/><mask id=\"m\" maskContentUnits=\"objectBoundingBox\"><rect x=\"0.15\" y=\"0.15\" width=\"0.6\" height=\"0.6\" fill=\"#ffffff\"/></mask></defs><g id=\"t\" data-jas-live=\"reference\" data-jas-target=\"dot\" data-jas-own-fill=\"{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.5,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;opacity&quot;:1.0}\" mask=\"url(#m)\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,128,0)\" stroke=\"#2060d0\" stroke-width=\"20\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1
+    },
+    {
+      "name": "mask_default_region_kept_live_reference",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"240\" height=\"160\" fill=\"#ffffff\"/></mask></defs><g id=\"t\" data-jas-live=\"reference\" data-jas-target=\"dot\" mask=\"url(#m)\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,128,0)\" stroke=\"#2060d0\" stroke-width=\"20\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "rect",
+      "expect_crop_rect": [24.0, 10.5, 72.0, 54.0]
+    },
+    {
+      "name": "mask_obb_content_units_kept_live_generated",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskContentUnits=\"objectBoundingBox\"><rect x=\"0.15\" y=\"0.15\" width=\"0.6\" height=\"0.6\" fill=\"#ffffff\"/></mask></defs><g id=\"t\" data-jas-live=\"generated\" data-jas-concept=\"regular_polygon\" data-jas-params=\"{&quot;radius&quot;:30.0,&quot;sides&quot;:6.0}\" fill=\"rgb(240,180,0)\" mask=\"url(#m)\"><path d=\"M40,20 L120,20 L120,80 L40,80 Z\" fill=\"rgb(240,180,0)\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1
+    },
+    {
+      "name": "mask_obb_content_units_kept_live_recorded",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskContentUnits=\"objectBoundingBox\"><rect x=\"0.15\" y=\"0.15\" width=\"0.6\" height=\"0.6\" fill=\"#ffffff\"/></mask></defs><g id=\"t\" data-jas-live=\"recorded\" data-jas-inputs=\"dot\" data-jas-ops=\"[{&quot;op&quot;:&quot;copy&quot;,&quot;params&quot;:{&quot;dx&quot;:0.0,&quot;dy&quot;:0.0,&quot;from&quot;:[&quot;dot&quot;]},&quot;targets&quot;:[]}]\" fill=\"rgb(0,160,160)\" mask=\"url(#m)\"><path d=\"M40,20 L120,20 L120,80 L40,80 Z\" fill=\"rgb(0,160,160)\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1
+    },
+    {
+      "name": "mask_obb_content_units_kept_live_empty_has_no_box",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><rect id=\"dot\" x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,0,255)\"/><mask id=\"m\" maskContentUnits=\"objectBoundingBox\"><rect x=\"0.15\" y=\"0.15\" width=\"0.6\" height=\"0.6\" fill=\"#ffffff\"/></mask></defs><g id=\"t\" data-jas-live=\"reference\" data-jas-target=\"dot\" mask=\"url(#m)\"></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_no_transform": true,
+      "expect_child_count": 0
+    },
+    {
+      "name": "mask_obb_content_units_group_around_kept_live_and_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskContentUnits=\"objectBoundingBox\"><rect x=\"0.15\" y=\"0.15\" width=\"0.6\" height=\"0.6\" fill=\"#ffffff\"/></mask></defs><g id=\"t\" mask=\"url(#m)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,128,0)\"/></g><rect x=\"100\" y=\"100\" width=\"40\" height=\"40\" fill=\"rgb(255,0,0)\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [97.5, 0.0, 0.0, 97.5, 7.5, 7.5],
+      "expect_child_count": 1
     }
   ]
 }

@@ -519,8 +519,8 @@ pub(crate) fn commit_layer_rename(st: &mut crate::workspace::app_state::AppState
         return;
     }
     let val = st
-        .panel_view_mut()
-        .and_then(|v| v.layers_rename_draft.take())
+        .layers_rename_draft_mut()
+        .and_then(|d| d.take())
         .unwrap_or_else(|| initial.to_string());
     if let Some(tab) = st.tab_mut() {
         tab.model.begin_txn();
@@ -531,8 +531,8 @@ pub(crate) fn commit_layer_rename(st: &mut crate::workspace::app_state::AppState
         tab.model.set_document(doc);
         tab.model.commit_txn();
     }
-    if let Some(v) = st.panel_view_mut() {
-        v.layers_renaming = None;
+    if let Some(ren) = st.layers_renaming_mut() {
+        *ren = None;
     }
 }
 
@@ -1292,8 +1292,8 @@ pub(crate) fn apply_set_panel_state_with_ctx(
         // entry that is not a path is dropped. Anything but a list writes nothing.
         if let Some(items) = resolved.as_array() {
             let paths = items.iter().filter_map(json_index_path).collect();
-            if let Some(sel) = st.panel_selections_mut() {
-                sel.layers = paths;
+            if let Some(sel) = st.layers_panel_selection_mut() {
+                *sel = paths;
             }
         }
         return;
@@ -1643,15 +1643,16 @@ fn apply_typed_panel_slot(
         // tree draws them. An entry that is not a path is dropped.
         ("layers_panel_content", "collapsed_paths") => {
             if let Some(items) = resolved.as_array() {
-                if let Some(v) = st.panel_view_mut() {
-                    v.layers_collapsed = items.iter().filter_map(json_index_path).collect();
+                if let Some(collapsed) = st.layers_collapsed_mut() {
+                    *collapsed = items.iter().filter_map(json_index_path).collect();
                 }
             }
             true
         }
         ("layers_panel_content", "renaming_element") => {
-            if let Some(v) = st.panel_view_mut() {
-                v.layers_renaming = json_index_path(resolved);
+            if let Some(tab) = st.tab_mut() {
+                tab.model.layers_renaming = json_index_path(resolved);
+                tab.model.layers_rename_draft = None;
             }
             true
         }
@@ -8924,8 +8925,8 @@ fn layers_drag_over(st: &mut crate::workspace::app_state::AppState, row: &[usize
         return false;
     }
     if !st.layers_panel_selection().contains(&source) {
-        if let Some(sel) = st.panel_selections_mut() {
-            sel.layers = vec![source];
+        if let Some(sel) = st.layers_panel_selection_mut() {
+            *sel = vec![source];
         }
     }
     let filtering = !st.layers_search_query.is_empty() || !st.layers_type_filter.is_empty();
@@ -8952,15 +8953,12 @@ fn layers_drop_rows(st: &mut crate::workspace::app_state::AppState) {
     let Some((_, to)) = st.layers_drag_target.take().filter(|(_, l)| l.refused.is_none()) else { return };
     let paths = st.layers_panel_selection().to_vec();
     let Some(tab) = st.tab_mut() else { return };
-    let Move::Moved(_, landed) = moved(tab.model.document(), &paths, &to.parent, to.index) else { return };
+    let Move::Moved(_, _) = moved(tab.model.document(), &paths, &to.parent, to.index) else { return };
     tab.model.with_txn(|m| {
         m.name_txn("move_elements");
         let _ = crate::document::op_apply::op_apply(m, &serde_json::json!({
             "op": "move_elements", "paths": paths, "parent": to.parent, "index": to.index}));
     });
-    if let Some(sel) = st.panel_selections_mut() {
-        sel.layers = landed;
-    }
 }
 
 /// What the tree draws while rows are dragged over it.
@@ -9917,20 +9915,20 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                                 let clicked_idx = all_paths.iter().position(|pp| *pp == p);
                                 if let (Some(a_idx), Some(c_idx)) = (anchor_idx, clicked_idx) {
                                     let (lo, hi) = if a_idx <= c_idx { (a_idx, c_idx) } else { (c_idx, a_idx) };
-                                    if let Some(sel) = st.panel_selections_mut() {
-                                        sel.layers = all_paths[lo..=hi].to_vec();
+                                    if let Some(sel) = st.layers_panel_selection_mut() {
+                                        *sel = all_paths[lo..=hi].to_vec();
                                     }
                                 }
                             } else if meta {
-                                if let Some(sel) = st.panel_selections_mut() {
-                                    if let Some(idx) = sel.layers.iter().position(|pp| *pp == p) {
-                                        sel.layers.remove(idx);
+                                if let Some(sel) = st.layers_panel_selection_mut() {
+                                    if let Some(idx) = sel.iter().position(|pp| *pp == p) {
+                                        sel.remove(idx);
                                     } else {
-                                        sel.layers.push(p);
+                                        sel.push(p);
                                     }
                                 }
-                            } else if let Some(sel) = st.panel_selections_mut() {
-                                sel.layers = vec![p];
+                            } else if let Some(sel) = st.layers_panel_selection_mut() {
+                                *sel = vec![p];
                             }
                             if let Some(v) = st.panel_view_mut() {
                                 v.layers_context_menu = None;
@@ -10080,8 +10078,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                                 let open = Closure::once(move || {
                                     let mut st = a.borrow_mut();
                                     if layers_drag_is_into(&st, &p) {
-                                        if let Some(v) = st.panel_view_mut() {
-                                            v.layers_collapsed.remove(&p);
+                                        if let Some(collapsed) = st.layers_collapsed_mut() {
+                                            collapsed.remove(&p);
                                         }
                                         drop(st);
                                         rev += 1;
@@ -10168,8 +10166,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                             let mut st = a.borrow_mut();
                             // Make the target container the panel selection
                             // so enter_isolation_mode resolves to it.
-                            if let Some(sel) = st.panel_selections_mut() {
-                                sel.layers = vec![p];
+                            if let Some(sel) = st.layers_panel_selection_mut() {
+                                *sel = vec![p];
                             }
                             let params = serde_json::Map::new();
                             dispatch_action("enter_isolation_mode", &params, &mut st);
@@ -10238,11 +10236,11 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                                                 let a = twirl_app.clone();
                                                 spawn(async move {
                                                     let mut st = a.borrow_mut();
-                                                    if let Some(v) = st.panel_view_mut() {
-                                                        if v.layers_collapsed.contains(&p) {
-                                                            v.layers_collapsed.remove(&p);
+                                                    if let Some(collapsed) = st.layers_collapsed_mut() {
+                                                        if collapsed.contains(&p) {
+                                                            collapsed.remove(&p);
                                                         } else {
-                                                            v.layers_collapsed.insert(p);
+                                                            collapsed.insert(p);
                                                         }
                                                     }
                                                     twirl_rev += 1;
@@ -10298,8 +10296,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                                             oninput: {
                                                 let a = confirm_app.clone();
                                                 move |evt: Event<FormData>| {
-                                                    if let Some(v) = a.borrow_mut().panel_view_mut() {
-                                                        v.layers_rename_draft = Some(evt.value());
+                                                    if let Some(draft) = a.borrow_mut().layers_rename_draft_mut() {
+                                                        *draft = Some(evt.value());
                                                     }
                                                 }
                                             },
@@ -10317,9 +10315,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                                                     let a = cancel_app.clone();
                                                     spawn(async move {
                                                         let mut st = a.borrow_mut();
-                                                        if let Some(v) = st.panel_view_mut() {
-                                                            v.layers_renaming = None;
-                                                            v.layers_rename_draft = None;
+                                                        if let Some(tab) = st.tab_mut() {
+                                                            tab.model.layers_renaming = None;
+                                                            tab.model.layers_rename_draft = None;
                                                         }
                                                         cancel_rev += 1;
                                                     });
@@ -10362,8 +10360,10 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                                                     let p = name_path.clone();
                                                     let a = name_app.clone();
                                                     spawn(async move {
-                                                        if let Some(v) = a.borrow_mut().panel_view_mut() {
-                                                            v.layers_renaming = Some(p.clone());
+                                                        let mut st = a.borrow_mut();
+                                                        if let Some(tab) = st.tab_mut() {
+                                                            tab.model.layers_renaming = Some(p.clone());
+                                                            tab.model.layers_rename_draft = None;
                                                         }
                                                         name_rev += 1;
                                                         schedule_focus_rename_input(&p);
@@ -11111,23 +11111,23 @@ mod hue_strip_tests {
 
 
 /// Row 78: the Layers reveal, run only when the canvas selection CHANGED
-/// since it last ran in the shown document (`TabPanelView::layers_reveal_seen`). The law is actions.yaml
+/// since it last ran in the shown document (`Model::layers_reveal_seen`). The law is actions.yaml
 /// `scroll_to_selected`'s: every strict ancestor of a selected path opens, a
 /// selected container itself stays collapsed. Re-running it on every render
 /// reopened a group the user had just collapsed. Swift runs the same law from
 /// its Model's document setter; moving this call out of the render is row 78
 /// step 3.
 pub(crate) fn reveal_layers_selection_if_changed(st: &mut crate::workspace::app_state::AppState, selected_paths: &[Vec<usize>]) {
-    let Some(v) = st.panel_view_mut() else { return; };
-    if v.layers_reveal_seen.as_deref() == Some(selected_paths) {
+    let Some(tab) = st.tab_mut() else { return; };
+    if tab.model.layers_reveal_seen.as_deref() == Some(selected_paths) {
         return;
     }
     for p in selected_paths {
         for i in 1..p.len() {
-            v.layers_collapsed.remove(&p[..i].to_vec());
+            tab.model.layers_collapsed.remove(&p[..i].to_vec());
         }
     }
-    v.layers_reveal_seen = Some(selected_paths.to_vec());
+    tab.model.layers_reveal_seen = Some(selected_paths.to_vec());
 }
 #[cfg(test)]
 mod tests {
@@ -13612,7 +13612,7 @@ mod tests {
             ("B".into(), Visibility::Preview, false),
         ]);
         // Select the second layer (path [1]) so duplicate inserts one clone.
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -13665,7 +13665,7 @@ mod tests {
         let mut st = make_state_with_layers(vec![
             ("Layer 1".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![];
+        *st.layers_panel_selection_mut().unwrap() = vec![];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -13814,7 +13814,7 @@ mod tests {
             ("C".into(), Visibility::Preview, false),
         ]);
         // Select top-level layers 0 and 2 (paths [0] and [2]).
-        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![0], vec![2]];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -13890,7 +13890,7 @@ mod tests {
         assert_eq!(resolved_name_before, "Layer 3",
             "with Layer 1 + Layer 2 present, next_layer_name resolves to Layer 3");
 
-        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![0], vec![1]];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -13961,7 +13961,7 @@ mod tests {
             st.tabs[st.active_tab].model.set_document_for_test(new_doc);
         }
         // Select the group (path [1]).
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         let pre_doc = st.tabs[st.active_tab].model.document().clone();
         let before = st.tabs[st.active_tab].model.journal().len();
 
@@ -14223,7 +14223,7 @@ mod tests {
             ("B".into(), Visibility::Preview, false),
             ("C".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![0], vec![2]];
         let params = serde_json::Map::new();
         dispatch_action("delete_layer_selection", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -14247,7 +14247,7 @@ mod tests {
             ("B".into(), Visibility::Preview, false),
             ("C".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![0], vec![2]];
         let before = st.tabs[st.active_tab].model.journal().len();
         dispatch_action("delete_layer_selection", &serde_json::Map::new(), &mut st);
         let model = &st.tabs[st.active_tab].model;
@@ -14266,7 +14266,7 @@ mod tests {
         crate::workspace::menu_native::make_instance(&mut m);
         crate::document::controller::Controller::set_selection(&mut m, vec![]);
         st.tabs[st.active_tab].model.set_document_for_test(m.document().clone());
-        st.panel_selections_mut().unwrap().layers = panel_sel;
+        *st.layers_panel_selection_mut().unwrap() = panel_sel;
         st
     }
 
@@ -14349,7 +14349,7 @@ mod tests {
         let mut new_doc = st.tabs[st.active_tab].model.document().clone();
         new_doc.layers = vec![layer_a, group, layer_b];
         st.tabs[st.active_tab].model.set_document_for_test(new_doc);
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("flatten_artwork", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -14371,7 +14371,7 @@ mod tests {
             ("Layer 2".into(), Visibility::Preview, false),
             ("Layer 3".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![0], vec![2]];
         let params = serde_json::Map::new();
         dispatch_action("collect_in_new_layer", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -14400,7 +14400,7 @@ mod tests {
             ("B".into(), Visibility::Preview, false),
             ("C".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![vec![0], vec![2]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![0], vec![2]];
         let params = serde_json::Map::new();
         dispatch_action("new_group", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -14435,7 +14435,7 @@ mod tests {
         let mut st = state_with_the_drop_drawing();
         let steps = undo_steps(&st);
         // The door is pressed while the wall is the selected row: it becomes the one.
-        st.panel_selections_mut().unwrap().layers = vec![vec![0, 0]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![0, 0]];
         st.layers_drag_source = Some(vec![1, 0]);
         assert!(!layers_drag_over(&mut st, &[1, 0], 0.9), "a press inside its own row is no drag");
         assert_eq!(st.layers_panel_selection(), &[vec![0, 0]], "nor does it select");
@@ -14456,12 +14456,205 @@ mod tests {
         assert_eq!(model.journal().last().unwrap().ops[0].op, "move_elements");
     }
 
+    /// Row 891 (v2): collapsed rows, isolation stack, row being renamed, and
+    /// panel selection follow their rows through drop, delete, group, ungroup,
+    /// undo, and redo via `Model::apply_focus_remaps_and_watch`
+    /// (`algorithms/layers_drop_panel_state.json`).
+    #[test]
+    fn every_layers_drop_panel_state_case_of_the_shared_corpus() {
+        let corpus: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../test_fixtures/algorithms/layers_drop_panel_state.json"
+        ))
+        .unwrap();
+        assert_eq!(corpus["setup_svg"], "layers_drop.svg");
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 5, "{} cases", cases.len());
+        let op_cases = corpus["op_cases"].as_array().unwrap();
+        assert!(op_cases.len() >= 7, "{} op_cases", op_cases.len());
+        let paths_of = |v: &serde_json::Value| -> Vec<Vec<usize>> {
+            serde_json::from_value(v.clone()).unwrap()
+        };
+        let seed_state = |st: &mut AppState, before: &serde_json::Value| {
+            let tab = &mut st.tabs[st.active_tab];
+            tab.model.layers_collapsed = paths_of(&before["collapsed"]).into_iter().collect();
+            tab.model.isolation_stack = paths_of(&before["isolation_stack"]);
+            tab.model.layers_renaming = if before["renaming"].is_null() {
+                None
+            } else {
+                Some(serde_json::from_value(before["renaming"].clone()).unwrap())
+            };
+            tab.model.layers_panel_selection = paths_of(&before["panel_selection"]);
+        };
+        let check_state =
+            |st: &AppState, want: &serde_json::Value, label: &str, failures: &mut Vec<String>| {
+                let mut got_collapsed = st.layers_collapsed_paths();
+                got_collapsed.sort();
+                let mut want_collapsed = paths_of(&want["collapsed"]);
+                want_collapsed.sort();
+                if got_collapsed != want_collapsed {
+                    failures.push(format!(
+                        "{label}: collapsed got={got_collapsed:?} want={want_collapsed:?}"
+                    ));
+                }
+                let got_iso = st.isolation_stack().to_vec();
+                let want_iso = paths_of(&want["isolation_stack"]);
+                if got_iso != want_iso {
+                    failures.push(format!(
+                        "{label}: isolation_stack got={got_iso:?} want={want_iso:?}"
+                    ));
+                }
+                let got_ren = st.layers_renaming();
+                let want_ren: Option<Vec<usize>> = if want["renaming"].is_null() {
+                    None
+                } else {
+                    Some(serde_json::from_value(want["renaming"].clone()).unwrap())
+                };
+                if got_ren != want_ren {
+                    failures.push(format!(
+                        "{label}: renaming got={got_ren:?} want={want_ren:?}"
+                    ));
+                }
+                let got_sel = st.layers_panel_selection().to_vec();
+                let want_sel = paths_of(&want["panel_selection"]);
+                if got_sel != want_sel {
+                    failures.push(format!(
+                        "{label}: panel_selection got={got_sel:?} want={want_sel:?}"
+                    ));
+                }
+            };
+        let mut failures: Vec<String> = Vec::new();
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let mut st = state_with_the_drop_drawing();
+            let dragged = paths_of(&case["dragged"]);
+            let row: Vec<usize> = serde_json::from_value(case["row"].clone()).unwrap();
+            let at = case["at"].as_f64().unwrap();
+            seed_state(&mut st, &case["before"]);
+            let landing = crate::document::layers_drop::landing(
+                st.tabs[st.active_tab].model.document(),
+                &dragged,
+                &row,
+                at,
+                false,
+            )
+            .expect("valid landing");
+            st.layers_drag_source = dragged.first().cloned();
+            st.layers_drag_target = Some((row.clone(), landing));
+            layers_drop_rows(&mut st);
+            check_state(&st, &case["after"], name, &mut failures);
+        }
+        for case in op_cases {
+            let name = case["name"].as_str().unwrap();
+            let mut st = state_with_the_drop_drawing();
+            if let Some(setup_ops) = case.get("setup_ops").and_then(|v| v.as_array()) {
+                for sop in setup_ops {
+                    st.tabs[st.active_tab].model.with_txn(|m| {
+                        crate::document::op_apply::op_apply(m, sop).unwrap();
+                    });
+                }
+            }
+            seed_state(&mut st, &case["before"]);
+            if let Some(op) = case.get("op") {
+                st.tabs[st.active_tab].model.with_txn(|m| {
+                    crate::document::op_apply::op_apply(m, op).unwrap();
+                });
+            } else {
+                let dragged = paths_of(&case["dragged"]);
+                let row: Vec<usize> = serde_json::from_value(case["row"].clone()).unwrap();
+                let at = case["at"].as_f64().unwrap();
+                let landing = crate::document::layers_drop::landing(
+                    st.tabs[st.active_tab].model.document(),
+                    &dragged,
+                    &row,
+                    at,
+                    false,
+                )
+                .expect("valid landing");
+                st.layers_drag_source = dragged.first().cloned();
+                st.layers_drag_target = Some((row.clone(), landing));
+                layers_drop_rows(&mut st);
+            }
+            check_state(&st, &case["after"], &format!("{name} after"), &mut failures);
+            if let Some(after_undo) = case.get("after_undo") {
+                st.tabs[st.active_tab].model.undo();
+                check_state(&st, after_undo, &format!("{name} after_undo"), &mut failures);
+            }
+            if let Some(after_redo) = case.get("after_redo") {
+                st.tabs[st.active_tab].model.redo();
+                check_state(&st, after_redo, &format!("{name} after_redo"), &mut failures);
+            }
+        }
+        assert!(failures.is_empty(), "Row 891 failures:\n{}", failures.join("\n"));
+    }
+
+    /// Row 891 trap 1: when a structural edit (delete / undo) merely shifts a
+    /// selected shape's path without changing which element is selected,
+    /// `reveal_layers_selection_if_changed` must not reopen its collapsed ancestor.
+    #[test]
+    fn collapsed_ancestor_stays_shut_when_selection_only_shifts_by_remap() {
+        let mut st = state_with_the_drop_drawing();
+        crate::document::controller::Controller::set_selection(
+            &mut st.tabs[st.active_tab].model,
+            vec![crate::document::document::ElementSelection::all(vec![0, 1, 0])],
+        );
+        let selected_sorted = |st: &AppState| -> Vec<Vec<usize>> {
+            let mut ps: Vec<Vec<usize>> = st.tabs[st.active_tab]
+                .model
+                .document()
+                .selection
+                .iter()
+                .map(|es| es.path.clone())
+                .collect();
+            ps.sort();
+            ps
+        };
+        let sel0 = selected_sorted(&st);
+        reveal_layers_selection_if_changed(&mut st, &sel0);
+        st.layers_collapsed_mut().unwrap().insert(vec![0, 1]);
+        assert_eq!(st.layers_collapsed_paths(), vec![vec![0, 1]]);
+        st.tabs[st.active_tab].model.with_txn(|m| {
+            crate::document::op_apply::op_apply(
+                m,
+                &serde_json::json!({"op": "delete_at", "path": [0, 0]}),
+            )
+            .unwrap();
+        });
+        let sel1 = selected_sorted(&st);
+        assert_eq!(sel1, vec![vec![0, 0, 0]]);
+        reveal_layers_selection_if_changed(&mut st, &sel1);
+        assert_eq!(
+            st.layers_collapsed_paths(),
+            vec![vec![0, 0]],
+            "shifted selection must keep collapsed group shut"
+        );
+        st.tabs[st.active_tab].model.undo();
+        let sel2 = selected_sorted(&st);
+        assert_eq!(sel2, vec![vec![0, 1, 0]]);
+        reveal_layers_selection_if_changed(&mut st, &sel2);
+        assert_eq!(
+            st.layers_collapsed_paths(),
+            vec![vec![0, 1]],
+            "undo of shifted selection must keep collapsed group shut"
+        );
+        // Positive control: selecting a different shape still opens its collapsed ancestor.
+        crate::document::controller::Controller::set_selection(
+            &mut st.tabs[st.active_tab].model,
+            vec![crate::document::document::ElementSelection::all(vec![0, 1, 1])],
+        );
+        let sel3 = selected_sorted(&st);
+        reveal_layers_selection_if_changed(&mut st, &sel3);
+        assert!(
+            st.layers_collapsed_paths().is_empty(),
+            "real selection change opens collapsed ancestor"
+        );
+    }
+
     #[test]
     fn a_dragged_layers_row_that_may_not_land_changes_nothing() {
         let mut st = state_with_the_drop_drawing();
         let (doc, steps) = (st.tabs[st.active_tab].model.document().clone(), undo_steps(&st));
         let mut drag = |st: &mut AppState, row: &[usize], at: f64| {
-            st.panel_selections_mut().unwrap().layers = vec![vec![0, 0], vec![0, 1]];
+            *st.layers_panel_selection_mut().unwrap() = vec![vec![0, 0], vec![0, 1]];
             st.layers_drag_source = Some(vec![0, 0]);
             layers_drag_over(st, row, at);
             layers_drop_rows(st);
@@ -14592,7 +14785,7 @@ mod tests {
             ("A".into(), Visibility::Preview, false),
             ("B".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("enter_isolation_mode", &params, &mut st);
         assert_eq!(st.isolation_stack().len(), 1);
@@ -14604,7 +14797,7 @@ mod tests {
         let mut st = make_state_with_layers(vec![
             ("Layer 1".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![];
+        *st.layers_panel_selection_mut().unwrap() = vec![];
         let params = serde_json::Map::new();
         dispatch_action("new_layer", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -14620,7 +14813,7 @@ mod tests {
             ("Layer 2".into(), Visibility::Preview, false),
             ("Layer 3".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("new_layer", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -14637,7 +14830,7 @@ mod tests {
             ("A".into(), Visibility::Preview, false),
             ("B".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         let params = serde_json::Map::new();
         dispatch_action("duplicate_layer_selection", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
@@ -14740,7 +14933,7 @@ mod tests {
         let mut st = make_state_with_layers(vec![
             ("Existing".into(), Visibility::Preview, false),
         ]);
-        st.panel_selections_mut().unwrap().layers = vec![];
+        *st.layers_panel_selection_mut().unwrap() = vec![];
         let mut params = serde_json::Map::new();
         params.insert("layer_id".into(), serde_json::Value::Null);
         params.insert("name".into(), serde_json::Value::String("Brand New".into()));
@@ -16741,7 +16934,7 @@ mod tests {
     }
 
     fn type_rename_draft(st: &mut AppState, text: &str) {
-        st.panel_view_mut().unwrap().layers_rename_draft = Some(text.to_string());
+        *st.layers_rename_draft_mut().unwrap() = Some(text.to_string());
     }
 
     fn open_row_menu(st: &mut AppState, row: usize) {
@@ -18973,9 +19166,9 @@ mod tests {
         let empty = build_appstate_ctx(&serde_json::Map::new(), &st);
         assert!(matches!(expr::eval("panel.collapsed_paths.length", &empty), Value::Number(n) if n == 0.0));
         assert!(matches!(expr::eval("panel.renaming_element", &empty), Value::Null));
-        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![1]);
-        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![0, 2]);
-        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0, 1]);
+        st.layers_collapsed_mut().unwrap().insert(vec![1]);
+        st.layers_collapsed_mut().unwrap().insert(vec![0, 2]);
+        *st.layers_renaming_mut().unwrap() = Some(vec![0, 1]);
         let ctx = build_appstate_ctx(&serde_json::Map::new(), &st);
         assert!(matches!(expr::eval("panel.collapsed_paths.length", &ctx), Value::Number(n) if n == 2.0));
         assert!(matches!(expr::eval("\"\" + as_path(panel.collapsed_paths[0])", &ctx), Value::Str(ref s) if s == "0.2"),
@@ -18995,14 +19188,14 @@ mod tests {
             st.tabs.push(TabState::new());
             st.active_tab = 0;
         }
-        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![0]);
-        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![1]);
-        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![0, 1]);
+        st.layers_collapsed_mut().unwrap().insert(vec![0]);
+        st.layers_collapsed_mut().unwrap().insert(vec![1]);
+        st.layers_collapsed_mut().unwrap().insert(vec![0, 1]);
         let sel = vec![vec![0, 1]];
         reveal_layers_selection_if_changed(&mut st, &sel);
         assert_eq!(st.layers_collapsed_paths(), vec![vec![0, 1], vec![1]], "[0] opens; the selected [0,1] and the unrelated [1] stay");
         // The user collapses [0] again; the same selection does not reopen it.
-        st.panel_view_mut().unwrap().layers_collapsed.insert(vec![0]);
+        st.layers_collapsed_mut().unwrap().insert(vec![0]);
         reveal_layers_selection_if_changed(&mut st, &sel);
         assert!(st.layers_collapsed_paths().contains(&vec![0]), "an unchanged selection does not reveal");
         // A changed selection does.
@@ -19298,26 +19491,80 @@ mod tests {
         let name = |st: &AppState| st.tab().unwrap().model.document().layers[0].common().name.clone();
         let before = name(&st);
         // Not the row being renamed: nothing.
-        st.panel_view_mut().unwrap().layers_rename_draft = Some("Other".into());
+        *st.layers_rename_draft_mut().unwrap() = Some("Other".into());
         commit_layer_rename(&mut st, &[0], "Initial");
         assert_eq!(name(&st), before, "no rename in progress: nothing commits");
-        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0]);
-        st.panel_view_mut().unwrap().layers_rename_draft = Some("Renamed".into());
+        *st.layers_renaming_mut().unwrap() = Some(vec![0]);
+        *st.layers_rename_draft_mut().unwrap() = Some("Renamed".into());
         commit_layer_rename(&mut st, &[0], "Initial");
         assert_eq!(name(&st).as_deref(), Some("Renamed"));
         assert!(
-            st.layers_renaming().is_none() && st.panel_view_mut().unwrap().layers_rename_draft.is_none(),
+            st.layers_renaming().is_none() && st.tab().unwrap().model.layers_rename_draft.is_none(),
             "rename mode ends"
         );
         st.tab_mut().unwrap().model.undo();
         assert_eq!(name(&st), before, "one undo step");
-        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0]);
+        *st.layers_renaming_mut().unwrap() = Some(vec![0]);
         commit_layer_rename(&mut st, &[0], "Initial");
         assert_eq!(name(&st).as_deref(), Some("Initial"), "nothing typed: the initial name");
-        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0]);
-        st.panel_view_mut().unwrap().layers_rename_draft = Some(String::new());
+        *st.layers_renaming_mut().unwrap() = Some(vec![0]);
+        *st.layers_rename_draft_mut().unwrap() = Some(String::new());
         commit_layer_rename(&mut st, &[0], "Initial");
         assert_eq!(name(&st), None, "empty clears the name");
+    }
+
+    // Order 370 (a) / row 891 LOW-2: a remap that closes `layers_renaming`
+    // clears `layers_rename_draft`, and starting a new rename clears any prior
+    // draft, so committing the next rename without typing keeps its initial
+    // name instead of applying the deleted row's draft. Positive control: a
+    // remap that moves the renamed row without closing it preserves the draft.
+    #[test]
+    fn a_closed_or_new_layer_rename_clears_stale_draft() {
+        let mut st = make_state_with_layers(vec![
+            ("A".into(), Visibility::Preview, false),
+            ("B".into(), Visibility::Preview, false),
+            ("C".into(), Visibility::Preview, false),
+        ]);
+        // 1. Remap closes rename on [1] ("B"): its draft must clear.
+        open_rename(&mut st, 1);
+        type_rename_draft(&mut st, "StaleDraft");
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
+        dispatch_action("delete_layer_selection", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.layers_renaming(), None, "deleted row closes rename");
+        assert_eq!(
+            st.tab().unwrap().model.layers_rename_draft,
+            None,
+            "remap closing layers_renaming clears layers_rename_draft"
+        );
+        // Next rename on [0] ("A") committed without typing keeps "A".
+        open_rename(&mut st, 0);
+        commit_layer_rename(&mut st, &[0], "A");
+        assert_eq!(shown_layer_names(&st), vec!["A", "C"]);
+
+        // 2. Starting a new rename clears any leftover draft directly.
+        *st.layers_rename_draft_mut().unwrap() = Some("Leftover".into());
+        open_rename(&mut st, 0);
+        assert_eq!(
+            st.tab().unwrap().model.layers_rename_draft,
+            None,
+            "opening rename clears any stale draft"
+        );
+        commit_layer_rename(&mut st, &[0], "A");
+        assert_eq!(shown_layer_names(&st), vec!["A", "C"]);
+
+        // 3. Positive control: remap moving the renamed row preserves draft.
+        open_rename(&mut st, 1);
+        type_rename_draft(&mut st, "MovedDraft");
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![0]];
+        dispatch_action("delete_layer_selection", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.layers_renaming(), Some(vec![0]), "surviving row remapped [1] -> [0]");
+        assert_eq!(
+            st.tab().unwrap().model.layers_rename_draft.as_deref(),
+            Some("MovedDraft"),
+            "live rename keeps its draft across a move"
+        );
+        commit_layer_rename(&mut st, &[0], "C");
+        assert_eq!(shown_layer_names(&st), vec!["MovedDraft"]);
     }
 
     // STATUS-jas item 36: Edit > Undo / Redo run their actions' YAML
@@ -19846,7 +20093,7 @@ mod layers_tree_key_tests {
     #[test]
     fn down_moves_the_selection_and_the_target_layer() {
         let mut st = two_layers();
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         assert!(layers_tree_key(&mut st, &key("ArrowDown")).is_some(), "a row resolved");
         assert_eq!(st.layers_panel_selection(), &[vec![1, 0]]);
         assert_eq!(st.tab().unwrap().model.document().selected_layer, 1);
@@ -19855,7 +20102,7 @@ mod layers_tree_key_tests {
     #[test]
     fn up_with_nothing_selected_selects_the_last_row() {
         let mut st = two_layers();
-        st.panel_selections_mut().unwrap().layers.clear();
+        st.layers_panel_selection_mut().unwrap().clear();
         assert!(layers_tree_key(&mut st, &key("ArrowUp")).is_some());
         assert_eq!(st.layers_panel_selection(), &[vec![0, 0]]);
     }
@@ -19863,7 +20110,7 @@ mod layers_tree_key_tests {
     #[test]
     fn f2_starts_the_rename_of_the_one_selected_row() {
         let mut st = two_layers();
-        st.panel_selections_mut().unwrap().layers = vec![vec![1, 0]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1, 0]];
         assert!(layers_tree_key(&mut st, &key("F2")).is_some());
         assert_eq!(st.layers_renaming(), Some(vec![1, 0]));
     }
@@ -19871,7 +20118,7 @@ mod layers_tree_key_tests {
     #[test]
     fn escape_pops_one_isolation_level() {
         let mut st = two_layers();
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         st.isolation_stack_mut().expect("a tab").push(vec![1]);
         assert!(layers_tree_key(&mut st, &key("Escape")).is_some());
         assert!(st.isolation_stack().is_empty());
@@ -19880,7 +20127,7 @@ mod layers_tree_key_tests {
     #[test]
     fn an_unbound_key_is_left_to_the_host() {
         let mut st = two_layers();
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         assert!(layers_tree_key(&mut st, &key("X")).is_none());
         assert_eq!(st.layers_panel_selection(), &[vec![1]], "nothing moved");
     }
@@ -19890,7 +20137,7 @@ mod layers_tree_key_tests {
         // `layers_select_all` runs its YAML now; the native Ctrl/Command+A arm
         // that collected every element path is gone.
         let mut st = two_layers();
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         let ctrl_a = KeyChord::new("a", true, false, false, false);
         assert!(layers_tree_key(&mut st, &ctrl_a).is_some(), "the Ctrl+A row resolved");
         assert_eq!(st.layers_panel_selection(), &[vec![1], vec![1, 0], vec![0], vec![0, 0]]);
@@ -19899,7 +20146,7 @@ mod layers_tree_key_tests {
     #[test]
     fn ctrl_a_in_isolation_selects_only_the_isolated_subtree() {
         let mut st = two_layers();
-        st.panel_selections_mut().unwrap().layers = vec![vec![1]];
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         st.isolation_stack_mut().expect("a tab").push(vec![1]);
         let ctrl_a = KeyChord::new("a", true, false, false, false);
         assert!(layers_tree_key(&mut st, &ctrl_a).is_some());
@@ -20102,7 +20349,7 @@ mod layers_row_menu_tests {
             st.active_tab = 0;
         }
         let set = |ctx: &mut serde_json::Value, st: &mut crate::workspace::app_state::AppState, sel: &[Vec<usize>]| {
-            st.panel_selections_mut().unwrap().layers = sel.to_vec();
+            *st.layers_panel_selection_mut().unwrap() = sel.to_vec();
             ctx["panel"]["layers_panel_selection"] = serde_json::Value::Array(
                 sel.iter().map(|p| serde_json::json!({"__path__": p})).collect());
         };

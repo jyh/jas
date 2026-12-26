@@ -967,14 +967,23 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
         return Value.path(path) if path is not None else Value.null()
 
     if name == "hit_test_deep":
-        if len(node.args) != 2:
+        if len(node.args) not in (2, 3):
             return Value.null()
         from workspace_interpreter import doc_primitives
         vx = eval_node(node.args[0], ctx)
         vy = eval_node(node.args[1], ctx)
         if vx.type != ValueType.NUMBER or vy.type != ValueType.NUMBER:
             return Value.null()
-        path = doc_primitives.hit_test_deep(vx.value, vy.value)
+        include_locked = False
+        if len(node.args) == 3:
+            vl = eval_node(node.args[2], ctx)
+            if vl.type == ValueType.BOOL:
+                include_locked = bool(vl.value)
+            elif vl.type != ValueType.NULL:
+                return Value.null()
+        path = doc_primitives.hit_test_deep(
+            vx.value, vy.value, include_locked=include_locked,
+        )
         return Value.path(path) if path is not None else Value.null()
 
     # is_group(path) — true iff the registered document resolves the path to a

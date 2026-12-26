@@ -1733,13 +1733,21 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         return root.isEmpty ? docHitTest(x, y) : docHitTest(x, y, root: root)
 
     case "hit_test_deep":
-        guard args.count == 2 else { return .null }
+        guard args.count == 2 || args.count == 3 else { return .null }
         let vx = evalNode(args[0], ctx)
         let vy = evalNode(args[1], ctx)
         guard case .number(let x) = vx, case .number(let y) = vy else {
             return .null
         }
-        return docHitTestDeep(x, y)
+        var includeLocked = false
+        if args.count == 3 {
+            switch evalNode(args[2], ctx) {
+            case .bool(let b): includeLocked = b
+            case .null: includeLocked = false
+            default: return .null
+            }
+        }
+        return docHitTestDeep(x, y, includeLocked: includeLocked)
 
     // is_group(path) — true iff the registered document resolves the path to
     // a Group (G11). False for a non-path, no document, or no such element.

@@ -360,9 +360,10 @@ pub fn to_local(elem: &Element, px: f64, py: f64) -> Option<(f64, f64)> {
 
 /// Whether a non-container element is hit at (px, py), given in its
 /// PARENT's coordinates, which `to_doc` maps to the document's (`None` = identity).
-fn leaf_painted_hit(
+fn leaf_painted_hit_with(
     elem: &Element, px: f64, py: f64, outline_mode: bool,
     resolver: &dyn ElementResolver, to_doc: Option<&Transform>,
+    include_locked: bool,
 ) -> bool {
     let (doc_x, doc_y) = match to_doc {
         None => (px, py),
@@ -380,26 +381,31 @@ fn leaf_painted_hit(
             };
             let (lx, ly) = inv.apply_point(px, py);
             let next_to_doc = compose_to_doc(leaf_to_doc.as_ref(), Some(&t.matrix));
-            return painted_hit_in(&t.child, lx, ly, vis, resolver, next_to_doc.as_ref());
+            return painted_hit_in_with(
+                &t.child, lx, ly, vis, resolver, next_to_doc.as_ref(), include_locked,
+            );
         }
-        if blocks_hit(&t.child, vis).is_none() {
+        if blocks_hit_with(&t.child, vis, include_locked).is_none() {
             return false;
         }
         return crate::geometry::transformed::drawn_kept_with(
             t,
             crate::geometry::live::DEFAULT_PRECISION,
             resolver,
-            |drawn, within| painted_hit_in(drawn, px, py, vis, within, leaf_to_doc.as_ref()),
+            |drawn, within| {
+                painted_hit_in_with(drawn, px, py, vis, within, leaf_to_doc.as_ref(), include_locked)
+            },
         )
         .unwrap_or(false);
     }
     if let Element::Live(LiveVariant::Reference(r)) = elem {
         let vis = if outline_mode { Visibility::Outline } else { Visibility::Preview };
         return r.drawn(resolver).is_some_and(|original| {
-            painted_hit_in(
+            painted_hit_in_with(
                 &original, px, py, vis,
                 &Within { outside: resolver, original: &r.target },
                 leaf_to_doc.as_ref(),
+                include_locked,
             )
         });
     }
@@ -429,7 +435,11 @@ fn leaf_painted_hit(
 /// The effective visibility of `elem` under `cap`, or `None` when the
 /// element (and everything inside it) cannot be hit.
 pub fn blocks_hit(elem: &Element, cap: Visibility) -> Option<Visibility> {
-    if elem.locked() {
+    blocks_hit_with(elem, cap, false)
+}
+
+fn blocks_hit_with(elem: &Element, cap: Visibility, include_locked: bool) -> Option<Visibility> {
+    if !include_locked && elem.locked() {
         return None;
     }
     let vis = std::cmp::min(cap, elem.visibility());
@@ -449,7 +459,15 @@ pub(crate) fn painted_hit_in(
     elem: &Element, px: f64, py: f64, cap: Visibility,
     resolver: &dyn ElementResolver, to_doc: Option<&Transform>,
 ) -> bool {
-    let Some(vis) = blocks_hit(elem, cap) else {
+    painted_hit_in_with(elem, px, py, cap, resolver, to_doc, false)
+}
+
+fn painted_hit_in_with(
+    elem: &Element, px: f64, py: f64, cap: Visibility,
+    resolver: &dyn ElementResolver, to_doc: Option<&Transform>,
+    include_locked: bool,
+) -> bool {
+    let Some(vis) = blocks_hit_with(elem, cap, include_locked) else {
         return false;
     };
     if let (true, Some(children)) = (elem.is_group_or_layer(), elem.children()) {
@@ -457,9 +475,11 @@ pub(crate) fn painted_hit_in(
             return false;
         };
         let next_to_doc = compose_to_doc(to_doc, elem.transform());
-        return children.iter().rev().any(|c| painted_hit_in(c, lx, ly, vis, resolver, next_to_doc.as_ref()));
+        return children.iter().rev().any(|c| {
+            painted_hit_in_with(c, lx, ly, vis, resolver, next_to_doc.as_ref(), include_locked)
+        });
     }
-    leaf_painted_hit(elem, px, py, vis == Visibility::Outline, resolver, to_doc)
+    leaf_painted_hit_with(elem, px, py, vis == Visibility::Outline, resolver, to_doc, include_locked)
 }
 
 /// The deepest painted leaf under (px, py) inside `elem`, as a path.
@@ -472,7 +492,20 @@ pub fn deep_hit(
     cap: Visibility,
     resolver: &dyn ElementResolver,
 ) -> Option<Vec<usize>> {
-    deep_hit_in(elem, path, px, py, cap, resolver, None)
+    deep_hit_in(elem, path, px, py, cap, resolver, None, false)
+}
+
+/// Same as [`deep_hit`], except locked elements and containers remain hittable
+/// while hidden ones stay excluded (Eyedropper source sampling, row 896).
+pub fn deep_hit_including_locked(
+    elem: &Element,
+    path: Vec<usize>,
+    px: f64,
+    py: f64,
+    cap: Visibility,
+    resolver: &dyn ElementResolver,
+) -> Option<Vec<usize>> {
+    deep_hit_in(elem, path, px, py, cap, resolver, None, true)
 }
 
 fn deep_hit_in(
@@ -483,21 +516,25 @@ fn deep_hit_in(
     cap: Visibility,
     resolver: &dyn ElementResolver,
     to_doc: Option<&Transform>,
+    include_locked: bool,
 ) -> Option<Vec<usize>> {
-    let vis = blocks_hit(elem, cap)?;
+    let vis = blocks_hit_with(elem, cap, include_locked)?;
     if let (true, Some(children)) = (elem.is_group_or_layer(), elem.children()) {
         let (lx, ly) = to_local(elem, px, py)?;
         let next_to_doc = compose_to_doc(to_doc, elem.transform());
         for (i, child) in children.iter().enumerate().rev() {
             let mut p = path.clone();
             p.push(i);
-            if let Some(r) = deep_hit_in(child, p, lx, ly, vis, resolver, next_to_doc.as_ref()) {
+            if let Some(r) = deep_hit_in(
+                child, p, lx, ly, vis, resolver, next_to_doc.as_ref(), include_locked,
+            ) {
                 return Some(r);
             }
         }
         return None;
     }
-    leaf_painted_hit(elem, px, py, vis == Visibility::Outline, resolver, to_doc).then_some(path)
+    leaf_painted_hit_with(elem, px, py, vis == Visibility::Outline, resolver, to_doc, include_locked)
+        .then_some(path)
 }
 
 #[cfg(test)]

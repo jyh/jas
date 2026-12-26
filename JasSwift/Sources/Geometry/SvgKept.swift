@@ -196,17 +196,41 @@ private func drawnUnder(_ elem: Element) -> Element {
 
 /// The static/mapped element that `t` (with `scaleStrokes == false`) draws for
 /// foreign SVG viewers, with its ids cleared so it never collides with the
-/// hidden source child. Delegates to `drawnKept` so the saved fallback matches
-/// the renderer. Mirrors Rust `drawn_for_transformed_off`.
+/// hidden source child. `nil` when `t.child` resolves to nothing (dangling or
+/// cyclic live copy, empty evaluated rings). Mirrors Rust `drawn_for_transformed_off`.
 private func drawnForTransformedOff(_ t: TransformedElem, _ names: SvgOriginals) -> Element? {
-    if case .live(.recorded(let rec)) = t.child, rec.fill == nil && rec.stroke == nil { return nil }
-    if case .live(.generated(let gen)) = t.child, gen.fill == nil && gen.stroke == nil { return nil }
-    guard let (drawn, _) = drawnKept(t, precision: DEFAULT_PRECISION, names) else { return nil }
-    if case .group(let g) = drawn, g.children.count == 1, case .path(let p) = g.children[0], p.d.isEmpty {
-        return nil
+    // What stands for a live copy carries what the copy says of itself, each by
+    // its setter, so that no list of fields has to be kept here.
+    func standing(_ elem: Element) -> Element {
+        let copy = t.child
+        return withMask(
+            elem.withCommon(opacity: copy.opacity, blendMode: copy.blendMode)
+                .withTransformOpt(copy.transform)
+                .withLocked(copy.isLocked)
+                .withVisibility(copy.visibility)
+                .withName(copy.name),
+            mask: copy.mask)
     }
-    if case .path(let p) = drawn, p.d.isEmpty { return nil }
-    return drawn.clearingIds()
+    func outline(_ rings: BoolPolygonSet, _ fill: Fill?, _ stroke: Stroke?) -> Element? {
+        let d: [PathCommand] = rings.filter { $0.count >= 2 }.flatMap { ring in
+            [.moveTo(ring[0].0, ring[0].1)] + ring.dropFirst().map { .lineTo($0.0, $0.1) } + [.closePath]
+        }
+        if d.isEmpty || (fill == nil && stroke == nil) { return nil }
+        return standing(.path(Path(d: d, fill: fill, stroke: stroke, fillRule: FillRule(boolResultFillRule))))
+    }
+    var visiting = VisitSet()
+    let shown: Element?
+    switch t.child {
+    case .live(.reference(let copy)):
+        shown = copy.drawn(names).map { standing(.group(Group(children: [$0]))) }
+    case .live(.recorded(let rec)):
+        shown = outline(rec.evaluateWith(precision: DEFAULT_PRECISION, resolver: names, visiting: &visiting), rec.fill, rec.stroke)
+    case .live(.generated(let gen)):
+        shown = outline(gen.evaluateWith(precision: DEFAULT_PRECISION, resolver: names, visiting: &visiting), gen.fill, gen.stroke)
+    default:
+        shown = t.child
+    }
+    return shown.map { mapElementGeometry($0, t.matrix).clearingIds() }
 }
 
 /// Emit a Scale Strokes OFF `TransformedElem` (Row 594): the outer `<g>` holds

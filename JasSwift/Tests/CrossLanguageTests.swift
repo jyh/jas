@@ -5297,6 +5297,7 @@ private let gestureFixtures = [
     "eyedropper_click_copies_to_selection.json",
     "eyedropper_click_copies_to_a_wrapped_shape.json",
     "eyedropper_click_in_a_group.json",
+    "eyedropper_locked_and_hidden.json",
     "pen_closed_triangle.json",
     "add_anchor_point_on_line.json",
     "add_anchor_point_in_scaled_group.json",

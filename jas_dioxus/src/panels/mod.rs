@@ -814,7 +814,7 @@ mod tests {
             let ctx = panel_menu::panel_menu_ctx("layers_panel_content", st);
             crate::interpreter::menu_state::eval_bool(new_group_action_cond, &ctx)
         };
-        sel.panel_selections_mut().unwrap().layers = vec![vec![0]];
+        *sel.layers_panel_selection_mut().unwrap() = vec![vec![0]];
         assert!(!panel_is_enabled(PanelKind::Layers, "new_group", &sel),
                 "(c) a top-level layer: top level holds layers only, so New Group is off");
         assert!(!action_enabled(&sel), "(c) action enabled_when: top-level layer is off");
@@ -827,16 +827,16 @@ mod tests {
         assert!(!panel_is_enabled(PanelKind::Layers, "collect_in_new_layer", &sel),
                 "not while isolated: the conjunction's second half");
         sel.isolation_stack_mut().expect("a tab").clear();
-        sel.panel_selections_mut().unwrap().layers = vec![vec![0, 0]];
+        *sel.layers_panel_selection_mut().unwrap() = vec![vec![0, 0]];
         assert!(!panel_is_enabled(PanelKind::Layers, "enter_isolation_mode", &sel),
                 "a rect is not a container");
         assert!(!panel_is_enabled(PanelKind::Layers, "flatten_artwork", &sel));
-        sel.panel_selections_mut().unwrap().layers = vec![vec![0, 1]];
+        *sel.layers_panel_selection_mut().unwrap() = vec![vec![0, 1]];
         assert!(panel_is_enabled(PanelKind::Layers, "enter_isolation_mode", &sel),
                 "a group is a container");
         assert!(panel_is_enabled(PanelKind::Layers, "flatten_artwork", &sel),
                 "a group is a group");
-        sel.panel_selections_mut().unwrap().layers = vec![vec![0, 0], vec![0, 1]];
+        *sel.layers_panel_selection_mut().unwrap() = vec![vec![0, 0], vec![0, 1]];
         assert!(!panel_is_enabled(PanelKind::Layers, "enter_isolation_mode", &sel),
                 "two items: not the SOLE selected item");
         assert!(panel_is_enabled(PanelKind::Layers, "flatten_artwork", &sel),
@@ -844,11 +844,11 @@ mod tests {
         assert!(panel_is_enabled(PanelKind::Layers, "new_group", &sel),
                 "(a) two siblings in one layer: New Group is on");
         assert!(action_enabled(&sel), "(a) action enabled_when: two siblings is on");
-        sel.panel_selections_mut().unwrap().layers = vec![vec![0, 0], vec![0, 1, 0]];
+        *sel.layers_panel_selection_mut().unwrap() = vec![vec![0, 0], vec![0, 1, 0]];
         assert!(!panel_is_enabled(PanelKind::Layers, "new_group", &sel),
                 "(b) two elements with different parents: New Group is off");
         assert!(!action_enabled(&sel), "(b) action enabled_when: different parents is off");
-        sel.panel_selections_mut().unwrap().layers.clear();
+        sel.layers_panel_selection_mut().unwrap().clear();
         assert!(!panel_is_enabled(PanelKind::Layers, "new_group", &sel));
         assert!(!action_enabled(&sel));
     }
@@ -896,14 +896,14 @@ mod tests {
     #[test]
     fn layers_panel_selection_is_published_from_the_typed_slot() {
         let mut sel = app_state_with_one_selected_rect();
-        sel.panel_selections_mut().unwrap().layers = vec![vec![0, 1], vec![0]];
+        *sel.layers_panel_selection_mut().unwrap() = vec![vec![0, 1], vec![0]];
         let ctx = panel_menu::panel_menu_ctx("layers_panel_content", &sel);
         assert_eq!(
             ctx["panel"]["layers_panel_selection"],
             serde_json::json!([{"__path__": [0, 1]}, {"__path__": [0]}]),
             "the scope carries the live selection as path markers"
         );
-        sel.panel_selections_mut().unwrap().layers.clear();
+        sel.layers_panel_selection_mut().unwrap().clear();
         let ctx = panel_menu::panel_menu_ctx("layers_panel_content", &sel);
         assert_eq!(ctx["panel"]["layers_panel_selection"], serde_json::json!([]));
     }

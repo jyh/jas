@@ -241,20 +241,21 @@ import Foundation
     #expect(none["is_modified"] as? Bool == false)
 }
 
-/// A Transformed wrapper is a container one can ENTER (route 4 slice 3b), and
-/// it is not a group. Twin of Rust
-/// `a_transformed_wrapper_is_a_container_and_not_a_group`.
-@Test func aTransformedWrapperIsAContainerAndNotAGroup() {
+/// Row 854: a Transformed wrapper is not a container for Enter Isolation Mode
+/// until isolating one has a design of its own. Twin of Rust's
+/// `a_transformed_wrapper_is_not_a_container_or_a_group`.
+@Test func aTransformedWrapperIsNotAContainerOrAGroup() {
     let w = TransformedElem(child: .rect(Rect(x: 0, y: 0, width: 10, height: 10)),
                             matrix: .scale(2, 2), scaleStrokes: false)
+    let grp = Element.group(Group(children: [.rect(Rect(x: 0, y: 0, width: 5, height: 5))]))
     let model = Model(document: Document(
-        layers: [Layer(name: "L", children: [.live(.transformed(w)), .rect(Rect(x: 0, y: 0, width: 5, height: 5))])],
+        layers: [Layer(name: "L", children: [.live(.transformed(w)), grp])],
         selectedLayer: 0, selection: []))
     let v = buildActiveDocumentView(model: model, layersPanelSelection: [[0, 0]])
-    #expect(v["layers_panel_selection_is_container"] as? Bool == true)
+    #expect(v["layers_panel_selection_is_container"] as? Bool == false)
     #expect(v["layers_panel_selection_has_group"] as? Bool == false)
-    let r = buildActiveDocumentView(model: model, layersPanelSelection: [[0, 1]])
-    #expect(r["layers_panel_selection_is_container"] as? Bool == false, "control: a rect")
+    let g = buildActiveDocumentView(model: model, layersPanelSelection: [[0, 1]])
+    #expect(g["layers_panel_selection_is_container"] as? Bool == true, "control: a group")
 }
 
 /// `layers_panel_selection_groupable` (row 402, `new_group`'s `enabled_when`):

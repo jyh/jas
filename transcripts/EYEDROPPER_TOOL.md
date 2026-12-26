@@ -43,10 +43,13 @@ marquee.
 When clicking on a Group or Layer container, the source resolves to
 the **innermost element under the cursor** (the leaf-most descendant).
 Containers themselves are never sampled — they have no own fill,
-stroke, opacity, or blend. So the handler asks `hit_test_deep` for the
-source, and `hit_test`, which names the whole group, for the target of an
-Alt+click: that writes to every eligible shape of the group. The cases are
-in `test_fixtures/gestures/eyedropper_click_in_a_group.json`.
+stroke, opacity, or blend. So the handler asks `hit_test_deep(x, y, true)`
+for the source (including locked shapes and containers while still skipping
+hidden ones), and `hit_test`, which names the whole group and skips locked
+elements, for the target of an Alt+click: that writes to every eligible shape
+of the group and to no locked shape. The cases are in
+`test_fixtures/gestures/eyedropper_click_in_a_group.json` and
+`test_fixtures/gestures/eyedropper_locked_and_hidden.json`.
 
 Shift has no effect in Phase 1. Phase 2 may reuse Shift for pixel-RGB
 sampling (see § Phase 1 / Phase 2 split).

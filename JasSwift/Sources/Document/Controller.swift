@@ -2044,12 +2044,19 @@ public class Controller {
         )
         let compound = Element.live(.compoundShape(cs))
         var newDoc = doc
+        var steps: [PathRemap] = []
         for path in paths.reversed() {
             newDoc = newDoc.deleteElement(path)
+            steps.append(.delete(delPath: path))
+        }
+        if let idx = paths[0].last {
+            steps.append(.insert(parent: Array(paths[0].dropLast()), index: idx))
         }
         // Into the operands' OWN parent, where the first of them stood.
-        model.editDocument(newDoc.insertElements([compound], at: paths[0])
-            .replacing(selection: [ElementSelection.all(paths[0])]))
+        model.editDocument(
+            newDoc.insertElements([compound], at: paths[0])
+                .replacing(selection: [ElementSelection.all(paths[0])]),
+            remap: .sequence(steps))
     }
 
     /// Alt/Option+click on the four Shape Mode buttons. Creates a
@@ -2174,23 +2181,35 @@ public class Controller {
         let paths = found.sorted { $0.lexicographicallyPrecedes($1) }
         var newDoc = doc
         var counts: [ElementPath: Int] = [:]
+        var steps: [PathRemap] = []
         // In reverse, so an earlier sibling's index stands.
         for path in paths.reversed() {
             guard case .live(.compoundShape(let cs)) = newDoc.getElement(path),
                   let parts = partsOf(cs) else { return }
             counts[path] = parts.count
             newDoc = newDoc.deleteElement(path).insertElements(parts, at: path)
+            steps.append(.delete(delPath: path))
+            if let last = path.last {
+                let parent = Array(path.dropLast())
+                for j in 0..<parts.count {
+                    steps.append(.insert(parent: parent, index: last + j))
+                }
+            }
         }
-        // Each earlier compound IN THE SAME PARENT shifted this one by (its
-        // part count - 1); one in another parent did not.
+        // Each earlier compound shifted what follows it IN ITS PARENT, a later
+        // compound or a group that holds one, by (its part count - 1).
         var selected: Selection = []
         for (k, path) in paths.enumerated() {
-            let parent = path.dropLast()
-            let first = path.last! + paths[..<k].filter { $0.dropLast() == parent }
-                .reduce(0) { $0 + counts[$1]! - 1 }
-            selected += (0..<counts[path]!).map { ElementSelection.all(parent + [first + $0]) }
+            var first = path
+            for earlier in paths[..<k] {
+                let d = earlier.count - 1
+                if path.count > d, path[..<d] == earlier[..<d], path[d] > earlier[d] {
+                    first[d] += counts[earlier]! - 1
+                }
+            }
+            selected += (0..<counts[path]!).map { ElementSelection.all(first.dropLast() + [first.last! + $0]) }
         }
-        model.editDocument(newDoc.replacing(selection: selected))
+        model.editDocument(newDoc.replacing(selection: selected), remap: .sequence(steps))
     }
 
     /// Release every compound shape the selection holds: its operands, where
@@ -2617,14 +2636,24 @@ public class Controller {
         }
 
         var newDoc = doc
+        var steps: [PathRemap] = []
         for path in paths.reversed() {
             newDoc = newDoc.deleteElement(path)
+            steps.append(.delete(delPath: path))
         }
         // Into the operands' OWN parent, where the first of them stood, at any
         // depth: a product made inside a group stays in the group.
         newDoc = newDoc.insertElements(newElements, at: paths[0])
-        model.editDocument(newDoc.replacing(
-            selection: newElements.indices.map { ElementSelection.all(parent + [paths[0].last! + $0]) }))
+        if let first = paths[0].last {
+            let parentPath = Array(parent)
+            for i in newElements.indices {
+                steps.append(.insert(parent: parentPath, index: first + i))
+            }
+        }
+        model.editDocument(
+            newDoc.replacing(
+                selection: newElements.indices.map { ElementSelection.all(parent + [paths[0].last! + $0]) }),
+            remap: .sequence(steps))
     }
 
     /// Re-apply the last destructive or compound-creating boolean op

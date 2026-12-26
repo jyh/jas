@@ -493,6 +493,25 @@ pub struct Model {
     /// user entered. It belongs to the DOCUMENT, so each tab has its own
     /// (route 4 slice 3b, fork 1). Twin: JasSwift `Model.isolationStack`.
     pub isolation_stack: Vec<Vec<usize>>,
+    /// Collapsed container paths in the Layers panel (`panel.collapsed_paths`).
+    /// Held on `Model` beside `isolation_stack` so `apply_focus_remaps_and_watch`
+    /// carries them through every structural edit, undo, and redo (row 891).
+    pub layers_collapsed: std::collections::HashSet<Vec<usize>>,
+    /// Element path currently being renamed inline in the Layers panel
+    /// (`panel.renaming_element`), or `None` (row 891).
+    pub layers_renaming: Option<Vec<usize>>,
+    /// What the inline Layers-rename input holds since the user last typed
+    /// (`oninput`), or `None` when nothing was typed; lives beside
+    /// `layers_renaming` so a remap that closes rename mode clears any stale
+    /// draft in the same seam (row 891).
+    pub layers_rename_draft: Option<String>,
+    /// The Layers panel's selected rows (`panel.layers_panel_selection`),
+    /// independent of canvas selection (row 891).
+    pub layers_panel_selection: Vec<Vec<usize>>,
+    /// The canvas selection the Layers reveal last ran for (row 78). Carried
+    /// alongside `layers_collapsed` so a structural shift of the same selected
+    /// element does not reopen its collapsed ancestor (row 891).
+    pub layers_reveal_seen: Option<Vec<Vec<usize>>>,
     /// Out-of-band document snapshot used by dialog Preview flows
     /// (Scale Options, Rotate Options, Shear Options) — captured at
     /// dialog open, restored on Cancel, cleared on OK. Distinct from
@@ -556,6 +575,11 @@ impl Default for Model {
             editing_target: EditingTarget::Content,
             mask_isolation_path: None,
             isolation_stack: Vec::new(),
+            layers_collapsed: std::collections::HashSet::new(),
+            layers_renaming: None,
+            layers_rename_draft: None,
+            layers_panel_selection: Vec::new(),
+            layers_reveal_seen: None,
             preview_doc_snapshot: None,
             live_baseline: None,
             pending_proposal: None,
@@ -621,6 +645,11 @@ impl Model {
             editing_target: EditingTarget::Content,
             mask_isolation_path: None,
             isolation_stack: Vec::new(),
+            layers_collapsed: std::collections::HashSet::new(),
+            layers_renaming: None,
+            layers_rename_draft: None,
+            layers_panel_selection: Vec::new(),
+            layers_reveal_seen: None,
             preview_doc_snapshot: None,
             live_baseline: None,
             pending_proposal: None,
@@ -833,6 +862,49 @@ impl Model {
             });
         }
 
+        if !remaps.is_empty() {
+            if !self.layers_collapsed.is_empty() {
+                self.layers_collapsed = self
+                    .layers_collapsed
+                    .iter()
+                    .filter_map(|p| chain(p))
+                    .collect();
+            }
+            if let Some(ref p) = self.layers_renaming {
+                self.layers_renaming = chain(p);
+                if self.layers_renaming.is_none() {
+                    self.layers_rename_draft = None;
+                }
+            }
+            if !self.isolation_stack.is_empty() {
+                let mut next_iso = Vec::with_capacity(self.isolation_stack.len());
+                for p in &self.isolation_stack {
+                    match chain(p) {
+                        Some(np) => next_iso.push(np),
+                        None => break,
+                    }
+                }
+                self.isolation_stack = next_iso;
+            }
+            if !self.layers_panel_selection.is_empty() {
+                let mut next_sel = Vec::with_capacity(self.layers_panel_selection.len());
+                for p in &self.layers_panel_selection {
+                    if let Some(np) = chain(p) && !next_sel.contains(&np) {
+                        next_sel.push(np);
+                    }
+                }
+                self.layers_panel_selection = next_sel;
+            }
+            if let Some(ref seen) = self.layers_reveal_seen {
+                let mut next_seen: Vec<Vec<usize>> = seen
+                    .iter()
+                    .filter_map(|p| chain(p))
+                    .collect();
+                next_seen.sort();
+                self.layers_reveal_seen = Some(next_seen);
+            }
+        }
+
         let rms = if remaps.is_empty() { None } else { Some(remaps) };
         self.watch_key_across(old, rms);
         self.watch_typing_across(old, rms);
@@ -906,30 +978,6 @@ impl Model {
         self.in_txn
     }
 
-    /// Replace the current document, update the paired id->element index
-    /// incrementally (O(changed)), and bump the modification generation.
-    /// Callers that want this change to be undoable should open a transaction
-    /// ([`begin_txn`]/[`commit_txn`] or [`with_txn`]) first; `set_document`
-    /// itself does not push onto the undo stack.
-    ///
-    /// This is the committing write for UNDOABLE mutations. The
-    /// `debug_assert!(self.in_txn)` below is LIVE (OP_LOG.md Increment 1, enforced
-    /// chokepoint): any undoable edit that skipped the transaction bracket fails
-    /// the test suite, so the journal is complete by construction. Sanctioned
-    /// non-undoable writes use [`set_document_unbracketed`] instead (stating an
-    /// intent; it never asserts on the bracket); self-bracketing mutators use
-    /// [`edit_document`].
-    ///
-    /// Bracket-violation semantics (Arc 1 S1c, ratified 2026-07-22):
-    /// - debug/CI: the `debug_assert!` is the referee — a stray un-bracketed
-    ///   undoable write panics and fails the suite.
-    /// - release (`debug_assert!` stripped): the failure guarded here is a
-    ///   MISSING JOURNAL/UNDO CHECKPOINT, not byte corruption — the write
-    ///   itself executes correctly either way, and a release panic in wasm is
-    ///   a frozen tab. So the fall-through below logs loudly and
-    ///   self-brackets the stray write ([`edit_document`] semantics): the
-    ///   journal stays complete and the app survives. Swift `setDocument`
-    ///   mirrors both halves.
     /// True if a plain (unremapped) document write moved, removed, wrapped, or
     /// unwrapped an open focus path (or shifted its ancestor container in a way
     /// that is not a pure end-append). Checked by `debug_assert!` in
@@ -1086,6 +1134,30 @@ impl Model {
         false
     }
 
+    /// Replace the current document, update the paired id->element index
+    /// incrementally (O(changed)), and bump the modification generation.
+    /// Callers that want this change to be undoable should open a transaction
+    /// ([`begin_txn`]/[`commit_txn`] or [`with_txn`]) first; `set_document`
+    /// itself does not push onto the undo stack.
+    ///
+    /// This is the committing write for UNDOABLE mutations. The
+    /// `debug_assert!(self.in_txn)` below is LIVE (OP_LOG.md Increment 1, enforced
+    /// chokepoint): any undoable edit that skipped the transaction bracket fails
+    /// the test suite, so the journal is complete by construction. Sanctioned
+    /// non-undoable writes use [`set_document_unbracketed`] instead (stating an
+    /// intent; it never asserts on the bracket); self-bracketing mutators use
+    /// [`edit_document`].
+    ///
+    /// Bracket-violation semantics (Arc 1 S1c, ratified 2026-07-22):
+    /// - debug/CI: the `debug_assert!` is the referee — a stray un-bracketed
+    ///   undoable write panics and fails the suite.
+    /// - release (`debug_assert!` stripped): the failure guarded here is a
+    ///   MISSING JOURNAL/UNDO CHECKPOINT, not byte corruption — the write
+    ///   itself executes correctly either way, and a release panic in wasm is
+    ///   a frozen tab. So the fall-through below logs loudly and
+    ///   self-brackets the stray write ([`edit_document`] semantics): the
+    ///   journal stays complete and the app survives. Swift `setDocument`
+    ///   mirrors both halves.
     pub fn set_document(&mut self, doc: Document) {
         debug_assert!(
             self.in_txn,

@@ -383,6 +383,36 @@ def test_reference_view_publishes_the_layers_rollups(ws, selection, is_container
     assert rows["exit_isolation_mode"] is False
 
 
+def test_transformed_wrapper_reference_is_not_a_container(ws):
+    """Row 854: a Transformed wrapper answers false for
+    ``layers_panel_selection_is_container`` (Enter Isolation Mode stays grey),
+    and a live copy (<use>) and compound shape also answer false, while a plain
+    Group answers true (positive control)."""
+    from geometry.element import CompoundOperation, CompoundShape, ReferenceElem, Transform, TransformedElem
+    from workspace_interpreter.state_store import StateStore
+    from workspace_interpreter.tests.store_docs import Group, Layer, Rect, store_doc
+
+    r = Rect(x=0, y=0, width=10, height=10)
+    w = TransformedElem(child=r, matrix=Transform.scale(2.0, 2.0), scale_strokes=False)
+    grp = Group(children=(Rect(x=0, y=0, width=5, height=5),))
+    ref = ReferenceElem(target="master")
+    cmp = CompoundShape(operation=CompoundOperation.UNION, operands=(r, Rect(x=5, y=0, width=10, height=10)))
+    doc = store_doc(Layer(name="L", children=(w, grp, ref, cmp)))
+
+    for idx, want_container in ((0, False), (1, True), (2, False), (3, False)):
+        store = StateStore(document=doc)
+        store.init_panel("layers", {
+            "layers_panel_selection": [{"__path__": [0, idx]}],
+            "isolation_stack": [],
+        })
+        store.set_active_panel("layers")
+        ctx = store.eval_context()
+        assert ctx["active_document"]["layers_panel_selection_is_container"] is want_container
+        rows = {r["action"]: r["enabled"]
+                for r in menu_state([{"items": ws["panels"]["layers_panel_content"]["menu"]}], ctx)}
+        assert rows["enter_isolation_mode"] is want_container
+
+
 def test_layers_panel_selection_groupable_is_one_parent_below_top_level():
     """Twin of Swift's ``layersPanelSelectionGroupableIsOneParentBelowTopLevel``
     and Rust's ``layers_panel_selection_groupable_is_one_parent_below_top_level``:

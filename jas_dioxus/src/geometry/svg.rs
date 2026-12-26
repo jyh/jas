@@ -3791,14 +3791,11 @@ fn has_non_none_prop(attrs: &HashMap<String, String>, name: &str) -> Option<Stri
 
 fn overflow_clips_from_raw(raw: Option<&str>) -> Option<bool> {
     let low = trim_svg_ws(raw?).to_ascii_lowercase();
-    if low.is_empty() || low == "inherit" {
+    if low.is_empty() || matches!(low.as_str(), "inherit" | "revert") {
         return None;
     }
     if matches!(low.as_str(), "initial" | "unset") {
         return Some(false);
-    }
-    if low == "revert" {
-        return Some(true);
     }
     let toks: Vec<&str> = low.split(is_svg_ws_char).filter(|t| !t.is_empty()).collect();
     if (1..=2).contains(&toks.len())
@@ -4989,6 +4986,54 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
     Some(st)
 }
 
+fn dash_fit_six(vals: &[f64]) -> ([f64; 6], u8) {
+    let mut arr = [0.0f64; 6];
+    let n = vals.len();
+    let keep = if n <= 6 {
+        n
+    } else {
+        let mut eff: Vec<f64> = vals.to_vec();
+        if n % 2 != 0 {
+            eff.extend_from_slice(vals);
+        }
+        let eff_len = eff.len();
+        let mut found_p = 6usize;
+        for p in 1..=6 {
+            let mut cyc: Vec<f64> = vals[..p].to_vec();
+            if p % 2 != 0 {
+                cyc.extend_from_slice(&vals[..p]);
+            }
+            let c = cyc.len();
+            if eff_len % c == 0 && (0..eff_len).all(|i| (eff[i] - cyc[i % c]).abs() <= 1e-9) {
+                found_p = p;
+                break;
+            }
+        }
+        found_p
+    };
+    for (i, &v) in vals.iter().take(keep).enumerate() {
+        arr[i] = v;
+    }
+    (arr, keep as u8)
+}
+
+fn parse_dash_attr(raw: &str) -> ([f64; 6], u8) {
+    if trim_svg_ws(raw).eq_ignore_ascii_case("none") {
+        return ([0.0; 6], 0);
+    }
+    let Some(toks) = split_comma_wsp(raw) else {
+        return ([0.0; 6], 0);
+    };
+    let mut vals = Vec::with_capacity(toks.len());
+    for tok in toks {
+        match parse_svg_number_strict(tok) {
+            Some(v) => vals.push(pt(v)),
+            None => return ([0.0; 6], 0),
+        }
+    }
+    dash_fit_six(&vals)
+}
+
 fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<crate::geometry::tspan::TspanStroke> {
     const ATTRS: &[&str] = &[
         "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
@@ -5075,24 +5120,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
     };
     let opacity = base_op * stop_alpha;
     let (dash_pattern, dash_len) = if let Some(raw) = node.attrs.get("stroke-dasharray") {
-        let mut arr = [0.0f64; 6];
-        let mut n = 0usize;
-        if !trim_svg_ws(raw).eq_ignore_ascii_case("none")
-            && let Some(toks) = split_comma_wsp(raw)
-        {
-            for tok in toks {
-                match parse_svg_number_strict(tok) {
-                    Some(v) => {
-                        if n < 6 {
-                            arr[n] = pt(v);
-                            n += 1;
-                        }
-                    }
-                    None => { n = 0; break; }
-                }
-            }
-        }
-        (arr, n as u8)
+        parse_dash_attr(raw)
     } else if let Some(p) = parent_stroke {
         (p.dash_pattern, p.dash_len)
     } else {
@@ -5555,27 +5583,7 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
     // px and are stored in pt. The model holds at most SIX, so a longer list
     // from a foreign file is TRUNCATED rather than silently reinterpreted —
     // mirrored in JasSwift so the two ports keep the same ceiling.
-    let (dash_pattern, dash_len) = {
-        let mut arr = [0.0f64; 6];
-        let mut n = 0usize;
-        let raw = get_s(node, "stroke-dasharray", "");
-        if !trim_svg_ws(raw).eq_ignore_ascii_case("none")
-            && let Some(toks) = split_comma_wsp(raw)
-        {
-            for tok in toks {
-                match parse_svg_number_strict(tok) {
-                    Some(v) => {
-                        if n < 6 {
-                            arr[n] = pt(v);
-                            n += 1;
-                        }
-                    }
-                    None => { n = 0; break; }
-                }
-            }
-        }
-        (arr, n as u8)
-    };
+    let (dash_pattern, dash_len) = parse_dash_attr(get_s(node, "stroke-dasharray", ""));
     let dash_offset = match parse_svg_number(get_s(node, "stroke-dashoffset", "")) {
         Some(v) if v != 0.0 => pt(v),
         _ => 0.0,
@@ -6666,8 +6674,8 @@ fn mask_has_alpha_type(node: &XmlNode) -> bool {
 }
 
 fn mask_layer_tokens(raw: &str) -> (Vec<String>, bool) {
-    let stripped = strip_css_comments(raw);
-    let s = trim_svg_ws(&stripped);
+    let closed = css_close_open_eof(&strip_css_comments(raw));
+    let s = trim_svg_ws(&closed);
     if s.is_empty() {
         return (Vec::new(), false);
     }
@@ -6841,8 +6849,8 @@ fn clip_path_url_id(raw: &str) -> Option<String> {
 }
 
 fn is_valid_css_clip_path(raw: &str) -> bool {
-    let stripped = strip_css_comments(raw);
-    let s = trim_svg_ws(&stripped);
+    let closed = css_close_open_eof(&strip_css_comments(raw));
+    let s = trim_svg_ws(&closed);
     if s.is_empty() {
         return false;
     }
@@ -6918,8 +6926,8 @@ fn is_valid_css_clip_path(raw: &str) -> bool {
 }
 
 fn is_valid_css_mask_value(raw: &str, allow_unitless: bool) -> bool {
-    let stripped = strip_css_comments(raw);
-    let s = trim_svg_ws(&stripped);
+    let closed = css_close_open_eof(&strip_css_comments(raw));
+    let s = trim_svg_ws(&closed);
     if s.is_empty() {
         return false;
     }
@@ -7354,7 +7362,7 @@ fn clip_path_has_url(raw: &str) -> bool {
     if !is_valid_css_clip_path(raw) {
         return false;
     }
-    let stripped = strip_css_comments(raw);
+    let stripped = css_close_open_eof(&strip_css_comments(raw));
     let s = trim_svg_ws(&stripped);
     s.len() >= 5 && s.as_bytes()[..4].eq_ignore_ascii_case(b"url(") && s.ends_with(')')
 }
@@ -7625,6 +7633,10 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
     enum GroupKind {
         Normal,
         TransformedSource,
+        KeptLive {
+            live: Box<Element>,
+            own_obb: Option<(f64, f64, f64, f64)>,
+        },
     }
 
     struct GFrame<'a> {
@@ -7643,6 +7655,29 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
         }
     }
 
+    fn push_child(
+        frame: &mut GFrame<'_>,
+        child_node: &XmlNode,
+        elem: Element,
+        c_obb: Option<(f64, f64, f64, f64)>,
+    ) {
+        if let GroupKind::KeptLive { own_obb, .. } = &mut frame.kind {
+            if let Some(b) = c_obb {
+                *own_obb = union_aabb(
+                    *own_obb,
+                    Some(transform_obb_aabb(b, elem.common().transform.as_ref())),
+                );
+            }
+            return;
+        }
+        frame.worn_as_saved.push(match &elem {
+            Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child_node),
+            _ => elem.transform().copied(),
+        });
+        frame.children.push(Rc::new(elem));
+        frame.child_obbs.push(c_obb);
+    }
+
     fn finish_group(frame: GFrame<'_>) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
         let node = frame.node;
         let common = frame.common;
@@ -7650,6 +7685,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
         let mut child_obbs = frame.child_obbs;
         let worn_as_saved = frame.worn_as_saved;
         let built: Option<(Element, Option<(f64, f64, f64, f64)>)> = match frame.kind {
+            GroupKind::KeptLive { live, own_obb } => Some((*live, own_obb)),
             GroupKind::TransformedSource => {
                 if children.len() == 1 {
                     let matrix = parse_matrix_attr(node, "data-jas-matrix")
@@ -7747,8 +7783,18 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
     ) -> Result<GFrame<'a>, Option<(Element, Option<(f64, f64, f64, f64)>)>> {
         let common = parse_common(node);
         if let Some(live) = kept::live(node, &common) {
-            let own_obb = rect_to_aabb(leaf_object_bbox(&live));
-            return Err(Some(finish_with_obb(node, live, own_obb)));
+            if node.children.is_empty() {
+                return Err(Some(finish_with_obb(node, live, None)));
+            }
+            return Ok(GFrame {
+                node,
+                common,
+                kind: GroupKind::KeptLive { live: Box::new(live), own_obb: None },
+                remaining: node.children.iter(),
+                children: Vec::new(),
+                child_obbs: Vec::new(),
+                worn_as_saved: Vec::new(),
+            });
         }
         if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed") {
             if let Some(src_group) = node.children.iter().find(|c| {
@@ -7814,23 +7860,11 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
             if strip_ns(&child.tag) == "g" {
                 match start_group(child) {
                     Ok(frame) => stack.push(frame),
-                    Err(Some((elem, c_obb))) => {
-                        top.worn_as_saved.push(match &elem {
-                            Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
-                            _ => elem.transform().copied(),
-                        });
-                        top.children.push(Rc::new(elem));
-                        top.child_obbs.push(c_obb);
-                    }
+                    Err(Some((elem, c_obb))) => push_child(top, child, elem, c_obb),
                     Err(None) => {}
                 }
             } else if let Some((elem, c_obb)) = finish_leaf(child) {
-                top.worn_as_saved.push(match &elem {
-                    Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
-                    _ => elem.transform().copied(),
-                });
-                top.children.push(Rc::new(elem));
-                top.child_obbs.push(c_obb);
+                push_child(top, child, elem, c_obb);
             }
         } else {
             let done = stack.pop().unwrap();
@@ -7854,12 +7888,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
             };
             if let Some(parent) = stack.last_mut() {
                 if let Some((elem, c_obb)) = built {
-                    parent.worn_as_saved.push(match &elem {
-                        Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child_node),
-                        _ => elem.transform().copied(),
-                    });
-                    parent.children.push(Rc::new(elem));
-                    parent.child_obbs.push(c_obb);
+                    push_child(parent, child_node, elem, c_obb);
                 }
             } else {
                 return built;
@@ -8288,16 +8317,16 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "dominant-baseline", "enable-background", "fill", "fill-opacity",
     "fill-rule", "filter", "flood-color", "flood-opacity",
     "font-family", "font-size", "font-size-adjust", "font-stretch",
-    "font-style", "font-variant", "font-weight",
+    "font-style", "font-variant", "font-variant-caps", "font-weight",
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
     "image-rendering", "kerning", "letter-spacing", "lighting-color",
     "marker", "marker-end", "marker-mid", "marker-start", "mask", "mask-image", "mask-mode", "mask-type", "opacity",
-    "overflow", "paint-order", "pointer-events", "shape-rendering", "stop-color",
+    "overflow", "overflow-x", "overflow-inline", "paint-order", "pointer-events", "shape-rendering", "stop-color",
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
     "text-decoration-line", "text-decoration-style", "text-decoration-thickness",
-    "text-rendering", "unicode-bidi", "visibility", "word-spacing",
+    "text-rendering", "unicode-bidi", "visibility", "white-space", "white-space-collapse", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
     "text-transform",
@@ -9598,7 +9627,7 @@ fn css_is_valid_custom_prop_name(raw: &str) -> Option<String> {
 
 /// `prop: value; ...` — the body of a rule, or an inline `style`. Keeps presentation,
 /// geometry, and custom (`--*`) properties.
-fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
+fn parse_css_declarations(body: &str, include_unread_css: bool) -> Vec<CssDecl> {
     let mut out = Vec::new();
     for item in split_css_declarations(body) {
         let Some(colon) = item.find(':') else { continue };
@@ -9615,7 +9644,8 @@ fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
         if value.is_empty()
             || (prop != "font"
                 && !PRESENTATION_PROPERTIES.contains(&prop.as_str())
-                && !GEOMETRY_PROPERTIES.contains(&prop.as_str()))
+                && !GEOMETRY_PROPERTIES.contains(&prop.as_str())
+                && !(include_unread_css && is_unread_browser_css_only_prop(&prop)))
         {
             continue;
         }
@@ -10129,7 +10159,12 @@ fn parse_selector_ext(
                                 let mut rel = Vec::new();
                                 let mut max_w = 0;
                                 for arm in split_css_selector_list(arg) {
-                                    let (st, w, lc) = parse_selector_ext(arm, namespaces, true, depth + 1, true, true, true, parent, flags.as_deref_mut(), forgiving)?;
+                                    let mut in_fl = [false; 3];
+                                    let (st, w, lc) = parse_selector_ext(arm, namespaces, true, depth + 1, true, true, true, parent, flags.as_ref().map(|_| &mut in_fl), forgiving)?;
+                                    if let Some(fl) = flags.as_deref_mut() {
+                                        fl[0] |= in_fl[0];
+                                        fl[1] |= in_fl[1];
+                                    }
                                     rel.push((lc, st));
                                     max_w = max_w.max(w);
                                 }
@@ -12542,6 +12577,27 @@ fn parse_css_import_prelude(
     Some((url_str, layer_spec, supports_ok && media_ok))
 }
 
+fn css_parse_keyframes_name(prelude: &str) -> Option<String> {
+    let tp = trim_css_tok_sep(prelude);
+    if tp.is_empty() {
+        return None;
+    }
+    let b = tp.as_bytes();
+    if b.len() >= 2 && (b[0] == b'\'' || b[0] == b'"') && b[b.len() - 1] == b[0] {
+        let inner = &tp[1..tp.len() - 1];
+        return if inner.is_empty() { None } else { Some(inner.to_string()) };
+    }
+    if let Some((ident, end)) = css_parse_ident_at(tp, 0)
+        && end == tp.len()
+    {
+        let low = ident.to_ascii_lowercase();
+        if !matches!(low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
+            return Some(ident);
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_css_block(
     s: &str,
@@ -12561,6 +12617,8 @@ fn parse_css_block(
     scope_chain: &std::rc::Rc<Vec<CssScope>>,
     depth: usize,
     import_state: &mut CssImportState,
+    include_unread_css: bool,
+    mut keyframes_out: Option<&mut std::collections::HashSet<String>>,
 ) {
     if depth > 32 { return; }
     let b = s.as_bytes();
@@ -12667,7 +12725,7 @@ fn parse_css_block(
                                             &inner_stripped, rules, order, layers, &mut inner_ns,
                                             prop_defs_raw, root_vw, root_vh, style_parent_nid,
                                             true, None, false, false, imp_layer, &empty_scopes,
-                                            depth + 1, import_state,
+                                            depth + 1, import_state, include_unread_css, keyframes_out.as_deref_mut(),
                                         );
                                         import_state.depth -= 1;
                                     }
@@ -12701,6 +12759,7 @@ fn parse_css_block(
                         parse_css_block(
                             inner_body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
                             false, parent_arms, in_scope_ctx, parent_arms.is_some(), layer_id, scope_chain, depth + 1, import_state,
+                            include_unread_css, keyframes_out.as_deref_mut(),
                         );
                     }
                 }
@@ -12709,6 +12768,7 @@ fn parse_css_block(
                         parse_css_block(
                             inner_body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
                             false, parent_arms, in_scope_ctx, parent_arms.is_some(), layer_id, scope_chain, depth + 1, import_state,
+                            include_unread_css, keyframes_out.as_deref_mut(),
                         );
                     }
                 }
@@ -12725,6 +12785,7 @@ fn parse_css_block(
                         parse_css_block(
                             inner_body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
                             false, parent_arms, in_scope_ctx, parent_arms.is_some(), sl, scope_chain, depth + 1, import_state,
+                            include_unread_css, keyframes_out.as_deref_mut(),
                         );
                     }
                 }
@@ -12738,7 +12799,15 @@ fn parse_css_block(
                         parse_css_block(
                             inner_body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
                             false, None, true, true, layer_id, &next_chain, depth + 1, import_state,
+                            include_unread_css, keyframes_out.as_deref_mut(),
                         );
+                    }
+                }
+                "keyframes" | "-webkit-keyframes" => {
+                    if let Some(kf_set) = keyframes_out.as_deref_mut()
+                        && let Some(kf_name) = css_parse_keyframes_name(prelude)
+                    {
+                        kf_set.insert(kf_name);
                     }
                 }
                 _ => {}
@@ -12778,7 +12847,7 @@ fn parse_css_block(
                             _ => i += 1,
                         }
                     }
-                    pending_decls.extend(parse_css_declarations(&s[pos..decl_end]));
+                    pending_decls.extend(parse_css_declarations(&s[pos..decl_end], include_unread_css));
                     pos = i;
                     continue;
                 }
@@ -12814,13 +12883,14 @@ fn parse_css_block(
                     parse_css_block(
                         body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
                         false, Some(&nested_arms), false, true, layer_id, scope_chain, depth + 1, import_state,
+                        include_unread_css, keyframes_out.as_deref_mut(),
                     );
                 }
                 pos = next_pos;
                 continue;
             }
             let decl_end = hit_semi.unwrap_or(n);
-            pending_decls.extend(parse_css_declarations(&s[pos..decl_end]));
+            pending_decls.extend(parse_css_declarations(&s[pos..decl_end], include_unread_css));
             pos = hit_semi.map_or(n, |si| si + 1);
             continue;
         }
@@ -12854,6 +12924,7 @@ fn parse_css_block(
             parse_css_block(
                 body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
                 false, Some(&parsed_arms), false, true, layer_id, scope_chain, depth + 1, import_state,
+                include_unread_css, keyframes_out.as_deref_mut(),
             );
         } else {
             *order += 1;
@@ -12875,13 +12946,15 @@ fn parse_stylesheet_into(
     root_vh: f64,
     style_parent_nid: Option<usize>,
     import_state: &mut CssImportState,
+    include_unread_css: bool,
+    keyframes_out: Option<&mut std::collections::HashSet<String>>,
 ) {
     let text = css_close_open_eof(&strip_css_comments(text));
     let mut namespaces: HashMap<String, String> = HashMap::new();
     let empty_scopes = std::rc::Rc::new(Vec::new());
     parse_css_block(
         &text, rules, order, layers, &mut namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
-        true, None, false, false, 0, &empty_scopes, 0, import_state,
+        true, None, false, false, 0, &empty_scopes, 0, import_state, include_unread_css, keyframes_out,
     );
 }
 
@@ -12958,6 +13031,9 @@ const CSS_FONT_VAR_PREFIX: &str = "\0font:";
 const CSS_MASK_VAR_PREFIX: &str = "\0mask:";
 const CSS_TD_STYLE_VAR_PREFIX: &str = "\0td-style:";
 const CSS_TD_THICK_VAR_PREFIX: &str = "\0td-thick:";
+const CSS_OVX_VAR_PREFIX: &str = "\0ovx:";
+const CSS_FVC_VAR_PREFIX: &str = "\0fvc:";
+const CSS_WSC_VAR_PREFIX: &str = "\0wsc:";
 
 fn next_css_font_token(s: &str, mut i: usize) -> (&str, usize) {
     let b = s.as_bytes();
@@ -13566,6 +13642,18 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             "normal" | "none" | "small-caps" | "all-small-caps"
                 | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps"
         ).then_some(low),
+        "font-variant-caps" => match low.as_str() {
+            "normal" | "small-caps" => Some(low),
+            "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps" => Some("normal".to_string()),
+            _ => None,
+        },
+        "white-space-collapse" => match low.as_str() {
+            "collapse" => Some("normal".to_string()),
+            "preserve" | "preserve-spaces" => Some("pre".to_string()),
+            "break-spaces" => Some("break-spaces".to_string()),
+            "preserve-breaks" => Some("pre-line".to_string()),
+            _ => None,
+        },
         "baseline-shift" => {
             if matches!(low.as_str(), "baseline" | "sub" | "super") { Some(low) }
             else { is_valid_css_geometry_length(s, false, true).then(|| s.to_string()) }
@@ -13594,6 +13682,7 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
                 | "none" | "flex" | "inline-flex" | "grid" | "inline-grid" | "contents" | "flow-root"
         ).then_some(low),
         "visibility" => matches!(low.as_str(), "visible" | "hidden" | "collapse").then_some(low),
+        "white-space" => matches!(low.as_str(), "normal" | "pre" | "nowrap" | "pre-wrap" | "pre-line" | "break-spaces").then_some(low),
         "mix-blend-mode" => matches!(
             low.as_str(),
             "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten"
@@ -13624,6 +13713,10 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
                 None
             }
         }
+        "overflow-x" | "overflow-inline" => matches!(
+            low.as_str(),
+            "visible" | "hidden" | "clip" | "scroll" | "auto"
+        ).then_some(low),
         "text-transform" => {
             if is_css {
                 let toks: Vec<&str> = low.split(is_svg_ws_char).filter(|t| !t.is_empty()).collect();
@@ -14026,6 +14119,10 @@ pub(super) struct CssUseContext {
 }
 
 fn css_validate_std_prop(prop: &str, value: &str, parent_geom: &HashMap<String, String>) -> Option<(&'static str, String)> {
+    if prop.starts_with("_u_") {
+        let t = trim_svg_ws(value);
+        return (!t.is_empty()).then(|| ("_u_", t.to_string()));
+    }
     if GEOMETRY_PROPERTIES.contains(&prop) {
         let norm = resolve_css_geometry_value(prop, value, parent_geom)?;
         let k = *GEOMETRY_PROPERTIES.iter().find(|&&p| p == prop)?;
@@ -14196,6 +14293,30 @@ fn css_resolve_var_std(
         }
         return css_iacvt_value(prop);
     }
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_OVX_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        return sub
+            .as_deref()
+            .and_then(|s| normalize_css_presentation_value("overflow-x", s, true, true))
+            .unwrap_or_else(|| css_iacvt_value(prop));
+    }
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_FVC_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        return sub
+            .as_deref()
+            .and_then(|s| normalize_css_presentation_value("font-variant-caps", s, true, true))
+            .unwrap_or_else(|| css_iacvt_value(prop));
+    }
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_WSC_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        return sub
+            .as_deref()
+            .and_then(|s| normalize_css_presentation_value("white-space-collapse", s, true, true))
+            .unwrap_or_else(|| css_iacvt_value(prop));
+    }
     let mut budget = CSS_VAR_MAX_BYTES;
     let sub = css_substitute_vars(raw_v, get_custom, 0, &mut budget);
     css_std_value(prop, sub, parent_geom)
@@ -14267,6 +14388,36 @@ fn css_pick_declared(
                         }
                     }
                     return Some((*key, css_iacvt_value(prop)));
+                }
+            } else if let Some(shorthand_raw) = value.strip_prefix(CSS_OVX_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    let v = sub
+                        .as_deref()
+                        .and_then(|s| normalize_css_presentation_value("overflow-x", s, true, true))
+                        .unwrap_or_else(|| css_iacvt_value(prop));
+                    return Some((*key, v));
+                }
+            } else if let Some(shorthand_raw) = value.strip_prefix(CSS_FVC_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    let v = sub
+                        .as_deref()
+                        .and_then(|s| normalize_css_presentation_value("font-variant-caps", s, true, true))
+                        .unwrap_or_else(|| css_iacvt_value(prop));
+                    return Some((*key, v));
+                }
+            } else if let Some(shorthand_raw) = value.strip_prefix(CSS_WSC_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    let v = sub
+                        .as_deref()
+                        .and_then(|s| normalize_css_presentation_value("white-space-collapse", s, true, true))
+                        .unwrap_or_else(|| css_iacvt_value(prop));
+                    return Some((*key, v));
                 }
             } else {
                 let mut budget = CSS_VAR_MAX_BYTES;
@@ -14574,7 +14725,7 @@ struct PreCssRule<'a> {
     is_ctx: bool,
 }
 
-fn prenormalize_css_rule_decls(prop: &str, value: &str) -> Vec<(String, String, bool, bool, bool)> {
+fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool) -> Vec<(String, String, bool, bool, bool)> {
     if prop == "font" {
         if css_has_var(value) {
             if !css_validate_var_syntax(value) { return Vec::new(); }
@@ -14591,17 +14742,25 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str) -> Vec<(String, String, 
     if prop == "mask" {
         if css_has_var(value) {
             if !css_validate_var_syntax(value) { return Vec::new(); }
-            return vec![
+            let mut out = vec![
                 ("mask".to_string(), value.to_string(), false, false, true),
                 ("mask-mode".to_string(), format!("{CSS_MASK_VAR_PREFIX}{value}"), false, false, true),
             ];
+            if include_unread_css {
+                out.push(("_u_-webkit-mask".to_string(), "none".to_string(), false, false, false));
+            }
+            return out;
         }
         let trimmed = trim_svg_ws(value);
         if trimmed.eq_ignore_ascii_case("revert-layer") {
-            return vec![
+            let mut out = vec![
                 ("mask".to_string(), "revert-layer".to_string(), false, false, false),
                 ("mask-mode".to_string(), "revert-layer".to_string(), false, false, false),
             ];
+            if include_unread_css {
+                out.push(("_u_-webkit-mask".to_string(), "revert-layer".to_string(), false, false, false));
+            }
+            return out;
         }
         let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return Vec::new() };
         let mm = if is_css_wide_keyword(&n) {
@@ -14609,10 +14768,14 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str) -> Vec<(String, String, 
         } else {
             mask_shorthand_mode(&n).unwrap_or("match-source").to_string()
         };
-        return vec![
+        let mut out = vec![
             ("mask".to_string(), n, false, false, false),
             ("mask-mode".to_string(), mm, false, false, false),
         ];
+        if include_unread_css {
+            out.push(("_u_-webkit-mask".to_string(), "none".to_string(), false, false, false));
+        }
+        return out;
     }
     if prop == "text-decoration" {
         if css_has_var(value) {
@@ -14648,13 +14811,134 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str) -> Vec<(String, String, 
     if prop.starts_with("--") {
         return vec![(prop.to_string(), value.to_string(), false, true, false)];
     }
+    if matches!(prop, "overflow-x" | "overflow-inline") {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            return vec![("overflow".to_string(), format!("{CSS_OVX_VAR_PREFIX}{value}"), false, false, true)];
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            return vec![("overflow".to_string(), "revert-layer".to_string(), false, false, false)];
+        }
+        let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return Vec::new() };
+        return vec![("overflow".to_string(), n, false, false, false)];
+    }
+    if prop == "white-space-collapse" {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            return vec![("white-space".to_string(), format!("{CSS_WSC_VAR_PREFIX}{value}"), false, false, true)];
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            return vec![("white-space".to_string(), "revert-layer".to_string(), false, false, false)];
+        }
+        let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return Vec::new() };
+        return vec![("white-space".to_string(), n, false, false, false)];
+    }
+    if prop == "font-variant-caps" {
+        let mut out = Vec::new();
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            out.push(("font-variant".to_string(), format!("{CSS_FVC_VAR_PREFIX}{value}"), false, false, true));
+            if include_unread_css {
+                out.push(("_u_font-variant-caps".to_string(), value.to_string(), false, false, true));
+            }
+            return out;
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            out.push(("font-variant".to_string(), "revert-layer".to_string(), false, false, false));
+            if include_unread_css {
+                out.push(("_u_font-variant-caps".to_string(), "revert-layer".to_string(), false, false, false));
+            }
+            return out;
+        }
+        if let Some(n) = normalize_css_presentation_value(prop, value, true, true) {
+            out.push(("font-variant".to_string(), n, false, false, false));
+            if include_unread_css {
+                out.push(("_u_font-variant-caps".to_string(), trimmed.to_ascii_lowercase(), false, false, false));
+            }
+        }
+        return out;
+    }
+    if include_unread_css && prop == "-webkit-writing-mode" {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            return vec![("writing-mode".to_string(), value.to_string(), false, false, true)];
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            return vec![("writing-mode".to_string(), "revert-layer".to_string(), false, false, false)];
+        }
+        let Some(n) = normalize_css_presentation_value("writing-mode", value, true, true) else { return Vec::new() };
+        return vec![("writing-mode".to_string(), n, false, false, false)];
+    }
+    if include_unread_css && is_unread_browser_css_only_prop(prop) {
+        let dest_u = if matches!(prop, "-webkit-mask" | "-webkit-mask-image") {
+            "_u_-webkit-mask".to_string()
+        } else {
+            format!("_u_{prop}")
+        };
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            return vec![(dest_u, value.to_string(), false, false, true)];
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.is_empty() { return Vec::new(); }
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            return vec![(dest_u, "revert-layer".to_string(), false, false, false)];
+        }
+        let mut out = vec![(dest_u, trimmed.to_string(), false, false, false)];
+        match prop {
+            "outline" => {
+                out.push(("_u_outline-style".to_string(), String::new(), false, false, false));
+                out.push(("_u_outline-width".to_string(), String::new(), false, false, false));
+                out.push(("_u_outline-color".to_string(), String::new(), false, false, false));
+            }
+            "font-synthesis" => {
+                for lp in ["_u_font-synthesis-weight", "_u_font-synthesis-style", "_u_font-synthesis-small-caps", "_u_font-synthesis-position"] {
+                    out.push((lp.to_string(), "auto".to_string(), false, false, false));
+                }
+            }
+            "background" => {
+                out.push(("_u_background-color".to_string(), String::new(), false, false, false));
+                out.push(("_u_background-image".to_string(), String::new(), false, false, false));
+            }
+            "border" => {
+                for lp in [
+                    "_u_border-style", "_u_border-width", "_u_border-top", "_u_border-right",
+                    "_u_border-bottom", "_u_border-left", "_u_border-top-style", "_u_border-right-style",
+                    "_u_border-bottom-style", "_u_border-left-style",
+                ] {
+                    out.push((lp.to_string(), String::new(), false, false, false));
+                }
+            }
+            "animation" => {
+                out.push(("_u_animation-name".to_string(), String::new(), false, false, false));
+            }
+            _ => {}
+        }
+        return out;
+    }
     let dest = if prop == "text-decoration-line" { "text-decoration" } else { prop };
     if css_has_var(value) {
         if !css_validate_var_syntax(value) { return Vec::new(); }
+        if include_unread_css && prop == "mask-image" {
+            return vec![
+                (dest.to_string(), value.to_string(), false, false, true),
+                ("_u_-webkit-mask".to_string(), "none".to_string(), false, false, false),
+            ];
+        }
         return vec![(dest.to_string(), value.to_string(), false, false, true)];
     }
     let trimmed = trim_svg_ws(value);
     if trimmed.eq_ignore_ascii_case("revert-layer") {
+        if include_unread_css && prop == "mask-image" {
+            return vec![
+                (dest.to_string(), "revert-layer".to_string(), false, false, false),
+                ("_u_-webkit-mask".to_string(), "revert-layer".to_string(), false, false, false),
+            ];
+        }
         return vec![(dest.to_string(), "revert-layer".to_string(), false, false, false)];
     }
     if GEOMETRY_PROPERTIES.contains(&prop) {
@@ -14666,6 +14950,18 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str) -> Vec<(String, String, 
         return vec![(prop.to_string(), norm, false, false, false)];
     }
     let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return Vec::new() };
+    if include_unread_css && prop == "font-variant" {
+        return vec![
+            (dest.to_string(), n, false, false, false),
+            ("_u_font-variant-caps".to_string(), "normal".to_string(), false, false, false),
+        ];
+    }
+    if include_unread_css && prop == "mask-image" {
+        return vec![
+            (dest.to_string(), n, false, false, false),
+            ("_u_-webkit-mask".to_string(), "none".to_string(), false, false, false),
+        ];
+    }
     vec![(dest.to_string(), n, false, false, false)]
 }
 
@@ -14694,6 +14990,7 @@ fn apply_css_node(
     match_tag_override: Option<&str>,
     geom_tag_override: Option<&str>,
     mut ctx_matches_out: Option<&mut Vec<(usize, usize)>>,
+    include_unread_css: bool,
 ) -> (HashMap<String, String>, f64, Option<std::rc::Rc<CustomEnv>>) {
     node.attrs.remove(CSS_USE_DATA_ATTR);
     node.attrs.remove(CSS_USE_ENV_ATTR);
@@ -14796,10 +15093,10 @@ fn apply_css_node(
     }
     if let Some(style) = node.attrs.get("style").cloned() {
         let closed_style = css_close_open_eof(&strip_css_comments(&style));
-        for (i, d) in parse_css_declarations(&closed_style).iter().enumerate() {
+        for (i, d) in parse_css_declarations(&closed_style, include_unread_css).iter().enumerate() {
             let tier = if d.important { 4u8 } else { 2u8 };
             let key = (tier, 0, 0, 0, 0, i);
-            for (dest, norm, needs_pg, is_custom, is_var) in prenormalize_css_rule_decls(&d.prop, &d.value) {
+            for (dest, norm, needs_pg, is_custom, is_var) in prenormalize_css_rule_decls(&d.prop, &d.value, include_unread_css) {
                 if is_custom {
                     record_custom(dest, key, norm);
                     continue;
@@ -15070,6 +15367,7 @@ fn build_pre_rules<'a>(
     rules: &'a [CssRule],
     layer_ranks: &[usize],
     max_layer_rank: usize,
+    include_unread_css: bool,
 ) -> PreRulesBundle<'a> {
     let mut any_doc_revert_layer = false;
     let mut rules_by_tag: HashMap<&'a str, Vec<PreCssRule<'a>>> = HashMap::new();
@@ -15082,7 +15380,7 @@ fn build_pre_rules<'a>(
         let l_rank = layer_ranks[rule.layer_id];
         let mut pre_decls = Vec::new();
         for (idx, d) in rule.decls.iter().enumerate() {
-            for (dest, norm, needs_pg, is_custom, is_var) in prenormalize_css_rule_decls(&d.prop, &d.value) {
+            for (dest, norm, needs_pg, is_custom, is_var) in prenormalize_css_rule_decls(&d.prop, &d.value, include_unread_css) {
                 if (!is_custom && !is_var && norm == "revert-layer")
                     || (is_custom && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
                     || (is_var && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
@@ -15321,6 +15619,7 @@ fn apply_css(
     layer_ranks: Vec<usize>,
     prop_defs: HashMap<String, CssPropertyDef>,
     record_use_vars: bool,
+    include_unread_css: bool,
 ) -> Option<CssUseContext> {
     enum Step {
         Enter(XmlNode),
@@ -15344,7 +15643,7 @@ fn apply_css(
 
     let props = PropLookup::new(&prop_defs);
     let max_layer_rank = layer_ranks.first().copied().unwrap_or(0);
-    let pre = build_pre_rules(&rules, &layer_ranks, max_layer_rank);
+    let pre = build_pre_rules(&rules, &layer_ranks, max_layer_rank, include_unread_css);
     let has_ctx_rules = !used_ids.is_empty() && pre.has_ctx_any;
     let dom = if pre.has_active_rules { build_css_dom(root) } else { Vec::new() };
     let mut css_cache = CssMatchCache::default();
@@ -15441,6 +15740,7 @@ fn apply_css(
                     None,
                     None,
                     if has_ctx_rules { Some(&mut ctx_m) } else { None },
+                    include_unread_css,
                 );
                 if has_ctx_rules {
                     light_ctx_matches.push(ctx_m);
@@ -15706,6 +16006,7 @@ fn reapply_shadow_root(
                     Some(&orig_tag),
                     Some(&geom_tag),
                     None,
+                    false,
                 );
                 if is_opened_use {
                     let next_lang = sdom.get(nid).and_then(|d| d.lang.as_deref());
@@ -15755,7 +16056,7 @@ fn reapply_shadow_root(
 pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseContext) {
     let props = PropLookup::new(&ctx.prop_defs);
     if ctx.has_ctx_rules {
-        let pre = build_pre_rules(&ctx.rules, &ctx.layer_ranks, ctx.max_layer_rank);
+        let pre = build_pre_rules(&ctx.rules, &ctx.layer_ranks, ctx.max_layer_rank, false);
         let mut scan: Vec<&mut XmlNode> = vec![root];
         while let Some(node) = scan.pop() {
             let env_id = node.attrs.remove(CSS_USE_ENV_ATTR).and_then(|s| s.parse::<usize>().ok());
@@ -15978,6 +16279,8 @@ fn apply_css_only(
     root: &mut XmlNode,
     record_use_vars: bool,
     has_external_import: Option<&mut bool>,
+    include_unread_css: bool,
+    mut keyframes_out: Option<&mut std::collections::HashSet<String>>,
 ) -> Option<CssUseContext> {
     let (root_vw, root_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
     let mut layers = CssLayerTree::new();
@@ -15998,6 +16301,7 @@ fn apply_css_only(
                 parse_stylesheet_into(
                     sheet, &mut rules, &mut order, &mut layers, &mut prop_defs_raw,
                     root_vw, root_vh, style_parent_nid, &mut import_state,
+                    include_unread_css, keyframes_out.as_deref_mut(),
                 );
             }
         }
@@ -16017,7 +16321,7 @@ fn apply_css_only(
             }
         }
     }
-    apply_css(root, rules, layer_ranks, prop_defs, record_use_vars)
+    apply_css(root, rules, layer_ranks, prop_defs, record_use_vars, include_unread_css)
 }
 
 pub fn svg_to_document(svg: &str) -> Document {
@@ -16047,6 +16351,11 @@ fn strip_css_only_xml_attrs(root: &mut XmlNode, keep_text_transform: bool) {
         node.attrs.remove("mask-mode");
         node.attrs.remove("text-decoration-style");
         node.attrs.remove("text-decoration-thickness");
+        node.attrs.remove("white-space");
+        node.attrs.remove("white-space-collapse");
+        node.attrs.remove("overflow-x");
+        node.attrs.remove("overflow-inline");
+        node.attrs.remove("font-variant-caps");
         if !keep_text_transform {
             node.attrs.remove("text-transform");
         }
@@ -16063,7 +16372,7 @@ fn try_svg_to_document_with_sheet(
     let mut root = parse_xml(svg)?;
     let old_jas = is_old_jas_svg(&root);
     strip_css_only_xml_attrs(&mut root, old_jas);
-    let use_css_ctx = apply_css_only(&mut root, true, None);
+    let use_css_ctx = apply_css_only(&mut root, true, None, false, None);
     set_aside_undrawn(&mut root);
     let defer_flatten = use_css_ctx.as_ref().is_some_and(|c| c.has_ctx_rules);
     if !defer_flatten {
@@ -16276,7 +16585,536 @@ const UNREAD_ORDER: &[&str] = &[
     "blending",
     "paint_order",
     "text_line_style",
+    "long_dash_list",
+    "motion_path",
+    "text_features",
+    "css_box",
 ];
+
+fn is_unread_browser_css_only_prop(prop: &str) -> bool {
+    matches!(
+        prop,
+        "-webkit-mask"
+            | "-webkit-mask-image"
+            | "offset-path"
+            | "offset"
+            | "outline"
+            | "outline-style"
+            | "outline-width"
+            | "outline-color"
+            | "animation"
+            | "animation-name"
+            | "background"
+            | "background-color"
+            | "background-image"
+            | "border"
+            | "border-top"
+            | "border-right"
+            | "border-bottom"
+            | "border-left"
+            | "border-style"
+            | "border-top-style"
+            | "border-right-style"
+            | "border-bottom-style"
+            | "border-left-style"
+            | "border-width"
+            | "border-top-width"
+            | "border-right-width"
+            | "border-bottom-width"
+            | "border-left-width"
+            | "padding"
+            | "padding-top"
+            | "padding-right"
+            | "padding-bottom"
+            | "padding-left"
+            | "box-shadow"
+            | "text-shadow"
+            | "font-width"
+            | "font-kerning"
+            | "font-feature-settings"
+            | "font-variation-settings"
+            | "font-variant-ligatures"
+            | "font-variant-numeric"
+            | "font-variant-east-asian"
+            | "font-variant-position"
+            | "font-variant-alternates"
+            | "font-variant-emoji"
+            | "font-synthesis"
+            | "font-synthesis-weight"
+            | "font-synthesis-style"
+            | "font-synthesis-small-caps"
+            | "font-synthesis-position"
+            | "-webkit-text-security"
+            | "-webkit-writing-mode"
+    )
+}
+
+#[derive(Copy, Clone)]
+enum UnreadTextFeatMode {
+    NonHarmless,
+    OnlyNone,
+    Fv,
+    Fvc,
+    WebkitSec,
+    Stretch,
+    FontSynth,
+}
+
+const UNREAD_TEXT_FEAT_TABLE: &[(&str, u32, &[&str], UnreadTextFeatMode)] = &[
+    ("_u_text-shadow", 0, &["none"], UnreadTextFeatMode::NonHarmless),
+    ("font-size-adjust", 1, &["none"], UnreadTextFeatMode::NonHarmless),
+    ("font-stretch", 2, &["normal"], UnreadTextFeatMode::Stretch),
+    ("_u_font-width", 3, &["normal"], UnreadTextFeatMode::Stretch),
+    ("_u_font-kerning", 4, &["auto", "normal"], UnreadTextFeatMode::OnlyNone),
+    ("_u_font-feature-settings", 5, &["normal"], UnreadTextFeatMode::NonHarmless),
+    ("_u_font-variation-settings", 6, &["normal"], UnreadTextFeatMode::NonHarmless),
+    ("font-variant", 7, &["normal", "small-caps"], UnreadTextFeatMode::Fv),
+    ("_u_font-variant-caps", 8, &["normal", "small-caps"], UnreadTextFeatMode::Fvc),
+    ("_u_font-variant-ligatures", 9, &["normal", "common-ligatures"], UnreadTextFeatMode::NonHarmless),
+    ("_u_font-variant-numeric", 10, &["normal"], UnreadTextFeatMode::NonHarmless),
+    ("_u_font-variant-east-asian", 11, &["normal"], UnreadTextFeatMode::NonHarmless),
+    ("_u_font-variant-position", 12, &["normal"], UnreadTextFeatMode::NonHarmless),
+    ("_u_font-variant-alternates", 13, &["normal"], UnreadTextFeatMode::NonHarmless),
+    ("_u_font-variant-emoji", 14, &["normal"], UnreadTextFeatMode::NonHarmless),
+    ("_u_font-synthesis", 15, &[], UnreadTextFeatMode::FontSynth),
+    ("_u_font-synthesis-weight", 16, &["auto"], UnreadTextFeatMode::OnlyNone),
+    ("_u_font-synthesis-style", 17, &["auto"], UnreadTextFeatMode::OnlyNone),
+    ("_u_font-synthesis-small-caps", 18, &["auto"], UnreadTextFeatMode::OnlyNone),
+    ("_u_font-synthesis-position", 19, &["auto"], UnreadTextFeatMode::OnlyNone),
+    ("_u_-webkit-text-security", 20, &["none"], UnreadTextFeatMode::WebkitSec),
+];
+
+fn unread_is_line_style(tok: &str) -> bool {
+    matches!(tok, "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset")
+}
+
+fn unread_is_outline_style(tok: &str) -> bool {
+    unread_is_line_style(tok) || tok == "auto"
+}
+
+fn unread_is_clip_box_word(tok: &str) -> bool {
+    matches!(tok, "border-box" | "padding-box" | "content-box" | "margin-box" | "fill-box" | "stroke-box" | "view-box")
+}
+
+fn unread_len_is_zero(tok: &str) -> bool {
+    let low = trim_svg_ws(tok).to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if low == "0" {
+        return true;
+    }
+    foreign::split_css_number_and_unit(&low)
+        .is_some_and(|(v, u)| v == 0.0 && (u.is_empty() || CSS_LENGTH_UNITS.contains(&u)))
+}
+
+fn unread_len_is_pos(tok: &str) -> bool {
+    let low = trim_svg_ws(tok).to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if let Some((v, u)) = foreign::split_css_number_and_unit(&low) {
+        return v > 0.0 && (u.is_empty() || CSS_LENGTH_UNITS.contains(&u));
+    }
+    if foreign::is_css_calc(&low) {
+        return foreign::eval_css_calc(
+            &low,
+            foreign::CalcMode::Length,
+            100.0,
+            16.0,
+            16.0,
+            300.0,
+            150.0,
+            false,
+            true,
+            false,
+        )
+        .is_some_and(|v| v > 0.0);
+    }
+    false
+}
+
+fn unread_update_text_feat_mask(node: &XmlNode, mut mask: u32) -> u32 {
+    for &(attr_name, bit, harmless, mode) in UNREAD_TEXT_FEAT_TABLE {
+        let Some(raw) = node.attrs.get(attr_name) else { continue };
+        let low = trim_svg_ws(raw).to_ascii_lowercase();
+        if low.is_empty() || low == "inherit" {
+            continue;
+        }
+        if matches!(low.as_str(), "initial" | "unset" | "revert" | "revert-layer") {
+            mask &= !(1u32 << bit);
+            continue;
+        }
+        let fires = match mode {
+            UnreadTextFeatMode::NonHarmless => !harmless.contains(&low.as_str()),
+            UnreadTextFeatMode::OnlyNone => low == "none",
+            UnreadTextFeatMode::Fv => {
+                if harmless.contains(&low.as_str()) {
+                    false
+                } else if matches!(
+                    low.as_str(),
+                    "none" | "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps"
+                ) {
+                    true
+                } else {
+                    continue;
+                }
+            }
+            UnreadTextFeatMode::Fvc => {
+                if harmless.contains(&low.as_str()) {
+                    false
+                } else if matches!(
+                    low.as_str(),
+                    "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps"
+                ) {
+                    true
+                } else {
+                    continue;
+                }
+            }
+            UnreadTextFeatMode::WebkitSec => matches!(low.as_str(), "disc" | "circle" | "square"),
+            UnreadTextFeatMode::Stretch => {
+                if harmless.contains(&low.as_str()) {
+                    false
+                } else if matches!(
+                    low.as_str(),
+                    "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed"
+                        | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded"
+                ) {
+                    true
+                } else if let Some(num_s) = low.strip_suffix('%') {
+                    parse_svg_number_strict(num_s).is_some_and(|v| v > 0.0 && (v - 100.0).abs() > 1e-6)
+                } else {
+                    false
+                }
+            }
+            UnreadTextFeatMode::FontSynth => {
+                let toks: Vec<&str> = low.split(is_svg_ws_char).filter(|t| !t.is_empty()).collect();
+                if toks.is_empty() {
+                    false
+                } else if toks.contains(&"none") {
+                    true
+                } else if toks.iter().all(|t| matches!(*t, "weight" | "style" | "small-caps" | "position")) {
+                    !(toks.contains(&"weight") && toks.contains(&"style"))
+                } else {
+                    false
+                }
+            }
+        };
+        if fires {
+            mask |= 1u32 << bit;
+        } else {
+            mask &= !(1u32 << bit);
+        }
+    }
+    mask
+}
+
+fn unread_shape_rend_update(raw: Option<&str>, inherited: bool) -> bool {
+    let Some(s) = raw else { return inherited };
+    let low = trim_svg_ws(s).to_ascii_lowercase();
+    if low.is_empty() || low == "inherit" {
+        return inherited;
+    }
+    if matches!(low.as_str(), "crispedges" | "optimizespeed") {
+        return true;
+    }
+    if matches!(low.as_str(), "auto" | "geometricprecision" | "initial" | "unset" | "revert" | "revert-layer") {
+        return false;
+    }
+    inherited
+}
+
+fn unread_offset_starts_func(low: &str) -> bool {
+    ["path(", "ray(", "circle(", "ellipse(", "inset(", "polygon(", "rect(", "xywh(", "shape(", "url("]
+        .iter()
+        .any(|p| low.starts_with(p))
+}
+
+fn unread_offset_has_path(node: &XmlNode) -> bool {
+    if let Some(op) = node.attrs.get("_u_offset-path").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+        let low = op.to_ascii_lowercase();
+        if !matches!(low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+            && (unread_offset_starts_func(&low) || unread_is_clip_box_word(&low))
+        {
+            return true;
+        }
+    }
+    if let Some(of) = node.attrs.get("_u_offset").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+        let low = of.to_ascii_lowercase();
+        if !matches!(low.as_str(), "none" | "auto" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
+            for tok in split_css_top_level_ws(&low) {
+                if unread_offset_starts_func(tok) || unread_is_clip_box_word(tok) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn unread_color_is_transparent(raw: &str) -> bool {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if matches!(low.as_str(), "transparent" | "none") {
+        return true;
+    }
+    let Some(c) = color4::parse_css_color4_with_current(raw, true, Some(color4::BLACK_CSS)) else {
+        return false;
+    };
+    let (_, _, _, a) = c.to_rgba();
+    a <= 1e-6
+}
+
+fn unread_pos_len(raw: Option<&str>) -> bool {
+    let Some(s) = raw.map(trim_svg_ws).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    match unread_parse_len(Some(s)) {
+        Some((v, _)) => v > 0.0,
+        None => true,
+    }
+}
+
+fn unread_node_has_drawn_box(node: &XmlNode) -> bool {
+    let mut stack: Vec<&XmlNode> = vec![node];
+    let mut seen = 0usize;
+    while let Some(cur) = stack.pop() {
+        seen += 1;
+        if seen > 4096 {
+            return true;
+        }
+        let t = strip_ns(&cur.tag);
+        if !std::ptr::eq(cur, node) {
+            if matches!(
+                t,
+                "defs" | "clipPath" | "mask" | "filter" | "pattern" | "marker"
+                    | "metadata" | "title" | "desc" | "style" | "script" | "namedview" | "symbol"
+            ) {
+                continue;
+            }
+            if cur.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
+                continue;
+            }
+        }
+        match t {
+            "rect" => {
+                if unread_pos_len(cur.attrs.get("width").map(String::as_str))
+                    && unread_pos_len(cur.attrs.get("height").map(String::as_str))
+                {
+                    return true;
+                }
+            }
+            "circle" => {
+                if unread_pos_len(cur.attrs.get("r").map(String::as_str)) {
+                    return true;
+                }
+            }
+            "ellipse" => {
+                // A radius that is not given takes the other one.
+                let (rx, ry) = (cur.attrs.get("rx"), cur.attrs.get("ry"));
+                if (rx.is_some() || ry.is_some())
+                    && [rx, ry].into_iter().flatten().all(|r| unread_pos_len(Some(r.as_str())))
+                {
+                    return true;
+                }
+            }
+            "g" | "a" | "switch" => {
+                for ch in cur.children.iter().rev() {
+                    stack.push(ch);
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+fn unread_outline_is_visible(node: &XmlNode) -> bool {
+    let os_val = node.attrs.get("_u_outline-style").map(|s| trim_svg_ws(s).to_ascii_lowercase()).unwrap_or_default();
+    let ow_val = node.attrs.get("_u_outline-width").map(|s| trim_svg_ws(s).to_ascii_lowercase()).unwrap_or_default();
+    let oc_val = node.attrs.get("_u_outline-color").map(|s| trim_svg_ws(s)).unwrap_or("");
+    let o_val = node.attrs.get("_u_outline").map(|s| trim_svg_ws(s).to_ascii_lowercase()).unwrap_or_default();
+    if !ow_val.is_empty() && unread_len_is_zero(&ow_val) {
+        return false;
+    }
+    if !oc_val.is_empty() && unread_color_is_transparent(oc_val) {
+        return false;
+    }
+    if !os_val.is_empty() {
+        return unread_is_outline_style(&os_val);
+    }
+    if o_val.is_empty() || matches!(o_val.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
+        return false;
+    }
+    let toks = split_css_top_level_ws(&o_val);
+    let has_style = toks.iter().any(|t| unread_is_outline_style(t));
+    let has_zero = toks.iter().any(|t| unread_len_is_zero(t));
+    let has_transp = toks.iter().any(|t| unread_color_is_transparent(t));
+    has_style && !has_zero && !has_transp
+}
+
+fn unread_color_is_transparent_or_white(raw: &str) -> bool {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if matches!(low.as_str(), "transparent" | "none") {
+        return true;
+    }
+    let Some(c) = color4::parse_css_color4_with_current(raw, true, Some(color4::BLACK_CSS)) else {
+        return false;
+    };
+    let (r, g, b, a) = c.to_rgba();
+    if a <= 1e-6 {
+        return true;
+    }
+    r >= 0.999 && g >= 0.999 && b >= 0.999 && a >= 0.999
+}
+
+fn unread_root_box_is_visible(node: &XmlNode) -> bool {
+    if let Some(bg_img) = node.attrs.get("_u_background-image").map(|s| trim_svg_ws(s).to_ascii_lowercase())
+        && !bg_img.is_empty()
+        && !matches!(bg_img.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+    {
+        return true;
+    }
+    if let Some(bg_col) = node.attrs.get("_u_background-color").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+        let low = bg_col.to_ascii_lowercase();
+        if !matches!(low.as_str(), "transparent" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+            && is_valid_color_value(bg_col)
+            && !unread_color_is_transparent_or_white(bg_col)
+        {
+            return true;
+        }
+    }
+    if let Some(bg) = node.attrs.get("_u_background").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+        let low = bg.to_ascii_lowercase();
+        if !matches!(low.as_str(), "none" | "transparent" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
+            if [
+                "linear-gradient(", "radial-gradient(", "conic-gradient(",
+                "repeating-linear-gradient(", "repeating-radial-gradient(", "repeating-conic-gradient(",
+                "url(", "image-set(", "cross-fade(",
+            ]
+            .iter()
+            .any(|fn_name| low.contains(fn_name))
+            {
+                return true;
+            }
+            for tok in split_css_top_level_ws(bg) {
+                if is_valid_color_value(tok) && !unread_color_is_transparent_or_white(tok) {
+                    return true;
+                }
+            }
+        }
+    }
+    for bp in ["_u_border", "_u_border-top", "_u_border-right", "_u_border-bottom", "_u_border-left"] {
+        if let Some(bv) = node.attrs.get(bp).map(|s| trim_svg_ws(s).to_ascii_lowercase())
+            && !bv.is_empty()
+            && !matches!(bv.as_str(), "none" | "0" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+        {
+            let toks = split_css_top_level_ws(&bv);
+            if toks.iter().any(|t| unread_is_line_style(t)) && !toks.iter().any(|t| unread_len_is_zero(t)) {
+                return true;
+            }
+        }
+    }
+    for (bsp, bwp) in [
+        ("_u_border-style", "_u_border-width"),
+        ("_u_border-top-style", "_u_border-top-width"),
+        ("_u_border-right-style", "_u_border-right-width"),
+        ("_u_border-bottom-style", "_u_border-bottom-width"),
+        ("_u_border-left-style", "_u_border-left-width"),
+    ] {
+        if let Some(bsv) = node.attrs.get(bsp).map(|s| trim_svg_ws(s).to_ascii_lowercase())
+            && !bsv.is_empty()
+            && bsv.split(is_svg_ws_char).any(unread_is_line_style)
+        {
+            let bw_v = node
+                .attrs
+                .get(bwp)
+                .or_else(|| node.attrs.get("_u_border-width"))
+                .map(|s| trim_svg_ws(s).to_ascii_lowercase())
+                .unwrap_or_default();
+            let all_zero = !bw_v.is_empty()
+                && bw_v.split(is_svg_ws_char).filter(|t| !t.is_empty()).all(unread_len_is_zero);
+            if !all_zero {
+                return true;
+            }
+        }
+    }
+    for pp in ["_u_padding", "_u_padding-top", "_u_padding-right", "_u_padding-bottom", "_u_padding-left"] {
+        if let Some(pv) = node.attrs.get(pp).map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+            let low = pv.to_ascii_lowercase();
+            if !matches!(low.as_str(), "0" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+                && split_css_top_level_ws(pv).iter().any(|t| unread_len_is_pos(t))
+            {
+                return true;
+            }
+        }
+    }
+    if let Some(bsh) = node.attrs.get("_u_box-shadow").map(|s| trim_svg_ws(s).to_ascii_lowercase())
+        && !bsh.is_empty()
+        && !matches!(bsh.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer")
+    {
+        return true;
+    }
+    false
+}
+
+fn unread_is_anim_kw(low: &str) -> bool {
+    matches!(
+        low,
+        "none" | "normal" | "reverse" | "alternate" | "alternate-reverse"
+            | "forwards" | "backwards" | "both" | "running" | "paused" | "infinite"
+            | "linear" | "ease" | "ease-in" | "ease-out" | "ease-in-out" | "step-start" | "step-end"
+            | "initial" | "inherit" | "unset" | "revert" | "revert-layer"
+    )
+}
+
+fn unread_animation_matches_keyframes(node: &XmlNode, keyframes: &std::collections::HashSet<String>) -> bool {
+    if keyframes.is_empty() {
+        return false;
+    }
+    if let Some(an) = node.attrs.get("_u_animation-name").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+        let low = an.to_ascii_lowercase();
+        if matches!(low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
+            return false;
+        }
+        for part in an.split(',') {
+            let mut t = trim_svg_ws(part);
+            let tb = t.as_bytes();
+            if tb.len() >= 2 && (tb[0] == b'\'' || tb[0] == b'"') && tb[tb.len() - 1] == tb[0] {
+                t = &t[1..t.len() - 1];
+            }
+            if keyframes.contains(t) {
+                return true;
+            }
+        }
+        return false;
+    }
+    let Some(a) = node.attrs.get("_u_animation").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let low = a.to_ascii_lowercase();
+    if matches!(low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
+        return false;
+    }
+    for layer in a.split(',') {
+        for tok in split_css_top_level_ws(layer) {
+            let tb = tok.as_bytes();
+            if tb.len() >= 2 && (tb[0] == b'\'' || tb[0] == b'"') && tb[tb.len() - 1] == tb[0] {
+                if keyframes.contains(&tok[1..tok.len() - 1]) {
+                    return true;
+                }
+                continue;
+            }
+            if unread_is_anim_kw(&tok.to_ascii_lowercase()) || tok.contains('(') {
+                continue;
+            }
+            if keyframes.contains(tok) {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 fn unread_extract_url_id(val: &str) -> Option<String> {
     let trimmed = trim_svg_ws(val);
@@ -16603,6 +17441,10 @@ struct UnreadTextCtx {
     styled_decor: bool,
     tds_non_default: bool,
     tdt_non_default: bool,
+    fs_zero: bool,
+    da_long: bool,
+    tf_mask: u32,
+    shape_rend: bool,
 }
 
 impl UnreadTextCtx {
@@ -16627,6 +17469,10 @@ impl UnreadTextCtx {
             styled_decor: false,
             tds_non_default: false,
             tdt_non_default: false,
+            fs_zero: false,
+            da_long: false,
+            tf_mask: 0,
+            shape_rend: false,
         }
     }
 }
@@ -16845,36 +17691,39 @@ fn unread_parse_ws_kw(raw: &str) -> Option<bool> {
     }
 }
 
-fn unread_keep_ws_update(node: &XmlNode, inherited: bool) -> bool {
-    if let Some(st) = node.attrs.get("style") {
-        let mut imp_res: Option<bool> = None;
-        let mut norm_res: Option<bool> = None;
-        for item in split_css_declarations(st) {
-            if let Some((k, v)) = item.split_once(':') {
-                if trim_svg_ws(k).eq_ignore_ascii_case("white-space") {
-                    let vt = trim_svg_ws(v);
-                    let stripped = unread_strip_important(vt);
-                    let is_imp = stripped != vt;
-                    if let Some(parsed) = unread_parse_ws_kw(stripped) {
-                        if is_imp {
-                            imp_res = Some(parsed);
-                        } else {
-                            norm_res = Some(parsed);
+fn unread_keep_ws_update(node: &XmlNode, inherited: bool, in_text: bool) -> bool {
+    let tag = strip_ns(&node.tag);
+    if matches!(tag, "text" | "tspan" | "textPath") || (tag == "a" && in_text) {
+        if let Some(st) = node.attrs.get("style") {
+            let mut imp_res: Option<bool> = None;
+            let mut norm_res: Option<bool> = None;
+            for item in split_css_declarations(st) {
+                if let Some((k, v)) = item.split_once(':') {
+                    if trim_svg_ws(k).eq_ignore_ascii_case("white-space") {
+                        let vt = trim_svg_ws(v);
+                        let stripped = unread_strip_important(vt);
+                        let is_imp = stripped != vt;
+                        if let Some(parsed) = unread_parse_ws_kw(stripped) {
+                            if is_imp {
+                                imp_res = Some(parsed);
+                            } else {
+                                norm_res = Some(parsed);
+                            }
                         }
                     }
                 }
             }
+            if let Some(r) = imp_res {
+                return r;
+            }
+            if let Some(r) = norm_res {
+                return r;
+            }
         }
-        if let Some(r) = imp_res {
-            return r;
-        }
-        if let Some(r) = norm_res {
-            return r;
-        }
-    }
-    if let Some(w) = node.attrs.get("white-space") {
-        if let Some(parsed) = unread_parse_ws_kw(unread_strip_important(w)) {
-            return parsed;
+        if let Some(w) = node.attrs.get("white-space") {
+            if let Some(parsed) = unread_parse_ws_kw(unread_strip_important(w)) {
+                return parsed;
+            }
         }
     }
     if let Some(xs) = node.attrs.get("xml:space") {
@@ -16899,12 +17748,96 @@ fn unread_has_decor(raw: Option<&str>) -> bool {
     })
 }
 
+fn unread_dasharray_is_long(raw: Option<&str>, inherited: bool) -> bool {
+    let Some(s) = raw.map(trim_svg_ws) else { return inherited };
+    if s.is_empty()
+        || s.eq_ignore_ascii_case("inherit")
+        || s.eq_ignore_ascii_case("unset")
+        || s.eq_ignore_ascii_case("revert")
+    {
+        return inherited;
+    }
+    if s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("initial") {
+        return false;
+    }
+    let Some(toks) = split_comma_wsp(s) else { return false };
+    let mut parsed: Vec<(f64, String)> = Vec::with_capacity(toks.len());
+    for tok in toks {
+        let Some(lv) = unread_parse_len(Some(tok)) else { return false };
+        if lv.0 < 0.0 {
+            return false;
+        }
+        parsed.push(lv);
+    }
+    let n = parsed.len();
+    if n <= 6 || !parsed.iter().any(|(v, _)| *v > 0.0) {
+        return false;
+    }
+    let mut eff = parsed.clone();
+    if n % 2 != 0 {
+        eff.extend(parsed.iter().cloned());
+    }
+    let eff_len = eff.len();
+    for p in 1..=6 {
+        let mut cyc: Vec<(f64, String)> = parsed[..p].to_vec();
+        if p % 2 != 0 {
+            cyc.extend(parsed[..p].iter().cloned());
+        }
+        let c = cyc.len();
+        if eff_len % c == 0 && (0..eff_len).all(|i| unread_same_len(&eff[i], &cyc[i % c])) {
+            return false;
+        }
+    }
+    true
+}
+
+fn unread_opacity_is_partial(raw: Option<&str>) -> bool {
+    let Some(s) = raw.map(trim_svg_ws) else { return false };
+    if s.is_empty() {
+        return false;
+    }
+    parse_css_alpha(s).is_some_and(|v| v > 0.0 && v < 1.0)
+}
+
+fn unread_fs_is_zero(raw: Option<&str>, inherited: bool) -> bool {
+    let Some(s) = raw.map(trim_svg_ws) else { return inherited };
+    if s.is_empty()
+        || s.eq_ignore_ascii_case("inherit")
+        || s.eq_ignore_ascii_case("unset")
+        || s.eq_ignore_ascii_case("revert")
+    {
+        return inherited;
+    }
+    match unread_parse_len(Some(s)) {
+        Some((v, _)) if v < 0.0 => inherited,
+        Some((v, _)) => v == 0.0,
+        None => false,
+    }
+}
+
+fn unread_is_combining_mark(ch: char) -> bool {
+    let cp = ch as u32;
+    (0x0300..=0x036F).contains(&cp)
+        || (0x0483..=0x0489).contains(&cp)
+        || (0x0591..=0x05BD).contains(&cp)
+        || matches!(cp, 0x05BF | 0x05C1 | 0x05C2 | 0x05C4 | 0x05C5 | 0x05C7)
+        || (0x0610..=0x061A).contains(&cp)
+        || (0x064B..=0x065F).contains(&cp)
+        || cp == 0x0670
+        || (0x06D6..=0x06ED).contains(&cp)
+        || (0x1AB0..=0x1AFF).contains(&cp)
+        || (0x1DC0..=0x1DFF).contains(&cp)
+        || (0x20D0..=0x20FF).contains(&cp)
+        || (0xFE20..=0xFE2F).contains(&cp)
+}
+
 fn unread_bidi_override_update(raw: Option<&str>, effective_rtl: bool, inherited: u8) -> u8 {
     let Some(s) = raw.map(trim_svg_ws) else { return inherited };
     let low = s.to_ascii_lowercase();
     match low.as_str() {
         "bidi-override" | "isolate-override" => if effective_rtl { 2 } else { 1 },
-        "embed" | "isolate" | "plaintext" => 0,
+        "plaintext" => 3,
+        "embed" | "isolate" => 0,
         _ => inherited,
     }
 }
@@ -16918,15 +17851,29 @@ fn unread_is_rtl_char(ch: char) -> bool {
         || (0x1E800..=0x1EFFF).contains(&cp)
 }
 
+fn unread_is_ltr_char(ch: char) -> bool {
+    let cp = ch as u32;
+    (0x0041..=0x005A).contains(&cp)
+        || (0x0061..=0x007A).contains(&cp)
+        || ((0x00C0..=0x02AF).contains(&cp) && cp != 0x00D7 && cp != 0x00F7)
+        || (0x0370..=0x058F).contains(&cp)
+        || (0x0900..=0x1FFF).contains(&cp)
+        || (0x3040..=0xD7FF).contains(&cp)
+}
+
 struct UnreadTextNodeMeta {
     parent: Option<usize>,
     tag: &'static str,
     in_tp: bool,
     vert_wm: bool,
     dir_rtl: bool,
-    bidi_ov: u8, // 0=none, 1=ltr, 2=rtl
+    bidi_ov: u8, // 0=none, 1=ltr, 2=rtl, 3=plaintext
     anchor: u8,
     has_decor: bool,
+    vis_has_decor: bool,
+    op_lt1: bool,
+    da_long: bool,
+    tf_mask: u32,
     po: bool,
     has_fill: bool,
     has_stroke: bool,
@@ -16940,9 +17887,7 @@ struct UnreadTextNodeMeta {
     la_glyphs: bool,
     first_i: Option<usize>,
     last_i: usize,
-    first_vis_i: Option<usize>,
     last_vis_non_ws_i: Option<usize>,
-    vis_count: usize,
     vis_non_ws: usize,
 }
 
@@ -16963,6 +17908,10 @@ fn unread_scan_text(
         in_tp: bool,
         vh: bool,
         oz: bool,
+        op_lt1: bool,
+        fsz: bool,
+        dal: bool,
+        tfm: u32,
         wm: bool,
         dr: bool,
         bov: u8,
@@ -16989,6 +17938,10 @@ fn unread_scan_text(
         in_tp: false,
         vh: ctx.vis_hidden,
         oz: false,
+        op_lt1: false,
+        fsz: ctx.fs_zero,
+        dal: ctx.da_long,
+        tfm: ctx.tf_mask,
         wm: ctx.vert_wm,
         dr: ctx.dir_rtl,
         bov: 0,
@@ -17031,10 +17984,12 @@ fn unread_scan_text(
             if !fr.is_root {
                 fr.vh = unread_vis_update(el.attrs.get("visibility").map(String::as_str), fr.vh);
                 fr.oz = fr.oz || unread_opacity_is_zero(el.attrs.get("opacity").map(String::as_str));
+                fr.op_lt1 = fr.op_lt1 || unread_opacity_is_partial(el.attrs.get("opacity").map(String::as_str));
+                fr.fsz = unread_fs_is_zero(el.attrs.get("font-size").map(String::as_str), fr.fsz);
                 fr.wm = fr.wm || unread_wm_update(el.attrs.get("writing-mode").map(String::as_str), fr.wm);
                 fr.dr = unread_dir_update(el.attrs.get("direction").map(String::as_str), fr.dr);
                 fr.anc = unread_anchor_update(el.attrs.get("text-anchor").map(String::as_str), fr.anc);
-                fr.kws = unread_keep_ws_update(el, fr.kws);
+                fr.kws = unread_keep_ws_update(el, fr.kws, true);
                 let td_raw = el.attrs.get("text-decoration").map(String::as_str);
                 let own_dec = unread_has_decor(td_raw);
                 fr.hdec = fr.hdec || own_dec;
@@ -17048,6 +18003,8 @@ fn unread_scan_text(
                 fr.hf = unread_fill_active_update(el.attrs.get("fill").map(String::as_str), fr.hf);
                 fr.hs = unread_stroke_active_update(el.attrs.get("stroke").map(String::as_str), fr.hs);
                 fr.sw = unread_stroke_w_pos_update(el.attrs.get("stroke-width").map(String::as_str), fr.sw);
+                fr.dal = unread_dasharray_is_long(el.attrs.get("stroke-dasharray").map(String::as_str), fr.dal);
+                fr.tfm = unread_update_text_feat_mask(el, fr.tfm);
             }
             fr.bov = unread_bidi_override_update(el.attrs.get("unicode-bidi").map(String::as_str), fr.dr, fr.bov);
             fr.in_tp = fr.in_tp || tag == "textPath";
@@ -17080,6 +18037,10 @@ fn unread_scan_text(
                 bidi_ov: fr.bov,
                 anchor: fr.anc,
                 has_decor: fr.hdec,
+                vis_has_decor: false,
+                op_lt1: fr.op_lt1,
+                da_long: fr.dal,
+                tf_mask: fr.tfm,
                 po: fr.po,
                 has_fill: fr.hf,
                 has_stroke: fr.hs && fr.sw,
@@ -17093,12 +18054,10 @@ fn unread_scan_text(
                 la_glyphs,
                 first_i: None,
                 last_i: 0,
-                first_vis_i: None,
                 last_vis_non_ws_i: None,
-                vis_count: 0,
                 vis_non_ws: 0,
             });
-            let cur_vis = !fr.vh && !fr.oz;
+            let cur_vis = !fr.vh && !fr.oz && !fr.fsz;
             let kws = fr.kws;
             let has_text_nodes = el.children.iter().any(|c| c.tag == foreign::TEXT);
             if !has_text_nodes && !el.text.is_empty() {
@@ -17111,7 +18070,7 @@ fn unread_scan_text(
             stack[top_idx].cidx += 1;
             let child = &stack[top_idx].el.children[cidx];
             if child.tag == foreign::TEXT {
-                let cur_vis = !stack[top_idx].vh && !stack[top_idx].oz;
+                let cur_vis = !stack[top_idx].vh && !stack[top_idx].oz && !stack[top_idx].fsz;
                 let nid = stack[top_idx].nid;
                 let kws = stack[top_idx].kws;
                 for ch in child.text.chars() {
@@ -17125,6 +18084,10 @@ fn unread_scan_text(
                     in_tp: stack[top_idx].in_tp,
                     vh: stack[top_idx].vh,
                     oz: stack[top_idx].oz,
+                    op_lt1: stack[top_idx].op_lt1,
+                    fsz: stack[top_idx].fsz,
+                    dal: stack[top_idx].dal,
+                    tfm: stack[top_idx].tfm,
                     wm: stack[top_idx].wm,
                     dr: stack[top_idx].dr,
                     bov: stack[top_idx].bov,
@@ -17205,15 +18168,20 @@ fn unread_scan_text(
         }
         leaf.last_i = idx;
         if vis {
-            if leaf.first_vis_i.is_none() {
-                leaf.first_vis_i = Some(idx);
+            if leaf.has_decor {
+                leaf.vis_has_decor = true;
             }
-            leaf.vis_count += 1;
+            if leaf.op_lt1 && (leaf.has_fill || leaf.has_stroke) && (non_ws || leaf.has_decor) {
+                found.insert("blending");
+            }
             if non_ws {
                 leaf.vis_non_ws += 1;
                 leaf.last_vis_non_ws_i = Some(idx);
                 if leaf.vert_wm {
                     found.insert("vertical_text");
+                }
+                if leaf.tf_mask != 0 && (leaf.has_fill || leaf.has_stroke) {
+                    found.insert("text_features");
                 }
                 if leaf.styled_decor {
                     found.insert("text_line_style");
@@ -17228,6 +18196,9 @@ fn unread_scan_text(
                 }
                 if leaf.has_stroke {
                     any_vis_stroke = true;
+                    if leaf.da_long {
+                        found.insert("long_dash_list");
+                    }
                 }
                 if leaf.has_strike {
                     any_vis_strike = true;
@@ -17266,12 +18237,11 @@ fn unread_scan_text(
     }
 
     for nid in (1..nodes_meta.len()).rev() {
-        let (Some(fi), li, fvi, lvnw, vc, vnw, Some(pid)) = (
+        let (Some(fi), li, lvnw, vhd, vnw, Some(pid)) = (
             nodes_meta[nid].first_i,
             nodes_meta[nid].last_i,
-            nodes_meta[nid].first_vis_i,
             nodes_meta[nid].last_vis_non_ws_i,
-            nodes_meta[nid].vis_count,
+            nodes_meta[nid].vis_has_decor,
             nodes_meta[nid].vis_non_ws,
             nodes_meta[nid].parent,
         ) else {
@@ -17289,17 +18259,14 @@ fn unread_scan_text(
                 p.last_i = li;
             }
         }
-        if let Some(fv) = fvi {
-            if p.first_vis_i.is_none_or(|pfv| fv < pfv) {
-                p.first_vis_i = Some(fv);
-            }
-        }
         if let Some(lv) = lvnw {
             if p.last_vis_non_ws_i.is_none_or(|plv| lv > plv) {
                 p.last_vis_non_ws_i = Some(lv);
             }
         }
-        p.vis_count += vc;
+        if vhd {
+            p.vis_has_decor = true;
+        }
         p.vis_non_ws += vnw;
     }
 
@@ -17330,12 +18297,15 @@ fn unread_scan_text(
     let mut line_start_at = vec![0usize; n_chars];
     let mut chunk_first_vnw: Vec<Option<usize>> = Vec::new();
     let mut chunk_last_vnw: Vec<Option<usize>> = Vec::new();
+    // (has_rtl_dir, has_rtl_ch, has_ltr_or_dig, first_nonws_neutral, last_nonws_neutral, pt_first_strong)
+    let mut chunk_rtl_info: Vec<(bool, bool, bool, bool, bool, i8)> = Vec::new();
     let mut cur_line_start = 0usize;
-    for (idx, &(ch, _lnid, vis, _kws)) in chars.iter().enumerate() {
+    for (idx, &(ch, lnid, vis, _kws)) in chars.iter().enumerate() {
         if starts_x[idx] {
             cur_line_start = idx;
             chunk_first_vnw.push(None);
             chunk_last_vnw.push(None);
+            chunk_rtl_info.push((false, false, false, false, false, 0));
         }
         let cid = chunk_first_vnw.len() - 1;
         chunk_id[idx] = cid;
@@ -17345,6 +18315,45 @@ fn unread_scan_text(
                 chunk_first_vnw[cid] = Some(idx);
             }
             chunk_last_vnw[cid] = Some(idx);
+            if !unread_is_combining_mark(ch) {
+                let info = &mut chunk_rtl_info[cid];
+                let is_r = unread_is_rtl_char(ch);
+                let is_ltr_strong = unread_is_ltr_char(ch);
+                let is_l = is_ltr_strong || ch.is_ascii_digit();
+                if nodes_meta[lnid].bidi_ov == 3 {
+                    if info.5 == 0 {
+                        if is_r {
+                            info.5 = 1;
+                        } else if is_ltr_strong {
+                            info.5 = -1;
+                        }
+                    }
+                    if info.5 == 1 {
+                        info.0 = true;
+                    }
+                } else if nodes_meta[lnid].dir_rtl {
+                    info.0 = true;
+                }
+                let is_neut = !is_r && !is_l;
+                if !info.1 && !info.2 && !info.3 && !info.4 {
+                    info.3 = is_neut;
+                }
+                info.4 = is_neut;
+                if is_r {
+                    info.1 = true;
+                }
+                if is_l {
+                    info.2 = true;
+                }
+            }
+        }
+    }
+    for (has_rtl_dir, has_rtl_ch, has_ltr_or_dig, first_neut, last_neut, _pt_fs) in chunk_rtl_info {
+        if has_rtl_dir
+            && ((has_rtl_ch && has_ltr_or_dig)
+                || ((has_rtl_ch || has_ltr_or_dig) && (first_neut || last_neut)))
+        {
+            found.insert("letter_order");
         }
     }
 
@@ -17367,7 +18376,7 @@ fn unread_scan_text(
                     } else if total_in_m >= 2
                         && (m.vis_non_ws >= 2
                             || m.last_vis_non_ws_i.is_some_and(|lv| lv > fi)
-                            || m.has_decor
+                            || m.vis_has_decor
                             || m.anchor != 0
                             || m.dir_rtl)
                     {
@@ -17477,6 +18486,7 @@ fn unread_scan_text(
                 }
             }
         }
+        let reset_arr: &[bool] = if p_idx == 0 || p_idx == 2 { &starts_x } else { &starts_y };
         let has_vis_arr: &[bool] = if p_idx == 0 || p_idx == 2 { &has_vis_x } else { &has_vis_y };
         for (nid, m) in nodes_meta.iter().enumerate() {
             if m.tag != "text" && m.tag != "tspan" {
@@ -17495,15 +18505,29 @@ fn unread_scan_text(
                 if !owner[idx].is_some_and(|(onid, _)| onid == nid) {
                     continue;
                 }
+                if unread_is_combining_mark(chars[idx].0)
+                    && (p_idx == 0
+                        || p_idx == 1
+                        || idx + 1 >= n_chars
+                        || reset_arr[idx + 1]
+                        || !has_vis_arr[idx + 1])
+                {
+                    continue;
+                }
                 if !has_vis_arr[idx] {
                     continue;
                 }
                 match p_idx {
                     0 => { found.insert("text_places"); }
                     1 => {
-                        let diff_prev = prev_eff_y[idx].is_some_and(|pv| !unread_same_len(&vals[k], pv));
-                        if !unread_same_len(&vals[k], &vals[0])
-                            || diff_prev
+                        if nodes_meta[chars[idx].1].in_tp {
+                            continue;
+                        }
+                        let diff_y = match prev_eff_y[idx] {
+                            Some(pv) => !unread_same_len(&vals[k], pv),
+                            None => !unread_same_len(&vals[k], &vals[0]),
+                        };
+                        if diff_y
                             || prev_y_has_dy[idx]
                             || (!m.in_tp && has_vis_x[idx] && anchor_resets_chunk(m, idx))
                         {
@@ -17628,6 +18652,7 @@ fn unread_scan_iterative<'a>(
     filter_ids: &std::collections::HashSet<&'a str>,
     marker_ids: &std::collections::HashSet<&'a str>,
     by_id: &std::collections::HashMap<&'a str, &'a XmlNode>,
+    keyframes: &std::collections::HashSet<String>,
     found: &mut std::collections::HashSet<&'static str>,
 ) -> usize {
     let max_visits = total_nodes.saturating_mul(10).max(64);
@@ -17666,15 +18691,16 @@ fn unread_scan_iterative<'a>(
         let own_dec = unread_has_decor(td_raw);
         let etds = unread_tds_non_default(node.attrs.get("text-decoration-style").map(String::as_str), tctx.tds_non_default);
         let etdt = unread_tdt_non_default(node.attrs.get("text-decoration-thickness").map(String::as_str), tctx.tdt_non_default);
+        let next_wm = unread_wm_update(node.attrs.get("writing-mode").map(String::as_str), tctx.vert_wm);
         let next_tctx = UnreadTextCtx {
             disp_none: tctx.disp_none
                 || node.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")),
             op_zero: tctx.op_zero || unread_opacity_is_zero(node.attrs.get("opacity").map(String::as_str)),
             vis_hidden: unread_vis_update(node.attrs.get("visibility").map(String::as_str), tctx.vis_hidden),
-            vert_wm: unread_wm_update(node.attrs.get("writing-mode").map(String::as_str), tctx.vert_wm),
+            vert_wm: next_wm,
             dir_rtl: unread_dir_update(node.attrs.get("direction").map(String::as_str), tctx.dir_rtl),
             anchor: unread_anchor_update(node.attrs.get("text-anchor").map(String::as_str), tctx.anchor),
-            keep_ws: unread_keep_ws_update(node, tctx.keep_ws),
+            keep_ws: unread_keep_ws_update(node, tctx.keep_ws, now_in_text),
             has_decor: tctx.has_decor || own_dec,
             has_dom_bl: tctx.has_dom_bl || node.attrs.contains_key("dominant-baseline"),
             has_dir: tctx.has_dir || node.attrs.contains_key("direction"),
@@ -17687,15 +18713,67 @@ fn unread_scan_iterative<'a>(
             styled_decor: tctx.styled_decor || (own_dec && (etds || etdt)),
             tds_non_default: etds,
             tdt_non_default: etdt,
+            fs_zero: unread_fs_is_zero(node.attrs.get("font-size").map(String::as_str), tctx.fs_zero),
+            da_long: unread_dasharray_is_long(node.attrs.get("stroke-dasharray").map(String::as_str), tctx.da_long),
+            tf_mask: unread_update_text_feat_mask(node, tctx.tf_mask),
+            shape_rend: unread_shape_rend_update(node.attrs.get("shape-rendering").map(String::as_str), tctx.shape_rend),
         };
+        if !next_tctx.disp_none
+            && !next_tctx.op_zero
+            && !next_tctx.vis_hidden
+            && matches!(tag, "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon")
+        {
+            if next_tctx.has_stroke && next_tctx.sw_pos && next_tctx.da_long {
+                found.insert("long_dash_list");
+            }
+            if next_tctx.shape_rend
+                && (next_tctx.has_fill || (next_tctx.has_stroke && next_tctx.sw_pos))
+                && unread_node_has_drawn_box(node)
+            {
+                found.insert("css_box");
+            }
+        }
         if !next_tctx.disp_none && !next_tctx.op_zero {
+            let is_root = std::ptr::eq(node, root);
+            if !next_tctx.vis_hidden {
+                if is_root && unread_root_box_is_visible(node) {
+                    found.insert("css_box");
+                }
+                if unread_outline_is_visible(node) && unread_node_has_drawn_box(node) {
+                    found.insert("css_box");
+                }
+                if unread_offset_has_path(node) && unread_node_has_drawn_box(node) {
+                    found.insert("motion_path");
+                }
+                if unread_animation_matches_keyframes(node, keyframes) {
+                    found.insert("animation");
+                }
+                if let Some(cp_self) = node.attrs.get("clip-path").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+                    let cp_low = cp_self.to_ascii_lowercase();
+                    if !matches!(cp_low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert")
+                        && is_valid_css_clip_path(cp_self)
+                        && !clip_path_has_url(cp_self)
+                    {
+                        found.insert("clip_path");
+                    }
+                }
+                for wmk in ["_u_-webkit-mask", "_u_-webkit-mask-image"] {
+                    if let Some(wmv) = node.attrs.get(wmk).map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
+                        let wm_low = wmv.to_ascii_lowercase();
+                        if !matches!(wm_low.as_str(), "none" | "initial" | "inherit" | "unset" | "revert")
+                            && unread_mask_has_effect(wmv, mask_ids)
+                        {
+                            found.insert("mask");
+                        }
+                    }
+                }
+            }
             let mbm = node.attrs.get("mix-blend-mode").map(|s| trim_svg_ws(s)).unwrap_or("");
             if mbm.eq_ignore_ascii_case("plus-lighter") {
                 found.insert("blending");
             } else if tag == "tspan" && !mbm.is_empty() && !mbm.eq_ignore_ascii_case("normal") {
                 found.insert("blending");
             }
-            let is_root = std::ptr::eq(node, root);
             if !is_root
                 && matches!(tag, "g" | "a" | "switch" | "svg" | "use" | "symbol")
                 && (mbm.is_empty() || mbm.eq_ignore_ascii_case("normal"))
@@ -17819,8 +18897,9 @@ fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
         return (Vec::new(), 0, 0);
     };
     let mut has_external_import = false;
+    let mut keyframes: std::collections::HashSet<String> = std::collections::HashSet::new();
     strip_css_only_xml_attrs(&mut root, false);
-    let _ = apply_css_only(&mut root, false, Some(&mut has_external_import));
+    let _ = apply_css_only(&mut root, false, Some(&mut has_external_import), true, Some(&mut keyframes));
     let flat = flatten_deep_groups(&mut root);
 
     let mut pattern_ids = std::collections::HashSet::new();
@@ -17867,6 +18946,7 @@ fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
         &filter_ids,
         &marker_ids,
         &by_id,
+        &keyframes,
         &mut found,
     );
 
@@ -21949,6 +23029,41 @@ mod tests {
             for req in case["require"].as_array().unwrap() {
                 let r = req.as_str().unwrap();
                 assert!(saved1.contains(r), "{name}: missing {r:?} in save1:\n{saved1}");
+            }
+            assert_eq!(saved1, saved2, "{name}: save2 != save1");
+        }
+    }
+
+    #[test]
+    fn apps_save_parity_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/apps_save_parity.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid apps_save_parity.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 9);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let svg = case["svg"].as_str().unwrap();
+            let saved1 = document_to_svg(&svg_to_document(svg));
+            let saved2 = document_to_svg(&svg_to_document(&saved1));
+            for key in ["forbid", "apps_forbid"] {
+                for bad in case[key].as_array().unwrap() {
+                    let b = bad.as_str().unwrap();
+                    assert!(!saved1.contains(b), "{name}: forbidden {b:?} appeared in save1:\n{saved1}");
+                }
+            }
+            for key in ["require", "apps_require"] {
+                for req in case[key].as_array().unwrap() {
+                    let r = req.as_str().unwrap();
+                    assert!(saved1.contains(r), "{name}: missing {r:?} in save1:\n{saved1}");
+                }
+            }
+            for pair in case["apps_order"].as_array().unwrap() {
+                let pair = pair.as_array().unwrap();
+                let first = pair[0].as_str().unwrap();
+                let second = pair[1].as_str().unwrap();
+                let i1 = saved1.find(first).unwrap_or_else(|| panic!("{name}: missing {first:?} in save1:\n{saved1}"));
+                let i2 = saved1.find(second).unwrap_or_else(|| panic!("{name}: missing {second:?} in save1:\n{saved1}"));
+                assert!(i1 < i2, "{name}: expected {first:?} before {second:?} in save1:\n{saved1}");
             }
             assert_eq!(saved1, saved2, "{name}: save2 != save1");
         }

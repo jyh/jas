@@ -265,6 +265,16 @@
       "name": "symbol_use_negative_height_keeps_symbol_height",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"y\" width=\"80\" height=\"60\" viewBox=\"0 0 80 80\" overflow=\"hidden\"><rect x=\"5\" y=\"5\" width=\"60\" height=\"50\" fill=\"#06c\"/></symbol></defs><use href=\"#y\" x=\"30\" y=\"20\" width=\"80\" height=\"-20\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"y\" width=\"80\" height=\"60\" viewBox=\"0 0 80 80\" overflow=\"hidden\"><rect x=\"5\" y=\"5\" width=\"60\" height=\"50\" fill=\"#06c\"/></symbol></defs><use href=\"#y\" x=\"30\" y=\"20\" width=\"80\"/></svg>"
+    },
+    {
+      "name": "svg_use_negative_width_keeps_svg_width",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><svg id=\"y\" width=\"80\" height=\"60\" viewBox=\"0 0 80 80\" overflow=\"visible\"><rect x=\"5\" y=\"5\" width=\"60\" height=\"50\" fill=\"#06c\"/></svg></defs><use href=\"#y\" x=\"30\" y=\"20\" width=\"-20\" height=\"60\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><svg id=\"y\" width=\"80\" height=\"60\" viewBox=\"0 0 80 80\" overflow=\"visible\"><rect x=\"5\" y=\"5\" width=\"60\" height=\"50\" fill=\"#06c\"/></svg></defs><use href=\"#y\" x=\"30\" y=\"20\" height=\"60\"/></svg>"
+    },
+    {
+      "name": "svg_use_unreadable_height_keeps_svg_height",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><svg id=\"y\" width=\"80\" height=\"60\" viewBox=\"0 0 80 80\" overflow=\"hidden\"><rect x=\"5\" y=\"5\" width=\"60\" height=\"50\" fill=\"#06c\"/></svg></defs><use href=\"#y\" x=\"30\" y=\"20\" width=\"80\" height=\"bogus\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><svg id=\"y\" width=\"80\" height=\"60\" viewBox=\"0 0 80 80\" overflow=\"hidden\"><rect x=\"5\" y=\"5\" width=\"60\" height=\"50\" fill=\"#06c\"/></svg></defs><use href=\"#y\" x=\"30\" y=\"20\" width=\"80\"/></svg>"
     }
   ]
 }

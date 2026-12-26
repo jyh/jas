@@ -384,8 +384,8 @@ pub(crate) fn run_action_case_deferred(
             .filter_map(|p| p.as_array())
             .map(|p| p.iter().filter_map(|n| n.as_u64().map(|u| u as usize)).collect())
             .collect();
-        if let Some(sel) = st.panel_selections_mut() {
-            sel.layers = paths;
+        if let Some(sel) = st.layers_panel_selection_mut() {
+            *sel = paths;
         }
     }
 

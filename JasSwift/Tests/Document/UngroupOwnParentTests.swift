@@ -147,3 +147,108 @@ private func ungroup(_ layers: [[Element]], _ selected: [ElementPath]) -> (Strin
         }
     }
 }
+
+@Test func row901PasteAndInsertCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let url = root.appendingPathComponent("test_fixtures")
+        .appendingPathComponent("algorithms/row901_paste_and_insert.json")
+    let data = try Data(contentsOf: url)
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let payload = try #require(fixture["a_copy_and_original_payload_svg"] as? String)
+    let copyOffset = try #require(fixture["a_expected_copy_offset_pt"] as? [NSNumber])
+    let wantCopyPage = Transform(
+        a: 1.0, b: 0.0, c: 0.0, d: 1.0,
+        e: copyOffset[0].doubleValue, f: copyOffset[1].doubleValue
+    )
+    let plainText = try #require(fixture["b_plain_text"] as? String)
+    let offset = try #require((fixture["b_offset"] as? NSNumber)?.doubleValue)
+    let layerTransforms = try #require(fixture["layer_transforms"] as? [[String: Any]])
+
+    func approxTf(_ a: Transform, _ b: Transform, tol: Double = 1e-6) -> Bool {
+        abs(a.a - b.a) <= tol && abs(a.b - b.b) <= tol
+            && abs(a.c - b.c) <= tol && abs(a.d - b.d) <= tol
+            && abs(a.e - b.e) <= tol && abs(a.f - b.f) <= tol
+    }
+
+    // (a) Live copy pasted WITH its original into transformed layers.
+    for entry in layerTransforms {
+        let name = try #require(entry["name"] as? String)
+        let m = try #require(entry["matrix"] as? [NSNumber])
+        let ltf = Transform(
+            a: m[0].doubleValue, b: m[1].doubleValue, c: m[2].doubleValue,
+            d: m[3].doubleValue, e: m[4].doubleValue, f: m[5].doubleValue
+        )
+        let dst = Document(layers: [Layer(name: "L", children: [], transform: ltf)])
+        let pasted = try #require(pasteClipboardTextInto(dst, text: payload, offset: offset, preserveLayers: false))
+        let kids = pasted.layers[0].children
+        #expect(kids.count == 2, "901(a) \(name): expected 2 children")
+        if case .rect(let origRect) = kids[0] {
+            #expect(origRect.id == "orig", "901(a) \(name): orig id")
+        } else {
+            Issue.record("901(a) \(name): expected Rect orig")
+        }
+        guard case .live(.reference(let copyRef)) = kids[1] else {
+            Issue.record("901(a) \(name): copy must stay ReferenceElem")
+            continue
+        }
+        #expect(copyRef.target.id == "orig", "901(a) \(name): copy target")
+        let tOrig = kids[0].transform ?? .identity
+        let tCopy = copyRef.transform ?? .identity
+        let iCopy = copyRef.instanceTransform ?? .identity
+        let origPage = ltf.multiply(tOrig)
+        let copyPage = ltf.multiply(tCopy).multiply(iCopy).multiply(tOrig)
+        #expect(approxTf(origPage, .identity), "901(a) \(name): origPage=\(origPage)")
+        #expect(approxTf(copyPage, wantCopyPage), "901(a) \(name): copyPage=\(copyPage)")
+    }
+
+    // (b) Plain text pasted into plain layer (control) vs transformed layers.
+    let plainDst = Document(layers: [Layer(name: "L", children: [])])
+    let pPlain = try #require(pasteClipboardTextInto(plainDst, text: plainText, offset: offset, preserveLayers: false))
+    if case .text(let tPlain) = pPlain.layers[0].children[0] {
+        #expect(tPlain.transform == nil)
+    } else {
+        Issue.record("901(b) plain control: expected Text")
+    }
+
+    for entry in layerTransforms {
+        let name = try #require(entry["name"] as? String)
+        let m = try #require(entry["matrix"] as? [NSNumber])
+        let ltf = Transform(
+            a: m[0].doubleValue, b: m[1].doubleValue, c: m[2].doubleValue,
+            d: m[3].doubleValue, e: m[4].doubleValue, f: m[5].doubleValue
+        )
+        let dst = Document(layers: [Layer(name: "L", children: [], transform: ltf)])
+        let pasted = try #require(pasteClipboardTextInto(dst, text: plainText, offset: offset, preserveLayers: false))
+        guard case .text(let tElem) = pasted.layers[0].children[0] else {
+            Issue.record("901(b) \(name): expected Text")
+            continue
+        }
+        let tf = try #require(tElem.transform, "901(b) \(name): plain text in transformed layer has nil transform")
+        #expect(approxTf(ltf.multiply(tf), .identity), "901(b) \(name): page tf != identity")
+    }
+
+    // (d) applyInsertElementAt into a scale wrapper leaves selection and wrapper untouched;
+    // control: inserting into a normal Group shifts selection [0,0,0] -> [0,0,1].
+    let extra: Element = .rect(Rect(x: 5.0, y: 5.0, width: 5.0, height: 5.0, id: "extra"))
+    let wBase = svgToDocument(try #require(fixture["d_insert_into_wrapper_svg"] as? String))
+    let wModel = Model(document: wBase.replacing(selection: [ElementSelection.all([0, 0, 0])]))
+    _ = applyInsertElementAt(wModel, [0, 0], 0, extra)
+    #expect(wModel.document.selection.map(\.path) == [[0, 0, 0]], "901(d) wrapper selection shifted")
+    if case .live(.transformed(let tw)) = wModel.document.layers[0].children[0] {
+        #expect(tw.child.id == "inner")
+    } else {
+        Issue.record("901(d): expected TransformedElem")
+    }
+
+    let gBase = svgToDocument(try #require(fixture["d_insert_into_group_svg"] as? String))
+    let gModel = Model(document: gBase.replacing(selection: [ElementSelection.all([0, 0, 0])]))
+    _ = applyInsertElementAt(gModel, [0, 0], 0, extra)
+    #expect(gModel.document.selection.map(\.path) == [[0, 0, 1]], "901(d) group control selection")
+    if case .group(let grp) = gModel.document.layers[0].children[0] {
+        #expect(grp.children[0].id == "extra")
+    } else {
+        Issue.record("901(d): expected Group")
+    }
+}

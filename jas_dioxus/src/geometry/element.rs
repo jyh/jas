@@ -2883,73 +2883,60 @@ pub fn move_control_points(
             Element::Line(new)
         }
         Element::Rect(e) => {
-            if kind.is_all(4) {
-                let mut new = e.clone();
-                new.x += dx;
-                new.y += dy;
-                Element::Rect(new)
-            } else {
-                // Convert to polygon when individual corners are moved.
-                //
-                // RATIFIED ANSWER (3) of the preservation-law freeze
-                // (transcripts/EDIT_SEMANTICS_FREEZE.md §8, JYH 2026-07-27):
-                // `rx`/`ry` have NO counterpart on Polygon (T2 shape 4), and
-                // the ruling is to FLATTEN the rounding into the emitted
-                // points — WYSIWYG at promotion, rather than the rounding
-                // silently evaporating. `rounded_rect_corner_runs` returns
-                // one point run per corner in control-point order, so a
-                // dragged corner translates its WHOLE arc; a square rect
-                // yields four one-point runs, i.e. exactly the four corners
-                // this arm has always emitted.
-                let runs = rounded_rect_corner_runs(
-                    e.x, e.y, e.width, e.height, e.rx, e.ry,
-                );
-                let mut pts: Vec<(f64, f64)> = Vec::new();
-                for (i, run) in runs.iter().enumerate() {
-                    let moved = kind.contains(i);
-                    for &(px, py) in run {
-                        pts.push(if moved { (px + dx, py + dy) } else { (px, py) });
-                    }
+            // Convert to polygon when individual corners are moved (whole-element
+            // moves already returned via `translate_own_points` above).
+            //
+            // RATIFIED ANSWER (3) of the preservation-law freeze
+            // (transcripts/EDIT_SEMANTICS_FREEZE.md §8, JYH 2026-07-27):
+            // `rx`/`ry` have NO counterpart on Polygon (T2 shape 4), and
+            // the ruling is to FLATTEN the rounding into the emitted
+            // points — WYSIWYG at promotion, rather than the rounding
+            // silently evaporating. `rounded_rect_corner_runs` returns
+            // one point run per corner in control-point order, so a
+            // dragged corner translates its WHOLE arc; a square rect
+            // yields four one-point runs, i.e. exactly the four corners
+            // this arm has always emitted.
+            let runs = rounded_rect_corner_runs(
+                e.x, e.y, e.width, e.height, e.rx, e.ry,
+            );
+            let mut pts: Vec<(f64, f64)> = Vec::new();
+            for (i, run) in runs.iter().enumerate() {
+                let moved = kind.contains(i);
+                for &(px, py) in run {
+                    pts.push(if moved { (px + dx, py + dy) } else { (px, py) });
                 }
-                // §3.1 under T1's REPRESENTATION term: every field with a
-                // counterpart in the output kind is preserved. Both gradients
-                // have one, and hard-coding `None` here was the Rust-ward
-                // divergence the freeze names — a gradient-filled rounded
-                // rect lost both on a corner drag.
-                Element::Polygon(PolygonElem {
-                    points: pts,
-                    fill: e.fill,
-                    stroke: e.stroke,
-                    common: e.common.clone(),
-                    fill_gradient: e.fill_gradient.clone(),
-                    stroke_gradient: e.stroke_gradient.clone(),
-                })
             }
+            // §3.1 under T1's REPRESENTATION term: every field with a
+            // counterpart in the output kind is preserved. Both gradients
+            // have one, and hard-coding `None` here was the Rust-ward
+            // divergence the freeze names — a gradient-filled rounded
+            // rect lost both on a corner drag.
+            Element::Polygon(PolygonElem {
+                points: pts,
+                fill: e.fill,
+                stroke: e.stroke,
+                common: e.common.clone(),
+                fill_gradient: e.fill_gradient.clone(),
+                stroke_gradient: e.stroke_gradient.clone(),
+            })
         }
         Element::Ellipse(e) => {
-            if kind.is_all(4) {
-                let mut new = e.clone();
-                new.cx += dx;
-                new.cy += dy;
-                Element::Ellipse(new)
-            } else {
-                let mut cps = [(e.cx, e.cy - e.ry),
-                    (e.cx + e.rx, e.cy),
-                    (e.cx, e.cy + e.ry),
-                    (e.cx - e.rx, e.cy)];
-                for i in 0..4 {
-                    if kind.contains(i) {
-                        cps[i].0 += dx;
-                        cps[i].1 += dy;
-                    }
+            let mut cps = [(e.cx, e.cy - e.ry),
+                (e.cx + e.rx, e.cy),
+                (e.cx, e.cy + e.ry),
+                (e.cx - e.rx, e.cy)];
+            for i in 0..4 {
+                if kind.contains(i) {
+                    cps[i].0 += dx;
+                    cps[i].1 += dy;
                 }
-                let mut new = e.clone();
-                new.cx = (cps[1].0 + cps[3].0) / 2.0;
-                new.cy = (cps[0].1 + cps[2].1) / 2.0;
-                new.rx = (cps[1].0 - new.cx).abs();
-                new.ry = (cps[0].1 - new.cy).abs();
-                Element::Ellipse(new)
             }
+            let mut new = e.clone();
+            new.cx = (cps[1].0 + cps[3].0) / 2.0;
+            new.cy = (cps[0].1 + cps[2].1) / 2.0;
+            new.rx = (cps[1].0 - new.cx).abs();
+            new.ry = (cps[0].1 - new.cy).abs();
+            Element::Ellipse(new)
         }
         Element::Polygon(e) => {
             let mut new_pts = e.points.clone();

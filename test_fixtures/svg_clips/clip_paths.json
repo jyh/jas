@@ -646,6 +646,123 @@
       "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 52.5, 26.25],
       "expect_child_count": 1,
       "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_kept_live_reference",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><rect id=\"dot\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"rgb(0,0,255)\"/><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" data-jas-live=\"reference\" data-jas-target=\"dot\" data-jas-own-fill=\"{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.5,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;opacity&quot;:1.0}\" clip-path=\"url(#c)\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,128,0)\" stroke=\"#2060d0\" stroke-width=\"20\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_kept_live_generated",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" data-jas-live=\"generated\" data-jas-concept=\"regular_polygon\" data-jas-params=\"{&quot;radius&quot;:30.0,&quot;sides&quot;:6.0}\" fill=\"rgb(240,180,0)\" stroke=\"rgb(60,60,60)\" stroke-width=\"12\" clip-path=\"url(#c)\"><path d=\"M40,20 L120,20 L120,80 L40,80 Z\" fill=\"rgb(240,180,0)\" stroke=\"rgb(60,60,60)\" stroke-width=\"12\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_kept_live_recorded",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" data-jas-live=\"recorded\" data-jas-inputs=\"dot\" data-jas-ops=\"[{&quot;op&quot;:&quot;copy&quot;,&quot;params&quot;:{&quot;dx&quot;:0.0,&quot;dy&quot;:0.0,&quot;from&quot;:[&quot;dot&quot;]},&quot;targets&quot;:[]}]\" fill=\"rgb(0,160,160)\" clip-path=\"url(#c)\"><path d=\"M40,20 L120,20 L120,80 L40,80 Z\" fill=\"rgb(0,160,160)\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_kept_live_empty_has_no_box",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><rect id=\"dot\" x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,0,255)\"/><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" data-jas-live=\"reference\" data-jas-target=\"dot\" clip-path=\"url(#c)\"></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_no_transform": true,
+      "expect_child_count": 0,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_kept_live_nested_with_instance_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" data-jas-live=\"reference\" data-jas-target=\"pair\" data-jas-instance-transform=\"matrix(2,0,0,2,0,0)\" clip-path=\"url(#c)\"><g transform=\"matrix(2,0,0,2,0,0)\"><rect x=\"32\" y=\"0\" width=\"24\" height=\"24\" fill=\"rgb(255,0,0)\"/><g data-jas-live=\"reference\" data-jas-target=\"dot\"><rect x=\"0\" y=\"0\" width=\"24\" height=\"24\" fill=\"rgb(0,0,255)\"/></g></g></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [84.0, 0.0, 0.0, 36.0, 0.0, 0.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_group_around_kept_live_alone",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" clip-path=\"url(#c)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(20,10)\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,128,0)\"/></g></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [30.0, 0.0, 0.0, 30.0, 22.5, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_group_around_kept_live_and_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0\" y=\"0\" width=\"0.5\" height=\"1\"/></clipPath></defs><g id=\"t\" clip-path=\"url(#c)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,128,0)\"/></g><rect x=\"100\" y=\"100\" width=\"40\" height=\"40\" fill=\"rgb(255,0,0)\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [97.5, 0.0, 0.0, 97.5, 7.5, 7.5],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_group_excludes_display_none_kept_live",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0\" y=\"0\" width=\"0.5\" height=\"1\"/></clipPath></defs><g id=\"t\" clip-path=\"url(#c)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" display=\"none\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,128,0)\"/></g><rect x=\"100\" y=\"100\" width=\"40\" height=\"40\" fill=\"rgb(255,0,0)\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [30.0, 0.0, 0.0, 30.0, 75.0, 75.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_group_counts_visibility_hidden_kept_live",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0\" y=\"0\" width=\"0.5\" height=\"1\"/></clipPath></defs><g id=\"t\" clip-path=\"url(#c)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" visibility=\"hidden\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,128,0)\"/></g><rect x=\"100\" y=\"100\" width=\"40\" height=\"40\" fill=\"rgb(255,0,0)\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [97.5, 0.0, 0.0, 97.5, 7.5, 7.5],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_kept_live_excludes_display_none_child",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" data-jas-live=\"reference\" data-jas-target=\"dot\" clip-path=\"url(#c)\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" display=\"none\"/><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,128,0)\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_transformed_elem_around_kept_live",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" data-jas-live=\"transformed\" data-jas-matrix=\"matrix(1,0,0,1,20,10)\" clip-path=\"url(#c)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,128,0)\"/></g></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 45.0, 22.5],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_use_of_kept_live_in_defs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath><g id=\"ksrc\" data-jas-live=\"reference\" data-jas-target=\"dot\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,128,0)\"/></g></defs><use id=\"t\" href=\"#ksrc\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 30.0, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_kept_live_nested_60_deep",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.1\" width=\"0.8\" height=\"0.8\"/></clipPath></defs><g id=\"t\" data-jas-live=\"reference\" data-jas-target=\"dot\" clip-path=\"url(#c)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" transform=\"translate(1,0)\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(0,128,0)\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [60.0, 0.0, 0.0, 45.0, 74.25, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
     }
   ]
 }

@@ -148,6 +148,14 @@ class Model:
         self.mask_isolation_path: tuple[int, ...] | None = None
         # Align key object path (ALIGN.md §Panel state).
         self.align_key_object_path: tuple[int, ...] | None = None
+        # Layers panel path-keyed state (row 891): collapsed containers,
+        # inline rename target, isolation stack, and panel row selection.
+        # Carried through structural edits, undo, and redo in
+        # ``_apply_focus_remaps``.
+        self.layers_collapsed: set[tuple[int, ...]] = set()
+        self.layers_renaming: tuple[int, ...] | None = None
+        self.layers_isolation_stack: list[tuple[int, ...]] = []
+        self.layers_panel_selection: list[tuple[int, ...]] = []
         # Per-document view state (per ZOOM_TOOL.md §State persistence).
         # Persists across tab switches within a session; reset to
         # defaults on document open. Not serialized to disk in Phase 1.
@@ -513,6 +521,35 @@ class Model:
                 else:
                     same_el = old_doc.get_element_opt(old_kp) == self._document.get_element_opt(mapped_kp)
                 self.align_key_object_path = mapped_kp if (still_sel and same_el) else None
+
+        if remaps:
+            if self.layers_collapsed:
+                next_collapsed: set[tuple[int, ...]] = set()
+                for p in self.layers_collapsed:
+                    mp = _chain(tuple(p))
+                    if mp is not None:
+                        next_collapsed.add(mp)
+                self.layers_collapsed = next_collapsed
+
+            if self.layers_renaming is not None:
+                self.layers_renaming = _chain(tuple(self.layers_renaming))
+
+            if self.layers_isolation_stack:
+                next_iso: list[tuple[int, ...]] = []
+                for p in self.layers_isolation_stack:
+                    mp = _chain(tuple(p))
+                    if mp is None:
+                        break
+                    next_iso.append(mp)
+                self.layers_isolation_stack = next_iso
+
+            if self.layers_panel_selection:
+                next_sel: list[tuple[int, ...]] = []
+                for p in self.layers_panel_selection:
+                    mp = _chain(tuple(p))
+                    if mp is not None and mp not in next_sel:
+                        next_sel.append(mp)
+                self.layers_panel_selection = next_sel
 
     def snapshot(self) -> None:
         """Save the current document state for undo."""

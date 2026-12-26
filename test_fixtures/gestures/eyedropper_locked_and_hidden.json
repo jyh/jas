@@ -1,0 +1,171 @@
+[
+ {
+  "_doc": [
+   "EYEDROPPER_TOOL.md \u00a7Eligibility (row 896): a locked shape (locked itself, or inside a locked group or locked layer) is a source on plain click; Alt+click still writes to no locked shape; a hidden shape stays no source.",
+   "Red before the fix: hit_test_deep skipped locked shapes and containers, so plain clicks on locked shapes took nothing."
+  ],
+  "name": "eyedropper_plain_click_samples_locked_shape",
+  "setup_test_json": "shapes_locked_and_hidden.json",
+  "tool": "eyedropper",
+  "selection": [
+   [
+    0,
+    0
+   ]
+  ],
+  "events": [
+   {
+    "kind": "press",
+    "x": 13,
+    "y": 13
+   },
+   {
+    "kind": "release",
+    "x": 13,
+    "y": 13
+   }
+  ],
+  "expected_can_undo": true,
+  "expected_json": "eyedropper_plain_click_samples_locked_shape_expected.json"
+ },
+ {
+  "name": "eyedropper_plain_click_samples_shape_in_locked_group",
+  "setup_test_json": "shapes_locked_and_hidden.json",
+  "tool": "eyedropper",
+  "selection": [
+   [
+    0,
+    0
+   ]
+  ],
+  "events": [
+   {
+    "kind": "press",
+    "x": 43,
+    "y": 13
+   },
+   {
+    "kind": "release",
+    "x": 43,
+    "y": 13
+   }
+  ],
+  "expected_can_undo": true,
+  "expected_json": "eyedropper_plain_click_samples_shape_in_locked_group_expected.json"
+ },
+ {
+  "name": "eyedropper_plain_click_samples_shape_in_locked_layer",
+  "setup_test_json": "shapes_locked_and_hidden.json",
+  "tool": "eyedropper",
+  "selection": [
+   [
+    0,
+    0
+   ]
+  ],
+  "events": [
+   {
+    "kind": "press",
+    "x": 103,
+    "y": 13
+   },
+   {
+    "kind": "release",
+    "x": 103,
+    "y": 13
+   }
+  ],
+  "expected_can_undo": true,
+  "expected_json": "eyedropper_plain_click_samples_shape_in_locked_layer_expected.json"
+ },
+ {
+  "name": "eyedropper_alt_click_writes_to_no_locked_shape",
+  "setup_test_json": "shapes_locked_and_hidden.json",
+  "tool": "eyedropper",
+  "events": [
+   {
+    "kind": "press",
+    "x": 13,
+    "y": 88
+   },
+   {
+    "kind": "release",
+    "x": 13,
+    "y": 88
+   },
+   {
+    "kind": "press",
+    "x": 13,
+    "y": 13,
+    "alt": true
+   },
+   {
+    "kind": "release",
+    "x": 13,
+    "y": 13,
+    "alt": true
+   },
+   {
+    "kind": "press",
+    "x": 43,
+    "y": 13,
+    "alt": true
+   },
+   {
+    "kind": "release",
+    "x": 43,
+    "y": 13,
+    "alt": true
+   },
+   {
+    "kind": "press",
+    "x": 103,
+    "y": 13,
+    "alt": true
+   },
+   {
+    "kind": "release",
+    "x": 103,
+    "y": 13,
+    "alt": true
+   }
+  ],
+  "expected_can_undo": false,
+  "expected_json": "eyedropper_alt_click_writes_to_no_locked_shape_expected.json"
+ },
+ {
+  "name": "eyedropper_plain_click_skips_hidden_shape",
+  "setup_test_json": "shapes_locked_and_hidden.json",
+  "tool": "eyedropper",
+  "selection": [
+   [
+    0,
+    0
+   ]
+  ],
+  "events": [
+   {
+    "kind": "press",
+    "x": 73,
+    "y": 13
+   },
+   {
+    "kind": "release",
+    "x": 73,
+    "y": 13
+   },
+   {
+    "kind": "press",
+    "x": 133,
+    "y": 13
+   },
+   {
+    "kind": "release",
+    "x": 133,
+    "y": 13
+   }
+  ],
+  "expected_can_undo": false,
+  "expected_json": "eyedropper_plain_click_skips_hidden_shape_expected.json"
+ }
+]

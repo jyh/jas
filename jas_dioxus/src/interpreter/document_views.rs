@@ -426,20 +426,28 @@ mod tests {
 
     const B: Option<&str> = Some("default_brushes/flat_10");
 
-    /// A Transformed wrapper is a container one can ENTER (route 4 slice 3b):
-    /// isolating it is how its child is edited. It is not a group, so it
-    /// does not light Flatten Artwork's `has_group`.
+    /// Row 854: a Transformed wrapper is NOT a container for Enter Isolation
+    /// Mode until isolating one has a design of its own (matching
+    /// `Model::push_isolation_level` and the reference). A plain Group still
+    /// answers true (positive control).
     #[test]
-    fn a_transformed_wrapper_is_a_container_and_not_a_group() {
+    fn a_transformed_wrapper_is_not_a_container_or_a_group() {
+        use crate::geometry::element::{CommonProps, GroupElem};
         use crate::geometry::live::{LiveVariant, TransformedElem};
         let w = TransformedElem::new(std::rc::Rc::new(rect(0.0, 0.0, 10.0, 10.0)),
             crate::geometry::element::Transform::scale(2.0, 2.0), false);
-        let m = model_with(vec![Element::Live(LiveVariant::Transformed(w)), rect(0.0, 0.0, 5.0, 5.0)], &[]);
+        let grp = Element::Group(GroupElem {
+            children: vec![std::rc::Rc::new(rect(0.0, 0.0, 5.0, 5.0))],
+            common: CommonProps::default(),
+            isolated_blending: false,
+            knockout_group: false,
+        });
+        let m = model_with(vec![Element::Live(LiveVariant::Transformed(w)), grp], &[]);
         let v = active_document_view(&m, &[vec![0, 0]], &[], None);
-        assert_eq!(v["layers_panel_selection_is_container"], serde_json::json!(true));
+        assert_eq!(v["layers_panel_selection_is_container"], serde_json::json!(false));
         assert_eq!(v["layers_panel_selection_has_group"], serde_json::json!(false));
         let v = active_document_view(&m, &[vec![0, 1]], &[], None);
-        assert_eq!(v["layers_panel_selection_is_container"], serde_json::json!(false), "control: a rect");
+        assert_eq!(v["layers_panel_selection_is_container"], serde_json::json!(true), "control: a group");
     }
 
     /// `layers_panel_selection_groupable` (row 402, `new_group`'s `enabled_when`):
@@ -862,10 +870,10 @@ pub fn active_document_view(
     let layers_panel_selection_is_container = layers_sel.len() == 1
         && matches!(
             model.document().get_element(&layers_sel[0]),
+            // Row 854: a Transformed wrapper stays false (grey Enter Isolation
+            // Mode) until isolating one has a design of its own; matches
+            // `Model::push_isolation_level`, JasSwift, and the reference.
             Some(Element::Group(_)) | Some(Element::Layer(_))
-                // A Transformed wrapper is entered to edit its child (route 4
-                // slice 3b). JasSwift `ActiveDocumentView` agrees.
-                | Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(_)))
         );
     let layers_panel_selection_has_group = layers_sel.iter().any(|p| {
         matches!(model.document().get_element(p), Some(Element::Group(_)))

@@ -1347,11 +1347,13 @@ fn eval_func(
             }
         }
 
-        // hit_test_deep(x, y) -> Path | null
+        // hit_test_deep(x, y[, include_locked]) -> Path | null
         // Like hit_test but recurses into groups. Used by the
-        // Interior Selection tool to pick inside-group leaves.
+        // Interior Selection tool, Magic Wand, and Eyedropper source sampling
+        // (row 896: third arg `true` includes locked elements, still skipping
+        // hidden ones).
         "hit_test_deep" => {
-            if args.len() != 2 {
+            if args.len() != 2 && args.len() != 3 {
                 return Value::Null;
             }
             let x = match eval_inner(&args[0], ctx, scope, store_cb) {
@@ -1362,7 +1364,20 @@ fn eval_func(
                 Value::Number(n) => n,
                 _ => return Value::Null,
             };
-            super::doc_primitives::hit_test_deep(x, y)
+            let include_locked = if args.len() == 3 {
+                match eval_inner(&args[2], ctx, scope, store_cb) {
+                    Value::Bool(b) => b,
+                    Value::Null => false,
+                    _ => return Value::Null,
+                }
+            } else {
+                false
+            };
+            if include_locked {
+                super::doc_primitives::hit_test_deep_including_locked(x, y)
+            } else {
+                super::doc_primitives::hit_test_deep(x, y)
+            }
         }
 
         // selection_contains(path) -> bool

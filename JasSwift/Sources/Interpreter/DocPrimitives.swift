@@ -156,13 +156,18 @@ func docIsGroup(_ path: [Int]) -> Value {
     }
 }
 
-/// `hit_test_deep(x, y)` — recurses into groups so the returned path
-/// points at the deepest PAINTED leaf.
-func docHitTestDeep(_ x: Double, _ y: Double) -> Value {
+/// `hit_test_deep(x, y[, include_locked])` — recurses into groups so the
+/// returned path points at the deepest PAINTED leaf. With `includeLocked`,
+/// locked elements and containers remain hittable while hidden ones stay
+/// excluded (Eyedropper source sampling, row 896).
+func docHitTestDeep(_ x: Double, _ y: Double, includeLocked: Bool = false) -> Value {
     withDoc(.null) { doc in
         let resolver = DocResolver(doc)
         for (li, layer) in doc.layers.enumerated().reversed() {
-            if let r = hitLawDeepHit(.layer(layer), [li], x, y, .preview, resolver) {
+            if let r = hitLawDeepHit(
+                .layer(layer), [li], x, y, .preview, resolver,
+                includeLocked: includeLocked
+            ) {
                 return .path(r)
             }
         }

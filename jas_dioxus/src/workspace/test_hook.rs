@@ -460,15 +460,15 @@ mod tests {
     fn state_reads_a_layers_key_in_the_mac_reply_form() {
         let mut st = AppState::new();
         open(&mut st, FIXTURE, "three_rects.svg");
-        st.panel_selections_mut().unwrap().layers = vec![vec![1], vec![1, 0]];
-        st.panel_view_mut().unwrap().layers_renaming = Some(vec![0]);
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![1], vec![1, 0]];
+        *st.layers_renaming_mut().unwrap() = Some(vec![0]);
         let v = |s: String| serde_json::from_str::<serde_json::Value>(&s).expect("state answers JSON");
         assert_eq!(v(state(&st, "panel.layers.layers_panel_selection")),
                    serde_json::json!({"panel.layers.layers_panel_selection": [{"__path__": [1]}, {"__path__": [1, 0]}]}));
         assert_eq!(v(state(&st, "panel.layers.renaming_element")),
                    serde_json::json!({"panel.layers.renaming_element": [0]}),
                    "the plain list, as the Mac stores it after row 265");
-        st.panel_view_mut().unwrap().layers_renaming = None;
+        *st.layers_renaming_mut().unwrap() = None;
         assert_eq!(v(state(&st, "panel.layers.renaming_element")),
                    serde_json::json!({"panel.layers.renaming_element": null}),
                    "a closed rename reads null, a value, never a refusal");

@@ -32,6 +32,10 @@ open_unread_notice:
     blending:            { type: bool, default: false }
     paint_order:         { type: bool, default: false }
     text_line_style:     { type: bool, default: false }
+    long_dash_list:      { type: bool, default: false }
+    motion_path:         { type: bool, default: false }
+    text_features:       { type: bool, default: false }
+    css_box:             { type: bool, default: false }
     can_overwrite:       { type: bool, default: false }
   state:
     can_overwrite:  { type: bool, default: false }
@@ -58,7 +62,11 @@ open_unread_notice:
         if param.letter_order == true then "reordered text" else "",
         if param.blending == true then "blending" else "",
         if param.paint_order == true then "text paint order" else "",
-        if param.text_line_style == true then "text line styles" else ""
+        if param.text_line_style == true then "text line styles" else "",
+        if param.long_dash_list == true then "long dash patterns" else "",
+        if param.motion_path == true then "motion paths" else "",
+        if param.text_features == true then "extra text features" else "",
+        if param.css_box == true then "CSS box styles" else ""
       ], fun x -> x != "")
     parts: >
       (if dialog.items.length >= 1 then dialog.items[0] else "")
@@ -78,7 +86,11 @@ open_unread_notice:
       + (if dialog.items.length >= 15 then (if dialog.items.length == 15 then " and " else ", ") + dialog.items[14] else "")
       + (if dialog.items.length >= 16 then (if dialog.items.length == 16 then " and " else ", ") + dialog.items[15] else "")
       + (if dialog.items.length >= 17 then (if dialog.items.length == 17 then " and " else ", ") + dialog.items[16] else "")
-      + (if dialog.items.length == 18 then " and " + dialog.items[17] else "")
+      + (if dialog.items.length >= 18 then (if dialog.items.length == 18 then " and " else ", ") + dialog.items[17] else "")
+      + (if dialog.items.length >= 19 then (if dialog.items.length == 19 then " and " else ", ") + dialog.items[18] else "")
+      + (if dialog.items.length >= 20 then (if dialog.items.length == 20 then " and " else ", ") + dialog.items[19] else "")
+      + (if dialog.items.length >= 21 then (if dialog.items.length == 21 then " and " else ", ") + dialog.items[20] else "")
+      + (if dialog.items.length == 22 then " and " + dialog.items[21] else "")
   content:
     type: container
     layout: column

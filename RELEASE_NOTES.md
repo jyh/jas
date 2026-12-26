@@ -22,6 +22,66 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A `dx`, `dy`, `rotate` or `textLength` on a `<use>` no longer reaches the text that it copies (every app)
+
+**Affects:** an opened or pasted SVG where a `<use>` of a `<text>` carries one of these, or `lengthAdjust`. SVG gives a `<use>` none of them.
+
+**Before:** the copy took it, and a `dx`, a `dy` or a `rotate` shifted or turned its letters.
+
+**Now:** the letters have the place and the angles that the text itself gives them. A `textLength` stretches no text in the apps, as before.
+
+**Not changed:** `x` and `y` of the `<use>` move the copy as before.
+
+**Pinned by** the six `r914_` pairs of `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-26 — A copy that a file keeps has a box for its clip and its mask (every app)
+
+The `<g>` that the apps write for a copy, a concept or a recorded drawing, with a clip or a mask in `objectBoundingBox` units.
+
+**Before:** it had no box, so the clip was empty and the copy was not drawn. A plain group round it took its box from its other shapes alone.
+
+**Now:** its box is that of what the `<g>` holds in the file, as for any group.
+
+**Not changed:** a `<g>` that holds nothing has no box.
+
+**Pinned by** the cases with `kept_live` in their name in `test_fixtures/svg_clips/clip_paths.json` and `test_fixtures/svg_masks/masks_open.json`.
+
+## 2026-12-26 — The notice on opening names motion paths, extra text features and CSS box styles (every app)
+
+**Affects:** an opened SVG whose style uses what this app does not draw: `offset-path`; text features such as `font-feature-settings` or `text-shadow`; an `outline`, a `background` of the drawing, or `shape-rendering="crispEdges"`. Also one with `overflow-x`, `overflow-inline`, `overflow: revert`, `font-variant-caps: small-caps` or `white-space-collapse` in a style, or with a `clip-path` or `mask` whose bracket is not closed (`url(#c`).
+
+**Before:** nothing was said of the first ones, and the others were passed over.
+
+**Now:** the notice names the first ones, as "motion paths", "extra text features" and "CSS box styles". It also names a `clip-path` with a basic shape, a `-webkit-mask`, a CSS animation and `-webkit-writing-mode`, by the names that it had for their like. The others are read and drawn.
+
+**Not changed:** the drawing itself, where the notice alone is new. A value that changes nothing, like `border: 0`, a transparent `outline` or the initial words that Inkscape writes, is not named.
+
+**Pinned by** the cases from `overflow_revert_on_group_inherited_by_nested_svg_is_visible` to `white_space_collapse_preserve_css` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the cases from `clip_path_basic_shape_named` to `outline_on_ellipse_with_one_radius_named` of `test_fixtures/svg_open_notice/unread_parts.json`.
+
+## 2026-12-26 — Blanks, turned letters and hidden pieces of an opened text, and dash lists that repeat (every app)
+
+**Affects:** an opened or pasted SVG where a `<text>` takes `white-space` from a style rule, or has `white-space: break-spaces`; where a list in `rotate` runs over several pieces of a text; where a piece of a text has `opacity="0"`, or a piece with a `dx` comes after an empty `<tspan>`; where a dash list has more than six numbers and repeats itself after six or fewer; and where a rule with `:has(+ …)` stands in a nested or an `@scope` rule.
+
+**Before:** the blanks of such a text fell together. The letters after the first piece did not take their own angle. The piece with `opacity="0"` was drawn, and the `dx` was lost. A dash list was cut after its sixth number. Such a rule was not applied.
+
+**Now:** each is read as a browser reads it.
+
+**Not changed:** a dash list of more than six numbers that does not repeat after six or fewer is still cut after the sixth. The notice on opening names "long dash patterns" now where that happens.
+
+**Pinned by** the cases from `has_leading_comb_in_nested_amp_rule` to `tspan_dash_list_8_repeating_period_4_kept` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the `long_dash_` cases of `test_fixtures/svg_open_notice/unread_parts.json`.
+
+## 2026-12-26 — A plain text pasted into a moved or scaled layer stands where it should (every app)
+
+**Affects:** Paste and Paste in Place of plain text while the layer that takes it has a transform of its own (a layer that was moved, scaled or turned, or that came so from an opened file).
+
+**Before:** the text was placed in the layer's own measure: it stood off its place on the page, and as large or as turned as the layer.
+
+**Now:** it stands on the page where it stands in a layer without a transform, upright and at its own size.
+
+**Not changed:** a layer whose transform flattens everything to a line or a point has no answer; there the text is placed as before.
+
+**Pinned by** `test_fixtures/algorithms/row901_paste_and_insert.json`, in the three languages.
+
 ## 2026-12-26 — A line whose paint the file does not hold is no longer drawn in black (every app)
 
 **Affects:** an opened or pasted SVG where a shape's `stroke` is a link that names nothing in the file (`url(#gone)`, alone or with `none` or `transparent` after it), or names something that is no paint; and a `fill` or a `stroke` that is a link into another file with a colour after it (`url(other.svg#g) #08f`).
@@ -44,15 +104,15 @@ here.*
 
 **Pinned by** `o343_clip_child_mask_attr_ignored` through `o343_mask_with_clipped_child_keeps_outer_mask`, and `o350_clip_inside_shape_child_mask_ignored`, in `test_fixtures/svg_css/spellings.json`.
 
-## 2026-12-26 — Negative `width` or `height` on nested `<svg>` or `<use>` `<symbol>` counts as not given (every app)
+## 2026-12-26 — A negative `width` or `height` of a nested `<svg>`, or of a `<use>` of a `<symbol>` or an `<svg>`, counts as not given (every app)
 
-**Affects:** an opened or pasted SVG whose nested `<svg>` or `<use>` targeting a `<symbol>` carries a negative `width` or `height` attribute.
+**Affects:** an opened or pasted SVG whose nested `<svg>` carries a negative `width` or `height` attribute, or whose `<use>` of a `<symbol>` or of an `<svg>` carries one that is negative or can not be read.
 
-**Before:** negative `width` or `height` produced a negative viewport scale (flipping the inner drawing upside-down or mirrored), and in the Python reference `calc()` evaluating negative did not clamp to `0`.
+**Before:** negative `width` or `height` produced a negative viewport scale (flipping the inner drawing upside-down or mirrored), and in the Python reference `calc()` evaluating negative did not clamp to `0`. A `<use>` wrote its negative or unreadable size over the size of the `<svg>` that it copies.
 
-**Now:** per SVG 2, a literal negative `width` or `height` is treated as not given: a nested `<svg>` takes `100%` of the parent viewport, and a `<use>` of a `<symbol>` leaves the symbol the size that it names itself, or `100%` where it names none. `0` (and `calc()` clamped to `0`) continues to disable rendering.
+**Now:** per SVG 2, a literal negative `width` or `height`, and on a `<use>` one that can not be read, is treated as not given: a nested `<svg>` takes `100%` of the parent viewport, and a `<use>` leaves the `<symbol>` or the `<svg>` that it copies the size that it names itself, or `100%` where it names none. `0` (and `calc()` clamped to `0`) continues to disable rendering.
 
-**Pinned by** `svg_negative_width_counts_as_not_given_visible` through `svg_calc_negative_width_clamps_to_zero`, and for a symbol with a size of its own `symbol_use_negative_width_keeps_symbol_width` and `symbol_use_negative_height_keeps_symbol_height`, in `test_fixtures/svg_css/nested_drawing.json`.
+**Pinned by** `svg_negative_width_counts_as_not_given_visible` through `svg_calc_negative_width_clamps_to_zero`, for a symbol with a size of its own `symbol_use_negative_width_keeps_symbol_width` and `symbol_use_negative_height_keeps_symbol_height`, and for an `<svg>` `svg_use_negative_width_keeps_svg_width` and `svg_use_unreadable_height_keeps_svg_height`, in `test_fixtures/svg_css/nested_drawing.json`.
 
 ## 2026-12-26 — Masks, clips, and gradients inside `<defs><g>` survive `<use>` expansion (every app)
 
