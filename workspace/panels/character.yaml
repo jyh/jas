@@ -67,7 +67,7 @@ state:
   baseline_shift:
     type: number
     default: 0
-    description: "Baseline shift in points, signed; positive = up."
+    description: "Baseline shift in points, signed; positive = up. Shows 0 for a shift the box cannot hold (such as 4px, 30%, super, or sub); committing 0 keeps a non-point shift unchanged, while another number or toggling Superscript/Subscript replaces it."
   character_rotation:
     type: number
     default: 0
@@ -366,7 +366,7 @@ content:
             - id: ch_baseline_shift
               type: number_input
               summary: "Baseline shift"
-              description: "Baseline shift in points; positive = up."
+              description: "Baseline shift in points; positive = up. Shows 0 for a shift the box cannot hold (such as 4px, 30%, super, or sub); committing 0 keeps a non-point shift unchanged, while another number or toggling Superscript/Subscript replaces it."
               style: { width: "100%" }
               bind:
                 value: "panel.baseline_shift"

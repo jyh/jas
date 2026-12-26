@@ -177,6 +177,18 @@ func selectionEvaluatedBounds(_ doc: Document) -> BBox {
     return (minX, minY, maxX - minX, maxY - minY)
 }
 
+/// Display rotation angle (degrees, rounded to 2 decimals) of `t` for the
+/// Properties panel. Canonicalises `-0.0` to `0.0` and any half turn rounding
+/// to `-180.0` to `+180.0`, so `rotate(180)`, two quarter turns, `180`, and
+/// `-180` all read `180`.
+private func propRotationDeg(_ t: Transform) -> Double {
+    let raw = -atan2(t.b, t.a) * (180 / Double.pi)
+    let r = (raw * 100).rounded() / 100
+    if r == 0 { return 0 }
+    if r == -180 { return 180 }
+    return r
+}
+
 public func propertiesPanelLiveOverrides(model: Model) -> [String: Any] {
     let doc = model.document
     let b = selectionEvaluatedBounds(doc)
@@ -187,8 +199,7 @@ public func propertiesPanelLiveOverrides(model: Model) -> [String: Any] {
     if let first = doc.selection.first,
        let elem = doc.tryGetElement(first.path) {
         if let t = elem.transform {
-            let rawRot = -atan2(t.b, t.a) * (180 / Double.pi)
-            rotation = rawRot == 0 ? 0 : rawRot
+            rotation = propRotationDeg(t)
             shear = propShearAngle(t)
         }
         opacity = elem.opacity * 100.0
@@ -196,7 +207,7 @@ public func propertiesPanelLiveOverrides(model: Model) -> [String: Any] {
     }
     return ["prop_x": r2(b.x), "prop_y": r2(b.y),
             "prop_w": r2(b.width), "prop_h": r2(b.height),
-            "prop_rotation": r2(rotation), "prop_shear": r2(shear),
+            "prop_rotation": rotation, "prop_shear": r2(shear),
             "prop_opacity": r2(opacity), "prop_blend": blend]
 }
 
@@ -377,7 +388,8 @@ public func applyPropertiesField(controller: Controller, field: String, value: A
             var cur = 0.0
             if let f = doc.selection.first,
                let ft = doc.tryGetElement(f.path)?.transform {
-                cur = -atan2(ft.b, ft.a) * (180 / Double.pi)
+                let d = -atan2(ft.b, ft.a) * (180 / Double.pi)
+                cur = d == -180 ? 180 : d
             }
             let cx = bbox.x + bbox.width / 2, cy = bbox.y + bbox.height / 2
             group = Transform.rotate(-(v - cur)).aroundPoint(cx, cy)
