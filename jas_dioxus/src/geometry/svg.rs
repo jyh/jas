@@ -6160,11 +6160,22 @@ struct SvgMasksScope(SvgMaskDefs);
 impl SvgMasksScope {
     fn enter(root: &XmlNode) -> Self {
         let mut defs = SvgMaskDefs::default();
+        // What a live copy points at. Only that is asked for its box, and what is
+        // kept here is a copy with all that is in it.
+        let (mut named, mut stack) = (HashSet::new(), vec![root]);
+        while let Some(node) = stack.pop() {
+            if strip_ns(&node.tag) == "use" {
+                named.extend(svg_href_in(&node.attrs).and_then(link_fragment_id));
+            }
+            stack.extend(node.children.iter());
+        }
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             let tag = strip_ns(&node.tag);
             if let Some(id) = node.attrs.get("id").filter(|s| !s.is_empty()) {
-                defs.by_id.entry(id.clone()).or_insert_with(|| node.clone());
+                if named.contains(id) {
+                    defs.by_id.entry(id.clone()).or_insert_with(|| node.clone());
+                }
                 if tag == "clipPath" {
                     defs.clip_paths.entry(id.clone()).or_insert_with(|| node.clone());
                 } else if tag == "mask" {
@@ -23673,6 +23684,19 @@ mod clip_path_and_mask_save_tests {
     }
 
     /// Row 768: shared URL fragment decoding edge cases + unread-parts traversal.
+    #[test]
+    fn only_what_a_live_copy_names_is_kept_for_its_box() {
+        let root = parse_xml(r##"<svg xmlns="http://www.w3.org/2000/svg"><g id="a"><g id="b"><rect id="c" width="9" height="9"/><g><use href="#d"/></g></g></g><rect id="d" width="9" height="9"/><rect id="d" width="1" height="1"/><use href="#c"/><use href="#gone"/></svg>"##).unwrap();
+        let _scope = SvgMasksScope::enter(&root);
+        SVG_MASK_DEFS.with(|c| {
+            let defs = c.borrow();
+            let mut kept: Vec<&str> = defs.by_id.keys().map(String::as_str).collect();
+            kept.sort_unstable();
+            assert_eq!(kept, ["c", "d"], "a copy of every group with an id holds a drawing once a level");
+            assert_eq!(defs.by_id["d"].attrs["width"], "9", "the first of two with one id");
+        });
+    }
+
     #[test]
     fn link_fragment_id_edge_cases() {
         assert_eq!(link_fragment_id(""), None);
