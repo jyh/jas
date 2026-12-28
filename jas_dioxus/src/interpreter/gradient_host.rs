@@ -303,6 +303,32 @@ pub fn panel_values(g: &Gradient) -> serde_json::Map<String, Value> {
     m
 }
 
+/// The chosen stop of a gradient of `stops` stops (GRADIENT.md §Selection
+/// model, "Clamp to 0 when the gradient is replaced by a shorter one"): an
+/// `index` that the gradient does not have, left by a longer one, is the first
+/// stop. -1, nothing chosen, stays, and is all that a gradient without stops has.
+pub fn chosen_stop(index: i64, stops: usize) -> i64 {
+    if index < stops as i64 { index } else if stops == 0 { -1 } else { 0 }
+}
+
+/// [`chosen_stop`] on a panel's fields, over the stops that they show.
+pub fn show_chosen_stop(panel: &mut serde_json::Map<String, Value>) {
+    let stops = panel.get("stops").and_then(Value::as_array).map(Vec::len);
+    if let (Some(n), Some(i)) = (stops, panel.get("selected_stop_index").and_then(Value::as_i64)) {
+        panel.insert("selected_stop_index".into(), json!(chosen_stop(i, n)));
+    }
+}
+
+/// The store's chosen stop, over the stops that the selection shows: the one a
+/// write to it edits.
+pub fn stored_stop(store: &crate::interpreter::state_store::StateStore, doc: &Document, fill_on_top: bool) -> i64 {
+    let index = store.get_panel(GRADIENT_PANEL, "selected_stop_index").as_i64().unwrap_or(-1);
+    match live_values(doc, fill_on_top).get("stops").and_then(Value::as_array) {
+        Some(stops) => chosen_stop(index, stops.len()),
+        None => index,
+    }
+}
+
 /// Stops in the YAML's shape (`{color, opacity, location, midpoint_to_next}`),
 /// the one the panel's `stops` field holds. `None` when any stop does not
 /// parse; a missing midpoint reads as 50.
@@ -435,7 +461,7 @@ pub fn pick_stop_colour(model: &mut Model, store: &mut crate::interpreter::state
     }
     store.set(PICKING_KEY, json!(false));
     let fill_on_top = store.get("fill_on_top").as_bool().unwrap_or(true);
-    let index = store.get_panel(GRADIENT_PANEL, "selected_stop_index").as_i64().unwrap_or(-1);
+    let index = stored_stop(store, model.document(), fill_on_top);
     if let Some(colour) = stop_colour_at(model, x, y, fill_on_top) {
         model.with_txn(|m| { apply_stop_edit(m, fill_on_top, "color", &json!(colour), index); });
     }

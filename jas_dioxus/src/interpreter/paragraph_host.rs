@@ -512,7 +512,7 @@ pub fn effective_selected_wrappers(doc: &crate::document::document::Document) ->
 
 /// **Read the selection's wrappers back into panel state**, taking a value
 /// only where EVERY wrapper agrees — a mixed selection leaves the field as it
-/// was, which is how a panel shows "no single value".
+/// was. (The panel SHOWS such a number as blank: [`shared_numbers`].)
 ///
 /// ⛔ **THIS IS NOT DISPLAY-ONLY, AND IT IS THE ONE PLACE PARAGRAPH'S BOUNDARY
 /// DIFFERS FROM CHARACTER'S.** The web app calls it immediately before every
@@ -565,6 +565,25 @@ pub fn sync_from_wrappers(pp: &mut ParagraphPanelState, wrappers: &[Tspan]) {
         pp.justify_right = false;
         pp.justify_all = false;
     }
+}
+
+/// The five number fields as `wrappers` hold them: the one value on which every
+/// paragraph agrees, or `None`, which the panel shows as a BLANK field
+/// (PARAGRAPH.md §Selection model rule 2). For display alone: a
+/// [`ParagraphPanelState`] holds a number in every field and cannot say "blank".
+pub fn shared_numbers(wrappers: &[Tspan]) -> [(&'static str, Option<f64>); 5] {
+    let shared = |read: fn(&Tspan) -> Option<f64>| {
+        let mut values = wrappers.iter().map(|w| read(w).unwrap_or(0.0));
+        let first = values.next()?;
+        values.all(|v| v == first).then_some(first)
+    };
+    [
+        ("left_indent", shared(|w| w.jas_left_indent)),
+        ("right_indent", shared(|w| w.jas_right_indent)),
+        ("first_line_indent", shared(|w| w.text_indent)),
+        ("space_before", shared(|w| w.jas_space_before)),
+        ("space_after", shared(|w| w.jas_space_after)),
+    ]
 }
 
 /// The panel as the DOCUMENT says it is (display read).
@@ -666,6 +685,12 @@ pub fn live_values(doc: &crate::document::document::Document)
     m.insert("first_line_indent".into(), json!(pp.first_line_indent));
     m.insert("space_before".into(), json!(pp.space_before));
     m.insert("space_after".into(), json!(pp.space_after));
+    let wrappers = effective_selected_wrappers(doc);
+    if !wrappers.is_empty() {
+        for (field, shared) in shared_numbers(&wrappers) {
+            m.insert(field.into(), json!(shared));
+        }
+    }
     m.insert("hyphenate".into(), json!(pp.hyphenate));
     m.insert("hanging_punctuation".into(), json!(pp.hanging_punctuation));
     debug_assert_eq!(m.len(), FIELDS.len(),
@@ -1280,6 +1305,37 @@ mod tests {
         pp2.left_indent = 7.0;
         sync_from_wrappers(&mut pp2, &[a, c]);
         assert_eq!(pp2.left_indent, 10.0, "an agreed indent was not taken");
+    }
+
+    /// PARAGRAPH.md §Selection model rule 2: a number field on which the
+    /// selected paragraphs differ is blank (null) in the panel's scope, each
+    /// of the five on its own, and one on which they agree shows its value.
+    #[test]
+    fn live_values_blank_a_number_on_which_the_paragraphs_differ() {
+        use crate::geometry::element::Element;
+        let write: [(&str, fn(&mut Tspan, f64)); 5] = [
+            ("left_indent", |w, v| w.jas_left_indent = Some(v)),
+            ("right_indent", |w, v| w.jas_right_indent = Some(v)),
+            ("first_line_indent", |w, v| w.text_indent = Some(v)),
+            ("space_before", |w, v| w.jas_space_before = Some(v)),
+            ("space_after", |w, v| w.jas_space_after = Some(v)),
+        ];
+        for (differs, _) in &write {
+            let (mut a, mut b) = (wrapper(), wrapper());
+            for (field, set) in &write {
+                set(&mut a, 12.0);
+                set(&mut b, if field == differs { 24.0 } else { 12.0 });
+            }
+            let mut doc = text_doc();
+            if let Element::Text(t) = &mut doc.layers[0] {
+                t.tspans = vec![a, body("one"), b, body("two")];
+            }
+            let shown = live_values(&doc);
+            for (field, _) in &write {
+                let want = if field == differs { serde_json::Value::Null } else { serde_json::json!(12.0) };
+                assert_eq!(shown[*field], want, "{field}, where {differs} differs");
+            }
+        }
     }
 
     /// **THE TWO DERIVED PREDICATES, WHICH THE PANEL'S OWN YAML MAKES AN

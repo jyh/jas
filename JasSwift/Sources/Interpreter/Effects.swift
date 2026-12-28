@@ -999,7 +999,7 @@ private func runOne(
         }
         let pstore = m.stateStore
         seedParagraphPanelScope(pstore)
-        for (k, v) in paragraphPanelLiveOverrides(model: m) {
+        for (k, v) in paragraphPanelLiveOverrides(model: m) where !(v is NSNull) {
             pstore.setPanel(paragraphPanelScopeId, k, v)
         }
         let cur = jsonBool(pstore.getPanel(paragraphPanelScopeId, field)) ?? false
@@ -1661,8 +1661,33 @@ func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradie
 /// its first edit will promote from; nothing selected contributes nothing, so
 /// the stored panel stands; a mixed selection contributes only `stops`, the
 /// first member's (GRADIENT.md §Multi-selection). Mirrors
-/// `gradient_host::live_values`.
+/// `gradient_host::live_values`. A stored chosen stop that the stops shown do
+/// not have is overridden too (``chosenStop(_:of:)``), unless a press is held:
+/// then the store's stops are the preview, and its index is theirs.
 public func gradientPanelLiveOverrides(model: Model) -> [String: Any] {
+    let pid = "gradient_panel_content"
+    var out = gradientPanelSelectionValues(model: model)
+    let held = model.stateStore.getPanel(pid, "stops__press")
+    if held == nil || held is NSNull,
+       let index = jsonInt(model.stateStore.getPanel(pid, "selected_stop_index")),
+       let stops = (out["stops"] ?? model.stateStore.getPanel(pid, "stops")) as? [Any] {
+        let chosen = chosenStop(index, of: stops.count)
+        if chosen != index { out["selected_stop_index"] = chosen }
+    }
+    return out
+}
+
+/// The chosen stop of a gradient of `count` stops (GRADIENT.md §Selection
+/// model, "Clamp to 0 when the gradient is replaced by a shorter one"): an
+/// `index` that the gradient does not have, left by a longer one, is the first
+/// stop. -1, nothing chosen, stays, and is all that a gradient without stops
+/// has. Mirrors `gradient_host::chosen_stop`.
+func chosenStop(_ index: Int, of count: Int) -> Int {
+    index < count ? index : (count == 0 ? -1 : 0)
+}
+
+/// ``gradientPanelLiveOverrides(model:)`` but for the chosen stop.
+private func gradientPanelSelectionValues(model: Model) -> [String: Any] {
     let fillOnTop = jsonBool(model.stateStore.get("fill_on_top")) ?? true
     let g: Gradient
     let preview: Bool
@@ -1729,6 +1754,8 @@ public func applyGradientPanelToSelection(store: StateStore, controller: Control
                             defaults: WorkspaceData.load()?.panelStateDefaults("gradient_panel_content") ?? [:])
         }
         for (field, value) in gradientPanelValues(whole) { store.setPanel("gradient_panel_content", field, value) }
+        let chosen = jsonInt(store.getPanel("gradient_panel_content", "selected_stop_index")) ?? -1
+        store.setPanel("gradient_panel_content", "selected_stop_index", chosenStop(chosen, of: whole.stops.count))
     }
     var g: Gradient
     switch selectionGradient(controller.model.document, fillOnTop: fillOnTop) {
@@ -1748,7 +1775,7 @@ public func applyGradientPanelToSelection(store: StateStore, controller: Control
         // A stop combo: the selected stop of the same base, by the stop-edit
         // law; the panel's selected index follows the stop.
         let index = jsonInt(store.getPanel("gradient_panel_content", "selected_stop_index")) ?? -1
-        guard let (stops, moved) = stopKeyEdit(g.stops, index: index, field: field,
+        guard let (stops, moved) = stopKeyEdit(g.stops, index: chosenStop(index, of: g.stops.count), field: field,
                                             value: store.get(key)) else { return }
         g = g.with(stops: stops)
         store.setPanel("gradient_panel_content", "selected_stop_index", moved)
@@ -1803,7 +1830,8 @@ private func applyGradientPanelToMixed(store: StateStore, controller: Controller
     } else if let key = key, let field = gradientStopKeys[key] {
         guard let first = firstMemberGradient(controller.model.document, fillOnTop: fillOnTop) else { return }
         let index = jsonInt(store.getPanel("gradient_panel_content", "selected_stop_index")) ?? -1
-        guard let (stops, moved) = stopKeyEdit(first.stops, index: index, field: field, value: store.get(key)) else { return }
+        guard let (stops, moved) = stopKeyEdit(first.stops, index: chosenStop(index, of: first.stops.count), field: field,
+                                            value: store.get(key)) else { return }
         store.setPanel("gradient_panel_content", "selected_stop_index", moved)
         edit = { g in g.with(stops: stops) }
     } else if key == gradientMidpointKey {

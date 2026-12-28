@@ -244,5 +244,20 @@ struct GradientHookRegistrationTests {
         store.set("gradient_stop_opacity", 10)
         _ = hook("gradient_stop_opacity", [:], store)
         #expect(model.document.getElement([0, 0]).fillGradient == g, "a refused stop edit changes nothing")
+        // A chosen stop that this gradient does not have, left by a longer one,
+        // is the first (GRADIENT.md §Selection model).
+        store.setPanel("gradient_panel_content", "selected_stop_index", 4)
+        store.set("gradient_stop_opacity", 35)
+        _ = hook("gradient_stop_opacity", [:], store)
+        #expect(model.document.getElement([0, 0]).fillGradient?.stops.map { $0.opacity } == [35, 100, 100])
+        #expect((store.getPanel("gradient_panel_content", "selected_stop_index") as? Int) == 0)
+        // So also when a library's tile puts a shorter gradient in its place.
+        store.setPanel("gradient_panel_content", "selected_stop_index", 2)
+        store.set("gradient_value", ["type": "linear", "stops": [
+            ["color": "#ff0000", "opacity": 100, "location": 0],
+            ["color": "#0000ff", "opacity": 100, "location": 100]] as [[String: Any]]] as [String: Any])
+        _ = hook("gradient_value", [:], store)
+        #expect(model.document.getElement([0, 0]).fillGradient?.stops.count == 2)
+        #expect((store.getPanel("gradient_panel_content", "selected_stop_index") as? Int) == 0)
     }
 }

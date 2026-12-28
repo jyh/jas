@@ -67,6 +67,25 @@ private func filled(_ g: Gradient?, _ c: Color = Color(r: 0, g: 0, b: 1)) -> Ele
     #expect((o["stops"] as? [[String: Any]])?.map { $0["color"] as? String } == blueRadial.stops.map { $0.color })
 }
 
+/// GRADIENT.md §Selection model: a chosen stop that the gradient
+/// shown does not have, left by a longer one, is the first stop; one that it
+/// has stays, and so does none (-1). A held press keeps the store's own.
+@Test func gradientPanelShowsTheFirstStopForOneBeyondTheLast() {
+    let pid = "gradient_panel_content"
+    let press: [String: Any] = ["kind": "stop"]
+    for selected in [[[0, 0]], []] as [[ElementPath]] {
+        for (held, chosen, shown) in [(false, 4, 0), (false, 2, 0), (false, 1, 1), (false, -1, -1), (true, 2, 2)] {
+            let m = gradientModel([filled(blueRadial)], selected: selected)
+            m.stateStore.initPanel(pid, defaults: WorkspaceData.load()?.panelStateDefaults(pid) ?? [:])
+            m.stateStore.setPanel(pid, "selected_stop_index", chosen)
+            if held { m.stateStore.setPanel(pid, "stops__press", press) }
+            let panel = m.stateStore.getPanelState(pid).merging(shownPanelState(pid, model: m)) { $1 }
+            #expect((panel["stops"] as? [Any])?.count == 2)
+            #expect(jsonInt(panel["selected_stop_index"]) == shown, "\(chosen), held \(held), selected \(selected)")
+        }
+    }
+}
+
 // MARK: - The Gradient menu reads the selection (row 147)
 //
 // A Gradient panel-menu row runs its YAML in the panel's STORE scope, so

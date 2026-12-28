@@ -477,8 +477,13 @@ impl GradientPanelState {
             StrokeSubMode::Along => "along",
             StrokeSubMode::Across => "across",
         }.into();
-        self.stops = g.stops.clone();
-        self.selected_stop_index = self.selected_stop_index.min(self.stops.len() as i64 - 1);
+        self.show_stops(g.stops.clone());
+    }
+
+    /// Show `stops`, with a chosen stop that they have.
+    fn show_stops(&mut self, stops: Vec<crate::geometry::element::GradientStop>) {
+        self.selected_stop_index = crate::interpreter::gradient_host::chosen_stop(self.selected_stop_index, stops.len());
+        self.stops = stops;
     }
 }
 
@@ -1654,7 +1659,7 @@ impl AppState {
             SelectionGradient::Mixed => {
                 if let Some(stops) = gradient_host::live_values(tab.model.document(), self.fill_on_top)
                     .get("stops").and_then(gradient_host::stops_from_json) {
-                    self.gradient_panel.stops = stops;
+                    self.gradient_panel.show_stops(stops);
                 }
                 self.gradient_panel.preview_state = false;
                 return;
@@ -2299,7 +2304,8 @@ impl AppState {
     /// typed paragraph panel state. Called by the selection-change
     /// observer so the panel reflects the selection. When wrappers
     /// disagree the typed field stays at its prior value (the panel
-    /// renderer's mixed-state aggregator independently shows blank).
+    /// renderer independently shows a number as blank,
+    /// `paragraph_host::shared_numbers`).
     /// Phase 4.
     pub(crate) fn sync_paragraph_panel_from_selection(&mut self) {
         // W2b-7: the law is the ungated host's, because the ENGINE needs the

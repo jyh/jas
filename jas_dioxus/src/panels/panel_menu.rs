@@ -503,6 +503,7 @@ pub fn panel_menu_ctx(
         if let Some(live) = crate::workspace::dock_panel::live_panel_state_table(st).remove(content_id) {
             panel.extend(live);
         }
+        crate::interpreter::gradient_host::show_chosen_stop(&mut panel);
     }
     let preferences = crate::interpreter::preferences::current();
     let state = crate::workspace::dock_panel::build_live_state_map(st);

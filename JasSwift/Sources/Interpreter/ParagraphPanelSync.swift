@@ -24,9 +24,12 @@ import Foundation
 /// Phase 3c: for each panel-surface paragraph attr, collect every
 /// wrapper's effective value (Some(v) or the type's default). If
 /// all wrappers agree the agreed value flows to the matching panel
-/// key; if they disagree the key is omitted so the caller's panel
-/// state retains its prior / YAML-default value. A future phase
-/// polishes mixed into proper visual indication.
+/// key. If they disagree, a number is `NSNull`, which the panel shows
+/// as a BLANK field (PARAGRAPH.md §Selection model rule 2), and the
+/// seven alignments are off (rule 3); for the two lists and the
+/// checkboxes the key is omitted, so the caller's panel state retains
+/// its prior / YAML-default value. A caller that writes these to the
+/// store skips the nulls: a blank field has no number to lay there.
 public func paragraphPanelLiveOverrides(model: Model) -> [String: Any] {
     var anyText = false
     var allArea = true
@@ -92,21 +95,12 @@ public func paragraphPanelLiveOverrides(model: Model) -> [String: Any] {
             guard let first = values.first else { return nil }
             return values.allSatisfy({ $0 == first }) ? first : nil
         }
-        if let v = agree(wrappers.map { $0.jasLeftIndent ?? 0 }) {
-            out["left_indent"] = v
-        }
-        if let v = agree(wrappers.map { $0.jasRightIndent ?? 0 }) {
-            out["right_indent"] = v
-        }
-        if let v = agree(wrappers.map { $0.textIndent ?? 0 }) {
-            out["first_line_indent"] = v
-        }
-        if let v = agree(wrappers.map { $0.jasSpaceBefore ?? 0 }) {
-            out["space_before"] = v
-        }
-        if let v = agree(wrappers.map { $0.jasSpaceAfter ?? 0 }) {
-            out["space_after"] = v
-        }
+        // Mirrors `paragraph_host::shared_numbers`.
+        out["left_indent"] = agree(wrappers.map { $0.jasLeftIndent ?? 0 }) ?? NSNull()
+        out["right_indent"] = agree(wrappers.map { $0.jasRightIndent ?? 0 }) ?? NSNull()
+        out["first_line_indent"] = agree(wrappers.map { $0.textIndent ?? 0 }) ?? NSNull()
+        out["space_before"] = agree(wrappers.map { $0.jasSpaceBefore ?? 0 }) ?? NSNull()
+        out["space_after"] = agree(wrappers.map { $0.jasSpaceAfter ?? 0 }) ?? NSNull()
         if let v = agree(wrappers.map { $0.jasHyphenate ?? false }) {
             out["hyphenate"] = v
         }
