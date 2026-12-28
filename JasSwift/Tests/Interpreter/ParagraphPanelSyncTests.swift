@@ -175,10 +175,10 @@ import Testing
     #expect(o["bullets"] as? String == "bullet-disc")
 }
 
-@Test func paragraphPanelLiveOverridesMixedNumericOmitsKey() {
-    // Two wrappers disagreeing on left_indent (12 vs 24) — the
-    // override is omitted so the panel keeps its prior value rather
-    // than misleadingly showing one of the two.
+@Test func paragraphPanelNumberOnWhichTheParagraphsDifferIsBlank() {
+    // PARAGRAPH.md §Selection model rule 2: two wrappers that differ on
+    // left_indent (12 vs 24) have no one value, so the field is blank, and
+    // not the number the panel held. A field they agree on shows its value.
     let model = Model()
     let w1 = Tspan(id: 0, content: "", jasRole: "paragraph", jasLeftIndent: 12)
     let c1 = Tspan(id: 1, content: "first ")
@@ -191,7 +191,20 @@ import Testing
                               selectedLayer: 0,
                               selection: [ElementSelection(path: [0, 0])]))
     let o = paragraphPanelLiveOverrides(model: model)
-    #expect(o["left_indent"] == nil)
+    #expect(o["left_indent"] is NSNull)
+    #expect(o["space_after"] as? Double == 0)
+    // What the panel's body reads, and what its field then shows.
+    let pid = "paragraph_panel_content"
+    model.stateStore.initPanel(pid, defaults: ["left_indent": 7.0])
+    let panel = model.stateStore.getPanelState(pid).merging(shownPanelState(pid, model: model)) { $1 }
+    #expect(numberInputText(numberInputValue("panel.left_indent", least: 0, context: ["panel": panel])) == "")
+    // An edit of another field writes that field alone, and no blank to the store.
+    commitPanelField(model: model, panelId: pid, key: "right_indent", value: 5.0)
+    guard case .text(let t) = model.document.getElement([0, 0]) else { Issue.record("no text"); return }
+    let held = t.tspans.filter { $0.jasRole == "paragraph" }
+    #expect(held.map { $0.jasLeftIndent } == [12, 24])
+    #expect(held.map { $0.jasRightIndent } == [5, 5])
+    #expect(model.stateStore.getPanel(pid, "left_indent") as? Double == 7)
 }
 
 @Test func paragraphPanelLiveOverridesMixedListStyleOmitsBothDropdowns() {

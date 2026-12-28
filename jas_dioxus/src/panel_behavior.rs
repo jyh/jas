@@ -588,6 +588,9 @@ impl EffectHost for EngineHost {
                 for (field, v) in gradient_host::panel_values(&g) {
                     store.set_panel(GRADIENT_PANEL, &field, v);
                 }
+                let chosen = store.get_panel(GRADIENT_PANEL, "selected_stop_index").as_i64().unwrap_or(-1);
+                store.set_panel(GRADIENT_PANEL, "selected_stop_index",
+                                serde_json::json!(gradient_host::chosen_stop(chosen, g.stops.len())));
             }
             return;
         }
@@ -608,7 +611,7 @@ impl EffectHost for EngineHost {
         if let Some(field) = gradient_host::stop_field(key) {
             let fill_on_top = store.get("fill_on_top").as_bool().unwrap_or(true);
             let value = store.get(key).clone();
-            let index = store.get_panel(GRADIENT_PANEL, "selected_stop_index").as_i64().unwrap_or(-1);
+            let index = gradient_host::stored_stop(store, model.document(), fill_on_top);
             if !model.in_txn() {
                 model.begin_txn();
             }
@@ -2444,6 +2447,22 @@ mod tests {
         let order: Vec<(Option<Color>, f64)> = g.stops.iter().map(|s| (Some(s.color), s.location)).collect();
         assert_eq!(order, vec![(Some(Color::BLACK), 50.0), (Some(red), 70.0), (Some(Color::WHITE), 100.0)]);
         assert_eq!(store.get_panel(GRADIENT_PANEL, "selected_stop_index"), &json!(1));
+        // A chosen stop that this gradient does not have, left by a longer one,
+        // is the first (GRADIENT.md §Selection model).
+        store.set_panel(GRADIENT_PANEL, "selected_stop_index", json!(4));
+        store.set("gradient_stop_opacity", json!(35));
+        host.global_written("gradient_stop_opacity", &mut store, Some(&mut model));
+        let g = model.document().layers[0].children().unwrap()[0].fill_gradient().cloned().unwrap();
+        assert_eq!(g.stops.iter().map(|s| s.opacity).collect::<Vec<_>>(), [35.0, 100.0, 100.0]);
+        assert_eq!(store.get_panel(GRADIENT_PANEL, "selected_stop_index"), &json!(0));
+        // So also when a library's tile puts a shorter gradient in its place.
+        store.set_panel(GRADIENT_PANEL, "selected_stop_index", json!(2));
+        store.set("gradient_value", json!({"type": "linear", "stops": [
+            {"color": "#ff0000", "opacity": 100, "location": 0}, {"color": "#0000ff", "opacity": 100, "location": 100}]}));
+        host.global_written("gradient_value", &mut store, Some(&mut model));
+        assert_eq!(store.get_panel(GRADIENT_PANEL, "selected_stop_index"), &json!(0));
+        let g = model.document().layers[0].children().unwrap()[0].fill_gradient().cloned().unwrap();
+        assert_eq!(g.stops.len(), 2);
         // A refused edit (index -1: no stop selected) writes nothing.
         store.set_panel(GRADIENT_PANEL, "selected_stop_index", json!(-1));
         store.set("gradient_stop_opacity", json!(10));

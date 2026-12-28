@@ -253,12 +253,11 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     //
     // Phase 3b/c iterates every paragraph wrapper tspan in every
     // selected text element and aggregates the panel-surface attrs.
-    // When all wrappers agree on a value, the panel reflects it;
-    // when they disagree (mixed state per PARAGRAPH.md §Selection
-    // model rule 2/3/4), the override is omitted so the panel
-    // retains its prior / YAML-default value. A future Phase polishes
-    // this into a tri-state visual indicator on checkboxes and a
-    // blank state on combos.
+    // When all wrappers agree on a value, the panel reflects it. When
+    // they disagree (mixed state per PARAGRAPH.md §Selection model), a
+    // number is null, which is a blank field (rule 2), and the seven
+    // alignments are off (rule 3); for the two lists and the checkboxes
+    // the override is omitted, so the panel retains its prior value.
     let mut any_text = false;
     let mut all_area = true;
     let mut wrappers: Vec<crate::geometry::tspan::Tspan> = Vec::new();
@@ -310,37 +309,17 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
 
     // Aggregate across all wrappers. Each wrapper's effective value
     // is the field if Some, else the panel/YAML default. We collect
-    // distinct values; one distinct value → write it; >1 distinct or
-    // 0 wrappers → omit override (panel keeps the typed-struct seed).
+    // distinct values; one distinct value → write it; >1 distinct →
+    // null for a number, else omit the override; 0 wrappers → omit it
+    // (panel keeps the typed-struct seed).
     fn agree<T: PartialEq + Clone>(values: &[T]) -> Option<T> {
         let first = values.first()?.clone();
         if values.iter().all(|v| *v == first) { Some(first) } else { None }
     }
     if !wrappers.is_empty() {
-        let lefts: Vec<f64> = wrappers.iter()
-            .map(|w| w.jas_left_indent.unwrap_or(0.0)).collect();
-        if let Some(v) = agree(&lefts) {
-            m.insert("left_indent".into(), serde_json::json!(v));
-        }
-        let rights: Vec<f64> = wrappers.iter()
-            .map(|w| w.jas_right_indent.unwrap_or(0.0)).collect();
-        if let Some(v) = agree(&rights) {
-            m.insert("right_indent".into(), serde_json::json!(v));
-        }
-        let firsts: Vec<f64> = wrappers.iter()
-            .map(|w| w.text_indent.unwrap_or(0.0)).collect();
-        if let Some(v) = agree(&firsts) {
-            m.insert("first_line_indent".into(), serde_json::json!(v));
-        }
-        let sb: Vec<f64> = wrappers.iter()
-            .map(|w| w.jas_space_before.unwrap_or(0.0)).collect();
-        if let Some(v) = agree(&sb) {
-            m.insert("space_before".into(), serde_json::json!(v));
-        }
-        let sa: Vec<f64> = wrappers.iter()
-            .map(|w| w.jas_space_after.unwrap_or(0.0)).collect();
-        if let Some(v) = agree(&sa) {
-            m.insert("space_after".into(), serde_json::json!(v));
+        // A number on which they differ is null, a blank field.
+        for (field, shared) in crate::interpreter::paragraph_host::shared_numbers(&wrappers) {
+            m.insert(field.into(), serde_json::json!(shared));
         }
         let hyphs: Vec<bool> = wrappers.iter()
             .map(|w| w.jas_hyphenate.unwrap_or(false)).collect();
@@ -910,6 +889,9 @@ pub(crate) fn panel_body_eval_ctx(
         for (k, v) in stored {
             panel_map.insert(k.clone(), v.clone());
         }
+    }
+    if content_id == crate::interpreter::gradient_host::GRADIENT_PANEL {
+        crate::interpreter::gradient_host::show_chosen_stop(&mut panel_map);
     }
     // Build a minimal state map containing only the keys this
     // panel references. This prevents unrelated state changes
@@ -2496,17 +2478,18 @@ mod paragraph_gating_tests {
     }
 
     #[test]
-    fn mixed_numeric_indent_omits_override() {
-        // Two wrappers disagreeing on left_indent -> no agreed value ->
-        // panel keeps the typed-struct default (0).
+    fn a_number_on_which_the_paragraphs_differ_is_blank() {
+        // PARAGRAPH.md §Selection model rule 2: two wrappers that differ on
+        // left_indent have no one value, so the field is blank (null), not
+        // the panel struct's own number. A field they agree on shows it.
         let w1 = Tspan {
             id: 0, content: String::new(), jas_role: Some("paragraph".into()),
-            jas_left_indent: Some(12.0), ..Tspan::default_tspan()
+            jas_left_indent: Some(12.0), jas_space_after: Some(6.0), ..Tspan::default_tspan()
         };
         let c1 = Tspan { id: 1, content: "first ".into(), ..Tspan::default_tspan() };
         let w2 = Tspan {
             id: 2, content: String::new(), jas_role: Some("paragraph".into()),
-            jas_left_indent: Some(24.0), ..Tspan::default_tspan()
+            jas_left_indent: Some(24.0), jas_space_after: Some(6.0), ..Tspan::default_tspan()
         };
         let c2 = Tspan { id: 3, content: "second".into(), ..Tspan::default_tspan() };
         let mut t = TextElem::from_string(
@@ -2515,8 +2498,10 @@ mod paragraph_gating_tests {
             Some(Fill::new(Color::BLACK)), None, CommonProps::default(),
         );
         t.tspans = vec![w1, c1, w2, c2];
-        let st = state_with(vec![GeoEl::Text(t)], vec![vec![0, 0]]);
-        assert_eq!(get_f64(&st, "left_indent"), 0.0);
+        let mut st = state_with(vec![GeoEl::Text(t)], vec![vec![0, 0]]);
+        st.paragraph_panel.left_indent = 7.0;
+        assert_eq!(build_live_panel_overrides(&st)["left_indent"], serde_json::Value::Null);
+        assert_eq!(get_f64(&st, "space_after"), 6.0);
     }
 }
 
@@ -2572,6 +2557,25 @@ mod gradient_scope_tests {
         let p = &ctx["panel"];
         assert_eq!((&p["type"], &p["dither"]), (&json!("radial"), &json!(false)), "{p}");
         assert_eq!(p["stops"][0]["color"], json!("#0000ff"), "{p}");
+    }
+
+    /// GRADIENT.md §Selection model: a chosen stop that the gradient
+    /// shown does not have, left by a longer one, is the first stop, in the
+    /// body and in the menu. One that it has stays, and so does none (-1).
+    #[test]
+    fn a_chosen_stop_beyond_the_gradient_shown_is_the_first() {
+        for selected in [true, false] {
+            for (chosen, shown) in [(4, 0), (2, 0), (1, 1), (0, 0), (-1, -1)] {
+                let mut st = radial_state(selected);
+                st.gradient_panel.selected_stop_index = chosen;
+                let body = panel_body_eval_ctx_for(&st, GRADIENT_PANEL).expect("the body context");
+                let menu = crate::panels::panel_menu::panel_menu_ctx(GRADIENT_PANEL, &st);
+                for ctx in [body, menu] {
+                    assert_eq!(ctx["panel"]["stops"].as_array().map(Vec::len), Some(2));
+                    assert_eq!(ctx["panel"]["selected_stop_index"], json!(shown), "{chosen}, selected: {selected}");
+                }
+            }
+        }
     }
 
     /// Nothing selected: the table stands, as in the engine.

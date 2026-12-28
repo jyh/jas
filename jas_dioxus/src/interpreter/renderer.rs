@@ -18592,7 +18592,8 @@ mod tests {
                 doc.selection.clear();
                 st.tabs[0].model.set_document_for_test(doc);
             }
-            // The stop that is chosen is one that the new gradient has.
+            // The chosen stop is one that the new gradient does not have, so
+            // the first is chosen (GRADIENT.md §Selection model).
             st.gradient_panel.selected_stop_index = 6;
             super::run_yaml_effects(&effects, &serde_json::json!({"g": g}), &mut st);
             let held = |st: &AppState| st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap().fill_gradient().cloned();
@@ -18606,7 +18607,7 @@ mod tests {
             }
             assert!(held(&st).is_none(), "one step back, or nothing selected");
             assert_eq!((st.gradient_panel.gtype.as_str(), st.gradient_panel.angle, st.gradient_panel.stops.len()), ("radial", 30.0, 3), "the panel shows it");
-            if !selected { assert_eq!(st.gradient_panel.selected_stop_index, 2); }
+            assert_eq!(st.gradient_panel.selected_stop_index, 0);
         }
         // One colour is no gradient, and two are.
         let read = |stops: usize| {

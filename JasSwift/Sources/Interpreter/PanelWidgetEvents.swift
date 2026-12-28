@@ -338,7 +338,7 @@ func commitPanelField(
     // the apply pipeline writes it back to the wrappers.
     if pid == "paragraph_panel_content" {
         let overrides = paragraphPanelLiveOverrides(model: model)
-        for (k, v) in overrides { model.stateStore.setPanel(pid, k, v) }
+        for (k, v) in overrides where !(v is NSNull) { model.stateStore.setPanel(pid, k, v) }
         applyParagraphPanelMutualExclusion(
             store: model.stateStore, key: key, value: value)
     }

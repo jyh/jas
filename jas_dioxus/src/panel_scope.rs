@@ -597,6 +597,9 @@ pub fn engine_scope_open(slice: &PanelState, store: &StateStore, model: &Model, 
                 }
             }
         }
+        if panel_id == crate::interpreter::gradient_host::GRADIENT_PANEL {
+            crate::interpreter::gradient_host::show_chosen_stop(panel);
+        }
     }
     if let Some(doc) = scope["active_document"].as_object_mut() {
         // The web's whole `active_document` view first (`document_views`), so
@@ -927,6 +930,30 @@ mod tests {
                 assert_eq!(own["stops"], preview, "a held press keeps the store's preview");
                 assert_eq!(own["preview_state"], json!(false));
             }
+        }
+    }
+
+    /// GRADIENT.md §Selection model: a chosen stop that the gradient
+    /// shown does not have, left by a longer one, is the first stop; one that
+    /// it has stays, and so does none (-1). A held press keeps the store's own.
+    #[test]
+    fn the_engine_gradient_panel_shows_the_first_stop_for_one_beyond_the_last() {
+        use crate::interpreter::gradient_host::GRADIENT_PANEL;
+        use crate::interpreter::state_store::StateStore;
+        let m = crate::document::test_fixture::model_with(
+            vec![crate::document::test_fixture::rect(0.0, 0.0, 10.0, 10.0)], &[0]);
+        let stop = |l: f64| json!({"color": "#ff0000", "opacity": 100.0, "location": l, "midpoint_to_next": 50.0});
+        let press_key = format!("stops{}", crate::panel_behavior::PRESS_SUFFIX);
+        for (press, chosen, shown) in [(Value::Null, 4, 0), (Value::Null, 2, 0), (Value::Null, 1, 1),
+                                       (Value::Null, -1, -1), (json!({"kind": "stop"}), 2, 2)] {
+            let mut store = StateStore::new();
+            store.init_panel(GRADIENT_PANEL, std::collections::HashMap::from([
+                ("stops".to_string(), json!([stop(0.0), stop(50.0), stop(100.0)])),
+                ("selected_stop_index".to_string(), json!(chosen)),
+                (press_key.clone(), press.clone()),
+            ]));
+            let panel = engine_scope(&PanelState::default(), &store, &m, GRADIENT_PANEL)["panel"].clone();
+            assert_eq!(panel["selected_stop_index"], json!(shown), "{chosen}, press {press}");
         }
     }
 
