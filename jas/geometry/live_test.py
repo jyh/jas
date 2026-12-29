@@ -113,27 +113,31 @@ def test_path_flattens_into_polygon_set():
     assert abs(max_x - 10.0) < 1e-6
 
 
-def test_expand_produces_polygon_per_ring():
+def test_expand_of_two_rings_is_one_even_odd_path():
     from geometry.element import (
         Color,
         CompoundOperation,
         CompoundShape,
         Fill,
-        Polygon,
+        FillRule,
+        Path,
     )
-    from geometry.live import DEFAULT_PRECISION
+    from geometry.live import DEFAULT_PRECISION, element_to_polygon_set
     red = Fill(color=Color.rgb(1.0, 0.0, 0.0))
+    # A small square taken out of a big one: a ring and its hole.
     cs = CompoundShape(
-        operation=CompoundOperation.EXCLUDE,
-        operands=(_rect_at(0, 0), _rect_at(5, 0)),
+        operation=CompoundOperation.SUBTRACT_FRONT,
+        operands=(_rect_at(0, 0, 30, 30), _rect_at(10, 10, 10, 10)),
         fill=red,
     )
-    expanded = cs.expand(DEFAULT_PRECISION)
-    # XOR of two overlapping rects → 2 non-overlapping strips → 2 polygons
-    assert len(expanded) == 2
-    for poly in expanded:
-        assert isinstance(poly, Polygon)
-        assert poly.fill == red
+    (out,) = cs.expand(DEFAULT_PRECISION)
+    assert isinstance(out, Path)
+    assert (out.fill, out.fill_rule) == (red, FillRule.EVENODD)
+    # What it draws is what the live shape drew: the hole is a hole.
+    rings = element_to_polygon_set(out, DEFAULT_PRECISION)
+    assert [_bbox(r) for r in rings] == [
+        _bbox(r) for r in cs.evaluate(DEFAULT_PRECISION)]
+    assert len(rings) == 2
 
 
 def test_release_returns_operands_verbatim():
@@ -805,43 +809,11 @@ def _assert_compound_is_rich(cs) -> None:
     assert cs.id is not None, "fixture must carry an id"
 
 
-def test_expand_of_a_split_compound_does_not_replicate_its_id():
-    """Mirrors Rust's ``expand_of_a_split_compound_does_not_replicate_its_id``."""
-    from geometry.element import CompoundOperation, CompoundShape, Polygon
-    from geometry.live import DEFAULT_PRECISION
-
-    cs = CompoundShape(
-        operation=CompoundOperation.EXCLUDE,
-        operands=(_rect_at(0.0, 0.0, 10.0, 10.0), _rect_at(5.0, 0.0, 10.0, 10.0)),
-        **_rich_compound_kwargs("cs-1"),
-    )
-    _assert_compound_is_rich(cs)
-    expanded = cs.expand(DEFAULT_PRECISION)
-    assert len(expanded) == 2, "XOR of two overlapping rects -> 2 rings"
-    boxes = []
-    for elem in expanded:
-        assert isinstance(elem, Polygon), f"expected Polygon, got {elem!r}"
-        b = _bbox(elem.points)
-        boxes.append((b[0], b[2]))
-    boxes.sort(key=lambda pair: pair[0])
-    assert abs(boxes[0][0] - 0.0) < 1e-9 and abs(boxes[0][1] - 5.0) < 1e-9, (
-        f"left bar should span x 0..5, got {boxes[0]!r}"
-    )
-    assert abs(boxes[1][0] - 10.0) < 1e-9 and abs(boxes[1][1] - 15.0) < 1e-9, (
-        f"right bar should span x 10..15, got {boxes[1]!r}"
-    )
-    assert [elem.id for elem in expanded] == [None, None], (
-        "a 1 -> N expansion may not hand its identity to any ring; "
-        "the effect layer mints instead"
-    )
-
-
-def test_expand_of_a_split_compound_copies_every_other_field_to_every_ring():
-    """Mirrors Rust's ``expand_of_a_split_compound_copies_every_other_field_to_every_ring``
-    (without ``name`` and ``tool_origin``, which Python's ``CompoundShape`` lacks).
-    """
-    from geometry.element import CompoundOperation, CompoundShape, Polygon
-    from geometry.live import DEFAULT_PRECISION
+def test_expand_of_a_two_ring_compound_keeps_everything_it_wore():
+    """Mirrors Rust's ``expand_of_a_two_ring_compound_keeps_everything_it_wore``
+    (without ``tool_origin``, which Python's ``CompoundShape`` lacks)."""
+    from geometry.element import CompoundOperation, CompoundShape, Path
+    from geometry.live import DEFAULT_PRECISION, element_to_polygon_set
 
     want = _rich_compound_kwargs("cs-1")
     cs = CompoundShape(
@@ -850,16 +822,11 @@ def test_expand_of_a_split_compound_copies_every_other_field_to_every_ring():
         **want,
     )
     _assert_compound_is_rich(cs)
-    expanded = cs.expand(DEFAULT_PRECISION)
-    assert len(expanded) == 2
-    for elem in expanded:
-        assert isinstance(elem, Polygon)
-        assert elem.opacity == want["opacity"]
-        assert elem.blend_mode == want["blend_mode"]
-        assert elem.visibility == want["visibility"]
-        assert elem.mask == want["mask"]
-        assert elem.transform == want["transform"]
-        assert elem.locked == want["locked"]
+    (out,) = cs.expand(DEFAULT_PRECISION)
+    assert isinstance(out, Path)
+    bars = sorted(_bbox(r)[::2] for r in element_to_polygon_set(out, DEFAULT_PRECISION))
+    assert bars == [(0.0, 5.0), (10.0, 15.0)], "XOR really is the two outer bars"
+    assert {k: getattr(out, k) for k in want} == want
 
 
 def test_expand_of_a_single_ring_compound_keeps_its_identity():

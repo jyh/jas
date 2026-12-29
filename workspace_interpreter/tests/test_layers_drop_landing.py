@@ -200,7 +200,7 @@ def test_boolean_and_compound_commands_carry_layers_panel_state():
     assert m_cmp.layers_renaming == (0, 2, 0)
     assert m_cmp.layers_panel_selection == [(0, 2)]
 
-    # 3. Expand Compound Shape (disjoint operands -> 2 polygons, shifts later sibling) + undo + redo
+    # 3. Expand Compound Shape (disjoint operands -> one path, so nothing moves) + undo + redo
     m_exp = Model(_two_rects_and_group_doc(x2=40.0))
     apply_make_compound_shape(m_exp)
     m_exp.layers_collapsed = {(0, 1)}
@@ -208,17 +208,17 @@ def test_boolean_and_compound_commands_carry_layers_panel_state():
     m_exp.layers_renaming = (0, 1, 0)
     m_exp.layers_panel_selection = [(0, 0), (0, 1)]
     apply_expand_compound_shape(m_exp)
-    assert m_exp.layers_collapsed == {(0, 2)}, "expand (1->2) shifts collapsed group"
-    assert m_exp.layers_isolation_stack == [(0,), (0, 2)]
-    assert m_exp.layers_renaming == (0, 2, 0)
-    assert m_exp.layers_panel_selection == [(0, 2)], "expanded compound leaves selection"
+    assert m_exp.layers_collapsed == {(0, 1)}, "expand (1->1) shifts nothing"
+    assert m_exp.layers_isolation_stack == [(0,), (0, 1)]
+    assert m_exp.layers_renaming == (0, 1, 0)
+    assert m_exp.layers_panel_selection == [(0, 1)], "expanded compound leaves selection"
     m_exp.undo()
     assert m_exp.layers_collapsed == {(0, 1)}, "undo of expand restores collapsed group"
     assert m_exp.layers_isolation_stack == [(0,), (0, 1)]
     assert m_exp.layers_renaming == (0, 1, 0)
     assert m_exp.layers_panel_selection == [(0, 1)]
     m_exp.redo()
-    assert m_exp.layers_collapsed == {(0, 2)}, "redo of expand shifts collapsed group"
-    assert m_exp.layers_isolation_stack == [(0,), (0, 2)]
-    assert m_exp.layers_renaming == (0, 2, 0)
-    assert m_exp.layers_panel_selection == [(0, 2)]
+    assert m_exp.layers_collapsed == {(0, 1)}, "redo of expand shifts nothing"
+    assert m_exp.layers_isolation_stack == [(0,), (0, 1)]
+    assert m_exp.layers_renaming == (0, 1, 0)
+    assert m_exp.layers_panel_selection == [(0, 1)]

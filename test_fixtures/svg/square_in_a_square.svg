@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 400 300" width="400" height="300">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect x="40" y="40" width="160" height="160" fill="#ff0000"/>
+    <rect x="90" y="90" width="60" height="60" fill="#0000ff"/>
+  </g>
+</svg>

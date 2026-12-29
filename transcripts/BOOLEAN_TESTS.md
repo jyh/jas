@@ -327,9 +327,10 @@ If any P0 here fails, stop and flag.
   trims the back.
       Setup: Two-overlap fixture.
       Do: Click TRIM.
-      Expect: Two polygons — back's L-shaped trimmed region +
-              frontmost unchanged.
-      — last: 2026-05-22 rust pass
+      Expect: Back's L-shaped trimmed region as a polygon, and the
+              frontmost unchanged: still a rectangle (a circle, a
+              text, a curve: still what it was).
+      — last: —
 
 - [ ] **BO-042** [wired] MERGE on matching-fill selection reduces to
   one union.
@@ -378,9 +379,9 @@ If any P0 here fails, stop and flag.
       Setup: Outer 200×200 back rect fully covered by a 250×250 front
              rect.
       Do: Click TRIM.
-      Expect: One polygon remains — the frontmost (back's trimmed
-              region is empty and therefore dropped).
-      — last: 2026-05-22 rust pass
+      Expect: One element remains — the frontmost, still a rectangle
+              (back's trimmed region is empty and therefore dropped).
+      — last: —
 
 - [ ] **BO-048** [wired] MERGE with mismatched fills keeps them
   separate.
@@ -622,12 +623,14 @@ If any P0 here fails, stop and flag.
               operands become the new selection.
       — last: —
 
-- [ ] **BO-142** [wired] Expand Compound Shape flattens to polygons.
+- [ ] **BO-142** [wired] Expand Compound Shape flattens to one element.
       Setup: Compound from BO-140.
       Do: Menu → Expand Compound Shape (or Expand button).
       Expect: One static Polygon replaces the compound, matching the
               evaluated union geometry. Polygon carries the compound's
-              own paint (not per-operand).
+              own paint (not per-operand). A compound with a hole, or
+              with parts that lie apart, becomes one Path, and the hole
+              stays a hole.
       — last: —
 
 **P1**
