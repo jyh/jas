@@ -114,7 +114,7 @@ pub fn layers_with_copies(doc: &Document, paths: &BTreeSet<Vec<usize>>, dx: f64,
             Element::Layer(l) => Element::Layer(LayerElem { children: members(&l.children)?, ..l.clone() }),
             _ => return None,
         };
-        c.common_mut().id = None;
+        clear_ids(&mut c);
         Some(c)
     }
     doc.layers.iter().enumerate().map(|(li, layer)| match layer {

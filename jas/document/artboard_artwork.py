@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 
 from document.controller import _accumulated_transform, element_moved_on_page
-from geometry.element import Group, Layer, aabb_through, clear_ids
+from geometry.element import Group, Layer, aabb_through, clear_ids, translate_element
 
 
 def artwork_on_artboard(doc, artboard_id: str) -> list[tuple[int, ...]]:
@@ -52,7 +52,7 @@ def layers_with_copies(doc, paths, dx: float, dy: float) -> tuple:
 
     def copy(path: tuple[int, ...], elem):
         if path in wanted:
-            return clear_ids(element_moved_on_page(doc, path, dx, dy) or elem)
+            return clear_ids(element_moved_on_page(doc, path, dx, dy) or translate_element(elem, dx, dy))
         if not isinstance(elem, (Group, Layer)):
             return None
         kids = tuple(c for i, k in enumerate(elem.children)
