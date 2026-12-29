@@ -87,7 +87,7 @@ def test_open_unread_notice_corpus():
         line2 = evaluate_text(text_nodes[1]["content"], ctx)
         assert line2 == "If you save over it, they will be gone."
 
-    # Verify all 22 unread kinds join cleanly in open_unread_notice.yaml.
+    # Verify all 23 unread kinds join cleanly in open_unread_notice.yaml.
     all_params = {
         k: True
         for k in (
@@ -96,6 +96,7 @@ def test_open_unread_notice_corpus():
             "word_spacing", "text_places", "text_length", "vertical_text",
             "letter_order", "blending", "paint_order", "text_line_style",
             "long_dash_list", "motion_path", "text_features", "css_box",
+            "use_cycle",
         )
     }
     all_params["can_overwrite"] = True
@@ -106,7 +107,8 @@ def test_open_unread_notice_corpus():
         "filters, patterns, markers, embedded objects, animations, deeply nested groups, "
         "external stylesheets, word spacing, custom letter positions, fitted text lengths, "
         "vertical text, reordered text, blending, text paint order, text line styles, "
-        "long dash patterns, motion paths, extra text features and CSS box styles."
+        "long dash patterns, motion paths, extra text features, CSS box styles "
+        "and copies that lead back to themselves."
     )
 
 
@@ -131,7 +133,7 @@ def test_open_unread_notice_deep_use_chain_and_cycles():
         '<use href="#a"/></svg>'
     )
     parts2, visits2, total2 = svg_mod._svg_unread_parts_counted(two_cycle_svg)
-    assert parts2 == []
+    assert parts2 == ["use_cycle"]
     assert visits2 <= total2 * 10
 
     self_cycle_svg = (
@@ -140,7 +142,7 @@ def test_open_unread_notice_deep_use_chain_and_cycles():
         '<use href="#s"/></svg>'
     )
     parts3, visits3, total3 = svg_mod._svg_unread_parts_counted(self_cycle_svg)
-    assert parts3 == []
+    assert parts3 == ["use_cycle"]
     assert visits3 <= total3 * 10
 
 

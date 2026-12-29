@@ -20170,6 +20170,7 @@ _UNREAD_ORDER = (
     "motion_path",
     "text_features",
     "css_box",
+    "use_cycle",
 )
 _UNREAD_BROWSER_CSS_ONLY_PROPS: frozenset[str] = frozenset({
     "-webkit-mask", "-webkit-mask-image",
@@ -21580,6 +21581,48 @@ def _unread_scan_text(
             found.add("text_places")
 
 
+def _unread_use_cycle(root: ET.Element, by_id: dict[str, ET.Element]) -> bool:
+    """Whether a ``<use>`` that the drawing reaches leads back to itself:
+    straight, through other copies, or by copying a group that it stands in. The
+    reader leaves such a copy out, for it has no end (OPEN_NOTICE.md,
+    ``use_cycle``). Mirrors Rust ``unread_use_cycle``."""
+    apart = {"defs", "clipPath", "mask", "filter", "pattern", "marker",
+             "metadata", "title", "desc", "style", "script", "namedview"}
+    opened: set[ET.Element] = set()
+    done: set[ET.Element] = set()
+    steps: list[tuple[ET.Element, bool, bool]] = [(root, False, False)]
+    while steps:
+        node, copied, leave = steps.pop()
+        if leave:
+            opened.discard(node)
+            done.add(node)
+            continue
+        tag = _strip_ns(node.tag)
+        if tag in apart or (tag == "symbol" and not copied) or node in done:
+            continue
+        if node in opened:
+            return True
+        opened.add(node)
+        steps.append((node, copied, True))
+        if tag == "use":
+            href = _unread_use_href(node)
+            tid = _link_fragment_id(href)
+            target = by_id.get(tid) if tid is not None else None
+            if target is not None:
+                steps.append((target, True, False))
+        else:
+            steps.extend((child, False, False) for child in node)
+    return False
+
+
+def _unread_use_href(node: ET.Element) -> str:
+    """The link of a ``<use>``: ``href``, else ``xlink:href``."""
+    for key in ("href", f"{{{_XLINK_NS}}}href"):
+        if key in node.attrib:
+            return node.attrib[key]
+    return node.attrib.get("xlink:href", "")
+
+
 def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     try:
         root = _et_fromstring(_svg_for_parser(svg))
@@ -21629,6 +21672,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         found.add("mask")
     if flat["dropped_filter"]:
         found.add("filter")
+    if _unread_use_cycle(root, by_id):
+        found.add("use_cycle")
     _CSS_IMG_FUNCS = (
         "linear-gradient(", "radial-gradient(", "conic-gradient(",
         "repeating-linear-gradient(", "repeating-radial-gradient(",
@@ -21879,13 +21924,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         for child in reversed(children):
             worklist.append((child, False, in_mask, eff_ws, now_in_text, next_tctx))
         if tag == "use":
-            if "href" in node.attrib:
-                u_href = node.attrib["href"]
-            elif f"{{{_XLINK_NS}}}href" in node.attrib:
-                u_href = node.attrib[f"{{{_XLINK_NS}}}href"]
-            else:
-                u_href = node.attrib.get("xlink:href", "")
-            tid = _link_fragment_id(u_href)
+            tid = _link_fragment_id(_unread_use_href(node))
             if tid is not None:
                 ref_key = (tid, eff_ws, now_in_text, next_tctx)
                 if tid in by_id and ref_key not in visited_refs:

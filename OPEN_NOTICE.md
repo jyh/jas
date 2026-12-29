@@ -71,7 +71,7 @@ place off the page hide nothing.
   shape, a text, an image or a `<use>`, or a group with one of these in
   it that is not `display="none"`.
 
-## The 22 names
+## The 23 names
 
 **`image`.** An `<image>`, with a link or without.
 
@@ -274,3 +274,9 @@ The initial value takes a feature back, and so do `initial`, `unset` and
 
 Not named: `margin`, `border-radius`, `text-rendering`,
 `shape-rendering="geometricPrecision"`.
+
+**`use_cycle`.** A `<use>` that leads back to itself: straight, through
+other copies, or by copying a group that it stands in. It has no end, so
+the reader leaves it out. It is looked for where the drawing leads,
+through children and copies, not in a mask, a clip path, a pattern, a
+marker or a filter; whether it would be seen is not asked.
