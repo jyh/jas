@@ -22,6 +22,30 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-29 — Trim and Merge leave the shape in front as it is (every app)
+
+**Affects:** Trim and Merge in the Boolean panel.
+
+**Before:** nothing was cut from the shape in front, but it came back as a polygon all the same: a circle or a curve as many short straight sides. A text in front was deleted.
+
+**Now:** it stays the element it was. In Merge this is so unless it is joined with one behind it that has the same fill.
+
+**Not changed:** the shapes behind it are cut as before, and a text or a line behind is still deleted, for it has no area. The cut is still made of short straight sides, so along a curve a hair's breadth may show between the two. With "Apply Simplify After Each Boolean Operation" on (it is off at first), the whole result is simplified, the shape in front too.
+
+**Pinned by** `boolean_trim_leaves_a_circle_in_front_as_it_is` and `boolean_merge_leaves_a_circle_in_front_as_it_is` in `test_fixtures/actions/boolean.json`.
+
+## 2026-12-29 — Expand keeps the hole of a compound shape (every app)
+
+**Affects:** Expand, and Expand Compound Shape in the Boolean panel's menu, on a compound shape with a hole or with parts that lie apart.
+
+**Before:** each outline became a polygon of its own, filled in the same colour, so a frame became a full square.
+
+**Now:** the compound shape becomes one path that looks as it did, as with a plain click on the same button. It keeps the name and the id, so what refers to it still does.
+
+**Not changed:** a compound shape of one outline becomes one polygon, as before.
+
+**Pinned by** `expand_a_square_with_a_hole_is_one_path_with_the_hole` in `test_fixtures/actions/compound_layer_actions.json`.
+
 ## 2026-12-26 — A `dx`, `dy`, `rotate` or `textLength` on a `<use>` no longer reaches the text that it copies (every app)
 
 **Affects:** an opened or pasted SVG where a `<use>` of a `<text>` carries one of these, or `lengthAdjust`. SVG gives a `<use>` none of them.

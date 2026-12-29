@@ -569,62 +569,43 @@ impl LiveElement for CompoundShape {
         bounds_of_polygon_set(&self.evaluate(DEFAULT_PRECISION))
     }
 
-    /// Expand a compound shape to one `Polygon` element per ring of
-    /// the evaluated geometry. Each produced element inherits the
-    /// compound shape's own fill / stroke and every `common` field the
-    /// PRESERVATION LAW makes it keep; the operand tree is dropped.
-    /// Phase 2's polygon output is already a set of closed rings, so no
-    /// Bézier refit is performed; refitting via `algorithms::fit_curve`
-    /// lands in a later pass.
+    /// Expand a compound shape to ONE static element that draws what the live
+    /// shape drew, as the destructive operation writes its result: a `Polygon`
+    /// for one ring, else one `Path` with every ring as a subpath, declaring
+    /// [`RESULT_FILL_RULE`](crate::algorithms::boolean::RESULT_FILL_RULE), so
+    /// a hole stays a hole. (Until 2026-12-29 each ring became a polygon of
+    /// its own, and a hole was painted over.) Empty geometry gives nothing.
     ///
-    /// IDENTITY is the exception, and the arrow is counted off the ring
-    /// count (T5, transcripts/EDIT_SEMANTICS_FREEZE.md §3.6's "Compound
-    /// Shape EXPAND" row):
-    ///
-    ///   one ring    -> 1 -> 1. The identity is preservable, so it is
-    ///                  preserved. Killing it would be as much a guess as
-    ///                  carrying one that is not — the branch `path_erase_
-    ///                  at_rect` and the DIVIDE arm already take.
-    ///   two or more -> 1 -> N. The identity DIES (the cardinality law).
-    ///                  This function is pure and has no document, so it
-    ///                  cannot mint the replacements: it clears `id` and
-    ///                  the effect that owns the document — `Controller::
-    ///                  expand_compound_shape_minting` — mints a fresh id
-    ///                  per fragment against an avoid-set, all-or-nothing.
-    ///
-    /// It used to hand EVERY ring `self.common.clone()`, id included, so an
-    /// expansion of a two-ring compound put two live elements wearing one id
-    /// into the caller's hands. That breaks REFERENCE_GRAPH.md §2.5's
-    /// uniqueness invariant and is strictly worse than a loud break: a
-    /// reference to that id silently REBINDS to whichever element the index
-    /// walk reaches first (§3.7).
-    ///
-    /// Everything else — appearance, `transform`, `mask`, `visibility`,
-    /// `tool_origin` AND `name` — copies to every fragment (§3.2).
+    /// It is 1 -> 1, so the compound's own fill, stroke and whole `common`,
+    /// the id included, go to it; the operand tree is dropped
+    /// (transcripts/EDIT_SEMANTICS_FREEZE.md §3.6, "Compound Shape EXPAND").
     fn expand(&self, precision: f64) -> Vec<Rc<Element>> {
-        let rings: Vec<_> = self
+        let mut rings: Vec<_> = self
             .evaluate(precision)
             .into_iter()
             .filter(|ring| ring.len() >= 3)
             .collect();
-        let identity_dies = rings.len() > 1;
-        rings
-            .into_iter()
-            .map(|ring| {
-                let mut common = self.common.clone();
-                if identity_dies {
-                    common.id = None;
-                }
-                Rc::new(Element::Polygon(super::element::PolygonElem {
-                    points: ring,
-                    fill: self.fill.clone(),
-                    stroke: self.stroke.clone(),
-                    common,
-                    fill_gradient: None,
-                    stroke_gradient: None,
-                }))
-            })
-            .collect()
+        let (fill, stroke, common) = (self.fill, self.stroke, self.common.clone());
+        let (fill_gradient, stroke_gradient) = (None, None);
+        let drawn = match rings.len() {
+            0 => return Vec::new(),
+            1 => Element::Polygon(super::element::PolygonElem {
+                points: rings.remove(0), fill, stroke, common, fill_gradient, stroke_gradient,
+            }),
+            _ => Element::Path(super::element::PathElem {
+                d: crate::painter::element_render::live_rings_path(&rings),
+                fill,
+                stroke,
+                common,
+                fill_gradient,
+                stroke_gradient,
+                width_points: Vec::new(),
+                stroke_brush: None,
+                stroke_brush_overrides: None,
+                fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE.into(),
+            }),
+        };
+        vec![Rc::new(drawn)]
     }
 
     /// Each operand where the compound showed it: the compound's own transform
@@ -2216,39 +2197,40 @@ mod tests {
     }
 
     #[test]
-    fn expand_produces_one_polygon_per_ring() {
-        use crate::geometry::element::{Color, Fill};
+    fn expand_of_two_rings_is_one_even_odd_path_in_the_compounds_paint() {
+        use crate::geometry::element::{Color, Fill, FillRule};
         let red = Fill::new(Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
+        // A small square taken out of a big one: a ring and its hole.
         let cs = CompoundShape {
-            operation: CompoundOperation::Exclude,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
+            operation: CompoundOperation::SubtractFront,
+            operands: vec![rc_rect(0.0, 0.0, 30.0, 30.0), rc_rect(10.0, 10.0, 10.0, 10.0)],
             fill: Some(red),
             stroke: None,
             common: CommonProps::default(),
         };
         let expanded = cs.expand(DEFAULT_PRECISION);
-        // XOR of two overlapping rects → two non-overlapping rings.
-        assert_eq!(expanded.len(), 2);
-        // Each produced element is a Polygon carrying the compound
-        // shape's own fill.
-        for rc in &expanded {
-            match rc.as_ref() {
-                Element::Polygon(p) => {
-                    assert_eq!(p.fill, Some(red));
-                }
-                other => panic!("expected Polygon, got {other:?}"),
-            }
-        }
+        assert_eq!(expanded.len(), 1);
+        let Element::Path(p) = expanded[0].as_ref() else { panic!("expected Path, got {:?}", expanded[0]) };
+        assert_eq!((p.fill, p.fill_rule), (Some(red), FillRule::EvenOdd));
+        // What it draws is what the live shape drew: the hole is a hole.
+        let area = |ps: &PolygonSet| ps.iter().map(|r| {
+            let b = bbox_of_ring(r);
+            (b.2 - b.0) * (b.3 - b.1)
+        }).collect::<Vec<_>>();
+        assert_eq!(area(&element_to_polygon_set(&expanded[0], DEFAULT_PRECISION)), area(&cs.evaluate(DEFAULT_PRECISION)));
+        assert_eq!(area(&cs.evaluate(DEFAULT_PRECISION)), [900.0, 100.0]);
+    }
+
+    #[test]
+    fn expand_of_an_empty_compound_gives_nothing() {
+        assert!(empty_compound(CompoundOperation::Union).expand(DEFAULT_PRECISION).is_empty());
     }
 
     // ── THE PRESERVATION LAW at `CompoundShape::expand` ───────────────────
     //
-    // EDIT_SEMANTICS_FREEZE.md §3.6's "Compound Shape EXPAND" row, §3.2
-    // (splits) and the cardinality law's identity projection. `expand` is a
-    // PURE function with no document in hand, so it cannot mint; what it owes
-    // the law is that a 1 -> N expansion does not REPLICATE the compound's
-    // identity onto every ring. The fresh ids are minted one layer up, in
-    // `Controller::expand_compound_shape_minting`, where the avoid-set exists.
+    // EDIT_SEMANTICS_FREEZE.md §3.6's "Compound Shape EXPAND" row: one element
+    // comes of one compound, whatever the number of its rings, so all that the
+    // compound wore goes to it, the identity too.
 
     /// A rich `common` — differs from `CommonProps::default()` in every field
     /// the law legislates, so the batteries below cannot pass on nothing
@@ -2291,51 +2273,10 @@ mod tests {
         assert!(c.id.is_some(), "fixture must carry an id");
     }
 
-    /// `common: self.common.clone()` handed EVERY emitted ring the compound's
-    /// whole `common`, ID INCLUDED. Excluding two overlapping rects yields two
-    /// rings, so expanding put TWO live elements wearing `cs-1` into the
-    /// caller's hands — the silent-rebinding hazard §3.7 exists to prevent and
-    /// a direct breach of REFERENCE_GRAPH.md §2.5's uniqueness invariant.
+    /// Two rings that lie apart are still ONE element, wearing everything the
+    /// compound wore. Until 2026-12-29 they were two, with new ids.
     #[test]
-    fn expand_of_a_split_compound_does_not_replicate_its_id() {
-        let common = rich_common("cs-1");
-        assert_common_is_rich(&common);
-        let cs = CompoundShape {
-            operation: CompoundOperation::Exclude,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None,
-            stroke: None,
-            common,
-        };
-        let expanded = cs.expand(DEFAULT_PRECISION);
-        // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars.
-        assert_eq!(expanded.len(), 2, "XOR of two overlapping rects -> 2 rings");
-        let mut boxes: Vec<(f64, f64)> = expanded
-            .iter()
-            .map(|rc| match rc.as_ref() {
-                Element::Polygon(p) => {
-                    // `bbox_of_ring` is (min_x, min_y, max_x, max_y).
-                    let b = bbox_of_ring(&p.points);
-                    (b.0, b.2)
-                }
-                other => panic!("expected Polygon, got {other:?}"),
-            })
-            .collect();
-        boxes.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite coordinates"));
-        assert!((boxes[0].0 - 0.0).abs() < 1e-9 && (boxes[0].1 - 5.0).abs() < 1e-9,
-                "left bar should span x 0..5, got {:?}", boxes[0]);
-        assert!((boxes[1].0 - 10.0).abs() < 1e-9 && (boxes[1].1 - 15.0).abs() < 1e-9,
-                "right bar should span x 10..15, got {:?}", boxes[1]);
-        let ids: Vec<Option<String>> =
-            expanded.iter().map(|rc| rc.common().id.clone()).collect();
-        assert_eq!(ids, vec![None, None],
-                   "a 1 -> N expansion may not hand its identity to any ring; \
-                    the effect layer mints instead");
-    }
-
-    /// The other half of §3.2: identity is the ONLY thing the split takes.
-    #[test]
-    fn expand_of_a_split_compound_copies_every_other_field_to_every_ring() {
+    fn expand_of_a_two_ring_compound_keeps_everything_it_wore() {
         let cs = CompoundShape {
             operation: CompoundOperation::Exclude,
             operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
@@ -2343,26 +2284,18 @@ mod tests {
             stroke: None,
             common: rich_common("cs-1"),
         };
-        let want = rich_common("cs-1");
+        assert_common_is_rich(&cs.common);
         let expanded = cs.expand(DEFAULT_PRECISION);
-        assert_eq!(expanded.len(), 2);
-        for rc in &expanded {
-            let c = rc.common();
-            assert_eq!(c.name, want.name, "a split copies `name` to every fragment");
-            assert_eq!(c.opacity, want.opacity);
-            assert_eq!(c.mode, want.mode);
-            assert_eq!(c.visibility, want.visibility);
-            assert_eq!(c.mask, want.mask);
-            assert_eq!(c.tool_origin, want.tool_origin);
-            assert_eq!(c.transform, want.transform);
-        }
+        assert_eq!(expanded.len(), 1);
+        // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars.
+        let mut bars: Vec<(f64, f64)> = element_to_polygon_set(&expanded[0], DEFAULT_PRECISION)
+            .iter().map(|r| { let b = bbox_of_ring(r); (b.0, b.2) }).collect();
+        bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(bars, [(0.0, 5.0), (10.0, 15.0)]);
+        assert_eq!(expanded[0].common(), &rich_common("cs-1"));
     }
 
-    /// The guard against over-reach, and the cardinality law's own boundary:
-    /// a compound that evaluates to ONE ring is 1 -> 1, so its identity is
-    /// preservable — and killing a preservable identity is as much a guess as
-    /// carrying one that is not. Same branch `path_erase_at_rect` and the
-    /// DIVIDE arm take.
+    /// One ring: a polygon, with everything the compound wore.
     #[test]
     fn expand_of_a_single_ring_compound_keeps_its_identity() {
         let cs = CompoundShape {

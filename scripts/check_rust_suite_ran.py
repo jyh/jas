@@ -214,8 +214,9 @@ AREAS: dict[str, dict[str, str]] = {
     "geometry": {
         "prefix": "geometry::",
         "anchor": "geometry::live::tests::"
-                  "expand_of_a_split_compound_copies_every_other_field_to_every_ring",
-        "reason": "Live geometry's field-copying law across rings -- the shape of "
+                  "expand_of_a_two_ring_compound_keeps_everything_it_wore",
+        "reason": "Live geometry's field-copying law in Expand (until 2026-12-29 the "
+                  "witness was the arm that copied to each ring) -- the shape of "
                   "defect this repo has met repeatedly, where one field is "
                   "forgotten and every other field agrees.",
     },

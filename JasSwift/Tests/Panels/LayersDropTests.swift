@@ -318,7 +318,7 @@ private func checkLayersPanelState(_ model: Model, _ want: [String: Any], _ labe
     #expect(layersRenamingPath(model: mCmp) == [0, 2, 0])
     #expect(Set(layersPanelSelection(model: mCmp)) == [[0, 2]])
 
-    // 3. Expand Compound Shape (disjoint operands -> 2 polygons) + undo + redo
+    // 3. Expand Compound Shape (disjoint operands -> one path, so nothing after it moves) + undo + redo
     let mExp = makeModel(x2: 40)
     Controller(model: mExp).makeCompoundShape()
     setLayersCollapsedPaths(model: mExp, [[0, 1]])
@@ -326,20 +326,20 @@ private func checkLayersPanelState(_ model: Model, _ want: [String: Any], _ labe
     setLayersRenamingPath(model: mExp, [0, 1, 0])
     setLayersPanelSelection(model: mExp, [[0, 0], [0, 1]])
     Controller(model: mExp).expandCompoundShape()
-    #expect(layersCollapsedPaths(model: mExp) == [[0, 2]])
-    #expect(mExp.layersIsolationStack == [[0], [0, 2]])
-    #expect(layersRenamingPath(model: mExp) == [0, 2, 0])
-    #expect(Set(layersPanelSelection(model: mExp)) == [[0, 2]])
+    #expect(layersCollapsedPaths(model: mExp) == [[0, 1]])
+    #expect(mExp.layersIsolationStack == [[0], [0, 1]])
+    #expect(layersRenamingPath(model: mExp) == [0, 1, 0])
+    #expect(Set(layersPanelSelection(model: mExp)) == [[0, 1]])
     mExp.undo()
     #expect(layersCollapsedPaths(model: mExp) == [[0, 1]])
     #expect(mExp.layersIsolationStack == [[0], [0, 1]])
     #expect(layersRenamingPath(model: mExp) == [0, 1, 0])
     #expect(Set(layersPanelSelection(model: mExp)) == [[0, 1]])
     mExp.redo()
-    #expect(layersCollapsedPaths(model: mExp) == [[0, 2]])
-    #expect(mExp.layersIsolationStack == [[0], [0, 2]])
-    #expect(layersRenamingPath(model: mExp) == [0, 2, 0])
-    #expect(Set(layersPanelSelection(model: mExp)) == [[0, 2]])
+    #expect(layersCollapsedPaths(model: mExp) == [[0, 1]])
+    #expect(mExp.layersIsolationStack == [[0], [0, 1]])
+    #expect(layersRenamingPath(model: mExp) == [0, 1, 0])
+    #expect(Set(layersPanelSelection(model: mExp)) == [[0, 1]])
 }
 
 /// A compound before a group that holds another: the first one's two parts push
@@ -356,6 +356,8 @@ private func checkLayersPanelState(_ model: Model, _ want: [String: Any], _ labe
         controller.makeCompoundShape()
         controller.setSelection([.all([0, 0]), .all([0, 1, 0])])
         if expand { controller.expandCompoundShape() } else { controller.releaseCompoundShape() }
-        #expect(model.document.selectedPaths == [[0, 0], [0, 1], [0, 2, 0], [0, 2, 1]])
+        // Release gives two parts for each, Expand one.
+        #expect(model.document.selectedPaths
+                == (expand ? [[0, 0], [0, 1, 0]] : [[0, 0], [0, 1], [0, 2, 0], [0, 2, 1]]))
     }
 }

@@ -336,44 +336,46 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
     #expect(b.transform == cs.transform, "transform stays nil-means-keep as before")
 }
 
+/// Least and greatest x of each subpath, to a billionth, from the left.
+private func barSpans(_ d: [PathCommand]) -> [[Double]] {
+    var out: [[Double]] = []
+    for c in d {
+        switch c {
+        case .moveTo(let x, _): out.append([x, x])
+        case .lineTo(let x, _): out[out.count - 1] = [min(out.last![0], x), max(out.last![1], x)]
+        default: break
+        }
+    }
+    return out.map { $0.map { ($0 * 1e9).rounded() / 1e9 } }.sorted { $0[0] < $1[0] }
+}
+
 // MARK: - `CompoundShape.expand` — §3.6's "Compound Shape EXPAND" row
 
-/// THE FIELD VIOLATION (§3.1 / §3.2). `expand` hand-forwarded SIX of the nine
-/// fields `CompoundShape` carries and dropped three: `id`, `blendMode` and
-/// `mask`. A masked, multiplied compound expanded to rings that were neither
-/// masked nor multiplied — the artwork changes on a verb whose whole job is to
-/// freeze the artwork as it stands. Rust's twin passes the compound's entire
-/// `common` through.
-@Test func expandForwardsEveryFieldTheCompoundCarriesToEveryRing() {
+/// Two rings that lie apart are still ONE element, a path, wearing everything
+/// the compound wore, the id too. Until 2026-12-29 they were two polygons with
+/// new ids, and before that they lost the blend mode and the mask as well.
+/// Twin of Rust `expand_of_a_two_ring_compound_keeps_everything_it_wore`.
+@Test func expandOfATwoRingCompoundKeepsEverythingItWore() {
     let cs = richCompound(.exclude)
     assertCompoundFixtureIsRich(cs)
     let expanded = cs.expand(precision: DEFAULT_PRECISION)
-    #expect(expanded.count == 2, "XOR of two overlapping rects -> 2 rings")
-    guard expanded.count == 2 else { return }
+    guard expanded.count == 1, case .path(let p) = expanded[0] else {
+        Issue.record("expected one path, got \(expanded)"); return
+    }
     // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars, where the
     // operands' own translate(3, 4) shows them.
-    var bars: [(Double, Double)] = []
-    for (i, e) in expanded.enumerated() {
-        guard case .polygon(let p) = e else {
-            Issue.record("ring \(i) should be a polygon"); return
-        }
-        let (minX, _, maxX, _) = bbox(p.points)
-        bars.append((minX, maxX))
-        // Every non-identity field of the compound reaches every ring.
-        #expect(p.fill == cs.fill, "ring \(i) lost the compound's fill")
-        #expect(p.stroke == cs.stroke, "ring \(i) lost the compound's stroke")
-        #expect(p.opacity == cs.opacity, "ring \(i) lost the compound's opacity")
-        #expect(p.transform == cs.transform, "ring \(i) lost the compound's transform")
-        #expect(p.locked == cs.locked, "ring \(i) lost the compound's locked")
-        #expect(p.visibility == cs.visibility, "ring \(i) lost the compound's visibility")
-        #expect(p.blendMode == cs.blendMode, "ring \(i) lost the compound's blend mode")
-        #expect(p.mask == cs.mask, "ring \(i) lost the compound's mask")
-    }
-    bars.sort { $0.0 < $1.0 }
-    #expect(abs(bars[0].0 - 3) < 1e-9 && abs(bars[0].1 - 8) < 1e-9,
-            "left bar should span x 3..8, got \(bars[0])")
-    #expect(abs(bars[1].0 - 13) < 1e-9 && abs(bars[1].1 - 18) < 1e-9,
-            "right bar should span x 13..18, got \(bars[1])")
+    #expect(barSpans(p.d) == [[3, 8], [13, 18]])
+    #expect(p.fillRule == .evenodd)
+    #expect(p.fill == cs.fill)
+    #expect(p.stroke == cs.stroke)
+    #expect(p.opacity == cs.opacity)
+    #expect(p.transform == cs.transform)
+    #expect(p.locked == cs.locked)
+    #expect(p.visibility == cs.visibility)
+    #expect(p.blendMode == cs.blendMode)
+    #expect(p.mask == cs.mask)
+    #expect(p.name == cs.name)
+    #expect(p.id == "cs-1")
 }
 
 /// THE IDENTITY VIOLATION, the 1 -> 1 half. A compound that evaluates to ONE
@@ -398,79 +400,27 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
             "a 1 -> 1 expansion preserves the identity it could keep, got \(String(describing: p.id))")
 }
 
-/// The OVER-REACH guard and the cardinality law's other side: two or more
-/// rings is 1 -> N, identity DIES, and no ring may wear the compound's id.
-///
-/// STATED PLAINLY: this battery was GREEN BEFORE the repair as well, because
-/// the pre-repair `expand` dropped `id` on every arm unconditionally. Its
-/// expected value therefore coincided with the old output, so it is NOT
-/// evidence of the repair — it is the guard that stops the 1 -> 1 branch from
-/// over-reaching into the split arm. Its mutation proof runs in that direction
-/// (see the commit message): widening the preserve to `>= 1` reds it.
-@Test func expandOfASplitCompoundDoesNotReplicateItsId() {
-    let cs = richCompound(.exclude)
-    assertCompoundFixtureIsRich(cs)
-    let expanded = cs.expand(precision: DEFAULT_PRECISION)
-    #expect(expanded.count == 2, "XOR of two overlapping rects -> 2 rings")
-    for (i, e) in expanded.enumerated() {
-        guard case .polygon(let p) = e else {
-            Issue.record("ring \(i) should be a polygon"); return
-        }
-        #expect(p.id == nil,
-                "a 1 -> N expansion may not hand its identity to ring \(i); got \(String(describing: p.id))")
-    }
-}
-
-/// The same two arms as DOCUMENT invariants, through the controller — the only
-/// layer at which id UNIQUENESS is even expressible.
-@Test func expandCompoundShapeAtTheDocumentPreservesOrKillsIdentityByArrow() {
-    for (op, wantRings) in [(CompoundOperation.union, 1),
-                            (CompoundOperation.exclude, 2)] {
+/// The same at the DOCUMENT, through the controller: one ring or two, one
+/// compound becomes one element in its place, and it keeps its id.
+@Test func expandCompoundShapeAtTheDocumentIsOneElementThatKeepsItsIdentity() {
+    for op in [CompoundOperation.union, CompoundOperation.exclude] {
         let cs = Element.live(.compoundShape(richCompound(op)))
         let layer = Layer(name: "L0", children: [cs])
         let doc = Document(layers: [layer], selection: [ElementSelection.all([0, 0])])
         let ctrl = Controller(model: Model(document: doc))
         ctrl.expandCompoundShape()
         let kids = ctrl.document.layers[0].children
-        #expect(kids.count == wantRings, "\(op) -> \(wantRings) ring(s)")
-        guard kids.count == wantRings else { continue }
+        #expect(kids.map(\.id) == ["cs-1"], "\(op) is one element wearing cs-1")
+        #expect(ctrl.document.selection.map(\.path) == [[0, 0]])
         // MANDATORY GEOMETRY PAIRING at the document, not only at the value.
-        var bars: [(Double, Double)] = []
-        for (i, k) in kids.enumerated() {
-            guard case .polygon(let p) = k else {
-                Issue.record("child \(i) should be a polygon"); return
-            }
+        switch (op, kids.first) {
+        case (.union, .polygon(let p)?):
             let (minX, _, maxX, _) = bbox(p.points)
-            bars.append((minX, maxX))
+            #expect(abs(minX - 3) < 1e-9 && abs(maxX - 18) < 1e-9)
+        case (.exclude, .path(let p)?):
+            #expect(barSpans(p.d) == [[3, 8], [13, 18]])
+        default:
+            Issue.record("\(op) gave \(kids)")
         }
-        bars.sort { $0.0 < $1.0 }
-        if wantRings == 1 {
-            #expect(abs(bars[0].0 - 3) < 1e-9 && abs(bars[0].1 - 18) < 1e-9,
-                    "the union ring should span x 3..18, got \(bars[0])")
-        } else {
-            #expect(abs(bars[0].0 - 3) < 1e-9 && abs(bars[0].1 - 8) < 1e-9,
-                    "left bar should span x 3..8, got \(bars[0])")
-            #expect(abs(bars[1].0 - 13) < 1e-9 && abs(bars[1].1 - 18) < 1e-9,
-                    "right bar should span x 13..18, got \(bars[1])")
-        }
-        // Identity, by the arrow.
-        let ids = kids.map(\.id)
-        if wantRings == 1 {
-            #expect(ids == ["cs-1"],
-                    "a 1 -> 1 expansion carries the compound's id, got \(ids)")
-        } else {
-            // Row 346b: the controller mints one fresh id per fragment, as
-            // Rust's does. This arm read `nil` for every ring until then,
-            // pinning the port delta the 07-27 commit recorded.
-            #expect(ids.allSatisfy { $0 != nil && $0 != "cs-1" },
-                    "a 1 -> N expansion gives every ring a fresh id and none wears cs-1, got \(ids)")
-        }
-        // Uniqueness holds either way.
-        var seen: Set<String> = []
-        var dupes: [String] = []
-        for id in ids.compactMap({ $0 }) where !seen.insert(id).inserted {
-            dupes.append(id)
-        }
-        #expect(dupes.isEmpty, "expand left duplicate id(s): \(dupes)")
     }
 }

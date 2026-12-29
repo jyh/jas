@@ -2160,12 +2160,12 @@ public class Controller {
 
     /// Put `partsOf(compound)` in place of every compound shape the selection
     /// holds, each in the compound's OWN parent at its own place, at any depth,
-    /// and select the parts. `partsOf` answering nil abandons the whole edit.
+    /// and select the parts.
     ///
     /// The selection holds a compound THROUGH groups and layers, never into
     /// another compound: a group selected around a compound answers as its sole
     /// member would. Mirrors Rust `replace_selected_compounds`.
-    private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]?) {
+    private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]) {
         let doc = model.document
         var found: Set<ElementPath> = []
         func collect(_ elem: Element, _ path: ElementPath) {
@@ -2184,8 +2184,8 @@ public class Controller {
         var steps: [PathRemap] = []
         // In reverse, so an earlier sibling's index stands.
         for path in paths.reversed() {
-            guard case .live(.compoundShape(let cs)) = newDoc.getElement(path),
-                  let parts = partsOf(cs) else { return }
+            guard case .live(.compoundShape(let cs)) = newDoc.getElement(path) else { return }
+            let parts = partsOf(cs)
             counts[path] = parts.count
             newDoc = newDoc.deleteElement(path).insertElements(parts, at: path)
             steps.append(.delete(delPath: path))
@@ -2219,26 +2219,11 @@ public class Controller {
         replaceSelectedCompounds { $0.release() }
     }
 
-    /// Expand every compound shape the selection holds into static Polygon
-    /// elements derived from its evaluated geometry. Expanded polygons become
-    /// the new selection; a split's fragments each wear a fresh id, a one-ring
-    /// expansion keeps the compound's. A failed mint abandons the whole edit,
-    /// never a half-identified split.
+    /// Expand every compound shape the selection holds into one static element
+    /// that draws the same picture (`CompoundShape.expand`), and select them.
+    /// Each is 1 -> 1 and keeps the compound's identity, so nothing is minted.
     public func expandCompoundShape() {
-        // It still holds the compounds' and operands' ids, which are about to
-        // vanish: avoiding them is merely conservative.
-        var existingIds = model.document.elementIds
-        replaceSelectedCompounds { cs in
-            let expanded = cs.expand(precision: DEFAULT_PRECISION)
-            // The cardinality law: `expand` is pure, so it can only clear the
-            // identity of a compound it SPLIT; the fresh ids the law owes those
-            // fragments are minted here, unconditionally.
-            guard expanded.count > 1 else { return expanded }
-            guard let ids = mintUniqueIds(expanded.count, existing: &existingIds,
-                                          mint: { generateElementId() })
-            else { return nil }
-            return zip(expanded, ids).map { $0.withId($1) }
-        }
+        replaceSelectedCompounds { $0.expand(precision: DEFAULT_PRECISION) }
     }
 
     /// Destructively apply one of the nine boolean ops to the
@@ -2263,7 +2248,7 @@ public class Controller {
     ///   each fragment inherits the frontmost covering operand's
     ///   paint.
     /// - TRIM: each operand minus the union of all later operands;
-    ///   frontmost is untouched.
+    ///   the frontmost stays the very element it was.
     /// - MERGE: TRIM, then union touching survivors whose solid-
     ///   color fills are exactly equal.
     public func applyDestructiveBoolean(
@@ -2303,6 +2288,9 @@ public class Controller {
         // product is new material) and for a survivor carrying none, so
         // nothing moves unless something would be LOST.
         var outputs: [(BoolPolygonSet, Fill?, Stroke?, BooleanCommon, StrokeProfile?)] = []
+        // An operand the operation leaves as it is: TRIM's frontmost, and
+        // MERGE's where it merged with nothing. It stands in front of the rest.
+        var untouched: Element? = nil
         switch opName {
         case "union", "intersection", "exclude":
             let sets = elements.map(operandSet)
@@ -2453,6 +2441,12 @@ public class Controller {
             // decided per group below, from its contributors.
             var trimmedFrom: [Int] = []
             var trimmed: [(BoolPolygonSet, Fill?, Stroke?, BooleanCommon, StrokeProfile?)] = []
+            // The frontmost has nothing in front of it: it goes back as the
+            // element it is. Until 2026-12-29 it was flattened too, so a circle
+            // came back as a polygon, and a line, which encloses nothing, was
+            // lost. MERGE takes it only into a group with another operand.
+            let frontIndex = elements.count - 1
+            untouched = elements.last
             for i in 0..<elements.count {
                 var region = operandSets[i]
                 for later in operandSets[(i + 1)...] {
@@ -2471,7 +2465,7 @@ public class Controller {
                 }
             }
             if opName == "trim" {
-                outputs.append(contentsOf: trimmed)
+                outputs.append(contentsOf: zip(trimmed, trimmedFrom).filter { $1 != frontIndex }.map { $0.0 })
             } else {
                 // MERGE: unify touching same-fill survivors. O(N^2)
                 // pass; acceptable for panel-sized selections.
@@ -2504,6 +2498,8 @@ public class Controller {
                             }
                         }
                     }
+                    if group == [frontIndex] { continue }
+                    if group.contains(frontIndex) { untouched = nil }
                     var common = trimmed[i].3
                     if group.count > 1 {
                         let contributors = group.map { elements[$0] }
@@ -2605,17 +2601,11 @@ public class Controller {
                     id: common.id
                 )))
             } else {
-                var d: [PathCommand] = []
-                for ring in kept {
-                    d.append(.moveTo(ring[0].0, ring[0].1))
-                    for p in ring[1...] { d.append(.lineTo(p.0, p.1)) }
-                    d.append(.closePath)
-                }
                 // Same law on the multi-ring side: this arm passed no profile
                 // at all, so a cut that happened to produce two rings lost it
                 // just as silently as the single-ring demotion above.
                 newElements.append(.path(Path(
-                    d: d,
+                    d: ringsPath(kept),
                     fill: fill,
                     stroke: stroke,
                     widthPoints: profile?.widthPoints ?? [],
@@ -2634,6 +2624,8 @@ public class Controller {
                 )))
             }
         }
+
+        if let untouched { newElements.append(untouched) }
 
         var newDoc = doc
         var steps: [PathRemap] = []

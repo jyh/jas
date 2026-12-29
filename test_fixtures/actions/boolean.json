@@ -332,5 +332,27 @@
     "expected_json": "boolean_divide_inside_a_group_keeps_the_place_of_its_first_operand_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "boolean_trim_leaves_a_circle_in_front_as_it_is",
+    "setup_svg": "square_and_circle.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_trim", "params": {}}
+    ],
+    "expected_json": "boolean_trim_leaves_a_circle_in_front_as_it_is_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "boolean_merge_leaves_a_circle_in_front_as_it_is",
+    "setup_svg": "square_and_circle.svg",
+    "selection": [[0, 0], [0, 1]],
+    "actions": [
+      {"action": "boolean_merge", "params": {}}
+    ],
+    "expected_json": "boolean_merge_leaves_a_circle_in_front_as_it_is_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

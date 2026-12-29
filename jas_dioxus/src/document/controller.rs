@@ -2334,15 +2334,14 @@ impl Controller {
 
     /// Put `parts_of(compound)` in place of every compound shape the selection
     /// holds, each in the compound's OWN parent at its own place, at any depth,
-    /// and select the parts. `parts_of` answering `None` abandons the whole
-    /// edit.
+    /// and select the parts.
     ///
     /// The selection holds a compound THROUGH groups and layers, never into
     /// another compound: a group selected around a compound answers as its sole
     /// member would.
     fn replace_selected_compounds(
         model: &mut Model,
-        mut parts_of: impl FnMut(&crate::geometry::live::CompoundShape) -> Option<Vec<Rc<Element>>>,
+        parts_of: impl Fn(&crate::geometry::live::CompoundShape) -> Vec<Rc<Element>>,
     ) {
         use crate::geometry::live::LiveVariant;
         fn compounds(elem: &Element, path: &ElementPath, out: &mut Vec<ElementPath>) {
@@ -2376,9 +2375,9 @@ impl Controller {
         for (path, count) in paths.iter().zip(&mut counts).rev() {
             let parts = match new_doc.get_element(path) {
                 Some(Element::Live(LiveVariant::CompoundShape(cs))) => parts_of(cs),
-                _ => None,
+                _ => return,
             };
-            let (Some(parts), Some((last, parent))) = (parts, path.split_last()) else { return };
+            let Some((last, parent)) = path.split_last() else { return };
             *count = parts.len();
             new_doc = new_doc.delete_element(path);
             steps.push(crate::document::op_apply::PathRemap::Delete { del_path: path.clone() });
@@ -2421,7 +2420,7 @@ impl Controller {
     /// its own paint; the compound's is discarded.
     pub fn release_compound_shape(model: &mut Model) {
         use crate::geometry::live::LiveElement;
-        Self::replace_selected_compounds(model, |cs| Some(cs.release()));
+        Self::replace_selected_compounds(model, |cs| cs.release());
     }
 
     /// RELEASE TRANSFORM (council 2026-10-16, ruling 4; route 4 slice 3): every
@@ -2569,56 +2568,14 @@ impl Controller {
         }
     }
 
-    /// Expand every compound shape the selection holds into static Polygon
-    /// elements derived from its evaluated geometry. The expanded
-    /// polygons carry the compound shape's own paint. Operand tree
-    /// is discarded.
-    ///
-    /// `generate_element_id`'s contract keeps minting OUT of Controller
-    /// methods so they stay deterministic, so the id source is a parameter of
-    /// `expand_compound_shape_minting` and this wrapper names it — exactly as
-    /// `apply_destructive_boolean` and `path_erase_at_rect` do.
+    /// Expand every compound shape the selection holds into one static element
+    /// that draws the same picture
+    /// ([`CompoundShape::expand`](crate::geometry::live::CompoundShape)), and
+    /// select them. Each is 1 -> 1 and keeps the compound's identity, so
+    /// nothing is minted (transcripts/EDIT_SEMANTICS_FREEZE.md §3.6).
     pub fn expand_compound_shape(model: &mut Model) {
-        Self::expand_compound_shape_minting(model, &mut || {
-            crate::document::artboard::generate_element_id(None)
-        })
-    }
-
-    /// `expand_compound_shape` with the id source supplied by the caller.
-    ///
-    /// The cardinality law lands here, at the layer that holds the document:
-    /// `CompoundShape::expand` is pure, so it can only KILL the identity of a
-    /// compound the expansion split (transcripts/EDIT_SEMANTICS_FREEZE.md
-    /// §3.6's "Compound Shape EXPAND" row); the fresh ids the law owes those
-    /// fragments (§3.2) must come from an avoid-set, which exists only here.
-    /// A compound that expanded to a SINGLE ring is 1 -> 1 and arrives with
-    /// its own id intact — nothing to mint.
-    ///
-    /// The avoid-set is built ONCE from the pre-edit document (so fragments
-    /// of two different compounds cannot collide with each other either), and
-    /// a failed mint aborts the WHOLE edit — never a half-identified split.
-    pub fn expand_compound_shape_minting(
-        model: &mut Model,
-        mint: &mut dyn FnMut() -> String,
-    ) {
         use crate::geometry::live::{DEFAULT_PRECISION, LiveElement};
-        // It still holds the compounds' own (and their operands') ids, which
-        // are about to vanish: avoiding them is merely conservative.
-        let mut existing_ids = model.document().element_ids();
-        Self::replace_selected_compounds(model, |cs| {
-            let mut expanded = cs.expand(DEFAULT_PRECISION);
-            // The split arm mints UNCONDITIONALLY, including for an id-less
-            // compound, because that is what the landed splits
-            // (`path_erase_at_rect`, the DIVIDE arm) do.
-            if expanded.len() > 1 {
-                let ids = crate::document::artboard::mint_unique_ids(
-                    expanded.len(), &mut existing_ids, mint)?;
-                for (frag, id) in expanded.iter_mut().zip(ids) {
-                    Rc::make_mut(frag).common_mut().id = Some(id);
-                }
-            }
-            Some(expanded)
-        });
+        Self::replace_selected_compounds(model, |cs| cs.expand(DEFAULT_PRECISION));
     }
 
     /// Destructively apply one of the nine implemented boolean ops to the
@@ -2635,7 +2592,8 @@ impl Controller {
     /// emits the intersection carrying its own paint. DIVIDE: the union is
     /// partitioned into regions, each carrying its frontmost covering
     /// operand's paint. TRIM: each operand emits itself minus everything in
-    /// front of it, keeping its own paint. MERGE: TRIM, then union the
+    /// front of it, keeping its own paint, and the frontmost, which nothing
+    /// covers, stays the very element it was. MERGE: TRIM, then union the
     /// survivors that share an exactly-equal solid fill, the group taking its
     /// frontmost contributor's paint.
     ///
@@ -2734,6 +2692,10 @@ impl Controller {
                 element_to_placed_polygon_set(e, precision)
             }
         };
+
+        // An operand the operation leaves as it is: TRIM's frontmost, and
+        // MERGE's where it merged with nothing. It stands in front of the rest.
+        let mut untouched: Option<Rc<Element>> = None;
 
         match op_name {
             "union" | "intersection" | "exclude" => {
@@ -2965,7 +2927,10 @@ impl Controller {
             "trim" | "merge" => {
                 // TRIM: for each operand i, emit (operand[i] - union
                 // of all later operands) keeping operand[i]'s own
-                // paint. Frontmost (i = N-1) is untouched.
+                // paint. The frontmost (i = N-1) has nothing in front of it:
+                // it goes back as the element it is, `untouched` below. Until
+                // 2026-12-29 it was flattened too, so a circle came back as a
+                // polygon, and a line, which encloses nothing, was lost.
                 let operand_sets: Vec<PolygonSet> = elements
                     .iter()
                     .map(operand_set)
@@ -2991,12 +2956,16 @@ impl Controller {
                         ));
                     }
                 }
+                // MERGE takes it only into a group with another operand.
+                let front_index = elements.len() - 1;
+                untouched = elements.last().cloned();
                 if op_name == "trim" {
                     // §3.6's TRIM row: every operand is 1 -> 1, so full
                     // Theseus preservation — identity included. A CONTAINER
                     // operand is one-to-one over ITS MEMBERS' material, which
                     // is what `source_common` resolves.
                     for (region, fill, stroke, i) in trimmed {
+                        if i == front_index { continue; }
                         outputs.push((
                             region, fill, stroke, source_common(&elements[i]),
                             crate::geometry::element::resolved_stroke_profile(
@@ -3066,6 +3035,8 @@ impl Controller {
                                 }
                             }
                         }
+                        if group == [front_index] { continue; }
+                        if group.contains(&front_index) { untouched = None; }
                         let front = &elements[*group.last().unwrap()];
                         let common = if group.len() == 1 {
                             source_common(front)
@@ -3234,6 +3205,8 @@ impl Controller {
                 }
             }
         }
+
+        new_elements.extend(untouched);
 
         // Remove all original operands in reverse path order.
         let mut new_doc = doc.clone();
@@ -7000,11 +6973,66 @@ mod tests {
 
     #[test]
     fn destructive_trim_keeps_operands_with_own_paint() {
-        // Two overlapping rects: front untouched; back has overlap
-        // removed. Expect 2 polygons.
+        // Two overlapping rects: the back one, a polygon now, has the overlap
+        // removed; the front one is still the rect it was.
         let mut model = two_overlapping_rects();
+        let front = model.document().get_element(&vec![0, 1]).cloned();
         Controller::apply_destructive_boolean(&mut model, "trim", &BooleanOptions::default());
         assert_eq!(top_children_count(&model), 2);
+        assert!(matches!(model.document().get_element(&vec![0, 0]), Some(Element::Polygon(_))));
+        assert_eq!(model.document().get_element(&vec![0, 1]).cloned(), front);
+    }
+
+    /// The hole that the ruling is about: a small square taken out of a big
+    /// one is a frame before Expand and after it, as the plain click leaves it.
+    #[test]
+    fn expand_of_a_frame_draws_what_the_destructive_operation_draws() {
+        let frame = || {
+            let mut model = two_overlapping_rects();
+            let doc = model.document()
+                .replace_element(&vec![0, 0], make_rect(0.0, 0.0, 30.0, 30.0))
+                .replace_element(&vec![0, 1], make_rect(10.0, 10.0, 10.0, 10.0));
+            model.edit_document(doc);
+            model
+        };
+        let mut live = frame();
+        Controller::make_compound_shape_with_op(&mut live, crate::geometry::live::CompoundOperation::SubtractFront);
+        Controller::expand_compound_shape(&mut live);
+        let mut plain = frame();
+        Controller::apply_destructive_boolean(&mut plain, "subtract_front", &BooleanOptions::default());
+        let (Element::Path(a), Element::Path(b)) = (live.document().get_element(&vec![0, 0]).unwrap(), plain.document().get_element(&vec![0, 0]).unwrap()) else { panic!("two paths") };
+        assert_eq!((&a.d, a.fill_rule), (&b.d, b.fill_rule));
+    }
+
+    /// The ruling of 2026-12-29: Trim leaves the shape in front as it is.
+    /// It was flattened with the others, so a circle came back as a polygon of
+    /// short sides, and a line, which encloses nothing, was lost altogether.
+    #[test]
+    fn trim_and_merge_leave_the_frontmost_as_the_element_it_is() {
+        use crate::geometry::element::{Color, EllipseElem, LineElem};
+        let red = Fill::new(Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
+        let circle = Element::Ellipse(EllipseElem {
+            cx: 10.0, cy: 5.0, rx: 4.0, ry: 4.0, fill: Some(red), stroke: None,
+            common: CommonProps { id: Some("sun".into()), ..Default::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let line = Element::Line(LineElem {
+            x1: 0.0, y1: 0.0, x2: 9.0, y2: 9.0, stroke: Some(Stroke::new(Color::BLACK, 1.0)),
+            width_points: vec![], common: CommonProps::default(), stroke_gradient: None,
+        });
+        for op in ["trim", "merge"] {
+            for front in [&circle, &line] {
+                let mut model = two_overlapping_rects();
+                let doc = model.document().replace_element(&vec![0, 1], front.clone());
+                let back = doc.get_element(&vec![0, 0]).cloned().unwrap();
+                model.edit_document(doc);
+                Controller::apply_destructive_boolean(&mut model, op, &BooleanOptions::default());
+                assert_eq!(top_children_count(&model), 2, "{op}");
+                assert!(model.document().get_element(&vec![0, 0]).is_some_and(|e| *e != back), "{op}: the back one is written anew");
+                assert_eq!(model.document().get_element(&vec![0, 1]), Some(front), "{op}");
+                assert_eq!(model.document().selection.len(), 2, "{op}: both stay selected");
+            }
+        }
     }
 
     #[test]
@@ -7332,9 +7360,15 @@ mod tests {
         // is what a one-arm repair looks like.
         for op in ["union", "intersection", "exclude", "subtract_front",
                    "subtract_back", "crop", "divide", "trim", "merge"] {
+            let (mut wrapped, mut bare) = (boolean_paint_signature(op, true), boolean_paint_signature(op, false));
+            if matches!(op, "trim" | "merge") {
+                // The frontmost stays what it was, a group with its own name.
+                assert_eq!(wrapped.pop(), Some((None, None, Some("wrapper".into()))), "{op}");
+                assert_eq!(bare.pop().and_then(|front| front.0), Some(Fill::new(BLUE)), "{op}");
+            }
             assert_eq!(
-                boolean_paint_signature(op, true),
-                boolean_paint_signature(op, false),
+                wrapped,
+                bare,
                 "`{op}` over a GROUP-wrapped operand must produce the same \
                  paint and the same name as over the bare leaf: the group \
                  contributes its members' rings to the geometry, so it must \
@@ -9800,8 +9834,10 @@ mod preservation_law_tests {
     }
 
     /// The bbox of a Polygon's POINTS — the geometry the op produced,
-    /// unaffected by the stroke width `Element::bounds` inflates by.
+    /// unaffected by the stroke width `Element::bounds` inflates by — or of
+    /// the Rect that TRIM and MERGE leave in front as it was.
     fn polygon_point_bbox(e: &Element) -> (f64, f64, f64, f64) {
+        if let Element::Rect(r) = e { return (r.x, r.y, r.width, r.height) }
         let Element::Polygon(p) = e else { panic!("expected a Polygon") };
         let min_x = p.points.iter().map(|q| q.0).fold(f64::MAX, f64::min);
         let max_x = p.points.iter().map(|q| q.0).fold(f64::MIN, f64::max);
@@ -10834,75 +10870,36 @@ mod preservation_law_tests {
         );
     }
 
-    /// THE VIOLATION, as a document invariant. Expanding an EXCLUDE compound
-    /// emits two rings, and every ring wore `cs-1` — two live elements
-    /// sharing one identity, breaching REFERENCE_GRAPH.md §2.5's uniqueness
-    /// invariant and opening the silent-rebinding hazard of §3.7.
+    /// The ruling of 2026-12-29: Expand writes ONE path, as the plain click
+    /// does, so it is 1 -> 1 and keeps everything the compound wore, the id
+    /// too. Until then each of the two rings became a polygon with a new id.
     #[test]
-    fn expand_compound_shape_leaves_no_duplicate_id_in_the_document() {
+    fn expand_compound_shape_of_two_rings_is_one_path_that_keeps_its_identity() {
         let mut model = rich_compound(crate::geometry::live::CompoundOperation::Exclude);
         Controller::expand_compound_shape(&mut model);
+        let out = only_child(&model);
+        let Element::Path(p) = &*out else { panic!("expected one path, got {out:?}") };
         // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars.
-        let kids = children_by_left_edge(&model);
-        assert_eq!(kids.len(), 2, "XOR of two overlapping rects -> 2 rings");
-        for (i, want) in [(0usize, (0.0, 5.0)), (1, (10.0, 5.0))] {
-            let (bx, _, bw, _) = polygon_point_bbox(&kids[i]);
-            assert!((bx - want.0).abs() < 1e-9 && (bw - want.1).abs() < 1e-9,
-                    "ring {i} should be x={} w={}, got x={bx} w={bw}",
-                    want.0, want.1);
-        }
+        assert_eq!(p.d.iter().filter(|c| matches!(c, crate::geometry::element::PathCommand::MoveTo { .. })).count(), 2);
+        let (bx, _, bw, _) = out.bounds();
+        assert!(bx <= 0.0 && bx + bw >= 15.0, "both bars, x 0..15, got x={bx} w={bw}");
+        assert_eq!(p.fill_rule, crate::geometry::element::FillRule::EvenOdd);
+        let c = out.common();
+        assert_eq!(c.id.as_deref(), Some("cs-1"));
+        assert_eq!(c.name.as_deref(), Some("hull"));
+        assert_eq!(c.opacity, 0.25);
+        assert_eq!(c.mode, BlendMode::Multiply);
+        assert_eq!(c.visibility, Visibility::Outline);
+        assert_eq!(c.mask, Some(Box::new(a_mask())));
+        assert_eq!(c.tool_origin.as_deref(), Some("blob_brush"));
+        // The compound's OWN paint, per the EXPAND row — not an operand's.
+        assert!(out.fill().is_some() && out.stroke().is_some());
         assert_ids_unique(&model, "expand compound shape");
-    }
-
-    /// §3.2 / the cardinality law: a 1 -> N expansion kills the compound's
-    /// identity and every fragment wears a FRESH id — "fresh" meaning not in
-    /// the PRE-EDIT id set (which holds the operands' ids too), and distinct
-    /// from its siblings'.
-    #[test]
-    fn expand_compound_shape_fragments_wear_fresh_distinct_ids() {
-        let mut model = rich_compound(crate::geometry::live::CompoundOperation::Exclude);
-        let before: std::collections::HashSet<String> =
-            model.document().element_ids();
-        assert!(before.contains("cs-1") && before.contains("op-back")
-                && before.contains("op-front"),
-                "the avoid-set must see the compound AND its operands: {before:?}");
-        Controller::expand_compound_shape(&mut model);
-        let kids = children_by_left_edge(&model);
-        assert_eq!(kids.len(), 2);
-        let a = kids[0].common().id.clone().expect("a fragment is identified");
-        let b = kids[1].common().id.clone().expect("a fragment is identified");
-        assert_ne!(a, b, "two fragments of one expansion may not share an id");
-        for id in [&a, &b] {
-            assert!(!before.contains(id),
-                    "fragment id {id:?} was already in the document before the \
-                     expansion — an identity rode out on a 1 -> N edit");
-        }
-    }
-
-    /// §3.2: identity is the ONLY thing the split takes. Appearance, the
-    /// unspoken-to fields and `name` copy to every fragment.
-    #[test]
-    fn expand_compound_shape_fragments_copy_name_and_unspoken_fields() {
-        let mut model = rich_compound(crate::geometry::live::CompoundOperation::Exclude);
-        Controller::expand_compound_shape(&mut model);
-        for kid in children_by_left_edge(&model) {
-            let c = kid.common();
-            assert_eq!(c.name.as_deref(), Some("hull"),
-                       "a split copies the source's name to every fragment");
-            assert_eq!(c.opacity, 0.25, "and its paint");
-            assert_eq!(c.mode, BlendMode::Multiply);
-            assert_eq!(c.visibility, Visibility::Outline);
-            assert_eq!(c.mask, Some(Box::new(a_mask())));
-            assert_eq!(c.tool_origin.as_deref(), Some("blob_brush"));
-            // The compound's OWN paint, per the EXPAND row — not an operand's.
-            assert!(kid.fill().is_some() && kid.stroke().is_some());
-        }
     }
 
     /// The guard against over-reach: a compound that evaluates to ONE ring is
     /// 1 -> 1, so its identity is preservable and killing it would be as much
-    /// a guess as carrying one that is not. Same branch DIVIDE and
-    /// `path_erase_at_rect` take.
+    /// a guess as carrying one that is not.
     #[test]
     fn expand_compound_shape_single_ring_keeps_its_identity() {
         let mut model = rich_compound(crate::geometry::live::CompoundOperation::Union);
@@ -11703,7 +11700,7 @@ mod ungroup_all_preservation_tests {
         assert_eq!(m_cmp.layers_renaming, Some(vec![0, 2, 0]));
         assert_eq!(m_cmp.layers_panel_selection, vec![vec![0, 2]]);
 
-        // 3. Expand Compound Shape (disjoint operands -> 2 polygons) + undo + redo
+        // 3. Expand Compound Shape (disjoint operands -> one path, so nothing moves) + undo + redo
         let mut m_exp = make_model(40.0);
         Controller::make_compound_shape(&mut m_exp);
         m_exp.layers_collapsed.insert(vec![0, 1]);
@@ -11711,20 +11708,20 @@ mod ungroup_all_preservation_tests {
         m_exp.layers_renaming = Some(vec![0, 1, 0]);
         m_exp.layers_panel_selection = vec![vec![0, 0], vec![0, 1]];
         Controller::expand_compound_shape(&mut m_exp);
-        assert!(m_exp.layers_collapsed.contains(&vec![0, 2]) && m_exp.layers_collapsed.len() == 1);
-        assert_eq!(m_exp.isolation_stack, vec![vec![0], vec![0, 2]]);
-        assert_eq!(m_exp.layers_renaming, Some(vec![0, 2, 0]));
-        assert_eq!(m_exp.layers_panel_selection, vec![vec![0, 2]]);
+        assert!(m_exp.layers_collapsed.contains(&vec![0, 1]) && m_exp.layers_collapsed.len() == 1);
+        assert_eq!(m_exp.isolation_stack, vec![vec![0], vec![0, 1]]);
+        assert_eq!(m_exp.layers_renaming, Some(vec![0, 1, 0]));
+        assert_eq!(m_exp.layers_panel_selection, vec![vec![0, 1]]);
         m_exp.undo();
         assert!(m_exp.layers_collapsed.contains(&vec![0, 1]) && m_exp.layers_collapsed.len() == 1);
         assert_eq!(m_exp.isolation_stack, vec![vec![0], vec![0, 1]]);
         assert_eq!(m_exp.layers_renaming, Some(vec![0, 1, 0]));
         assert_eq!(m_exp.layers_panel_selection, vec![vec![0, 1]]);
         m_exp.redo();
-        assert!(m_exp.layers_collapsed.contains(&vec![0, 2]) && m_exp.layers_collapsed.len() == 1);
-        assert_eq!(m_exp.isolation_stack, vec![vec![0], vec![0, 2]]);
-        assert_eq!(m_exp.layers_renaming, Some(vec![0, 2, 0]));
-        assert_eq!(m_exp.layers_panel_selection, vec![vec![0, 2]]);
+        assert!(m_exp.layers_collapsed.contains(&vec![0, 1]) && m_exp.layers_collapsed.len() == 1);
+        assert_eq!(m_exp.isolation_stack, vec![vec![0], vec![0, 1]]);
+        assert_eq!(m_exp.layers_renaming, Some(vec![0, 1, 0]));
+        assert_eq!(m_exp.layers_panel_selection, vec![vec![0, 1]]);
     }
 
     /// A compound before a group that holds another: the first one's two parts
@@ -11747,7 +11744,9 @@ mod ungroup_all_preservation_tests {
             }))
         };
         let acts: [fn(&mut Model); 2] = [Controller::release_compound_shape, Controller::expand_compound_shape];
-        for act in acts {
+        // Release gives two parts for each, Expand one.
+        let wants = [vec![vec![0, 0], vec![0, 1], vec![0, 2, 0], vec![0, 2, 1]], vec![vec![0, 0], vec![0, 1, 0]]];
+        for (act, want) in acts.into_iter().zip(wants) {
             let grp = Element::Group(GroupElem {
                 children: vec![rect(80.0), rect(120.0)],
                 ..GroupElem::default()
@@ -11772,7 +11771,7 @@ mod ungroup_all_preservation_tests {
             ]);
             act(&mut m);
             let at: Vec<Vec<usize>> = m.document().selection.iter().map(|es| es.path.clone()).collect();
-            assert_eq!(at, vec![vec![0, 0], vec![0, 1], vec![0, 2, 0], vec![0, 2, 1]]);
+            assert_eq!(at, want);
         }
     }
 }

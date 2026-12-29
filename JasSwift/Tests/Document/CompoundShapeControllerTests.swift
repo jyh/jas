@@ -72,9 +72,9 @@ private func topChildrenCount(_ model: Model) -> Int {
     }
 }
 
-// MARK: - Expand's identity (row 346b), twins of Rust's
-// `expand_compound_shape_fragments_wear_fresh_distinct_ids`,
-// `expand_compound_shape_leaves_no_duplicate_id_in_the_document` and
+// MARK: - Expand's identity, twins of Rust's
+// `expand_compound_shape_of_two_rings_is_one_path_that_keeps_its_identity`,
+// `expand_of_a_frame_draws_what_the_destructive_operation_draws` and
 // `expand_compound_shape_single_ring_keeps_its_identity`.
 
 /// Two overlapping identified rects made into a compound of `op`, the
@@ -88,26 +88,34 @@ private func identifiedCompound(_ op: CompoundOperation) -> Model {
     return model
 }
 
-/// The cardinality law: a 1 -> N expansion kills the compound's identity and
-/// every fragment wears a FRESH id, not in the pre-edit id set (which holds
-/// the operands' ids too) and distinct from its siblings'. Swift gave the
-/// fragments no id at all, as the control does, while Rust minted them.
-@Test func expandCompoundShapeSplitFragmentsWearFreshDistinctIds() {
+/// Two rings are one path, 1 -> 1, so it keeps the compound's identity too.
+@Test func expandCompoundShapeOfTwoRingsIsOnePathThatKeepsItsIdentity() {
     let model = identifiedCompound(.exclude)
-    let before = model.document.elementIds
-    #expect(before.isSuperset(of: ["cs-1", "op-back", "op-front"]),
-            "the avoid-set must see the compound AND its operands: \(before)")
     Controller(model: model).expandCompoundShape()
     let kids = model.document.layers[0].children
-    #expect(kids.count == 2, "XOR of two overlapping rects -> 2 rings")
-    let ids = kids.map { $0.id }
-    #expect(ids.allSatisfy { $0 != nil }, "every fragment of a split is identified: \(ids)")
-    #expect(Set(ids.compactMap { $0 }).count == 2, "two fragments may not share an id: \(ids)")
-    #expect(ids.compactMap { $0 }.allSatisfy { !before.contains($0) },
-            "a fragment wore an id already in the document before the expansion: \(ids)")
-    let all = model.document.elementIds
-    #expect(all.count == ids.compactMap { $0 }.count,
-            "no duplicate or stray id after the expansion: \(all)")
+    #expect(kids.count == 1, "XOR of two overlapping rects is one path")
+    guard case .path = kids.first else { Issue.record("expected a path"); return }
+    #expect(kids[0].id == "cs-1")
+    #expect(model.document.elementIds == ["cs-1"], "no stray id after the expansion")
+}
+
+/// The hole that the ruling is about: a small square taken out of a big one is
+/// a frame before Expand and after it, as the plain click leaves it.
+@Test func expandOfAFrameDrawsWhatTheDestructiveOperationDraws() {
+    func frame() -> Model {
+        modelWithRects([.rect(Rect(x: 0, y: 0, width: 30, height: 30)), rectAt(10, 10)],
+                       selected: [[0, 0], [0, 1]])
+    }
+    let live = frame(), plain = frame()
+    Controller(model: live).makeCompoundShape(operation: .subtractFront)
+    Controller(model: live).expandCompoundShape()
+    Controller(model: plain).applyDestructiveBoolean("subtract_front")
+    guard case .path(let a) = live.document.layers[0].children[0],
+          case .path(let b) = plain.document.layers[0].children[0] else {
+        Issue.record("expected two paths"); return
+    }
+    #expect(a.d == b.d)
+    #expect(a.fillRule == b.fillRule)
 }
 
 /// The guard against over-reach: a compound that evaluates to ONE ring is
@@ -217,6 +225,26 @@ private func disjointRects() -> Model {
     let m = twoOverlapping()
     Controller(model: m).applyDestructiveBoolean("trim")
     #expect(topChildrenCount(m) == 2)
+}
+
+/// The ruling of 2026-12-29: Trim leaves the shape in front as it is, and
+/// Merge does where it merges with nothing: a circle stays a circle, and a
+/// line, which encloses nothing, is not lost. Twin of Rust
+/// `trim_and_merge_leave_the_frontmost_as_the_element_it_is`.
+@Test func trimAndMergeLeaveTheFrontmostAsTheElementItIs() {
+    let circle = Element.ellipse(Ellipse(cx: 10, cy: 5, rx: 4, ry: 4, fill: Fill(color: Color(r: 1, g: 0, b: 0)))).withId("sun")
+    let line = Element.line(Line(x1: 0, y1: 0, x2: 9, y2: 9, stroke: Stroke(color: .black)))
+    for op in ["trim", "merge"] {
+        for front in [circle, line] {
+            let m = modelWithRects([rectAt(0, 0), front], selected: [[0, 0], [0, 1]])
+            Controller(model: m).applyDestructiveBoolean(op)
+            #expect(topChildrenCount(m) == 2, "\(op)")
+            guard topChildrenCount(m) == 2 else { continue }
+            if case .polygon = m.document.layers[0].children[0] {} else { Issue.record("\(op): the back one is cut") }
+            #expect(m.document.layers[0].children[1] == front, "\(op)")
+            #expect(m.document.selection.count == 2, "\(op): both stay selected")
+        }
+    }
 }
 
 @Test func trimFullyCoveredOperandVanishes() {

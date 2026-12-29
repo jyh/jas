@@ -127,22 +127,27 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
     #expect(bx == 0 && by == 0 && bw == 0 && bh == 0)
 }
 
-@Test func expandProducesPolygonPerRing() {
+/// A small square taken out of a big one: Expand writes a ring and its hole as
+/// ONE even-odd path in the compound's paint, so it draws what the live shape
+/// drew. Twin of Rust `expand_of_two_rings_is_one_even_odd_path_...`.
+@Test func expandOfTwoRingsIsOneEvenOddPathInTheCompoundsPaint() {
     let red = Fill(color: Color(r: 1, g: 0, b: 0))
-    let cs = CompoundShape(
-        operation: .exclude,
-        operands: [rectAt(0, 0), rectAt(5, 0)], name: nil,
-        fill: red
-    )
+    let big = Element.rect(Rect(x: 0, y: 0, width: 30, height: 30))
+    let cs = CompoundShape(operation: .subtractFront, operands: [big, rectAt(10, 10)], name: nil, fill: red)
     let expanded = cs.expand(precision: DEFAULT_PRECISION)
-    #expect(expanded.count == 2)  // XOR → 2 rings → 2 polygons
-    for e in expanded {
-        if case .polygon(let p) = e {
-            #expect(p.fill == red)
-        } else {
-            Issue.record("expected polygon element")
-        }
+    guard expanded.count == 1, case .path(let p) = expanded[0] else {
+        Issue.record("expected one path, got \(expanded)"); return
     }
+    #expect(p.fill == red)
+    #expect(p.fillRule == .evenodd)
+    let drawn = elementToPolygonSet(expanded[0], precision: DEFAULT_PRECISION).map { bboxOfRing($0) }
+    let live = cs.evaluate(precision: DEFAULT_PRECISION).map { bboxOfRing($0) }
+    #expect(drawn.count == 2)
+    #expect(drawn.elementsEqual(live, by: ==), "\(drawn) is not \(live)")
+}
+
+@Test func expandOfAnEmptyCompoundGivesNothing() {
+    #expect(CompoundShape(operation: .union, operands: [], name: nil).expand(precision: DEFAULT_PRECISION).isEmpty)
 }
 
 @Test func releaseReturnsOperandsVerbatim() {

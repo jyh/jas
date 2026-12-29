@@ -410,6 +410,9 @@ def apply_destructive_boolean(
     # and the product wears it. Otherwise each is placed in the parent's space
     # first, and every output is carried back through what it wears, below.
     one_frame = wear_one_frame(elements)
+    # An operand the operation leaves as it is: TRIM's frontmost, and MERGE's
+    # where it merged with nothing. It stands in front of the rest.
+    untouched = None
 
     def operand_set(e):
         if one_frame:
@@ -509,6 +512,10 @@ def apply_destructive_boolean(
             ))
     elif op_name in ("trim", "merge"):
         operand_sets = [operand_set(e) for e in elements]
+        # The frontmost has nothing in front of it: it goes back as the element
+        # it is. MERGE takes it only into a group with another operand.
+        front_index = len(elements) - 1
+        untouched = elements[-1]
         trimmed: list[tuple[list, Any, Any, int]] = []
         for i in range(len(elements)):
             region = list(operand_sets[i])
@@ -523,6 +530,8 @@ def apply_destructive_boolean(
                 ))
         if op_name == "trim":
             for region, fill, stroke, i in trimmed:
+                if i == front_index:
+                    continue
                 outputs.append((
                     region,
                     fill,
@@ -550,6 +559,10 @@ def apply_destructive_boolean(
                             stroke_winner = trimmed[j][2]
                             group.append(trimmed[j][3])
                             consumed[j] = True
+                if group == [front_index]:
+                    continue
+                if front_index in group:
+                    untouched = None
                 front = elements[group[-1]]
                 if len(group) == 1:
                     common = _source_common(front)
@@ -648,6 +661,9 @@ def apply_destructive_boolean(
                 )
             )
 
+    if untouched is not None:
+        new_elements.append(untouched)
+
     # Remove all original operands in reverse path order.
     new_doc = doc
     for p in reversed(paths):
@@ -721,7 +737,7 @@ def run_destructive_boolean_on_store(store, key: str) -> bool:
 # ---------------------------------------------------------------------------
 # Compound shapes: Make, Release, Expand, and Repeat (G77)
 # Mirrors Rust's `boolean_host.rs`, `Controller::make_compound_shape_with_op`,
-# `release_compound_shape`, `expand_compound_shape_minting`, and
+# `release_compound_shape`, `expand_compound_shape`, and
 # `panel_behavior.rs`.
 # ---------------------------------------------------------------------------
 
@@ -841,8 +857,7 @@ def _selected_compounds(doc) -> list[tuple[int, ...]]:
 def _replace_selected_compounds(model, parts_of) -> None:
     """Put ``parts_of(compound)`` in place of every compound shape the selection
     holds, each in the compound's OWN parent at its own place, at any depth, and
-    select the parts. ``parts_of`` answering ``None`` abandons the whole edit.
-    Mirrors Rust's ``Controller::replace_selected_compounds``.
+    select the parts. Mirrors Rust's ``Controller::replace_selected_compounds``.
     """
     from document.controller import _insert_element_at
     from document.document import ElementSelection, Selection
@@ -856,9 +871,9 @@ def _replace_selected_compounds(model, parts_of) -> None:
     # In reverse, so an earlier sibling's index stands.
     for path in reversed(paths):
         compound = doc.get_element_opt(path)
-        parts = parts_of(compound) if isinstance(compound, CompoundShape) else None
-        if parts is None:
+        if not isinstance(compound, CompoundShape):
             return
+        parts = parts_of(compound)
         counts[path] = len(parts)
         doc = doc.delete_element(path)
         for j, part in enumerate(parts):
@@ -885,32 +900,14 @@ def release_compound_shape(model) -> None:
     _replace_selected_compounds(model, lambda compound: compound.release())
 
 
-def expand_compound_shape(model, mint: Callable[[], str] | None = None) -> None:
-    """Expand every compound shape ``model``'s selection holds into static
-    ``Polygon`` element(s) derived from its evaluated geometry, minting fresh
-    unique ids when an expansion splits into two or more rings (a failed mint
-    abandons the whole edit). Mirrors Rust's
-    ``Controller::expand_compound_shape_minting``."""
-    from document.artboard import generate_element_id
-    from document.controller import element_ids
+def expand_compound_shape(model) -> None:
+    """Expand every compound shape ``model``'s selection holds into one static
+    element that draws the same picture, with the compound's own identity.
+    Mirrors Rust's ``Controller::expand_compound_shape``."""
     from geometry.live import DEFAULT_PRECISION as LIVE_DEFAULT_PRECISION
 
-    id_mint = mint if mint is not None else generate_element_id
-    existing_ids = element_ids(model.document)
-
-    def parts_of(compound):
-        expanded = compound.expand(LIVE_DEFAULT_PRECISION)
-        if len(expanded) > 1:
-            ids = [_mint_one_unique_id(existing_ids, id_mint) for _ in expanded]
-            if None in ids:
-                return None
-            expanded = [
-                dataclasses.replace(frag, id=fid)
-                for frag, fid in zip(expanded, ids)
-            ]
-        return expanded
-
-    _replace_selected_compounds(model, parts_of)
+    _replace_selected_compounds(
+        model, lambda compound: compound.expand(LIVE_DEFAULT_PRECISION))
 
 
 def run_boolean(
@@ -932,7 +929,7 @@ def run_boolean(
         make_compound_shape(model, op)
         return True
     if key == "expand_compound_shape":
-        expand_compound_shape(model, mint=mint)
+        expand_compound_shape(model)
         return True
     return False
 

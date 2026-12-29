@@ -215,6 +215,13 @@ public enum CompoundOperation: String, Equatable {
     case exclude
 }
 
+/// Every ring as one closed subpath of straight sides.
+func ringsPath(_ rings: BoolPolygonSet) -> [PathCommand] {
+    rings.filter { !$0.isEmpty }.flatMap { ring in
+        [.moveTo(ring[0].0, ring[0].1)] + ring.dropFirst().map { .lineTo($0.0, $0.1) } + [.closePath]
+    }
+}
+
 /// A live, non-destructive boolean element: stores the operation and
 /// its operand tree; evaluates to a polygon set on demand.
 /// See `transcripts/BOOLEAN.md` § Compound shape data model.
@@ -313,59 +320,30 @@ public struct CompoundShape: Equatable {
         boundsOfPolygonSet(evaluate(precision: DEFAULT_PRECISION))
     }
 
-    /// Replace the compound shape with Polygon elements derived from its
-    /// evaluated geometry. Each polygon carries every field the compound
-    /// shape itself carries — fill, stroke, `opacity`, `transform`, `locked`,
-    /// `visibility`, `blendMode`, `mask` AND `name` (it used to hand-forward six
-    /// of those and silently drop `blendMode` and `mask`, so a masked, multiplied
-    /// compound expanded to rings that were neither; `name` until row 512). Rings with fewer than 3
-    /// points are dropped. See BOOLEAN.md § Expand and Release semantics.
+    /// Replace the compound shape with ONE static element that draws what the
+    /// live shape drew, as the destructive operation writes its result: a
+    /// `Polygon` for one ring, else one `Path` with every ring as a subpath,
+    /// declaring `boolResultFillRule`, so a hole stays a hole. (Until
+    /// 2026-12-29 each ring became a polygon of its own, and a hole was painted
+    /// over.) Empty geometry gives nothing. Mirrors Rust `CompoundShape::expand`.
     ///
-    /// IDENTITY is the exception, and the arrow is counted off the ring count
-    /// (T5, transcripts/EDIT_SEMANTICS_FREEZE.md §3.6's "Compound Shape
-    /// EXPAND" row) — matching Rust `CompoundShape::expand` branch for branch:
-    ///
-    ///   one ring    -> 1 -> 1. The identity is PRESERVABLE, so it is
-    ///                  preserved. Killing it would be as much a guess as
-    ///                  carrying one that is not — the branch `pathEraseAtRect`
-    ///                  and the DIVIDE arm already take. A NAMED DELTA from
-    ///                  §3.6, whose EXPAND row writes "fresh mint" flat: the
-    ///                  row describes its 1 -> N heading, and the degenerate
-    ///                  1 -> 1 falls to §3.1.
-    ///   two or more -> 1 -> N. The identity DIES (the cardinality law), so no
-    ///                  ring may wear it; a ring that did would put two live
-    ///                  elements under one id into the caller's hands, and a
-    ///                  reference to that id silently REBINDS to whichever the
-    ///                  index walk reaches first (§3.7).
-    ///
-    /// On the split arm this function leaves each fragment id-LESS, because a
-    /// pure function has no document and cannot mint. The effect layer mints
-    /// one FRESH id per fragment against an avoid-set, in both ports: Rust's
-    /// `Controller::expand_compound_shape_minting` and, since row 346b
-    /// (2026-11-30, which closed the port delta recorded here on 07-27),
-    /// JasSwift's `Controller.expandCompoundShape`.
-    ///
-    /// `fillGradient` / `strokeGradient` go to nil in both ports: a
-    /// `CompoundShape` has no gradient slot to forward from (a target-only
-    /// field with no counterpart source, per T1's representation term).
+    /// It is 1 -> 1, so every field the compound carries, the id included, goes
+    /// to it (transcripts/EDIT_SEMANTICS_FREEZE.md §3.6, "Compound Shape
+    /// EXPAND"). A `CompoundShape` has no gradient to forward.
     public func expand(precision: Double) -> [Element] {
         let rings = evaluate(precision: precision).filter { $0.count >= 3 }
-        let identityDies = rings.count > 1
-        return rings.map { ring in
-            .polygon(Polygon(
-                points: ring,
-                fill: fill,
-                stroke: stroke,
-                opacity: opacity,
-                transform: transform,
-                locked: locked,
-                visibility: visibility,
-                blendMode: blendMode,
-                mask: mask,
-                name: name,
-                id: identityDies ? nil : id
-            ))
+        guard let first = rings.first else { return [] }
+        if rings.count == 1 {
+            return [.polygon(Polygon(
+                points: first, fill: fill, stroke: stroke, opacity: opacity,
+                transform: transform, locked: locked, visibility: visibility,
+                blendMode: blendMode, mask: mask, name: name, id: id))]
         }
+        return [.path(Path(
+            d: ringsPath(rings), fill: fill, stroke: stroke, opacity: opacity,
+            transform: transform, locked: locked, visibility: visibility,
+            blendMode: blendMode, mask: mask, name: name, id: id,
+            fillRule: FillRule(boolResultFillRule)))]
     }
 
     /// Inverse of Make: each operand where the compound showed it, the

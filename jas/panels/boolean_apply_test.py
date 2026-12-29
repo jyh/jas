@@ -315,21 +315,29 @@ class CompoundStaysInItsGroupTest(absltest.TestCase):
 
     def test_compounds_in_two_groups_each_where_it_lies(self):
         cs = CompoundShape(operation=CompoundOperation.UNION, operands=(_rect(0, 0), _rect(50, 0)))
-        for act, name in ((apply_release_compound_shape, "Rect"), (apply_expand_compound_shape, "Polygon")):
+        for act, want in (
+            (apply_release_compound_shape, (["Rect", ["Rect"] * 3, ["Rect"] * 4], [
+                (0, 1, 1), (0, 1, 2), (0, 2, 0), (0, 2, 1), (0, 2, 2), (0, 2, 3)])),
+            (apply_expand_compound_shape, (["Rect", ["Rect", "Path"], ["Path"] * 2], [
+                (0, 1, 1), (0, 2, 0), (0, 2, 1)])),
+        ):
             m = self._model([_rect(0, 0), cs], [cs, cs], selected=[(0, 1, 1), (0, 2, 0), (0, 2, 1)])
             act(m)
-            self.assertEqual(self._state(m), (["Rect", ["Rect", name, name], [name] * 4], [
-                (0, 1, 1), (0, 1, 2), (0, 2, 0), (0, 2, 1), (0, 2, 2), (0, 2, 3)]))
+            self.assertEqual(self._state(m), want)
 
     def test_a_compound_before_a_group_that_holds_another(self):
-        """The first one's two parts push the group on, and the second one's
-        parts are selected where they lie; a path selected twice counts once."""
+        """Released, the first one's two parts push the group on, and the second
+        one's parts are selected where they lie; a path selected twice counts
+        once. Expanded, each is one path in its place."""
         cs = CompoundShape(operation=CompoundOperation.UNION, operands=(_rect(0, 0), _rect(50, 0)))
-        for act, name in ((apply_release_compound_shape, "Rect"), (apply_expand_compound_shape, "Polygon")):
+        for act, want in (
+            (apply_release_compound_shape, (["Rect", "Rect", ["Rect", "Rect"]], [
+                (0, 0), (0, 1), (0, 2, 0), (0, 2, 1)])),
+            (apply_expand_compound_shape, (["Path", ["Path"]], [(0, 0), (0, 1, 0)])),
+        ):
             m = _model_with_rects([cs, Group(children=(cs,))], [(0, 0), (0, 0), (0, 1, 0)])
             act(m)
-            self.assertEqual(self._state(m), ([name, name, [name, name]], [
-                (0, 0), (0, 1), (0, 2, 0), (0, 2, 1)]))
+            self.assertEqual(self._state(m), want)
 
 
 class BooleanOptionsTest(absltest.TestCase):

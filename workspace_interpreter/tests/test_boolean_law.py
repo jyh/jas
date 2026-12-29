@@ -1117,34 +1117,44 @@ def test_compound_shape_make_wears_no_transform_and_keeps_the_operands_own():
         assert [op.transform for op in out.operands] == [back, t]
 
 
-def test_expand_compound_shape_leaves_no_duplicate_id_in_the_document():
-    """Mirrors ``jas_dioxus/src/document/controller.rs:10153-10166``."""
+def test_expand_compound_shape_of_two_rings_is_one_path_that_keeps_its_identity():
+    """Mirrors Rust's test of that name: Expand writes ONE path, as the plain
+    click does, and it wears everything the compound wore."""
     model = _rich_compound(CompoundOperation.EXCLUDE)
     expand_compound_shape(model)
-    kids = _children_by_left_edge(model)
-    assert len(kids) == 2, "XOR of two overlapping rects -> 2 rings"
-    for i, (want_x, want_w) in enumerate(((0.0, 5.0), (10.0, 5.0))):
-        bx, _, bw, _ = _polygon_point_bbox(kids[i])
-        assert abs(bx - want_x) < 1e-9 and abs(bw - want_w) < 1e-9, (
-            f"ring {i} should be x={want_x} w={want_w}, got x={bx} w={bw}"
-        )
+    out = _only_child(model)
+    assert isinstance(out, Path)
+    assert out.fill_rule is FillRule.EVENODD
+    assert out.bounds() == (-1.0, -1.0, 17.0, 12.0), "both bars and the stroke"
+    assert out.id == "cs-1"
+    assert out.opacity == 0.25
+    assert out.blend_mode is BlendMode.MULTIPLY
+    assert out.visibility is Visibility.OUTLINE
+    assert out.mask == _a_mask()
+    assert out.fill is not None and out.stroke is not None
     _assert_ids_unique(model, "expand compound shape")
 
 
-def test_expand_compound_shape_fragments_wear_fresh_distinct_ids():
-    """Mirrors ``jas_dioxus/src/document/controller.rs:10173-10191``."""
-    model = _rich_compound(CompoundOperation.EXCLUDE)
-    before = element_ids(model.document)
-    assert {"cs-1", "op-back", "op-front"} <= before, (
-        f"the avoid-set must see the compound AND its operands: {before!r}"
-    )
-    expand_compound_shape(model)
-    kids = _children_by_left_edge(model)
-    assert len(kids) == 2
-    a, b = kids[0].id, kids[1].id
-    assert a is not None and b is not None
-    assert a != b, "two fragments of one expansion may not share an id"
-    assert a not in before and b not in before
+def test_trim_and_merge_leave_the_frontmost_as_the_element_it_is():
+    """Mirrors Rust's test of that name: a circle in front stays a circle, and
+    a line, which encloses nothing, is not lost."""
+    for op in ("trim", "merge"):
+        for front in (
+            Ellipse(cx=10.0, cy=5.0, rx=4.0, ry=4.0, fill=RED, id="sun"),
+            Line(x1=0.0, y1=0.0, x2=9.0, y2=9.0, stroke=Stroke(color=Color.BLACK, width=1.0)),
+        ):
+            doc = Document(
+                layers=(Layer(name="L0", children=(
+                    Rect(0.0, 0.0, 10.0, 10.0, fill=BLUE), front)),),
+                selected_layer=0,
+                selection=Selection.of([
+                    ElementSelection.all((0, 0)), ElementSelection.all((0, 1))]),
+            )
+            model = Model(document=doc)
+            apply_destructive_boolean(model, op)
+            back, after = model.document.layers[0].children
+            assert isinstance(back, Polygon), f"{op}: the back one is cut"
+            assert after == front, op
 
 
 def test_expand_compound_shape_single_ring_keeps_its_identity():
@@ -1161,22 +1171,6 @@ def test_expand_compound_shape_single_ring_keeps_its_identity():
     ), f"union bbox should be [0..15]x[0..10], got {bx},{by},{bw},{bh}"
     assert out.id == "cs-1"
     _assert_ids_unique(model, "expand compound shape (single ring)")
-
-
-def test_expand_compound_shape_fragments_copy_the_unspoken_fields():
-    """Mirrors ``jas_dioxus/src/document/controller.rs:10196-10211``
-    (without ``name`` and ``tool_origin``, which Python's ``CompoundShape`` lacks).
-    """
-    model = _rich_compound(CompoundOperation.EXCLUDE)
-    expand_compound_shape(model)
-    kids = _children_by_left_edge(model)
-    assert len(kids) == 2
-    for kid in kids:
-        assert kid.opacity == 0.25
-        assert kid.blend_mode is BlendMode.MULTIPLY
-        assert kid.visibility is Visibility.OUTLINE
-        assert kid.mask == _a_mask()
-        assert kid.fill is not None and kid.stroke is not None
 
 
 # ── Ten additional arms pinning decisions left unpinned above ──────────
@@ -1320,22 +1314,9 @@ def test_release_a_group_and_its_own_compound_selected_together_releases_it_once
     assert [es.path for es in model.document.selection] == [(0, 0, 0), (0, 0, 1)]
 
 
-def test_expand_a_failed_mint_aborts_the_whole_edit():
-    """A mint that always collides with existing ids leaves the document
-    object untouched (both a repeated compound id and distinct pre-edit ids)."""
-    model = _rich_compound(CompoundOperation.EXCLUDE)
-    before = model.document
-    expand_compound_shape(model, mint=lambda: "cs-1")
-    assert model.document is before
-
-    colliding = iter(["cs-1", "op-back"] * 200)
-    expand_compound_shape(model, mint=lambda: next(colliding))
-    assert model.document is before
-
-
-def test_expand_selects_every_fragment_of_every_compound():
+def test_expand_selects_what_came_of_every_compound():
     """An EXCLUDE compound (2 rings) followed by a UNION compound (1 ring),
-    both selected -> 3 polygons, selection (0,0) (0,1) (0,2)."""
+    both selected -> a path and a polygon, both selected."""
     cs_exclude = CompoundShape(
         operation=CompoundOperation.EXCLUDE,
         operands=(
@@ -1361,9 +1342,8 @@ def test_expand_selects_every_fragment_of_every_compound():
     model = Model(document=doc)
     expand_compound_shape(model)
     children = model.document.layers[0].children
-    assert len(children) == 3
-    assert all(isinstance(c, Polygon) for c in children)
-    assert [es.path for es in model.document.selection] == [(0, 0), (0, 1), (0, 2)]
+    assert [type(c) for c in children] == [Path, Polygon]
+    assert [es.path for es in model.document.selection] == [(0, 0), (0, 1)]
 
 
 def test_repeat_with_no_last_operation_changes_nothing():

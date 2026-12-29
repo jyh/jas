@@ -601,7 +601,7 @@ finding):
 | MERGE | per merged group — exactly the blob brush's arms | singleton: survives; multi: fresh mint | singleton: §3.1; multi: §3.3 | frontmost contributor's, per spec | RESULT_FILL_RULE, both arms |
 | Compound Shape MAKE | wrap: 0→1 container, 1→1 children (§3.4) | none: the new wrapper has no id, and NEVER takes the frontmost's | children untouched | frontmost's, per spec — paint only, never `common` | n/a (live op; operands keep their own) |
 | Compound Shape RELEASE | unwrap (§3.4) | container's id ends; children keep theirs | children 1→1; container attrs COMPOSE | children's own | children's own |
-| Compound Shape EXPAND | 1→1 when the result is one ring, 1→N (a polygon for each ring) else | one ring: survives (none if it had none); two rings or more: a fresh mint for each, §3.7 loud break for the compound's own referenced id | the compound's own for each ring, `name` included | the compound's own | none: a polygon holds no rule, so a hole is filled in (BOOLEAN.md, Expand) |
+| Compound Shape EXPAND | 1→1: a polygon for one ring, one path for several (since 2026-12-29; before, a polygon for each ring) | survives (none if it had none) | the compound's own, `name` included | the compound's own | RESULT_FILL_RULE on the path; a polygon holds no rule |
 
 One flagged amendment, not silently legislated: the ratified paint list is
 four properties, and both ports currently drop the frontmost's
