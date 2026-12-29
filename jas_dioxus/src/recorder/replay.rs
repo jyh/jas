@@ -332,10 +332,17 @@ pub(crate) fn run_action_case_deferred(
     // keeps elsewhere is refused by name: a seed dropped in silence is a case
     // that starts from a plain panel and passes against nothing.
     for (panel, fields) in tc.get("panel_state").and_then(|v| v.as_object()).into_iter().flatten() {
-        assert_eq!(crate::panels::panel_menu::panel_content_id(panel), "stroke_panel_content",
-                   "Action case {}: panel_state seeds the Stroke panel alone here", tc["name"]);
+        let id = crate::panels::panel_menu::panel_content_id(panel);
         for (key, value) in fields.as_object().into_iter().flatten() {
-            st.stroke_panel.set_field(key, value);
+            match (id.as_str(), key.as_str()) {
+                ("stroke_panel_content", _) => st.stroke_panel.set_field(key, value),
+                ("layers_panel_content", "search_query") =>
+                    st.layers_search_query = value.as_str().expect("a search text").to_string(),
+                ("layers_panel_content", "type_filter") =>
+                    st.layers_type_filter = value.as_array().expect("a list of types").iter()
+                        .map(|t| t.as_str().expect("a type").to_string()).collect(),
+                _ => panic!("Action case {}: panel_state cannot seed {panel}.{key} here", tc["name"]),
+            }
         }
     }
 

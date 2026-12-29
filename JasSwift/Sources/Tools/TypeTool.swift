@@ -144,7 +144,7 @@ class TypeTool: CanvasTool {
                 s2.blinkEpochMs = nowMs()
                 ctx.requestUpdate()
             }
-        } else {
+        } else if !ctx.model.drawingRefused {
             state = .dragging(startX: x, startY: y, curX: x, curY: y)
         }
     }

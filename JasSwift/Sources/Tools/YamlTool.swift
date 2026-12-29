@@ -425,6 +425,8 @@ final class YamlTool: CanvasTool {
             "zoom_level": model.zoomLevel,
             // G11: the innermost isolation entry, which the selection tool's
             // `hit_test(x, y, root)` scans inside (null when not isolated).
+            // A drawing tool's press asks it.
+            "drawing_refused": model.drawingRefused,
             "isolation_root": model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
             "artboard_options": [
                 "fade_region_outside_artboard": opts.fadeRegionOutsideArtboard,
@@ -570,6 +572,7 @@ final class YamlTool: CanvasTool {
             "view_offset_x": ctx.model.viewOffsetX,
             "view_offset_y": ctx.model.viewOffsetY,
             "zoom_level": ctx.model.zoomLevel,
+            "drawing_refused": ctx.model.drawingRefused,
             "isolation_root": ctx.model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
             "artboard_options": [
                 "fade_region_outside_artboard": opts.fadeRegionOutsideArtboard,

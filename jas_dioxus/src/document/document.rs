@@ -467,6 +467,18 @@ impl Document {
         self.effective_locked(&vec![active])
     }
 
+    /// Whether the ACTIVE layer takes no new drawing: it is locked, or hidden,
+    /// so that the drawing would seem to vanish (transcripts/LAYERS.md,
+    /// "Drawing on a layer"). A paste asks for the lock alone
+    /// ([`Self::active_layer_locked`]). The twin is JasSwift
+    /// `Document.activeLayerRefusesDrawing`.
+    pub fn active_layer_refuses_drawing(&self) -> bool {
+        let Some(last) = self.layers.len().checked_sub(1) else { return false };
+        self.active_layer_locked()
+            || self.effective_visibility(&vec![self.selected_layer.min(last)])
+                == crate::geometry::element::Visibility::Invisible
+    }
+
     /// Element-level behavior of the Layers tree LOCK button. Pure: takes a
     /// Document, returns a Document. The twin of [`Self::cycling_element_visibility`].
     /// It lived in the web-gated `interpreter::renderer` until LOCKINHERIT and

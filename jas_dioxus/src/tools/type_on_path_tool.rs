@@ -384,6 +384,9 @@ impl CanvasTool for TypeOnPathTool {
             return;
         }
 
+        if model.drawing_refused() {
+            return;
+        }
         // Empty space: start a drag-create.
         self.state = State::DragCreate {
             start_x: x,

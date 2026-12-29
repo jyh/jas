@@ -341,6 +341,38 @@ def _element_tree(document: dict | None, selected: list) -> list[dict]:
     return rows
 
 
+def layers_selection_showing(rows: list[dict], selection: list, query: str, checked: list) -> list:
+    """Of the selected rows ``selection``, those that the Layers panel shows
+    while ``query`` is in its search field and ``checked`` are the types checked
+    in its filter: a row that matches both, and one that a matching row stands
+    in. The panel's commands act on these alone (transcripts/LAYERS.md). ``rows``
+    is ``active_document.element_tree``. Mirrors Rust
+    ``layers_filter::selection_showing`` and Swift ``layersSelectionShowing``."""
+    if not query and not checked:
+        return list(selection)
+    query, keep = query.lower(), set()
+    for row in rows:
+        token = {"rect": "rectangle"}.get(row["type"], row["type"])
+        if row["type_label"] == "Circle":
+            token = "circle"
+        label = row["name"] or f"<{row['type_label']}>"
+        if (not checked or token in checked) and query in label.lower():
+            path = tuple(row["path"])
+            keep.update(path[:i] for i in range(1, len(path) + 1))
+    return [p for p in selection if _row_path(p) in keep]
+
+
+def _row_path(p) -> tuple | None:
+    """A Layers row's path in any of the forms the panel holds it in: a
+    ``Value.path``, a ``__path__`` marker or a plain list."""
+    from workspace_interpreter.expr_types import Value
+    if isinstance(p, Value):
+        return tuple(p.value) if p.type.name == "PATH" else None
+    if isinstance(p, dict):
+        p = p.get("__path__")
+    return tuple(p) if isinstance(p, (list, tuple)) else None
+
+
 def tree_visible_rows(rows: list[dict], collapsed: list, panel_selection: list,
                       renaming) -> list[dict]:
     """The Layers tree's ROWS TO DRAW (STATUS-jas item 38 step 1b, flask
@@ -2108,18 +2140,19 @@ class StateStore:
         # both branches below (with and without a document).
         artboards_common.update({k: list(v) for k, v in self._document_lists.items()})
         if self._document is None:
-            sel_count = 0
+            showing = []
             if self._active_panel == panel_content_id("layers"):
                 panel = self._panels.get(panel_content_id("layers"), {})
                 sel = panel.get("layers_panel_selection", [])
                 if isinstance(sel, list):
-                    sel_count = len(sel)
+                    showing = sel
             return {
                 "top_level_layers": [],
                 "top_level_layer_paths": [],
                 "next_layer_name": "Layer 1",
                 "new_layer_insert_index": 0,
-                "layers_panel_selection_count": sel_count,
+                "layers_panel_selection_count": len(showing),
+                "layers_panel_selection_showing": showing,
                 # No document: nothing can be stranded (row 327).
                 "layers_panel_selection_orphan_count": 0,
                 # No document: no item is a container, none is a group, and none is groupable.
@@ -2160,45 +2193,22 @@ class StateStore:
         while f"Layer {n}" in layer_names:
             n += 1
         next_layer_name = f"Layer {n}"
+        # The Layers panel's selected rows that are showing, read if it is
+        # active: its commands act on these alone (runtime_contexts.yaml).
+        showing: list = []
+        if self._active_panel == panel_content_id("layers"):
+            panel = self._panels.get(panel_content_id("layers"), {})
+            sel = panel.get("layers_panel_selection", [])
+            if isinstance(sel, list):
+                showing = layers_selection_showing(
+                    brush_facts["element_tree"], sel,
+                    panel.get("search_query") or "", panel.get("type_filter") or [])
+        sel_paths = [p for p in map(_row_path, showing) if p is not None]
         # Insertion index: min of selected top-level indices + 1, else end.
-        # Selection lives on the layers panel; read if active.
         insert_idx = len(layers)
-        if self._active_panel == panel_content_id("layers"):
-            panel = self._panels.get(panel_content_id("layers"), {})
-            sel = panel.get("layers_panel_selection", [])
-            if isinstance(sel, list):
-                top_level_indices = []
-                for p in sel:
-                    # Path might be a Value.path, a __path__ marker dict, or
-                    # a list of ints. Handle all three.
-                    if isinstance(p, Value) and p.type.name == "PATH":
-                        idx = p.value
-                    elif isinstance(p, dict) and "__path__" in p:
-                        idx = tuple(p["__path__"])
-                    elif isinstance(p, (list, tuple)):
-                        idx = tuple(p)
-                    else:
-                        continue
-                    if len(idx) == 1:
-                        top_level_indices.append(idx[0])
-                if top_level_indices:
-                    insert_idx = min(top_level_indices) + 1
-        # Panel-selection rollup for enabled_when predicates and fallback
-        # logic in actions like enter_isolation_mode.
-        sel_count = 0
-        sel_paths: list[tuple[int, ...]] = []
-        if self._active_panel == panel_content_id("layers"):
-            panel = self._panels.get(panel_content_id("layers"), {})
-            sel = panel.get("layers_panel_selection", [])
-            if isinstance(sel, list):
-                sel_count = len(sel)
-                for p in sel:
-                    if isinstance(p, Value) and p.type.name == "PATH":
-                        sel_paths.append(tuple(p.value))
-                    elif isinstance(p, dict) and "__path__" in p:
-                        sel_paths.append(tuple(p["__path__"]))
-                    elif isinstance(p, (list, tuple)):
-                        sel_paths.append(tuple(p))
+        top_level_indices = [p[0] for p in sel_paths if len(p) == 1]
+        if top_level_indices:
+            insert_idx = min(top_level_indices) + 1
         # runtime_contexts.yaml's two layers-panel rollups — "the sole
         # selected layer item is a container (group or layer)" and "at least
         # one selected layer item is a group". Declared there, read by
@@ -2237,7 +2247,8 @@ class StateStore:
             "top_level_layer_paths": top_level_layer_paths,
             "next_layer_name": next_layer_name,
             "new_layer_insert_index": insert_idx,
-            "layers_panel_selection_count": sel_count,
+            "layers_panel_selection_count": len(showing),
+            "layers_panel_selection_showing": showing,
             "layers_panel_selection_is_container": layers_panel_selection_is_container,
             "layers_panel_selection_has_group": layers_panel_selection_has_group,
             "layers_panel_selection_groupable": layers_panel_selection_groupable,

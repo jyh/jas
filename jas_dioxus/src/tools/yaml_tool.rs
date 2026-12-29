@@ -296,6 +296,8 @@ impl YamlTool {
             // G11: the innermost isolation entry, which the selection tool's
             // `hit_test(x, y, root)` scans inside (null when not isolated).
             "isolation_root": model.isolation_stack.last(),
+            // A drawing tool's press asks it.
+            "drawing_refused": model.drawing_refused(),
             "selection_orphan_count":
                 crate::interpreter::document_views::selection_orphan_count(model.document()),
             "artboard_options": {

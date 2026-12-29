@@ -2146,6 +2146,7 @@ pub(crate) fn build_active_document_view(
             m.insert("symbols".to_string(), serde_json::json!([]));
             // The layers-panel rollups (see the tab branch): no document,
             // so no item is a container, none is a group, and none is groupable.
+            m.insert("layers_panel_selection_showing".to_string(), serde_json::json!([]));
             m.insert("layers_panel_selection_is_container".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_has_group".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_groupable".to_string(), serde_json::Value::Bool(false));
@@ -2188,7 +2189,9 @@ pub(crate) fn build_active_document_view(
     let anchor = st.artboards_panel_anchor();
     let mut view = crate::interpreter::document_views::active_document_view(
         &tab.model,
-        st.layers_panel_selection(),
+        &crate::algorithms::layers_filter::selection_showing(
+            &tab.model.document().layers, st.layers_panel_selection(),
+            &st.layers_search_query, &st.layers_type_filter),
         st.artboards_panel_selection(),
         anchor.as_deref(),
     );

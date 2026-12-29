@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-29 — Locked and hidden layers take no new drawing, and hidden rows are left alone (every app)
+
+**Affects:** the drawing tools on a locked or hidden active layer; the Layers panel's commands while a search or a type filter hides selected rows; moves and copies of elements by their ids (a recorded or scripted step).
+
+**Before:** a locked layer took new shapes all the same, and so did a hidden one, where they could not be seen. A new Blob Brush blob always went into the lowest layer, locked or not. Delete Selection, Duplicate, New Group, Collect in New Layer and Flatten Artwork also acted on selected rows that the search had hidden. A move by ids moved locked elements.
+
+**Now:** a press with a drawing tool on a locked or hidden active layer draws nothing. A new blob goes into the active layer, as every other shape. The panel's commands act on the selected rows that are showing. What is locked is not selected, moved or copied by its id.
+
+**Not changed:** a paste is still refused by a locked layer only, and a hidden one takes it. The refusal now has a name in the operations' answer, `LockedTarget`.
+
+**Pinned by** `test_fixtures/gestures/draw_on_a_locked_or_hidden_layer.json`, the cases from `delete_layer_selection_leaves_a_row_that_the_search_hides` to `new_group_takes_the_row_that_is_showing` in `test_fixtures/actions/layer_actions.json`, `test_fixtures/operations/id_primary_move.json` and `paste_locked_layers.json`.
+
 ## 2026-12-29 — The notice on opening names copies that lead back to themselves (every app)
 
 **Affects:** an opened SVG with a `<use>` that points at itself, two that point at each other, or a `<use>` of the group that it stands in.

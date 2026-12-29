@@ -501,9 +501,10 @@ four `apply_op` dispatchers. Pins, write-tests-first, in order:
 
 **Op-error channel (S3).** `op_apply` / `opApply` return a typed
 rejection — Rust `Result<(), OpError>`, Swift `@discardableResult
-OpApplyError?` (Optional, deliberately NOT `throws`) — with five frozen
+OpApplyError?` (Optional, deliberately NOT `throws`) — with six frozen
 classes: `MalformedEnvelope`, `UnknownVerb`, `MissingParam`,
-`BadParamType`, `MissingTarget`. The channel is a SIGNAL, not a behavior
+`BadParamType`, `MissingTarget`, and `LockedTarget` for a paste that a
+locked active layer refuses (LAYER_STRUCTURE.md §17.3). The channel is a SIGNAL, not a behavior
 change: every Err path mutates nothing and journals nothing,
 byte-identical to the prior silent skip; begin_txn-before-arm,
 skip-before-record_op, and commit_txn's no-net-change drop are preserved

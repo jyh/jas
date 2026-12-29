@@ -16,5 +16,8 @@
       { "op": "select_by_ids", "ids": ["eye"] },
       { "op": "move_by_ids", "ids": ["eye"], "dx": 50, "dy": 0 }
     ]
-  }
+  },
+  {"_doc": "An id selects no more than a click does. A shape and a group are locked: the shape and a member of the group are passed over, and the open ones are selected.", "name": "select_by_ids_passes_over_what_is_locked", "setup_svg": "select_all_top_level.svg", "expected_json": "select_by_ids_locked_expected.json", "ops": [{"op": "select_by_ids", "ids": ["solo-a", "trio"]}, {"op": "lock_selection"}, {"op": "select_by_ids", "ids": ["solo-a", "t1", "p1", "solo-b"]}]},
+  {"_doc": "The same of a move: what is locked stays in its place.", "name": "move_by_ids_leaves_what_is_locked", "setup_svg": "select_all_top_level.svg", "expected_json": "move_by_ids_locked_expected.json", "ops": [{"op": "select_by_ids", "ids": ["solo-a", "trio"]}, {"op": "lock_selection"}, {"op": "move_by_ids", "ids": ["solo-a", "t1", "p1", "solo-b"], "dx": 50, "dy": 0}]},
+  {"_doc": "And of a copy: no copy is made of what is locked.", "name": "copy_by_ids_leaves_what_is_locked", "setup_svg": "select_all_top_level.svg", "expected_json": "copy_by_ids_locked_expected.json", "ops": [{"op": "select_by_ids", "ids": ["solo-a", "trio"]}, {"op": "lock_selection"}, {"op": "copy_by_ids", "from": ["solo-a", "t1", "p1", "solo-b"], "dx": 50, "dy": 0}]}
 ]

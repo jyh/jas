@@ -422,12 +422,12 @@ public enum LayersPanel {
     /// when no row binds the chord, so the caller lets the key pass. Mirrors Rust
     /// `layers_tree_key`.
     @discardableResult
-    /// The tree's keyboard Delete/Backspace (STATUS-jas row 141): the
-    /// last-layer rule, then `delete_layer_selection` through the PANEL
+    /// The tree's keyboard Delete/Backspace (row 141) of the rows
+    /// that are showing: the last-layer rule, then `delete_layer_selection` through the PANEL
     /// dispatch. The action's YAML asks before an orphaning delete (row 327):
     /// it opens the confirm and runs nothing.
     static func keyboardDelete(model: Model, onDialogOpened: (() -> Void)?) {
-        let paths = layersPanelSelection(model: model)
+        let paths = layersShowing(model, layersPanelSelection(model: model))
         guard !paths.isEmpty else { return }
         if paths.filter({ $0.count == 1 }).count >= model.document.layers.count { return }
         guard let ws = WorkspaceData.load() else { return }

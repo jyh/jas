@@ -2010,7 +2010,7 @@ fn run_doc_effect(
                     if let Some(element) = build_element(
                         elem_spec, store, ctx, default_fill, default_stroke,
                     ) {
-                        Controller::add_element(model, element);
+                        Controller::draw_element(model, element);
                     }
                 }
             }
@@ -2123,7 +2123,7 @@ fn run_doc_effect(
                     stroke_brush_overrides: None,
                     fill_rule: crate::geometry::element::FillRule::NonZero,
                 });
-                Controller::add_element(model, elem);
+                Controller::draw_element(model, elem);
             }
         }
         "doc.add_path_from_buffer" => {
@@ -2257,7 +2257,7 @@ fn run_doc_effect(
                     stroke_brush_overrides,
                     fill_rule: crate::geometry::element::FillRule::NonZero,
                 });
-                Controller::add_element(model, elem);
+                Controller::draw_element(model, elem);
             }
         }
         "doc.path.probe_anchor_hit" => {
@@ -6289,7 +6289,7 @@ fn blob_brush_commit_painting(
 
     let tip = blob_brush_effective_tip(store, ctx);
     let swept = blob_brush_sweep_region(&points, tip);
-    if swept.is_empty() {
+    if swept.is_empty() || model.drawing_refused() {
         return;
     }
 
@@ -6309,6 +6309,12 @@ fn blob_brush_commit_painting(
     let mut matches: Vec<Vec<usize>> = Vec::new();
     let mut unified = swept.clone();
     for (li, layer) in doc.layers.iter().enumerate() {
+        // No layer that is locked or not seen is painted into.
+        if doc.effective_locked(&vec![li])
+            || doc.effective_visibility(&vec![li]) == crate::geometry::element::Visibility::Invisible
+        {
+            continue;
+        }
         let children = match layer.children() {
             Some(c) => c,
             None => continue,
@@ -6376,8 +6382,8 @@ fn blob_brush_commit_painting(
 
     // Insertion z = lowest matching (layer, child); default append.
     let (insert_layer, insert_idx) = if matches.is_empty() {
-        // Default: append to the top-level layer 0 (first layer).
-        (0, None)
+        // Default: append to the active layer, as every new element.
+        (doc.selected_layer.min(doc.layers.len().saturating_sub(1)), None)
     } else {
         // matches is in document order (layer then child); lowest is
         // the earliest entry.

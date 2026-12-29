@@ -2072,6 +2072,12 @@ honest limit: `workspace_interpreter/` does not implement the channel at all
 (zero hits for `expected_error`/`OpError`), so "cross-language" here means **two
 ports, not three**, and the live reference cannot adjudicate a lock refusal.
 
+**In both apps since 2026-12-29.** `paste` answers `LockedTarget` exactly when
+the lock of the active layer is what kept it out: with that layer open, the same
+paste lands. An empty clipboard is no refusal and stays a no-op. The document
+does not change and nothing is journaled, as before. The cases are in
+`operations/paste_locked_layers.json`.
+
 ### 17.4 What is NOT part of this decision
 Two items in the scope are bugs today no matter how §15 had been ruled, and
 must not be counted as its price:

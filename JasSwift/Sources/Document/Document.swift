@@ -593,6 +593,17 @@ public struct Document: Equatable {
         return effectiveLocked([active])
     }
 
+    /// Whether the ACTIVE layer takes no new drawing: it is locked, or hidden,
+    /// so that the drawing would seem to vanish (transcripts/LAYERS.md,
+    /// "Drawing on a layer"). A paste asks for the lock alone
+    /// (``activeLayerLocked``). The twin is jas_dioxus
+    /// `Document::active_layer_refuses_drawing`.
+    public var activeLayerRefusesDrawing: Bool {
+        if layers.isEmpty { return false }
+        let active = min(max(selectedLayer, 0), layers.count - 1)
+        return activeLayerLocked || effectiveVisibility([active]) == .invisible
+    }
+
     /// `elems` in a row among the children of `path`'s parent, the first of them
     /// at `path`. The parent is rebuilt only to reach its children, so every
     /// field of its own stays (EDIT_SEMANTICS_FREEZE.md, the bystander clause).

@@ -41,13 +41,17 @@ handlers:
     - set: { tool.star.mode: "'idle'" }
 
   on_mousedown:
-    - set: { tool.star.mode: "'drawing'" }
-    - set: { tool.star.start_x: "event.x" }
-    - set: { tool.star.start_y: "event.y" }
-    - set: { tool.star.cur_x: "event.x" }
-    - set: { tool.star.cur_y: "event.y" }
-    - set: { tool.star.doc_start_x: "event.doc_x" }
-    - set: { tool.star.doc_start_y: "event.doc_y" }
+    # A locked or a hidden active layer takes no new drawing: the press does
+    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    - if: "not active_document.drawing_refused"
+      then:
+        - set: { tool.star.mode: "'drawing'" }
+        - set: { tool.star.start_x: "event.x" }
+        - set: { tool.star.start_y: "event.y" }
+        - set: { tool.star.cur_x: "event.x" }
+        - set: { tool.star.cur_y: "event.y" }
+        - set: { tool.star.doc_start_x: "event.doc_x" }
+        - set: { tool.star.doc_start_y: "event.doc_y" }
 
   on_mousemove:
     - if: "tool.star.mode == 'drawing'"

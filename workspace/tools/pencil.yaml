@@ -31,10 +31,14 @@ handlers:
     - "buffer.clear": { buffer: "pencil" }
 
   on_mousedown:
-    - "doc.snapshot": {}
-    - "buffer.clear": { buffer: "pencil" }
-    - "buffer.push": { buffer: "pencil", x: "event.doc_x", y: "event.doc_y" }
-    - set: { tool.pencil.mode: "'drawing'" }
+    # A locked or a hidden active layer takes no new drawing: the press does
+    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    - if: "not active_document.drawing_refused"
+      then:
+        - "doc.snapshot": {}
+        - "buffer.clear": { buffer: "pencil" }
+        - "buffer.push": { buffer: "pencil", x: "event.doc_x", y: "event.doc_y" }
+        - set: { tool.pencil.mode: "'drawing'" }
 
   on_mousemove:
     - if: "tool.pencil.mode == 'drawing'"

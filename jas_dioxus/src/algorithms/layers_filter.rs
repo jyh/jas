@@ -104,6 +104,48 @@ pub fn type_filter_keep<'a>(
     keep
 }
 
+/// Of the selected rows `selection`, those that the Layers panel shows while
+/// `query` is in its search field and `checked` are the types checked in its
+/// filter: a row that matches both, and one that a matching row stands in. The
+/// panel's commands act on these alone (transcripts/LAYERS.md). It answers as
+/// the tree draws: a row that is there only for a row in it is never matched.
+/// The twin is JasSwift's `layersSelectionShowing`.
+pub fn selection_showing(
+    layers: &[Element],
+    selection: &[Vec<usize>],
+    query: &str,
+    checked: &HashSet<String>,
+) -> Vec<Vec<usize>> {
+    fn walk(elem: &Element, path: &mut Vec<usize>, hit: &dyn Fn(&Element) -> bool, keep: &mut HashSet<Vec<usize>>) {
+        if hit(elem) {
+            for i in 1..=path.len() {
+                keep.insert(path[..i].to_vec());
+            }
+        }
+        for (i, child) in elem.children().into_iter().flatten().enumerate() {
+            path.push(i);
+            walk(child, path, hit, keep);
+            path.pop();
+        }
+    }
+    if selection.is_empty() || (query.is_empty() && checked.is_empty()) {
+        return selection.to_vec();
+    }
+    let (query, hidden) = (query.to_lowercase(), hidden_from_checked(checked));
+    let hit = |e: &Element| {
+        let label = match e.common().name.as_deref() {
+            Some(name) if !name.is_empty() => name.to_string(),
+            _ => format!("<{}>", crate::interpreter::document_views::tree_type_label(e)),
+        };
+        !hidden.contains(type_value(e)) && label.to_lowercase().contains(&query)
+    };
+    let mut keep = HashSet::new();
+    for (i, layer) in layers.iter().enumerate() {
+        walk(layer, &mut vec![i], &hit, &mut keep);
+    }
+    selection.iter().filter(|p| keep.contains(*p)).cloned().collect()
+}
+
 /// Every type token the filter menu can offer, in `layers.yaml` order.
 ///
 /// The CHECKED set is what the artist manipulates and what

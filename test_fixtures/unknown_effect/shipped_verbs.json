@@ -405,10 +405,10 @@
     },
     "doc.unpack_group_at": "p",
     "doc.wrap_in_group": {
-      "paths": "panel.layers_panel_selection"
+      "paths": "active_document.layers_panel_selection_showing"
     },
     "doc.wrap_in_layer": {
-      "paths": "panel.layers_panel_selection",
+      "paths": "active_document.layers_panel_selection_showing",
       "name": "active_document.next_layer_name"
     },
     "doc.zoom.apply": {
