@@ -5133,6 +5133,23 @@ mod tests {
     }
 
     #[test]
+    fn blob_brush_leaves_a_locked_layer_alone_while_a_mask_is_edited() {
+        // A blob goes into the active layer even then, so the layer is asked.
+        let Some(mut tool) = blob_brush_yaml_tool() else { return };
+        seed_blob_brush_app_state(&mut tool);
+        for locked in [true, false] {
+            let mut model = empty_layer_model();
+            let mut doc = model.document().clone();
+            doc.layers[0].common_mut().locked = locked;
+            model.set_document_for_test(doc);
+            model.editing_target = crate::document::model::EditingTarget::Mask(vec![0, 0]);
+            blob_brush_sweep(&mut tool, &mut model, 0.0, 50.0, false);
+            assert_eq!(
+                model.document().layers[0].children().unwrap().len(), usize::from(!locked), "locked: {locked}");
+        }
+    }
+
+    #[test]
     fn blob_brush_parity_alt_erase_removes_covered_blob() {
         // BB-100/101: Alt-at-press latches erasing mode; the swept
         // region boolean-subtracts from overlapping blob-brush elements.
@@ -5256,6 +5273,24 @@ mod tests {
         tool.on_move(model, 80.0, 60.0, false, false, true);
         tool.on_move(model, 100.0, 40.0, false, false, true);
         tool.on_release(model, 120.0, 60.0, false, false);
+    }
+
+    #[test]
+    fn paintbrush_alt_press_on_a_locked_layer_begins_no_stroke() {
+        // With no selected path to redraw there, Alt would begin a new stroke,
+        // which the layer refuses: no outline follows the pointer.
+        let Some(mut tool) = paintbrush_yaml_tool() else { return };
+        seed_paintbrush_app_state(&mut tool, false);
+        for (locked, mode) in [(true, "idle"), (false, "drawing")] {
+            let mut model = empty_layer_model();
+            let mut doc = model.document().clone();
+            doc.layers[0].common_mut().locked = locked;
+            model.set_document_for_test(doc);
+            tool.on_press(&mut model, 40.0, 60.0, false, true);
+            assert_eq!(tool.tool_state("mode"), mode, "locked: {locked}");
+            tool.on_release(&mut model, 40.0, 60.0, false, true);
+            assert!(!model.can_undo() || !locked);
+        }
     }
 
     #[test]

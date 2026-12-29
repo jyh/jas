@@ -341,6 +341,12 @@ def _element_tree(document: dict | None, selected: list) -> list[dict]:
     return rows
 
 
+# The types the Layers panel's filter offers (layers.yaml, lp_filter_button).
+_LAYERS_FILTER_TYPES = frozenset((
+    "layer", "group", "path", "rectangle", "circle", "ellipse",
+    "polyline", "polygon", "text", "text_path", "line", "live"))
+
+
 def layers_selection_showing(rows: list[dict], selection: list, query: str, checked: list) -> list:
     """Of the selected rows ``selection``, those that the Layers panel shows
     while ``query`` is in its search field and ``checked`` are the types checked
@@ -350,13 +356,14 @@ def layers_selection_showing(rows: list[dict], selection: list, query: str, chec
     ``layers_filter::selection_showing`` and Swift ``layersSelectionShowing``."""
     if not query and not checked:
         return list(selection)
+    hidden = _LAYERS_FILTER_TYPES - set(checked) if checked else set()
     query, keep = query.lower(), set()
     for row in rows:
         token = {"rect": "rectangle"}.get(row["type"], row["type"])
         if row["type_label"] == "Circle":
             token = "circle"
         label = row["name"] or f"<{row['type_label']}>"
-        if (not checked or token in checked) and query in label.lower():
+        if token not in hidden and query in label.lower():
             path = tuple(row["path"])
             keep.update(path[:i] for i in range(1, len(path) + 1))
     return [p for p in selection if _row_path(p) in keep]

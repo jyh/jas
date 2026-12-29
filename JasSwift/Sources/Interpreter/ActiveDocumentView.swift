@@ -171,7 +171,7 @@ public func buildActiveDocumentView(
             "top_level_layer_paths": [] as [Any],
             "next_layer_name": "Layer 1",
             "new_layer_insert_index": 0,
-            "layers_panel_selection_count": layersPanelSelection.count,
+            "layers_panel_selection_count": 0,
             "layers_panel_selection_showing": [Any](),
             "layers_panel_selection_is_container": false,
             "layers_panel_selection_has_group": false,

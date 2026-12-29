@@ -69,8 +69,9 @@ What a tool draws goes into the active layer, on top. If that layer is locked or
 the pointer, and there is nothing to undo. This holds for every tool that makes a new element: Rectangle, Rounded Rectangle, Ellipse, Line, Polygon,
 Star, Pencil, Paintbrush, Blob Brush, Pen, Type and Type on a Path. The Pen refuses at its first press, so that no path is begun that would vanish at
 its end. The Blob Brush also joins no blob in a layer that is locked or hidden. While a mask is edited the drawing goes into the mask, and the layer is
-not asked. A paste is refused by a locked layer only (`LAYER_STRUCTURE.md` §15). Whether the layer refuses is `active_document.drawing_refused`, which
-the tools' presses ask; the apps ask again where the element is added.
+not asked; a blob goes into the layer then too, and so the layer is asked for it. With Alt the Paintbrush redraws a selected path; where there is none
+within reach it would draw a new one, and does nothing. A paste is refused by a locked layer only (`LAYER_STRUCTURE.md` §15). Whether the layer refuses
+is `active_document.drawing_refused`, which the tools' presses ask; for all but the two Type tools the apps ask again where the element is added.
 
 Element Selection
 

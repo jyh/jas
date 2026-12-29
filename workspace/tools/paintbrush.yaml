@@ -76,6 +76,12 @@ handlers:
                 x: "event.doc_x"
                 y: "event.doc_y"
                 within: "state.paintbrush_edit_within"
+            # No selected path to edit there: a new stroke, which the layer
+            # refuses.
+            - if: "tool.paintbrush.mode == 'drawing' and active_document.drawing_refused"
+              then:
+                - "buffer.clear": { buffer: "paintbrush" }
+                - set: { tool.paintbrush.mode: "'idle'" }
 
   on_mousemove:
     - set: { tool.paintbrush.alt_held: "event.modifiers.alt" }

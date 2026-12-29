@@ -25987,6 +25987,21 @@
                       "y": "event.doc_y",
                       "within": "state.paintbrush_edit_within"
                     }
+                  },
+                  {
+                    "if": "tool.paintbrush.mode == 'drawing' and active_document.drawing_refused",
+                    "then": [
+                      {
+                        "buffer.clear": {
+                          "buffer": "paintbrush"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.paintbrush.mode": "'idle'"
+                        }
+                      }
+                    ]
                   }
                 ]
               }

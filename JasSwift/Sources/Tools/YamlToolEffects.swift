@@ -3081,7 +3081,9 @@ private func blobBrushCommitPainting(
 
     let tip = blobBrushEffectiveTip(store: store, ctx: ctx)
     let swept = blobBrushSweepRegion(points, tip: tip)
-    if swept.isEmpty || model.drawingRefused { return }
+    // The layer is asked while a mask is edited too: a blob goes into a layer
+    // then as well (LAYERS.md, "Drawing on a layer").
+    if swept.isEmpty || model.document.activeLayerRefusesDrawing { return }
 
     // Resolve fill from state.fill_color.
     let fillVal = evalExprAsValue("state.fill_color", store: store, ctx: ctx)

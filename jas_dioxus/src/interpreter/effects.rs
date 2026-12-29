@@ -6289,7 +6289,9 @@ fn blob_brush_commit_painting(
 
     let tip = blob_brush_effective_tip(store, ctx);
     let swept = blob_brush_sweep_region(&points, tip);
-    if swept.is_empty() || model.drawing_refused() {
+    // The layer is asked while a mask is edited too: a blob goes into a layer
+    // then as well (LAYERS.md, "Drawing on a layer").
+    if swept.is_empty() || model.document().active_layer_refuses_drawing() {
         return;
     }
 

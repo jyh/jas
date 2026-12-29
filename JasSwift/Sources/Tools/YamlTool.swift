@@ -425,9 +425,9 @@ final class YamlTool: CanvasTool {
             "zoom_level": model.zoomLevel,
             // G11: the innermost isolation entry, which the selection tool's
             // `hit_test(x, y, root)` scans inside (null when not isolated).
+            "isolation_root": model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
             // A drawing tool's press asks it.
             "drawing_refused": model.drawingRefused,
-            "isolation_root": model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
             "artboard_options": [
                 "fade_region_outside_artboard": opts.fadeRegionOutsideArtboard,
                 "update_while_dragging": opts.updateWhileDragging,
