@@ -821,7 +821,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
-    // doc.blob_brush.commit_erasing — { buffer, fidelity_epsilon? }.
+    // doc.blob_brush.commit_erasing — { buffer }.
     // Blob Brush erasing-mode commit. Same sweep-region generation as
     // painting; then boolean_subtract the region from each overlapping
     // jas:tool-origin == "blob_brush" element (fill match not
@@ -831,10 +831,8 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         guard let args = spec as? [String: Any],
               let buffer = args["buffer"] as? String,
               !buffer.isEmpty else { return nil }
-        let epsilon = evalNumber(args["fidelity_epsilon"], store: store, ctx: ctx)
         blobBrushCommitErasing(
-            model: model, store: store, ctx: ctx,
-            buffer: buffer, fidelityEpsilon: epsilon)
+            model: model, store: store, ctx: ctx, buffer: buffer)
         return nil
     }
 
@@ -1437,7 +1435,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // doc.add_path_from_buffer: {
     //   buffer, fit_error?,
     //   stroke_brush?, stroke_brush_overrides?,  // Paintbrush semantics
-    //   fill_new_strokes?, close?,
+    //   fill_new_strokes?, close?, keep_selected?,
     //   fill?, stroke?                             // Pencil-style defaults
     // }
     //
@@ -1473,7 +1471,15 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let pathElem = makePathFromCommands(
             cmds, model: model, spec: args,
             store: store, ctx: ctx)
+        // Drawing selects the new path. With `keep_selected` false (the
+        // Paintbrush's option), what was selected stays so. A caller or a host
+        // that says nothing gets the default, true.
+        var leave = false
+        if let e = args["keep_selected"] as? String, !model.drawingRefused,
+           case .bool(false) = evalExprAsValue(e, store: store, ctx: ctx) { leave = true }
+        let before = model.document.selection
         Controller(model: model).drawElement(.path(pathElem))
+        if leave { model.editDocument(model.document.replacing(selection: before)) }
         return nil
     }
 
@@ -3067,6 +3073,29 @@ private func blobBrushSweepRegion(
     return region
 }
 
+/// The drag a painted blob follows: `points` smoothed by the curve fitter, with
+/// `error` as for the Paintbrush, and flattened again (BLOB_BRUSH_TOOL.md
+/// §Fidelity). A drag of two places or fewer has nothing to smooth.
+private func blobBrushSmoothed(
+    _ points: [(Double, Double)], error: Double
+) -> [(Double, Double)] {
+    let steps = 20
+    var places: [(Double, Double)] = []
+    for p in points where places.last.map({ $0 != p }) ?? true { places.append(p) }
+    if places.count < 3 || error <= 0 { return points }
+    var out = [places[0]]
+    for s in fitCurve(points: places, error: error) {
+        for i in 1...steps {
+            let t = Double(i) / Double(steps)
+            let u = 1.0 - t
+            let a = u * u * u, b = 3.0 * u * u * t, c = 3.0 * u * t * t, d = t * t * t
+            out.append((a * s.p1x + b * s.c1x + c * s.c2x + d * s.p2x,
+                        a * s.p1y + b * s.c1y + c * s.c2y + d * s.p2y))
+        }
+    }
+    return out
+}
+
 /// Compare two Fill values for merge purposes per BLOB_BRUSH_TOOL.md
 /// §Merge condition. Returns true iff both are solid colors with
 /// matching sRGB hex and opacity, neither is nil.
@@ -3090,15 +3119,15 @@ private func blobBrushFillMatches(_ a: Fill?, _ b: Fill?) -> Bool {
 private func blobBrushCommitPainting(
     model: Model, store: StateStore, ctx: [String: Any],
     buffer: String,
-    fidelityEpsilon _: Double, // RDP simplify deferred to follow-up
+    fidelityEpsilon: Double,
     mergeOnlyWithSelection: Bool,
-    keepSelected _: Bool // Selection update deferred; future follow-up
+    keepSelected: Bool
 ) {
     let points = pointBuffersPoints(buffer)
     if points.count < 2 { return }
 
     let tip = blobBrushEffectiveTip(store: store, ctx: ctx)
-    let swept = blobBrushSweepRegion(points, tip: tip)
+    let swept = blobBrushSweepRegion(blobBrushSmoothed(points, error: fidelityEpsilon), tip: tip)
     // The layer is asked while a mask is edited too: a blob goes into a layer
     // then as well (LAYERS.md, "Drawing on a layer").
     if swept.isEmpty || model.document.activeLayerRefusesDrawing { return }
@@ -3362,7 +3391,8 @@ private func blobBrushCommitPainting(
 
     // 1 -> 1 replaces in place so no path shifts and selection/focus survive.
     if matches.count == 1 {
-        let newDoc = doc.replaceElement(matches[0], with: .path(newElem))
+        var newDoc = doc.replaceElement(matches[0], with: .path(newElem))
+        if keepSelected { newDoc = newDoc.replacing(selection: [ElementSelection.all(matches[0])]) }
         model.editDocument(newDoc)
         return
     }
@@ -3375,7 +3405,9 @@ private func blobBrushCommitPainting(
         newDoc = newDoc.deleteElement(path)
     }
     let remap: PathRemap
+    let insertPath: ElementPath
     if let idx = insertIdx {
+        insertPath = [insertLayer, idx]
         // Lowest matching (layer, child). The post-delete layer may
         // be shorter, but the lowest match's child index is still a
         // valid insertion point at (insertLayer, idx).
@@ -3388,12 +3420,14 @@ private func blobBrushCommitPainting(
     } else {
         // No matches — append as a top-level child of layer 0.
         let children = newDoc.layers[insertLayer].children
+        insertPath = [insertLayer, children.count]
         newDoc = blobBrushInsertAt(
             newDoc, layerIdx: insertLayer,
             childIdx: children.count, element: .path(newElem))
         remap = .insert(parent: [insertLayer], index: children.count)
     }
-    let (remapped, _) = remapSelectionAndLayer(doc, newDoc, remap)
+    var (remapped, _) = remapSelectionAndLayer(doc, newDoc, remap)
+    if keepSelected { remapped = remapped.replacing(selection: [ElementSelection.all(insertPath)]) }
     model.editDocument(remapped, remap: remap)
 }
 
@@ -3401,8 +3435,7 @@ private func blobBrushCommitPainting(
 /// See BLOB_BRUSH_TOOL.md §Erase gesture → Commit.
 private func blobBrushCommitErasing(
     model: Model, store: StateStore, ctx: [String: Any],
-    buffer: String,
-    fidelityEpsilon _: Double
+    buffer: String
 ) {
     let points = pointBuffersPoints(buffer)
     if points.count < 2 { return }
