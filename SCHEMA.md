@@ -274,6 +274,20 @@ is a single-key map where the key is the operation type.
     else: <list of effect>         # optional; executed when false
 ```
 
+### Names for a while
+
+```yaml
+# for all effects that come after it in the same list
+- let: { <name>: <expression>, ... }
+
+# with `in`: for these effects alone
+- let: { <name>: <expression>, ... }
+  in: <list of effect>
+```
+
+Without `in` the names hold for the REST of the list in which the `let` stands
+(PHASE3.md, *Binding rules*).
+
 ### Element Manipulation
 
 ```yaml
@@ -924,6 +938,12 @@ that foreach's expansion: one `do` per row of
 `tree_visible_rows(rows, collapsed, panel_selection, renaming)`, which hides
 the rows under a collapsed container and marks `collapsed`, `panel_selected`
 and `renaming` (paths; `test_fixtures/layers/element_tree.json`).
+
+A row's `collapsed` is true only if the row is a container (`is_container`: a
+layer or a group, an empty one too) and its path is in the list. A path in
+`collapsed` that is a shape's, a compound shape's or no row's does nothing: it
+marks nothing, hides nothing and is no error. `panel_selected` and `renaming`
+are marked on any row whose path is named.
 
 `tree_rows_at(rows, paths)` returns the rows of `rows` (an `element_tree`
 list) whose `path` equals one of `paths`, **in the order of `paths`, not the
@@ -1813,7 +1833,7 @@ function names are an evaluation error (return `null`).
 | Function  | Arguments           | Description                        |
 |-----------|---------------------|------------------------------------|
 | `rgb`     | `r, g, b`  (0–255)  | Construct color from RGB           |
-| `hsb`     | `h, s, b`           | Construct from HSB (h:0–359, s/b:0–100) |
+| `hsb`     | `h, s, b`           | Construct from HSB (h:0–360, s/b:0–100). It clamps h to 0-360 and s and b to 0-100 before it makes the colour; 360 is the same red as 0, and a hue outside does not go round. |
 | `cmyk`    | `c, m, y, k` (0–100) | Construct from CMYK: each channel is clamped to 0–100 first, then `r = round((1 − c)(1 − k)·255)` and likewise for g (m) and b (y); a non-number channel reads 0; `null` unless exactly four arguments |
 | `grayscale` | `k` (0–100)       | A grey of `k` % black, `v = round((1 − k/100)·255)` on all three channels; `k` is clamped to 0–100 and a non-number reads 0; `null` unless exactly one argument |
 | `typed_hex` | `text, web_safe` | The color a person's word in a hex box names: six hex digits, spaces round them and one `#` before them allowed; `null` for any other word, so a setter keeps the color it had. With `web_safe` true each channel is the nearest multiple of 51. Vectors: `test_fixtures/algorithms/typed_hex.json`. |
@@ -1882,6 +1902,8 @@ parametric/concept geometry generators:
 | `reverse(list)`           | `list`  | The items in reverse order; `null` when the argument is not a list. |
 | `keys(map)`               | `list`  | The map's keys as strings, sorted by code point (`B` before `a`); the empty list for anything that is not a map, and for a call without exactly one argument. Swift and Rust hold a map as its JSON text and parse it back, so in those two ports a STRING that is JSON object text also reads as a map; no workspace yaml passes one. |
 
+`any`, `all` and `filter` answer `null`, not `false`, when the first is no
+list, or the second is missing or no closure.
 The list functions all take the **list first**, then the closure; `fold`'s
 closure receives the accumulator first (`fun (acc, item) -> …`). Composed, they
 let a concept's geometry be expressed as data with no native code (`VISION.md`
@@ -1904,7 +1926,7 @@ the anchor is a string and the size a number.
 | `anchor_offset_x(anchor, width)` | `0` for a `*_left` anchor, `width / 2` for `top_center`, `center` or `bottom_center`, `width` for a `*_right` anchor; `0` for any other string |
 | `anchor_offset_y(anchor, height)` | `0` for a `top_*` anchor, `height / 2` for `middle_left`, `center` or `middle_right`, `height` for a `bottom_*` anchor; `0` for any other string |
 
-**String functions** — take one text and return it changed. A text that reads as a colour (`"#abc"`) is a `color` value here, as everywhere in the language, so these take a `color` too, and the answer is read again as any text is: `trim(" #ff0000 ")` is a colour. Any other type, and a wrong arity, gives the empty string `""`.
+**String functions** — take one text and return it changed. A text that reads as a colour (`"#abc"`) is a `color` value for these functions and for the color functions (not for `==`, see *Comparison Operators*), so these take a `color` too, and the answer is read again in the same way: `trim(" #ff0000 ")` is a colour. Any other type, and a wrong arity, gives the empty string `""`.
 
 | Function | Description |
 |---|---|
@@ -1961,6 +1983,7 @@ any port pins them. A wrong argument count or type returns the fallback shown.
 - Colors are compared as normalized six-digit lowercase hex.
 - Numbers are compared by IEEE 754 equality.
 - Strings are compared by Unicode codepoint sequence.
+- A text in quotes stays a text for == and !=, even if it reads as a colour, so it never equals a colour; the text functions and the colour functions do read it as a colour, and what a text function gives back is a colour if it reads as one. So `trim("#00ff00")` equals `#00ff00`, and `"#00ff00"` does not.
 - Lists are compared by reference identity (not deep equality).
 - Bools: `true == true`, `false == false`.
 

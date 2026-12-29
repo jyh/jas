@@ -59,7 +59,7 @@ Clicking the EYE_BUTTON cycles through the modes: preview → outline → invisi
 Locking
 
 Clicking the LOCK_BUTTON toggles the element between locked and unlocked. When locked, the button shows a padlock icon. When unlocked, the button is
-blank. Locking a layer or group saves each child's lock state and locks all children recursively. Unlocking restores each child's previous lock state.
+blank. Locking a layer or group writes its own flag and nothing on its children: they are locked because their holder is. Unlocking it frees them, and a child that was locked by itself stays so.
 
 Element Selection
 

@@ -358,12 +358,15 @@ does not invalidate the paths of earlier ones.
 
 ### Lock / Unlock
 
-`lock_selection()` sets `locked = true` on all selected elements (recursing
-into Groups) and clears the selection. Locked elements are skipped by all
-selection and hit-test operations.
+`lock_selection()` locks the selected elements and clears the selection.
+Lock writes the flag on the selected elements and on nothing inside them.
+What stands in a locked group or layer is locked because its holder is;
+unlocking the holder frees it, and a child that was locked by itself stays
+so. Locked elements are skipped by all selection and hit-test operations.
 
-`unlock_all()` clears the locked flag on all elements in the document and
-selects the newly unlocked elements.
+`unlock_all()`: Unlock All opens every lock in the document, at every
+depth, and leaves the selection exactly as it was: nothing is added to it,
+the newly unlocked elements are not selected, and nothing leaves it.
 
 ### Group / Ungroup
 
@@ -390,13 +393,28 @@ behavior for grouped elements:
 
 1. Look up the element at the given path.
 2. If the element is locked, do nothing.
-3. If the element's immediate parent is a Group (not a Layer):
-   - Select the parent Group with all its CPs.
-   - Also select every child of the Group with all their CPs.
+3. If the element's immediate parent is a Group (not a Layer), select
+   the parent Group, and the Group alone: its children are not in the
+   selection beside it.
 4. Otherwise, select just the element with all its CPs.
 
 This ensures that clicking on a group member in the Selection tool always
 selects the whole group.
+
+### Select by ids
+
+`select_by_ids` selects every element in the layers that has one of the
+ids, also one that is hidden or stands in a hidden group or layer; it does
+not go up to the group. It passes over, without an
+error, an id that nothing has, the id of a layer at the top of the
+document, the id of a master, and the id of what stands inside a live
+element (a part of a compound shape, the child of a scaled wrapper); a
+layer inside a layer is taken. If none is found, or `ids` is missing or no
+list, the selection is empty and there is no error. `move_by_ids` moves
+and selects in the same way, and `copy_by_ids` copies hidden things
+too. If a group and one of its members are both named, the group
+alone is selected. The selection stands in the order of the document, not
+of the ids.
 
 ---
 

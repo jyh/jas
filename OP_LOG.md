@@ -510,7 +510,8 @@ skip-before-record_op, and commit_txn's no-net-change drop are preserved
 exactly. Invariant: an op Errs exactly when the dispatcher rejects it for
 a FAULT before `record_op`; benign no-ops (empty-selection delete,
 identity transforms, move-up-at-top, empty wrap paths, ineffective attr
-writes) and by-design defaults (missing numerics→0.0, missing index→0,
+writes) and by-design defaults (missing numerics→0.0, missing index→0 but for
+`move_elements`,
 missing name→"", dangling reference ids, field-level type-mismatch skips
 inside `create_artboard.fields`) stay Ok. Negative fixtures carry per-op
 `expected_error` fields (the bare class name) inside the offending op
@@ -523,6 +524,36 @@ non-journaled surfaces with different economics (layout ops never enter
 the journal; a recipe replays inside a live-element cache rebuild where a
 mid-recipe abort would corrupt the cached output), so a rejected op there
 remains a silent skip.
+
+**`move_elements` wants its index.** It must be given its index. Missing, it
+is refused with MissingParam; a value that is not a whole number of 0 or more
+(true, 0.5, -1, "0", and also 1.0) with BadParamType; a number beyond the end
+of the parent with MissingTarget. A refused move changes nothing. The default
+"missing index is 0" does not hold for it.
+
+**`MissingTarget`.** `MissingTarget` is the answer when the path of an
+operation is empty or names no element: for `select_path`, `select_element`,
+`add_to_selection`, `delete_at`, `unpack_group_at`, `set_element_name`,
+`set_element_visibility`, `cycle_element_visibility` and
+`toggle_element_lock`. `unpack_group_at` gives it also for an element that is
+no group, a layer or a `<use>` too; an empty group is a group and goes.
+`set_target_layer` gives it when the path is empty or its first number names
+no layer. `move_elements` gives it when any one of its `paths` is unfit in
+this way, when the `parent` names nothing, or when the index is past the end
+of the parent, and then moves nothing. The empty `parent` is NOT unfit: it is
+the drawing itself, where a layer may go. `wrap_in_group` and `wrap_in_layer`
+give it only when none of the paths names an element, while an empty list is
+no error. A move that the rules of the Layers panel forbid, such as into a
+plain shape, into itself, or of a shape out of all
+layers, does nothing and is no error. `assign_id`, `detach`, `make_symbol`,
+`redefine`, `create_reference`, `set_instance_transform` and
+`set_character_attribute` do nothing with such a path and give no error.
+
+The verbs that name an artboard give `MissingTarget` too when no artboard has
+the id: `duplicate_artboard`, `delete_artboard_by_id` and
+`set_artboard_field`. `move_artboards_up` and `move_artboards_down` pass over
+an id that is not there and give no error. An `id` that is left out is
+`MissingParam`.
 
 **Appendix — the reachable-intent map (S6).** The
 `actions.yaml`↔`op_apply` unification described above ("26 journaling

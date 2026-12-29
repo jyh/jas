@@ -77,8 +77,13 @@ listeners to trigger a repaint. The undo stack holds up to 100 entries.
 The clipboard is internal to the application (not the system clipboard).
 It stores a list of elements.
 
-- **Copy** collects the selected elements by path (sorted so they appear
-  in document order) and stores them in the clipboard.
+- **Copy** collects the selected elements and stores them in the
+  clipboard. It puts the selected elements into its one unnamed layer in
+  the order of the selection, not in document order: the order in which
+  they were selected is the order they lie in after a paste. If a
+  selected element is a live copy, or holds one, the originals it needs go
+  along as masters (in `<defs>`), and then, and only then, the artboards of
+  the document go along too. Without an original there is no artboard.
 - **Cut** copies then deletes the selection via `delete_selection()`.
 - **Paste** inserts clipboard elements into the active layer. Each element
   is offset by `PASTE_OFFSET` (24 pt) in both x and y to visually
@@ -124,12 +129,14 @@ selected element is a Group. This flattens nested group hierarchies.
 
 ### Lock / Unlock
 
-**Lock** sets `locked = true` on all selected elements, recursing into
-Groups to lock children as well, then clears the selection. Locked elements
-are skipped by all selection tools and hit-test operations.
+**Lock** sets `locked = true` on the selected elements and on nothing inside
+them, then clears the selection. What stands in a locked group or layer is
+locked because its holder is. Locked elements are skipped by all selection
+tools and hit-test operations.
 
-**Unlock All** clears the `locked` flag on every element in the document
-and selects the newly unlocked elements with all their control points.
+**Unlock All** clears the `locked` flag on every element in the document, at
+every depth, and leaves the selection exactly as it was: the newly unlocked
+elements are not selected.
 
 ---
 

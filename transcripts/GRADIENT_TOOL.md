@@ -28,7 +28,12 @@ tool does not open it.
   (`state.fill_on_top`), as the panel does.
 - **Which elements.** The selected elements that can hold a gradient, and
   the members of a selected group, as the panel does. Locked and hidden
-  ones are left alone.
+  ones are left alone. For the Gradient tool a selected layer is as a
+  selected group: a drag that is not on a handle changes every shape in
+  it that can hold a gradient, at every depth. What is locked or hidden
+  is left alone, with all that it holds; so a locked layer changes
+  nothing. A text and a scaled shape (a Transformed wrapper) are passed
+  over, and so is a line when the fill is on top.
 - **The box.** A gradient is laid out on its element's own box, before the
   element's transform (`gradient_bbox` in the painter: the raw geometry of
   a rectangle, an ellipse and a polygon, `bounds()` of a line and a path).

@@ -62,6 +62,8 @@ expand_dashed_stroke(path, dash_array, align_anchors) -> [SubPath]
 
   if dash_array is empty or all zeros:
     return [path]              # solid stroke
+  if length(dash_array) is odd:
+    dash_array = dash_array + dash_array      # said twice, as in SVG
 
   if not align_anchors:
     # Preserve mode: walk the path's full arc-length end-to-end with a
@@ -77,6 +79,8 @@ expand_dashed_stroke(path, dash_array, align_anchors) -> [SubPath]
   # Align mode: per-subpath, per-segment-between-alignment-points.
   result = []
   for subpath in path.subpaths:
+    drop the segments no longer than 1e-9     # doubled points are one point
+    dashes = []
     alignment_points = subpath_alignment_points(subpath)
     base_period = sum(dash_array)
 
@@ -87,10 +91,32 @@ expand_dashed_stroke(path, dash_array, align_anchors) -> [SubPath]
       pattern = scale_pattern(dash_array, scale)
       offset = boundary_offset(kind, pattern)
       sub_subpath = subpath_between(subpath, a, b)
-      result += walk_dashes(sub_subpath, n*scale*base_period, pattern, offset)
+      dashes += walk_dashes(sub_subpath, n*scale*base_period, pattern, offset)
+
+    join each two neighbours in dashes that touch (within 1e-9)
+    if subpath.closed and there are two dashes or more, and the last touches the first:
+      join them, the last one first, and let the result be the FIRST dash
+    result += dashes
 
   return result
 ```
+
+**A dash round a corner.** With Align dashes to corners, the half dash
+before a corner and the half dash after it are ONE dash: one sub-path
+that bends at the corner, with the corner as a point inside it. So after
+the dashes of all segments are laid out, two that touch (within 1e-9)
+are joined, on a closed subpath also the last with the first. Dashes
+that follow the length alone (preserve mode) are not joined over the
+start of a closed path.
+
+**The first dash of a closed subpath.** On a closed subpath with dashes
+aligned to corners, the dash that lies over the starting corner is the
+FIRST of that subpath's dashes. It begins on the closing side, before
+the corner, goes through the start and ends on the first side. The
+others follow in the order of the path. Several subpaths follow one
+another in their order, each with its own such dash first. Without
+alignment, or where the pattern has no gap and all is one line, the list
+begins at the start of the path.
 
 ### `boundary_kind`
 
@@ -154,8 +180,10 @@ Given a subpath, the total scaled period `T = n * s * P`, the scaled
 pattern, and an offset:
 
 1. Compute arc-length for every primitive segment (line / cubic / arc)
-   in the subpath via flattened polylines (~32 samples per curve;
-   accuracy is irrelevant beyond a fraction of the smallest dash).
+   in the subpath via flattened polylines. The length along a curve is
+   measured on 20 straight parts, evenly spaced in the parameter
+   (FLATTEN_STEPS, as everywhere). A place between two of the 21 points
+   is taken in proportion. The ends of the dashes depend on this number.
 2. Walk the cumulative arc-length from `offset` to total length,
    stepping through the scaled pattern: dash → gap → dash → gap.
 3. For each `dash` interval `[t_start, t_end]`, emit a sub-path that
@@ -186,6 +214,9 @@ sub-path that follows the original geometry exactly between them.
   `[P0, lerp(P0,P1,t), lerp(lerp(P0,P1,t), lerp(P1,P2,t), t),
   lerp(lerp(lerp(P0,P1,t),lerp(P1,P2,t),t), lerp(lerp(P1,P2,t),lerp(P2,P3,t),t), t)]`
   and the right half is the mirror.
+- A dash keeps the kind of the segment it lies on: a line gives L, a
+  cubic curve C, a quadratic curve Q (split by De Casteljau like a cubic).
+  A quadratic curve is never written as a cubic one.
 
 ## Persistence
 
@@ -223,13 +254,16 @@ canonical save format.
 
 ## Edge cases
 
-- **Zero-length segment.** `arc_length(a, b) = 0`. `solve_segment_period`
-  returns `n = 0` → emit no dash for this segment.
-- **Pattern of length 1** (`dash_array = [d]`, single dash, no gap).
-  Equivalent to a solid stroke. The `walk_dashes` step emits one dash
-  per period, but successive dashes butt against each other with no
-  gap → visually one solid stroke. Correct behavior, no special case
-  needed.
+- **Zero-length segment.** With dashes aligned to corners, a segment no
+  longer than 1e-9 is left out before the alignment points are counted.
+  Points that lie on one another are one corner or one end: an open end
+  stays an end with a full dash, a subpath with one real segment is
+  END_END, a doubled corner gives the same dashes as a single one, and
+  no zero-length command stands in a dash.
+- **A list with an odd count.** A dash list with an odd count of numbers
+  is said twice before use, as in SVG, in both modes: [10] is 10 on, 10
+  off, and [10, 5, 20] is 10 on, 5 off, 20 on, 10 off, 5 on, 20 off.
+  Only an empty list, or one of zeros alone, is a solid line.
 - **All-gap pattern** (`dash_array = [0, g]` or similar). The dash
   intervals all have zero length → no sub-paths emitted. The path is
   invisible. Matches preserve-mode behavior, expected.

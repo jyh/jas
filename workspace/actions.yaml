@@ -632,7 +632,9 @@ actions:
       depth, which makes it the only way to remove a lock an artist did
       not place -- a document saved by an older version can carry locks
       written onto the contents of a locked group, and inheritance has no
-      way to express, or to revoke, one of those individually.
+      way to express, or to revoke, one of those individually. The
+      selection stays exactly as it was: the newly unlocked elements are
+      not selected.
     category: object
     tier: 3
     enabled_when: "state.tab_count > 0"
@@ -2204,8 +2206,12 @@ actions:
     description: >
       Recursively unpack all groups in the panel-selected items until no
       groups remain. The children of each dissolved group take its
-      position in the parent container. Enabled when the panel-selected
-      items contain at least one group.
+      position in the parent container. It selects nothing new on the
+      canvas. A selected member of the group stays selected at its new
+      place, other selected elements stay selected too, and if the group
+      itself was selected it only leaves the selection. This is unlike
+      Object > Ungroup, whose freed children become the selection.
+      Enabled when the panel-selected items contain at least one group.
     category: layers
     tier: 3
     enabled_when: "active_document.layers_panel_selection_has_group"
@@ -3308,9 +3314,10 @@ actions:
   boolean_union:
     description: >
       UNION_BUTTON. Destructively merge every selected element into a
-      single path taking the union of their geometries. All operands
-      are consumed; the result carries the frontmost operand's paint.
-      See BOOLEAN.md §Operand and paint rules.
+      single polygon (or path, if it has several outlines) taking the
+      union of their geometries. All operands are consumed; the result
+      carries the frontmost operand's paint. See BOOLEAN.md §Operand and
+      paint rules.
     category: boolean
     effects:
       - snapshot
@@ -3561,7 +3568,8 @@ actions:
       wrapper's own transform composes on top, and the child takes its
       opacity, blending mode, mask and visibility, or a group round it
       does where the child has a mode or mask of its own; the
-      wrapper's id and name end with it, and the child keeps its own.
+      wrapper's name ends with it, and the child keeps its own; the
+      wrapper's id, which it had from the child, goes back to the child.
       The selection stays on the released elements. Does nothing when
       no wrapper is selected.
     category: transform

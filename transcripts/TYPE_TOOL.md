@@ -165,21 +165,22 @@ all ask one layout, so they cannot disagree about where a letter is.
   extended grapheme cluster (UAX #29) — a multi-codepoint conjunct
   (`क्षि`), ZWJ emoji (`👨‍👩‍👧`), Thai mark stack (`น้ำ`), or decomposed
   accent (`é`) is measured whole rather than by pairs of Unicode scalars,
-  with its width standing on its first scalar, and it is drawn whole
-  where letters are drawn one by one (turned, or along a path). Two
-  clusters are one letter there, and take one letter spacing, when a
-  virama ends the first and the face makes one sign of them (`ಕ್ಷ`,
-  `ශ්‍රී`): the two together are not as wide as the two apart, by more
-  than a thousandth. Which pairs can be one is the script's to say,
-  for a face's kerning is no join: in Tamil `க்ஷ`, `ஸ்ரீ` and `ஶ்ரீ`
-  alone, in Sinhala those with a joiner, in Gurmukhi a letter that has
-  a form below; in Thai, Lao, Tibetan (U+0F84) and Myanmar (U+103A)
-  none. The caret still stops between the clusters. A face sets some pairs closer (AV) and some
-  as one sign (fi), and a line is drawn so; a letter is measured with
-  the one after it, less that one alone, so the letters of a line are
-  together as wide as the line. The last letter of a range or before a
-  line break is as wide as it is alone. Type along a path is set the
-  same way. (Windows neither measures nor draws such pairs yet.)
+  with its width standing on its first scalar, and it is drawn whole where
+  letters are drawn one by one (turned, or along a path). Two clusters are
+  one letter there, and take one letter spacing, when a virama ends the
+  first and the face makes one sign of them (`ಕ್ಷ`, `ශ්‍රී`): the two
+  together are not as wide as the two apart, by more than a thousandth.
+  Which pairs can be one is the script's to say, for a face's kerning is
+  no join: in Tamil `க்ஷ`, `ஸ்ரீ` and `ஶ்ரீ` alone, in Sinhala those with
+  a joiner, in Gurmukhi a letter that has a form below; in Thai, Lao,
+  Tibetan (U+0F84) and Myanmar (U+103A) none. The caret still stops
+  between the clusters, and never inside one (Editing sessions, below). A
+  face sets some pairs closer (AV) and some as one sign (fi), and a line
+  is drawn so; a letter is measured with the one after it, less that one
+  alone, so the letters of a line are together as wide as the line. The
+  last letter of a range or before a line break is as wide as it is alone.
+  Type along a path is set the same way. (Windows neither measures nor
+  draws such pairs yet.)
 - **A press goes to the nearest gap between two letters** of the line
   it is on. A line reaches down to the top of the next, and so does
   the highlight of its selected letters.
@@ -198,7 +199,11 @@ Both tools delegate to the shared `TextEditSession` (native
 code — per-language `text_edit.<ext>`). The session:
 
 - Renders the caret with a blink timer owned by the canvas.
-- Routes keyboard input via `capture_keyboard()` returning True.
+- Routes keyboard input via `capture_keyboard()` returning True. While typing, one letter is one extended
+  grapheme cluster (UAX #29) for the keys too: Backspace removes the
+  whole letter before the caret, Delete the whole letter after it,
+  and Left and Right step over a whole one. No key leaves a part of
+  a letter behind.
 - Handles IME composition.
 - Wraps text to the element's `text_width` when area mode.
 - Maintains a per-tspan selection range for Character / Paragraph

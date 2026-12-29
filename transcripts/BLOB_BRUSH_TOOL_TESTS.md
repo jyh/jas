@@ -279,11 +279,12 @@ Full pass: ~57 min.
       Expect: Same continuous filled band — interpolation kicks in.
       — last: —
 
-- [ ] **BB-015** [wired] Zero-length click (no drag) commits
-      nothing.
+- [ ] **BB-015** [wired] A click without a drag paints one dab.
       Do: Single click without dragging.
-      Expect: No path added, no undo entry pushed (buffer has < 2
-      points, so the commit guard rejects).
+      Expect: One new path, the outline of the tip at that point (with
+      the size, angle and roundness of the tip), and one undo step. If
+      the dab touches a blob of the same fill it merges into it, as a
+      drag does.
       — last: —
 
 - [ ] **BB-016** [wired] Undo removes the committed blob.

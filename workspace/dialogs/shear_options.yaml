@@ -12,12 +12,13 @@ shear_options:
       fixed), Vertical (y-axis fixed), or Custom (user-specified
       angle in degrees from horizontal). Custom Angle is enabled
       only when Custom is selected.
-    - Preview: when on, the canvas re-renders live with the
-      dialog's current angle/axis applied (no document mutation
-      until OK).
+    - Preview: when on, the canvas re-renders live with the dialog's
+      current angle/axis applied (the operation is applied to the
+      document itself and taken back on Cancel; only OK makes the undo
+      step).
 
     Reset restores defaults without committing. Cancel discards
-    edits and any preview overlay (the reference point set by an
+    edits and takes the preview back (the reference point set by an
     Alt-click is NOT reverted). OK writes values to state.shear_*
     and runs doc.shear.apply on the selection. Copy runs
     doc.shear.apply with copy=true, applying the shear to a

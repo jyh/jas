@@ -111,7 +111,7 @@ A **Layer** is a named container of elements. It extends Group with a name:
 
 ```
 Layer
-  name:       string            display name (e.g. "Layer 1")
+  name:       string | nil      display name (e.g. "Layer 1"); nil in an opened file that names none
   children:   [Element, ...]    ordered back-to-front
   opacity:    float             0.0 to 1.0
   transform:  Transform | nil   optional affine transform
@@ -121,6 +121,22 @@ Layer
 The document always contains at least one layer. New elements are added to
 the `selected_layer`. Layers can be added, removed, and reordered through
 the Controller.
+
+**An opened layer that the file does not name has no name** (nil), and
+none is made up for it (ARCH.md, *The laws of opening a file*).
+
+**The active layer stays the same layer.** The active layer is a layer,
+not a place in the list: when layers change places, or one under it is
+put in or taken away, `selected_layer` changes with it, and Undo takes
+it back. If the active layer goes into another layer or a group, what
+then holds it at the top is the active one. If it is deleted, the layer
+that takes its place in the list is the active one, or the last one if
+there is none. A new layer (New Layer, Collect in New Layer,
+`wrap_in_layer`, a paste that keeps layers) does not become the active
+one, unless it holds the layer that was. One exception: a duplicate of a
+whole layer made on the canvas (`copy_selection`) leaves the number as
+it is, so that after a copy put in under the active layer another layer
+is the active one; Duplicate in the Layers panel does follow.
 
 ---
 
@@ -156,6 +172,13 @@ Every element carries these properties:
 | `visibility` | Visibility | preview | Drawn, drawn as an outline, or hidden; a container caps what is in it. In SVG: `display="none"` when hidden, `jas:visibility="outline"` for an outline, nothing otherwise |
 | `locked` | bool | false | If true, the element cannot be selected or edited. Persists to SVG as `jas:locked="true"` (namespace `urn:jas:1`), written only when true; see `transcripts/LAYER_STRUCTURE.md` §13.1 |
 
+**A transform that does nothing is kept.** A transform that a file says
+and that can be read is kept as a matrix even when it moves nothing: a
+turn by no angle, a move by nothing, a turn in space about no axis and
+an infinite angle all open as `[1 0 0 1 0 0]`, not as no transform. An
+element has no transform (null) when none is said, or when what is said
+is `none`, empty or unreadable.
+
 ---
 
 #### What the SVG file keeps
@@ -169,8 +192,9 @@ recorded recipe, a live copy with a paint of its own) is a
 another program shows the shapes, this one makes the element again and does not
 read them. The test `every_field_of_every_kind_is_in_the_file`
 (`jas_dioxus/src/geometry/svg/kept.rs`) finds the fields in the model itself, so
-a field added tomorrow is asked about tomorrow. One field is still lost: the
-opacity mask.
+a field added tomorrow is asked about tomorrow. The opacity mask is kept too (transcripts/OPACITY.md, *The mask in
+the file*). SVG_FILE.md lists every private attribute, says what it means
+that one is missing, and shows a whole file.
 
 ### Line
 
@@ -400,7 +424,9 @@ Partial Selection tools reach inside groups.
 
 **Control points:** 4 -- bounding box corners of the combined children.
 
-**Bounds:** union of all children's bounding boxes.
+**Bounds:** union of all children's bounding boxes. A thing that draws nothing
+(an empty group, a copy whose original is missing, a group of such things) has
+the box 0, 0, 0, 0; inside a group with other members it does not count.
 
 ---
 

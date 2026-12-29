@@ -134,6 +134,12 @@ distortion) is phase-1 deferred.
   observable effect today.) See ARTBOARD_TOOL.md §Update while dragging for the
   per-state rendering contract.
 
+**The numbers of a page.** The `x`, `y`, `width` and `height` of an
+`<inkscape:page>` are in the user units of the root `<svg>`. They are turned
+to points by the scale that its `width`, `height` and `viewBox` give, the
+smaller one where the two differ; the origin of the `viewBox` does not shift
+them.
+
 Elements' visibility modes (preview / outline / invisible) and layer lock state
 are orthogonal to artboards and don't affect artboard rendering.
 
@@ -213,6 +219,9 @@ the order: `MOVE_UP_BUTTON`, `MOVE_DOWN_BUTTON`, `NEW_ARTBOARD_BUTTON`,
   element whose bounds are fully contained in that artboard. Copies are offset
   by `(20, 20)` pt from their sources and auto-numbered. Grayed when
   panel-selection is empty.
+  Duplicate Artboards appends the copies to the end of the artboard list, in
+  the order in which their sources were selected (for a range chosen with
+  Shift, the list order); it never puts a copy beside its source.
 - **Delete Artboards** — deletes panel-selected artboards. Elements inside them
   remain in the document — artboards are boundaries, not containers. Grayed
   when panel-selection is empty or deletion would leave zero artboards (see
@@ -473,8 +482,11 @@ At every observable state, `document.artboards.length ≥ 1`.
 3. `DELETE_BUTTON` in the Artboard Options Dialogue is grayed when only one
    artboard exists.
 4. File load: if the loaded document has `artboards: []` or the key is missing,
-   the loader inserts a default artboard (Letter, origin, fresh id,
-   `"Artboard 1"`, transparent fill, all display toggles off) and logs
+   the loader inserts one (fresh id, `"Artboard 1"`, transparent fill, all
+   display toggles off). Its place and size are the sheet that the root of an
+   SVG file states: the window of the `viewBox`, in points by the scale of the
+   root, else the `width` and `height` at the origin. Where neither gives a
+   size it is Letter at the origin, and the loader logs
    `Document had no artboards; inserted default.`
 5. Normal undo chains cannot drive the count below 1 because (1) blocks the
    only operation that could.

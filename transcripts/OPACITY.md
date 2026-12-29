@@ -165,8 +165,18 @@ document carries these; defaults apply when the field is unset.
 | `element.mask`    | optional mask subtree     | *unset*   |
 
 In the SVG file the mode is `style="mix-blend-mode: …"`: the 16 modes are the
-ones CSS names, with a hyphen for each underscore. The mask is not in the file
-yet.
+ones CSS names, with a hyphen for each underscore.
+
+**The mask in the file.** A mask is saved as `<mask id="jas-mN"
+maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse">` with its region
+in `<defs>`, and the element says `mask="url(#jas-mN)"`, or
+`jas:mask="url(#jas-mN)"` when the mask is disabled. The `<mask>` says
+`jas:clip="false"`, `jas:invert="true"`, `jas:disabled="true"`,
+`jas:linked="false"` and `jas:unlink-transform="matrix(…)"`, each only where
+it is not the default. What is there for other programs alone carries
+`data-jas-mask-helper`: the reader leaves out a "ground" and a "bbox", and
+takes the shapes out of a "subtree" and an "unlink" group. SVG_FILE.md shows
+one.
 
 When `element.mask` is present it carries its own fields:
 
@@ -193,6 +203,48 @@ Relinking clears `mask.unlink_transform` and restores inheritance.
 
 `mask.disabled` and `mask.linked` are orthogonal; neither implies the other,
 and disabling does not restore linkage.
+
+### Clips and masks of another program's file
+
+A `<clipPath>` and a `<mask>` both become `element.mask`. Its `subtree` is made
+so:
+
+- The shapes of a `<clipPath>` are white, without a stroke and with opacity 1,
+  whatever the file says of their paint: a clip goes by the outline alone.
+- The shapes of a `<clipPath>`, texts and uses too, lose their `id` when they
+  become the mask of an element, and keep their name. The shapes of a `<mask>`
+  keep their `id`; where several elements wear the same `<mask>`, only the
+  first keeps it, since an id stands once in a document.
+- A child of a `<clipPath>` or a `<mask>` that is not drawn (`display: none`,
+  or `visibility: hidden` or `collapse`, also when it takes that from the
+  `<clipPath>`) is left out of the mask altogether. If one shape is left, that
+  shape is the mask; if none is left, the mask is an empty group and hides
+  everything. A hidden shape deeper in a group of a `<mask>` stays there and
+  is invisible. `display` on the `<clipPath>` or the `<mask>` itself changes
+  nothing.
+- A `transform` on the `<clipPath>` itself is kept on a group round its
+  shapes, also round a single shape, and so is the box of the clipped element
+  in `objectBoundingBox` units (the two are multiplied into one; the numbers
+  of the shapes stay parts of the box, ARCH.md, *The laws of opening a file*).
+  A `transform` on a shape in the clip stays on that shape. With neither, a
+  single shape is the mask by itself and several stand in a plain group.
+- The region of a `<mask>` (its `x`, `y`, `width`, `height`) is kept as a
+  white rectangle that is the mask of the mask's own artwork, and only where
+  it cuts that artwork; where the artwork is several shapes, or one that is
+  moved or clipped, a group round it wears the rectangle. A region whose width
+  or height is 0 or less is kept as a rectangle of 0 by 0 at its `x`, `y` (the
+  default is a tenth of the box outside it); the artwork of the mask stays,
+  and nothing shows.
+- An element with both a `clip-path` and a `mask` becomes two: the element
+  itself keeps its id and its name and wears the clip; a group round it,
+  without an id, wears the mask and takes the transform, the opacity, the
+  blending mode and the visibility. For a group at the top of the file the
+  outer one is the layer.
+- An inner `<svg>` wears its edge as such a mask, a white rectangle, also when
+  nothing crosses it. If it has a `clip-path` as well, the rectangle wears the
+  clip as a mask of its own, so both cut. With `overflow` `visible` or `auto`
+  only the clip is there. How large the rectangle is stands in ARCH.md, *The
+  laws of opening a file*.
 
 ### Blending
 

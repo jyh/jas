@@ -122,19 +122,20 @@ dialog:
   (placed in the same parent immediately above the original in
   z-order). Original is untouched. Selection moves to the
   duplicate. Closes the dialog.
-- **Cancel**: discards dialog edits and any preview overlay. The
+- **Cancel**: discards dialog edits and takes the preview back. The
   reference point is **not** reverted.
 - **OK**: writes the dialog values to state, runs `doc.rotate.apply`
   on the selection, closes the dialog.
 
 ### Preview
 
-While the dialog is open with **Preview** checked, the canvas
-re-renders the selection live with the dialog's current angle
-applied around the current reference point. Implementation: a
-per-element transform-matrix override returned by
-`doc.rotate.preview_render` and consumed by the renderer. No
-document mutation occurs until OK.
+While the dialog is open with **Preview** checked, the canvas re-renders
+the selection live with the dialog's current angle applied around the
+current reference point. While the dialog is open with Preview on, the
+operation is applied to the document itself, and taken back before each
+new value and on Cancel; only OK makes the undo step. Until
+then Undo does not know of it: whether it can be pressed is as it was
+before the dialog opened.
 
 ## Apply behavior
 
@@ -149,20 +150,16 @@ document mutation occurs until OK.
 - A `copy: bool` flag (true when invoked via the Copy button).
 
 For each element in the selection (deduplicated by tree-path
-identity per `project_element_identity_paths.md`), every coordinate
-in the element's path commands or shape parameters is mapped via
-the affine rotation by `θ` around the reference point.
+identity), the rotation by `θ` around the reference point is
+composed onto the element's `transform`. The coordinates of the
+element stay as they are.
 
 Rotation is rigid: stroke widths, corner radii, and other scalar
 attributes are unchanged. There is no Scale Strokes or Scale
 Corners option for Rotate.
 
-Some shape primitives may need conversion when their representation
-cannot encode arbitrary rotation (e.g., an axis-aligned `rect`
-becomes a generic Path under non-axis-aligned rotation; an
-axis-aligned `ellipse` similarly). Implementations may convert to
-Path or extend primitives with a rotation field; the spec's
-contract is that rendered output is identical.
+Every element keeps its type: a rectangle that is rotated is a
+rectangle with a transform.
 
 When `copy` is true, a duplicate of the selection is created in
 the same parent (immediately above the original in z-order); the

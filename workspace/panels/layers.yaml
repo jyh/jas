@@ -155,6 +155,18 @@ description: >
   - The middle: into it, on top of what it holds.
   - Any other row holds nothing to drop into, so its upper half is before
     it and its lower half after. A scaled group is such a row.
+  Where the zones meet. With `at` the place in the row from 0 (top)
+  to 1 (bottom): on a layer or group it is before below 0.25, into from
+  0.25 up to but not at 0.75, and after from 0.75. On any other row it
+  is before below 0.5 and after from 0.5. The line itself belongs to the
+  lower zone.
+  A scaled group in a move. A scaled element (a live Transformed wrapper
+  with its child) is one row of the Layers panel. A path in
+  move_elements that points at the child, or at anything deeper inside
+  it, names the wrapper itself, and the outermost one where wrappers
+  stand in each other: the wrapper moves whole, with its scale, and
+  counts once however many such paths name it. Nothing can be moved into
+  a wrapper.
   A horizontal line shows a drop before or after a row, from the depth the
   dragged rows would have; for a drop after an open layer or group the
   line is under the last row that it holds. A drop into a layer or group

@@ -45,14 +45,14 @@ Tspan
   font_size:       float?                 overrides Text.font_size (pt)
   font_weight:     string?                "normal" or "bold"
   font_style:      string?                "normal" or "italic"
-  style_name:      string?                verbatim style-name sidecar for round-trip fidelity (e.g. "Condensed Display Bold SC")
+  style_name:      string?                a style name that a file said, kept for it (e.g. "Condensed Display Bold SC"); no panel writes it
   text_decoration: set<string>?           members: "underline", "line-through" (empty set = none)
   baseline_shift:  float?                 pt, signed, + = up
   letter_spacing:  float?                 em, signed (tracking)
-  line_height:     float?                 multiplier; Text inherits 1.2 (leading)
+  line_height:     float?                 pt (leading); null: the text's; Auto on the text is 1.2 x the size
   rotate:          float?                 degrees, signed, + = clockwise; uniform for the tspan (per-glyph uses solo tspans)
   dx:              float?                 em, signed; per-tspan leading-edge horizontal nudge (Touch Type)
-  transform:       Transform?             any SVG transform-list applied to the tspan's glyphs (the Character panel's vertical/horizontal scale writes a scale(h, v) here)
+  transform:       Transform?             any SVG transform-list applied to the tspan's glyphs (the glyph scales of the Character panel are not here: they are the Text's)
   text_transform:  string?                "none" | "uppercase"
   font_variant:    string?                "normal" | "small-caps"
   xml_lang:        string?                ISO 639-1
@@ -81,18 +81,31 @@ set: every tspan attribute except `id` (which is tspan-local) and
 `content` (which is the tspan's substring) also exists as an
 optional slot on `Text`. This lets a user set an element-wide
 default for any attribute and override it per-tspan where needed.
-The `Text` slot holds the same type as the tspan slot; a `null`
-slot means "no element-wide default — fall back to the global
-default".
+A `null` slot means "no element-wide default — fall back to the
+global default".
+
+**Numbers on a tspan, strings on the whole text.** A tspan holds
+`baseline_shift`, `letter_spacing`, `line_height` and `rotate` as
+numbers, in the units of the table above. The whole text (a `Text`,
+and a `TextPath` too) holds these four, and the two glyph scales
+`horizontal_scale` and `vertical_scale`, as STRINGS, in the form
+that the file's attribute has. The Character panel writes `"4.5pt"`,
+`"super"` or `"sub"`; `"0.025em"`; `"18pt"`; `"12"` (degrees);
+`"80"` (percent). A file's leading is reckoned into points and its
+tracking into em on opening; its shift, rotation and scales stay as
+they are written there, so these can also hold `"50%"`. A tspan has
+no field for the glyph scales. The other added slots hold the same
+type as the tspan slot.
 
 The added `Text`-level attribute slots are:
 
 ```
 Text (additions)
-  baseline_shift:  float?                 pt, signed, + = up
-  letter_spacing:  float?                 em, signed (tracking)
-  line_height:     float?                 multiplier (leading)
-  rotate:          float?                 degrees, signed, + = clockwise
+  baseline_shift:  string?                "4.5pt" (signed, + = up), "super", "sub", or as the file says it; null = 0
+  letter_spacing:  string?                em, signed (tracking): "0.025em"; null = 0
+  line_height:     string?                pt (leading): "18pt"; null = Auto, 1.2 x the size
+  horizontal_scale, vertical_scale: string?  percent, a plain number: "80"; null = 100 (transcripts/CHARACTER.md)
+  rotate:          string?                degrees, signed, + = clockwise: "12"; null = 0
   dx:              float?                 em, signed; per-element leading-edge horizontal nudge
   transform:       Transform?             already exists on Text; tspans compose with it
   text_transform:  string?                "none" | "uppercase"
@@ -113,12 +126,14 @@ the tspan slot (see below).
 
 **`style_name` is a display-only sidecar.** `font_weight` and
 `font_style` remain the primary fields — they are what rendering
-and CSS/SVG export use. `style_name` stores the original string
-from the Style dropdown (e.g. `"Condensed Display Bold SC"` or
+and CSS/SVG export use. `style_name` holds the original name
+of a style, as a file says it (e.g. `"Condensed Display Bold SC"` or
 `"Semibold Italic Oblique"`) so that fonts with many named faces
-round-trip without loss. When the Style dropdown changes,
-`font_weight`, `font_style`, and `style_name` are updated together
-as one commit. On export, `style_name` serializes as
+round-trip without loss. Choosing a style in the Character panel
+writes `font_weight` and `font_style` only, on a text and on a
+piece; `style_name` is not written. An unknown style name writes
+nothing. `style_name` comes from a file and is kept for it. On
+export, `style_name` serializes as
 `jas:style-name="…"` only when set; a tspan with no `style_name`
 (the common case) emits no such attribute. Inheritance follows the
 normal substitution rule: a tspan's `style_name` override
@@ -152,6 +167,13 @@ layer, group, align, distribute, …) never receive a tspan.
    marker** (`jas_role: "paragraph"`, `transcripts/PARAGRAPH.md`) is
    empty and carries the paragraph's attributes, and stays as long as
    the paragraph has letters.
+
+   **Opening is no commit.** Opening a file merges no tspans: two
+   neighbours that say the same stay two, and an empty tspan before
+   or between the letters stays, though an edit of the text would
+   merge them (invariants 3 and 5). Only in another program's text
+   are empty tspans at the end of a line dropped; a text in our own
+   form keeps those too.
 6. **Tspan ids are unique within a single `Text` element.** Ids are
    a monotonic `u32` scoped to the parent `Text`; `0` is reserved
    for the initial tspan of a freshly created or freshly imported
@@ -218,9 +240,16 @@ so round-trips are byte-stable:
   tracking in em, leading in pt), is read as if it said `"preserve"`.
   Any other text is another program's.
 - **An area text's box** is `style="inline-size: …px"` (its width, as
-  SVG 2 has it) and `jas:box-height` (its height, in user units),
-  which SVG has no word for. A file that does not say the height gets
-  room for its letters.
+  SVG 2 has it) and `jas:box-height` (its height, in user units), which
+  SVG has no word for. **A height that is not said is reckoned.** An
+  area text whose file has no jas:box-height, or one that is not above
+  0, gets the height lines x font size x 1.2, where lines = characters x
+  font size x 0.6 / box width, rounded up, and at least 1. The font size
+  is that of the <text> itself. All characters of the text count, a line
+  end as one; line ends and paragraphs add no line of their own, and no
+  font is measured. Neither line-height, nor jas:auto-leading, nor the
+  size of a tspan changes it. A `jas:box-height` that is no number
+  counts as not said too, and blanks are characters like any other.
 - **A text of several lines is written line by line.** SVG has no
   line end (a program that reads one in a text draws a space) and no
   other program wraps area text, so the words alone would be one long
@@ -238,21 +267,25 @@ so round-trips are byte-stable:
   <text x="10" y="20" ... xml:space="preserve" jas:lines="placed"><tspan x="10" y="20">one</tspan><tspan display="none">&#10;</tspan><tspan x="10" y="36">two</tspan></text>
   ```
 
-  On import those tspans are taken away and their words are those of
-  the text or the tspan around them, so the same text comes back,
-  whatever font measured the wraps. Under the mark the words are the
-  model's, spaces and all, whatever an editor changed in the rest of
-  the text: a line it styled keeps the style and gives up its place.
-  A text of one line at its own `x` is written as before. Without the
-  mark (another program wrote the file, or edited it and dropped the
-  mark) placed tspans are read as any program's: lines evenly under
-  one another become one text with line ends, unless they are closer
-  than a quarter of the letters' size or one is more than ten lines
-  under the last. NOT written: a justified line's stretched spaces,
-  the hyphen of a word broken by hyphenation, and list markers, which
-  other programs still do not draw. The vector is
-  `test_fixtures/svg/text_lines_placed.svg`, the bytes both active
-  ports write.
+  On import those tspans are taken away and their words are those of the text or
+  the tspan around them, so the same text comes back, whatever font measured the
+  wraps. Under the mark the words are the model's, spaces and all, whatever an
+  editor changed in the rest of the text: a line it styled keeps the style and
+  gives up its place. A text of one line at its own `x` is written as before.
+  Without the mark (another program wrote the file, or edited it and dropped the
+  mark) placed tspans are read as any program's: lines evenly under one another
+  become one text with line ends, unless they are closer than a quarter of the
+  letters' size or one is more than ten lines under the last. When lines placed
+  evenly under one another become one text, each line keeps its own tspans, equal
+  ones too, and the line end is the last letter of the last tspan of the line
+  before; a gap of two pitches gives two line ends. The pitch becomes the text's
+  `line_height` in points, such as "45pt". The lines must begin at the same `x`
+  (within half a pixel) with the same anchor, and all their letters must wear one
+  fill and one stroke; font, weight and size may differ. Otherwise the lines
+  become a group of texts. NOT written: a justified line's stretched spaces, the
+  hyphen of a word broken by hyphenation, and list markers, which other programs
+  still do not draw. The vector is `test_fixtures/svg/text_lines_placed.svg`, the
+  bytes both active ports write.
 - The letters beside a tspan are content too: `Total <tspan
   font-weight="bold">42</tspan> items` imports as three tspans, the
   first and last overriding nothing. A link (`<a>`) among the
@@ -323,9 +356,34 @@ so round-trips are byte-stable:
   `<svg>` as `xmlns:jas="urn:jas:1"`. The URN is non-resolving and
   versioned; bumping the trailing digit would signal a breaking
   schema change for `jas:`-prefixed attributes.
-- On import, nested tspans are flattened into the parent's tspan
-  list; attribute inheritance is resolved at the nearest enclosing
-  tspan's level before flattening.
+- On import, nested tspans are flattened into the parent's tspan list;
+  attribute inheritance is resolved at the nearest enclosing tspan's
+  level before flattening.
+  On opening, a range keeps every font value that its own `<tspan>`, or
+  a link that is a range, says (family, size, weight, style, variant,
+  letter spacing, language), even where it equals the text's; the rule
+  that an equal value is unset holds on commit, and on opening for the
+  fill and the stroke alone. The CSS `font` shorthand says family, size,
+  style, weight and variant (and the leading, where a `/` gives one: on
+  a range it is kept as the bare multiple of its size, `14px/20px` as
+  1.4286, and so is a `line-height` in its style; nothing marks the
+  number as a multiple, and who reads the field takes it for points.
+  The lines do not move by it, for they go by the leading of the
+  `<text>`), and what it does not name of the style, the weight and
+  the variant it says as `normal`: `font: 14px monospace` gives a range
+  the style, the weight and the variant `normal` too. `font: inherit`
+  says nothing. A slant by no angle is `normal`: in a style,
+  `font-style: oblique` with an angle of 0, in any unit and also as a
+  `calc()`, is kept as `normal`, alone or in the shorthand; another
+  angle is kept as written, in small letters (`oblique 14deg`, `oblique
+  0.1rad`), and `oblique` without an angle stays `oblique`. An angle
+  beyond 90 degrees either way, or a bare `0`, is no value and drops
+  out. An ATTRIBUTE `font-style` on a tspan or a link is kept as it is
+  written, `oblique 0deg` and even a word that is no value too; on the
+  `<text>` or round it a slant by 0 is `normal`. A range also gets the letter spacing it inherits, in
+  em of its own size, when its size, or that of a tspan round it, is
+  another than that of the element that said the spacing, even where the
+  number comes out as the text's.
 - `Text.content` is not serialized directly — it is reconstructed
   from the tspan children on import.
 - A tspan's `rotate` serializes as SVG's `rotate="θ"` attribute (a
@@ -338,20 +396,129 @@ so round-trips are byte-stable:
 - **Every field round-trips.** The per-range character attributes
   are written with the model's own unit, which SVG reads as written
   and which reopens exactly: `baseline-shift="3.5pt"` (pt, + = up),
-  `dx="0.25em"` and `letter-spacing="0.1em"` (em), `line-height="1.5"`
-  (a multiplier, as CSS's unitless `line-height`), `font-variant`,
-  `text-transform`, `text-rendering`, `xml:lang`, `transform` (the
-  tspan's scale, as a matrix), and `jas:style-name`, `jas:aa-mode`,
-  `jas:kerning-mode`, `jas:fractional-widths`, `jas:no-break`. On
-  import a bare `baseline-shift` number is user units (px), as
-  another application writes it, and a keyword or percentage is
-  not a tspan's numeric shift. Until 2026-10-19 both active ports'
+  `dx="0.25em"` and `letter-spacing="0.1em"` (em), `line-height="18"`
+  (points, a bare number; on the `<text>` itself `"18pt"`), `font-variant`,
+  `text-transform`, `text-rendering`, `xml:lang`, `transform` (as a
+  matrix), and `jas:style-name`, `jas:aa-mode`,
+  `jas:kerning-mode`, `jas:fractional-widths`, `jas:no-break`. Until 2026-10-19 both active ports'
   document writers and readers dropped all fourteen, in agreement,
   so Save and Copy/Paste lost them. The guards are
   `every_tspan_field_survives_a_save_and_reopen` (Rust; its literal
   names every field, so a new field does not compile until it
   round-trips), its Swift twin, and the cross-port cell
   `text_tspan_character_attrs` in `cross_language_commutativity.py`.
+  On import every `baseline-shift` of a `<tspan>` or a link in a
+  line becomes a number of points, + = up, in our own files too. A
+  bare number is user units (px): 4 gives 3. `super` is +0.575 and
+  `sub` is -0.575 of the size of the letters of the element that
+  says it. A percentage is of that same size, and so is `em`;
+  `calc()` is reckoned. The word may be in any letter case and may
+  come from a style. A bare 0 on a tspan is kept as the number 0;
+  `baseline`, `0%`, `0px` and what cannot be read give no shift
+  (null), and so does a sum that comes to nothing. Shifts of
+  tspans in one another add up, each reckoned at the size of the
+  one that says it; an inner tspan that says none has the outer's
+  amount unchanged, whatever its own size. A `dy` is taken off.
+  The size of the letters does not change on import. On the
+  `<text>` itself the value stays as written (`"50%"`, `"0.5em"`,
+  `"baseline"`), a word in small letters (`"super"`), and is not
+  added to a tspan's shift; an unknown word is dropped. On a
+  `<textPath>` it is the element's own shift, in points
+  (`"8.625pt"`); where the `<text>` says one too and the two are
+  added, a word, a percentage or `em` of the `<text>` is reckoned
+  at the size of the `<textPath>`. On a `<g>` round the text it
+  does nothing.
+
+### What another program's letters become
+
+"In our own form" means a text that is read as if our app had saved it
+(see `xml:space` above). For any other text, on opening:
+
+- **Baseline words.** No font is read, so on opening a file
+  `dominant-baseline` and `alignment-baseline` move the letters down
+  by a fixed part of their font size: middle 0.27, central 0.35,
+  mathematical 0.5, hanging 0.75, text-before-edge 0.9,
+  text-after-edge and ideographic -0.2 (up), any other word 0,
+  `text-top` and `text-bottom` too; `before-edge` (0.9) and
+  `after-edge` (-0.2) count in `alignment-baseline` alone. The
+  `dominant-baseline` of a `<text>` is added to the `y` of each of
+  its lines; a piece with another word, or with letters of another
+  size, gets the difference as its `baseline_shift` in points (+ is
+  up), and so do the letters of a `<text>` or a `<textPath>` that
+  says `alignment-baseline`. For a text on a path the
+  `dominant-baseline` is the `baseline_shift` of the element.
+- **A text without letters stays.** A `<text>` of the file that
+  has no letters (nothing in it, blanks alone that fall together,
+  an empty or a hidden `<tspan>`, a `<title>`) opens as a text all
+  the same, at its `x` and `y`, with its id, its size and its
+  paint, and with one tspan whose content is empty (an empty
+  `<tspan>` leaves its paint and its font there, not its place);
+  so does a `<text>` with an empty `<textPath>`. A line without
+  letters among others leaves none: where a `<text>` becomes
+  several texts, a place that holds no letter gives no text. Only
+  a `<use>` that is opened and names a `<text>` with nothing at
+  all in it (a comment is nothing) is not kept; with a blank, a
+  `<title>` or an empty `<tspan>` in it, or inside a group or a
+  `<symbol>` that is used, the empty text stays, and a live copy
+  stays live.
+- **A shift round a text on a path.** In another program's text on a
+  path, a `baseline-shift` said by the `<textPath>` or by a link
+  round it is the `baseline_shift` of the whole element, written in
+  points ("4.5pt"); one said by the `<text>` alone is kept there as
+  written ("6"), and where both say one the two are added, in
+  points. A tspan inside keeps its own shift alone, without the
+  element's added. Shifts of tspans and links in one another, in a
+  plain text and on a path, add up in the innermost.
+- **A step before the first letters.** In another program's plain
+  text, the `dx` and `dy` of the first letters are added to the
+  text's `x` and `y`, and no `dx` is kept; the first tspan's own
+  `dx` or `dy` replaces the text's, and of a list the first number
+  counts. Later in a line, a `dy` becomes the `baseline_shift` of
+  the letters after it (in points, + is up) until another step takes
+  it back; a `dx` there is not kept, and unless it is 0, or no letter
+  that is seen comes after it in the line, the notice names "custom
+  letter positions".
+- **A step inside a line.** A `dx` on a tspan inside a line is kept
+  only in a text that is in the form of our own files, and only as
+  one number in em. In every other text it is dropped, in em or in
+  px, and unless it is 0, or no letter that is seen comes after it in
+  the line, the notice on opening names it as "custom letter
+  positions". A text is another program's also when a
+  `direction` is said on it, in it or round it, `ltr` too, or when a
+  link in it says a `baseline-shift`. In another program's text a
+  `dx` on the first letters of a line moves the line and is not
+  named; in our own form the first tspan keeps its `dx` in em as a
+  field.
+- **Places for single letters.** Of a list in `x`, `y`, `dx` or `dy`
+  that places single letters, only the first number is kept. The
+  notice on opening names "custom letter positions" when a later
+  number would move a letter that is seen: every later `x`; a later
+  `y` that is not the `y` already in force, or that comes after a
+  `dy` other than 0, or stands in a line that is right to left or
+  anchored at its middle or end; a later `dx` or `dy` other than 0.
+  A number that an inner tspan replaces by its own, or that falls on
+  no letter, is not named.
+- **A `y` without an `x`.** A tspan with a `y` and no `x`, on
+  letters that are not the first of their line, stays in that line
+  and is only raised or lowered (a `baseline_shift`), because the
+  reader does not measure letters. In a line from left to right that
+  is anchored at its start nothing is lost. In a line with
+  `text-anchor` `middle` or `end`, or with `direction="rtl"`, or
+  where the tspan itself says another anchor, a browser anchors
+  those letters anew, and the notice on opening names "custom letter
+  positions", even where the `y` is the one already in force. On the
+  first letters a `y` is the place of the line and nothing is named.
+- **A hidden range.** On opening, a hidden range in a text that is
+  partly seen has fill none, and stroke none if the text has a
+  stroke, and it loses its own text-decoration; a text hidden whole
+  keeps its fill and has the visibility invisible.
+- **A faded range.** An `opacity` between 0 and 1 on a `<tspan>`, a
+  link or a `<textPath>` is not kept: its letters are drawn in full,
+  and the notice on opening names it as "blending". It is not named
+  where nothing painted stands in it (blanks without a text line,
+  hidden letters, `fill="none"`). An `opacity` of 0 there hides the
+  letters, and the opacity of the `<text>` itself is kept; neither is
+  named.
 
 ## Primitives
 
@@ -491,12 +658,24 @@ interact with tspans:
     to every letter: it sets the element's `fill`, clears every
     tspan's own `fill` override to inherit (`null`), and runs `merge`
     so adjacent tspans that differed only in fill collapse.
+    A fill colour chosen for a selection without an opacity
+    (`set_selection_fill` with no `opacity`) keeps the fill opacity
+    of each selected element; an element that had no fill gets 1. An
+    opacity that is given is taken.
   - **Colour edits and fill-opacity edits** (`invert`, `complement`,
     `grayscale`, and fill-opacity changes) act on each range's own
     colour: they transform the element's `fill` (when present) and
     each tspan's explicit paint override independently, leave
     explicit `"none"` overrides as `"none"`, apply identity omission
     against the transformed element `fill`, and run `merge`.
+    Grayscale on a selection works on whole channels from 0 to 255:
+    v = round(0.299 R + 0.587 G + 0.114 B), and red, green and blue
+    all become v. Invert (255 - c) and Complement (max + min - c)
+    work on whole channels too. The opacity stays. A colour that
+    comes out the same is not written. The fade edits the active
+    paint: `fill_opacity` sets the opacity of the fill when the fill
+    is on top, of the stroke when the stroke is, and never the other
+    one.
 
   For **stroke** on an object-selected `Text` (or `TextPath`):
   - **Stroke summary.** The same rule, over the ranges' effective strokes,
@@ -589,9 +768,8 @@ For each visual line, the layout records:
 - `ascent` = max of the measured ascent of every tspan fragment on
   the line.
 - `descent` = max of measured descents.
-- `line_height` = `(ascent + descent) * text.line_height_multiplier`
-  where the multiplier is the tspan's effective `line_height` or
-  the Text-level default (1.2 if neither is set).
+- `line_height` = the leading in points, or, where none is set
+  (Auto), 1.2 x the font size.
 
 Lines are positioned with baselines at cumulative `line_height`
 offsets from the element's top-left layout origin; the first
@@ -608,11 +786,15 @@ fragment on the line:
 2. For each character, place its glyph at the current cursor,
    advance the cursor by the measured character advance (which
    already includes `letter_spacing`).
-3. If the tspan has a non-identity `transform`, the glyphs render
-   through that transform in local coordinates, but the cursor
-   continues to advance as if the transform were identity (SVG
-   semantics — transform on a tspan does not push following
-   tspans).
+3. If the tspan has a non-identity `transform`, the glyphs render through that
+   transform in local coordinates, but the cursor continues to advance as if
+   the transform were identity (SVG semantics — transform on a tspan does not
+   push following tspans). A tspan's own transform has its origin at the point
+   on the baseline where the range begins, after its dx and raised by its
+   baseline shift: rotate(35) turns the range about that point, scale(3, 1)
+   stretches it to the right from there. It is not the origin of the element's
+   coordinates. The transform moves no other range. In a text of several lines,
+   and in an area text even of one line, it is not applied.
 
 ### Rotation
 
@@ -762,6 +944,15 @@ per-range `fill` writes from the Color panel (and the
 `set_character_attribute` op with `attribute: "fill"`). The panel
 does not need special cases per attribute.
 
+**A range that is none.** `set_character_attribute` changes nothing,
+and reports no error, when its range is not one of the text: when
+`char_start` is greater than `char_end`, or `char_end` is greater
+than the number of letters. The range is neither turned round nor
+cut to the text. Letters are counted here as Unicode code points,
+not as what looks like one letter. A `char_start` or `char_end` that
+is missing or is no whole number of 0 or more (-1, 1.5, "2") counts
+as 0.
+
 ## Touch Type tool (cross-reference)
 
 Touch Type (see `TOOLS.md`) uses tspans to persist per-glyph
@@ -780,6 +971,8 @@ transforms:
   its own solo tspan, preserving all surrounding attribute values.
 - Attribute writes (baseline_shift, rotate, scales, dx) go through
   the per-range algorithm above on the glyph's one-character range.
+  (The tool is not built yet, and a tspan has no field for the
+  scales; see *Data model*.)
 - When all touch-type attributes on a solo tspan have returned to
   identity, the next commit's `merge` collapses it back into its
   neighbours.

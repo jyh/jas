@@ -95,14 +95,13 @@ fields, composed onto the original as it is drawn (§3):
 - **Opacity, blending mode, mask**: the instance's own, over the original's. A
   mode blends what the instance draws once, as a whole (transcripts/OPACITY.md,
   Blending).
-- **Transform** (P4, Fork F2 — to be wired): the per-instance affine. Final
+- **Transform**: the per-instance affine. Final
   geometry composes **`common.transform ∘ instance.transform ∘ (the original as it
   stands, its own transform included)`** (REFERENCE_GRAPH.md §4). `common.transform` is the element-level
   placement the move tool already mutates (and that Make Instance's offset rides
   on); `instance.transform` is the *parametric* override (mirror/scale a single
-  instance while the master stays put). Wiring it is a cross-language
-  divergence-risk task (eval is currently transform-free for all kinds) and is
-  deferred to P4 with its own fixtures.
+  instance while the master stays put). It is in use: `set_instance_transform`
+  sets it, and the file keeps it (SVG_FILE.md).
 - **Deeper overrides** (per-child property overrides) are out of scope for now;
   paint + transform satisfy the requirement's "adjusting individual instances
   independently."
@@ -144,12 +143,84 @@ store is non-empty (mirroring `print_preferences`):
   `test_fixtures/svg_symbols/live_uses.json`. A target that takes its paint from each use, a
   `<symbol>`, or one in a `<defs>` below the root is opened at import as the
   shapes it draws, each wearing what its use wears; a definition only such uses
-  name is not a master, and nothing in it is held by the document, so a use of
+  name is not a master (a `<use>` that is left out for its language or extension is
+  no such use), and nothing in it is held by the document, so a use of
   that is opened too. So is a use of a group at the top of the page, which
   becomes a layer: no copy resolves a layer's own id. `x` and `y` on a `<use>` are the innermost step of its
   transform, a percentage being one of the drawing it stands in. Copies stay live
   32 deep; deeper ones are opened, as far as 100 deep and 100,000 elements a
   file, and past that nothing is drawn.
+
+  **What an opened `<use>` becomes.** A `<use>` that is opened is a group round
+  what it draws, with the id and the transform of the use, its `x` and `y`
+  innermost. Where that group holds one thing alone, the two are one element: it
+  has the id of the use, the name of the thing and both transforms, that of the
+  use first, and wears what either says; where the thing is again a group with
+  one child the same goes on inward, and it ends at the first two that cannot be
+  joined. They stay two where the thing has a transform in CSS or a
+  `transform-origin` of its own; where both say an opacity, a blend mode, a
+  clip, a mask or a `display`; where the outer one fades, clips or masks a thing
+  that blends; where the outer one has a clip or a mask and the thing a
+  transform; where the outer one says `isolation`; and where the thing is a
+  child of a group that has a `<title>`, or of a link. A `<use>` that draws
+  several things is one group, and a group with one child further in, beside
+  other things, stays. A group that is left at the top of the page is a layer.
+  An `isolation` on a single shape is dropped. Groups that no `<use>` opened are
+  never joined so.
+
+  **A `<use>` and the `<symbol>` it opens are ONE group, not two:** the group of
+  the symbol is the one thing that the group of the use holds. That one group
+  has the id of the use, the transform of the use with its `x` and `y`, and
+  behind them the place and the scale of the symbol, and it wears the symbol's
+  edge as its mask and the fade of the use. They stay two only by the rule
+  above: where the use has a clip or a mask, or where both say an opacity. So a
+  use of a symbol that has a `viewBox` and one shape in it is, at the top of the
+  page, a layer with that shape in it, and no group between. (A symbol that
+  opens as a plain `<g>` with one shape joins on inward: the shape itself has
+  the id of the use.)
+
+  **An inner `<svg>` is the last that joins.** The use and the groups round the
+  `<svg>` become one with the group that the `<svg>` opens as: that group has
+  the id of the use, their transforms and behind them the place and the scale of
+  the `<svg>`, and wears its edge as a mask unless `overflow` leaves the edge
+  out. There the joining ends: the group stays round what it holds, also round a
+  single shape or a single group, which keeps only the transform it says itself,
+  and also where the `<svg>` has no `viewBox` and no place and its group does
+  nothing. An inner `<svg>` counts as a thing with a transform, so it does not
+  join a use or a group that has a clip or a mask. At the top of the page the
+  group is a layer, and the layer has the transform.
+
+  **What an opened `<symbol>` becomes.** An opened `<symbol>` is a group (one
+  with that of its `<use>`, see above), which carries the place and the scale (and
+  the cut at its edge, if it cuts), when the symbol has a `viewBox`, an `x` or a `y`; when it or its
+  `<use>` gives a width or a height and it either cuts (its `overflow` is not
+  `visible` or `auto`) or holds something measured in percent; or when something
+  in it crosses its edge and is cut. This group stays even round a single shape,
+  which then has no transform but the one it says itself. At the top of the page
+  it is a layer. Any other symbol is a plain `<g>`. **Its edge** is a mask, as
+  that of an inner `<svg>` is (ARCH.md, *The laws of opening a file*). It is
+  there, also when nothing crosses it, as soon as the symbol has a `viewBox`, an
+  `x` or a `y`, or it or its `<use>` gives a width or a height; a `<symbol>`
+  with none of these has it only where a shape crosses the edge, and an `x` or
+  `y` on the `<use>` does not count. `overflow` `visible` or `auto` leaves it
+  out.
+
+  **An original that is not seen.** By `display`: a foreign `<use>` of an
+  original with `display="none"` stays live if it would otherwise, and is itself
+  invisible. `display="none"` on something round the original changes nothing:
+  the `<use>` stays live if it would otherwise. By `visibility`: an original
+  that says it itself, on it or on a shape in it, is opened: `hidden` or
+  `collapse` gives the shape as an invisible one, `visible` gives it shown even
+  where the use says hidden; `inherit` counts as not said. A use that is hidden
+  itself, of an original that says nothing of it, stays live and is invisible. A
+  `<use>` that is not hidden, of an original that is hidden by the `visibility`
+  of something round it, is opened as the shapes it draws, and they are visible;
+  where both are hidden so, it stays live.
+
+  **A group that holds an opened `<use>`.** A group that holds a `<use>` which
+  had to be opened is not an original for live copies: a `<use>` of that group,
+  or of that `<use>`, is opened as well, even where both places give the same
+  look. In a `<defs>` such a group is not kept as a master.
 - **binary:** `doc.symbols` is added to the positional document array (after the
   existing fields), emitted as a (possibly empty) element array.
 
@@ -223,8 +294,9 @@ artboard they stand on, each goes exactly as far as it is asked to, a copy and i
 original among them: the pair keeps together. A copy whose original moves with it
 gives back what the original brings it. With the original going by `d` and the
 copy by `c`, each as its own parent sees it, the copy's transform `T` becomes
-`c · T · d⁻¹`; where the copy is only elsewhere, and both go alike, that is `T` as
-it was. A copy that moves alone takes the move on its transform, and an original
+`c · T · I · d⁻¹ · I⁻¹`, where `I` is the copy's own instance transform; where it
+has none, that is `c · T · d⁻¹`, and where the copy is only elsewhere, and both go
+alike, that is `T` as it was. A copy that moves alone takes the move on its transform, and an original
 that moves alone changes no copy's transform. Pinned by the `originals_and_copies`
 cases of `test_fixtures/operations/move_transform_aware.json`.
 

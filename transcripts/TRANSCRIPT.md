@@ -433,9 +433,9 @@ Let’s add support for the pencil tool. You can see the tool highlighted in the
 
 Layers and elements can be locked, which means they cannot be selected. Add a flag to each element that indicates whether it is locked. Add a Lock item to the Object menu, which locks the elements in the selection (and deselects them). Add an “Unlock All” item to the Object menu that unlocks all elements.
 
-After “Unlock All”, the current selection is cleared, and all of the newly unlocked elements are selected.
+After “Unlock All”, the current selection is cleared, and all of the newly unlocked elements are selected. [Not so today: Unlock All leaves the selection as it was. SELECTION.md, Lock / Unlock.]
 
-When a Group is locked, all elements in the Group are locked. When a Group is unlocked, all elements in the Group are unlocked.
+When a Group is locked, all elements in the Group are locked. When a Group is unlocked, all elements in the Group are unlocked. [Today only the Group holds the flag: what is in it is locked because the Group is, and an element that was locked by itself stays so. SELECTION.md, Lock / Unlock.]
 
 # Grouping
 

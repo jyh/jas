@@ -17,12 +17,12 @@ scale_options:
     - Transform Objects / Transform Patterns: shown disabled to
       mirror the canonical Scale dialog (objects always transform;
       pattern fills are not yet supported).
-    - Preview: when on, the canvas re-renders live with the
-      dialog's current values applied (no document mutation
-      until OK).
+    - Preview: when on, the canvas re-renders live with the dialog's current
+      values applied (the operation is applied to the document itself and taken
+      back on Cancel; only OK makes the undo step).
 
     Reset restores defaults without committing. Cancel discards
-    edits and any preview overlay (the reference point set by an
+    edits and takes the preview back (the reference point set by an
     Alt-click is NOT reverted). OK writes all values to
     state.scale_* and runs doc.scale.apply on the selection. Copy
     runs doc.scale.apply with copy=true, applying the

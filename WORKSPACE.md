@@ -60,11 +60,11 @@ A `WorkspaceLayout` combines both layers into a single persistable unit.
 | Type | Description |
 |------|-------------|
 | `DockId` | Stable numeric identifier for a dock. |
-| `DockEdge` | `Left`, `Right`, or `Bottom` — which window edge an anchored dock attaches to. |
+| `DockEdge` | `Left`, `Right`, or `Bottom` — which window edge an anchored dock attaches to. In the JSON of a layout and in its operations they are `left`, `right`, `bottom`. |
 | `PanelKind` | `Layers`, `Color`, `Stroke`, `Properties`. |
 | `PanelGroup` | A stack of tabbed panels with an active index, collapsed state, and optional fixed height. |
 | `Dock` | A vertical stack of panel groups: id, groups, collapsed, auto\_hide, width, min\_width. |
-| `FloatingDock` | A `Dock` plus x/y screen position. |
+| `FloatingDock` | A `Dock` plus x/y screen position. In JSON `{"x": …, "y": …, "dock": {…}}`: the dock is an object of its own beside the two numbers. |
 | `GroupAddr` | Address of a group: dock\_id + group index. |
 | `PanelAddr` | Address of a panel: group address + panel index within the group. |
 
@@ -76,7 +76,7 @@ The top-level layout structure combining both layers:
 |-------|------|-------------|
 | `version` | int | Format version (currently 3). Mismatched versions are rejected on load. |
 | `name` | string | Layout name. Always `"Workspace"` for the working copy. |
-| `anchored` | list of (DockEdge, Dock) | Docks snapped to window edges. |
+| `anchored` | list of a DockEdge and a Dock | Docks snapped to window edges. In JSON each is an object with two names, `{"edge": "right", "dock": {…}}`, never a pair in a list. |
 | `floating` | list of FloatingDock | Free-floating docks, each with an `x`, `y` in the pane area's frame (see *Floating dock positions*). |
 | `hidden_panels` | list of PanelKind | Panels not currently visible. |
 | `z_order` | list of DockId | Z-order for floating docks, back to front. |
@@ -305,6 +305,12 @@ window.
   title bar, the only handle that moves it, stays inside the pane area. A
   drop with the pointer over the menubar places the dock at the top of the
   pane area.
+* **How far back.** `clamp_floating_docks` brings every floating dock and
+  every pane back so that 50 px stay in view. A floating dock: x =
+  max(min(x, W − 50), 50 − width), y = max(min(y, H − 50), 0). A pane: x =
+  min(max(x, 50 − width), W − 50), y = min(max(y, 50 − height), H − 50). W
+  and H are the viewport. Where the two bounds cross (W + width under 100,
+  say), the one that the formula applies last wins.
 
 The snap band (*Snapping onto an edge*) is measured against the window.
 The pane area is flush with the window on the left, right and bottom, so

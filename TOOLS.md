@@ -691,7 +691,7 @@ polyline into a piecewise cubic Bezier spline.
 
 | Parameter | Value | Description |
 |-----------|-------|-------------|
-| `FIT_ERROR` | 4.0 px | Maximum allowed deviation from sampled points |
+| `FIT_ERROR` | 4.0 | The bound for the SQUARE of the distance from the sampled points: 2 pt |
 | `MAX_ITERATIONS` | 4 | Newton-Raphson reparameterization iterations |
 
 **Algorithm steps:**
@@ -699,21 +699,32 @@ polyline into a piecewise cubic Bezier spline.
 1. **Compute endpoint tangents.** The left tangent at the first point is
    the direction from point 0 to point 1. The right tangent at the last
    point is the direction from the last point to the second-to-last point.
+   If the first two points are on one place, the left tangent is zero and
+   the first control point lies on the first point; if the last two are on
+   one place, the right tangent is zero and the last control point lies on
+   the last point. Doubled points are not taken out before the fit.
 
 2. **Fit a single cubic Bezier** to the full point range using least-squares
    with chord-length parameterization.
 
-3. **Check maximum error.** Walk all sampled points, compute the distance
-   to the fitted curve at their parameterized positions. If the maximum
-   error is within `FIT_ERROR`, accept the segment.
+3. **Check maximum error.** Walk all sampled points and compute the SQUARE
+   of the distance to the fitted curve at their parameterized positions.
+   The fit goes by squares, as in the listing of 1990: a segment is
+   accepted when the greatest squared distance is below the error E (so E
+   = 8 allows about 2.8 points, E = 4 allows 2). `FIT_ERROR` is this E:
+   it is not squared again before it is compared. If it is not, but is
+   below E times E, the parameters are refined by Newton and the segment
+   is fitted again, up to 4 times, and accepted as soon as it is below E.
+   Else it is split at the point of the greatest distance, the last one of
+   equals. This holds for the Pencil (E = 4), Smooth (E = 8) and the
+   Paintbrush.
 
-4. **Reparameterize.** If the error exceeds the threshold but is within
-   a reasonable bound, use Newton-Raphson to refine the parameter values
-   (up to `MAX_ITERATIONS` times) and re-fit. If the refined fit is
-   within `FIT_ERROR`, accept.
+4. **Reparameterize**, where step 3 says so: Newton-Raphson refines the
+   parameter values, at most `MAX_ITERATIONS` (4) times, with a new fit
+   after each.
 
-5. **Split and recurse.** If the error still exceeds the threshold, split
-   at the point of maximum error. Compute the tangent at the split point
+5. **Split and recurse**, where step 3 says so, at the point of the
+   greatest distance. Compute the tangent at the split point
    (using the adjacent points), then recursively fit the left and right
    halves independently.
 
@@ -731,7 +742,7 @@ for each segment:
 ```
 
 The resulting Path element has:
-- **Stroke:** 1 px black (`Color(0, 0, 0)`, width 1.0)
+- **Stroke:** the stroke that the panels show; on a first start black, 1 pt
 - **Fill:** none
 
 ### Edge cases
@@ -1033,7 +1044,8 @@ Creates Rect elements by press-drag-release.
 | Release | Create a Rect element. Coordinates normalized so `x, y` is top-left and `width, height` are positive. |
 | Shift-drag | Constrain to 45-degree angles |
 
-Created rectangles have a 1 px black stroke and no fill.
+Created rectangles take the fill and the stroke that the panels show. On
+a first start these are a white fill and a black stroke of 1 pt.
 
 ### Overlay
 
@@ -1064,7 +1076,8 @@ Creates Rect elements with rounded corners by press-drag-release.
 | Shift-drag | Constrain to 45-degree angles |
 
 Zero-size drags (width or height = 0) are rejected. Created rectangles
-have a 1 px black stroke and no fill.
+take the fill and the stroke that the panels show. On a first start these
+are a white fill and a black stroke of 1 pt.
 
 ### Overlay
 
@@ -1100,7 +1113,8 @@ remaining vertices are computed from the circumscribed circle:
 5. Generate `n` vertices at equal angular intervals starting from the
    press point.
 
-Created polygons have a 1 px black stroke and no fill.
+Created polygons take the fill and the stroke that the panels show. On a
+first start these are a white fill and a black stroke of 1 pt.
 
 ### Overlay
 
@@ -1132,8 +1146,9 @@ bounding box.
 | Release | Create a Polygon element with `2 * STAR_POINTS` vertices |
 | Shift-drag | Constrain to 45-degree angles |
 
-Zero-size drags (width or height = 0) are rejected. Created stars have
-a 1 px black stroke and no fill.
+Zero-size drags (width or height = 0) are rejected. Created stars take
+the fill and the stroke that the panels show. On a first start these are
+a white fill and a black stroke of 1 pt. (So does an ellipse.)
 
 ### Star geometry
 
@@ -1325,6 +1340,11 @@ Result: [MoveTo(exit_point)] + [exit_cmd] + [commands after exit]
 The `ClosePath` command is removed, converting the closed path to an open
 one.
 
+When a closed path is cut open, the line back to its start is written only
+where the close draws a side, that is where the last point is not already
+the first. So the `LineTo(original_start)` above is left out where it
+would have no length.
+
 ### Small path deletion
 
 Before splitting, the tool checks the path's bounding box. If both the
@@ -1369,7 +1389,7 @@ Only selected, unlocked Path elements are affected. Non-path elements
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `SMOOTH_SIZE` | 100.0 pt | Radius of the circular influence region |
-| `SMOOTH_ERROR` | 8.0 pt | Maximum deviation allowed during curve re-fitting; higher values produce fewer, smoother segments |
+| `SMOOTH_ERROR` | 8.0 | The bound for the SQUARE of the deviation during curve re-fitting (about 2.8 pt); higher values produce fewer, smoother segments |
 | `FLATTEN_STEPS` | 20 | Number of line segments used to approximate each Bezier curve during flattening |
 
 ### Interaction
@@ -1467,8 +1487,8 @@ geometric continuity.
 These points are passed to `fit_curve()`, which implements the **Schneider
 algorithm** ("An Algorithm for Automatically Fitting Digitized Curves",
 Graphics Gems I, 1990) — the same algorithm used by the Pencil Tool. The
-key parameter is `SMOOTH_ERROR` (8.0), the maximum allowed deviation
-between the fitted curve and the input points. Because this tolerance is
+key parameter is `SMOOTH_ERROR` (8.0), the bound for the square of the
+deviation between the fitted curve and the input points. Because this tolerance is
 substantially more generous than the Pencil Tool's `FIT_ERROR` (4.0), the
 fitter typically produces fewer Bezier segments than the original commands.
 That reduction in segment count is the simplification.

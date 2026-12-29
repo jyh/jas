@@ -140,6 +140,12 @@ lines, wherever the drag ends.
    to a command range `[c0..c1]` via `cmd_map`. The piece's MoveTo is
    never replaced: a range that begins at the piece's first point
    begins with the command after the move.
+   **Turn the drag if it runs against the path.** When `exit_idx`
+   is smaller than `entry_idx`, the points of the drag buffer are
+   put in the reverse order. Only then comes step 4. So the same
+   points drawn forwards or backwards give the same path, and the
+   path keeps its direction. This holds for every piece, a closed
+   one too.
 4. Prepend the start-point of the piece's command `c0` to the drag
    buffer (seamless splice; mirrors Smooth § Algorithm step 4).
 5. Run `fit_curve(buffer, fit_error)` using the
@@ -196,6 +202,13 @@ new paths. To rebrush an existing path, use the Brushes panel.
 - **Drag returning near the entry point** (`entry_idx ≈
   exit_idx`). Replacement range is a single point; fit-output
   degenerate. Abort and commit nothing.
+- **Press and release on one command.** When the flat points
+  nearest to the press and to the release belong to the same
+  command of the path (one line or one curve), the edit is
+  abandoned: nothing is written and there is no undo step. The
+  first point of a piece belongs to its move, not to its first
+  line or curve: an edit that begins or ends there does go, even
+  along a single curve.
 - **No selection under press.** Alt has no effect; gesture
   degrades silently to normal draw mode.
 - **Alt released mid-drag in `edit` mode.** Mode was locked in at

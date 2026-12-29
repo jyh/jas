@@ -16,14 +16,20 @@ Bezier spline via the Schneider curve-fit algorithm.
 - **Drag** — pushes each intermediate position into the buffer.
 - **Release** — pushes the final position, then runs
   `fit_curve(points, FIT_ERROR)` and appends the resulting
-  path to the document. FIT_ERROR is 4.0 by default.
+  path to the document. FIT_ERROR is 4.0 by default. The release
+  mostly comes at the place of the last move, so the last two
+  points are mostly equal. Both stay in the buffer: do not take
+  one out. The curve then has no direction at its end, and its
+  last control point lies on the end point (TOOLS.md, *Curve
+  fitting*).
 - **Escape** — cancels the drag, clearing the buffer without
   committing.
 
 ## Fit-error parameter
 
-`FIT_ERROR` is the maximum allowed RMS distance (in pt) between
-the fitted curve and the sampled polyline. Smaller values
+`FIT_ERROR` bounds the SQUARE of the greatest distance between the
+fitted curve and the sampled points: 4.0 allows 2 pt (TOOLS.md,
+Pencil Tool). Smaller values
 produce more segments that track the user's wiggles closer;
 larger values produce fewer, smoother segments. 4.0 matches
 the common default for vector-illustration pencil tools.
