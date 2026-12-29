@@ -227,7 +227,7 @@ private func disjointRects() -> Model {
     #expect(topChildrenCount(m) == 2)
 }
 
-/// JYH's ruling of 2026-12-29: Trim leaves the shape in front as it is, and
+/// The ruling of 2026-12-29: Trim leaves the shape in front as it is, and
 /// Merge does where it merges with nothing: a circle stays a circle, and a
 /// line, which encloses nothing, is not lost. Twin of Rust
 /// `trim_and_merge_leave_the_frontmost_as_the_element_it_is`.

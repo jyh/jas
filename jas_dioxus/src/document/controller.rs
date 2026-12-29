@@ -7004,7 +7004,7 @@ mod tests {
         assert_eq!((&a.d, a.fill_rule), (&b.d, b.fill_rule));
     }
 
-    /// JYH's ruling of 2026-12-29: Trim leaves the shape in front as it is.
+    /// The ruling of 2026-12-29: Trim leaves the shape in front as it is.
     /// It was flattened with the others, so a circle came back as a polygon of
     /// short sides, and a line, which encloses nothing, was lost altogether.
     #[test]
@@ -7028,7 +7028,7 @@ mod tests {
                 model.edit_document(doc);
                 Controller::apply_destructive_boolean(&mut model, op, &BooleanOptions::default());
                 assert_eq!(top_children_count(&model), 2, "{op}");
-                assert!(model.document().get_element(&vec![0, 0]).is_some_and(|e| *e != back), "{op}: the back one is cut");
+                assert!(model.document().get_element(&vec![0, 0]).is_some_and(|e| *e != back), "{op}: the back one is written anew");
                 assert_eq!(model.document().get_element(&vec![0, 1]), Some(front), "{op}");
                 assert_eq!(model.document().selection.len(), 2, "{op}: both stay selected");
             }
@@ -10870,7 +10870,7 @@ mod preservation_law_tests {
         );
     }
 
-    /// JYH's ruling of 2026-12-29: Expand writes ONE path, as the plain click
+    /// The ruling of 2026-12-29: Expand writes ONE path, as the plain click
     /// does, so it is 1 -> 1 and keeps everything the compound wore, the id
     /// too. Until then each of the two rings became a polygon with a new id.
     #[test]

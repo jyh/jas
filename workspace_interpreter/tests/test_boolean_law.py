@@ -1124,6 +1124,8 @@ def test_expand_compound_shape_of_two_rings_is_one_path_that_keeps_its_identity(
     expand_compound_shape(model)
     out = _only_child(model)
     assert isinstance(out, Path)
+    assert out.fill_rule is FillRule.EVENODD
+    assert out.bounds() == (-1.0, -1.0, 17.0, 12.0), "both bars and the stroke"
     assert out.id == "cs-1"
     assert out.opacity == 0.25
     assert out.blend_mode is BlendMode.MULTIPLY

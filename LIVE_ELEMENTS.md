@@ -72,7 +72,7 @@ the seam the future named-parameter schema (§6) hangs off.
   `common.id` so *its* downstream references stay live; the evaluated output is
   addressed through that node, not as N independently-referenceable elements
   (sub-element identity is the frontier, §4). (Output may be multi-element — see L6.
-  The separate, identity-*dropping* `expand` verb is the only path that materializes
+  The separate `expand` verb is the only path that materializes
   output as document elements; `CompoundShape::expand` gives ONE element, a path when
   there are several rings, so it hands on its own `common`, id and all.)
 - **Where `context` actually lives (row CV, 2026-09-01).** The ambient context is

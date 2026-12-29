@@ -336,6 +336,19 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
     #expect(b.transform == cs.transform, "transform stays nil-means-keep as before")
 }
 
+/// Least and greatest x of each subpath, to a billionth, from the left.
+private func barSpans(_ d: [PathCommand]) -> [[Double]] {
+    var out: [[Double]] = []
+    for c in d {
+        switch c {
+        case .moveTo(let x, _): out.append([x, x])
+        case .lineTo(let x, _): out[out.count - 1] = [min(out.last![0], x), max(out.last![1], x)]
+        default: break
+        }
+    }
+    return out.map { $0.map { ($0 * 1e9).rounded() / 1e9 } }.sorted { $0[0] < $1[0] }
+}
+
 // MARK: - `CompoundShape.expand` — §3.6's "Compound Shape EXPAND" row
 
 /// Two rings that lie apart are still ONE element, a path, wearing everything
@@ -351,8 +364,7 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
     }
     // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars, where the
     // operands' own translate(3, 4) shows them.
-    let starts = p.d.compactMap { c -> Double? in if case .moveTo(let x, _) = c { return x }; return nil }
-    #expect(starts.sorted() == [3, 13], "one subpath for each bar, got \(starts)")
+    #expect(barSpans(p.d) == [[3, 8], [13, 18]])
     #expect(p.fillRule == .evenodd)
     #expect(p.fill == cs.fill)
     #expect(p.stroke == cs.stroke)
@@ -406,9 +418,7 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
             let (minX, _, maxX, _) = bbox(p.points)
             #expect(abs(minX - 3) < 1e-9 && abs(maxX - 18) < 1e-9)
         case (.exclude, .path(let p)?):
-            let starts = p.d.compactMap { c -> Double? in
-                if case .moveTo(let x, _) = c { return x }; return nil }
-            #expect(starts.sorted() == [3, 13], "one subpath for each bar, got \(starts)")
+            #expect(barSpans(p.d) == [[3, 8], [13, 18]])
         default:
             Issue.record("\(op) gave \(kids)")
         }
