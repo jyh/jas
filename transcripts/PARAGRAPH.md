@@ -96,7 +96,10 @@ Widget ID suffix conventions used in this document:
   not like CSS): it breaks as early as if it did not hang. A line
   set to the right ends on the right margin with either indent,
   and a centred one stands in the middle between its moved start
-  and that margin. In a list the first-line indent is passed over.
+  and that margin. A justified one is stretched from its moved start
+  to that margin, with either indent. (Until 2026-12-29 an indented
+  one ran over the margin by the indent in the web and Windows
+  apps, and a hanging one ended short of it in every app.) In a list the first-line indent is passed over.
   It counts for the first line of a paragraph marker alone, not
   for a line after a line end inside the same marker.
 

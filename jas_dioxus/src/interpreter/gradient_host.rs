@@ -263,19 +263,31 @@ fn map_member_gradients(model: &mut Model, fill_on_top: bool, f: &dyn Fn(Gradien
 /// panel scope (the role `stroke_host::live_values` plays for Stroke). A
 /// uniform gradient reads as itself; a solid/none selection reads as the seed
 /// its first edit will promote from. Nothing selected returns nothing, so the
-/// store's panel stands. A mixed selection returns only `stops`, the first
+/// store's panel stands. A mixed selection shows each field its members share
+/// and a blank where they differ (ruled 2026-12-29), but for `stops`, the first
 /// member's (GRADIENT.md §Multi-selection: the slider shows them and the stop
-/// combos edit them); its other fields stand as the store holds them. `stops`
-/// is the YAML's shape, the one [`stops_from_json`] parses back.
+/// combos edit them). `stops` is the YAML's shape, the one [`stops_from_json`]
+/// parses back.
 pub fn live_values(doc: &Document, fill_on_top: bool) -> serde_json::Map<String, Value> {
     let mut m = serde_json::Map::new();
     let g = match selection_gradient(doc, fill_on_top) {
         SelectionGradient::Empty => return m,
         SelectionGradient::Mixed => {
-            m.insert("preview_state".into(), json!(false));
-            if let Some(first) = first_member_gradient(doc, fill_on_top) {
-                m.insert("stops".into(), stops_to_json(&first.stops));
+            for es in &doc.selection {
+                let Some(elem) = doc.get_element(&es.path) else { continue };
+                crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
+                    let own = panel_values(&member_gradient(leaf, fill_on_top));
+                    if m.is_empty() {
+                        m = own;
+                        return;
+                    }
+                    for (k, v) in m.iter_mut().filter(|(k, v)| *k != "stops" && own[*k] != **v) {
+                        // A choice by name has no null: its blank is the empty word.
+                        *v = if own[k].is_string() { "".into() } else { Value::Null };
+                    }
+                });
             }
+            m.insert("preview_state".into(), json!(false));
             return m;
         }
         // `preview_state`: the panel shows a SEED when the active attribute is
@@ -1168,6 +1180,24 @@ mod tests {
         assert!(!apply_render_key(&mut m, true, "gradient_angle", &json!("45")), "a refused value writes nothing");
     }
 
+    /// Each field by itself: what the members share, and a blank where they
+    /// differ. Swift twin: `aMixedSelectionShowsWhatItsMembersShare`.
+    #[test]
+    fn a_mixed_selection_shows_what_its_members_share() {
+        let mut m = model_with(vec![graded(None, RED, BLUE), graded(None, BLUE, RED), rect(Some(RED))], &[0]);
+        for (k, v) in [("gradient_angle", json!(30.0)), ("gradient_method", json!("smooth")), ("gradient_dither", json!(true))] {
+            assert!(apply_render_key(&mut m, true, k, &v));
+        }
+        select(&mut m, &[0, 1]);
+        let shown = |m: &Model| { let mut v = live_values(m.document(), true); v.remove("stops"); Value::Object(v) };
+        assert_eq!(shown(&m), json!({"type": "linear", "angle": null, "aspect_ratio": 100.0, "method": "",
+                                     "dither": null, "stroke_sub_mode": "within", "preview_state": false}));
+        assert!(apply_render_key(&mut m, true, "gradient_type", &json!("radial")));
+        select(&mut m, &[1, 2]);
+        assert_eq!((shown(&m)["type"].clone(), shown(&m)["angle"].clone()), (json!(""), json!(0.0)),
+                   "a member without a gradient counts as its seed, a linear one");
+    }
+
     /// The slider and the stop combos on a MIXED selection start from the FIRST
     /// member's stops, and a commit overwrites the others' stops (and only
     /// their stops: their angle and the rest stay theirs).
@@ -1275,17 +1305,15 @@ mod tests {
     /// Nothing selected, or a mixed selection, contributes NOTHING, so the
     /// panel keeps the store's values exactly as the web sync leaves them.
     #[test]
-    fn live_values_are_empty_with_no_selection_and_only_the_first_stops_when_mixed() {
+    fn live_values_are_empty_with_no_selection_and_the_first_stops_when_mixed() {
         assert!(live_values(model_with(vec![rect(Some(BLUE))], &[]).document(), true).is_empty());
         let mut m = model_with(vec![rect(Some(BLUE)), rect(Some(RED))], &[0]);
         assert!(apply_render_key(&mut m, true, "gradient_type", &json!("radial")));
         select(&mut m, &[0, 1]);
         assert!(matches!(selection_gradient(m.document(), true), SelectionGradient::Mixed));
         // GRADIENT.md §Multi-selection: the slider shows the first element's
-        // stops; every other field stands as the store holds it, except that a
-        // mixed selection is not a seeded preview (the web sets it false too).
+        // stops, and a mixed selection is not a seeded preview.
         let v = live_values(m.document(), true);
-        assert_eq!(v.keys().collect::<Vec<_>>(), vec!["preview_state", "stops"]);
         assert_eq!(v["preview_state"], json!(false));
         assert_eq!(stops_from_json(&v["stops"]), Some(fill_gradient(&m, 0).unwrap().stops.clone()));
     }

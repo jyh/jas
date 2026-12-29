@@ -559,19 +559,21 @@ dashes away. So:
   strokes dashed `3 1` and `5 2` stay so, and a plain one stays plain and
   keeps the flag for the dashes it may get. A dash edit leaves each stroke
   its own flag, and the panel its own.
-- **Several elements with different strokes** show the first one's, in every
-  field, and a dash edit gives each of them the whole pattern. The first is
-  the one selected first; a group without members is passed over. A group shows
-  its first painted member that has a stroke. Where the first is a text, the
-  panel shows that text by the next rule; a text further on changes nothing
-  that is shown.
-- **A text whose ranges have different strokes** shows what its ranges share,
-  one property at a time (`TSPAN.md`). A range without letters is none, and a
-  text without letters shows its own stroke. Where one range has a stroke and
-  another none, every field but the six lengths is blank. The box and the anchors are blank where
-  two ranges differ, and a click on a blank box ticks it. The six lengths show
-  the pattern when every range has the same one. When they do not, the lengths
-  stay the panel's own: those are what a dash edit gives every range.
+- **Strokes that differ show what they share**, one field at a time, and a
+  field in which they differ is blank: a 5 pt and a 1 pt line with round
+  caps show Round Cap and no weight. (Until 2026-12-29 several elements
+  showed the first one's stroke in every field.) The strokes are those of
+  every selected element. A group's members count each for itself, so a
+  group shows what its members show when they are selected; a group without
+  members is none. So do the ranges of a text (`TSPAN.md`): a range without
+  letters is none, and a text without letters shows its own stroke. Where
+  one has a stroke and another has none, every field is blank.
+- **A blank field changes nothing until it is used.** A weight typed into it
+  goes to every stroke. A click on a blank box ticks it. The six lengths are
+  compared one by one, and while the box is blank they are disabled, as they
+  are when it is unticked. A dash edit gives every stroke the whole pattern:
+  the lengths shown, the panel's own for a blank first dash or gap, and none
+  for a blank further one.
 - A dash edit takes the fields that the user did not touch **as the panel
   shows them**, never from what the panel had stored before. This holds
   for the Dashed Line box as well: it writes the opposite of what it

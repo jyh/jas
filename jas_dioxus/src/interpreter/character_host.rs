@@ -745,11 +745,24 @@ pub fn format_style_name(font_weight: &str, font_style: &str) -> String {
 /// element carries no transform. Since a toggle writes the NEGATION of what
 /// it reads, that stale key also turns the next All Caps into a dead click.
 /// It is W2b-7's law again (`paragraph_host::live_values`).
+///
+/// Several texts show what they share (ruled 2026-12-29); an element that is no
+/// text is passed over.
 pub fn live_values(doc: &crate::document::document::Document) -> ShownValues {
-    doc.selection.first()
-        .and_then(|es| doc.get_element(&es.path))
-        .and_then(character_attrs_of)
-        .map_or_else(ShownValues::new, |a| shown_values(&a))
+    doc.selection.iter()
+        .filter_map(|es| doc.get_element(&es.path))
+        .filter_map(character_attrs_of)
+        .map(|a| shown_values(&a))
+        .reduce(shared_values)
+        .unwrap_or_default()
+}
+
+/// What two of them share: a field that differs is null, and a button is off.
+fn shared_values(mut all: ShownValues, own: ShownValues) -> ShownValues {
+    for (k, v) in all.iter_mut().filter(|(k, v)| own[*k] != **v) {
+        *v = if own[k].is_boolean() { false.into() } else { serde_json::Value::Null };
+    }
+    all
 }
 
 /// The panel's fields by name; a null is a blank field (the letters differ).
@@ -761,7 +774,6 @@ pub type ShownValues = serde_json::Map<String, serde_json::Value>;
 pub fn shown_on_letters(
     base: &CharacterAttrs, pieces: &[crate::geometry::tspan::Tspan], lo: usize, hi: usize,
 ) -> ShownValues {
-    use serde_json::Value as J;
     let mut out: Option<ShownValues> = None;
     let mut end = 0;
     for t in pieces {
@@ -769,12 +781,10 @@ pub fn shown_on_letters(
         end += t.content.chars().count();
         if lo.max(start) >= hi.min(end) { continue; }
         let own = shown_values(&attrs_over(base, t));
-        match &mut out {
-            None => out = Some(own),
-            Some(all) => for (k, v) in all.iter_mut().filter(|(k, v)| own[*k] != **v) {
-                *v = if own[k].is_boolean() { J::Bool(false) } else { J::Null };
-            },
-        }
+        out = Some(match out {
+            None => own,
+            Some(all) => shared_values(all, own),
+        });
     }
     out.unwrap_or_else(|| shown_values(base))
 }

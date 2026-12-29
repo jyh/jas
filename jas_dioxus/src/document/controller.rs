@@ -4521,12 +4521,9 @@ pub fn path_is_selected_or_under(
 /// hard-coded 1.0. Both ports did it identically, so no cross-language gate saw
 /// it. The eighth consumer of the container-blind premise.
 ///
-/// ONLY THE CONTAINER CASE CHANGES. A single leaf and a uniform multi-selection
-/// resolve to the value they always did. A MIXED selection still falls back to
-/// the first element's stroke -- the pre-existing lie, deliberately left alone:
-/// showing the tab default instead would be a DIFFERENT lie, not progress, and
-/// the honest answer is `<mixed>`, which needs the widget vocabulary scoped in
-/// transcripts/MIXED_SELECTION.md.
+/// Strokes that differ have no one stroke to show: this is then the first, and
+/// the panel shows what they share instead ([`selection_stroke_panel_summary`],
+/// ruled 2026-12-29).
 pub fn selection_stroke_for_panel(doc: &Document) -> Option<Stroke> {
     // The FIRST PAINTABLE LEAF, not the first selection ENTRY: reading the
     // entry gives `None` for a container, so a mixed GROUP answered 1 pt while
@@ -4572,42 +4569,18 @@ fn collect_leaf(leaf: &Element, out: &mut Vec<Option<Stroke>>, has_text: &mut bo
     }
 }
 
-/// The strokes the Stroke panel shows, and whether they are ranges of a text
-/// that differ (STROKE.md, "The display side has its own rule"): those of the
-/// first selected element, in a group its first member with a stroke.
+/// The strokes the Stroke panel shows, and whether they differ (STROKE.md,
+/// "The display side has its own rule"): those of every selected element, a
+/// group's members and a text's ranges each for itself.
 pub fn selection_panel_strokes(doc: &Document) -> (Vec<Option<Stroke>>, bool) {
-    fn visit(elem: &Element, found: &mut Option<(Vec<Option<Stroke>>, bool)>) {
-        crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
-            if let Element::Live(crate::geometry::live::LiveVariant::Transformed(tr)) = leaf {
-                return visit(&tr.child, found);
-            }
-            if found.as_ref().is_some_and(|(s, _)| s.iter().any(Option::is_some)) {
-                return;
-            }
-            let (mut strokes, mut is_text) = (Vec::new(), false);
-            collect_leaf(leaf, &mut strokes, &mut is_text);
-            if found.is_none() || strokes.iter().any(Option::is_some) {
-                *found = Some((strokes, is_text));
-            }
-        });
-    }
-    for es in &doc.selection {
-        let mut found = None;
-        if let Some(elem) = doc.get_element(&es.path) {
-            visit(elem, &mut found);
-        }
-        if let Some((strokes, is_text)) = found {
-            let differ = is_text && strokes.iter().any(|s| *s != strokes[0]);
-            return (strokes, differ);
-        }
-    }
-    (Vec::new(), false)
+    let (strokes, _) = selection_effective_strokes(doc);
+    let differ = strokes.iter().any(|s| *s != strokes[0]);
+    (strokes, differ)
 }
 
-/// Property-by-property Stroke panel summary across selected ranges (TSPAN.md,
-/// Row 754). Each field holds `Some(v)` when every selected range is stroked
-/// and agrees on `v`, or `None` when any two ranges differ (or any range is
-/// unstroked).
+/// The Stroke panel's summary of the selected strokes, property by property
+/// (TSPAN.md, Row 754). Each field holds `Some(v)` when every one of them is a
+/// stroke and has `v`, or `None` when two differ (or one is no stroke).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StrokePanelSummary {
     pub has_any_stroke: bool,
@@ -4618,6 +4591,8 @@ pub struct StrokePanelSummary {
     pub align: Option<crate::geometry::element::StrokeAlign>,
     pub dashed: Option<bool>,
     pub dash_pattern: Option<Vec<f64>>,
+    /// The six lengths one by one, where the patterns differ too.
+    pub dash_lengths: [Option<f64>; 6],
     pub dash_align_anchors: Option<bool>,
     pub start_arrow: Option<crate::geometry::element::Arrowhead>,
     pub end_arrow: Option<crate::geometry::element::Arrowhead>,
@@ -4626,8 +4601,8 @@ pub struct StrokePanelSummary {
     pub arrow_align: Option<crate::geometry::element::ArrowAlign>,
 }
 
-/// What the ranges of the text that the panel shows share
-/// ([`selection_panel_strokes`]), one property at a time.
+/// What the strokes that the panel shows share ([`selection_panel_strokes`]),
+/// one property at a time.
 pub fn selection_stroke_panel_summary(doc: &Document) -> StrokePanelSummary {
     if doc.selection.is_empty() {
         return StrokePanelSummary::default();
@@ -4654,6 +4629,11 @@ pub fn selection_stroke_panel_summary(doc: &Document) -> StrokePanelSummary {
         align: common(&some, |s| s.align),
         dashed: common(&some, |s| s.dash_len > 0),
         dash_pattern: common(&some, |s| s.dash_pattern[..s.dash_len as usize].to_vec()),
+        // An odd pattern goes round twice, as it is painted.
+        dash_lengths: std::array::from_fn(|i| common(&some, |s| {
+            let n = s.dash_len as usize;
+            (i < n || n % 2 == 1 && i < 2 * n).then(|| s.dash_pattern[i % n])
+        }).flatten()),
         dash_align_anchors: common(&some, |s| s.dash_align_anchors),
         start_arrow: common(&some, |s| s.start_arrow),
         end_arrow: common(&some, |s| s.end_arrow),
@@ -6100,10 +6080,7 @@ mod tests {
     ///
     /// The summary already recurses into containers (PAINTSUMMARY), so the fix
     /// is to ASK it. Only the container case changes: a single leaf and a
-    /// uniform multi-selection resolve to the same value they always did, and a
-    /// MIXED selection still falls back to the first element's stroke -- the
-    /// pre-existing lie, left alone until transcripts/MIXED_SELECTION.md is
-    /// answered, because replacing one lie with a different one is not progress.
+    /// uniform multi-selection resolve to the same value they always did.
     #[test]
     fn the_weight_override_resolves_a_uniform_container() {
         use crate::geometry::element::GroupElem;
@@ -6154,13 +6131,14 @@ mod tests {
             color: None,
         })];
         d2.selection = vec![ElementSelection::all(vec![0, 0])];
-        let via_group = selection_stroke_for_panel(&d2).map(|s| s.width);
+        let via_group = selection_stroke_panel_summary(&d2);
         d2.selection = vec![ElementSelection::all(vec![0, 0, 0]),
                             ElementSelection::all(vec![0, 0, 1])];
-        let via_members = selection_stroke_for_panel(&d2).map(|s| s.width);
+        let via_members = selection_stroke_panel_summary(&d2);
         assert_eq!(via_group, via_members,
                    "a mixed group and its members must answer alike");
-        assert_eq!(via_group, Some(5.0), "and that answer is the first leaf's");
+        assert_eq!(via_group.width, None, "and that answer is a blank weight");
+        assert_eq!(via_group.linecap, Some(LineCap::Butt), "beside the cap they share");
     }
 
 

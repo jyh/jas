@@ -1801,6 +1801,636 @@
         ],
         "line_count": 2
       }
+    },
+    {
+      "name": "justify_indented_first_line_ends_on_the_margin",
+      "content": "ab cd ef gh ij kl mn op",
+      "max_width": 100.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 23,
+          "text_align": "justify",
+          "first_line_indent": 24.0
+        }
+      ],
+      "expected": {
+        "char_count": 23,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 34.0,
+            "x": 24.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 44.0,
+            "x": 34.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 52.0,
+            "x": 44.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 62.0,
+            "x": 52.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 72.0,
+            "x": 62.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 80.0,
+            "x": 72.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 7,
+            "line": 0,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 8,
+            "line": 0,
+            "right": 100.0,
+            "x": 100.0
+          },
+          {
+            "idx": 9,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 10,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 11,
+            "line": 1,
+            "right": 40.0,
+            "x": 20.0
+          },
+          {
+            "idx": 12,
+            "line": 1,
+            "right": 50.0,
+            "x": 40.0
+          },
+          {
+            "idx": 13,
+            "line": 1,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 14,
+            "line": 1,
+            "right": 80.0,
+            "x": 60.0
+          },
+          {
+            "idx": 15,
+            "line": 1,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 16,
+            "line": 1,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 17,
+            "line": 1,
+            "right": 100.0,
+            "x": 100.0
+          },
+          {
+            "idx": 18,
+            "line": 2,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 19,
+            "line": 2,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 20,
+            "line": 2,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 21,
+            "line": 2,
+            "right": 40.0,
+            "x": 30.0
+          },
+          {
+            "idx": 22,
+            "line": 2,
+            "right": 50.0,
+            "x": 40.0
+          }
+        ],
+        "line_count": 3
+      }
+    },
+    {
+      "name": "justify_hanging_first_line_ends_on_the_margin",
+      "content": "ab cd ef gh ij kl mn op",
+      "max_width": 100.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 23,
+          "text_align": "justify",
+          "first_line_indent": -24.0,
+          "left_indent": 10.0
+        }
+      ],
+      "expected": {
+        "char_count": 23,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": -4.0,
+            "x": -14.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 6.0,
+            "x": -4.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 33.0,
+            "x": 6.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 43.0,
+            "x": 33.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 53.0,
+            "x": 43.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 80.0,
+            "x": 53.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 7,
+            "line": 0,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 8,
+            "line": 0,
+            "right": 100.0,
+            "x": 100.0
+          },
+          {
+            "idx": 9,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 10,
+            "line": 1,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 11,
+            "line": 1,
+            "right": 45.0,
+            "x": 30.0
+          },
+          {
+            "idx": 12,
+            "line": 1,
+            "right": 55.0,
+            "x": 45.0
+          },
+          {
+            "idx": 13,
+            "line": 1,
+            "right": 65.0,
+            "x": 55.0
+          },
+          {
+            "idx": 14,
+            "line": 1,
+            "right": 80.0,
+            "x": 65.0
+          },
+          {
+            "idx": 15,
+            "line": 1,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 16,
+            "line": 1,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 17,
+            "line": 1,
+            "right": 100.0,
+            "x": 100.0
+          },
+          {
+            "idx": 18,
+            "line": 2,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 19,
+            "line": 2,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 20,
+            "line": 2,
+            "right": 40.0,
+            "x": 30.0
+          },
+          {
+            "idx": 21,
+            "line": 2,
+            "right": 50.0,
+            "x": 40.0
+          },
+          {
+            "idx": 22,
+            "line": 2,
+            "right": 60.0,
+            "x": 50.0
+          }
+        ],
+        "line_count": 3
+      }
+    },
+    {
+      "name": "justify_all_one_indented_line_ends_on_the_margin",
+      "content": "ab cd",
+      "max_width": 100.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 5,
+          "text_align": "justify",
+          "first_line_indent": 24.0,
+          "last_line_align": "justify"
+        }
+      ],
+      "expected": {
+        "char_count": 5,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 34.0,
+            "x": 24.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 44.0,
+            "x": 34.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 80.0,
+            "x": 44.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 100.0,
+            "x": 90.0
+          }
+        ],
+        "line_count": 1
+      }
+    },
+    {
+      "name": "justify_all_one_hanging_line_ends_on_the_margin",
+      "content": "ab cd ef",
+      "max_width": 100.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 8,
+          "text_align": "justify",
+          "first_line_indent": -24.0,
+          "last_line_align": "justify"
+        }
+      ],
+      "expected": {
+        "char_count": 8,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": -14.0,
+            "x": -24.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": -4.0,
+            "x": -14.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 28.0,
+            "x": -4.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 38.0,
+            "x": 28.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 48.0,
+            "x": 38.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 80.0,
+            "x": 48.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 7,
+            "line": 0,
+            "right": 100.0,
+            "x": 90.0
+          }
+        ],
+        "line_count": 1
+      }
+    },
+    {
+      "name": "justify_the_indent_is_of_the_first_line_alone",
+      "content": "ab cd ef gh ij\nkl mn op qr st",
+      "max_width": 100.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 29,
+          "text_align": "justify",
+          "first_line_indent": 24.0
+        }
+      ],
+      "expected": {
+        "char_count": 29,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 34.0,
+            "x": 24.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 44.0,
+            "x": 34.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 52.0,
+            "x": 44.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 62.0,
+            "x": 52.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 72.0,
+            "x": 62.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 80.0,
+            "x": 72.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 7,
+            "line": 0,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 8,
+            "line": 0,
+            "right": 100.0,
+            "x": 100.0
+          },
+          {
+            "idx": 9,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 10,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 11,
+            "line": 1,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 12,
+            "line": 1,
+            "right": 40.0,
+            "x": 30.0
+          },
+          {
+            "idx": 13,
+            "line": 1,
+            "right": 50.0,
+            "x": 40.0
+          },
+          {
+            "idx": 15,
+            "line": 2,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 16,
+            "line": 2,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 17,
+            "line": 2,
+            "right": 40.0,
+            "x": 20.0
+          },
+          {
+            "idx": 18,
+            "line": 2,
+            "right": 50.0,
+            "x": 40.0
+          },
+          {
+            "idx": 19,
+            "line": 2,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 20,
+            "line": 2,
+            "right": 80.0,
+            "x": 60.0
+          },
+          {
+            "idx": 21,
+            "line": 2,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 22,
+            "line": 2,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 23,
+            "line": 2,
+            "right": 100.0,
+            "x": 100.0
+          },
+          {
+            "idx": 24,
+            "line": 3,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 25,
+            "line": 3,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 26,
+            "line": 3,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 27,
+            "line": 3,
+            "right": 40.0,
+            "x": 30.0
+          },
+          {
+            "idx": 28,
+            "line": 3,
+            "right": 50.0,
+            "x": 40.0
+          }
+        ],
+        "line_count": 4
+      }
     }
   ]
 }

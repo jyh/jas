@@ -6542,11 +6542,19 @@ fn render_select(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
 /// A `select`'s (or `icon_select`'s) options as `<option>` elements, read by
 /// `widget_commit::option_rows` (SCHEMA.md, `options`). An option's `value`
 /// attribute is the text the commit parse matches; a bare `separator` is a
-/// disabled rule, never a pickable value.
+/// disabled rule, never a pickable value. A value that is empty (the selected
+/// elements differ) and no option's is a blank, which the list does not offer:
+/// the browser would show the first option instead, and a choice of that one
+/// would be no change.
 fn render_select_options(options: &serde_json::Value, current_value: &str) -> Element {
     use crate::interpreter::widget_commit::{option_rows, option_text};
     let rows = option_rows(options).unwrap_or_default();
+    let blank = current_value.is_empty()
+        && !rows.iter().any(|row| option_text(&row["value"]).as_deref() == Some(""));
     rsx! {
+        if blank {
+            option { value: "", selected: true, disabled: true, hidden: true }
+        }
         for row in rows.iter() {
             if row["kind"] == "separator" {
                 option { disabled: true, "────────" }

@@ -1655,7 +1655,8 @@ impl AppState {
             SelectionGradient::Empty => return,
             // Mixed selection: the slider and the stop combos show and edit
             // the FIRST member's stops (GRADIENT.md §Multi-selection); the
-            // other fields stay at their current values.
+            // other fields of this store stay, and the panel shows over them
+            // what the members share (`gradient_host::live_values`).
             SelectionGradient::Mixed => {
                 if let Some(stops) = gradient_host::live_values(tab.model.document(), self.fill_on_top)
                     .get("stops").and_then(gradient_host::stops_from_json) {

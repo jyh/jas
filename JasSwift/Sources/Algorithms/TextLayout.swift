@@ -1271,6 +1271,11 @@ private func hyphenPenaltyFromBias(_ bias: Int) -> Double {
 /// Justify-mode line layout via the every-line composer. Returns nil
 /// when no feasible composition exists (caller falls back to greedy
 /// first-fit). Mirrors `justify_layout` in jas_dioxus.
+///
+/// The caller moves the first line by `firstLineExtra`. An indented one has so
+/// much less room; a hanging one breaks as early as if it did not hang, and is
+/// then stretched on to the right margin (PARAGRAPH.md, "The room of an
+/// indented first line").
 func justifyLayoutSegment(_ content: String, maxWidth: Double,
                           fontSize: Double, seg: ParagraphSegment,
                           measure: (String) -> Double,
@@ -1398,6 +1403,8 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
             let isLast = lidx == lineCount - 1
             let from = prevBreak.map { $0 + 1 } ?? 0
             let to = br.itemIdx
+            let isFirst = paraStart == 0 && lidx == 0
+            let lineWidth = isFirst ? max(0, maxWidth - firstLineExtra) : maxWidth
             var x: Double = 0
             let lineStartChar = items[from].charIdx
             var lineEndChar = items[from].charIdx
@@ -1445,7 +1452,12 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                             r = 0
                         } else if isLast && seg.lastLineAlign == .justify {
                             r = lastLineJustifyRatio(items: items, from: from,
-                                                      to: to, lineWidth: maxWidth)
+                                                      to: to, lineWidth: lineWidth)
+                        } else if isFirst && firstLineExtra < 0 {
+                            var hyphen = 0.0
+                            if case .penalty(let pw, _, _, _) = items[to] { hyphen = pw }
+                            r = lastLineJustifyRatio(items: items, from: from,
+                                                      to: to, lineWidth: lineWidth - hyphen)
                         } else {
                             r = br.ratio
                         }

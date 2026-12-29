@@ -256,7 +256,9 @@ panel:
    behaves as if every character in it is selected.
 2. For enum and numeric fields, a control shows the single concrete
    value iff every character in the selection agrees; otherwise the
-   field is blank.
+   field is blank. So with several texts selected, one of 18 pt and one of
+   36 pt show no size. (Until 2026-12-29 the first one's was shown.) An
+   element that is no text is passed over.
 3. For icon toggles, a button shows on iff every character has the
    attribute, off iff none do, and a mixed tri-state indicator
    otherwise.
@@ -710,7 +712,8 @@ scales are the text's own, for no piece holds one.
 
 Two limits. A button that some of the letters have is drawn off, for no
 app draws the third state that rule 3 above asks for. And a text selected
-as an object shows the text's own settings, without asking its pieces.
+as an object shows the text's own settings, without asking its pieces;
+several of them show what these settings share.
 
 **A cleared Leading on a part of a text.** On a part of a text a
 cleared Leading is not stored as an absent value: the letters get

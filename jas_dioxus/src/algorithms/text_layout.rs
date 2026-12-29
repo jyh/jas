@@ -1066,7 +1066,7 @@ pub fn layout_with_paragraphs_widths(
         let para_layout = if seg.text_align == TextAlign::Justify
             && effective_max_w > 0.0
         {
-            justify_layout(&slice, effective_max_w, font_size, seg, measure, seg_widths)
+            justify_layout(&slice, effective_max_w, font_size, seg, measure, first_line_extra, seg_widths)
                 .unwrap_or_else(|| {
                     layout_inner(&slice, effective_max_w, font_size, None, measure,
                                  first_line_extra, seg_widths)
@@ -1326,12 +1326,18 @@ fn hyphen_penalty_from_bias(bias: u8) -> f64 {
 /// `+ ratio * shrink` for negative ratios). The last line aligns
 /// per `seg.last_line_align`: ragged for `Left/Center/Right`,
 /// stretched for `Justify` (matching `JUSTIFY_ALL`).
+///
+/// The caller moves the first line by `first_line_extra`. An indented one has
+/// so much less room; a hanging one breaks as early as if it did not hang, and
+/// is then stretched on to the right margin (PARAGRAPH.md, "The room of an
+/// indented first line").
 fn justify_layout(
     content: &str,
     max_width: f64,
     font_size: f64,
     seg: &ParagraphSegment,
     measure: &Measurer<'_>,
+    first_line_extra: f64,
     widths: &[f64],
 ) -> Option<TextLayout> {
     use crate::algorithms::knuth_plass::{compose, Item, Opts, PENALTY_INFINITY};
@@ -1482,12 +1488,14 @@ fn justify_layout(
         // line. Mirrors professional illustration / page-layout
         // behavior: allow looser spacing rather than abandon justify
         // entirely.
+        let first_width = (max_width - first_line_extra).max(0.0);
+        let line_widths = if para_start == 0 { [first_width.min(max_width), max_width] } else { [max_width; 2] };
         let mut opts = Opts::default();
-        let breaks = match compose(&items, &[max_width], &opts) {
+        let breaks = match compose(&items, &line_widths, &opts) {
             Some(b) => b,
             None => {
                 opts.max_ratio = 100.0;
-                compose(&items, &[max_width], &opts)?
+                compose(&items, &line_widths, &opts)?
             }
         };
         if breaks.is_empty() { return None; }
@@ -1502,6 +1510,8 @@ fn justify_layout(
                 Some(p) => p + 1,
             };
             let to = br.item_idx;
+            let is_first = para_start == 0 && lidx == 0;
+            let line_width = if is_first { first_width } else { max_width };
             // Walk items[from..=to], placing glyphs left-to-right.
             // Glue widths use the line's adjustment ratio. Trailing
             // glue (when br.item_idx is a Glue) is dropped.
@@ -1570,7 +1580,10 @@ fn justify_layout(
                             let r = if is_last && seg.last_line_align != TextAlign::Justify {
                                 0.0
                             } else if is_last && seg.last_line_align == TextAlign::Justify {
-                                last_line_justify_ratio(&items, from, to, max_width)
+                                last_line_justify_ratio(&items, from, to, line_width)
+                            } else if is_first && first_line_extra < 0.0 {
+                                let hyphen = match items[to] { Item::Penalty { width, .. } => width, _ => 0.0 };
+                                last_line_justify_ratio(&items, from, to, line_width - hyphen)
                             } else {
                                 br.ratio
                             };

@@ -4,8 +4,8 @@
 /// width — its baked / effective width after the scale counter-scale
 /// work — not the YAML default. Mirrors `colorPanelLiveOverrides` and
 /// the Rust dock `build_live_panel_overrides` stroke block: resolves
-/// the FIRST selected element's stroke width, falling back to the model
-/// default (then 1.0).
+/// what the selected strokes share, blank where they differ, falling back to
+/// the model default (then 1.0).
 ///
 /// Display-only — the override is merged into the panel's render scope
 /// (DockPanelView.buildPanelCtx), never written to the selection, so it
@@ -249,19 +249,23 @@ struct StrokePanelDashes {
 
     /// These beside the selection of `doc`: its stroke's, with no stroke
     /// selected those of `standard`, the default one, and without that their
-    /// own. A text of two strokes gives what its ranges share.
+    /// own. Strokes that differ give what they share.
     func shown(_ doc: Document, default standard: Stroke?) -> StrokePanelDashes {
-        if selectionPanelStrokes(doc).rangesDiffer {
+        if selectionPanelStrokes(doc).differ {
             return sharing(selectionStrokePanelSummary(doc))
         }
         return (selectionStrokeForPanel(doc) ?? standard).map(showing) ?? self
     }
 
-    /// These beside a text whose ranges share `ps`. A box or an anchors button
-    /// that is blank for them starts an edit as an unpressed one does, and with
-    /// two patterns the panel's own lengths stand.
+    /// These as a dash edit beside strokes that share `ps` starts from them. A
+    /// blank box or anchors button starts as an unpressed one does, a blank
+    /// first pair is the panel's own, and a blank other length is none.
     func sharing(_ ps: StrokePanelSummary) -> StrokePanelDashes {
-        with(dashed: ps.dashed == true, alignAnchors: ps.dashAlignAnchors == true, given: ps.dashPattern ?? [])
+        var out = with(dashed: ps.dashed == true, alignAnchors: ps.dashAlignAnchors == true, given: ps.dashPattern ?? [])
+        if ps.dashPattern == nil {
+            out.lengths = ps.dashLengths.enumerated().map { $1 ?? ($0 < 2 ? lengths[$0] : nil) }
+        }
+        return out
     }
 
     /// These beside the stroke `s`.
@@ -385,7 +389,7 @@ public func strokeWithGroup(
 
 public func strokePanelLiveOverrides(model: Model) -> [String: Any] {
     let doc = model.document
-    if selectionPanelStrokes(doc).rangesDiffer {
+    if selectionPanelStrokes(doc).differ {
         let ps = selectionStrokePanelSummary(doc)
         var out: [String: Any] = [
             "weight": ps.width ?? NSNull(),
@@ -400,6 +404,9 @@ public func strokePanelLiveOverrides(model: Model) -> [String: Any] {
             "arrow_align": ps.arrowAlign.map { $0 == .centerAtEnd ? "center_at_end" : "tip_at_end" } ?? "",
         ]
         out.merge(StrokePanelDashes(model.stateStore).sharing(ps).fields) { $1 }
+        if ps.dashPattern == nil {
+            for (key, length) in zip(StrokePanelDashes.lengthKeys, ps.dashLengths) { out[key] = length ?? NSNull() }
+        }
         out["dashed"] = ps.dashed ?? NSNull()
         out["dash_align_anchors"] = ps.dashAlignAnchors ?? NSNull()
         return out

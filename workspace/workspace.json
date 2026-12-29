@@ -20656,17 +20656,17 @@
         "prop_rotation": {
           "type": "number",
           "default": 0,
-          "description": "Rotation angle of the FIRST selected element's transform, in degrees (atan2 of the linear part). 0 when there is no rotation.\n"
+          "description": "Rotation angle of the selected element's transform, in degrees (atan2 of the linear part). 0 when there is no rotation. This and the three below are what the selected elements share, and blank where they differ.\n"
         },
         "prop_shear": {
           "type": "number",
           "default": 0,
-          "description": "Horizontal shear (skew) angle of the FIRST selected element's transform, in degrees, from the rotation/shear/scale decomposition. 0 when there is no shear.\n"
+          "description": "Horizontal shear (skew) angle of the selected element's transform, in degrees, from the rotation/shear/scale decomposition. 0 when there is no shear.\n"
         },
         "prop_opacity": {
           "type": "number",
           "default": 100,
-          "description": "Opacity of the FIRST selected element, 0-100 percent."
+          "description": "Opacity of the selected element, 0-100 percent."
         },
         "prop_blend": {
           "type": "enum",
@@ -20689,7 +20689,7 @@
             "luminosity"
           ],
           "default": "normal",
-          "description": "Blend mode of the FIRST selected element."
+          "description": "Blend mode of the selected element. An empty word is the blank."
         },
         "prop_constrain": {
           "type": "bool",
@@ -20887,7 +20887,7 @@
                 "id": "prop_rotation_input",
                 "type": "number_input",
                 "summary": "Selection rotation",
-                "description": "Rotation angle of the first selected element, in degrees. Editing rotates about the bbox center; a multi-selection rotates rigidly as a group by the delta.",
+                "description": "Rotation angle of the selected element, in degrees; blank when several differ. Editing rotates about the bbox center; a multi-selection rotates rigidly as a group by the delta from the first element's angle.",
                 "style": {
                   "flex": 1
                 },
@@ -20928,7 +20928,7 @@
                 "id": "prop_shear_input",
                 "type": "number_input",
                 "summary": "Selection shear",
-                "description": "Horizontal shear (skew) angle of the first selected element, in degrees. Editing shears about the bbox center; a multi-selection shears as a group by the delta.",
+                "description": "Horizontal shear (skew) angle of the selected element, in degrees; blank when several differ. Editing shears about the bbox center; a multi-selection shears as a group by the delta from the first element's angle.",
                 "style": {
                   "flex": 1
                 },
@@ -20971,7 +20971,7 @@
                 "min": 0,
                 "max": 100,
                 "summary": "Selection opacity",
-                "description": "Opacity of the first selected element, 0-100 percent. Editing sets opacity on every selected element.",
+                "description": "Opacity of the selected element, 0-100 percent; blank when several differ. Editing sets opacity on every selected element.",
                 "style": {
                   "flex": 1
                 },
@@ -21012,7 +21012,7 @@
                 "id": "prop_blend_select",
                 "type": "select",
                 "summary": "Selection blend mode",
-                "description": "Blend mode of the first selected element. Editing sets the blend mode on every selected element.",
+                "description": "Blend mode of the selected element; blank when several differ. Editing sets the blend mode on every selected element.",
                 "style": {
                   "flex": 1
                 },

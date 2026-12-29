@@ -747,9 +747,14 @@ every element in the selection.
 
 **Fill-type mixed** (some elements have gradient on the active
 attribute, others have solid/none): treated as mixed-gradient. The
-seeded default gradient (per Fill-type coupling) is shown; any edit
+others count as their seeded default gradient (per Fill-type coupling),
+the one an edit promotes them to: a field shows what these and the
+gradients share, or a blank. Any edit
 applies to all selected elements, promoting the non-gradient ones to
 gradient in the process.
+
+(Until 2026-12-29 every control but the slider and the stop combos kept
+what it had shown before.)
 
 **Type-mixed in a multi-selection** (some linear, some radial, some
 freeform): type buttons show none checked. Clicking a type button

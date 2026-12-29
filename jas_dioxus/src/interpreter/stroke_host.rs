@@ -52,6 +52,10 @@ pub fn live_values(doc: &crate::document::document::Document, own: &StrokePanelS
             StrokeAlign::Center => "center", StrokeAlign::Inside => "inside", StrokeAlign::Outside => "outside",
         }).into()));
         m.extend(own.sharing(&ps).dash_fields());
+        if ps.dash_pattern.is_none() {
+            m.extend(StrokePanelState::DASH_FIELDS[2..].iter().map(|f| f.to_string())
+                .zip(ps.dash_lengths.map(|v| json!(v))));
+        }
         m.insert("dashed".into(), ps.dashed.map_or(Value::Null, Value::Bool));
         m.insert("dash_align_anchors".into(), ps.dash_align_anchors.map_or(Value::Null, Value::Bool));
         m.insert("start_arrowhead".into(), Value::String(ps.start_arrow.map_or("", |a| a.as_str()).into()));
@@ -207,12 +211,19 @@ impl StrokePanelState {
         selection_stroke_for_panel(doc).or(default).map_or_else(|| self.clone(), |s| self.showing(&s))
     }
 
-    /// The panel with the dash fields that the ranges of a text share. A box
-    /// or an anchors button that is blank for them starts an edit as an
-    /// unpressed one does, and with two patterns the panel's own lengths stand.
+    /// The panel as a dash edit beside strokes that differ starts from it: the
+    /// dash fields they share. A blank box or anchors button starts as an
+    /// unpressed one does, a blank first pair is the panel's own, and a blank
+    /// other length is none.
     fn sharing(&self, ps: &crate::document::controller::StrokePanelSummary) -> Self {
-        self.with_dashes(ps.dashed == Some(true), ps.dash_align_anchors == Some(true),
-                         ps.dash_pattern.as_deref().unwrap_or_default())
+        let mut sp = self.with_dashes(ps.dashed == Some(true), ps.dash_align_anchors == Some(true),
+                                      ps.dash_pattern.as_deref().unwrap_or_default());
+        if ps.dash_pattern.is_none() {
+            let [d1, g1, d2, g2, d3, g3] = ps.dash_lengths;
+            (sp.dash_1, sp.gap_1) = (d1.unwrap_or(self.dash_1), g1.unwrap_or(self.gap_1));
+            (sp.dash_2, sp.gap_2, sp.dash_3, sp.gap_3) = (d2, g2, d3, g3);
+        }
+        sp
     }
 
     /// The panel with the dash fields of the stroke `s`.

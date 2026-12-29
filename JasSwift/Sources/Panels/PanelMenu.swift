@@ -587,6 +587,8 @@ func shownPanelState(_ contentId: String, model: Model?) -> [String: Any] {
     case "gradient_panel_content": return gradientPanelLiveOverrides(model: model)
     // The box round the selection, in the document's space.
     case "properties_panel_content": return propertiesPanelLiveOverrides(model: model)
+    // The selection's opacity and mode; none, and the stored panel stands.
+    case "opacity_panel_content": return opacityPanelLiveOverrides(model: model)
     default: return [:]
     }
 }
