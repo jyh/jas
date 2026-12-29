@@ -626,5 +626,49 @@
     "expected_json": "toggle_page_knockout_group_twice_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "duplicate_artboards_copies_what_lies_wholly_on_it",
+    "setup_svg": "group_across_artboard_edge.svg",
+    "actions": [
+      {"action": "artboards_panel_select", "params": {"artboard_id": "ab1", "modifier": "none"}},
+      {"action": "duplicate_artboards", "params": {}}
+    ],
+    "expected_json": "duplicate_artboards_copies_what_lies_wholly_on_it_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "duplicate_artboards_copies_a_turned_layers_member_as_the_page_sees_it",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "actions": [
+      {"action": "artboards_panel_select", "params": {"artboard_id": "ab1", "modifier": "none"}},
+      {"action": "duplicate_artboards", "params": {}}
+    ],
+    "expected_json": "duplicate_artboards_copies_a_turned_layers_member_as_the_page_sees_it_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "duplicate_artboards_copies_what_lies_on_two",
+    "setup_svg": "two_overlapping_artboards.svg",
+    "actions": [
+      {"action": "artboards_panel_select", "params": {"artboard_id": "ab1", "modifier": "none"}},
+      {"action": "duplicate_artboards", "params": {}}
+    ],
+    "expected_json": "duplicate_artboards_copies_what_lies_on_two_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "duplicate_artboards_of_two_that_overlap_copies_each_ones_own",
+    "setup_svg": "two_overlapping_artboards.svg",
+    "actions": [
+      {"action": "artboards_select_all", "params": {}},
+      {"action": "duplicate_artboards", "params": {}}
+    ],
+    "expected_json": "duplicate_artboards_of_two_that_overlap_copies_each_ones_own_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

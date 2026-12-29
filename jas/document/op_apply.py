@@ -575,11 +575,15 @@ def apply_create_artboard(model: Model, id: str, fields: Any) -> None:
 
 
 def apply_duplicate_artboard(
-    model: Model, source_id: str, new_id: str, name: str, ox: float, oy: float
+    model: Model, source_id: str, new_id: str, name: str, ox: float, oy: float,
+    artwork=(),
 ) -> bool:
     """Clone the artboard ``source_id``, assign the GIVEN ``new_id`` and ``name``
     VERBATIM, and offset by ``(ox, oy)``. Returns ``True`` iff the source existed
-    (a missing source is a journal-nothing no-op). Mirrors the Rust
+    (a missing source is a journal-nothing no-op). ``artwork`` names the elements
+    that are copied with it, moved by the same offset
+    (``artboard_artwork.artwork_on_artboard``); an op without the field copies
+    none, as they were written until 2026-12-29. Mirrors the Rust
     ``apply_duplicate_artboard``."""
     import dataclasses
     doc = model.document
@@ -588,7 +592,9 @@ def apply_duplicate_artboard(
         return False
     dup = dataclasses.replace(
         source, id=new_id, name=name, x=source.x + ox, y=source.y + oy)
-    model.document = dataclasses.replace(doc, artboards=doc.artboards + (dup,))
+    from document.artboard_artwork import layers_with_copies
+    model.document = dataclasses.replace(
+        doc, artboards=doc.artboards + (dup,), layers=layers_with_copies(doc, artwork, ox, oy))
     return True
 
 
@@ -2799,7 +2805,8 @@ def op_apply(model: Model, op: dict) -> None:
         name_lit = str_field(op, "name") or ""
         if not apply_duplicate_artboard(
                 model, source_id, new_id, name_lit,
-                num_field(op, "offset_x"), num_field(op, "offset_y")):
+                num_field(op, "offset_x"), num_field(op, "offset_y"),
+                op.get("artwork") or ()):
             return
         targets = [new_id]
     elif name == "lock_selection":

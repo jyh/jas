@@ -1897,10 +1897,9 @@ class StateStore:
         ``document.artboards``. Returns the new artboard, or None if
         the source wasn't found or there is no document.
 
-        Contained-element copying is not implemented here — the
-        artboard-only copy is correct for the Flask phase-1 surface,
-        which has no element model. Native ports that carry elements
-        can override this method."""
+        The artwork that lies wholly on it is copied too (ARTBOARDS.md,
+        Menu), as it was before the command: of two artboards selected
+        together, the second does not copy the first one's copies."""
         source = self.find_artboard_by_id(artboard_id)
         if source is None or self._document is None:
             return None
@@ -1916,7 +1915,10 @@ class StateStore:
                 break
         if aid is None:
             return None
+        before = self._held_model().document_before_txn
+        from document.artboard_artwork import artwork_on_artboard
         if not self._op_changed({"op": "duplicate_artboard", "id": artboard_id, "new_id": aid,
+                                 "artwork": [list(p) for p in artwork_on_artboard(before, artboard_id)],
                                  "name": next_artboard_name(artboards),
                                  "offset_x": offset_x, "offset_y": offset_y}):
             return None

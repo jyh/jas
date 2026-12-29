@@ -474,6 +474,11 @@ pub fn apply_create_artboard(
 /// nothing). No minting / no name-derivation / no entropy here — both the id and
 /// the name are recorded literals (the renderer derives the name via
 /// `next_artboard_name` at production time and journals the result).
+///
+/// `artwork` names the elements that are copied with it, moved by the same
+/// offset (`artboard_artwork::on_artboard`, resolved at production time against
+/// the document before the command). An op without the field copies none: so
+/// were they written until 2026-12-29.
 pub fn apply_duplicate_artboard(
     model: &mut Model,
     source_id: &str,
@@ -481,6 +486,7 @@ pub fn apply_duplicate_artboard(
     name: &str,
     ox: f64,
     oy: f64,
+    artwork: &std::collections::BTreeSet<Vec<usize>>,
 ) -> bool {
     use crate::document::artboard::Artboard;
     let mut new_doc = model.document().clone();
@@ -492,6 +498,7 @@ pub fn apply_duplicate_artboard(
     dup.x += ox;
     dup.y += oy;
     new_doc.artboards.push(dup);
+    new_doc.layers = super::artboard_artwork::layers_with_copies(&new_doc, artwork, ox, oy);
     model.edit_document(new_doc);
     true
 }
@@ -3974,7 +3981,10 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             let name = str_field(op, "name").unwrap_or("").to_string();
             let ox = num_field(op, "offset_x");
             let oy = num_field(op, "offset_y");
-            if !apply_duplicate_artboard(model, &source_id, &new_id, &name, ox, oy) {
+            let artwork = op.get("artwork")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            if !apply_duplicate_artboard(model, &source_id, &new_id, &name, ox, oy, &artwork) {
                 // No artboard with the source id — the addressed target is
                 // missing.
                 return Err(OpError::MissingTarget { id: source_id });

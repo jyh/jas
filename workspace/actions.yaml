@@ -3626,9 +3626,9 @@ actions:
     description: >
       Deep-copy each panel-selected artboard. Each duplicate gets a
       fresh id, the next unused "Artboard N" name, and is offset
-      (20,20) pt from its source's top-left. Contained-element
-      copying is not implemented in Flask (no element model); native
-      ports override the doc.duplicate_artboard store method.
+      (20,20) pt from its source's top-left. The artwork that lies
+      wholly on the source is copied with it, by the same offset, to
+      the end of its layer and without ids.
     category: artboards
     enabled_when: "active_document.artboards_panel_selection_ids.length > 0"
     effects:

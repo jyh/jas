@@ -4555,22 +4555,6 @@ private func artboardContainsBounds(
         && ix + iw <= ox + ow && iy + ih <= oy + oh
 }
 
-/// The box of the element at `path` ON THE PAGE, where the artboards are: its
-/// corners through its own transform and every ancestor's
-/// (`accumulatedTransform`), boxed. Twin of Rust `path_box_on_page`.
-private func pathBoxOnPage(_ doc: Document, _ path: [Int], _ elem: Element) -> BBox {
-    guard let t = accumulatedTransform(doc, path, includeOwn: true) else { return elem.bounds }
-    return aabbThrough(elem.bounds, t)
-}
-
-/// The element at `path` moved by `(dx, dy)` ON THE PAGE, the artboard's
-/// displacement, turned back through its full ancestor chain
-/// (`elementMovedOnPage`). Twin of Rust `path_moved_on_page`.
-private func pathMovedOnPage(_ doc: Document, _ path: [Int], _ elem: Element,
-                             dx: Double, dy: Double) -> Element {
-    elementMovedOnPage(doc, path, dx: dx, dy: dy) ?? elem.translated(dx: dx, dy: dy)
-}
-
 /// One artboard drag's pointer, as `artboard.yaml` passes it to a live effect
 /// and to its commit alike: the press and the cursor in DOCUMENT points, and
 /// the modifiers (absent reads as not held). Twin of Rust `ArtboardDrag`.
@@ -4622,47 +4606,6 @@ private func artboardToolId(_ store: StateStore, _ key: String) -> String? {
     ((store.evalContext()["tool"] as? [String: Any])?["artboard"] as? [String: Any])?[key] as? String
 }
 
-/// The ONE artboard that wholly contains the element at `path` as it is drawn
-/// on the page; nil when none does, or more than one
-/// (ARTBOARD_TOOL.md §Move/Copy Artwork). Twin of Rust `artboard_sole_container`.
-private func artboardSoleContainer(_ doc: Document, _ path: [Int], _ elem: Element) -> String? {
-    let box = pathBoxOnPage(doc, path, elem)
-    let holds = doc.artboards.filter { artboardContainsBounds(($0.x, $0.y, $0.width, $0.height), box) }
-    return holds.count == 1 ? holds[0].id : nil
-}
-
-/// Whether a mask cuts `elem`. Such a group is one thing to an artboard: its
-/// leaves moved out of it would leave the mask behind, which would hide them.
-/// Twin of Rust `is_masked`.
-private func isMasked(_ elem: Element) -> Bool { elem.mask.map { !$0.disabled } ?? false }
-
-/// Row 530 (ARTBOARDS.md §Rearrange Dialogue Move-artwork semantics): collect
-/// every element path carried by moving `ids`. A group/sublayer whose combined
-/// page bounds fit wholly in one target artboard moves whole; otherwise we
-/// recurse into its children so leaves wholly inside move and leaves outside
-/// stay. Twin of Rust `collect_carried_artboard_paths`.
-private func collectCarriedArtboardPaths(
-    _ doc: Document, _ path: inout [Int], _ elem: Element,
-    ids: [String], out: inout Set<[Int]>
-) {
-    if let holder = artboardSoleContainer(doc, path, elem), ids.contains(holder) {
-        out.insert(path)
-        return
-    }
-    if isMasked(elem) { return }
-    let children: [Element]
-    switch elem {
-    case .group(let g): children = g.children
-    case .layer(let l): children = l.children
-    default: return
-    }
-    for (ci, child) in children.enumerated() {
-        path.append(ci)
-        collectCarriedArtboardPaths(doc, &path, child, ids: ids, out: &out)
-        path.removeLast()
-    }
-}
-
 /// Rebuild `elem` at `path`, moving every path in `carried` by `(dx, dy)` on
 /// the page and settling live copies via `moves`. Twin of Rust
 /// `apply_artboard_move_to_elem`.
@@ -4671,7 +4614,7 @@ private func applyArtboardMoveToElem(
     carried: Set<[Int]>, moves: Moves, dx: Double, dy: Double
 ) -> Element {
     if carried.contains(path) {
-        return moves.settle(pathMovedOnPage(doc, path, elem, dx: dx, dy: dy))
+        return moves.settle(movedOnPage(doc, path, elem, dx: dx, dy: dy))
     }
     switch elem {
     case .group(let g):
@@ -4705,14 +4648,7 @@ private func artboardMove(model: Model, store: StateStore, ctx: [String: Any], d
     if ids.isEmpty { return }
     artboardDragWrite(model, commit: commit) { doc in
         if dx == 0 && dy == 0 { return doc }
-        var carried = Set<[Int]>()
-        for (li, layer) in doc.layers.enumerated() {
-            var path = [li, 0]
-            for (ci, child) in layer.children.enumerated() {
-                path[1] = ci
-                collectCarriedArtboardPaths(doc, &path, child, ids: ids, out: &carried)
-            }
-        }
+        let carried = artworkCarriedByDrag(doc, ids: ids)
         let moves = Moves(onPage: doc, carried.map { ($0, (dx, dy)) })
         // T4: a layer is a bystander this rebuild only passes through.
         let layers = doc.layers.enumerated().map { li, layer in
@@ -4935,46 +4871,6 @@ private func artboardDuplicateInit(model: Model, store: StateStore) {
 /// A COPY IS A NEW ELEMENT, so it is born id-less (`clearingIds`, as
 /// `Controller.copySelection`'s): it may not wear the identity that is still
 /// live on the original. Until 2026-12-18 this port's copies kept every id.
-/// Row 530: copy `elem` (or, for a straddling group/sublayer, a group carrying
-/// only its leaves wholly contained in `sourceId`), translated by `(dx, dy)`
-/// on the page with all ids cleared. Twin of Rust `duplicate_artboard_subtree`.
-private func duplicateArtboardSubtree(
-    _ doc: Document, _ path: inout [Int], _ elem: Element,
-    sourceId: String, dx: Double, dy: Double
-) -> Element? {
-    if artboardSoleContainer(doc, path, elem) == sourceId {
-        return (dx == 0 && dy == 0 ? elem : pathMovedOnPage(doc, path, elem, dx: dx, dy: dy))
-            .clearingIds()
-    }
-    if isMasked(elem) { return nil }
-    switch elem {
-    case .group(let g):
-        var copies: [Element] = []
-        for (ci, child) in g.children.enumerated() {
-            path.append(ci)
-            if let c = duplicateArtboardSubtree(doc, &path, child, sourceId: sourceId, dx: dx, dy: dy) {
-                copies.append(c)
-            }
-            path.removeLast()
-        }
-        guard !copies.isEmpty else { return nil }
-        return Element.group(g.withChildren(copies)).clearingIds()
-    case .layer(let l):
-        var copies: [Element] = []
-        for (ci, child) in l.children.enumerated() {
-            path.append(ci)
-            if let c = duplicateArtboardSubtree(doc, &path, child, sourceId: sourceId, dx: dx, dy: dy) {
-                copies.append(c)
-            }
-            path.removeLast()
-        }
-        guard !copies.isEmpty else { return nil }
-        return Element.layer(l.withChildren(copies)).clearingIds()
-    default:
-        return nil
-    }
-}
-
 ///
 /// Answers with the copy's id: at the release it is the selected artboard
 /// (§Selection coupling).
@@ -4985,18 +4881,8 @@ private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDr
     else { return nil }
     let (dx, dy) = drag.displacement(commit: commit)
     artboardDragWrite(model, commit: commit) { doc in
-        // T4: a layer gains children and keeps everything else, `id` included.
-        let layers = doc.layers.enumerated().map { li, layer in
-            var path = [li, 0]
-            var copies: [Element] = []
-            for (ci, child) in layer.children.enumerated() {
-                path[1] = ci
-                if let copy = duplicateArtboardSubtree(doc, &path, child, sourceId: sourceId, dx: dx, dy: dy) {
-                    copies.append(copy)
-                }
-            }
-            return layer.withChildren(layer.children + copies)
-        }
+        let paths = artworkCarriedByDrag(doc, ids: [sourceId])
+        let layers = layersWithCopies(doc, paths, dx: dx, dy: dy)
         let copy = Artboard(
             id: copyId,
             name: nextArtboardName(doc.artboards),

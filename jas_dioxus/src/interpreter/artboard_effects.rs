@@ -110,8 +110,11 @@ pub fn run(name: &str, spec: &Value, ctx: &Value, store: &StateStore, model: &mu
             }
             let Some(new_id) = mint_one(model) else { return };
             let new_name = next_artboard_name(&model.document().artboards);
+            // Judged on the document before the command: of two artboards
+            // selected together, the second does not copy the first one's copies.
+            let artwork = crate::document::artboard_artwork::on_artboard(model.document_before_txn(), &id);
             json!({"op": "duplicate_artboard", "id": id, "new_id": new_id, "name": new_name,
-                   "offset_x": ox, "offset_y": oy})
+                   "offset_x": ox, "offset_y": oy, "artwork": artwork})
         }
         // { id, field, value }
         "doc.set_artboard_field" => {

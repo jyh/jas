@@ -207,8 +207,7 @@ duplicate — handles win against interior regardless of modifier.
 - **Move/Copy Artwork:** when on (phase 1 hard-coded on), elements
   fully contained in the source artboard are deep-copied and
   translated to the duplicate's destination per the containment rule
-  in §Move/Copy Artwork. Matches the menu Duplicate Artboards
-  behavior in ARTBOARDS.md §Menu.
+  in §Move/Copy Artwork.
 - **Live update:** the duplicate's render obeys
   `update_while_dragging`; the original artboard always renders fully
   at its committed position.
@@ -359,8 +358,9 @@ canvas-side selection effect goes through panel-selection writes:
 
 **The press selects, not the release.** A press inside an artboard
 writes panel-selection at mousedown, by the click rules (plain, Shift,
-Cmd), also when a drag follows; the drag itself then does not touch
-it. A plain press on one of several selected artboards keeps them all,
+Cmd), with Alt held too, and also when a drag follows; the drag itself
+then does not touch it, except that an Alt-drag's release selects the
+copy. A plain press on one of several selected artboards keeps them all,
 and only a release without a drag narrows to it. After Escape what the
 press selected stays selected; the selection from before the press
 does not come back.
@@ -426,8 +426,10 @@ clause).
 **Asymmetry with menu Duplicate Artboards.** Per ARTBOARDS.md §Menu,
 the menu Duplicate Artboards always copies contained elements (no
 toggle). Canvas Alt-drag obeys the toggle (when phase 2 lands). In
-phase 1 both behave the same way (toggle hard-coded on); the
-asymmetry surfaces only when the phase-2 toggle UI arrives.
+phase 1 both copy the artwork (toggle hard-coded on). They differ in
+one thing: the menu copies what lies wholly on the artboard, also when
+it lies on another one too; an Alt-drag leaves that where it is, by the
+"exactly one" clause.
 
 ## Update while dragging
 

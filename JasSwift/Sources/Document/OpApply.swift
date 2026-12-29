@@ -497,10 +497,13 @@ func applyCreateArtboard(_ model: Model, id: String, fields: [String: Any]?) {
 
 /// Clone the artboard whose id == `sourceId`, assign the GIVEN (already-minted)
 /// `newId` and `name` VERBATIM, and offset its position by `(ox, oy)`. Returns
-/// `true` iff the source existed (a missing source is a no-op). Mirrors Rust
-/// `apply_duplicate_artboard`.
+/// `true` iff the source existed (a missing source is a no-op). `artwork` names
+/// the elements that are copied with it, moved by the same offset
+/// (`artworkOnArtboard`); an op without the field copies none, as they were
+/// written until 2026-12-29. Mirrors Rust `apply_duplicate_artboard`.
 func applyDuplicateArtboard(
-    _ model: Model, sourceId: String, newId: String, name: String, ox: Double, oy: Double
+    _ model: Model, sourceId: String, newId: String, name: String, ox: Double, oy: Double,
+    artwork: Set<[Int]>
 ) -> Bool {
     var abs = model.document.artboards
     guard let src = abs.first(where: { $0.id == sourceId }) else { return false }
@@ -511,7 +514,8 @@ func applyDuplicateArtboard(
         showVideoSafeAreas: src.showVideoSafeAreas,
         videoRulerPixelAspectRatio: src.videoRulerPixelAspectRatio)
     abs.append(dup)
-    model.setDocument(withArtboards(model.document, abs))
+    let doc = model.document
+    model.setDocument(doc.replacing(layers: layersWithCopies(doc, artwork, dx: ox, dy: oy), artboards: abs))
     return true
 }
 
@@ -2996,7 +3000,8 @@ public func opApply(
         }
         let name = strField(op, "name") ?? ""
         if !applyDuplicateArtboard(model, sourceId: sourceId, newId: newId, name: name,
-                                   ox: numField(op, "offset_x"), oy: numField(op, "offset_y")) {
+                                   ox: numField(op, "offset_x"), oy: numField(op, "offset_y"),
+                                   artwork: Set((op["artwork"] as? [[Int]]) ?? [])) {
             // No artboard with the source id — the addressed target is missing.
             return .missingTarget(id: sourceId)
         }
