@@ -653,6 +653,12 @@ class Model:
         return self._journal_head
 
     @property
+    def document_before_txn(self) -> Document:
+        """The document as it was when the open transaction began; the document
+        itself when none is open. Mirrors Rust ``document_before_txn``."""
+        return self._undo_stack[-1] if self._in_txn else self._document
+
+    @property
     def in_txn(self) -> bool:
         """True while a transaction is open (between begin_txn and
         commit_txn/abort_txn). Read by ``op_apply``'s lazy begin_txn so a bare

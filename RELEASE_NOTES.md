@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-29 — Duplicate Artboards copies the artwork too (every app)
+
+**Affects:** Duplicate Artboards in the Artboards panel, its menu and its button.
+
+**Before:** the new artboard was empty: the drawing stayed behind.
+
+**Now:** everything that lies wholly on the artboard is copied with it, 20 pt to the right and down like the artboard. A group that is partly on it is copied with those of its members that are.
+
+**Not changed:** the original artboard and its artwork. An Alt-drag with the Artboard tool copied the artwork before, and does as it did.
+
+**Pinned by** the cases `duplicate_artboards_copies_*` and `duplicate_artboards_of_two_that_overlap_*` in `test_fixtures/actions/artboard_actions.json`.
+
 ## 2026-12-29 — Trim and Merge leave the shape in front as it is (every app)
 
 **Affects:** Trim and Merge in the Boolean panel.

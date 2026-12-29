@@ -938,6 +938,11 @@ public class Model: ObservableObject {
     private var selectedSinceCommit = false
     /// True while an undoable transaction is open (OP_LOG.md Increment 1).
     private var inTxn: Bool = false
+
+    /// The document as it was when the open transaction began; the document
+    /// itself when none is open. Mirrors Rust `document_before_txn`.
+    var documentBeforeTxn: Document { inTxn ? undoStack.last?.doc ?? document : document }
+
     /// Deterministic txn-id counter: txn-0, txn-1, … (OP_LOG.md §7), the same
     /// discipline element ids use, so the journal file is byte-shareable across
     /// apps. Mirrors Rust's `next_txn_counter`.

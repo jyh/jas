@@ -1116,6 +1116,11 @@ public enum LayersPanel {
                 "op": "duplicate_artboard", "id": target, "new_id": newId,
                 "name": nextArtboardName(doc.artboards),
                 "offset_x": ox, "offset_y": oy,
+                // Judged on the document before the command: of two artboards
+                // selected together, the second does not copy the first one's
+                // copies.
+                "artwork": artworkOnArtboard(model.documentBeforeTxn, id: target)
+                    .sorted { $0.lexicographicallyPrecedes($1) },
             ])
             return nil
         }

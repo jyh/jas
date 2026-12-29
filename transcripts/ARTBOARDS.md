@@ -219,6 +219,13 @@ the order: `MOVE_UP_BUTTON`, `MOVE_DOWN_BUTTON`, `NEW_ARTBOARD_BUTTON`,
   element whose bounds are fully contained in that artboard. Copies are offset
   by `(20, 20)` pt from their sources and auto-numbered. Grayed when
   panel-selection is empty.
+  An element counts where it is drawn on the page. A group or an inner layer
+  that is only partly inside is copied with those members that are wholly
+  inside; a masked group that is not wholly inside is not copied. The copies of
+  elements go to the end of the top-level layer they come from, without ids.
+  What each artboard holds is judged before the command: of two artboards
+  duplicated together, neither takes the other's new copies, and an element that
+  lies on both is copied with each.
   Duplicate Artboards appends the copies to the end of the artboard list, in
   the order in which their sources were selected (for a range chosen with
   Shift, the list order); it never puts a copy beside its source.

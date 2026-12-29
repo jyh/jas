@@ -119,20 +119,22 @@ LEDGER: dict[str, dict[str, str]] = {
             "turned shape is framed where it is drawn; an instance's zero box "
             "stays zero through it, and this verdict is unchanged.",
     },
-    "interpreter/effects.rs": {
-        "let bounds = model.document().bounds();":
-            "RESOLVED — `Document::bounds` resolves since FITPHANTOM.",
-        "let b = model.document().bounds();":
-            "RESOLVED — same.",
-        "let own = child.bounds();":
-            "REACHABLE, UNCONVERTED (`member_box_on_page`: artboard containment "
-            "on move and on duplicate). An instance is assigned to whichever "
+    "document/artboard_artwork.rs": {
+        "let own = elem.bounds();":
+            "REACHABLE, UNCONVERTED (`box_on_page`: artboard containment "
+            "on move and on duplicate, Duplicate Artboards too since 2026-12-29). An instance is assigned to whichever "
             "artboard contains the PAGE point its transform and its layer's "
             "move the ORIGIN to, rather than the one it is drawn on (until row "
             "518 it was the origin itself: the call ignored every transform; "
             "until row 521 the point was in the layer's frame). Wants the "
             "artboard-membership rule settled first — ARTBOARDS.md is silent "
             "on which artboard owns an instance whose master lives elsewhere.",
+    },
+    "interpreter/effects.rs": {
+        "let bounds = model.document().bounds();":
+            "RESOLVED — `Document::bounds` resolves since FITPHANTOM.",
+        "let b = model.document().bounds();":
+            "RESOLVED — same.",
         "let (min_x, min_y, w, h) = eye.bounds();":
             "TEST — an assertion inside `mod tests`, not a production reader.",
     },

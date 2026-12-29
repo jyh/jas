@@ -978,6 +978,15 @@ impl Model {
         self.in_txn
     }
 
+    /// The document as it was when the open transaction began; the document
+    /// itself when none is open.
+    pub fn document_before_txn(&self) -> &Document {
+        match self.undo_stack.last() {
+            Some(checkpoint) if self.in_txn => &checkpoint.doc,
+            _ => self.document(),
+        }
+    }
+
     /// True if a plain (unremapped) document write moved, removed, wrapped, or
     /// unwrapped an open focus path (or shifted its ancestor container in a way
     /// that is not a pure end-append). Checked by `debug_assert!` in
