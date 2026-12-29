@@ -27,6 +27,7 @@ use crate::document::id_index::DocResolver;
 
 thread_local! {
     static CURRENT_DOC: RefCell<Option<Document>> = const { RefCell::new(None) };
+    static CURRENT_ZOOM: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
 }
 
 /// Guard returned by [`register_document`]. Dropping it restores the
@@ -35,12 +36,14 @@ thread_local! {
 /// still run the cleanup.
 pub struct DocGuard {
     prior: Option<Document>,
+    prior_zoom: f64,
 }
 
 impl Drop for DocGuard {
     fn drop(&mut self) {
         let prior = self.prior.take();
         CURRENT_DOC.with(|c| *c.borrow_mut() = prior);
+        CURRENT_ZOOM.with(|c| c.set(self.prior_zoom));
     }
 }
 
@@ -48,8 +51,20 @@ impl Drop for DocGuard {
 /// whose `Drop` restores the previous document. Safe to nest: each
 /// call saves the outer document in its guard and restores on drop.
 pub fn register_document(doc: Document) -> DocGuard {
+    register_document_at(doc, 1.0)
+}
+
+/// [`register_document`] for a document seen at `zoom`: how near a click must
+/// be is a distance on the screen (`hit_law::tolerance`).
+pub fn register_document_at(doc: Document, zoom: f64) -> DocGuard {
     let prior = CURRENT_DOC.with(|c| c.replace(Some(doc)));
-    DocGuard { prior }
+    let prior_zoom = CURRENT_ZOOM.with(|c| c.replace(if zoom > 0.0 { zoom } else { 1.0 }));
+    DocGuard { prior, prior_zoom }
+}
+
+/// The zoom of the registered document's view, 1 when none was named.
+pub(crate) fn current_zoom() -> f64 {
+    CURRENT_ZOOM.with(|c| c.get())
 }
 
 /// Peek at the registered document without cloning. Returns `None`

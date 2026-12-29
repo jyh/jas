@@ -345,7 +345,7 @@ impl YamlTool {
         });
         // Registration tears down on guard drop — handler panics still
         // leave the doc-primitive thread-local in a clean state.
-        let _guard = doc_primitives::register_document(model.document().clone());
+        let _guard = doc_primitives::register_document_at(model.document().clone(), model.zoom_level);
         // Clone handler to drop the borrow on self.spec; run_effects
         // wants &mut self.store.
         let effects = handler.to_vec();
@@ -614,7 +614,7 @@ impl CanvasTool for YamlTool {
         }
         // Document registration lets overlay expressions call
         // hit_test / selection_contains — same pattern as dispatch().
-        let _guard = doc_primitives::register_document(model.document().clone());
+        let _guard = doc_primitives::register_document_at(model.document().clone(), model.zoom_level);
         let mut eval_ctx = self.store.eval_context();
         let mut active_document = Self::active_document_payload(model);
         if let Some(o) = active_document.as_object_mut() {

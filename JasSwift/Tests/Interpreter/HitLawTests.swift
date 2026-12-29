@@ -36,7 +36,7 @@ private func paintedHitCorpus() -> [[String: Any]] {
         let deep = (c["deep"] as! NSNumber).boolValue
         let got: Value
         do {
-            let handle = registerDocument(doc)
+            let handle = registerDocument(doc, zoom: (c["zoom"] as? NSNumber)?.doubleValue ?? 1)
             got = deep ? docHitTestDeep(x, y) : docHitTest(x, y)
             _ = handle
         }

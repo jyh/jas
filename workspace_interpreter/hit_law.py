@@ -16,7 +16,14 @@ from __future__ import annotations
 import math
 
 HIT_TOLERANCE = 3.0
-"""How far from a painted edge a click still hits, in document units."""
+"""How far from a painted edge a click still hits, in pixels of the screen."""
+
+
+def tolerance() -> float:
+    """``HIT_TOLERANCE`` in document units, for the view the document is
+    registered with (``doc_primitives.register_document``)."""
+    from workspace_interpreter.doc_primitives import current_zoom
+    return HIT_TOLERANCE / current_zoom()
 
 CURVE_STEPS = 20
 """Line segments per Bezier segment; the path flattener's own count."""
@@ -354,16 +361,16 @@ def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver, to_doc=None) ->
         return _box_contains(elem, px, py)
     if outline_mode:
         if leaf_to_doc is None:
-            return _dist_to_outline(px, py, outline) <= HIT_TOLERANCE
-        return _dist_to_transformed_outline(doc_x, doc_y, px, py, outline, leaf_to_doc, 0.0) <= HIT_TOLERANCE
+            return _dist_to_outline(px, py, outline) <= tolerance()
+        return _dist_to_transformed_outline(doc_x, doc_y, px, py, outline, leaf_to_doc, 0.0) <= tolerance()
     if _has_fill(elem) and _inside_fill(elem, outline, px, py):
         return True
     stroke = getattr(elem, "stroke", None)
     if stroke is not None:
         reach = _stroke_reach(stroke)
         if leaf_to_doc is None:
-            return _dist_to_outline(px, py, outline) <= reach + HIT_TOLERANCE
-        return _dist_to_transformed_outline(doc_x, doc_y, px, py, outline, leaf_to_doc, reach) <= HIT_TOLERANCE
+            return _dist_to_outline(px, py, outline) <= reach + tolerance()
+        return _dist_to_transformed_outline(doc_x, doc_y, px, py, outline, leaf_to_doc, reach) <= tolerance()
     return False
 
 

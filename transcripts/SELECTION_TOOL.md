@@ -32,8 +32,8 @@ is never hit, and neither is anything inside it.
 - **Transforms.** Each element's own transform, and every ancestor's,
   places its geometry. Fill and text-box tests map the point back
   through them into the element's own coordinates; outline and stroke
-  hit-testing keep `HIT_TOLERANCE` at 3 document units regardless of
-  scale, while a stroke's own half-width stays in the shape's own
+  hit-testing keep `HIT_TOLERANCE` at 3 pixels of the screen, whatever
+  the scale and the zoom, while a stroke's own half-width stays in the shape's own
   coordinates (transformed with the shape).
 - **Group, Layer.** Hit when any child is hit. The group's empty
   interior is not painted, so a click there passes through to what
@@ -62,15 +62,15 @@ is never hit, and neither is anything inside it.
   Scale Strokes is off, hit-testing asks what is drawn — the child's
   geometry mapped through the matrix with its stroke width kept.
 
-`HIT_TOLERANCE` is 3 document units. Curves are flattened with the
+`HIT_TOLERANCE` is 3 pixels of the screen, so at 400 % it is three
+quarters of a point. Curves are flattened with the
 path flattener's 20 steps per segment; ellipses and circles are tested
 analytically for the fill and as a 64-sided polygon for the outline.
 
 **Known limits** (deliberate, so a reader does not fill them in): the
 rounded corners of a rect are tested as square corners; dashes, caps,
 joins, arrowheads and variable-width profiles do not change the
-stroke band; the tolerance is in document units, so it looks smaller
-on screen when zoomed out.
+stroke band.
 
 ## What a marquee or a lasso meets
 
@@ -100,7 +100,8 @@ translate.
 **Interactions:**
 
 - **Click on element** — replaces the selection with just that
-  element. Shift+click toggles the element in and out of the
+  element, on the release when it was one of several selected (a
+  drag from it moves them all). Shift+click toggles the element in and out of the
   current selection.
 - **Click on empty space** — clears the selection (unless Shift
   is held).
@@ -128,8 +129,8 @@ translate.
   new copies become the selection so subsequent Alt+drag gestures
   would duplicate the copies.
 - **Escape** — cancels an in-progress marquee or drag, and so
-  does choosing another tool. The shapes are back and still
-  selected, and there is nothing to undo.
+  does choosing another tool. The shapes are back, the selection is
+  what it was before the press, and there is nothing to undo.
 
 **State:** `idle` · `marquee` · `drag_move`. The Alt-at-press
 modifier is captured when the drag starts and frozen for the rest
@@ -150,6 +151,9 @@ tool in the incumbent.
 
 Useful for editing one object inside a nested group without
 having to ungroup first.
+
+**Escape**, or choosing another tool, cancels as with the Selection
+tool: the shapes and the selection are what they were before the press.
 
 ## Partial Selection tool (Direct Selection)
 
@@ -197,8 +201,11 @@ it answers along its mapped geometry.
   opposite handle stays collinear through the anchor and keeps its
   own length, so the anchor remains a smooth point. Threshold for
   a handle drag is 0.5 px (tighter than the CP-move threshold).
+  Both thresholds, and the 8 px within which a handle or a control
+  point is hit, are pixels of the screen, at every zoom.
 - Either drag is one undo step. Escape, or choosing another tool,
-  puts the points or the handle back; the selection stays.
+  puts the points or the handle back, and the selection is what it
+  was before the press.
 
 **Overlay:** always on while the tool is active. Shows anchor
 squares and in/out handle bars on every selected Path, plus the

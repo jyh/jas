@@ -66,17 +66,20 @@ handlers:
 
   on_leave:
     # Another tool chosen during a drag cancels it, as Escape does.
-    - if: "tool.partial_selection.mode == 'moving' or tool.partial_selection.mode == 'handle'"
+    - if: "tool.partial_selection.mode != 'idle'"
       then:
         - "doc.preview.clear": {}
         - "doc.snapshot.restore": {}
+        - "doc.selection.restore": {}
     - set: { tool.partial_selection.mode: "'idle'" }
 
   on_mousedown:
+    # For Escape: the press itself changes the selection.
+    - "doc.selection.capture": {}
     - "doc.path.probe_partial_hit":
         x: "event.doc_x"
         y: "event.doc_y"
-        hit_radius: "8"
+        hit_radius: "8 / active_document.zoom_level"
         shift: "event.modifiers.shift"
     # Seed coordinates the subsequent handlers read.
     - if: "tool.partial_selection.mode == 'marquee'"
@@ -114,7 +117,7 @@ handlers:
         # doc.preview.capture pairs with the snapshot so the mid-drag-Alt
         # preview can revert just the live translation without touching
         # the undo stack.
-        - if: "not tool.partial_selection.snapshotted and hypot(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) > 4"
+        - if: "not tool.partial_selection.snapshotted and hypot(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) * active_document.zoom_level > 4"
           then:
             - "doc.snapshot": {}
             - "doc.preview.capture": {}
@@ -195,7 +198,7 @@ handlers:
     - if: "tool.partial_selection.mode == 'handle'"
       then:
         # Handle-drag threshold is much smaller (native 0.5).
-        - if: "not tool.partial_selection.snapshotted and hypot(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) > 0.5"
+        - if: "not tool.partial_selection.snapshotted and hypot(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) * active_document.zoom_level > 0.5"
           then:
             - "doc.snapshot": {}
             - set: { tool.partial_selection.snapshotted: "true" }
@@ -240,11 +243,13 @@ handlers:
         # Mid-drag cancel. Both drags, of points and of a handle, write the
         # document as they go, in the gesture's one transaction, so rolling
         # that back gives the document from before the drag.
-        - if: "tool.partial_selection.mode == 'moving' or tool.partial_selection.mode == 'handle'"
+        # The press had changed the selection, so that goes back too, in a
+        # marquee and in a press that has not moved yet as well.
+        - if: "tool.partial_selection.mode != 'idle'"
           then:
             - "doc.preview.clear": {}
             - "doc.snapshot.restore": {}
-        # moving_pending / marquee never mutate the document — just reset.
+            - "doc.selection.restore": {}
         - set: { tool.partial_selection.mode: "'idle'" }
         - set: { tool.partial_selection.alt_preview: "false" }
         - set: { tool.partial_selection.snapshotted: "false" }

@@ -22,6 +22,9 @@ from typing import Callable
 # Module-local slot for the current Document. None means no document
 # is registered; hit_test and friends return their "miss" values.
 _current = None
+# The zoom of the view it is seen in: how near a click must be is a distance on
+# the screen (`hit_law.tolerance`).
+_current_zoom = 1.0
 
 
 class DocGuard:
@@ -31,33 +34,39 @@ class DocGuard:
     Nested registrations stack via the captured ``_prior``.
     """
 
-    def __init__(self, prior):
+    def __init__(self, prior, prior_zoom=1.0):
         self._prior = prior
+        self._prior_zoom = prior_zoom
 
     def restore(self) -> None:
-        global _current
-        _current = self._prior
+        global _current, _current_zoom
+        _current, _current_zoom = self._prior, self._prior_zoom
 
 
-def register_document(doc) -> DocGuard:
+def register_document(doc, zoom: float = 1.0) -> DocGuard:
     """Register ``doc`` as the current document for doc-aware
     primitives. Returns a guard; call ``guard.restore()`` to put
     back the prior document (which may be ``None``)."""
-    global _current
-    prior = _current
-    _current = doc
-    return DocGuard(prior)
+    global _current, _current_zoom
+    guard = DocGuard(_current, _current_zoom)
+    _current, _current_zoom = doc, zoom if zoom > 0 else 1.0
+    return guard
+
+
+def current_zoom() -> float:
+    return _current_zoom
 
 
 class with_doc:
     """Context-manager equivalent of register_document + restore."""
 
-    def __init__(self, doc):
+    def __init__(self, doc, zoom: float = 1.0):
         self._doc = doc
+        self._zoom = zoom
         self._guard: DocGuard | None = None
 
     def __enter__(self):
-        self._guard = register_document(self._doc)
+        self._guard = register_document(self._doc, self._zoom)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):

@@ -20,7 +20,7 @@ Group depth and hit a path where it is DRAWN, through its full frame
 ## Add Anchor Point tool
 
 Click anywhere along a path segment to insert a new anchor
-there. The click tolerance is 8 px.
+there. The click tolerance is 8 px on the screen, at every zoom.
 
 **Algorithm:**
 
@@ -90,9 +90,10 @@ handle independently.
    Commit on mouseup moves that handle by the drag delta
    independently (cusp behavior — the opposite handle stays
    put). A sub-0.5-pixel drag is treated as a no-op.
-2. **Smooth anchor** → `pressed_smooth` mode. Commit collapses
+2. **Smooth anchor** → `pressed_smooth` mode. A click collapses
    the smooth anchor into a corner: both handles coincide with
-   the anchor position.
+   the anchor position. A drag of more than 3 pixels pulls new
+   handles out instead, exactly as from a corner anchor.
 3. **Corner anchor** → `pressed_corner` mode. Commit converts
    the corner into a smooth anchor whose out-handle sits at
    the mouseup position; the in-handle is mirrored through the
@@ -102,6 +103,9 @@ handle independently.
 
 **Escape** before the release cancels: back to `idle`, and the
 mouseup converts nothing.
+
+**The selection stays as it was.** A conversion selects nothing and
+takes nothing out: a path need not be selected to be changed.
 
 **Where a path is drawn.** The probe visits every unlocked, visible
 Path at any Group depth, in document order (the first hit is the bottom-most
@@ -122,8 +126,8 @@ before the smooth handles are placed, which is exact because the
 mirrored in-handle commutes with any affine map. The handle's drag
 is a document-space delta, mapped through the inverse frame's
 linear part, as the Partial Selection tool's handle move does. The
-no-op thresholds (1 px for a corner, 0.5 px for a handle) stay
-document-space distances.
+thresholds (3 px for a smooth anchor, 1 px for a corner, 0.5 px for a
+handle) and the hit radius are pixels of the screen, at every zoom.
 
 **No live preview.** The final document state is computed on
 mouseup; the user doesn't see the rearranged handles while

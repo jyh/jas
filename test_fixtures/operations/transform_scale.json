@@ -43,5 +43,6 @@
       {"op": "scale_transform", "sx": 1.0, "sy": 1.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": false}
     ],
     "expected_json": "transform_scale_identity_noop_expected.json"
-  }
+  },
+  {"_doc": "In a group scaled by 2 and 3 the op's matrix is still the page's: it is taken into the group's frame first.", "name": "scale_in_scaled_group", "setup_svg": "group_scaled_path.svg", "ops": [{"op": "select_path", "path": [0, 0, 0]}, {"op": "scale_transform", "sx": 2.0, "sy": 0.5, "rx": 120.0, "ry": 75.0, "scale_strokes": false, "scale_corners": false}], "expected_json": "transform_scale_in_scaled_group_expected.json"}
 ]

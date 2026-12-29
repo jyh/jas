@@ -67,7 +67,7 @@ handlers:
         - set: { tool.shear.cursor_x:   "event.doc_x" }
         - set: { tool.shear.cursor_y:   "event.doc_y" }
         - set: { tool.shear.shift_held: "event.modifiers.shift" }
-        - if: "abs(event.doc_x - tool.shear.press_x) > 2 || abs(event.doc_y - tool.shear.press_y) > 2"
+        - if: "abs(event.doc_x - tool.shear.press_x) * active_document.zoom_level > 2 || abs(event.doc_y - tool.shear.press_y) * active_document.zoom_level > 2"
           then:
             - set: { tool.shear.moved: "true" }
 

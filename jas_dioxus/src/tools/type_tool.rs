@@ -465,7 +465,7 @@ impl CanvasTool for TypeTool {
         {
             let w = (x - start_x).abs();
             let h = (y - start_y).abs();
-            if w > DRAG_THRESHOLD || h > DRAG_THRESHOLD {
+            if w.max(h) * model.zoom_level > DRAG_THRESHOLD {
                 let bx = start_x.min(x);
                 let by = start_y.min(y);
                 self.begin_session_new(model, bx, by, w, h);
@@ -1217,6 +1217,35 @@ mod tests {
         }
     }
 
+    /// A press and a release 4 pixels of the screen apart are a click, more a
+    /// drag, at every zoom (TYPE_TOOL.md): 3 points at 400 % are 12 pixels, 12
+    /// points at 25 % are 3.
+    #[test]
+    fn a_drag_is_told_from_a_click_by_pixels() {
+        for (zoom, by, is_drag) in [(1.0, 3.0, false), (1.0, 12.0, true), (4.0, 3.0, true), (0.25, 12.0, false)] {
+            let at = |x: f64| x * zoom;
+            let mut m = Model::default();
+            (m.zoom_level, m.view_offset_x, m.view_offset_y) = (zoom, 0.0, 0.0);
+            let mut t = TypeTool::new();
+            t.on_press(&mut m, at(50.0), at(50.0), false, false);
+            t.on_move(&mut m, at(50.0 + by), at(50.0 + by), false, false, true);
+            t.on_release(&mut m, at(50.0 + by), at(50.0 + by), false, false);
+            t.on_key_event(&mut m, "Z", KeyMods::default());
+            let layer = &m.document().layers[0];
+            let Some(Element::Text(e)) = layer.children().and_then(|c| c.last()).map(|c| &**c) else { panic!("a text at {zoom}") };
+            assert_eq!(e.width > 0.0, is_drag, "Type, {by} points at {zoom}: an area");
+
+            let mut m = Model::default();
+            (m.zoom_level, m.view_offset_x, m.view_offset_y) = (zoom, 0.0, 0.0);
+            let mut t = crate::tools::type_on_path_tool::TypeOnPathTool::new();
+            t.on_press(&mut m, at(50.0), at(50.0), false, false);
+            t.on_move(&mut m, at(50.0 + by), at(50.0 + by), false, false, true);
+            t.on_release(&mut m, at(50.0 + by), at(50.0 + by), false, false);
+            let n = m.document().layers[0].children().map_or(0, |c| c.len());
+            assert_eq!(n == 1, is_drag, "Type on a Path, {by} points at {zoom}: a path is drawn");
+        }
+    }
+
     /// Row 535 (TYPE_TOOL.md, What a click opens): `text_session/opening.json`,
     /// for both type tools.
     #[test]
@@ -1269,7 +1298,9 @@ mod tests {
             let (before, after) = (wears(&before), wears(model.document()));
             let mut now = after.iter();
             if !before.iter().all(|b| now.any(|a| a == b)) { wrong.push(format!("{} {} at {zoom}: wore {before:?}, wears {after:?}", c["tool"], c["name"])); }
-            if serde_json::json!(got) != c["after"] { wrong.push(format!("{} {} at {zoom}: {got:?} want {}", c["tool"], c["name"], c["after"])); }
+            // The reach is in pixels of the screen, so half as far at 200 %.
+            let want = if zoom == 2.0 { c.get("after_at_200_percent").unwrap_or(&c["after"]) } else { &c["after"] };
+            if serde_json::json!(got) != *want { wrong.push(format!("{} {} at {zoom}: {got:?} want {want}", c["tool"], c["name"])); }
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }

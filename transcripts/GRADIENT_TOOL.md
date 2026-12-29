@@ -128,7 +128,7 @@ With nothing selected a drag does nothing.
 
 ### A click
 
-A press that is let go within 4 points selects the element under it, as
+A press that is let go within 4 pixels of the screen selects the element under it, as
 the Selection tool's click does, and `Shift` adds to the selection. On an
 empty place it changes nothing: a gradient's handles are often outside
 their shape, and a near miss must not lose them. A click on a handle

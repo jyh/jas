@@ -353,15 +353,15 @@ is transform-correct, and the `n >= 2` arm is self-consistent
 unanimous `transform` should now carry — with `d` re-expressed in
 its space — is **open and unruled**; it is not changed here.
 
-### The erase arm is STILL transform-blind
+### The erase arm
 
-This section describes `commit_painting` only. `commit_erasing`
-(both ports) still runs `path_to_polygon_set(&pe.d)` /
-`pathToPolygonSet(pe.d)` against the document-space sweep with no
-matrix on either side, and writes the remainder back with the
-source's `transform` intact — the same defect, in the same shape,
-one function down. It is unfixed and no fixture sees it: the
-gesture corpus has no erase-mode case at all.
+`commit_erasing` erases the ink where it is seen. The swept region is
+mapped through the inverse of the element's full frame — every
+ancestor's transform and its own — and the element's `d` is compared
+and cut in its own space. So the `transform` stays, and what the eraser
+did not touch keeps its numbers. An element whose frame is singular
+draws nothing and is left alone. `test_fixtures/gestures/transforms_where_the_artwork_is_seen.json`
+has an erase across a moved blob and one clear of it.
 
 ### Radial and freeform gradients are untouched by this
 
@@ -408,7 +408,8 @@ mode (same dab sampling, same buffer). At commit:
    bounding box intersects `S`'s bounding box. Fill color is
    **not** required to match — erase is blunter than merge.
 3. For each such element `M`, compute
-   `R_M = boolean_subtract(path_to_polygon_set(M.d), S)`:
+   `R_M = boolean_subtract(path_to_polygon_set(M.d), S)`, with `S`
+   in `M`'s own space (§ Transform, The erase arm):
    - **Empty `R_M`** — `S` fully covers `M`. Remove `M` from the
      document.
    - **Non-empty `R_M`** — replace `M.d` with

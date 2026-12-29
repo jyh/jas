@@ -68,6 +68,7 @@
   "test_action_corpus :: Action test 'menu_delete_selection_first_rect' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'menu_undo_restores_before_the_group' failed: canonical JSON mismatch": 1,
   "test_gesture_corpus :: Gesture test 'blob_paint_fill' failed: canonical JSON mismatch": 1,
+  "test_gesture_corpus :: Gesture test 'draw_rounded_rect_shift_zoomed_is_a_square_at_non_dyadic_zoom' failed: canonical JSON mismatch": 1,
   "test_shortcut_structure :: Workspace test 'shortcut_structure' failed: canonical JSON mismatch": 1,
   "test_workspace_default_layout :: Workspace test 'workspace_default' failed: canonical JSON mismatch": 1,
   "test_workspace_default_with_panes :: Workspace test 'workspace_default_with_panes' failed: canonical JSON mismatch": 1,

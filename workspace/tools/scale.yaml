@@ -68,7 +68,7 @@ handlers:
         - set: { tool.scale.cursor_x:   "event.doc_x" }
         - set: { tool.scale.cursor_y:   "event.doc_y" }
         - set: { tool.scale.shift_held: "event.modifiers.shift" }
-        - if: "abs(event.doc_x - tool.scale.press_x) > 2 || abs(event.doc_y - tool.scale.press_y) > 2"
+        - if: "abs(event.doc_x - tool.scale.press_x) * active_document.zoom_level > 2 || abs(event.doc_y - tool.scale.press_y) * active_document.zoom_level > 2"
           then:
             - set: { tool.scale.moved: "true" }
 

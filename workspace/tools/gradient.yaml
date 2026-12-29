@@ -7,7 +7,7 @@
 # State machine:
 #   idle     — waiting for a press
 #   handle   — pressed on a handle; every move writes that handle's fields
-#   pending  — pressed elsewhere; a click until the pointer has gone 4 points
+#   pending  — pressed elsewhere; a click until the pointer has gone 4 pixels
 #   anew     — a drag that says the gradient of every selected element anew
 #
 # Each frame of a drag puts the document back as it was at the press
@@ -117,9 +117,7 @@ handlers:
                   then:
                     - "doc.toggle_selection": "hit"
                   else:
-                    - if: "not selection_contains(hit)"
-                      then:
-                        - "doc.set_selection": { paths: [hit] }
+                    - "doc.set_selection": { paths: [hit] }
     - if: "tool.gradient.moved"
       then:
         - "doc.preview.clear": {}

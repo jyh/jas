@@ -444,7 +444,7 @@ final class YamlTool: CanvasTool {
         ]
         // Registration tears down on DocRegistration deinit — handler
         // panics still leave the doc-primitive slot clean.
-        let _reg = registerDocument(model.document)
+        let _reg = registerDocument(model.document, zoom: model.zoomLevel)
         let effects = buildYamlToolEffects(model: model)
         // OP_LOG.md §9 (Increment 3b-B): this tool gesture OWNS the journal
         // transaction — pass the live Model so journaled verbs record into it,
@@ -568,7 +568,7 @@ final class YamlTool: CanvasTool {
         if spec.overlay.isEmpty { return }
         // What the app holds NOW: the paint on top may have changed since the last event.
         syncAppState(ctx.model)
-        let _reg = registerDocument(ctx.model.document)
+        let _reg = registerDocument(ctx.model.document, zoom: ctx.model.zoomLevel)
         var evalCtx = store.evalContext()
         let opts = ctx.model.document.artboardOptions
         var activeDocument: [String: Any] = [

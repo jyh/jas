@@ -9,8 +9,12 @@
 
 import Foundation
 
-/// How far from a painted edge a click still hits, in document units.
+/// How far from a painted edge a click still hits, in pixels of the screen.
 let HIT_TOLERANCE: Double = 3.0
+
+/// `HIT_TOLERANCE` in document units, for the view the document is registered
+/// with (`registerDocument(_:zoom:)`).
+private var hitTolerance: Double { HIT_TOLERANCE / currentDocumentZoom }
 
 /// Line segments per Bezier segment; the path flattener's own count.
 private let hitCurveSteps = 20
@@ -151,7 +155,7 @@ private func distToTransformedSegment(_ dx: Double, _ dy: Double,
 
 /// Document-space distance from `(dx, dy)` to `t(polylines)` expanded in local
 /// coordinates by stroke reach `r`; infinite where it is more than
-/// `HIT_TOLERANCE` by the bare line and the widest that `t` makes the stroke
+/// `hitTolerance` by the bare line and the widest that `t` makes the stroke
 /// (an ellipse is asked by bisection, too dear for every segment of a drawing).
 private func distToTransformedOutline(_ dx: Double, _ dy: Double,
                                       _ lx: Double, _ ly: Double,
@@ -167,7 +171,7 @@ private func distToTransformedOutline(_ dx: Double, _ dy: Double,
             let (ax, ay) = pts[i]
             let (bx, by) = pts[(i + 1) % n]
             let (pax, pay) = t.applyPoint(ax, ay), (pbx, pby) = t.applyPoint(bx, by)
-            if distToSegment(dx, dy, pax, pay, pbx, pby) > widest + HIT_TOLERANCE { continue }
+            if distToSegment(dx, dy, pax, pay, pbx, pby) > widest + hitTolerance { continue }
             best = min(best, distToTransformedSegment(dx, dy, lx, ly, ax, ay, bx, by, t, r))
             if best == 0.0 { return 0.0 }
         }
@@ -350,18 +354,18 @@ func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode
     }
     if outlineMode {
         if let t = leafToDoc {
-            return distToTransformedOutline(docX, docY, px, py, outline, t, 0.0) <= HIT_TOLERANCE
+            return distToTransformedOutline(docX, docY, px, py, outline, t, 0.0) <= hitTolerance
         }
-        return distToOutline(px, py, outline) <= HIT_TOLERANCE
+        return distToOutline(px, py, outline) <= hitTolerance
     }
     let hasFill = elem.fill != nil || elem.fillGradient != nil
     if hasFill && insideFill(elem, outline, px, py) { return true }
     if let s = elem.stroke {
         let reach = s.on(closed: isClosedShape(elem)) == .center ? s.width / 2.0 : s.width
         if let t = leafToDoc {
-            return distToTransformedOutline(docX, docY, px, py, outline, t, reach) <= HIT_TOLERANCE
+            return distToTransformedOutline(docX, docY, px, py, outline, t, reach) <= hitTolerance
         }
-        return distToOutline(px, py, outline) <= reach + HIT_TOLERANCE
+        return distToOutline(px, py, outline) <= reach + hitTolerance
     }
     return false
 }

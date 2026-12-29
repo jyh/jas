@@ -1043,7 +1043,7 @@ private func makeLiveHitCtx(_ model: Model) -> (ToolContext, Controller) {
         hitTestSelection: { _ in false },
         hitTestHandle: { _ in nil },
         hitTestText: { _ in nil },
-        hitTestPathCurve: { x, y in hitTestPathCurve(in: model.document, x: x, y: y) },
+        hitTestPathCurve: { x, y in hitTestPathCurve(in: model.document, x: x, y: y, zoom: model.zoomLevel) },
         requestUpdate: {},
         drawElementOverlay: { _, _, _ in }
     )

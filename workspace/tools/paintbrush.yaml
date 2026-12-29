@@ -75,7 +75,7 @@ handlers:
             - "doc.paintbrush.edit_start":
                 x: "event.doc_x"
                 y: "event.doc_y"
-                within: "state.paintbrush_edit_within"
+                within: "state.paintbrush_edit_within / active_document.zoom_level"
             # No selected path to edit there: a new stroke, which the layer
             # refuses.
             - if: "tool.paintbrush.mode == 'drawing' and active_document.drawing_refused"
@@ -114,7 +114,7 @@ handlers:
         - "doc.paintbrush.edit_commit":
             buffer: "paintbrush"
             fit_error: "if state.paintbrush_fidelity == 1 then 0.5 else (state.paintbrush_fidelity - 1) * 2.5"
-            within: "state.paintbrush_edit_within"
+            within: "state.paintbrush_edit_within / active_document.zoom_level"
     - set: { tool.paintbrush.mode: "'idle'" }
     - set: { tool.paintbrush.alt_held: "false" }
     - "buffer.clear": { buffer: "paintbrush" }

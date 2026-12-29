@@ -62,8 +62,9 @@ handlers:
         # Close-path gesture: if we already have 2+ anchors and this
         # click lands near the first one, finish the path closed instead
         # of adding another anchor. Hit-test in doc-space because that's
-        # where the anchors live; the close radius is in doc units.
-        - if: "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8)"
+        # where the anchors live; the close radius is 8 pixels of the
+        # screen, at any zoom.
+        - if: "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)"
           then:
             - "doc.snapshot": {}
             - "doc.add_path_from_anchor_buffer":

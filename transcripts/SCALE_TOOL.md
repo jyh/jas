@@ -29,7 +29,8 @@ reference point but never modify the selection. Drag is the
 interactive scale gesture. The tool does not double as a selection
 tool — clicking on a non-selected element does not select it.
 
-- **Plain click on canvas** (mousedown + mouseup with no movement).
+- **Plain click on canvas** (mousedown + mouseup, the pointer no more
+  than 2 pixels of the screen away in either direction, at every zoom).
   Sets `state.transform_reference_point` to the click coordinate
   in document space. The reference-point cross moves there. No
   transform applied.
@@ -238,6 +239,12 @@ identity per `project_element_identity_paths.md`):
    geometry and keeps the authored width, so OFF now holds for a
    non-uniform scale too. Release Transform hands the child back with
    the operation applied.
+
+   The scale is one of the page. Inside a group or a layer that is
+   itself transformed, `matrix` is the scale taken into that frame
+   (`P⁻¹ · S · P`, with `P` the transforms around the element), so the
+   artwork grows where it is seen, about the reference point.
+
    * **Paint.** A Transformed wrapper (what the Scale tool leaves)
      has no paint of its own. A solid fill or stroke that is
      chosen or edited on a selected wrapper goes to its child,

@@ -255,8 +255,8 @@ On finalization, the tool converts its point list to path commands:
 - If closing: an additional `CurveTo` back to the first point, followed by
   `ClosePath`.
 
-Close detection: if the last point is within `HIT_RADIUS` (8 px) of the
-first point, the path is closed. When closing, the duplicate final point
+Close detection: if the last point is within `HIT_RADIUS` (8 px on the
+screen) of the first point, the path is closed. When closing, the duplicate final point
 is removed so that the close segment connects from the last distinct point
 back to the first.
 
@@ -406,7 +406,7 @@ control handles.
 
 ### Hit detection
 
-The tool finds an anchor point within `HIT_RADIUS` (8 px) of the click on
+The tool finds an anchor point within `HIT_RADIUS` (8 px on the screen) of the click on
 any path element in the document, including paths inside unlocked groups.
 
 ### Deletion algorithm
@@ -525,7 +525,7 @@ the new handles.
 |--------|--------|
 | Press on corner anchor | Begin handle pull |
 | Drag | Live preview: handles extend symmetrically from anchor toward cursor |
-| Release | Commit the conversion; select all remaining CPs |
+| Release | Commit the conversion |
 
 **2. Click on a smooth point → convert to corner**
 
@@ -543,7 +543,8 @@ this anchor are collapsed.
 
 | Action | Result |
 |--------|--------|
-| Click on smooth anchor | Collapse both handles to anchor; select all CPs |
+| Click on smooth anchor | Collapse both handles to anchor |
+| Drag from a smooth anchor (more than 3 px) | Pull new handles, as from a corner |
 
 **3. Drag on a control handle → create cusp**
 
@@ -563,7 +564,7 @@ Anchor Point tool: move handle → opposite handle stays fixed (independent)
 |--------|--------|
 | Press on handle | Begin independent handle drag |
 | Drag | Move only the pressed handle; opposite handle unchanged |
-| Release | Commit the cusp; select all CPs |
+| Release | Commit the cusp |
 
 ### Hit testing
 
@@ -610,8 +611,8 @@ new handles (corner-to-smooth conversion). This allows the user to
 
 ### Selection after conversion
 
-All three interactions select all remaining control points of the modified
-path after committing the change.
+None of the interactions changes the selection: what was selected stays
+selected, and a path that was not selected is changed and stays unselected.
 
 ### Overlay
 

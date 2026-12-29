@@ -53,6 +53,18 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
+    // doc.selection.capture / restore — the selection before a selection
+    // tool's press, and back to it when the gesture is cancelled
+    // (SELECTION_TOOL.md, Escape).
+    effects["doc.selection.capture"] = { _, _, _ in
+        model.captureSelection()
+        return nil
+    }
+    effects["doc.selection.restore"] = { _, _, _ in
+        model.restoreSelection()
+        return nil
+    }
+
     // doc.clear_selection — drop the whole selection.
     effects["doc.clear_selection"] = { _, _, _ in
         Controller(model: model).setSelection([])
@@ -1339,7 +1351,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     effects["doc.path.commit_partial_marquee"] = { spec, ctx, store in
         guard let args = spec as? [String: Any] else { return nil }
         let (rx, ry, rw, rh, additive) = normalizeRectArgs(args, store: store, ctx: ctx)
-        if rw > 1.0 || rh > 1.0 {
+        if max(rw, rh) * model.zoomLevel > 1.0 {
             // Marquee commit is selection-only (non-undoable), so no
             // transaction: directSelectRect writes unbracketed (.selection). A
             // beginTxn here was KEPT, not dropped (the selection is a net
@@ -2441,29 +2453,35 @@ private func pathCommitAnchorEdit(
     // Each arm is one undoable anchor-point edit: editDocument self-brackets
     // one undo step (joins the runEffects owner txn when open). Replaces the
     // legacy snapshot() + bare write.
+    // The release point is in DOCUMENT space; the handle it places lives in
+    // the path's LOCAL space. The mirrored handle `2a - h` commutes with any
+    // affine map, so mapping the one point is exact.
+    func pullHandles() {
+        let (hx, hy) = documentPointToPathLocal(model.document, path, targetX, targetY)
+        let newCmds = convertCornerToSmooth(pe.d, anchorIdx: anchorIdx, hx: hx, hy: hy)
+        model.editDocument(model.document.replaceElement(
+            path, with: .path(pathWithCommands(pe, newCmds, identity: .sameElement, rings: .preserved))))
+    }
+    // How far the pointer went, on the screen.
+    let moved = hypot(targetX - originX, targetY - originY) * model.zoomLevel
     switch mode {
     case "pressed_smooth":
+        // A click takes the handles away; a drag, past the corner's own
+        // threshold, pulls new ones out, as from a corner.
+        if moved > 3.0 { return pullHandles() }
         let newCmds = convertSmoothToCorner(pe.d, anchorIdx: anchorIdx)
         model.editDocument(model.document.replaceElement(
             path, with: .path(pathWithCommands(pe, newCmds, identity: .sameElement, rings: .preserved))))
     case "pressed_corner":
-        let moved = hypot(targetX - originX, targetY - originY)
         if moved <= 1.0 { return }
-        // The release point is in DOCUMENT space; the handle it places lives
-        // in the path's LOCAL space. The mirrored handle `2a - h` commutes
-        // with any affine map, so mapping the one point is exact.
-        let (hx, hy) = documentPointToPathLocal(model.document, path, targetX, targetY)
-        let newCmds = convertCornerToSmooth(
-            pe.d, anchorIdx: anchorIdx, hx: hx, hy: hy)
-        model.editDocument(model.document.replaceElement(
-            path, with: .path(pathWithCommands(pe, newCmds, identity: .sameElement, rings: .preserved))))
+        pullHandles()
     case "pressed_handle":
         let handleType = (store.getTool("anchor_point", "handle_type") as? String) ?? ""
         let dx = targetX - originX, dy = targetY - originY
-        if abs(dx) <= 0.5 && abs(dy) <= 0.5 { return }
+        if max(abs(dx), abs(dy)) * model.zoomLevel <= 0.5 { return }
         // The drag is a DOCUMENT-space delta; the handle moves in the path's
         // LOCAL space (the mapping `Controller.movePathHandle` uses). The
-        // threshold above stays a screen-space distance.
+        // threshold above is a distance on the screen.
         let (ldx, ldy) = documentDeltaToPathLocal(model.document, path, dx, dy)
         let newCmds = movePathHandleIndependent(
             pe.d, anchorIdx: anchorIdx,
@@ -3402,10 +3420,19 @@ private func blobBrushCommitErasing(
         for ci in (0..<children.count).reversed() {
             guard case .path(let pe) = children[ci] else { continue }
             guard pe.toolOrigin == "blob_brush" else { continue }
+            let path: ElementPath = [li, ci]
+            // The sweep is on the PAGE, `d` in the element's own space: the
+            // sweep is taken into that space, so it erases the ink where it is
+            // seen, and the outline it does not touch keeps its numbers. A
+            // frame with no inverse draws nothing there is to erase.
+            var swept = swept
+            if let t = accumulatedTransform(doc, path, includeOwn: true) {
+                guard let inv = t.inverse() else { continue }
+                swept = transformPolygonSet(swept, inv)
+            }
             let existing = pathToPolygonSet(pe.d)
             if booleanIntersect(existing, swept).isEmpty { continue }
             let remainder = booleanSubtract(existing, swept)
-            let path: ElementPath = [li, ci]
             let newD = polygonSetToPath(remainder)
             if newD.isEmpty {
                 newDoc = newDoc.deleteElement(path)

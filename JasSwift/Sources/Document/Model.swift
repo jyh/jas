@@ -1106,6 +1106,10 @@ public class Model: ObservableObject {
     /// from the undo stack so preview-driven applies do not
     /// pollute undo history. See SCALE_TOOL.md §Preview.
     private var previewDocSnapshot: Document?
+    /// The selection as it stood before a selection tool's press changed it
+    /// (`doc.selection.capture`), for the Escape that takes the gesture back.
+    /// Mirrors Rust's `kept_selection`.
+    private var keptSelection: Selection?
     /// The document as it stood when a live drag began: taken by
     /// ``beginLiveGesture()`` at the gesture's first tick, pushed by the next checkpoint (a
     /// transaction or a `snapshot`) in place of the current document, so the
@@ -1247,6 +1251,23 @@ public class Model: ObservableObject {
     }
 
     public var hasPreviewSnapshot: Bool { previewDocSnapshot != nil }
+
+    /// Keep the selection as it is now, for ``restoreSelection()``.
+    public func captureSelection() {
+        keptSelection = document.selection
+    }
+
+    /// Select again what ``captureSelection()`` kept, less any element that is
+    /// no longer there. Used once: a second call does nothing. No undo step,
+    /// as for every write that only selects. Mirrors Rust `restore_selection`.
+    public func restoreSelection() {
+        guard let kept = keptSelection else { return }
+        keptSelection = nil
+        let doc = document
+        setDocumentUnbracketed(
+            doc.replacing(selection: kept.filter { doc.tryGetElement($0.path) != nil }),
+            intent: .selection)
+    }
 
     public func undo() {
         // History navigation bypasses beginTxn, so it withdraws a pending

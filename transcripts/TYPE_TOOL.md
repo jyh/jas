@@ -107,11 +107,12 @@ curve. The caret's line alone keeps its width on screen.
 
 A path that becomes a text on a path keeps its place and all that
 it wears: its transform, opacity, blend, mask, name and id. How near
-a press must be is measured on the page: within 10 points of the
-curve as it is drawn, at any scale the curve itself wears, and the
-same for the start handle.
+a press must be is measured on the screen: within 10 pixels of the
+curve as it is drawn, at every zoom and at any scale the curve
+itself wears, and the same for the start handle. What tells a drag
+from a click, 4 pixels, is measured there too.
 
-While a text on a path is open, a press within 20 points of its
+While a text on a path is open, a press within 20 pixels of its
 curve stays in it; for the Type tool, a press in the text's box.
 
 `test_fixtures/text_session/opening.json` holds the clicks, and
