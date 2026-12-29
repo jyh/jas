@@ -1753,7 +1753,8 @@ function Test-SbOutlineCapped($Node) {
     return (($p -contains 'visibility') -and ("$($Node.visibility)" -match '(?i)^outline$'))
 }
 
-# The law's HIT_TOLERANCE (`workspace_interpreter/hit_law.py`).
+# The law's HIT_TOLERANCE (`workspace_interpreter/hit_law.py`), in pixels of the
+# screen: at a zoom of Z it is this many units over Z.
 $SbHitTolerance = 3.0
 
 function Get-SbSegmentDistance([double]$Px, [double]$Py, [double]$Ax, [double]$Ay, [double]$Bx, [double]$By) {
@@ -1770,12 +1771,13 @@ function Get-SbSegmentDistance([double]$Px, [double]$Py, [double]$Ax, [double]$A
 # paint -- so every doubt answers True: a transform anywhere (this mirror reads
 # no matrices), geometry it cannot read (a path's `d`, a polyline), a text with
 # no font size. The stroke reach is the FULL width (an inside or outside stroke
-# reaches that far; a centred one only half), plus the law's 3-unit tolerance.
+# reaches that far; a centred one only half), plus the law's tolerance of three
+# pixels at `$Zoom` (the chooser asks at 1).
 # A text's dump box is 0x0 (the real one comes from font metrics), so a text
 # may paint within two em per character of its x and two em of its y.
 # `harness_selftest.ps1` replays the law's shared corpus through this and fails
 # on any expected hit it would call False.
-function Test-SbMayPaint($Node, [double]$X, [double]$Y) {
+function Test-SbMayPaint($Node, [double]$X, [double]$Y, [double]$Zoom = 1.0) {
     if ($null -eq $Node) { return $false }
     if (Test-SbNodeSkipped $Node) { return $false }
     $p = @($Node.PSObject.Properties | ForEach-Object { $_.Name })
@@ -1785,10 +1787,10 @@ function Test-SbMayPaint($Node, [double]$X, [double]$Y) {
         $sp = @($Node.stroke.PSObject.Properties | ForEach-Object { $_.Name })
         $reach = if ($sp -contains 'width') { [double]$Node.stroke.width } else { 1.0 }
     }
-    $m = $reach + $SbHitTolerance
+    $m = $reach + $SbHitTolerance / $Zoom
     $t = [string]$Node.type
     if (($p -contains 'children') -and @($Node.children).Count -gt 0) {
-        foreach ($c in @($Node.children)) { if (Test-SbMayPaint $c $X $Y) { return $true } }
+        foreach ($c in @($Node.children)) { if (Test-SbMayPaint $c $X $Y $Zoom) { return $true } }
         return $false
     }
     if ($t -eq 'line' -and ($p -contains 'x1') -and ($p -contains 'y2')) {
@@ -1819,9 +1821,9 @@ function Test-SbMayPaint($Node, [double]$X, [double]$Y) {
 # geometry is in its layer's frame: under a layer transform this mirror cannot
 # place it, so it may paint anywhere. The chooser and the shared corpus's arm of
 # `harness_selftest.ps1` both ask here, so the corpus judges the chooser's rule.
-function Test-SbTopMayPaint($Layer, $Node, [double]$X, [double]$Y) {
+function Test-SbTopMayPaint($Layer, $Node, [double]$X, [double]$Y, [double]$Zoom = 1.0) {
     if (Test-SbTransformed $Layer) { return $true }
-    return (Test-SbMayPaint $Node $X $Y)
+    return (Test-SbMayPaint $Node $X $Y $Zoom)
 }
 
 function Get-SbHitTargetFromDoc($Doc) {

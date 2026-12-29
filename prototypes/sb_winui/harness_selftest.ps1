@@ -608,10 +608,11 @@ $phChecked = 0; $phMiss = @(); $phNo = 0
 if (Test-Path $phPath) {
     foreach ($c in @((Get-Content -Raw -LiteralPath $phPath | ConvertFrom-Json).cases)) {
         if ($c.deep) { continue }
+        $zoom = if (@($c.PSObject.Properties | ForEach-Object { $_.Name }) -contains 'zoom') { [double]$c.zoom } else { 1.0 }
         for ($li = 0; $li -lt @($c.document.layers).Count; $li++) {
             $ch = @($c.document.layers[$li].children)
             for ($ci = 0; $ci -lt $ch.Count; $ci++) {
-                $may = Test-SbTopMayPaint $c.document.layers[$li] $ch[$ci] ([double]$c.x) ([double]$c.y)
+                $may = Test-SbTopMayPaint $c.document.layers[$li] $ch[$ci] ([double]$c.x) ([double]$c.y) $zoom
                 if (-not $may) { $phNo++ }
                 if ($null -ne $c.expect -and [int]$c.expect[0] -eq $li -and [int]$c.expect[1] -eq $ci) {
                     $phChecked++
