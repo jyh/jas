@@ -281,9 +281,9 @@ pub fn live_values(doc: &Document, fill_on_top: bool) -> serde_json::Map<String,
                         m = own;
                         return;
                     }
-                    for (k, v) in m.iter_mut().filter(|(k, v)| *k != "stops" && own[*k] != **v) {
+                    for (k, v) in m.iter_mut().filter(|(k, v)| *k != "stops" && own.get(*k) != Some(&**v)) {
                         // A choice by name has no null: its blank is the empty word.
-                        *v = if own[k].is_string() { "".into() } else { Value::Null };
+                        *v = if v.is_string() { "".into() } else { Value::Null };
                     }
                 });
             }
@@ -1302,8 +1302,9 @@ mod tests {
         assert_eq!(stroke["preview_state"], json!(true), "the stroke seed too: {stroke:?}");
     }
 
-    /// Nothing selected, or a mixed selection, contributes NOTHING, so the
-    /// panel keeps the store's values exactly as the web sync leaves them.
+    /// Nothing selected contributes NOTHING, so the panel keeps the store's
+    /// values. A mixed selection gives what its members share, and the first
+    /// one's stops.
     #[test]
     fn live_values_are_empty_with_no_selection_and_the_first_stops_when_mixed() {
         assert!(live_values(model_with(vec![rect(Some(BLUE))], &[]).document(), true).is_empty());

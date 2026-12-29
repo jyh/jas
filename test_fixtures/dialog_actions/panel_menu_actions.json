@@ -906,6 +906,15 @@
       {
         "dialog_event": {
           "address": {
+            "id": "so_color_mode"
+          },
+          "event": "commit",
+          "value": "rgb"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
             "id": "so_hex"
           },
           "event": "commit",

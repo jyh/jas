@@ -309,7 +309,7 @@ with open(os.path.join(os.path.dirname(__file__), "..", "..", "test_fixtures",
     SEVERAL = json.load(_f)["cases"]
 
 
-@pytest.mark.parametrize("case", SEVERAL, ids=lambda c: c["name"])
+@pytest.mark.parametrize("case", [c for c in SEVERAL if c["panel"] != "opacity"], ids=lambda c: c["name"])
 def test_several_elements_show_what_they_share(case):
     """A field is blank where the selected elements differ, in the Character
     and the Object Properties panels (ruled 2026-12-29)."""
@@ -344,7 +344,6 @@ def test_several_elements_show_what_they_share(case):
             k: pytest.approx(v, abs=0.01) if isinstance(v, float) else v
             for k, v in want.items()}
 
-    assert case["panel"] in ("character", "properties")
     ask(case["shows"])
     if "commit" in case:
         field, value = case["commit"]
@@ -355,4 +354,6 @@ def test_several_elements_show_what_they_share(case):
 
 
 def test_the_several_elements_cases_are_whole():
-    assert len(SEVERAL) >= 10 and sum("commit" in c for c in SEVERAL) >= 5
+    # The reference has no Opacity panel: its two cases are the apps' own.
+    assert {c["panel"] for c in SEVERAL} == {"character", "properties", "opacity"}
+    assert len(SEVERAL) >= 12 and sum("commit" in c for c in SEVERAL) >= 5

@@ -2107,7 +2107,7 @@ mod stroke_panel_override_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "properties/several_elements.json"));
         let data: serde_json::Value = serde_json::from_str(raw).unwrap();
         let cases = data["cases"].as_array().unwrap();
-        assert!(cases.len() >= 10);
+        assert!(cases.len() >= 12);
         let mut wrong = vec![];
         for c in cases {
             let drawn: String = c["elements"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()).collect();
@@ -2122,6 +2122,7 @@ mod stroke_panel_override_tests {
             let kind = match c["panel"].as_str().unwrap() {
                 "character" => PanelKind::Character,
                 "properties" => PanelKind::Properties,
+                "opacity" => PanelKind::Opacity,
                 other => panic!("no panel {other}"),
             };
             let mut ask = |st: &AppState, want: &str| for (k, want) in c[want].as_object().unwrap() {

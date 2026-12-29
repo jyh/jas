@@ -759,8 +759,8 @@ pub fn live_values(doc: &crate::document::document::Document) -> ShownValues {
 
 /// What two of them share: a field that differs is null, and a button is off.
 fn shared_values(mut all: ShownValues, own: ShownValues) -> ShownValues {
-    for (k, v) in all.iter_mut().filter(|(k, v)| own[*k] != **v) {
-        *v = if own[k].is_boolean() { false.into() } else { serde_json::Value::Null };
+    for (k, v) in all.iter_mut().filter(|(k, v)| own.get(*k) != Some(&**v)) {
+        *v = if v.is_boolean() { false.into() } else { serde_json::Value::Null };
     }
     all
 }

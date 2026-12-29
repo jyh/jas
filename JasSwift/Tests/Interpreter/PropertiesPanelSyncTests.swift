@@ -95,7 +95,7 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
 /// Character and the Object Properties panels (ruled 2026-12-29).
 @MainActor @Test func severalElementsFollowTheSharedCases() throws {
     let cases = try #require(try readFixture("properties/several_elements.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 10)
+    #expect(cases.count >= 12)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let drawn = try #require(c["elements"] as? [String]).joined()
@@ -103,11 +103,12 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         let model = Model(document: Document(
             layers: doc.layers, selectedLayer: 0,
             selection: try #require(c["select"] as? [Int]).map { ElementSelection.all([0, $0]) }))
-        let character = try #require(c["panel"] as? String) == "character"
+        let panel = try #require(c["panel"] as? String)
         model.stateStore.initPanel("character_panel_content", defaults: [:])
         func ask(_ which: String) throws {
             for (key, want) in try #require(c[which] as? [String: Any], "\(name): \(which)") {
-                let shown = character ? characterPanelLiveOverrides(model: model) : propertiesPanelLiveOverrides(model: model)
+                let shown = panel == "opacity" ? shownPanelState("opacity_panel_content", model: model)
+                    : panel == "character" ? characterPanelLiveOverrides(model: model) : propertiesPanelLiveOverrides(model: model)
                 let got = try #require(shown?[key], "\(name): \(key)")
                 let same: Bool
                 switch got {
@@ -121,7 +122,7 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         }
         try ask("shows")
         guard let commit = c["commit"] as? [Any] else { continue }
-        commitPanelWidgetValue(model: model, panelId: character ? "character_panel_content" : "properties_panel_content",
+        commitPanelWidgetValue(model: model, panelId: "\(panel)_panel_content",
                                key: try #require(commit[0] as? String), value: commit[1])
         try ask("then")
     }
