@@ -713,7 +713,7 @@ private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool =
     // The per-range character attributes, in Rust's `tspan_svg` order. Each
     // length carries the model's unit, which SVG reads as written and which
     // reopens exactly: a baseline shift in pt (+ is up), tracking and a dx in
-    // em; leading is a multiplier, as CSS's unitless `line-height` is.
+    // em; leading is a bare number of points, which only this app writes as an attribute.
     if let v = t.baselineShift {
         attrs += " baseline-shift=\"\(fmt(v))pt\""
     }
@@ -12497,6 +12497,12 @@ private func cssClearPropAttr(_ node: XMLElement, _ prop: String) {
 }
 
 private func cssWritePropAttr(_ node: XMLElement, _ tag: String, outermost: Bool, _ prop: String, _ value: String) {
+    var value = value
+    // In a style a bare number is a multiple of the size; as an attribute of a
+    // span it is this app's own, in points.
+    if prop == "line-height", tag == "tspan" || tag == "a", parseSvgNumberStrict(trimSvgWs(value)) != nil {
+        value = "calc(\(trimSvgWs(value)))"
+    }
     if geometryProperties.contains(prop) {
         if cssGeometryApplies(tag, prop, outermost: outermost) {
             node.removeAttribute(forName: prop)

@@ -365,9 +365,11 @@ so round-trips are byte-stable:
   that an equal value is unset holds on commit, and on opening for the
   fill and the stroke alone. The CSS `font` shorthand says family, size,
   style, weight and variant (and the leading, where a `/` gives one: on
-  a range it is kept as the bare multiple of its size, `14px/20px` as
-  1.4286, and so is a `line-height` in its style; nothing marks the
-  number as a multiple, and who reads the field takes it for points.
+  a range it is kept in points, `14px/20px` as 15, and so is a
+  `line-height` in its style. A number there is a multiple of the size
+  of the letters, and a span inside goes by its own size; a percent or
+  a length is one leading for all. A bare number as an ATTRIBUTE of a
+  range is this app's own and is points already.
   The lines do not move by it, for they go by the leading of the
   `<text>`), and what it does not name of the style, the weight and
   the variant it says as `normal`: `font: 14px monospace` gives a range

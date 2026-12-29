@@ -14615,6 +14615,10 @@ def _css_write_prop_attr(node: ET.Element, tag: str, is_root_node: bool, prop: s
             else:
                 node.attrib[prop] = val
     else:
+        if prop == "line-height" and tag in ("tspan", "a") and _parse_svg_number_strict(_trim_svg_ws(val)) is not None:
+            # In a style a bare number is a multiple of the size; as an
+            # attribute of a span it is this app's own, in points.
+            val = f"calc({_trim_svg_ws(val)})"
         node.attrib[prop] = val
 
 
@@ -17346,11 +17350,18 @@ def _settle_tspan_spacing(
         elif ls_kind == "pct" and here.font != text_font:
             node.attrib["letter-spacing"] = f"{_fmt(ls_val / 100.0)}em"
 
+    # A number is handed down as a number, and each span inside goes by its own size.
+    lh_raw = _trim_svg_ws(node.attrib.get("line-height", ""))
+    if _is_css_calc(lh_raw) and _eval_css_calc(lh_raw, mode="number", allow_pct=False, pct_as_number=False) is not None:
+        for c in node:
+            if _strip_ns(c.tag) in ("tspan", "a") and _trim_svg_ws(c.attrib.get("line-height", "inherit")) in _SETTLE_TAKES:
+                c.attrib["line-height"] = lh_raw
+
     def _read_lh(s: str) -> float | None:
         if here.font <= 0.0:
             return None
         v = _resolve_line_height_px(s, here.font, here.root_font, here.root_vw, here.root_vh)
-        return (v / here.font) if v is not None else None
+        return float(_fmt(v * here.unit)) if v is not None else None
 
     def _read_bs(s: str) -> float | None:
         if s == "super":
