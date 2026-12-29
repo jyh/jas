@@ -2466,8 +2466,8 @@ private func pathCommitAnchorEdit(
     let moved = hypot(targetX - originX, targetY - originY) * model.zoomLevel
     switch mode {
     case "pressed_smooth":
-        // A click takes the handles away; a drag, past the corner's own
-        // threshold, pulls new ones out, as from a corner.
+        // A click takes the handles away; a drag of more than 3 pixels of the
+        // screen pulls new ones out, as from a corner.
         if moved > 3.0 { return pullHandles() }
         let newCmds = convertSmoothToCorner(pe.d, anchorIdx: anchorIdx)
         model.editDocument(model.document.replaceElement(

@@ -135,7 +135,7 @@ handlers:
   on_keydown:
     - if: "event.key == 'Escape'"
       then:
-        # Cancel the drag: the shapes are back, and still selected.
+        # Cancel the drag: the shapes and the selection are back.
         - if: "tool.interior_selection.mode != 'idle'"
           then:
             - "doc.snapshot.restore": {}

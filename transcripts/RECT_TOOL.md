@@ -24,8 +24,8 @@ non-zero `rx` / `ry` corner radii.
 - **Shift held during the drag** — both tools draw a square: its side
   is the longer of the two distances from the press, towards the
   pointer in both directions.
-- **Release** — if the rectangle is at least 1 pt in both
-  dimensions, snapshots the document and appends a new Rect
+- **Release** — if the rectangle is more than 1 pixel of the screen
+  in both dimensions, snapshots the document and appends a new Rect
   element using the model's default fill and stroke. Shorter
   "stray click" gestures are suppressed; no invisible zero-size
   rect is deposited.

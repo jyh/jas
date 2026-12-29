@@ -359,7 +359,8 @@ its space — is **open and unruled**; it is not changed here.
 mapped through the inverse of the element's full frame — every
 ancestor's transform and its own — and the element's `d` is compared
 and cut in its own space. So the `transform` stays, and what the eraser
-did not touch keeps its numbers. An element whose frame is singular
+did not touch keeps its numbers. The eraser reaches the blobs that stand
+directly in a layer, not those in a group. An element whose frame is singular
 draws nothing and is left alone. `test_fixtures/gestures/transforms_where_the_artwork_is_seen.json`
 has an erase across a moved blob and one clear of it.
 
