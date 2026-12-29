@@ -281,6 +281,33 @@ The renderer flips shapes so they point outward from each end — the
 same shape value, selected for start vs end, produces a mirrored
 rendering as appropriate.
 
+**Their form.** The unit is the stroke's width times the scale of that end
+(100 % is 1). The tip is at 0,0 and the path comes from the left, so the head
+lies at negative x; y runs down.
+
+| Shape | Outline | Cut |
+|---|---|---|
+| `simple_arrow` | 0,0; -4,-2; -4,2; closed | 4 |
+| `open_arrow` | -4,-2; 0,0; -4,2; open | 4 |
+| `closed_arrow` | as `simple_arrow` (the bar at its base has no area and is not seen) | 4 |
+| `stealth_arrow` | 0,0; -4.5,-1.8; -3,0; -4.5,1.8; closed | 3 |
+| `barbed_arrow` | 0,0; a curve by -2,-0.5 and -3.5,-1.5 to -4.5,-2; -3,0; -4.5,2; a curve by -3.5,1.5 and -2,0.5 to 0,0 | 3 |
+| `half_arrow_upper` | 0,0; -4,-2; -4,0; closed | 4 |
+| `half_arrow_lower` | 0,0; -4,0; -4,2; closed | 4 |
+| `circle`, `open_circle` | radius 2 round -2,0 | 4 |
+| `square`, `open_square` | 0,-2; -4,-2; -4,2; 0,2; closed | 4 |
+| `diamond`, `open_diamond` | 0,0; -2.5,-2; -5,0; -2.5,2; closed | 2.5 |
+| `slash` | 0.5,-2; -0.5,2; open | 0.5 |
+
+The line itself ends "Cut" units before the end of the path, and the head
+takes over from there. The head is turned to the straight line from the
+place of the cut to the end of the path, not to the last handle. A filled
+head has the colour and the opacity of the stroke and no line. `open_…`
+and `slash` have a line of 1 pt in that colour, whatever the stroke's
+width, with butt ends and mitred corners, and are white inside.
+With `center_at_end` the head is moved on by half its length, and the cut
+is shorter by as much.
+
 `SWAP_ARROWHEADS_BUTTON` exchanges the two ends, shape and scale; it does
 not toggle `LINK_SCALES_TOGGLE`. With elements selected, each selected stroke
 exchanges its OWN two (the op `swap_selection_arrowheads`), so a second press
@@ -319,6 +346,27 @@ no length has no outline.
 | `taper_end`   | tapers at the end end |
 | `bulge`       | wider in the middle |
 | `pinch`       | narrower in the middle |
+
+**The points.** With h half the stroke's width, left and right alike,
+the width points are: taper_both 0 at t = 0, h at 0.5, 0 at 1;
+taper_start 0 at 0, h at 1; taper_end h at 0, 0 at 1; bulge h at 0,
+1.5 h at 0.5, h at 1; pinch h at 0, 0.5 h at 0.5, h at 1; uniform has
+none. Flipped, each t becomes 1 − t.
+
+**Which side is which.** Both numbers of a width point are measured
+from the path outward, in points, so the line is as thick as their
+sum. `width_left` lies on the RIGHT hand of one who walks along the
+path as it is seen on the page: below a line drawn from left to right,
+to the left of a line drawn downwards. `width_right` lies on the other
+side. Between two points each width goes over smoothly, not evenly:
+with k from 0 to 1 between them, by the part 3k² − 2k³. Before the
+first point and after the last the width stays as it is there. With an
+arrowhead the profile runs over the line as already shortened for the
+head, and the cut end at the head has no cap. At the other ends a butt
+cap adds nothing, a square cap reaches out by half the sum of the two
+widths, a round cap is a half circle with that half sum as its radius
+round the end of the path itself, also where the two widths differ;
+where the sum is 0.1 pt or less there is no cap.
 
 `FLIP_PROFILE_BUTTON` toggles `panel.profile_flipped`, mirroring
 the profile along the path. Only asymmetric profiles
@@ -365,19 +413,51 @@ Attributes are written onto the selected path element:
 | Weight                  | `stroke-width` |
 | Cap (butt / round / square) | `stroke-linecap` |
 | Join (miter / round / bevel) | `stroke-linejoin` |
-| Miter limit             | `stroke-miterlimit` (omit when join ≠ miter) |
+| Miter limit             | `stroke-miterlimit`, always written, 10 too: another program takes 4 where nothing is said |
 | Dashed + pattern        | `stroke-dasharray` = the non-null dash/gap pairs, flattened left-to-right; omit when dashed=false |
 | Dash offset (SVG-only)  | `stroke-dashoffset` (omitted when 0; ignored when dashes are aligned to anchors) |
 | Align stroke            | `jas:stroke-align="inside"` or `"outside"`, nothing for center. SVG has no inside or outside stroke, so another program draws it on the middle of the path |
-| Start / End arrowhead   | custom marker references (`marker-start`, `marker-end`) resolving to per-shape markers |
-| Arrowhead scale         | marker `markerWidth` / `markerHeight` scaled against stroke weight |
-| Arrow align             | determines whether the marker reference uses its `tip` or `center` alignment variant |
-| Profile                 | custom attribute (`jas:stroke-profile`); applied at render time to vary stroke width along the path |
+| Start / End arrowhead   | `jas:start-arrow`, `jas:end-arrow` = the name of the head; no SVG markers |
+| Arrowhead scale         | `jas:start-arrow-scale`, `jas:end-arrow-scale` = percent, a bare number |
+| Arrow align             | `jas:arrow-align` = `center_at_end`, nothing for `tip_at_end` |
+| Profile                 | its points, as `jas:width-points` (below); the name of the profile is not in the file |
+
+**Arrowheads.** A line's arrowheads are written in the file as
+attributes of jas on the shape itself: `jas:start-arrow` and
+`jas:end-arrow` hold the name of the head (one of the names in the
+list of arrowheads, such as `simple_arrow`), `jas:start-arrow-scale`
+and `jas:end-arrow-scale` its size in percent as a bare number, and
+`jas:arrow-align` is `center_at_end` or `tip_at_end`. What has its
+default value is not written: no head, 100, `tip_at_end`. A name that
+jas does not know is read as no head. SVG markers are not used for it:
+a `marker-start` or `marker-end` on a shape gives it no arrowhead, and
+the notice names it as "marker" when the file holds that marker.
+
+**Width points.** The width points of a line or a path are saved as
+`jas:width-points="0,1.5,2.25 0.5,0,4"`: one group for each point, the
+groups parted by spaces, and in a group three numbers parted by commas
+alone: the place along the path from 0 to 1, `width_left`,
+`width_right`. The two widths are in points, not in the
+file's pixels, and no scale of the page changes them. The numbers have
+four decimals at most, the order is kept, and a group that has not
+three numbers is passed over. The attribute is left out when there are
+no width points.
 
 **Identity-value rule.** When an attribute equals its default
-(weight = 1, miter limit = 10, `none` arrowhead, `uniform` profile,
-etc.), the attribute is **omitted** from the output rather than
-written, so defaults appear as absence.
+(`none` arrowhead, scale 100, `uniform` profile, `center` alignment,
+butt cap, miter join, etc.), the attribute is **omitted** from the
+output rather than written, so defaults appear as absence. The weight
+and the miter limit are always written: what SVG takes for them where
+nothing is said (1 pixel, and 4) is not what we take.
+
+**A miter limit that is not said.** A stroke that says no
+`stroke-miterlimit` has the limit 10 when the file is one of this app,
+and 4, the SVG default, when it is not. A file is one of this app if
+anywhere in it stands the `urn:jas:1` namespace, a `jas:` name or an
+attribute that begins with `data-jas-`; so is one with the Inkscape
+namespace and a group marked as an Inkscape layer but with neither
+`inkscape:version` nor `sodipodi:docname`. The rule holds for every
+stroke of the file, not only for the marked element.
 
 ## Keyboard shortcuts
 

@@ -129,19 +129,20 @@ dialog:
   OK.
 - **Copy**: applies the shear to a duplicate. Selection moves to
   the duplicate. Closes the dialog.
-- **Cancel**: discards dialog edits and any preview overlay. The
+- **Cancel**: discards dialog edits and takes the preview back. The
   reference point is **not** reverted.
 - **OK**: writes the dialog values to state, runs `doc.shear.apply`
   on the selection, closes the dialog.
 
 ### Preview
 
-While the dialog is open with **Preview** checked, the canvas
-re-renders the selection live with the dialog's current angle and
-axis applied around the current reference point. Implementation:
-per-element transform-matrix override returned by
-`doc.shear.preview_render` and consumed by the renderer. No
-document mutation occurs until OK.
+While the dialog is open with **Preview** checked, the canvas re-renders
+the selection live with the dialog's current angle and axis applied
+around the current reference point. While the dialog is open with
+Preview on, the operation is applied to the document itself, and taken
+back before each new value and on Cancel; only OK makes the undo step. Until
+then Undo does not know of it: whether it can be pressed is as it was
+before the dialog opened.
 
 ## Apply behavior
 
@@ -156,20 +157,23 @@ document mutation occurs until OK.
 - A `copy: bool` flag (true when invoked via the Copy button).
 
 For each element in the selection (deduplicated by tree-path
-identity per `project_element_identity_paths.md`), every coordinate
-in the element's path commands or shape parameters is mapped via
-the affine shear with the given angle and axis around the
-reference point.
+identity), the affine shear with the given angle and axis around
+the reference point is composed onto the element's `transform`.
+The coordinates of the element stay as they are.
+
+**The axis by its word.** shear_transform knows the axes
+horizontal, vertical and custom; a missing axis is horizontal. Any
+other word, the empty one too, shears by nothing and is no error,
+but if the angle is not 0 a shape that had no transform holds the
+identity transform afterwards. An angle of 0 changes nothing at
+all.
 
 Pure shear has determinant 1 — areas are preserved — so stroke
 widths are unchanged and there is no Scale Strokes equivalent in
 this dialog.
 
-Shape primitives whose representation cannot encode arbitrary
-shear (e.g., `circle`, `ellipse`, `rounded_rect`, `rect`) are
-converted to a generic Path on apply; the geometry is accurate
-post-shear. Lines, polylines, polygons, and stars transform their
-vertices in place and remain in their primitive types.
+Every element keeps its type: a rectangle that is sheared is a
+rectangle with a transform, and a polygon keeps its points.
 
 When `copy` is true, a duplicate of the selection is created in
 the same parent (immediately above the original in z-order); the

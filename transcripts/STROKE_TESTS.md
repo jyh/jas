@@ -659,10 +659,10 @@ If any P0 here fails, stop and flag.
       Expect: Attribute removed.
       — last: —
 
-- [ ] **STR-246** [wired] Miter limit at default 10 is omitted.
+- [ ] **STR-246** [wired] Miter limit at default 10 is written too.
       Setup: Element has `stroke-miterlimit="20"`.
       Do: Set miter limit to 10.
-      Expect: Attribute removed.
+      Expect: `stroke-miterlimit="10"`.
       — last: —
 
 - [ ] **STR-247** [wired] Arrowhead None at both ends omits the attrs.

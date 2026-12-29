@@ -447,10 +447,174 @@ The `geometry/svg` module handles reading and writing SVG files:
   or text that takes them, and a text's letters become a flat list of tspans.
   Lines placed evenly under one another are one text with line ends in it
   (TSPAN.md); letters in places no one text has become a group of texts. A file this app
-  wrote passes through it unchanged. Not read, and dropped without a
-  word: images, clip paths, masks, filters, patterns, markers, and style
-  rules that select by an attribute, a state or a sibling.
+  wrote passes through it unchanged. Clip paths and masks are read and
+  become the mask of the element (transcripts/OPACITY.md, *Clips and masks
+  of another program's file*). A style rule may select by an attribute, a
+  sibling or a place among the children; one that selects by a state
+  (`:hover`) applies to nothing. Images, filters, patterns and markers are not
+  read; the notice on opening names what is lost
+  (`workspace/dialogs/open_unread_notice.yaml`; when it names which part:
+  OPEN_NOTICE.md). What every attribute of our
+  own means, what it means that one is missing, and a whole saved file as an
+  example are in SVG_FILE.md.
 - **Unit conversion**: `PT_TO_PX = 96/72` (CSS pixels per point at 96 DPI).
+
+### The laws of opening a file
+
+These hold for every file, whoever wrote it, unless one says otherwise.
+
+- **An opened layer that the file does not name has no name.** Its name is
+  null. Opening makes none up: not "Layer 1", not "Layer", not the `id`.
+  The same holds for a group, a shape and a text. "Layer 1" is the name of
+  the one layer of a NEW drawing (`workspace/panels/layers.yaml`) and of
+  layers that a person adds. One exception: an opened drawing with nothing
+  in it has one layer, and that is named "Layer".
+- **Loose shapes make a layer.** On opening, each group at the top of the
+  page becomes a layer, and each run of neighbouring shapes there that
+  stand in no group becomes one unnamed layer at its own place in the
+  order; a loose shape never joins the layer before or after it. What
+  opening makes a group of counts as one: a link, a `<switch>`, an inner
+  `<svg>`, a text whose letters become several texts, an opened `<use>`
+  that stays a group. A live copy and a masked shape are loose shapes.
+  `<defs>`, a `<title>`, a comment or an element that is not read does not
+  end the run; an empty or a hidden group does.
+- **The name of an element.** On opening an SVG file the name of an
+  element is its `inkscape:label`, else the text of its first `<title>`
+  child as it stands, spaces and line ends included, and none of it is
+  among the words of a text. A title that is empty or holds blanks alone
+  gives no name, and where there is an `inkscape:label`, even an empty
+  one, the title is not asked. This holds for shapes, texts, groups and
+  layers, and for the shapes of a clip. The `<title>` of a `<use>` that is
+  opened is not kept.
+- **A text without a font is sans-serif.** A `<text>`, on a path too, that
+  is given no `font-family` in the file, by itself or by anything round
+  it, opens with the family `sans-serif`; so does one whose family is
+  `initial` or cannot be read. This holds for files of this app and of
+  other programs. A range that names no family keeps none of its own.
+- **The corner of the `viewBox` moves nothing.** The first two numbers of
+  the root's `viewBox` move nothing on opening: a shape keeps the
+  coordinates that the file gives it, times the scale, whichever program
+  wrote the file, and so does an artboard read from an `inkscape:page`.
+  The `viewBox` gives only the scale: the root's `width` over the width of
+  the `viewBox`, or its `height` over the height; the smaller of the two
+  where both are said, whatever `preserveAspectRatio` says; 1 where
+  neither is said as a length (a percentage is none); and always times
+  0.75, since a pixel is 0.75 pt. The corner of an inner `<svg>` is
+  different: it is taken off, as SVG says.
+- **An inner `<svg>` wears its edge.** An inner `<svg>` that opens as a
+  group, or as a layer at the top of the page, always wears a mask that is
+  its edge, also when nothing crosses the edge: a white rectangle without
+  a line, in the inner coordinates, as large as the room the drawing has.
+  With a `viewBox` that is fitted whole it is wider or higher than the
+  `viewBox` by what is left over; with `slice` it is smaller than the
+  `viewBox`, the part that is seen; with `none` it is the `viewBox`. If
+  the room has no width or no height (`width="0"`), the mask is an empty
+  group. Only `overflow` `visible` or `auto` (also as `overflow-x`, in a
+  style, or by `inherit`) leaves the mask out; a word that is not known
+  does not. An inner `<svg>` that is kept as a master has it too. If the
+  inner `<svg>` also has a `clip-path`, the white rectangle wears that
+  clip as a mask of its own, so both cut; where `overflow` leaves the
+  rectangle out, only the clip is there. For an opened `<symbol>` see
+  SYMBOLS.md §5.
+- **Clips and masks in parts of a box.** In a `<clipPath>` with
+  `clipPathUnits="objectBoundingBox"`, and in a `<mask>` with
+  `maskContentUnits="objectBoundingBox"`, the numbers of the shapes stay
+  parts of the box: plain numbers stay as the file says them and are not
+  made points, and neither is a stroke width or a letter size there. A
+  length with a unit is its number of pixels (`1in` is 96), a percentage
+  is of the page in pixels (`50%` of a page 200 wide is 100). The artwork
+  of the mask is a group round these shapes, also round a single one,
+  whose transform is the box of what is clipped or masked, in points: `{a:
+  width, b: 0, c: 0, d: height, e: x, f: y}`; a `transform` on the
+  `<clipPath>` itself is multiplied in front of it. The box is the one
+  without the stroke. A transform on a shape inside, or the `x` and `y`
+  of a `<use>`, stays on that shape, in parts of the box too. If the box
+  has no width or no height, the group is empty and has no transform.
+  Where the region of a mask cuts its artwork, or a `<clipPath>` wears
+  another, a second group without a transform round this one wears that
+  rectangle or clip, which is in points. The box of a scaled shape: for a
+  Transformed element (what the Scale tool leaves) it is the box of the
+  shape inside, taken whole in the coordinates in which that shape stands
+  (a group's too; a `transform` that the shape says itself counts), whose
+  four corners are then mapped by the matrix of the scale and put in an
+  upright box. It is so whether its strokes scale or not, and also where
+  the `<g>` says the matrix by its `transform` alone. Only the wrapper's
+  own transform (`data-jas-own-transform`) stays outside; it counts in
+  the box of a group round the wrapper. The region of a mask that goes by
+  the box goes by the same one.
+- **A file with a fault is refused whole.** What is opened must be well
+  formed by XML 1.0 and by its rule of names (Namespaces in XML), as a
+  strict reader takes it. One fault anywhere, also in a part that is not
+  drawn, and nothing is opened. Take a strict reader; do not write a kind
+  one. These are faults too, though many readers let them through: an XML
+  declaration that is not the very first thing in the file (a blank or a
+  comment before it, or a second one further on); a processing
+  instruction whose target is `xml` in any letters; a DOCTYPE without a
+  name, or one in which a declaration names something by what is no name;
+  a prefix bound to the empty string (`xmlns:k=""`); `xmlns` bound as a
+  prefix, `xml` bound to another address, or another prefix bound to the
+  address of `xml`; an entity that nobody declared; a character reference
+  to a character that XML does not have; `<` in a value; two attributes
+  of one name; no blank between two attributes; `--` in a comment; `]]>`
+  among the words of a text; a second root, or words after the root; an
+  empty file. Forgiven are these alone: blanks before the root where
+  there is no XML declaration; a prefix that nobody declared, on an
+  element or an attribute; a namespace that is no proper address; raw
+  control characters, which are left out; an entity that is not known
+  where the DOCTYPE names an outer DTD; a wrong word for the encoding;
+  the version 1.1; a root that is not `<svg>`, or without SVG's
+  namespace.
+- **A name in the file must be a name.** A tag or attribute name may hold
+  one colon at most, and what stands before it and after it must each be a
+  name by itself. So a name with a colon at its start or its end, with two
+  colons, or with a digit right after the colon (q:1b) is a fault and the
+  file is refused, although a prefix that is only undeclared is forgiven.
+  The same holds for the target of a processing instruction, which takes
+  no colon at all. Colons in a value or in the words of a text are free.
+- **A bad declaration drops out.** A declaration in a `style` or in a
+  style sheet whose value cannot be read does not set the default. It is
+  as if it were not written, and the next one down counts: an earlier one
+  in the same style, then the rules of the sheet, last the attribute of
+  that name. Such values are a length with an unknown unit, a number that
+  ends in its point, a sum without blanks round its sign, a sum of a
+  length and a plain number, an empty value, and a negative `width`,
+  `height`, `rx`, `ry` or `r`. In a style a plain number is read as
+  pixels, and `auto` is a good value (0 for a width or a height). An
+  ATTRIBUTE that cannot be read has nothing under it: it is the default,
+  0 for a length. A negative number in the attribute is read, and stays
+  negative. The two radii are different. An `rx` or `ry` of a `<rect>` or
+  an `<ellipse>` that is missing, is `auto`, is negative or cannot be
+  read takes the other one, and both are 0 if the other is no better. But
+  the words `inherit`, `initial`, `unset` and `revert`, in any letters,
+  are 0 in the attribute, whatever stands round the shape, and so is a
+  sum that comes out negative, there and in a style (a width or a height
+  too); the other radius then keeps its own number. In a style `initial`,
+  `unset` and `revert` mean `auto` and so take the other radius, and
+  `inherit` takes what the style of the direct parent says (its attribute
+  does not count), `auto` if that says nothing. `transform: none` in a
+  style takes the attribute's transform away; a `transform` there that
+  cannot be read leaves it.
+- **What asks for a language or an extension.** An element that is drawn
+  (a shape, an image, a group, a link, a `<switch>`, an inner `<svg>`, a
+  `<symbol>`, a `<use>`, a `<foreignObject>`, a `<text>`, a `<tspan>`, a
+  `<textPath>`) is left out when a condition on it is not met.
+  `requiredExtensions` is a list with blanks between its names, and every
+  name in it must be one that the app knows. It knows two, letter for
+  letter: `http://www.w3.org/1999/xhtml` and
+  `http://www.w3.org/1998/Math/MathML`. Any other name, the same name in
+  capitals or with a `/` behind it, a comma between the two, and an empty
+  or blank list are not met. `systemLanguage` is a list with commas; one
+  entry must be `en` or begin with `en-`, in any letters; an empty list
+  is not met. Where both are said, both must be met. A `<switch>` draws
+  the first child that meets its conditions and that the app can read, so
+  a `<foreignObject>` or an `<image>` in it is passed over; one with
+  `display="none"` is taken, and nothing is seen. Clips, masks,
+  gradients, markers, patterns, `<defs>` and the outermost `<svg>` are
+  not asked. The notice on opening names what stands in a left-out
+  element as if it were there. A shape in `<defs>` that does not meet its
+  own conditions is no master. A `<use>` that is left out, or stands in
+  something left out, counts for nothing: a shape in `<defs>` that only
+  such uses name stays a master, as one that no use names does.
 
 ---
 

@@ -30,7 +30,11 @@ A path may be of several pieces: each move begins one, and so does
 whatever is drawn right after a close, at the point where the closed
 piece began. Steps 1 to 6 are done for each piece by itself, for each
 selected unlocked Path element. A piece the cursor does not reach stays
-as it is.
+as it is, but for its first move: what is drawn right after a close gets
+a move of its own, to the point where the closed piece began, whenever
+Smooth, the edit of the Paintbrush or the Path Eraser writes the path
+anew, also when that piece itself was not touched. Where the tool
+changes nothing, the path stays as it was written.
 
 1. Flatten the piece's commands into a polyline with
    `flatten_with_cmd_map` — one flat point per LineTo,
@@ -51,7 +55,8 @@ as it is.
    prepended with the start-point of the first affected
    command so the refit curve connects seamlessly with the
    prefix.
-5. Run `fit_curve(points, SMOOTH_ERROR)`. SMOOTH_ERROR is 8.0
+5. Run `fit_curve(points, SMOOTH_ERROR)`. SMOOTH_ERROR is 8.0,
+   a bound for the square of the distance (TOOLS.md, Pencil Tool)
    (twice the Pencil default — Smooth is about simplification,
    not faithful reproduction).
 6. Map every control point the fit produced back through the

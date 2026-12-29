@@ -16,7 +16,7 @@ A **paragraph** is a wrapper `<tspan jas:role="paragraph">` inside a
 `<text>` element. Paragraph-level attributes — alignment,
 indentation, space-before / space-after, bullets, hyphenate, hanging
 punctuation — live on this wrapper tspan. Character-level tspans
-(see `CHARACTER.md`) nest inside the paragraph wrapper.
+(see `CHARACTER.md`) follow it, up to the next wrapper.
 
 In a document the wrapper is an empty tspan that marks where its
 paragraph starts; the letters follow it. Typing, pasting, deleting
@@ -87,6 +87,18 @@ Widget ID suffix conventions used in this document:
   indents, where the first line starts to the left of subsequent
   lines). Default 0, shown in parentheses. Presets: −36, −18, 0, 9,
   18, 27, 36.
+
+  **The room of an indented first line.** Every line has the width
+  of the frame less the left and the right indent. A positive
+  first-line indent moves the first line to the right and takes as
+  much from its room, never below 0. A negative one moves the
+  first line to the left and gives it NO more room (here jas is
+  not like CSS): it breaks as early as if it did not hang. A line
+  set to the right ends on the right margin with either indent,
+  and a centred one stands in the middle between its moved start
+  and that margin. In a list the first-line indent is passed over.
+  It counts for the first line of a paragraph marker alone, not
+  for a line after a line end inside the same marker.
 
 - `SPACE_BEFORE_DROPDOWN` — `numeric_combo`. Unit: pt. Range
   0–1296 pt. Default 0, shown in parentheses. Presets: 0, 3, 6, 9,
@@ -369,6 +381,26 @@ stretch or shrink within [Min, Max] to find the globally-best
 line-break configuration. Glyph scaling is a last-resort adjustment
 applied only when word and letter spacing alone cannot keep a line
 within range.
+
+**The space where a line is broken.** In a justified line that is
+stretched (or drawn together) to both margins, the spaces at which
+it is broken have no width and all stand where its last word ends:
+on the right margin (the right indent taken off). Several spaces together
+inside such a line count as one: the first has the whole width, the
+others none. The last line, and one before a line end, is not
+stretched, and the first space at its end keeps its own width; where
+the last line is justified too, a space at its very end is stretched
+like the others. If one line of the paragraph, but the last, cannot
+be stretched to fill (it holds a single word shorter than the line
+or a word longer than it, or the greatest word spacing is not above
+the desired one), no line of the paragraph is stretched, and every
+space keeps its own width, also those at the breaks.
+
+**A word longer than the line is broken between its letters.** It
+begins on a line of its own (what stands before it stays on the line
+before) and is broken wherever the line is full. The rest goes on on
+the next line, and the words after it follow it there. Every line
+takes one letter at the least, however narrow it is.
 
 The Hyphenation dialog's Bias slider (`jas:hyphenate-bias`) wires
 directly into the composer's hyphen penalty: 0 (Better Spacing)
@@ -658,14 +690,13 @@ is not stored panel state.
 ## SVG attribute mapping
 
 All paragraph attributes live on the **paragraph wrapper tspan**
-(`<tspan jas:role="paragraph">`), or are lifted to the parent
-`<text>` element when every paragraph in the element agrees on a
-value.
+(`<tspan jas:role="paragraph">`), also when every paragraph in the
+element agrees on a value: nothing is lifted to the `<text>`.
 
 | Control / state | Storage | Notes |
 |---|---|---|
 | Alignment (area text) | `text-align` + `text-align-last` | see sub-mapping below |
-| Alignment (point text, text-on-path) | `text-anchor` on the `<text>` element | `start` / `middle` / `end`; paragraph wrapper not used for anchor |
+| Alignment (point text, text-on-path) | `text-anchor` on the `<text>` element | `start` / `middle` / `end` on a point text; the buttons write `text-align` on the paragraph wrapper as well, see below |
 | `LEFT_INDENT_DROPDOWN` | `jas:left-indent` | pt, unsigned |
 | `RIGHT_INDENT_DROPDOWN` | `jas:right-indent` | pt, unsigned |
 | `FIRST_LINE_INDENT_DROPDOWN` | `text-indent` | CSS, pt, **signed** (negatives = hanging indent) |
@@ -704,8 +735,18 @@ direction.
 
 Point text with multiple paragraphs shares one `text-anchor` value
 (on the `<text>` element, not on the wrapper tspan). Per-paragraph
-alignment in point text is not supported; users who need it
+alignment in point text is not drawn; users who need it
 convert to area text.
+
+**What a control writes.** Every control of the Paragraph panel
+writes on the paragraph markers of the selected texts, point text
+and text on a path too. A text with no marker first gets an empty
+one before its letters, with the next free id, even where the value
+is a default and nothing is written on it. An alignment button
+writes `text-align` on the markers in every kind of text; on a point
+text it also sets `text-anchor`. A press on the alignment that is on
+already does nothing and makes no marker: so Align Left on a new
+text changes nothing.
 
 **A file that says a direction.** This app keeps no `direction`: the
 buttons say left and right, and `text-anchor` holds that. So the reader

@@ -620,7 +620,7 @@ state:
   scale_preview:
     type: bool
     default: true
-    description: "When true, the Scale Options dialog drives a live preview overlay (per-element transform-matrix override). No document mutation until OK"
+    description: "When true, the Scale Options dialog drives a live preview: the scale is applied to the document itself and taken back on Cancel; only OK makes the undo step"
 
   rotate_angle:
     type: number
@@ -630,7 +630,7 @@ state:
   rotate_preview:
     type: bool
     default: true
-    description: "When true, the Rotate Options dialog drives a live preview overlay"
+    description: "When true, the Rotate Options dialog drives a live preview: the rotation is applied to the document itself and taken back on Cancel; only OK makes the undo step"
 
   shear_angle:
     type: number
@@ -651,7 +651,7 @@ state:
   shear_preview:
     type: bool
     default: true
-    description: "When true, the Shear Options dialog drives a live preview overlay"
+    description: "When true, the Shear Options dialog drives a live preview: the shear is applied to the document itself and taken back on Cancel; only OK makes the undo step"
 
   # ── Align panel ───────────────────────────────────────────────
   # Mirror state for the Align panel's four persistent fields.
@@ -717,8 +717,8 @@ state:
     type: number
     default: 0.0283
     description: >
-      Geometric tolerance in points for Bezier flattening, Bezier
-      refit, and redundant-point removal, in the boolean operations and
+      Geometric tolerance in points for Bezier flattening
+      and redundant-point removal, in the boolean operations and
       in the canvas's display of live geometry (a live compound shape is
       drawn at the precision it would expand at), on every port. Edited
       via the Boolean Options dialog. Default 0.0283 pt = 0.01 mm.

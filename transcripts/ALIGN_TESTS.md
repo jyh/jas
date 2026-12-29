@@ -12,9 +12,7 @@ in Session L parity sweep.
 
 _Last reviewed: 2026-04-20_
 
-- **AL-072** [known-broken: ALIGN.md §Align To target — Artboard deferred] Align
-  To Artboard falls back to selection bounds until the document model grows
-  artboards. Tracked in memory `project_align_artboard_deferred`.
+(None.)
 
 ---
 
@@ -336,13 +334,10 @@ If any P0 here fails, stop and flag.
               Align Left uses selection bounds.
       — last: 2026-05-22 rust pass (Rust fix: render_icon_button now emits explicit background-transparent on unchecked so toggle states clear on transition, commit c346563)
 
-- [ ] **AL-072** [wired] [known-broken: ALIGN.md §Align To target — Artboard
-  deferred] Align To Artboard switches reference.
-      Setup: 3-rect fixture; no artboard concept yet.
+- [ ] **AL-072** [wired] Align To Artboard switches reference.
+      Setup: 3-rect fixture; one artboard.
       Do: Click Align To Artboard, then Align Left.
-      Expect (target): Operation uses the active artboard rect as reference.
-      Expect (current): Artboard falls back to selection bounds; same result
-              as Align To Selection.
+      Expect: Operation uses the current artboard's rect as reference.
       — last: 2026-05-22 rust pass — actually aligns to the artboard rect (the (target) behavior, not the known-broken (current) behavior). Known-broken list can drop this for Rust
 
 - [ ] **AL-073** [wired] Clicking Align To Key Object enters key mode.

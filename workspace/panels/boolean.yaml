@@ -12,7 +12,7 @@ description: >
   Row 1 — "Shape Modes:" label.
   Row 2 — four icon buttons (UNION, SUBTRACT_FRONT, INTERSECTION,
     EXCLUDE) on the left half; an "Expand" button on the right half
-    that flattens the selected compound shape(s) to static paths.
+    that flattens the selected compound shape(s) to static polygons.
   Row 3 — five icon buttons (DIVIDE, TRIM, MERGE, CROP,
     SUBTRACT_BACK). A sixth slot is reserved for OUTLINE, which is
     deferred until the planar-graph / DCEL primitive ships.

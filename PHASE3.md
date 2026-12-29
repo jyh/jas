@@ -521,11 +521,19 @@ Introduce:
 - `doc.wrap_in_layer: { paths, name }` → unit (added during Group C)
 
 Shipped without a separate design doc. `doc.wrap_in_group` and
-`doc.wrap_in_layer` take a `paths` expression (list of Path values)
-and remove the elements at those paths, wrapping them in a new
-Group/Layer. `wrap_in_layer` also takes a `name` expression;
-`wrap_in_group` leaves the Group unnamed. `doc.unpack_group_at`
-replaces a Group with its children in place.
+`doc.wrap_in_layer` take a `paths` expression (list of Path values) and
+remove the elements at those paths, wrapping them in a new Group/Layer.
+`wrap_in_layer` also takes a `name` expression; `wrap_in_group` leaves
+the Group unnamed. `doc.unpack_group_at` replaces a Group with its
+children in place. It (and so Flatten Artwork) selects nothing new on
+the canvas. A selected member of the group stays selected at its new
+place, other selected elements stay selected too, and if the group
+itself was selected it only leaves the selection. This is unlike Object
+> Ungroup, whose freed children become the selection.
+
+The new layer of `wrap_in_layer` stands at the end of the top list, over all
+the others, wherever its elements came from, and it is not selected. A layer
+that is wrapped, or moved into another layer, stays a layer there.
 
 Swift's typed `Document.layers: [Layer]` constrains
 `doc.wrap_in_group` to top-level containers only; Rust/OCaml/Python

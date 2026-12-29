@@ -47,7 +47,7 @@ elements:
     fill: "#000000"
     stroke: null
     font:
-      family: "Helvetica"
+      family: "sans-serif"
       size: 12
       weight: "normal"
       style: "normal"
@@ -55,7 +55,7 @@ elements:
     fill: "#000000"
     stroke: null
     font:
-      family: "Helvetica"
+      family: "sans-serif"
       size: 12
       weight: "normal"
       style: "normal"

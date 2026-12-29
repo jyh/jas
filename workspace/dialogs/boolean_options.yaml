@@ -5,8 +5,8 @@ boolean_options:
     "Boolean Options…". Edits three document-level preferences that
     every boolean operation consults:
 
-    - Precision: single tolerance (in points) for Bezier flattening,
-      Bezier refit, and redundant-point collapse. Default 0.0283 pt
+    - Precision: single tolerance (in points) for Bezier flattening
+      and redundant-point collapse. Default 0.0283 pt
       (= 0.01 mm).
     - Remove Redundant Points: when on, collinear points in boolean-
       op output whose deviation is within Precision are collapsed.

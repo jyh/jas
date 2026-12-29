@@ -8,12 +8,12 @@ rotate_options:
 
     - Angle: rotation in degrees, applied around the current
       reference point. Positive values rotate counter-clockwise.
-    - Preview: when on, the canvas re-renders live with the
-      dialog's current angle applied (no document mutation
-      until OK).
+    - Preview: when on, the canvas re-renders live with the dialog's current
+      angle applied (the operation is applied to the document itself and taken
+      back on Cancel; only OK makes the undo step).
 
     Reset restores defaults without committing. Cancel discards
-    edits and any preview overlay (the reference point set by an
+    edits and takes the preview back (the reference point set by an
     Alt-click is NOT reverted). OK writes values to state.rotate_*
     and runs doc.rotate.apply on the selection. Copy runs
     doc.rotate.apply with copy=true, applying the rotation to a

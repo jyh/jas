@@ -278,6 +278,16 @@ inside the box. The word is `reflect` or `repeat` and nothing else; `Repeat`, or
 space beside it, is a `pad`, as in a browser. `test_fixtures/paint/spreads.json`
 holds the cases, with the colours that Chrome draws.
 
+**The two ends of a linear gradient.** A linear gradient of another program that
+does not repeat is laid on the line this app has: through the middle of the box,
+half the diagonal to each side. The box is the bare shape for a rectangle, an
+ellipse, a polyline and a polygon, and the shape with half the stroke width on
+each side for a line and a path, for a fill too. The angle is square to the
+bands of equal colour as they stand on the page. A stop at 0 and one at 100 are
+added, in the colour the file has there, also where a stop of the file already
+stands at the end, so that two may stand at one place; stops that fall outside
+are dropped, and the others stand between.
+
 **A file from before.** The canonical gradient (`gradient_json`), which every
 codec carries, writes a new field only when it is not its default, with one
 exception: a radial whose `aspect_ratio` is not 100 always writes `radius` as
@@ -692,6 +702,12 @@ Stop fields:
 | `stop.location`    | number 0–100              | required           |
 | `stop.midpoint_to_next` | number 0–100         | `50` (absent on last stop) |
 
+**A stop has 8 bits a channel.** Every colour of a gradient stop is rounded to 8
+bits a channel (n/255) when a file is opened, in linear and radial gradients
+alike; a plain fill or stroke keeps the exact value. So does a gradient of ONE
+stop: it opens as a plain fill or stroke, not as a gradient, and its colour is
+not rounded.
+
 Freeform node fields:
 
 | Field            | Type                   | Required / default |
@@ -826,6 +842,13 @@ faded fill gets the colour of its first stop (Demotion to solid), so that its
 fade is kept, painted and saved. (Until 2026-12-24 it was painted at full
 strength.)
 `test_fixtures/svg_gradients/stop_offsets_and_cut_color.json` holds the cases.
+
+**The plain paint beside a gradient that our own file says.**
+`jas:fill-gradient` and `jas:stroke-gradient` add a gradient and leave the plain
+paint as the same element says it: `fill` or `stroke` with a colour stays as the
+colour under the gradient, and `none` stays none, so a stroke gradient can stand
+on an element whose stroke is null. The black that a stroke gets where no colour
+is named is for `stroke="url(#…)"` alone.
 
 **Id stability.** Generated ids are not stable across exports — each
 export synthesizes fresh ids (`g0`, `g1`, …). Reimporting an exported

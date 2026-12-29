@@ -248,9 +248,9 @@ If any P0 here fails, stop and flag.
 - [ ] **BO-013** [wired] EXCLUDE produces symmetric difference.
       Setup: Two-overlap fixture.
       Do: Click EXCLUDE.
-      Expect: Two polygons remain — the left-only and right-only
-              regions (overlap removed). Both original rects are
-              removed. Both new polygons are selected.
+      Expect: One path with the fill rule evenodd remains: the left-only
+              and the right-only region, the overlap cut out. Both
+              original rects are removed. The path is selected.
       — last: 2026-05-22 rust pass (Rust fix: PolygonSet contract is even-odd fill; multi-ring outputs now emit one PathElem with FillRule::EvenOdd instead of separate PolygonElems so the overlap is correctly cut out; e0bb3a2)
 
 **P1**
@@ -258,9 +258,7 @@ If any P0 here fails, stop and flag.
 - [ ] **BO-014** [wired] UNION on disjoint operands keeps both.
       Setup: Disjoint fixture.
       Do: Click UNION.
-      Expect: Output has two separate polygons matching the originals
-              (a multi-ring polygon in algorithms that support it; or
-              two Polygon elements if not).
+      Expect: One path (evenodd) with two outlines matching the originals.
       — last: 2026-05-22 rust pass
 
 - [ ] **BO-015** [wired] INTERSECTION on disjoint operands produces

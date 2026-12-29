@@ -36,7 +36,7 @@ OUTLINE (which extracts fill boundaries as strokes) is intentionally deferred. I
 
 Each operation specifies which operands are consumed (removed from the document) and which paint — fill, stroke, opacity, blend mode — the result carries. "Frontmost" means topmost in z-order; "backmost" means the reverse.
 
-- **UNION**, **INTERSECTION**, **EXCLUDE** (destructive click): all operands are consumed. The result is a single path, painted with the frontmost operand's fill, stroke, opacity, and blend mode.
+- **UNION**, **INTERSECTION**, **EXCLUDE** (destructive click): all operands are consumed. The result is a single element (a polygon or a path: *Geometry and precision*), painted with the frontmost operand's fill, stroke, opacity, and blend mode.
 - **SUBTRACT_FRONT**: the frontmost operand is consumed (it was the cutter). Each remaining element has the frontmost subtracted from it and keeps its own paint.
 - **SUBTRACT_BACK**: the backmost operand is consumed. Each remaining element has the backmost subtracted from it and keeps its own paint.
 - **CROP**: the frontmost operand is consumed (it was the mask). Each remaining element is clipped to the mask's interior and keeps its own paint.
@@ -67,26 +67,28 @@ Identity is not paint and is not settled by this clause: a consumed container's 
 An operation combines the shapes where they are SEEN. A bar turned a quarter turn across another unites with it into a cross.
 
 - **All the operands wear one transform** (every leaf agrees, and no group adds one of its own): the operation works on the points as they are stored, and each result wears that transform. Two bars turned together stay a turned shape whose own points are upright.
-- **Otherwise** each operand is first placed in the space of their shared parent: its points through its own transform, a group's members through theirs first. What a result WEARS does not change: a survivor keeps its own transform, and a merged result takes one only where its sources agree. Where a result wears one, its points are carried back through the inverse, so it is seen where the cut was made. A transform with no inverse is dropped and the points stay placed.
+- **Otherwise** each operand is first placed in the space of their shared parent: its points through its own transform, a group's members through theirs first. What a result WEARS does not change: a survivor keeps its own transform (a group does not: *A group that survives*, below), and a merged result takes one only where its sources agree. Where a result wears one, its points are carried back through the inverse, so it is seen where the cut was made. A transform with no inverse is dropped and the points stay placed.
 
 The shared cases are in `test_fixtures/actions/boolean.json` (`*_one_bar_turned`, `*_scaled_group`, `*_group_of_square_and_turned_bar`, `*_turned_together`). Until 2026-12-16 every operation ignored the operands' transforms, so the cross came back as one flat bar.
 
-A LIVE compound shape reads its operands the same way, each where the compound sees it, through the operand's own transform; so does a group its members, at every depth. Made, then expanded, it gives what the destructive operation gives. Its shared cases are in `test_fixtures/actions/compound_layer_actions.json`.
+A LIVE compound shape reads its operands the same way, each where the compound sees it, through the operand's own transform; so does a group its members, at every depth. Made, then expanded, a result of ONE ring is what the destructive operation gives; one of several rings is not, and a hole is lost (*Expand and Release semantics*). Its shared cases are in `test_fixtures/actions/compound_layer_actions.json`.
 
 Precision is measured in an operand's own points, as it is when all agree: a curve that is scaled up is flattened as coarsely as it was before the scaling.
 
 A live compound shape does NOT follow this yet; see Standard paint and placement properties below.
 
+**A group that survives.** A group that survives a boolean operation hands on what its members agree on, not the transform it wears itself: with one member the piece takes that member's transform, name and id; with several it takes a transform only if all have the same one, and no id. The opacity is the group's times the member's. The points are carried back through the transform that the piece wears.
+
 ## Compound shapes (live, non-destructive)
 
 The four Shape Mode operations (UNION, SUBTRACT_FRONT, INTERSECTION, EXCLUDE) have two activation modes:
 
-- **Click**: destructively applies the boolean. The selected elements are replaced by a single result path.
+- **Click**: destructively applies the boolean. The selected elements are replaced by the result: one polygon, or one path if it has several outlines.
 - **Alt/Option+click**: creates a **compound shape** — a new element type that stores the operation and its operand paths as a live tree. The compound shape re-evaluates whenever any operand is edited. Compound shapes participate in selection, rendering, hit-testing, and serialization like any other element; their operand tree persists across save/reopen.
 
 Only the four Shape Mode operations produce compound shapes. DIVIDE / TRIM / MERGE / CROP / SUBTRACT_BACK are always destructive and have no compound-shape variant.
 
-The **Expand** button (right half of the Shape Modes row) and the **Expand Compound Shape** menu item both flatten the currently-selected compound shape(s) into static path(s), discarding the operand tree. This is a one-way operation. Enabled only when the selection contains at least one compound shape.
+The **Expand** button (right half of the Shape Modes row) and the **Expand Compound Shape** menu item both flatten the currently-selected compound shape(s) into static polygons, discarding the operand tree. This is a one-way operation. Enabled only when the selection contains at least one compound shape.
 
 The **Make Compound Shape** menu item is equivalent to Alt+clicking UNION: it creates a compound shape from the selection using UNION as the initial operation. The operation can be changed afterward by selecting the compound shape and clicking a different Shape Mode button.
 
@@ -162,7 +164,7 @@ As a LiveElement conformer, a CompoundShape populates Source as follows:
 - **`source.params`**: `{ operation: "union" | "subtract_front" | "intersection" | "exclude" }`. Only the four Shape Mode operations can be compound; the destructive-only Path operations never produce compound shapes.
 - **Standard paint and placement properties** (`fill`, `stroke`, `opacity`, `blend_mode`, `transform`) live on the LiveElement wrapper; afterward they are independently editable. At creation the four PAINT properties inherit from the frontmost child per the Operand and paint rules. `transform` does NOT: MAKE is a WRAP, and a wrapper is 0->1 — it never wears a member's `common` (`transcripts/EDIT_SEMANTICS_FREEZE.md` §3.4/§3.6, ratified 2026-07-27). Each operand keeps its own transform and is drawn through it. (Until 2026-12-16 the evaluator ignored the operands' transforms, and MAKE hid that by copying one onto the wrapper: Rust and the reference a transform all the operands shared, JasSwift the frontmost's, with its `visibility`.)
 - **In SVG** the wrapper is `<g data-jas-live="compound_shape" data-jas-operation="...">`, and its own `fill` and `stroke` are written on that `<g>` when present and read back from it. An absent attribute reads as no paint, so an unpainted compound's markup is the same as before this rule existed. The operands keep their own paint attributes, and nothing is inherited between the wrapper and the operands in either direction. The `<g>` also carries `data-jas-schema="2"`, always (see "Files saved before the schema mark" below). The binary codec, which the session restore reads, keeps the wrapper's paint too, from 2026-12-16; until then a compound shape lost its colour at every relaunch. (Until 2026-10-18 the SVG codec dropped the wrapper's paint in Rust, Swift and the shared Python domain layer (`jas/geometry/svg.py`, which the reference interpreter imports and which is live, not frozen), so a saved compound reopened unpainted and Expand carried no paint. All three carry it from that date.)
-- **Internal cache**: a polygon set produced by evaluating `source.params.operation` over `source.children`, refit to a Bézier path via `algorithms/fit_curve` for rendering. Derived, not serialized. Invalidated on any child geometry or z-order change, or on an `operation` param edit.
+- **Internal cache**: a polygon set produced by evaluating `source.params.operation` over `source.children`, drawn with its straight sides as they are. Derived, not serialized. Invalidated on any child geometry or z-order change, or on an `operation` param edit.
 
 ### Selection and isolation
 
@@ -211,7 +213,7 @@ Compound shapes appear as expandable containers, visually distinguished from gro
 
 ### Expand and Release semantics
 
-- **Expand**: replace the compound shape with a single Bézier path refit from `cached_geometry` using Precision. The expanded path carries the compound shape's own paint, name and transform. Operand tree discarded.
+- **Expand**: replace the compound shape with static polygons. Expand gives one polygon for each ring of the result, each with the compound shape's paint, name and transform. When the result is ONE ring, the polygon keeps the compound shape's id, or has none if it had none. When it is two rings or more, every polygon gets a new id, even if the compound shape had none. **A hole is a ring too:** it becomes a polygon of its own with the same fill, and lies over the polygon round it, which has no hole. So the picture changes: the live shape shows the hole, for it is filled even-odd, and after Expand the hole is filled in. (So it is today; nobody has ruled that it should be.) Rings that lie apart, or meet at corners alone, look as before. The destructive operation keeps the hole, for it writes several rings as ONE path. Operand tree discarded.
 - **Release**: replace the compound shape with its operands, inserted into the parent at the compound shape's position and in their original operand-list z-order. Each operand keeps its own paint. The compound shape's paint is discarded. Its transform is NOT: it composes onto each operand's, so a compound shape that was turned and is then released leaves its operands where they were seen.
 - **Both** act on every compound shape the selection holds, through groups and layers and never into another compound shape; each is replaced in its OWN parent, at its place, and what replaced it is selected. Another live element in the selection is passed over.
 
@@ -238,10 +240,10 @@ Scope estimate: ~2–3 weeks per native app, ~8–12 weeks across the four nativ
 
 ## Geometry and precision
 
-The core algorithm in `algorithms/boolean` operates on polygon sets (rings of points). Document elements are mapped to polygon sets on the way in, and the resulting polygon set is refit back to Bézier paths on the way out. A single tolerance — `Precision` from the Boolean Options dialog — governs every tolerance-sensitive step:
+The core algorithm in `algorithms/boolean` operates on polygon sets (rings of points). Document elements are mapped to polygon sets on the way in, and the resulting polygon set is written back with straight sides on the way out. A single tolerance — `Precision` from the Boolean Options dialog — governs every tolerance-sensitive step:
 
 - **Flattening.** Bézier curves are sampled into polyline rings such that the maximum perpendicular distance between the true curve and its approximation does not exceed Precision.
-- **Refit.** The output polygon set is passed through `algorithms/fit_curve` so the resulting element is a Bézier path that matches what the artist drew. The same Precision bounds the fit error.
+- **The result.** A destructive boolean operation writes a result of ONE outline as a `polygon`, corner by corner, and a result of several outlines (a hole, or parts that lie apart) as one `path` of straight lines with `fill_rule` `evenodd`. Curves in the operands come out as short straight sides; no curve is fitted to them. One exception: a shape that survives a cut with a stroke profile or a brush stays a `path`, also with one outline, so that it keeps them. Expand does not write its result so: *Expand and Release semantics*.
 - **Redundant-point removal.** When "Remove Redundant Points" is checked in the Boolean Options dialog, collinear points in the output are collapsed within Precision.
 
 One step is not governed by Precision, because it decides whether an answer is right rather than how close it is: **shapes that share an edge line share it exactly.** Two rectangles turned together by 30° have edges on one line, but their corners, once stored as numbers, sit a rounding off it. Before an operation, every point is moved to a fine grid (about a billionth of the drawing's diagonal), and every edge is then routed through each grid point it passes within half a step of (`algorithms/conform`). After that two edges either meet only at corners or are the same edge, and the operation never has to guess. No point moves by more than a step or so, which is far below anything visible. An edge that one operand holds twice (two of its rings side by side) separates nothing and is dropped, so the two rings come out as one.
@@ -285,6 +287,8 @@ Element-type handling for operands:
 **What is true now.** Both ports emit a **single even-odd `Path`** for a multi-ring boolean result and keep the single-ring case a `Polygon`. Swift's `Path` carries `fillRule`, imports and exports it in SVG, propagates it through every copy helper, and the canvas fills with `CGPathFillRule.evenOdd` when the path declares it — so the hole survives in the model *and* on screen. The rule stamped is `boolResultFillRule` / `RESULT_FILL_RULE`, clause 4 of the carried-rule law. The action goldens now carry `fill_rule` whenever it is not the `nonzero` default, so a golden can no longer be blind to a port filling a hole.
 
 The pinch-split is `boolean.rs`'s `split_pinched_rings` / `Boolean.swift`'s `splitPinchedRings`, a post-pass on `connect_edges` output: it cuts any ring that visits a vertex twice at the repeat, which is region-preserving by construction (no vertex invented or moved, and the two loops' signed areas sum to the original's). `exclude` of the two corner-overlapping squares now yields the derived-correct 75 + 75 over two simple rings, and `boolean_exclude_overlapping_rects_expected.json` was regenerated **once**, after both ports agreed byte for byte.
+
+**The order of the outlines and of their points.** The outlines of a boolean result are walked in the space where the operation works (the shapes' own points if all wear one transform, else their parent's). Begin at the leftmost corner not yet used, the upper one of equals, and go along its upper edge first. At every corner where more than one unused edge is left, take the next one clockwise as seen on the screen from the edge you came by, counting round from straight down; if none is left before straight down, the nearest one the other way. A walk ends when its corner has no unused edge; then begin the next. If a walk met a point twice, the loop between the first such two meetings is cut off, is written before the rest and begins at that point; both parts are treated so again. The frontmost shape of a Trim, and of a Merge that joins it to nothing, keeps its own points as they were.
 
 **The original diagnosis, for the record.**
 
@@ -389,7 +393,7 @@ A modal dialog, reached from the panel menu's "Boolean Options…" item. It edit
 
 Fields:
 
-- **Precision** (number input, default `0.0283 pt`): the single tolerance used for Bézier flattening, Bézier refit, and redundant-point collapse. Range 0.001–100 pt.
+- **Precision** (number input, default `0.0283 pt`): the single tolerance used for Bézier flattening and redundant-point collapse. Range 0.001–100 pt.
 - **Remove Redundant Points** (checkbox, default unchecked): when on, collinear points in the output whose deviation is within Precision are collapsed after each operation.
 - **Divide and Outline Will Remove Unpainted Artwork** (checkbox, default unchecked): when on, DIVIDE fragments with no fill and no stroke are discarded rather than kept as invisible paths. (OUTLINE is deferred; only DIVIDE consults this flag for now.)
 

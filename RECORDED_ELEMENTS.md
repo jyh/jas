@@ -47,6 +47,16 @@ machinery handles it unchanged. It stores:
 - `id` — the recorded element's own `common.id`, used to derive output ids (§5).
 - `params` — the bound constants (the trace's literals; §3).
 
+**In the file.** A recorded element is saved as `<g data-jas-live="recorded"
+data-jas-inputs="…" data-jas-ops="…">` round the shapes it draws. `data-jas-inputs`
+holds the ids of its inputs in their order, with a comma between two and no space,
+not as JSON: `data-jas-inputs="eye,lid"`. An empty place between two commas is
+passed over, a space belongs to the id, and without the attribute there are no
+inputs. `data-jas-ops` is the list of operations in canonical JSON; without it the
+`<g>` is a plain group. The two verbs that replay are `copy` (`from`: ids, `dx`,
+`dy`) and `translate` (`ids`, `dx`, `dy`); what the first copy makes is called `$0`,
+the next `$1`, and only copies are drawn. SVG_FILE.md shows one.
+
 `evaluate_with(precision, resolver, visiting)` resolves the `inputs` (dangling/cycle →
 empty result, never a panic — `REFERENCE_GRAPH.md` §3), replays `ops` against them into
 a scratch document, and returns the produced geometry/elements. Output is value-equal

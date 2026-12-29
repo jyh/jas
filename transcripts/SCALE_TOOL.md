@@ -151,7 +151,7 @@ dialog:
   selection (placed in the same parent immediately above the
   original in z-order). Original is untouched. Selection moves to
   the duplicate. Closes the dialog.
-- **Cancel**: discards dialog edits and any preview overlay. The
+- **Cancel**: discards dialog edits and takes the preview back. The
   reference point is **not** reverted — the canvas click that
   opened the dialog already committed it.
 - **OK**: writes the dialog values to state, runs `doc.scale.apply`
@@ -159,18 +159,20 @@ dialog:
 
 ### Preview
 
-While the dialog is open with **Preview** checked, the canvas
-re-renders the selection live with the dialog's current values
-applied. Implementation: a per-element transform-matrix override
-returned by `doc.scale.preview_render` and consumed by the
-renderer. No document mutation occurs until OK.
+While the dialog is open with **Preview** checked, the canvas re-renders
+the selection live with the dialog's current values applied. While the
+dialog is open with Preview on, the operation is applied to the document
+itself, and taken back before each new value and on Cancel; only OK
+makes the undo step. Until
+then Undo does not know of it: whether it can be pressed is as it was
+before the dialog opened.
 
 The preview honors all dialog options: scale factors, current
 reference point, `scale_strokes` (stroke widths in the preview
 update accordingly), and `scale_corners` (rounded-rect corner
 radii in the preview update accordingly). Toggling Preview off
-removes the override and the canvas reverts to the pre-dialog
-rendering.
+takes the operation back, and the canvas reverts to the
+pre-dialog rendering.
 
 ## Apply behavior
 
@@ -225,15 +227,40 @@ identity per `project_element_identity_paths.md`):
    the same rule.
 
    **Status, 2026-10-16 (route 4 slice 5):** the Scale dialog, its
-   Preview and the Scale tool no longer store the scale in the
-   element's transform. Each selected element becomes the CHILD of
-   a live **Transformed** element (`matrix` = the scale about the
-   reference point, `scale_strokes` = this option). The child is
-   untouched and keeps its id; the wrapper has none. The wrapper
-   draws the child under the matrix: ON strokes it outlined-then-
-   scaled, OFF maps the geometry and keeps the authored width, so
-   OFF now holds for a non-uniform scale too. Release Transform
-   hands the child back with the operation applied.
+   Preview and the Scale tool no longer store the scale in the element's
+   transform. Each selected element becomes the CHILD of a live
+   **Transformed** element (`matrix` = the scale about the reference
+   point, `scale_strokes` = this option). The child is untouched but for
+   its id: the live Transformed element that a scale leaves carries the
+   id of the shape it wraps, and the shape inside has none; Release
+   Transform gives the id back to the shape. The wrapper draws the child
+   under the matrix: ON strokes it outlined-then-scaled, OFF maps the
+   geometry and keeps the authored width, so OFF now holds for a
+   non-uniform scale too. Release Transform hands the child back with
+   the operation applied.
+   * **Paint.** A Transformed wrapper (what the Scale tool leaves)
+     has no paint of its own. A solid fill or stroke that is
+     chosen or edited on a selected wrapper goes to its child,
+     through several wrappers to the innermost: the child's paint
+     changes, and in a text the ranges follow the rule for a whole
+     text. The wrapper's fill and stroke stay absent. Where the
+     child is a group, nothing changes: its members are not
+     reached. Promotion to a gradient does not reach the child
+     either.
+   * **In the file.** A Transformed element is a `<g
+     data-jas-live="transformed">`. `data-jas-scale-strokes` is
+     "true" or "false" (false when missing). `data-jas-matrix` is
+     the scale M, and `data-jas-own-transform` is the wrapper's
+     own transform W, there only when it has one. A reader takes M
+     and W from these two and does not apply the transform of the
+     <g> again. Without `data-jas-matrix` the transform of the <g>
+     is M, and there is no W. Written with Scale Strokes on, the
+     <g> holds the child, and its transform is W after M, for
+     other programs. Written with Scale Strokes off, its transform
+     is W alone, and it holds first the child as drawn, with M
+     already in its points, and then `<g display="none"
+     data-jas-transformed-source="true">` with the child itself; a
+     reader takes the child from there. SVG_FILE.md shows one.
    * Scaling an existing wrapper with the same Scale Strokes value,
      whose own transform is at most a translation, folds into it
      (one wrapper, matrix `S·W·M`). Any other wrapper is wrapped

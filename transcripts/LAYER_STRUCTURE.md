@@ -1375,11 +1375,9 @@ reason:
    Comment added at both sites saying so. Note that `toggle_all_layers_lock`'s
    "Unlock All Layers" branch is NOT a substitute: it writes only the top-level
    layer paths.
-2. **`unlock_all`'s post-state selection still DIVERGES** (SCOPE §4 D-C): Rust
-   clears the selection, Swift re-selects every formerly-locked path, and Swift's
-   `collectLocked` starts at depth 2 so a layer's own lock is never collected.
-   Real, shared-corpus-gateable, and left alone so this wave stays a gate on
-   materialization alone.
+2. **`unlock_all`'s post-state selection diverged** (Rust cleared the
+   selection, Swift re-selected every formerly-locked path). Settled since: the
+   selection stays as it was, nothing is added and nothing leaves (SELECTION.md).
 3. **`JasSwift/Sources/Interpreter/YamlPanelBodyView.swift:4337`** holds a
    SECOND lock toggle that writes the flag without pruning the selection. It sits
    in `treeRows_OLD`, reached only from `treeRows_DEPRECATED`, and grep finds no
@@ -2479,7 +2477,7 @@ if ruled: one sort per port plus one corpus case with a reversed fragment.**
 
 Everything else surveyed yields document order: `ungroup_selection` (one layer),
 `show_all`, `group_selection`, `select_all`, and the marquee/toggle paths §18
-repaired. `ungroup_all` and Rust's `unlock_all` clear the selection entirely.
+repaired. `ungroup_all` clears the selection entirely; `unlock_all` leaves it as it was.
 
 ### 19A.6 BANKED — found by the survey, out of scope, needs JYH
 

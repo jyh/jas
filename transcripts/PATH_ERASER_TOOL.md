@@ -35,8 +35,14 @@ since its single child slot cannot hold a split):
      max(last_x, x) + eraser_size,
      max(last_y, y) + eraser_size]`.
 2. Take the path piece by piece: a move begins a piece, and so does
-   whatever is drawn right after a close. Nothing is drawn on the way
-   from one piece to the next, so nothing is erased there.
+   whatever is drawn right after a close (it gets a move of its own when
+   the path is written anew: SMOOTH_TOOL.md, Algorithm). Nothing is drawn
+   on the way from one piece to the next, so nothing is erased there.
+   A move after which nothing is drawn, at the beginning, between or
+   at the end, is not a piece: it is not counted, and it is gone from
+   the path once the eraser has cut it. So a path of one line and such
+   a move is a path of one piece, and a cut through it makes two
+   elements.
 3. Flatten each piece to a polyline and map every flat point through
    the path's full frame (every ancestor's transform and the path's
    own): the eraser is asked in document space, where the path is

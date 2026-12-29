@@ -320,19 +320,18 @@ If any P0 here fails, stop and flag.
       Expect: Element still drawn on canvas.
       — last: 2026-05-01 (Rust)
 
-- [x] **LYR-052** [wired] Locking a container cascades to all direct children.
+- [ ] **LYR-052** [wired] Locking a container locks what is in it.
       Setup: A group with 3 unlocked children.
       Do: Click group lock icon.
-      Expect: Group + all 3 children show locked icons; per-child state
-              saved internally for restore.
-      — last: 2026-05-01 (Rust)
+      Expect: The group holds the lock, and none of the 3 children can be
+              selected; no flag is written on them.
+      — last: —
 
-- [x] **LYR-053** [wired] Unlocking a container restores per-child saved state.
-      Setup: From LYR-052, then manually unlock child 2 only.
+- [ ] **LYR-053** [wired] Unlocking a container frees what is in it.
+      Setup: A group with 3 children, child 2 locked by itself; lock the group.
       Do: Click group lock icon to unlock.
-      Expect: Children 1 and 3 unlock; child 2 was already unlocked,
-              stays so. (Restore from saved state, not blanket unlock.)
-      — last: 2026-05-01 (Rust)
+      Expect: Children 1 and 3 are free; child 2 is still locked.
+      — last: —
 
 - [x] **LYR-054** [wired] Locked elements remain draggable in the panel.
       Setup: Locked rectangle.

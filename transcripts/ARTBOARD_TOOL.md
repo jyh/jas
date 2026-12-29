@@ -319,6 +319,10 @@ all four toolkits. No custom cursor authoring is required for resize.
 The `move` and `copy` cursors are likewise system stocks in macOS,
 Web, and Rust toolkits.
 
+Any other handle name, the empty one included, gives `default`, over a
+handle and in a resize alike. A `hover_kind` that is none of the kinds
+gives the cursor of the tool, the crosshair.
+
 **Synchronous Alt refresh.** Alt press and release update the cursor
 immediately, no mouse movement required. Required so the user sees
 the gesture they're about to perform — same rule Zoom uses
@@ -352,6 +356,14 @@ canvas-side selection effect goes through panel-selection writes:
 - Drag-to-create sets panel-selection to the new artboard.
 - Alt-drag duplicate sets panel-selection to the new artboard.
 - Drag-to-move and drag-to-resize don't touch panel-selection.
+
+**The press selects, not the release.** A press inside an artboard
+writes panel-selection at mousedown, by the click rules (plain, Shift,
+Cmd), also when a drag follows; the drag itself then does not touch
+it. A plain press on one of several selected artboards keeps them all,
+and only a release without a drag narrows to it. After Escape what the
+press selected stays selected; the selection from before the press
+does not come back.
 
 **Resize handles render around the panel-selected artboard, not
 around `current_artboard`.** When panel-selection is empty, no
@@ -394,6 +406,16 @@ prevents editing, not transform). Bounds and displacement are both on
 the page: an element is judged where it is DRAWN (through its own and
 its layer's transform) and moved by the artboard's displacement as the
 page sees it, so a turned layer's member follows its artboard.
+
+**A group that is only partly inside, in an Alt-drag.** For an
+Alt-drag duplicate, a group or an inner layer that is only partly
+inside the pressed artboard is copied as a new container with the same
+transform, name, opacity and other attributes, but without ids. It
+holds only the copies of those members that are wholly inside that
+artboard and no other, inner groups likewise; one that would be empty
+is not made. A masked group that is not wholly inside is not copied.
+All copies go to the end of the top-level layer they come from, in
+their order.
 
 **Multi-select move:** each panel-selected artboard pulls its own
 contained elements per the containment rule. An element fully

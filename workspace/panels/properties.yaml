@@ -14,7 +14,17 @@ description: >
   All fields are editable. Editing X/Y moves the selection; opacity and
   blend mode are set on every selected element. For a SINGLE object, W/H
   scales its local axes by the typed/current ratio (preserving rotation, so
-  the displayed AABB may differ from the typed value on a rotated object),
+  the displayed AABB may differ from the typed value on a rotated object).
+  A number typed in W or H for one object is not written into its width or
+  height. The object's transform is scaled along its own axes by
+  typed/current (current being the width or height that the panel shows),
+  and then moved so that the left and top edges of the box that the panel
+  shows stay where they were. With the lock on, both axes take the same
+  factor. Current is the unrounded width or height of the box; a box that
+  has no width (or no height) is left alone. Several objects take the same
+  scale about the top left corner of their common box, put before the
+  transform that each one has.
+  Further, for a single object,
   rotation sets the absolute angle about its bounding-box center, and shear
   sets the absolute horizontal shear (skew) angle about that center while
   keeping the decomposed rotation and scale. For a MULTI selection, W/H

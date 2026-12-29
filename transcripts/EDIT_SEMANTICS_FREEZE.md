@@ -88,16 +88,20 @@ refuter drove:
   ratified edits change element kind: brush apply promotes Line/Polyline to
   Path (`promote_to_path_for_brush`, the "upgrade naturally" convention,
   JYH 2026-07-25), the Rect corner drag promotes to Polygon
-  (`move_control_points`), Object > Simplify promotes Polygon to Path. Under
-  a representation change: every field with a counterpart is preserved;
-  target-only fields take the documented default from the element-kind spec
-  (T2 shape 4); source-only fields must be dispositioned BY THE SPEC, never
-  silently discarded (the Rect→Polygon drag currently discards `rx`/`ry`
-  with no ruling — flagged in §8). A kind change is lawful only in a
-  ratified direction, and an implementation may never demote to a kind that
-  cannot hold the source's fields when a holding kind is available (§3.6
-  names the boolean flatten's Path→Polygon arm as a violation of exactly
-  this).
+  (`move_control_points`), Object > Simplify promotes Polygon to Path.
+  Setting stroke_brush_overrides to a string that is not empty turns a
+  selected Line or Polyline into a Path, as applying a brush does, because
+  only a Path can hold it. It gives no stroke where there is none; applying
+  a brush does. Clearing the string or the brush turns nothing into a Path. A
+  rectangle or a polygon takes neither. Under a representation change:
+  every field with a counterpart is preserved; target-only fields take the
+  documented default from the element-kind spec (T2 shape 4); source-only
+  fields must be dispositioned BY THE SPEC, never silently discarded (the
+  Rect→Polygon drag currently discards `rx`/`ry` with no ruling — flagged
+  in §8). A kind change is lawful only in a ratified direction, and an
+  implementation may never demote to a kind that cannot hold the source's
+  fields when a holding kind is available (§3.6 names the boolean flatten's
+  Path→Polygon arm as a violation of exactly this).
 - **A RING-REGENERATING edit speaks to `fillRule`.** *The fill rule belongs
   to whoever made the rings.* An edit that re-derives an element's ring
   structure through the polygon-set layer (every boolean-result emitter,
@@ -455,22 +459,15 @@ category of its own, and the shipped code already implements most of it
 correctly — the first draft's silence, not the code, was the defect.
 
 - **WRAP** (Object > Group, Make Compound Shape, wrap-in-layer): 0→1 for
-  the container — fresh identity, never a member's; 1→1 for every child —
+  the container, which begins with no id and never takes a member's (Group,
+  New Group, New Layer, Make Compound Shape, the compound twins of the
+  Boolean buttons and Collect in New Layer give none; only the ops
+  `wrap_in_group` and `wrap_in_layer`, when they are given an `id`, write
+  that one); 1→1 for every child —
   ids and all fields survive untouched. `group_selection` conforms
   (`CommonProps::default()` on the new Group, children re-parented
-  untouched **[read]**). `make_compound_shape_with_op` VIOLATES it: it
-  clones the frontmost operand's whole `common` — id included — onto the
-  wrapper while that operand remains a child, leaving TWO live elements
-  wearing one id **[read at `controller.rs`: `let common =
-  frontmost.common().clone()`; gauntlet-driven: the resulting document's
-  id walk yields a duplicate]**. That breaks the uniqueness invariant the
-  cardinality law itself leans on, and it is worse than a broken
-  reference: a reference to the duplicated id silently REBINDS to
-  whichever element the index walk reaches first — the one outcome §3.7
-  exists to prevent. The Swift twin diverges instead of matching (no id,
-  `opacity: 1.0` and `locked: false` hard-coded, `name`/`mask`/`blendMode`
-  dropped). Rule: the wrapper takes the frontmost's PAINT per the ratified
-  spec, never its `common`; both ports brought to that rule in one commit.
+  untouched **[read]**), and so does Make Compound Shape today. Rule: the wrapper
+  takes the frontmost's PAINT per the ratified spec, never its `common`.
 - **UNWRAP** (Ungroup, Release Compound Shape, layer flatten): the
   container's identity ends — a 1→0 deletion; §3.7 applies if it was
   referenced. Every revealed child is 1→1 and preserves everything, ids
@@ -602,9 +599,9 @@ finding):
 | consumed cutter / mask operand | 1→0 | ends (a deletion; §3.7 applies if referenced) | — | — | — |
 | DIVIDE | 1→N per designated operand | fresh mint | copies from the designated operand, `name` included (§3.2) | designated operand's, per spec | RESULT_FILL_RULE |
 | MERGE | per merged group — exactly the blob brush's arms | singleton: survives; multi: fresh mint | singleton: §3.1; multi: §3.3 | frontmost contributor's, per spec | RESULT_FILL_RULE, both arms |
-| Compound Shape MAKE | wrap: 0→1 container, 1→1 children (§3.4) | fresh for the wrapper — NEVER the frontmost's | children untouched | frontmost's, per spec — paint only, never `common` | n/a (live op; operands keep their own) |
+| Compound Shape MAKE | wrap: 0→1 container, 1→1 children (§3.4) | none: the new wrapper has no id, and NEVER takes the frontmost's | children untouched | frontmost's, per spec — paint only, never `common` | n/a (live op; operands keep their own) |
 | Compound Shape RELEASE | unwrap (§3.4) | container's id ends; children keep theirs | children 1→1; container attrs COMPOSE | children's own | children's own |
-| Compound Shape EXPAND | 1→N per operand | fresh mint; §3.7 loud break for the compound's own referenced id | §3.2 per operand | per spec | RESULT_FILL_RULE |
+| Compound Shape EXPAND | 1→1 when the result is one ring, 1→N (a polygon for each ring) else | one ring: survives (none if it had none); two rings or more: a fresh mint for each, §3.7 loud break for the compound's own referenced id | the compound's own for each ring, `name` included | the compound's own | none: a polygon holds no rule, so a hole is filled in (BOOLEAN.md, Expand) |
 
 One flagged amendment, not silently legislated: the ratified paint list is
 four properties, and both ports currently drop the frontmost's

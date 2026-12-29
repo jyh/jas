@@ -53,6 +53,11 @@ is ignored.
   (avoids a bald spot at the drag's end). Then run the
   `painting` commit (§ Fill and stroke → Commit pipeline) or the
   `erasing` commit (§ Erase gesture → Commit).
+  A click without a drag is a sweep of one dab: the press and
+  the release both push the same point. With Alt it cuts one dab
+  out of the blob under it; where there is nothing to cut,
+  nothing changes and there is no undo step. With no fill the
+  path is still made, unfilled.
 - **Escape** — cancels the sweep, discards the buffer, no
   document change.
 
@@ -153,7 +158,18 @@ existing elements.
 
 ### Commit pipeline
 
-1. Discretize each buffered dab to a 16-segment polygon (ring).
+1. Discretize each buffered dab to a 16-segment polygon
+   (ring). The ring of one dab has 16 points. The first is the
+   end of the first axis of the tip (at angle 0: half the size
+   to the right of the centre), turned clockwise by the angle
+   of the tip; the others follow in steps of 360/16 degrees of
+   the oval, clockwise on the screen, and a close ends it. A
+   press alone, or with moves on the same place, goes on with
+   this ring in this order, where it meets no blob of its own
+   colour that it joins. A longer sweep, and a single dab that
+   joins such a blob, go on with the union, in the point order
+   of the boolean operations, which begins at the leftmost
+   point.
 2. If any qualifying existing Blob Brush element is overlapped
    (§ Merge condition), go to § Multi-element merge; otherwise
    continue with step 3 as a standalone commit.

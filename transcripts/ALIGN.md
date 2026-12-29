@@ -106,11 +106,16 @@ radio group; exactly one is active at a time.
   artboard's rectangle. Align moves each element to the
   corresponding artboard edge or center; Distribute spreads
   elements across the artboard extent along the axis.
-  **Deferred.** The document model does not yet have artboards;
-  until it does, ALIGN_TO_ARTBOARD_BUTTON falls back to
-  selection-union bounds (behaving like ALIGN_TO_SELECTION_BUTTON).
-  The button remains in the UI so the Align To radio group is
-  complete. Revisit when the artboards feature lands.
+  ALIGN_TO_ARTBOARD_BUTTON goes by the rectangle of the current
+  artboard: the topmost one selected in the Artboards panel,
+  else the first. On opening a file in the app, the page that
+  its viewBox gives (in points: 0.75 for a pixel, times the
+  scale that the root's width and height give it) becomes an
+  artboard where the file names none (ARTBOARDS.md,
+  *At-least-one-artboard invariant*), so there is one. So it
+  does not fall back to the box of the selection. Only a
+  document that holds no artboard at all (an SVG that was read,
+  but not opened in the app) goes by the box of the selection.
 
 - ALIGN_TO_KEY_OBJECT_BUTTON — one designated element within
   the selection is the reference. The key object never moves;
@@ -267,12 +272,21 @@ own — each click is a one-shot operation that reads the four
 keys above and mutates the selected elements' positions
 directly. Consequently the panel has no per-button mirror keys.
 
+**The buttons read the panel's keys alone.** Align, Distribute
+and Distribute Spacing take `panel.align_to`,
+`panel.key_object_path`, `panel.distribute_spacing_value` and
+`panel.use_preview_bounds`. The `state.align_*` keys are copies
+that the panel writes; no button reads them. Where the two
+differ, the panel's value counts. With `panel.align_to` =
+`key_object` and no `panel.key_object_path`, or one that is not
+selected, nothing moves.
+
 Every panel-state commit fires two effects: a
 `set_panel_state` for the mirror key and a `set` for the
 corresponding `state.align_*` key. This dual-write keeps the
-panel's immediate visual state and the document's authoritative
-state in sync without round-tripping through a re-init — same
-pattern the other panels use.
+panel's immediate visual state and the `state.align_*` copies in
+sync without round-tripping through a re-init — same pattern the
+other panels use.
 
 `panel.key_object_path` is cleared automatically (written to
 null) when any of the following conditions hold:
@@ -284,6 +298,11 @@ null) when any of the following conditions hold:
   (explicit un-designation).
 - The user clicks outside the current selection while in
   key-object mode.
+
+When the key object is cleared because it is no longer selected,
+`panel.key_object_path` and `state.align_key_object_path` are
+both made null, and `align_to` stays `key_object` in both
+places, so Align then does nothing.
 
 ## SVG attribute mapping
 

@@ -427,10 +427,10 @@ element):
 | Font family | `font-family` | CSS string |
 | Font style (Regular / Italic / Bold / …) | `font-style` + `font-weight` | parsed from the style name |
 | Font size | `font-size` | stored in pt |
-| Leading | `line-height` | CSS; Auto = omit (inherits 120% × font-size) |
+| Leading | `line-height` | in pt; Auto = omit (120% × font-size) |
 | Kerning (Auto / Optical / Metrics / 0 / numeric) | `font-kerning` + `letter-spacing` + `jas:kerning-mode` | named modes stored in the custom attribute |
 | Tracking | `letter-spacing` | em-based, e.g. `0.025em` |
-| Vertical / horizontal scale | `transform: scale(h, v)` on the tspan | identity = omit |
+| Vertical / horizontal scale | `vertical-scale` / `horizontal-scale` on the `<text>` | percent, a plain number; 100 = omit |
 | Baseline shift | `baseline-shift` | pt, signed; + = up |
 | Character rotation | `rotate` attribute on the tspan | per-glyph degrees, SVG-native |
 | All Caps | `text-transform: uppercase` | |
@@ -443,9 +443,26 @@ element):
 | No Break | `jas:no-break` (or wrap in a tspan with `white-space: nowrap`) | custom |
 
 **Identity-value rule.** When an attribute equals its default
-(`scale(1,1)`, rotation `0`, baseline shift `0`, scale 100%, …), the
+(rotation `0`, baseline shift `0`, scale 100%, …), the
 attribute is **omitted** from the output rather than written, so
 defaults appear as absence.
+
+**The glyph scales.** A text's two glyph scales stand on the <text> as
+horizontal-scale and vertical-scale (no jas: before them), in the
+document as horizontal_scale and vertical_scale, both strings
+(TSPAN.md, *Data model*). The panel writes a plain number of percent,
+with four decimals at most and no % sign, and nothing for 100; what a
+file says is kept as it is written. The letters are drawn scaled by them
+about the text's own x and y (y is the top of its box, x the place it
+is anchored at), so a vertical scale moves the first baseline too. A
+value that is no plain number above 0, such as 80%, draws as 100. On a
+path they are kept and not drawn.
+
+**Superscript and subscript.** Letters of a text with `baseline-shift`
+super are drawn at 0.7 of the font size, their baseline raised by 0.35
+of the full size; sub is drawn at 0.7, lowered by 0.2 of the full
+size. A tspan that says a size of its own keeps that size. A shift in
+points moves the letters and leaves their size.
 
 ## Keyboard shortcuts
 
@@ -600,7 +617,8 @@ not a third rule about what an edit means. Pinned as a pair:
 `font_size_commit_then_deselect_shows_the_bumped_auto_leading` /
 `fontSizeCommitThenDeselectShowsTheBumpedAutoLeading`.
 
-**Clearing the Leading field is Auto**, and the three implementations
+**Clearing the Leading field is Auto** for a whole text (for a part of
+one see below), and the three implementations
 reach that one outcome from two different shapes. Swift and the
 reference hold the panel's leading as an OPTIONAL, so an absent
 leading is Auto directly. Rust holds a plain number and cannot
@@ -654,6 +672,10 @@ setting of its own only where it differs from the text's; so a piece is
 **drawn with** its own settings, laid over the text's. The law is asked
 with those as the base, and what it answers for the edited group is
 written on the piece. Every other setting of the piece stays as it is.
+A tracking, leading, rotation or baseline shift written on a piece is
+rounded to four decimals, as in the strings of the whole text:
+tracking in em, leading and shift in points, rotation in degrees. A
+font size is not rounded.
 
 - **On a range**, each piece in it is asked by itself. Underline over
   `ab` (struck through) and `cd` (plain) gives `ab` both lines and `cd`
@@ -690,11 +712,13 @@ Two limits. A button that some of the letters have is drawn off, for no
 app draws the third state that rule 3 above asks for. And a text selected
 as an object shows the text's own settings, without asking its pieces.
 
-One case differs between the apps and the reference. A cleared Leading
-(Auto) hands on 120% of the size that is shown. Over letters of several
-sizes none is shown, and both apps take the TEXT's size for all of them;
-the reference, whose panel can hold no leading at all, takes each piece's
-own.
+**A cleared Leading on a part of a text.** On a part of a text a
+cleared Leading is not stored as an absent value: the letters get
+`line_height` = 1.2 x the size that is shown for them, as a number in
+points, and it is taken off again only where it equals the leading the
+text itself has. At a caret the size is the one that waits. Over
+letters of several sizes the text's own size is taken for all. An
+empty `line-height` means Auto only on the whole text.
 
 The reference states it as `attrs_over` (what a piece is drawn with),
 `range_with_field` and `letter_with_field`, and what is shown as
