@@ -92,26 +92,26 @@ When no text element is selected at all, the panel is fully disabled
   positive values rotate clockwise (matching SVG `transform rotate`).
   Default 0°, shown in parentheses.
 
-- `ALL_CAPS_BUTTON` — `icon_toggle` (tri-state). When on, renders the
+- `ALL_CAPS_BUTTON` — `icon_toggle`. When on, renders the
   selection in uppercase. Mutually exclusive with `SMALL_CAPS_BUTTON`.
 
-- `SMALL_CAPS_BUTTON` — `icon_toggle` (tri-state). Produces small
+- `SMALL_CAPS_BUTTON` — `icon_toggle`. Produces small
   capitals (uppercase-style glyphs sized to the x-height) for
   lowercase characters, and regular capitals for uppercase characters.
   Mutually exclusive with `ALL_CAPS_BUTTON`.
 
-- `SUPERSCRIPT_BUTTON` — `icon_toggle` (tri-state). Positions the
+- `SUPERSCRIPT_BUTTON` — `icon_toggle`. Positions the
   selected text above the baseline (as in the `2` in H₂O, or the
   exponent in E=mc²). Mutually exclusive with `SUBSCRIPT_BUTTON`.
 
-- `SUBSCRIPT_BUTTON` — `icon_toggle` (tri-state). Positions the
+- `SUBSCRIPT_BUTTON` — `icon_toggle`. Positions the
   selected text below the baseline (as in the `2` in H₂O). Mutually
   exclusive with `SUPERSCRIPT_BUTTON`.
 
-- `UNDERLINE_BUTTON` — `icon_toggle` (tri-state). Underlines the
+- `UNDERLINE_BUTTON` — `icon_toggle`. Underlines the
   selected text.
 
-- `STRIKETHROUGH_BUTTON` — `icon_toggle` (tri-state). Applies
+- `STRIKETHROUGH_BUTTON` — `icon_toggle`. Applies
   strikethrough to the selected text.
 
 - `LANGUAGE_DROPDOWN` — `enum_dropdown` listing languages by ISO 639-1
@@ -260,8 +260,8 @@ panel:
    36 pt show no size. (Until 2026-12-29 the first one's was shown.) An
    element that is no text is passed over.
 3. For icon toggles, a button shows on iff every character has the
-   attribute, off iff none do, and a mixed tri-state indicator
-   otherwise.
+   attribute, and off otherwise: letters of which only some are All Caps
+   show the button off. There is no third state.
 4. Writing to a blank or mixed field applies the new value to every
    character in the selection (overwriting variation). Leaving a
    blank field untouched preserves each character's existing value.
@@ -710,10 +710,11 @@ underlined underlines them all. Letters are compared as they are shown,
 so a weight of 700 and a `bold` are both Bold. The kerning and the glyph
 scales are the text's own, for no piece holds one.
 
-Two limits. A button that some of the letters have is drawn off, for no
-app draws the third state that rule 3 above asks for. And a text selected
-as an object shows the text's own settings, without asking its pieces;
-several of them show what these settings share.
+A button that only some of the letters have is off (rule 3 above).
+
+One limit. A text selected as an object shows the text's own settings,
+without asking its pieces; several of them show what these settings
+share.
 
 **A cleared Leading on a part of a text.** On a part of a text a
 cleared Leading is not stored as an absent value: the letters get

@@ -200,6 +200,10 @@ local coordinate space — mask transforms follow the element. When
 `mask.unlink_transform`, which is captured at unlink time; the mask stays
 fixed in document coordinates regardless of subsequent element transforms.
 Relinking clears `mask.unlink_transform` and restores inheritance.
+What is captured is the element's own `transform`. An element that has none
+(it was never turned or scaled, or its moves went into its points) gives
+nothing to capture: `mask.unlink_transform` stays unset, which stands for
+"no transform", and the mask stays fixed all the same.
 
 `mask.disabled` and `mask.linked` are orthogonal; neither implies the other,
 and disabling does not restore linkage.
