@@ -503,9 +503,9 @@ mod tests {
             }
         }
 
-        // 2. Swatch Options via DialogState (rgb and web_safe_rgb; so_hex uses typed_hex(v, false),
-        // matching dialog_actions/panel_menu_actions.json::swatch_options_ok_edits_the_selected_swatch)
-        for mode in ["rgb", "web_safe_rgb"] {
+        // 2. Swatch Options via DialogState: rgb as typed, web_safe_rgb snapped
+        // to a web colour, as in the Color panel.
+        for (mode, key) in [("rgb", "typed"), ("web_safe_rgb", "web_safe")] {
             let mut params = serde_json::Map::new();
             params.insert("mode".into(), serde_json::json!("edit"));
             params.insert("color".into(), serde_json::json!("#0000ff"));
@@ -517,7 +517,7 @@ mod tests {
             for v in vectors {
                 let text = v["text"].as_str().unwrap();
                 ds.set_value("hex", serde_json::json!(text));
-                if let Some(want) = v["typed"].as_str() {
+                if let Some(want) = v[key].as_str() {
                     cur = want.to_string();
                 }
                 assert_eq!(ds.get_value("color"), serde_json::json!(cur), "swatch_options mode={mode} text={text:?}");

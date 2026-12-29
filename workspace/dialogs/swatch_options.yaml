@@ -33,7 +33,10 @@ swatch_options:
       dialogState via the dialog input handler, which recomputes the
       hex value from all components and calls updateBindings() to
       refresh the preview swatch and hex field.
-    - Hex field: 6-character hex string (RRGGBB, displayed with # prefix)
+    - Hex field: 6-character hex string (RRGGBB, displayed with # prefix).
+      In Web Safe RGB mode the entered value is snapped to the nearest
+      web-safe color, as in the Color panel, and so is the color that OK
+      stores
     - Bottom row: Preview checkbox (live document update, future),
       Cancel (dismiss_dialog), OK (swatch_options_confirm)
 
@@ -113,7 +116,7 @@ swatch_options:
     hex:
       type: string
       get: "hex(color)"
-      set: "fun v -> let c = typed_hex(v, false) in color <- (if c != null then c else color)"
+      set: "fun v -> let c = typed_hex(v, color_mode == 'web_safe_rgb') in color <- (if c != null then c else color)"
     preview:
       type: bool
       default: true
@@ -338,7 +341,8 @@ swatch_options:
             params:
               mode: "param.mode"
               swatch_name: "dialog.swatch_name"
-              color: "dialog.color"
+              # Web Safe RGB stores a web colour, whatever was typed or dragged.
+              color: "if dialog.color_mode == 'web_safe_rgb' then typed_hex(hex(dialog.color), true) else dialog.color"
               color_mode: "dialog.color_mode"
               library: "param.library"
               index: "param.index"
