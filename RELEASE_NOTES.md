@@ -30,7 +30,9 @@ here.*
 
 **Now:** the first line begins at its indent and ends at the right edge, as the others do, also where it is the only line, under Justify All.
 
-**Not changed:** where lines break, the last line under Justify Left, Center and Right, and paragraphs that are not justified.
+In the browser app an indented first line has less room now, so a paragraph may break its lines sooner, as it already did in the Mac app.
+
+**Not changed:** the last line under Justify Left, Center and Right, and paragraphs that are not justified.
 
 **Pinned by** the five `justify` cases with a first-line indent in `test_fixtures/algorithms/text_layout_paragraph.json`.
 
@@ -40,7 +42,7 @@ here.*
 
 **Before:** a field showed the value of the first object, as if all had it, and the Opacity panel showed its own last value and not the selection's. Web Safe RGB in Swatch Options kept any colour. Letters with a leading of their own in CSS (`font: 14px/20px`) showed the leading as a multiple, 1.43, where the field is in points.
 
-**Now:** a field shows a value only if all the objects share it, and is blank otherwise; each dash and gap goes by itself. Leaving a blank field changes nothing, and a value typed in one goes to every object. The Opacity panel shows the selection's opacity and blend mode. Web Safe RGB takes a colour to the nearest web-safe one. The leading is shown in points: 15.
+**Now:** a field shows a value only if all the objects share it, and is blank otherwise; each dash and gap goes by itself. Leaving a blank field changes nothing, and a value typed in one goes to every object. The Opacity panel shows the selection's opacity and blend mode. Web Safe RGB takes a code that is typed, and the colour that OK stores, to the nearest web-safe one. The leading is shown in points: 15.
 
 **Not changed:** how anything is drawn. The Color panel keeps its own rule for several objects. With nothing selected each panel shows what the next object will get.
 
