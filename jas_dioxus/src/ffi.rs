@@ -73,11 +73,11 @@ impl JasBytes {
     }
 }
 
-/// Status codes. **1-5 map one-to-one and BY POSITION onto the five frozen
+/// Status codes. **1-6 map one-to-one and BY POSITION onto the six frozen
 /// `OpError` classes** (`document/op_apply.rs`, ratified OP_LOG.md §13). Codes
 /// >= 100 are TRANSPORT faults that cannot arise from `op_apply`, kept in a
 /// disjoint range so this ABI can never be mistaken for having widened a
-/// ratified taxonomy: anything 1-5 is a core verdict, anything >= 100 never
+/// ratified taxonomy: anything 1-6 is a core verdict, anything >= 100 never
 /// reached the core.
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +88,7 @@ pub enum JasStatus {
     MissingParam = 3,
     BadParamType = 4,
     MissingTarget = 5,
+    LockedTarget = 6,
     BadUtf8 = 100,
     BadJson = 101,
     NullHandle = 102,
@@ -101,6 +102,7 @@ impl JasStatus {
             OpError::MissingParam { .. } => JasStatus::MissingParam,
             OpError::BadParamType { .. } => JasStatus::BadParamType,
             OpError::MissingTarget { .. } => JasStatus::MissingTarget,
+            OpError::LockedTarget => JasStatus::LockedTarget,
         }
     }
 }
@@ -115,13 +117,14 @@ fn error_class_name(err: &OpError) -> &'static str {
         OpError::MissingParam { .. } => "MissingParam",
         OpError::BadParamType { .. } => "BadParamType",
         OpError::MissingTarget { .. } => "MissingTarget",
+        OpError::LockedTarget => "LockedTarget",
     }
 }
 
 fn error_detail_json(err: &OpError) -> String {
     let class = error_class_name(err);
     match err {
-        OpError::MalformedEnvelope => format!(r#"{{"class":"{class}"}}"#),
+        OpError::MalformedEnvelope | OpError::LockedTarget => format!(r#"{{"class":"{class}"}}"#),
         OpError::UnknownVerb { name } => {
             format!(r#"{{"class":"{class}","name":{}}}"#, json_str(name))
         }
@@ -3071,7 +3074,7 @@ fn find_menu_item<'a>(node: &'a serde_json::Value, id: &str) -> Option<&'a serde
 /// The panel-event channel's diagnostic, in the same shape
 /// [`jas_last_error_json`] already serves.
 ///
-/// ⚠️ These classes are **NOT** the five frozen `OpError` names, even where a
+/// ⚠️ These classes are **NOT** the six frozen `OpError` names, even where a
 /// word coincides: nothing here reached `op_apply`. The field is `panel_event`
 /// rather than `class` so a shell-side assertion can never compare one to the
 /// other by accident — the disjoint-range discipline `JasStatus` uses for
@@ -3492,13 +3495,14 @@ mod tests {
     }
 
     #[test]
-    fn the_five_frozen_classes_map_by_position() {
-        // Guards the ABI's central claim: 1-5 are the ratified taxonomy in order.
+    fn the_six_frozen_classes_map_by_position() {
+        // Guards the ABI's central claim: 1-6 are the ratified taxonomy in order.
         assert_eq!(JasStatus::of(&OpError::MalformedEnvelope) as i32, 1);
         assert_eq!(JasStatus::of(&OpError::UnknownVerb { name: "x".into() }) as i32, 2);
         assert_eq!(JasStatus::of(&OpError::MissingParam { name: "x" }) as i32, 3);
         assert_eq!(JasStatus::of(&OpError::BadParamType { name: "x" }) as i32, 4);
         assert_eq!(JasStatus::of(&OpError::MissingTarget { id: "x".into() }) as i32, 5);
+        assert_eq!(JasStatus::of(&OpError::LockedTarget) as i32, 6);
     }
 
     #[test]

@@ -345,11 +345,11 @@
 #define LAYOUT_VERSION 3
 
 /**
- * Status codes. **1-5 map one-to-one and BY POSITION onto the five frozen
+ * Status codes. **1-6 map one-to-one and BY POSITION onto the six frozen
  * `OpError` classes** (`document/op_apply.rs`, ratified OP_LOG.md §13). Codes
  * >= 100 are TRANSPORT faults that cannot arise from `op_apply`, kept in a
  * disjoint range so this ABI can never be mistaken for having widened a
- * ratified taxonomy: anything 1-5 is a core verdict, anything >= 100 never
+ * ratified taxonomy: anything 1-6 is a core verdict, anything >= 100 never
  * reached the core.
  */
 enum JasStatus
@@ -363,6 +363,7 @@ enum JasStatus
   JasStatus_MissingParam = 3,
   JasStatus_BadParamType = 4,
   JasStatus_MissingTarget = 5,
+  JasStatus_LockedTarget = 6,
   JasStatus_BadUtf8 = 100,
   JasStatus_BadJson = 101,
   JasStatus_NullHandle = 102,
