@@ -147,11 +147,13 @@ private func isSelectionOnlyVerb(_ name: String) -> Bool {
 /// selection serializer no longer normalizes order (LAYER_STRUCTURE.md §10 D6),
 /// so this walk being document-ordered is now load-bearing rather than belt-and-
 /// braces. An id that resolves to no element is silently dropped (hardened: a
-/// stale/unknown id is a skip). Mirrors Rust `selection_for_ids`.
+/// stale/unknown id is a skip), and so is one that is locked, or stands in what
+/// is locked: an id selects no more than a click does. Mirrors Rust `selection_for_ids`.
 private func selectionForIds(_ doc: Document, _ ids: [String]) -> Selection {
     let wanted = Set(ids)
     var sel: Selection = []
-    for (id, path) in idPathsInDocumentOrder(doc) where wanted.contains(id) {
+    for (id, path) in idPathsInDocumentOrder(doc)
+    where wanted.contains(id) && !doc.effectiveLocked(path) {
         sel.append(ElementSelection.all(path))
     }
     return sel
@@ -1886,6 +1888,23 @@ public func applyPasteClipboardText(
     }
 }
 
+/// Whether the `paste` op, which landed nothing, was refused for the lock of the
+/// active layer: with that layer open it lands. An empty clipboard lands
+/// nothing either way, and is no refusal. Mirrors Rust
+/// `paste_refused_by_the_lock`.
+private func pasteRefusedByTheLock(_ doc: Document, _ op: [String: Any], preserveLayers: Bool) -> Bool {
+    guard doc.activeLayerLocked else { return false }
+    var layers = doc.layers
+    let active = min(max(doc.selectedLayer, 0), layers.count - 1)
+    layers[active] = layers[active].withLocked(false)
+    let open = doc.replacing(layers: layers)
+    if op["text"] != nil {
+        return pasteClipboardTextInto(open, text: strField(op, "text"), offset: 0, preserveLayers: preserveLayers) != nil
+    }
+    guard let svg = strField(op, "svg") else { return false }
+    return pasteDrawingInto(open, svg: svg, offset: 0, preserveLayers: preserveLayers) != nil
+}
+
 /// Unpack the Group at `path`: extract its children, delete the group, and
 /// re-insert the children at the vacated position with ascending indices
 /// (children keep their ids). A non-Group target (or absent path) is a no-op.
@@ -2263,7 +2282,7 @@ func applyShear(
 // nothing. Journals only ever contain succeeded ops, so replaying a journal
 // must never err (the fixture runner asserts this). Mirrors Rust `OpError`.
 //
-// The five classes are FROZEN (the cross-language taxonomy; fixtures assert
+// The six classes are FROZEN (the cross-language taxonomy; fixtures assert
 // the bare class name via per-op `expected_error` fields). Detail payloads
 // (param name / verb / target id) are description-only diagnostics.
 public enum OpApplyError: Equatable, CustomStringConvertible {
@@ -2277,6 +2296,8 @@ public enum OpApplyError: Equatable, CustomStringConvertible {
     case badParamType(name: String)
     /// The op addresses a target (id or path) that does not exist.
     case missingTarget(id: String)
+    /// The op would write into a layer that is locked (LAYER_STRUCTURE.md §17.3).
+    case lockedTarget
 
     /// The bare class name — the cross-language `expected_error` contract
     /// (fixtures assert exactly this string). Mirrors Rust `class_name()`.
@@ -2287,6 +2308,7 @@ public enum OpApplyError: Equatable, CustomStringConvertible {
         case .missingParam: return "MissingParam"
         case .badParamType: return "BadParamType"
         case .missingTarget: return "MissingTarget"
+        case .lockedTarget: return "LockedTarget"
         }
     }
 
@@ -2297,6 +2319,7 @@ public enum OpApplyError: Equatable, CustomStringConvertible {
         case .missingParam(let name): return "MissingParam(\(name))"
         case .badParamType(let name): return "BadParamType(\(name))"
         case .missingTarget(let id): return "MissingTarget(\(id))"
+        case .lockedTarget: return "LockedTarget"
         }
     }
 }
@@ -2734,6 +2757,9 @@ public func opApply(
             guard let svg = strField(op, "svg") else { return reqErr(op, "svg") }
             changed = applyPaste(model, svg: svg, offset: offset,
                                  preserveLayers: preserve)
+        }
+        if !changed && pasteRefusedByTheLock(model.document, op, preserveLayers: preserve) {
+            return .lockedTarget
         }
         if !changed {
             // Benign no-op by the S3 taxonomy: an empty / unreadable clipboard,

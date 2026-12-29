@@ -1800,14 +1800,15 @@ def _selection_for_ids(doc, ids: list[str]):
     order of ``ids`` — so the result is byte-identical to what ``select_rect``
     would produce for the same set (the byte-gate reconciliation). An id that
     resolves to no element is silently dropped (hardened: a stale/unknown id is a
-    skip). Mirrors the Rust ``selection_for_ids``.
+    skip), and so is one that is locked, or stands in what is locked: an id
+    selects no more than a click does. Mirrors the Rust ``selection_for_ids``.
     """
     from document.document import ElementSelection
     wanted = set(ids)
     return frozenset(
         ElementSelection.all(path)
         for (eid, path) in _id_paths_in_document_order(doc)
-        if eid in wanted
+        if eid in wanted and not doc.effective_locked(path)
     )
 
 

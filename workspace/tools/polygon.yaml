@@ -40,13 +40,17 @@ handlers:
     - set: { tool.polygon.mode: "'idle'" }
 
   on_mousedown:
-    - set: { tool.polygon.mode: "'drawing'" }
-    - set: { tool.polygon.start_x: "event.x" }
-    - set: { tool.polygon.start_y: "event.y" }
-    - set: { tool.polygon.cur_x: "event.x" }
-    - set: { tool.polygon.cur_y: "event.y" }
-    - set: { tool.polygon.doc_start_x: "event.doc_x" }
-    - set: { tool.polygon.doc_start_y: "event.doc_y" }
+    # A locked or a hidden active layer takes no new drawing: the press does
+    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    - if: "not active_document.drawing_refused"
+      then:
+        - set: { tool.polygon.mode: "'drawing'" }
+        - set: { tool.polygon.start_x: "event.x" }
+        - set: { tool.polygon.start_y: "event.y" }
+        - set: { tool.polygon.cur_x: "event.x" }
+        - set: { tool.polygon.cur_y: "event.y" }
+        - set: { tool.polygon.doc_start_x: "event.doc_x" }
+        - set: { tool.polygon.doc_start_y: "event.doc_y" }
 
   on_mousemove:
     - if: "tool.polygon.mode == 'drawing'"

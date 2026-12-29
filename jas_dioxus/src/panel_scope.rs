@@ -487,6 +487,13 @@ fn engine_document_view(store: &StateStore, model: &Model) -> Value {
     let layers: Vec<Vec<usize>> = read("layers", "layers_panel_selection")
         .and_then(|v| v.as_array().map(|a| a.iter().filter_map(as_path).collect()))
         .unwrap_or_default();
+    // The rows that the panel's search and type filter leave showing.
+    let query = read("layers", "search_query").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let checked = read("layers", "type_filter")
+        .and_then(|v| v.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()))
+        .unwrap_or_default();
+    let layers = crate::algorithms::layers_filter::selection_showing(
+        &model.document().layers, &layers, &query, &checked);
     let artboards: Vec<String> = read("artboards", "artboards_panel_selection")
         .and_then(|v| v.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()))
         .unwrap_or_default();

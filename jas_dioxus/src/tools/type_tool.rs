@@ -397,6 +397,9 @@ impl CanvasTool for TypeTool {
             return;
         }
 
+        if model.drawing_refused() {
+            return;
+        }
         // Empty space: start a press/drag that may create a new text on release.
         self.state = State::Dragging {
             start_x: x,

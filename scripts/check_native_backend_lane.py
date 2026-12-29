@@ -148,7 +148,7 @@ PROFILES: dict[str, dict] = {
                 "assertion -- it cannot pass without real Direct2D objects, so "
                 "it cannot be satisfied by a lane that compiled the module out."
             ),
-            "ffi::tests::the_five_frozen_classes_map_by_position": (
+            "ffi::tests::the_six_frozen_classes_map_by_position": (
                 "The extern \"C\" surface's frozen error contract, whose whole "
                 "cost lands on a native shell OUTSIDE this repo. `ffi` is "
                 "lib-only (src/main.rs declares no `mod ffi`), so this anchor "
@@ -173,7 +173,7 @@ PROFILES: dict[str, dict] = {
         "runner_family": "other",
         "features": {"ffi": "ffi::"},
         "anchors": {
-            "ffi::tests::the_five_frozen_classes_map_by_position": (
+            "ffi::tests::the_six_frozen_classes_map_by_position": (
                 "The same frozen contract as the Windows profile, on the other "
                 "platform family: a divergence in the extern \"C\" surface "
                 "between platforms is exactly what a single-family lane cannot "

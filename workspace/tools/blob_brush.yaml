@@ -46,16 +46,20 @@ handlers:
     - "buffer.clear": { buffer: "blob_brush" }
 
   on_mousedown:
-    - "doc.snapshot": {}
-    - "buffer.clear": { buffer: "blob_brush" }
-    - "buffer.push": { buffer: "blob_brush", x: "event.doc_x", y: "event.doc_y" }
-    # Alt-at-press latches erase mode per BLOB_BRUSH_TOOL.md
-    # §Gestures. Mode is locked; later Alt toggles are ignored.
-    - if: "event.modifiers.alt"
+    # A locked or a hidden active layer takes no new drawing: the press does
+    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    - if: "not active_document.layer_refuses_drawing || event.modifiers.alt"
       then:
-        - set: { tool.blob_brush.mode: "'erasing'" }
-      else:
-        - set: { tool.blob_brush.mode: "'painting'" }
+        - "doc.snapshot": {}
+        - "buffer.clear": { buffer: "blob_brush" }
+        - "buffer.push": { buffer: "blob_brush", x: "event.doc_x", y: "event.doc_y" }
+        # Alt-at-press latches erase mode per BLOB_BRUSH_TOOL.md
+        # §Gestures. Mode is locked; later Alt toggles are ignored.
+        - if: "event.modifiers.alt"
+          then:
+            - set: { tool.blob_brush.mode: "'erasing'" }
+          else:
+            - set: { tool.blob_brush.mode: "'painting'" }
 
   on_mousemove:
     - set: { tool.blob_brush.hover_x: "event.doc_x" }

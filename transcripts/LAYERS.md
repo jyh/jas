@@ -44,8 +44,10 @@ SEARCH_ALL_TEXT filters the panel by element name. As the user types, only eleme
 (groups, layers) of matching elements are shown to preserve hierarchy, even if they don't match themselves. SEARCH_FILTER_BUTTON opens a dropdown to
 filter by element kind (line, rectangle, etc.). The search and kind filter can be combined. Clearing the search text restores the full panel.
 
-Panel-selection is preserved during search but invisible for hidden rows; it re-appears when the search is cleared. Menu items only act on visible
-(matching) panel-selected elements.
+Panel-selection is preserved during search but invisible for hidden rows; it re-appears when the search is cleared. Menu items and the panel's keys
+only act on the panel-selected elements that are showing: those that match, and those that a matching row stands in. A row that the search or the
+kind filter hides is left alone, and what this text calls "panel-selected" in a command means a row that is showing. `active_document.
+layers_panel_selection_showing` holds these rows.
 
 Visibility
 
@@ -60,6 +62,17 @@ Locking
 
 Clicking the LOCK_BUTTON toggles the element between locked and unlocked. When locked, the button shows a padlock icon. When unlocked, the button is
 blank. Locking a layer or group writes its own flag and nothing on its children: they are locked because their holder is. Unlocking it frees them, and a child that was locked by itself stays so.
+
+Drawing on a layer
+
+What a tool draws goes into the active layer, on top. If that layer is locked or hidden, nothing is drawn: the press does nothing, no outline follows
+the pointer, and there is nothing to undo. This holds for every tool that makes a new element: Rectangle, Rounded Rectangle, Ellipse, Line, Polygon,
+Star, Pencil, Paintbrush, Blob Brush, Pen, Type and Type on a Path. The Pen refuses at its first press, so that no path is begun that would vanish at
+its end. The Blob Brush also joins no blob in a layer that is locked or hidden. While a mask is edited the drawing goes into the mask, and the layer is
+not asked; a blob goes into the layer then too, and so the layer is asked for it. With Alt the Paintbrush redraws a selected path; where there is none
+within reach it would draw a new one, and does nothing. A paste is refused by a locked layer only (`LAYER_STRUCTURE.md` §15). Whether the layer refuses
+is `active_document.drawing_refused`, which the tools' presses ask (the Blob Brush's asks `layer_refuses_drawing`, the same without the mask); for all
+but the two Type tools the apps ask again where the element is added.
 
 Element Selection
 

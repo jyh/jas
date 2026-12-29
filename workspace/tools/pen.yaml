@@ -55,30 +55,34 @@ handlers:
     - "anchor.clear": { buffer: "pen" }
 
   on_mousedown:
-    # Close-path gesture: if we already have 2+ anchors and this
-    # click lands near the first one, finish the path closed instead
-    # of adding another anchor. Hit-test in doc-space because that's
-    # where the anchors live; the close radius is in doc units.
-    - if: "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8)"
+    # A locked or a hidden active layer takes no new drawing: the press does
+    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    - if: "anchor_buffer_length('pen') > 0 || not active_document.drawing_refused"
       then:
-        - "doc.snapshot": {}
-        - "doc.add_path_from_anchor_buffer":
-            buffer: "pen"
-            closed: "true"
-        - "anchor.clear": { buffer: "pen" }
-        - set: { tool.pen.mode: "'idle'" }
-      else:
-        # Normal anchor placement. Snapshot once per drag-start —
-        # subsequent presses reuse the same undoable checkpoint
-        # because anchor state lives outside the document.
-        - if: "anchor_buffer_length('pen') == 0"
+        # Close-path gesture: if we already have 2+ anchors and this
+        # click lands near the first one, finish the path closed instead
+        # of adding another anchor. Hit-test in doc-space because that's
+        # where the anchors live; the close radius is in doc units.
+        - if: "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8)"
           then:
             - "doc.snapshot": {}
-        - "anchor.push":
-            buffer: "pen"
-            x: "event.doc_x"
-            y: "event.doc_y"
-        - set: { tool.pen.mode: "'dragging'" }
+            - "doc.add_path_from_anchor_buffer":
+                buffer: "pen"
+                closed: "true"
+            - "anchor.clear": { buffer: "pen" }
+            - set: { tool.pen.mode: "'idle'" }
+          else:
+            # Normal anchor placement. Snapshot once per drag-start —
+            # subsequent presses reuse the same undoable checkpoint
+            # because anchor state lives outside the document.
+            - if: "anchor_buffer_length('pen') == 0"
+              then:
+                - "doc.snapshot": {}
+            - "anchor.push":
+                buffer: "pen"
+                x: "event.doc_x"
+                y: "event.doc_y"
+            - set: { tool.pen.mode: "'dragging'" }
 
   on_mousemove:
     - set: { tool.pen.mouse_x: "event.doc_x" }

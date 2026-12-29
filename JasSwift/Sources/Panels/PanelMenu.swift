@@ -456,6 +456,15 @@ func layersPanelSelection(model: Model?) -> [[Int]] {
     return raw.compactMap(layersStoredPath)
 }
 
+/// Of the selected rows `selection`, those that the panel's search and type
+/// filter leave showing (`layersSelectionShowing`).
+func layersShowing(_ model: Model, _ selection: [[Int]]) -> [[Int]] {
+    let read = { (key: String) in model.stateStore.getPanel("layers_panel_content", key) }
+    return layersSelectionShowing(model.document.layers, selection: selection,
+                                  query: read("search_query") as? String ?? "",
+                                  checked: Set((read("type_filter") as? [Any] ?? []).compactMap { $0 as? String }))
+}
+
 /// One stored path: a `__path__` marker (the stored form, STATUS-jas item 38
 /// step 3c, and what the YAML's own writes produce), or a bare list, still read.
 private func layersStoredPath(_ entry: Any) -> [Int]? {

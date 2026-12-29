@@ -5167,6 +5167,7 @@ private let gestureFixtures = [
     // 100% zoom. Both cases carry `expected_exact`, since the 4-dp canonical
     // golden cannot see the one-ulp gap between rx and ry.
     "draw_ellipse_shift_zoomed.json",
+    "draw_on_a_locked_or_hidden_layer.json",
     "draw_rect_shift_zoomed.json",
     "draw_rounded_rect.json",
     "draw_polygon.json",

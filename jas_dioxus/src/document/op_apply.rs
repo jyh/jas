@@ -2243,6 +2243,27 @@ pub fn apply_paste_clipboard_text(
     })
 }
 
+/// Whether the `paste` op, which landed nothing, was refused for the lock of the
+/// active layer: with that layer open it lands. An empty clipboard lands
+/// nothing either way, and is no refusal.
+fn paste_refused_by_the_lock(
+    doc: &crate::document::document::Document,
+    op: &serde_json::Value,
+    preserve_layers: bool,
+) -> bool {
+    if !doc.active_layer_locked() {
+        return false;
+    }
+    let mut open = doc.clone();
+    let active = open.selected_layer.min(open.layers.len() - 1);
+    open.layers[active].common_mut().locked = false;
+    if op.get("text").is_some() {
+        paste_clipboard_text_into(&open, str_field(op, "text"), 0.0, preserve_layers).is_some()
+    } else {
+        str_field(op, "svg").is_some_and(|svg| paste_drawing_into(&open, svg, 0.0, preserve_layers).is_some())
+    }
+}
+
 /// Unpack the Group at `path` (OP_LOG.md §9 Phase P5): extract its children,
 /// delete the group, and re-insert the children at the vacated position with
 /// ascending indices (children keep their ids — NO minting). Self-bracketing
@@ -2819,7 +2840,9 @@ fn id_paths_in_document_order(
 /// in `ids`, as `ElementSelection::all(path)` entries. Document order — NOT the
 /// order of `ids` — so the result is byte-identical to what `select_rect` would
 /// produce for the same set (the byte-gate reconciliation). An id that resolves
-/// to no element is silently dropped (hardened: a stale/unknown id is a skip).
+/// to no element is silently dropped (hardened: a stale/unknown id is a skip),
+/// and so is one that is locked, or stands in what is locked: an id selects no
+/// more than a click does.
 fn selection_for_ids(
     doc: &crate::document::document::Document,
     ids: &[String],
@@ -2828,7 +2851,7 @@ fn selection_for_ids(
     let wanted: std::collections::HashSet<&str> = ids.iter().map(|s| s.as_str()).collect();
     id_paths_in_document_order(doc)
         .into_iter()
-        .filter(|(id, _)| wanted.contains(id.as_str()))
+        .filter(|(id, path)| wanted.contains(id.as_str()) && !doc.effective_locked(path))
         .map(|(_, path)| ElementSelection::all(path))
         .collect()
 }
@@ -2878,7 +2901,7 @@ fn num_field(op: &serde_json::Value, key: &str) -> f64 {
 // only ever contain succeeded ops, so replaying a journal must never Err (the
 // fixture runner asserts this, strengthening the checkpoint_equivalence gate).
 //
-// The five classes are FROZEN (the cross-language taxonomy; fixtures assert the
+// The six classes are FROZEN (the cross-language taxonomy; fixtures assert the
 // bare class name via per-op `expected_error` fields). Detail payloads (the
 // param name / verb / target id) are Display-only diagnostics, never asserted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2893,6 +2916,8 @@ pub enum OpError {
     BadParamType { name: &'static str },
     /// The op addresses a target (id or path) that does not exist.
     MissingTarget { id: String },
+    /// The op would write into a layer that is locked (LAYER_STRUCTURE.md §17.3).
+    LockedTarget,
 }
 
 impl OpError {
@@ -2905,6 +2930,7 @@ impl OpError {
             OpError::MissingParam { .. } => "MissingParam",
             OpError::BadParamType { .. } => "BadParamType",
             OpError::MissingTarget { .. } => "MissingTarget",
+            OpError::LockedTarget => "LockedTarget",
         }
     }
 }
@@ -2917,6 +2943,7 @@ impl std::fmt::Display for OpError {
             OpError::MissingParam { name } => write!(f, "MissingParam({name})"),
             OpError::BadParamType { name } => write!(f, "BadParamType({name})"),
             OpError::MissingTarget { id } => write!(f, "MissingTarget({id})"),
+            OpError::LockedTarget => write!(f, "LockedTarget"),
         }
     }
 }
@@ -3567,6 +3594,9 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
                 };
                 apply_paste(model, svg, offset, preserve)
             };
+            if !changed && paste_refused_by_the_lock(model.document(), op, preserve) {
+                return Err(OpError::LockedTarget);
+            }
             if !changed {
                 // Benign no-op by the S3 taxonomy: an empty / unreadable
                 // clipboard, or an empty / unparseable fragment, is not a

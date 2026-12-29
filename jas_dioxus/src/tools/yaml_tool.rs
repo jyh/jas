@@ -296,6 +296,11 @@ impl YamlTool {
             // G11: the innermost isolation entry, which the selection tool's
             // `hit_test(x, y, root)` scans inside (null when not isolated).
             "isolation_root": model.isolation_stack.last(),
+            // A drawing tool's press asks it.
+            "drawing_refused": model.drawing_refused(),
+            // The Blob Brush's asks this: a blob goes into the layer even while
+            // a mask is edited.
+            "layer_refuses_drawing": model.document().active_layer_refuses_drawing(),
             "selection_orphan_count":
                 crate::interpreter::document_views::selection_orphan_count(model.document()),
             "artboard_options": {
@@ -5131,6 +5136,27 @@ mod tests {
     }
 
     #[test]
+    fn blob_brush_leaves_a_locked_layer_alone_while_a_mask_is_edited() {
+        // A blob goes into the active layer even then, so the layer is asked.
+        let Some(mut tool) = blob_brush_yaml_tool() else { return };
+        seed_blob_brush_app_state(&mut tool);
+        for locked in [true, false] {
+            let mut model = empty_layer_model();
+            let mut doc = model.document().clone();
+            doc.layers[0].common_mut().locked = locked;
+            model.set_document_for_test(doc);
+            model.editing_target = crate::document::model::EditingTarget::Mask(vec![0, 0]);
+            blob_brush_sweep(&mut tool, &mut model, 0.0, 50.0, false);
+            assert_eq!(
+                model.document().layers[0].children().unwrap().len(), usize::from(!locked), "locked: {locked}");
+            assert_eq!(model.can_undo(), !locked);
+            tool.on_press(&mut model, 0.0, 50.0, false, false);
+            assert_eq!(tool.tool_state("mode"), if locked { "idle" } else { "painting" });
+            tool.on_release(&mut model, 0.0, 50.0, false, false);
+        }
+    }
+
+    #[test]
     fn blob_brush_parity_alt_erase_removes_covered_blob() {
         // BB-100/101: Alt-at-press latches erasing mode; the swept
         // region boolean-subtracts from overlapping blob-brush elements.
@@ -5254,6 +5280,24 @@ mod tests {
         tool.on_move(model, 80.0, 60.0, false, false, true);
         tool.on_move(model, 100.0, 40.0, false, false, true);
         tool.on_release(model, 120.0, 60.0, false, false);
+    }
+
+    #[test]
+    fn paintbrush_alt_press_on_a_locked_layer_begins_no_stroke() {
+        // With no selected path to redraw there, Alt would begin a new stroke,
+        // which the layer refuses: no outline follows the pointer.
+        let Some(mut tool) = paintbrush_yaml_tool() else { return };
+        seed_paintbrush_app_state(&mut tool, false);
+        for (locked, mode) in [(true, "idle"), (false, "drawing")] {
+            let mut model = empty_layer_model();
+            let mut doc = model.document().clone();
+            doc.layers[0].common_mut().locked = locked;
+            model.set_document_for_test(doc);
+            tool.on_press(&mut model, 40.0, 60.0, false, true);
+            assert_eq!(tool.tool_state("mode"), mode, "locked: {locked}");
+            tool.on_release(&mut model, 40.0, 60.0, false, true);
+            assert!(!model.can_undo() || !locked);
+        }
     }
 
     #[test]

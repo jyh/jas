@@ -666,7 +666,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         guard let element = buildElement(
             elemSpec, model: model, store: store, ctx: ctx
         ) else { return nil }
-        Controller(model: model).addElement(element)
+        Controller(model: model).drawElement(element)
         return nil
     }
 
@@ -1461,7 +1461,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let pathElem = makePathFromCommands(
             cmds, model: model, spec: args,
             store: store, ctx: ctx)
-        Controller(model: model).addElement(.path(pathElem))
+        Controller(model: model).drawElement(.path(pathElem))
         return nil
     }
 
@@ -1497,7 +1497,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let pathElem = makePathFromCommands(
             cmds, model: model, spec: args,
             store: store, ctx: ctx)
-        Controller(model: model).addElement(.path(pathElem))
+        Controller(model: model).drawElement(.path(pathElem))
         return nil
     }
 
@@ -3081,7 +3081,9 @@ private func blobBrushCommitPainting(
 
     let tip = blobBrushEffectiveTip(store: store, ctx: ctx)
     let swept = blobBrushSweepRegion(points, tip: tip)
-    if swept.isEmpty { return }
+    // The layer is asked while a mask is edited too: a blob goes into a layer
+    // then as well (LAYERS.md, "Drawing on a layer").
+    if swept.isEmpty || model.document.activeLayerRefusesDrawing { return }
 
     // Resolve fill from state.fill_color.
     let fillVal = evalExprAsValue("state.fill_color", store: store, ctx: ctx)
@@ -3101,6 +3103,8 @@ private func blobBrushCommitPainting(
     var matches: [ElementPath] = []
     var unified = swept
     for (li, layer) in doc.layers.enumerated() {
+        // No layer that is locked or not seen is painted into.
+        if doc.effectiveLocked([li]) || doc.effectiveVisibility([li]) == .invisible { continue }
         for (ci, child) in layer.children.enumerated() {
             guard case .path(let pe) = child else { continue }
             guard pe.toolOrigin == "blob_brush" else { continue }
@@ -3145,11 +3149,12 @@ private func blobBrushCommitPainting(
         }
     }
 
-    // Insertion z = lowest matching (layer, child); default append.
+    // Insertion z = lowest matching (layer, child); default append to the
+    // active layer, as every new element.
     let insertLayer: Int
     let insertIdx: Int?
     if matches.isEmpty {
-        insertLayer = 0
+        insertLayer = min(max(doc.selectedLayer, 0), max(doc.layers.count - 1, 0))
         insertIdx = nil
     } else {
         let lowest = matches[0]

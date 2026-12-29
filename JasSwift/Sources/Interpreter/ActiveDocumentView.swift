@@ -171,7 +171,8 @@ public func buildActiveDocumentView(
             "top_level_layer_paths": [] as [Any],
             "next_layer_name": "Layer 1",
             "new_layer_insert_index": 0,
-            "layers_panel_selection_count": layersPanelSelection.count,
+            "layers_panel_selection_count": 0,
+            "layers_panel_selection_showing": [Any](),
             "layers_panel_selection_is_container": false,
             "layers_panel_selection_has_group": false,
             "layers_panel_selection_groupable": false,
@@ -222,6 +223,9 @@ public func buildActiveDocumentView(
             "deletable_empty_artboard_ids": [] as [Any],
         ]
     }
+    // The panel's commands, and every fact about its selection, are about the
+    // selected rows that are showing (runtime_contexts.yaml).
+    let layersPanelSelection = layersShowing(m, layersPanelSelection)
     var topLevelLayers: [[String: Any]] = []
     var topLevelLayerPaths: [[String: Any]] = []
     var layerNames: Set<String> = []
@@ -387,6 +391,7 @@ public func buildActiveDocumentView(
         "next_layer_name": nextLayerName,
         "new_layer_insert_index": newLayerInsertIndex,
         "layers_panel_selection_count": layersPanelSelection.count,
+        "layers_panel_selection_showing": layersPanelSelection.map { ["__path__": $0] },
         "layers_panel_selection_is_container": layersPanelSelectionIsContainer,
         "layers_panel_selection_has_group": layersPanelSelectionHasGroup,
         "layers_panel_selection_groupable": layersPanelSelectionGroupable,

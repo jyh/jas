@@ -2438,13 +2438,13 @@
         "snapshot",
         {
           "doc.wrap_in_group": {
-            "paths": "panel.layers_panel_selection"
+            "paths": "active_document.layers_panel_selection_showing"
           }
         }
       ]
     },
     "delete_layer_selection": {
-      "description": "Delete the panel-selected elements from the document, as one undo step; the panel selection becomes empty. Iterates in reverse path order to keep indices valid across deletions. The delete is reference-aware (warn, then orphan), as delete_selection is on the canvas: when deleting the panel selection would leave one or more live instances pointing at a deleted target (active_document.layers_panel_selection_orphan_count > 0), nothing is deleted yet and the delete_layer_orphan_confirm dialog opens with that count. Its Delete button (delete_layer_orphan_confirm_ok) commits the same delete, and Cancel changes nothing. The panel selection is left as it is while the dialog is open, so the confirm deletes exactly these rows. A panel selection that holds a target and every reference to it strands nothing, so it deletes at once. Every route runs this: the Layers panel's context-menu Delete Selection item and its Delete and Backspace keys. Until 2026-11-28 the ask lived in native gates in the web and Mac dispatchers, and the Windows shell and the reference deleted without asking (STATUS-jas row 327).\n",
+      "description": "Delete the panel-selected elements from the document, as one undo step; the panel selection becomes empty. Like every command of the panel it acts on the selected rows that are showing (active_document.layers_panel_selection_showing): a row that a search or a type filter hides stays in the document. Iterates in reverse path order to keep indices valid across deletions. The delete is reference-aware (warn, then orphan), as delete_selection is on the canvas: when deleting the panel selection would leave one or more live instances pointing at a deleted target (active_document.layers_panel_selection_orphan_count > 0), nothing is deleted yet and the delete_layer_orphan_confirm dialog opens with that count. Its Delete button (delete_layer_orphan_confirm_ok) commits the same delete, and Cancel changes nothing. The panel selection is left as it is while the dialog is open, so the confirm deletes exactly these rows. A panel selection that holds a target and every reference to it strands nothing, so it deletes at once. Every route runs this: the Layers panel's context-menu Delete Selection item and its Delete and Backspace keys. Until 2026-11-28 the ask lived in native gates in the web and Mac dispatchers, and the Windows shell and the reference deleted without asking (row 327).\n",
       "category": "layers",
       "tier": 3,
       "enabled_when": "active_document.layers_panel_selection_count > 0",
@@ -2466,7 +2466,7 @@
               "snapshot",
               {
                 "foreach": {
-                  "source": "reverse(panel.layers_panel_selection)",
+                  "source": "reverse(active_document.layers_panel_selection_showing)",
                   "as": "p"
                 },
                 "do": [
@@ -2493,7 +2493,7 @@
         "snapshot",
         {
           "foreach": {
-            "source": "reverse(panel.layers_panel_selection)",
+            "source": "reverse(active_document.layers_panel_selection_showing)",
             "as": "p"
           },
           "do": [
@@ -2520,7 +2520,7 @@
         "snapshot",
         {
           "foreach": {
-            "source": "reverse(panel.layers_panel_selection)",
+            "source": "reverse(active_document.layers_panel_selection_showing)",
             "as": "p"
           },
           "do": [
@@ -2547,7 +2547,7 @@
         "snapshot",
         {
           "doc.wrap_in_layer": {
-            "paths": "panel.layers_panel_selection",
+            "paths": "active_document.layers_panel_selection_showing",
             "name": "active_document.next_layer_name"
           }
         }
@@ -2562,7 +2562,7 @@
         "snapshot",
         {
           "foreach": {
-            "source": "reverse(panel.layers_panel_selection)",
+            "source": "reverse(active_document.layers_panel_selection_showing)",
             "as": "p"
           },
           "do": [
@@ -2863,7 +2863,7 @@
       "effects": [
         {
           "let": {
-            "target": "if param.container_id != null\n  then path_from_id(param.container_id)\nelse if active_document.layers_panel_selection_count == 1\n  then panel.layers_panel_selection[0]\nelse null\n"
+            "target": "if param.container_id != null\n  then path_from_id(param.container_id)\nelse if active_document.layers_panel_selection_count == 1\n  then active_document.layers_panel_selection_showing[0]\nelse null\n"
           }
         },
         {
@@ -10522,6 +10522,7 @@
         "view_offset_x": 0.0,
         "view_offset_y": 0.0,
         "layers_panel_selection_count": 0,
+        "layers_panel_selection_showing": [],
         "layers_panel_selection_is_container": false,
         "layers_panel_selection_has_group": false,
         "layers_panel_selection_groupable": false,
@@ -10601,7 +10602,11 @@
         },
         "layers_panel_selection_count": {
           "type": "number",
-          "description": "Number of items selected in the layers panel"
+          "description": "Number of items selected in the layers panel, of those that are showing (layers_panel_selection_showing)"
+        },
+        "layers_panel_selection_showing": {
+          "type": "list",
+          "description": "The layers panel's selected rows (panel.layers_panel_selection), as paths and in the same order, without those that the panel's search or type filter hides. The panel's commands act on these alone, and every layers_panel_selection_* fact here is about these: nobody deletes a row that they do not see. The hidden rows stay selected, and show it again when the search is cleared.\n"
         },
         "layers_panel_selection_is_container": {
           "type": "bool",
@@ -18288,7 +18293,7 @@
           "item_type": "path",
           "default": [],
           "per_document": true,
-          "description": "The layers panel's TREE selection: the paths of the rows the artist has selected in the panel (path markers, not element ids), independent of the canvas selection. Read by the Group B actions (delete/duplicate_layer_selection, collect_in_new_layer) as panel.layers_panel_selection, rolled up into active_document.layers_panel_selection_count / _is_container / _has_group / _groupable, and written back to [] by the actions that consume it. This is the ONE name for it: runtime_contexts.yaml declares it, the actions read and write it, and every interpreter's dispatch context publishes it \u2014 until 2026-09-05 this file alone spelled it `panel_selection`, so the panel's own bind and keyboard rows read a key nothing wrote. (The line this replaced called the entries \"element IDs\"; they are paths.) Per document (SCHEMA.md, Per-Document State): each open document holds its own, and a document switch shows that document's.\n"
+          "description": "The layers panel's TREE selection: the paths of the rows the artist has selected in the panel (path markers, not element ids), independent of the canvas selection. Read by the Group B actions (delete/duplicate_layer_selection, collect_in_new_layer) as active_document.layers_panel_selection_showing (the rows that no search or type filter hides), rolled up into active_document.layers_panel_selection_count / _is_container / _has_group / _groupable, and written back to [] by the actions that consume it. This is the ONE name for it: runtime_contexts.yaml declares it, the actions read and write it, and every interpreter's dispatch context publishes it \u2014 until 2026-09-05 this file alone spelled it `panel_selection`, so the panel's own bind and keyboard rows read a key nothing wrote. (The line this replaced called the entries \"element IDs\"; they are paths.) Per document (SCHEMA.md, Per-Document State): each open document holds its own, and a document switch shows that document's.\n"
         },
         "isolation_stack": {
           "type": "list",
@@ -18945,7 +18950,7 @@
               {
                 "label": "Delete Selection",
                 "action": "delete_layer_selection",
-                "enabled_when": "filter(panel.layers_panel_selection, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
+                "enabled_when": "filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
               },
               "separator",
               {
@@ -18972,27 +18977,27 @@
               {
                 "key": "Delete",
                 "action": "delete_layer_selection",
-                "enabled_when": "filter(panel.layers_panel_selection, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
+                "enabled_when": "filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
               },
               {
                 "key": "Backspace",
                 "action": "delete_layer_selection",
-                "enabled_when": "filter(panel.layers_panel_selection, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
+                "enabled_when": "filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
               },
               {
                 "key": "F2",
                 "action": "rename_element",
                 "params": {
-                  "path": "panel.layers_panel_selection[0]"
+                  "path": "active_document.layers_panel_selection_showing[0]"
                 }
               },
               {
                 "key": "Enter",
                 "action": "rename_element",
                 "params": {
-                  "path": "panel.layers_panel_selection[0]"
+                  "path": "active_document.layers_panel_selection_showing[0]"
                 },
-                "enabled_when": "panel.layers_panel_selection.length == 1"
+                "enabled_when": "active_document.layers_panel_selection_count == 1"
               },
               {
                 "key": "Ctrl+A",
@@ -24282,34 +24287,39 @@
         ],
         "on_mousedown": [
           {
-            "doc.snapshot": {}
-          },
-          {
-            "buffer.clear": {
-              "buffer": "blob_brush"
-            }
-          },
-          {
-            "buffer.push": {
-              "buffer": "blob_brush",
-              "x": "event.doc_x",
-              "y": "event.doc_y"
-            }
-          },
-          {
-            "if": "event.modifiers.alt",
+            "if": "not active_document.layer_refuses_drawing || event.modifiers.alt",
             "then": [
               {
-                "set": {
-                  "tool.blob_brush.mode": "'erasing'"
-                }
-              }
-            ],
-            "else": [
+                "doc.snapshot": {}
+              },
               {
-                "set": {
-                  "tool.blob_brush.mode": "'painting'"
+                "buffer.clear": {
+                  "buffer": "blob_brush"
                 }
+              },
+              {
+                "buffer.push": {
+                  "buffer": "blob_brush",
+                  "x": "event.doc_x",
+                  "y": "event.doc_y"
+                }
+              },
+              {
+                "if": "event.modifiers.alt",
+                "then": [
+                  {
+                    "set": {
+                      "tool.blob_brush.mode": "'erasing'"
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "set": {
+                      "tool.blob_brush.mode": "'painting'"
+                    }
+                  }
+                ]
               }
             ]
           }
@@ -24515,39 +24525,44 @@
         ],
         "on_mousedown": [
           {
-            "set": {
-              "tool.ellipse.mode": "'drawing'"
-            }
-          },
-          {
-            "set": {
-              "tool.ellipse.start_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.ellipse.start_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.ellipse.cur_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.ellipse.cur_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.ellipse.doc_start_x": "event.doc_x"
-            }
-          },
-          {
-            "set": {
-              "tool.ellipse.doc_start_y": "event.doc_y"
-            }
+            "if": "not active_document.drawing_refused",
+            "then": [
+              {
+                "set": {
+                  "tool.ellipse.mode": "'drawing'"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.start_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.start_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.cur_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.cur_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.doc_start_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.doc_start_y": "event.doc_y"
+                }
+              }
+            ]
           }
         ],
         "on_mousemove": [
@@ -25708,39 +25723,44 @@
         ],
         "on_mousedown": [
           {
-            "set": {
-              "tool.line.mode": "'drawing'"
-            }
-          },
-          {
-            "set": {
-              "tool.line.start_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.line.start_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.line.cur_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.line.cur_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.line.doc_start_x": "event.doc_x"
-            }
-          },
-          {
-            "set": {
-              "tool.line.doc_start_y": "event.doc_y"
-            }
+            "if": "not active_document.drawing_refused",
+            "then": [
+              {
+                "set": {
+                  "tool.line.mode": "'drawing'"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.start_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.start_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.cur_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.cur_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.doc_start_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.doc_start_y": "event.doc_y"
+                }
+              }
+            ]
           }
         ],
         "on_mousemove": [
@@ -25936,34 +25956,54 @@
         ],
         "on_mousedown": [
           {
-            "doc.snapshot": {}
-          },
-          {
-            "buffer.clear": {
-              "buffer": "paintbrush"
-            }
-          },
-          {
-            "buffer.push": {
-              "buffer": "paintbrush",
-              "x": "event.doc_x",
-              "y": "event.doc_y"
-            }
-          },
-          {
-            "set": {
-              "tool.paintbrush.mode": "'drawing'"
-            }
-          },
-          {
-            "if": "event.modifiers.alt && state.paintbrush_edit_selected_paths",
+            "if": "not active_document.drawing_refused || (event.modifiers.alt && state.paintbrush_edit_selected_paths)",
             "then": [
               {
-                "doc.paintbrush.edit_start": {
-                  "x": "event.doc_x",
-                  "y": "event.doc_y",
-                  "within": "state.paintbrush_edit_within"
+                "doc.snapshot": {}
+              },
+              {
+                "buffer.clear": {
+                  "buffer": "paintbrush"
                 }
+              },
+              {
+                "buffer.push": {
+                  "buffer": "paintbrush",
+                  "x": "event.doc_x",
+                  "y": "event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.mode": "'drawing'"
+                }
+              },
+              {
+                "if": "event.modifiers.alt && state.paintbrush_edit_selected_paths",
+                "then": [
+                  {
+                    "doc.paintbrush.edit_start": {
+                      "x": "event.doc_x",
+                      "y": "event.doc_y",
+                      "within": "state.paintbrush_edit_within"
+                    }
+                  },
+                  {
+                    "if": "tool.paintbrush.mode == 'drawing' and active_document.drawing_refused",
+                    "then": [
+                      {
+                        "buffer.clear": {
+                          "buffer": "paintbrush"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.paintbrush.mode": "'idle'"
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             ]
           }
@@ -26751,48 +26791,53 @@
         ],
         "on_mousedown": [
           {
-            "if": "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8)",
+            "if": "anchor_buffer_length('pen') > 0 || not active_document.drawing_refused",
             "then": [
               {
-                "doc.snapshot": {}
-              },
-              {
-                "doc.add_path_from_anchor_buffer": {
-                  "buffer": "pen",
-                  "closed": "true"
-                }
-              },
-              {
-                "anchor.clear": {
-                  "buffer": "pen"
-                }
-              },
-              {
-                "set": {
-                  "tool.pen.mode": "'idle'"
-                }
-              }
-            ],
-            "else": [
-              {
-                "if": "anchor_buffer_length('pen') == 0",
+                "if": "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8)",
                 "then": [
                   {
                     "doc.snapshot": {}
+                  },
+                  {
+                    "doc.add_path_from_anchor_buffer": {
+                      "buffer": "pen",
+                      "closed": "true"
+                    }
+                  },
+                  {
+                    "anchor.clear": {
+                      "buffer": "pen"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.pen.mode": "'idle'"
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "if": "anchor_buffer_length('pen') == 0",
+                    "then": [
+                      {
+                        "doc.snapshot": {}
+                      }
+                    ]
+                  },
+                  {
+                    "anchor.push": {
+                      "buffer": "pen",
+                      "x": "event.doc_x",
+                      "y": "event.doc_y"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.pen.mode": "'dragging'"
+                    }
                   }
                 ]
-              },
-              {
-                "anchor.push": {
-                  "buffer": "pen",
-                  "x": "event.doc_x",
-                  "y": "event.doc_y"
-                }
-              },
-              {
-                "set": {
-                  "tool.pen.mode": "'dragging'"
-                }
               }
             ]
           }
@@ -26949,24 +26994,29 @@
         ],
         "on_mousedown": [
           {
-            "doc.snapshot": {}
-          },
-          {
-            "buffer.clear": {
-              "buffer": "pencil"
-            }
-          },
-          {
-            "buffer.push": {
-              "buffer": "pencil",
-              "x": "event.doc_x",
-              "y": "event.doc_y"
-            }
-          },
-          {
-            "set": {
-              "tool.pencil.mode": "'drawing'"
-            }
+            "if": "not active_document.drawing_refused",
+            "then": [
+              {
+                "doc.snapshot": {}
+              },
+              {
+                "buffer.clear": {
+                  "buffer": "pencil"
+                }
+              },
+              {
+                "buffer.push": {
+                  "buffer": "pencil",
+                  "x": "event.doc_x",
+                  "y": "event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.pencil.mode": "'drawing'"
+                }
+              }
+            ]
           }
         ],
         "on_mousemove": [
@@ -27090,39 +27140,44 @@
         ],
         "on_mousedown": [
           {
-            "set": {
-              "tool.polygon.mode": "'drawing'"
-            }
-          },
-          {
-            "set": {
-              "tool.polygon.start_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.polygon.start_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.polygon.cur_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.polygon.cur_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.polygon.doc_start_x": "event.doc_x"
-            }
-          },
-          {
-            "set": {
-              "tool.polygon.doc_start_y": "event.doc_y"
-            }
+            "if": "not active_document.drawing_refused",
+            "then": [
+              {
+                "set": {
+                  "tool.polygon.mode": "'drawing'"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.start_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.start_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.cur_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.cur_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.doc_start_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.doc_start_y": "event.doc_y"
+                }
+              }
+            ]
           }
         ],
         "on_mousemove": [
@@ -27261,39 +27316,44 @@
         ],
         "on_mousedown": [
           {
-            "set": {
-              "tool.rect.mode": "'drawing'"
-            }
-          },
-          {
-            "set": {
-              "tool.rect.start_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.rect.start_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.rect.cur_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.rect.cur_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.rect.doc_start_x": "event.doc_x"
-            }
-          },
-          {
-            "set": {
-              "tool.rect.doc_start_y": "event.doc_y"
-            }
+            "if": "not active_document.drawing_refused",
+            "then": [
+              {
+                "set": {
+                  "tool.rect.mode": "'drawing'"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.start_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.start_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.cur_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.cur_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.doc_start_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.doc_start_y": "event.doc_y"
+                }
+              }
+            ]
           }
         ],
         "on_mousemove": [
@@ -27680,39 +27740,44 @@
         ],
         "on_mousedown": [
           {
-            "set": {
-              "tool.rounded_rect.mode": "'drawing'"
-            }
-          },
-          {
-            "set": {
-              "tool.rounded_rect.start_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.rounded_rect.start_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.rounded_rect.cur_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.rounded_rect.cur_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.rounded_rect.doc_start_x": "event.doc_x"
-            }
-          },
-          {
-            "set": {
-              "tool.rounded_rect.doc_start_y": "event.doc_y"
-            }
+            "if": "not active_document.drawing_refused",
+            "then": [
+              {
+                "set": {
+                  "tool.rounded_rect.mode": "'drawing'"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.start_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.start_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.cur_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.cur_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.doc_start_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.doc_start_y": "event.doc_y"
+                }
+              }
+            ]
           }
         ],
         "on_mousemove": [
@@ -28923,39 +28988,44 @@
         ],
         "on_mousedown": [
           {
-            "set": {
-              "tool.star.mode": "'drawing'"
-            }
-          },
-          {
-            "set": {
-              "tool.star.start_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.star.start_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.star.cur_x": "event.x"
-            }
-          },
-          {
-            "set": {
-              "tool.star.cur_y": "event.y"
-            }
-          },
-          {
-            "set": {
-              "tool.star.doc_start_x": "event.doc_x"
-            }
-          },
-          {
-            "set": {
-              "tool.star.doc_start_y": "event.doc_y"
-            }
+            "if": "not active_document.drawing_refused",
+            "then": [
+              {
+                "set": {
+                  "tool.star.mode": "'drawing'"
+                }
+              },
+              {
+                "set": {
+                  "tool.star.start_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.star.start_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.star.cur_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.star.cur_y": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.star.doc_start_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.star.doc_start_y": "event.doc_y"
+                }
+              }
+            ]
           }
         ],
         "on_mousemove": [

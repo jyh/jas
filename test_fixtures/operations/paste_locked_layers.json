@@ -69,6 +69,7 @@
         "ops": [
           {
             "op": "paste",
+            "expected_error": "LockedTarget",
             "offset": 24.0,
             "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(255,0,0)\" stroke=\"none\"/></svg>"
           }
@@ -87,6 +88,7 @@
         "ops": [
           {
             "op": "paste",
+            "expected_error": "LockedTarget",
             "offset": 0.0,
             "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(255,0,0)\" stroke=\"none\"/></svg>"
           }
@@ -105,6 +107,7 @@
         "ops": [
           {
             "op": "paste",
+            "expected_error": "LockedTarget",
             "offset": 24.0,
             "text": "a locked layer must refuse this"
           }
@@ -123,6 +126,7 @@
         "ops": [
           {
             "op": "paste",
+            "expected_error": "LockedTarget",
             "offset": 24.0,
             "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(255,0,0)\" stroke=\"none\"/></svg>",
             "preserve_layers": true
@@ -142,9 +146,28 @@
         "ops": [
           {
             "op": "paste",
+            "expected_error": "LockedTarget",
             "offset": 24.0,
             "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Sky\"><rect x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(255,0,0)\" stroke=\"none\"/></g><rect x=\"48\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(255,255,0)\" stroke=\"none\"/></svg>",
             "preserve_layers": true
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_locked_setup_expected.json"
+  },
+  {
+    "_doc": "AN EMPTY CLIPBOARD IS NO REFUSAL. The active layer is locked, but there is nothing that the lock keeps out, so no error is reported.",
+    "name": "an_empty_clipboard_over_a_locked_active_layer_is_no_error",
+    "setup_svg": "paste_locked_active_layer.svg",
+    "txns": [
+      {
+        "name": "paste_text",
+        "ops": [
+          {
+            "op": "paste",
+            "offset": 24.0,
+            "text": ""
           }
         ]
       }

@@ -3986,6 +3986,28 @@ func layersTypeFilterKeep(_ rows: [(path: ElementPath, typeValue: String)],
     return keep
 }
 
+/// Of the selected rows `selection`, those that the Layers panel shows while
+/// `query` is in its search field and `checked` are the types checked in its
+/// filter: a row that matches both, and one that a matching row stands in. The
+/// panel's commands act on these alone (transcripts/LAYERS.md). It answers as
+/// the tree draws (`TreeViewContent.applyFilters`): a row that is there only
+/// for a row in it is never matched. The twin is jas_dioxus's
+/// `layers_filter::selection_showing`.
+func layersSelectionShowing(_ layers: [Layer], selection: [ElementPath],
+                            query: String, checked: Set<String>) -> [ElementPath] {
+    if selection.isEmpty || (query.isEmpty && checked.isEmpty) { return selection }
+    let query = query.lowercased(), hidden = layersHiddenFromChecked(checked)
+    var keep = Set<ElementPath>()
+    func walk(_ elem: Element, _ path: ElementPath) {
+        if !hidden.contains(layersTypeValue(elem)), query.isEmpty || elementDisplayName(elem).0.lowercased().contains(query) {
+            for i in 1...path.count { keep.insert(Array(path.prefix(i))) }
+        }
+        for (i, child) in (elem.members ?? []).enumerated() { walk(child, path + [i]) }
+    }
+    for (i, layer) in layers.enumerated() { walk(.layer(layer), [i]) }
+    return selection.filter { keep.contains($0) }
+}
+
 /// What a `lp_filter_button` item DOES when clicked, read from its declared
 /// `type` and never inferred from the fields it happens to carry.
 enum LayersMenuRowKind: Equatable {

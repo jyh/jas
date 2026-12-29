@@ -101,6 +101,25 @@ private func paintbrushStroke(_ tool: YamlTool, _ ctx: ToolContext) {
     #expect(tool.spec.id == "paintbrush")
 }
 
+// MARK: - a locked layer
+
+@Test func paintbrushAltPressOnALockedLayerBeginsNoStroke() throws {
+    // With no selected path to redraw there, Alt would begin a new stroke,
+    // which the layer refuses: no outline follows the pointer.
+    // Rust: paintbrush_alt_press_on_a_locked_layer_begins_no_stroke.
+    for (locked, mode) in [(true, "idle"), (false, "drawing")] {
+        let tool = try #require(paintbrushTool())
+        let model = Model(document: Document(
+            layers: [Layer(children: [], locked: locked)], selectedLayer: 0, selection: []))
+        seedPaintbrushAppState(tool, model, fillNew: false)
+        let ctx = makeCtx(model: model)
+        tool.onPress(ctx, x: 40, y: 60, shift: false, alt: true)
+        #expect(tool.toolState("mode") as? String == mode, "locked: \(locked)")
+        tool.onRelease(ctx, x: 40, y: 60, shift: false, alt: true)
+        #expect(!model.canUndo || !locked)
+    }
+}
+
 // MARK: - paint_commits_smoothed_stroke
 
 @Test func paintbrushParityPaintCommitsSmoothedStroke() throws {

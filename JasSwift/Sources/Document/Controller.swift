@@ -372,6 +372,12 @@ public class Controller {
         model.editDocument(newDoc, remap: remap)
     }
 
+    /// Add an element that was drawn with a tool: ``addElement(_:)``, but for a
+    /// locked or a hidden active layer, which takes no new drawing.
+    public func drawElement(_ element: Element) {
+        if !model.drawingRefused { addElement(element) }
+    }
+
     /// Add an element to the current editing target and select the
     /// new element. In content-mode (the default), the element is
     /// appended to the selected layer. In mask-editing mode

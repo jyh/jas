@@ -433,6 +433,14 @@ fn shift_path_for_insertion(path: &mut ElementPath, inserted_at: &ElementPath) {
 }
 
 impl Controller {
+    /// Add an element that was drawn with a tool: [`Self::add_element`], but for
+    /// a locked or a hidden active layer, which takes no new drawing.
+    pub fn draw_element(model: &mut Model, element: Element) {
+        if !model.drawing_refused() {
+            Self::add_element(model, element);
+        }
+    }
+
     /// Add an element to the current editing target and select the
     /// new element. In content-mode (the default), the element is
     /// appended to the selected layer. In mask-editing mode

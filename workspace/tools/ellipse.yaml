@@ -108,13 +108,17 @@ handlers:
     - set: { tool.ellipse.mode: "'idle'" }
 
   on_mousedown:
-    - set: { tool.ellipse.mode: "'drawing'" }
-    - set: { tool.ellipse.start_x: "event.x" }
-    - set: { tool.ellipse.start_y: "event.y" }
-    - set: { tool.ellipse.cur_x: "event.x" }
-    - set: { tool.ellipse.cur_y: "event.y" }
-    - set: { tool.ellipse.doc_start_x: "event.doc_x" }
-    - set: { tool.ellipse.doc_start_y: "event.doc_y" }
+    # A locked or a hidden active layer takes no new drawing: the press does
+    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    - if: "not active_document.drawing_refused"
+      then:
+        - set: { tool.ellipse.mode: "'drawing'" }
+        - set: { tool.ellipse.start_x: "event.x" }
+        - set: { tool.ellipse.start_y: "event.y" }
+        - set: { tool.ellipse.cur_x: "event.x" }
+        - set: { tool.ellipse.cur_y: "event.y" }
+        - set: { tool.ellipse.doc_start_x: "event.doc_x" }
+        - set: { tool.ellipse.doc_start_y: "event.doc_y" }
 
   on_mousemove:
     - if: "tool.ellipse.mode == 'drawing'"

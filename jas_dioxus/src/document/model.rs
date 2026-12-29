@@ -978,6 +978,12 @@ impl Model {
         self.in_txn
     }
 
+    /// Whether a drawing tool has nowhere to draw: the active layer refuses it,
+    /// and no mask is being edited, which would take it instead.
+    pub fn drawing_refused(&self) -> bool {
+        self.editing_target == EditingTarget::Content && self.document().active_layer_refuses_drawing()
+    }
+
     /// The document as it was when the open transaction began; the document
     /// itself when none is open.
     pub fn document_before_txn(&self) -> &Document {

@@ -154,6 +154,7 @@ class TypeOnPathTool: CanvasTool {
             }
             return
         }
+        if ctx.model.drawingRefused { return }
         // 4) Start drag-create
         dragStart = (x, y)
         dragEnd = (x, y)

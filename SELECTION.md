@@ -406,13 +406,14 @@ selects the whole group.
 `select_by_ids` selects every element in the layers that has one of the
 ids, also one that is hidden or stands in a hidden group or layer; it does
 not go up to the group. It passes over, without an
-error, an id that nothing has, the id of a layer at the top of the
+error, one that is locked or stands in a locked group or layer, an id that
+nothing has, the id of a layer at the top of the
 document, the id of a master, and the id of what stands inside a live
 element (a part of a compound shape, the child of a scaled wrapper); a
 layer inside a layer is taken. If none is found, or `ids` is missing or no
 list, the selection is empty and there is no error. `move_by_ids` moves
 and selects in the same way, and `copy_by_ids` copies hidden things
-too. If a group and one of its members are both named, the group
+too, and nothing that is locked. If a group and one of its members are both named, the group
 alone is selected. The selection stands in the order of the document, not
 of the ids.
 

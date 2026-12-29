@@ -19,6 +19,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -44,6 +55,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -69,6 +91,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -94,6 +127,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -120,6 +164,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": null
@@ -153,6 +208,15 @@
             {
               "__path__": [
                 1
+              ]
+            }
+          ],
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
               ]
             }
           ]
@@ -194,6 +258,15 @@
                 1
               ]
             }
+          ],
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
           ]
         }
       },
@@ -227,6 +300,19 @@
         },
         "active_document": {
           "top_level_layer_paths": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "layers_panel_selection_count": 2,
+          "layers_panel_selection_showing": [
             {
               "__path__": [
                 0
@@ -277,6 +363,19 @@
                 1
               ]
             }
+          ],
+          "layers_panel_selection_count": 2,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1
+              ]
+            },
+            {
+              "__path__": [
+                0
+              ]
+            }
           ]
         }
       },
@@ -318,6 +417,20 @@
                 1
               ]
             }
+          ],
+          "layers_panel_selection_count": 2,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
           ]
         }
       },
@@ -349,6 +462,22 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 2,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            },
+            {
+              "__path__": [
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -361,6 +490,153 @@
             ]
           }
         }
+      }
+    },
+    {
+      "name": "f2_renames_the_first_selected_row_that_is_showing",
+      "panel": "layers_panel_content",
+      "chord": {
+        "key": "F2"
+      },
+      "ctx": {
+        "panel": {
+          "layers_panel_selection": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ],
+          "renaming_element": null,
+          "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "action": "rename_element",
+        "params": {
+          "path": {
+            "__path__": [
+              1,
+              0
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "enter_renames_the_one_selected_row_that_is_showing",
+      "panel": "layers_panel_content",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "panel": {
+          "layers_panel_selection": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ],
+          "renaming_element": null,
+          "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "action": "rename_element",
+        "params": {
+          "path": {
+            "__path__": [
+              1,
+              0
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "delete_counts_the_layers_that_are_showing",
+      "panel": "layers_panel_content",
+      "chord": {
+        "key": "Delete"
+      },
+      "ctx": {
+        "panel": {
+          "layers_panel_selection": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "renaming_element": null,
+          "isolation_stack": []
+        },
+        "active_document": {
+          "top_level_layer_paths": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "action": "delete_layer_selection",
+        "params": {}
       }
     },
     {
@@ -381,6 +657,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -418,6 +705,22 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 2,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            },
+            {
+              "__path__": [
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": null
@@ -445,6 +748,17 @@
             ]
           },
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -470,6 +784,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -496,6 +821,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -522,6 +858,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": null
@@ -545,6 +892,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -570,6 +928,17 @@
           ],
           "renaming_element": null,
           "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1,
+                0
+              ]
+            }
+          ]
         }
       },
       "expected": null

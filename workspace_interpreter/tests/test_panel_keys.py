@@ -72,7 +72,7 @@ def test_every_rename_route_stores_the_rows_path_form(ws, route):
     """`renaming_element` is a plain index list (layers.yaml declares it `list`
     of numbers), and `lp_name_edit` shows when it EQUALS the row's `node.path`.
     The name double-click passes `node.path`, a plain list; F2 and Enter pass
-    `panel.layers_panel_selection[0]`, a selection entry, which is a PATH and
+    `active_document.layers_panel_selection_showing[0]`, a selection entry, which is a PATH and
     is stored as `{"__path__": [...]}`. That never equals the row's list, so a
     key-started rename showed no field and Escape cancelled a rename nobody
     could see (flask, STATUS-flask §646, measured on the engine). The one
@@ -85,7 +85,9 @@ def test_every_rename_route_stores_the_rows_path_form(ws, route):
         params = {"path": [1]}
     else:
         hit = resolve_panel_key(ws["panels"]["layers_panel_content"], {"key": route},
-                                {"panel": {"layers_panel_selection": sel}})
+                                {"panel": {"layers_panel_selection": sel},
+                                 "active_document": {"layers_panel_selection_count": 1,
+                                                     "layers_panel_selection_showing": sel}})
         assert hit and hit["action"] == "rename_element", hit
         params = hit["params"]
     store = StateStore()

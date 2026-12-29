@@ -197,6 +197,27 @@ private func modelWithSquare(
             "Esc during drag cancels — no blob committed")
 }
 
+@Test func blobBrushLeavesALockedLayerAloneWhileAMaskIsEdited() throws {
+    // A blob goes into the active layer even then, so the layer is asked.
+    // Rust: blob_brush_leaves_a_locked_layer_alone_while_a_mask_is_edited.
+    for locked in [true, false] {
+        let tool = try #require(blobBrushTool())
+        let model = Model(document: Document(
+            layers: [Layer(children: [], locked: locked)], selectedLayer: 0, selection: []))
+        seedBlobBrushAppState(tool, model)
+        model.editingTarget = .mask([0, 0])
+        let ctx = makeCtx(model: model)
+        tool.onPress(ctx, x: 0, y: 50, shift: false, alt: false)
+        tool.onMove(ctx, x: 20, y: 50, shift: false, alt: false, dragging: true)
+        tool.onRelease(ctx, x: 50, y: 50, shift: false, alt: false)
+        #expect(model.document.layers[0].children.count == (locked ? 0 : 1), "locked: \(locked)")
+        #expect(model.canUndo == !locked)
+        tool.onPress(ctx, x: 0, y: 50, shift: false, alt: false)
+        #expect(tool.toolState("mode") as? String == (locked ? "idle" : "painting"))
+        tool.onRelease(ctx, x: 0, y: 50, shift: false, alt: false)
+    }
+}
+
 // MARK: - BB-100/101: Alt-erase removes a fully-covered blob element
 
 @Test func blobBrushParityAltEraseRemovesCoveredBlob() throws {

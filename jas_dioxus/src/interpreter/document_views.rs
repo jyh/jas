@@ -806,6 +806,8 @@ fn element_node_view(elem: &Element) -> Value {
     view
 }
 
+/// `layers_sel` is the Layers panel's selected rows that are showing
+/// (`layers_filter::selection_showing`): its commands act on these alone.
 pub fn active_document_view(
     model: &crate::document::model::Model,
     layers_sel: &[Vec<usize>],
@@ -1047,6 +1049,8 @@ pub fn active_document_view(
         m.insert("selection_brush_library".to_string(), brush_lib.into());
         m.insert("selection_brush_slug".to_string(), brush_slug.into());
         m.insert("selection_orphan_count".to_string(), selection_orphan_count(doc).into());
+        m.insert("layers_panel_selection_showing".to_string(),
+                 layers_sel.iter().map(|p| json!({"__path__": p})).collect());
         m.insert("layers_panel_selection_orphan_count".to_string(),
                  layers_panel_selection_orphan_count(doc, layers_sel).into());
         m.insert("symbol_usage".to_string(), symbol_usage(doc));

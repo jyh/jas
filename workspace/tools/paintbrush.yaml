@@ -59,19 +59,29 @@ handlers:
     - "buffer.clear": { buffer: "paintbrush" }
 
   on_mousedown:
-    - "doc.snapshot": {}
-    - "buffer.clear": { buffer: "paintbrush" }
-    - "buffer.push": { buffer: "paintbrush", x: "event.doc_x", y: "event.doc_y" }
-    - set: { tool.paintbrush.mode: "'drawing'" }
-    # Alt + edit_selected_paths opt-in: try to promote to edit mode.
-    # edit_start leaves mode='drawing' when no selected Path is
-    # within range, so it's safe to fall through.
-    - if: "event.modifiers.alt && state.paintbrush_edit_selected_paths"
+    # A locked or a hidden active layer takes no new drawing: the press does
+    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    - if: "not active_document.drawing_refused || (event.modifiers.alt && state.paintbrush_edit_selected_paths)"
       then:
-        - "doc.paintbrush.edit_start":
-            x: "event.doc_x"
-            y: "event.doc_y"
-            within: "state.paintbrush_edit_within"
+        - "doc.snapshot": {}
+        - "buffer.clear": { buffer: "paintbrush" }
+        - "buffer.push": { buffer: "paintbrush", x: "event.doc_x", y: "event.doc_y" }
+        - set: { tool.paintbrush.mode: "'drawing'" }
+        # Alt + edit_selected_paths opt-in: try to promote to edit mode.
+        # edit_start leaves mode='drawing' when no selected Path is
+        # within range, so it's safe to fall through.
+        - if: "event.modifiers.alt && state.paintbrush_edit_selected_paths"
+          then:
+            - "doc.paintbrush.edit_start":
+                x: "event.doc_x"
+                y: "event.doc_y"
+                within: "state.paintbrush_edit_within"
+            # No selected path to edit there: a new stroke, which the layer
+            # refuses.
+            - if: "tool.paintbrush.mode == 'drawing' and active_document.drawing_refused"
+              then:
+                - "buffer.clear": { buffer: "paintbrush" }
+                - set: { tool.paintbrush.mode: "'idle'" }
 
   on_mousemove:
     - set: { tool.paintbrush.alt_held: "event.modifiers.alt" }

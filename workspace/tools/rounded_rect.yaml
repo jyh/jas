@@ -42,13 +42,17 @@ handlers:
     - set: { tool.rounded_rect.mode: "'idle'" }
 
   on_mousedown:
-    - set: { tool.rounded_rect.mode: "'drawing'" }
-    - set: { tool.rounded_rect.start_x: "event.x" }
-    - set: { tool.rounded_rect.start_y: "event.y" }
-    - set: { tool.rounded_rect.cur_x: "event.x" }
-    - set: { tool.rounded_rect.cur_y: "event.y" }
-    - set: { tool.rounded_rect.doc_start_x: "event.doc_x" }
-    - set: { tool.rounded_rect.doc_start_y: "event.doc_y" }
+    # A locked or a hidden active layer takes no new drawing: the press does
+    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    - if: "not active_document.drawing_refused"
+      then:
+        - set: { tool.rounded_rect.mode: "'drawing'" }
+        - set: { tool.rounded_rect.start_x: "event.x" }
+        - set: { tool.rounded_rect.start_y: "event.y" }
+        - set: { tool.rounded_rect.cur_x: "event.x" }
+        - set: { tool.rounded_rect.cur_y: "event.y" }
+        - set: { tool.rounded_rect.doc_start_x: "event.doc_x" }
+        - set: { tool.rounded_rect.doc_start_y: "event.doc_y" }
 
   on_mousemove:
     - if: "tool.rounded_rect.mode == 'drawing'"

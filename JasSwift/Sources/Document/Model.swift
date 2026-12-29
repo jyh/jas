@@ -803,6 +803,12 @@ public class Model: ObservableObject {
     /// Flipped by clicking the Opacity panel's OPACITY_PREVIEW or
     /// MASK_PREVIEW. OPACITY.md §Preview interactions.
     @Published public var editingTarget: EditingTarget = .content
+
+    /// Whether a drawing tool has nowhere to draw: the active layer refuses it,
+    /// and no mask is being edited, which would take it instead.
+    public var drawingRefused: Bool {
+        editingTarget == .content && document.activeLayerRefusesDrawing
+    }
     /// Mask-isolation path. When non-nil, the canvas renders only
     /// the mask subtree of the element at this path, hiding
     /// everything else. Entered by Alt/Option-clicking MASK_PREVIEW;
