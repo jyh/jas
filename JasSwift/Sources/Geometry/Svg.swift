@@ -14477,6 +14477,7 @@ private let unreadFeatureOrder: [String] = [
     "motion_path",
     "text_features",
     "css_box",
+    "use_cycle",
 ]
 
 private let unreadBrowserCssOnlyProps: Set<String> = [
@@ -16352,6 +16353,39 @@ private func unreadScanIterative(
     return visits
 }
 
+/// Whether a `<use>` that the drawing reaches leads back to itself: straight,
+/// through other copies, or by copying a group that it stands in. The reader
+/// leaves such a copy out, for it has no end (OPEN_NOTICE.md, `use_cycle`).
+/// Twin of Rust `unread_use_cycle`.
+private func unreadUseCycle(_ root: XMLElement, byId: [String: XMLElement]) -> Bool {
+    enum Step { case enter(XMLElement, copied: Bool), leave(XMLElement) }
+    let apart: Set<String> = ["defs", "clipPath", "mask", "filter", "pattern", "marker",
+                              "metadata", "title", "desc", "style", "script", "namedview"]
+    var open = Set<ObjectIdentifier>()
+    var done = Set<ObjectIdentifier>()
+    var steps: [Step] = [.enter(root, copied: false)]
+    while let step = steps.popLast() {
+        switch step {
+        case .leave(let node):
+            open.remove(ObjectIdentifier(node))
+            done.insert(ObjectIdentifier(node))
+        case .enter(let node, let copied):
+            let tag = node.localName ?? node.name ?? ""
+            if apart.contains(tag) || (tag == "symbol" && !copied) || done.contains(ObjectIdentifier(node)) { continue }
+            if !open.insert(ObjectIdentifier(node)).inserted { return true }
+            steps.append(.leave(node))
+            if tag == "use" {
+                if let id = linkFragmentId(node.svgHref() ?? ""), let target = byId[id] {
+                    steps.append(.enter(target, copied: true))
+                }
+            } else {
+                for case let child as XMLElement in node.children ?? [] { steps.append(.enter(child, copied: false)) }
+            }
+        }
+    }
+    return false
+}
+
 internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: Int, totalNodes: Int) {
     guard let root = svgRootElement(svg) else { return ([], 0, 0) }
     var hasExternalImport = false
@@ -16386,6 +16420,7 @@ internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: 
     if flat.droppedClip { found.insert("clip_path") }
     if flat.droppedMask { found.insert("mask") }
     if flat.droppedFilter { found.insert("filter") }
+    if unreadUseCycle(root, byId: byId) { found.insert("use_cycle") }
     let visits = unreadScanIterative(
         root,
         totalNodes: totalNodes,

@@ -1932,6 +1932,62 @@
       ],
       "expected_sentence": "This file has things that were left out: CSS box styles.",
       "expected_overwrite_visible": true
+    },
+    {
+      "name": "two_uses_of_each_other_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><use id=\"a\" href=\"#b\"/><use id=\"b\" href=\"#a\"/><rect x=\"40\" y=\"40\" width=\"50\" height=\"50\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "use_cycle"
+      ],
+      "expected_sentence": "This file has things that were left out: copies that lead back to themselves.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "use_of_itself_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><use id=\"a\" href=\"#a\"/><rect x=\"40\" y=\"40\" width=\"50\" height=\"50\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "use_cycle"
+      ],
+      "expected_sentence": "This file has things that were left out: copies that lead back to themselves.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "use_of_the_group_it_stands_in_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g id=\"g\"><rect x=\"40\" y=\"40\" width=\"50\" height=\"50\"/><use href=\"#g\" x=\"5\"/></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "use_cycle"
+      ],
+      "expected_sentence": "This file has things that were left out: copies that lead back to themselves.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "use_cycle_reached_through_defs_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><g id=\"a\"><use href=\"#b\"/></g><symbol id=\"b\"><use href=\"#a\"/></symbol></defs><use href=\"#a\"/><rect x=\"40\" y=\"40\" width=\"50\" height=\"50\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "use_cycle"
+      ],
+      "expected_sentence": "This file has things that were left out: copies that lead back to themselves.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "use_cycle_unused_in_defs_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><g id=\"a\"><use href=\"#b\"/></g><g id=\"b\"><use href=\"#a\"/></g></defs><rect x=\"40\" y=\"40\" width=\"50\" height=\"50\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "two_uses_of_one_group_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><g id=\"a\"><rect x=\"40\" y=\"40\" width=\"50\" height=\"50\"/></g><g id=\"b\"><use href=\"#a\"/><use href=\"#a\" x=\"5\"/></g></defs><use href=\"#b\"/><use href=\"#a\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
     }
   ]
 }

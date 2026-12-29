@@ -2978,12 +2978,12 @@ private func everyFieldTspan() -> Tspan {
 
     let twoCycle = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="a" href="#b"/><use id="b" href="#a"/></defs><use href="#a"/></svg>"##
     let r2 = svgUnreadPartsCounted(twoCycle)
-    #expect(r2.parts.isEmpty)
+    #expect(r2.parts == ["use_cycle"])
     #expect(r2.visits <= r2.totalNodes * 10)
 
     let selfCycle = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="s" href="#s"/></defs><use href="#s"/></svg>"##
     let r3 = svgUnreadPartsCounted(selfCycle)
-    #expect(r3.parts.isEmpty)
+    #expect(r3.parts == ["use_cycle"])
     #expect(r3.visits <= r3.totalNodes * 10)
 }
 

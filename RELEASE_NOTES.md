@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-29 — The notice on opening names copies that lead back to themselves (every app)
+
+**Affects:** an opened SVG with a `<use>` that points at itself, two that point at each other, or a `<use>` of the group that it stands in.
+
+**Before:** the copy was left out, for it has no end, and nothing was said.
+
+**Now:** the notice says that the file has "copies that lead back to themselves", and that they are gone if you save over it.
+
+**Not changed:** the drawing. Such a copy that stands unused in `<defs>` is not named, like all that is unused there.
+
+**Pinned by** the cases from `two_uses_of_each_other_named` to `two_uses_of_one_group_silent` in `test_fixtures/svg_open_notice/unread_parts.json`.
+
 ## 2026-12-29 — Duplicate Artboards copies the artwork too (every app)
 
 **Affects:** Duplicate Artboards in the Artboards panel, its menu and its button.

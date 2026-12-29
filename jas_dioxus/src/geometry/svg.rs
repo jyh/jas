@@ -16589,6 +16589,7 @@ const UNREAD_ORDER: &[&str] = &[
     "motion_path",
     "text_features",
     "css_box",
+    "use_cycle",
 ];
 
 fn is_unread_browser_css_only_prop(prop: &str) -> bool {
@@ -18892,6 +18893,43 @@ fn unread_scan_iterative<'a>(
     visits
 }
 
+/// Whether a `<use>` that the drawing reaches leads back to itself: straight,
+/// through other copies, or by copying a group that it stands in. The reader
+/// leaves such a copy out, for it has no end (OPEN_NOTICE.md, `use_cycle`).
+fn unread_use_cycle(root: &XmlNode, by_id: &std::collections::HashMap<&str, &XmlNode>) -> bool {
+    enum Step<'a> { Enter(&'a XmlNode, bool), Leave(&'a XmlNode) }
+    let mut open = std::collections::HashSet::new();
+    let mut done = std::collections::HashSet::new();
+    let mut steps = vec![Step::Enter(root, false)];
+    while let Some(step) = steps.pop() {
+        let (node, copied) = match step {
+            Step::Enter(node, copied) => (node, copied),
+            Step::Leave(node) => {
+                open.remove(&std::ptr::from_ref(node));
+                done.insert(std::ptr::from_ref(node));
+                continue;
+            }
+        };
+        let tag = strip_ns(&node.tag);
+        let apart = matches!(
+            tag,
+            "defs" | "clipPath" | "mask" | "filter" | "pattern" | "marker"
+                | "metadata" | "title" | "desc" | "style" | "script" | "namedview"
+        ) || (tag == "symbol" && !copied);
+        if apart || done.contains(&std::ptr::from_ref(node)) { continue; }
+        if !open.insert(std::ptr::from_ref(node)) { return true; }
+        steps.push(Step::Leave(node));
+        if tag == "use" {
+            let target = svg_href_in(&node.attrs).and_then(link_fragment_id)
+                .and_then(|id| by_id.get(id.as_str()).copied());
+            steps.extend(target.map(|t| Step::Enter(t, true)));
+        } else {
+            steps.extend(node.children.iter().map(|c| Step::Enter(c, false)));
+        }
+    }
+    false
+}
+
 fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
     let Some(mut root) = parse_xml(svg) else {
         return (Vec::new(), 0, 0);
@@ -18935,6 +18973,9 @@ fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
     }
     if flat.dropped_filter {
         found.insert("filter");
+    }
+    if unread_use_cycle(&root, &by_id) {
+        found.insert("use_cycle");
     }
     let visits = unread_scan_iterative(
         &root,
@@ -24147,12 +24188,12 @@ mod damaged_path_data_tests {
 
                 let two_cycle = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="a" href="#b"/><use id="b" href="#a"/></defs><use href="#a"/></svg>"##;
                 let (parts2, visits2, total2) = svg_unread_parts_counted(two_cycle);
-                assert!(parts2.is_empty());
+                assert_eq!(parts2, vec!["use_cycle"]);
                 assert!(visits2 <= total2 * 10, "two-cycle visits={visits2} exceeded 10x total={total2}");
 
                 let self_cycle = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="s" href="#s"/></defs><use href="#s"/></svg>"##;
                 let (parts3, visits3, total3) = svg_unread_parts_counted(self_cycle);
-                assert!(parts3.is_empty());
+                assert_eq!(parts3, vec!["use_cycle"]);
                 assert!(visits3 <= total3 * 10, "self-cycle visits={visits3} exceeded 10x total={total3}");
             })
             .expect("spawn test thread");
