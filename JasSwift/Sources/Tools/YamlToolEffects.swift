@@ -1475,8 +1475,8 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // Paintbrush's option), what was selected stays so. A caller or a host
         // that says nothing gets the default, true.
         var leave = false
-        if let e = args["keep_selected"] as? String, !model.drawingRefused,
-           case .bool(false) = evalExprAsValue(e, store: store, ctx: ctx) { leave = true }
+        if !model.drawingRefused,
+           case .bool(false) = evalExprAsValue(args["keep_selected"], store: store, ctx: ctx) { leave = true }
         let before = model.document.selection
         Controller(model: model).drawElement(.path(pathElem))
         if leave { model.editDocument(model.document.replacing(selection: before)) }

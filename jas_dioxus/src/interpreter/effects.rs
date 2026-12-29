@@ -2268,8 +2268,10 @@ fn run_doc_effect(
                 // Drawing selects the new path. With `keep_selected` false (the
                 // Paintbrush's option), what was selected stays so. A caller
                 // or a host that says nothing gets the default, true.
-                let off = args.get("keep_selected").and_then(|v| v.as_str())
-                    .is_some_and(|s| matches!(eval_expr(s, store, ctx), Value::Bool(false)));
+                let off = match args.get("keep_selected") {
+                    Some(serde_json::Value::String(s)) => matches!(eval_expr(s, store, ctx), Value::Bool(false)),
+                    v => v == Some(&serde_json::Value::Bool(false)),
+                };
                 let leave = (off && !model.drawing_refused())
                     .then(|| model.document().selection.clone());
                 Controller::draw_element(model, elem);
