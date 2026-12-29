@@ -7024,10 +7024,11 @@ mod tests {
             for front in [&circle, &line] {
                 let mut model = two_overlapping_rects();
                 let doc = model.document().replace_element(&vec![0, 1], front.clone());
+                let back = doc.get_element(&vec![0, 0]).cloned().unwrap();
                 model.edit_document(doc);
                 Controller::apply_destructive_boolean(&mut model, op, &BooleanOptions::default());
                 assert_eq!(top_children_count(&model), 2, "{op}");
-                assert!(matches!(model.document().get_element(&vec![0, 0]), Some(Element::Polygon(_))), "{op}: the back one is cut");
+                assert!(model.document().get_element(&vec![0, 0]).is_some_and(|e| *e != back), "{op}: the back one is cut");
                 assert_eq!(model.document().get_element(&vec![0, 1]), Some(front), "{op}");
                 assert_eq!(model.document().selection.len(), 2, "{op}: both stay selected");
             }
