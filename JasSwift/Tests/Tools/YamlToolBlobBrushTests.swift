@@ -211,6 +211,10 @@ private func modelWithSquare(
         tool.onMove(ctx, x: 20, y: 50, shift: false, alt: false, dragging: true)
         tool.onRelease(ctx, x: 50, y: 50, shift: false, alt: false)
         #expect(model.document.layers[0].children.count == (locked ? 0 : 1), "locked: \(locked)")
+        #expect(model.canUndo == !locked)
+        tool.onPress(ctx, x: 0, y: 50, shift: false, alt: false)
+        #expect(tool.toolState("mode") as? String == (locked ? "idle" : "painting"))
+        tool.onRelease(ctx, x: 0, y: 50, shift: false, alt: false)
     }
 }
 

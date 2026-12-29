@@ -116,6 +116,7 @@ private func paintbrushStroke(_ tool: YamlTool, _ ctx: ToolContext) {
         tool.onPress(ctx, x: 40, y: 60, shift: false, alt: true)
         #expect(tool.toolState("mode") as? String == mode, "locked: \(locked)")
         tool.onRelease(ctx, x: 40, y: 60, shift: false, alt: true)
+        #expect(!model.canUndo || !locked)
     }
 }
 

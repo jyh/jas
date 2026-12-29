@@ -428,6 +428,9 @@ final class YamlTool: CanvasTool {
             "isolation_root": model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
             // A drawing tool's press asks it.
             "drawing_refused": model.drawingRefused,
+            // The Blob Brush's asks this: a blob goes into the layer even while
+            // a mask is edited.
+            "layer_refuses_drawing": model.document.activeLayerRefusesDrawing,
             "artboard_options": [
                 "fade_region_outside_artboard": opts.fadeRegionOutsideArtboard,
                 "update_while_dragging": opts.updateWhileDragging,
@@ -573,6 +576,7 @@ final class YamlTool: CanvasTool {
             "view_offset_y": ctx.model.viewOffsetY,
             "zoom_level": ctx.model.zoomLevel,
             "drawing_refused": ctx.model.drawingRefused,
+            "layer_refuses_drawing": ctx.model.document.activeLayerRefusesDrawing,
             "isolation_root": ctx.model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
             "artboard_options": [
                 "fade_region_outside_artboard": opts.fadeRegionOutsideArtboard,

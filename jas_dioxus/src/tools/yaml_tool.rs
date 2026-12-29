@@ -298,6 +298,9 @@ impl YamlTool {
             "isolation_root": model.isolation_stack.last(),
             // A drawing tool's press asks it.
             "drawing_refused": model.drawing_refused(),
+            // The Blob Brush's asks this: a blob goes into the layer even while
+            // a mask is edited.
+            "layer_refuses_drawing": model.document().active_layer_refuses_drawing(),
             "selection_orphan_count":
                 crate::interpreter::document_views::selection_orphan_count(model.document()),
             "artboard_options": {
@@ -5146,6 +5149,10 @@ mod tests {
             blob_brush_sweep(&mut tool, &mut model, 0.0, 50.0, false);
             assert_eq!(
                 model.document().layers[0].children().unwrap().len(), usize::from(!locked), "locked: {locked}");
+            assert_eq!(model.can_undo(), !locked);
+            tool.on_press(&mut model, 0.0, 50.0, false, false);
+            assert_eq!(tool.tool_state("mode"), if locked { "idle" } else { "painting" });
+            tool.on_release(&mut model, 0.0, 50.0, false, false);
         }
     }
 
