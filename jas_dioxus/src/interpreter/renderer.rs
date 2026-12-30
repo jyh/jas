@@ -16556,7 +16556,7 @@ mod tests {
         model.editing_target = crate::document::model::EditingTarget::Mask(vec![0, 0]);
         crate::interpreter::symbols_host::place_instance(&mut model, "m1", 24.0);
         let e = model.document().get_element(&vec![0, 0]).unwrap();
-        assert!(e.common().transform.is_none(), "the masked shape stays");
+        assert_eq!(e.bounds(), (0.0, 0.0, 10.0, 10.0), "the masked shape stays");
         assert_eq!(e.common().mask.as_ref().unwrap().subtree.children().unwrap().len(), 1, "the instance is in the mask");
     }
 

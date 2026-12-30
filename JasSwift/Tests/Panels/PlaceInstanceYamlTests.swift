@@ -49,6 +49,21 @@ private func selectMaster(_ model: Model, _ id: String?) {
     #expect(model.journal.count == steps, "no undo step")
 }
 
+/// While a mask is edited the instance goes into the mask and the masked shape
+/// is what is selected: it must not be moved in the instance's stead.
+@Test func placeInstanceIntoAMaskMovesNothingThatIsSelected() {
+    let model = modelWithMaster()
+    let doc = model.document
+    let mask = Mask(subtreeElement: .group(Group(children: [])), clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+    model.setDocumentForTest(doc.replaceElement([0, 0], with: withMask(doc.getElement([0, 0]), mask: mask)))
+    model.editingTarget = .mask([0, 0])
+    selectMaster(model, "m1")
+    LayersPanel.dispatchYamlAction("place_instance", model: model)
+    guard case .rect(let r) = model.document.getElement([0, 0]) else { Issue.record("no rect"); return }
+    #expect(r.x == 0 && r.transform == nil, "the masked shape stays")
+    #expect(r.mask?.subtreeElement.members?.count == 1, "the instance is in the mask")
+}
+
 @Test func placeInstanceWithNoMasterSelectedChangesNothing() {
     let model = modelWithMaster()
     let before = model.document
