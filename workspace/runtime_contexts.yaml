@@ -25,6 +25,7 @@ runtime_contexts:
       any_layer_visible: false
       any_layer_preview: false
       any_layer_unlocked: false
+      selection_is_only_text: false
       selection_has_brushed_stroke: false
       selection_is_single_brushed_stroke: false
       selection_brush_library: null
@@ -152,6 +153,13 @@ runtime_contexts:
       any_layer_unlocked:
         type: bool
         description: "True when at least one top-level layer is unlocked (Lock All Layers, else Unlock All Layers); false with no layers"
+      selection_is_only_text:
+        type: bool
+        description: >
+          True when something is canvas-selected and every leaf of the
+          selection, at any depth of a selected group, is a text or a text on
+          a path. Neither takes a gradient, so the Gradient panel's type
+          buttons, fields and tiles are disabled then.
       # Canvas-selection brush rollups (BRUSHES.md § Bottom toolbar), read by
       # brushes.yaml's Remove Brush Stroke and Brush Options for Selection
       # gates. Until W2b-18 those gates read two bare names that no port built,

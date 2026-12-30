@@ -2483,6 +2483,8 @@ struct YamlElementView: View {
             sz: sz, stops: stops, gtype: gtype, angle: angle
         )
         .onTapGesture { handleWidgetClick() }
+        .opacity(evalBindDisabled() ? 0.4 : 1)
+        .disabled(evalBindDisabled())
     }
 
     @ViewBuilder

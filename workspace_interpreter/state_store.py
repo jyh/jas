@@ -2114,6 +2114,7 @@ class StateStore:
             if isinstance(raw_brush, str) and "/" in raw_brush:
                 brush_lib, brush_slug = raw_brush.split("/", 1)
         brush_facts = {
+            "selection_is_only_text": self._selection_is_only_text(canvas_sel),
             "selection_has_brushed_stroke": len(brushed) > 0,
             "selection_is_single_brushed_stroke": single_brushed,
             "selection_brush_library": brush_lib,
@@ -2500,6 +2501,19 @@ class StateStore:
         elem = self.get_element(path) if self._document is not None else None
         brush = elem.get("stroke_brush") if isinstance(elem, dict) else None
         return isinstance(brush, str) and brush != ""
+
+    def _selection_is_only_text(self, canvas_sel: list[tuple[int, ...]]) -> bool:
+        """Something is selected and every leaf of it, at any depth of a
+        group, is a text or a text on a path (runtime_contexts.yaml)."""
+        def leaves(elem: object) -> list:
+            if not isinstance(elem, dict):
+                return []
+            if elem.get("type") in ("group", "layer"):
+                return [k for c in elem.get("children") or [] for k in leaves(c)]
+            return [elem.get("type")]
+        kinds = [k for p in canvas_sel if self._document is not None
+                 for k in leaves(self.get_element(p))]
+        return bool(kinds) and all(k in ("text", "text_path") for k in kinds)
 
     def _selection_orphan_count(self, canvas_sel: list[tuple[int, ...]]) -> int:
         # With no reference anywhere in the document nothing can be stranded,

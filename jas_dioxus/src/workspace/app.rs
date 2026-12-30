@@ -1330,6 +1330,10 @@ pub fn App() -> Element {
                panel (row 666). A spec's own style wins, being inline. */
             .jas-text-button {{ background-color: var(--jas-button-checked, #505050); color: var(--jas-text, #ccc); border: 1px solid var(--jas-border, #555); border-radius: 4px; padding: 2px 10px; }}
             .jas-text-button:hover {{ border-color: var(--jas-accent, #4a90d9); }}
+            /* A field or a list that cannot be used is grey, as a button is
+               (the Gradient panel with only a text selected). A checkbox is
+               dimmed with its label, in its own style. */
+            input:not([type="checkbox"]):disabled, select:disabled {{ opacity: 0.4; }}
             /* Keyboard focus ring for icon-buttons, plain buttons,
                number-inputs, and any widget that opts in with
                class="jas-focusable" — shown for KEYBOARD navigation ONLY.

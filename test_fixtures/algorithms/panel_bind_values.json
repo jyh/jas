@@ -5096,12 +5096,38 @@
           1,
           0,
           1,
+          0
+        ],
+        "id": "grad_linear_button",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
           1
         ],
         "id": "grad_radial_button",
         "key": "bind.checked",
         "type": "bool",
         "value": "false"
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
+          1
+        ],
+        "id": "grad_radial_button",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -5163,6 +5189,18 @@
           1
         ],
         "id": "grad_angle_combo",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          2,
+          1
+        ],
+        "id": "grad_angle_combo",
         "key": "bind.value",
         "type": "null",
         "value": ""
@@ -5175,7 +5213,31 @@
           1
         ],
         "id": "grad_aspect_combo",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          3,
+          1
+        ],
+        "id": "grad_aspect_combo",
         "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          4,
+          1
+        ],
+        "id": "grad_method_dropdown",
+        "key": "bind.disabled",
         "type": "null",
         "value": ""
       },
@@ -5200,6 +5262,18 @@
         ],
         "id": "grad_dither_checkbox",
         "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          5,
+          1
+        ],
+        "id": "grad_dither_checkbox",
+        "key": "bind.disabled",
         "type": "null",
         "value": ""
       },
@@ -5286,8 +5360,8 @@
         ],
         "id": "grad_stop_location_combo",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -5416,12 +5490,38 @@
           1,
           0,
           1,
+          0
+        ],
+        "id": "grad_linear_button",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
           1
         ],
         "id": "grad_radial_button",
         "key": "bind.checked",
         "type": "bool",
         "value": "false"
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
+          1
+        ],
+        "id": "grad_radial_button",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -5483,6 +5583,18 @@
           1
         ],
         "id": "grad_angle_combo",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          2,
+          1
+        ],
+        "id": "grad_angle_combo",
         "key": "bind.value",
         "type": "null",
         "value": ""
@@ -5495,7 +5607,31 @@
           1
         ],
         "id": "grad_aspect_combo",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          3,
+          1
+        ],
+        "id": "grad_aspect_combo",
         "key": "bind.value",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          4,
+          1
+        ],
+        "id": "grad_method_dropdown",
+        "key": "bind.disabled",
         "type": "null",
         "value": ""
       },
@@ -5520,6 +5656,18 @@
         ],
         "id": "grad_dither_checkbox",
         "key": "bind.checked",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          1,
+          5,
+          1
+        ],
+        "id": "grad_dither_checkbox",
+        "key": "bind.disabled",
         "type": "null",
         "value": ""
       },
@@ -5582,8 +5730,8 @@
         ],
         "id": "grad_stop_opacity_combo",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -5606,8 +5754,8 @@
         ],
         "id": "grad_stop_location_combo",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [

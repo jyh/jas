@@ -184,9 +184,7 @@ Stop 0 is selected at first and no midpoint (−1). A selected stop that the gra
 
 > **Not so yet (bug 51).** In case 4 a click on Dither does not tick it, and nothing is remembered.
 
-The colour under a gradient stays as it was. Lines have no fill, and texts take no gradient; they are passed over. While nothing but texts is selected, the type buttons, the fields and the tiles cannot be used.
-
-> **Not so yet (bug 20).** With only a text selected everything in the panel looks as if it could be used. Linear, Radial and the angle change nothing.
+The colour under a gradient stays as it was. Lines have no fill, and texts take no gradient; they are passed over. While nothing but texts is selected, alone or in groups, the type buttons, the fields and the tiles are grey and cannot be used.
 
 - **Linear, Radial** set the type and nothing else; no centre or radius is written.
 - **Angle** −180 to 180, **Aspect** 1 to 1000 per cent. A number beyond is moved to the limit: 400 gives 180. (Not so yet: bug 46, in WIDGET_EVENTS.md, *What each kind takes in a commit*.) A radial gradient without a `radius` whose aspect is not 100 gets `radius` 100.

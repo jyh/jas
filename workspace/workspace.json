@@ -10635,6 +10635,7 @@
         "any_layer_visible": false,
         "any_layer_preview": false,
         "any_layer_unlocked": false,
+        "selection_is_only_text": false,
         "selection_has_brushed_stroke": false,
         "selection_is_single_brushed_stroke": false,
         "selection_brush_library": null,
@@ -10741,6 +10742,10 @@
         "any_layer_unlocked": {
           "type": "bool",
           "description": "True when at least one top-level layer is unlocked (Lock All Layers, else Unlock All Layers); false with no layers"
+        },
+        "selection_is_only_text": {
+          "type": "bool",
+          "description": "True when something is canvas-selected and every leaf of the selection, at any depth of a selected group, is a text or a text on a path. Neither takes a gradient, so the Gradient panel's type buttons, fields and tiles are disabled then.\n"
         },
         "selection_has_brushed_stroke": {
           "type": "bool",
@@ -17644,7 +17649,8 @@
               "type": "gradient_tile",
               "summary": "{{g.name}}",
               "bind": {
-                "gradient": "g"
+                "gradient": "g",
+                "disabled": "active_document.selection_is_only_text"
               },
               "size": "{{panel.thumbnail_size}}",
               "behavior": [
@@ -17887,7 +17893,8 @@
                             "summary": "Linear",
                             "icon": "gradient_linear",
                             "bind": {
-                              "checked": "panel.type == 'linear'"
+                              "checked": "panel.type == 'linear'",
+                              "disabled": "active_document.selection_is_only_text"
                             },
                             "behavior": [
                               {
@@ -17908,7 +17915,8 @@
                             "summary": "Radial",
                             "icon": "gradient_radial",
                             "bind": {
-                              "checked": "panel.type == 'radial'"
+                              "checked": "panel.type == 'radial'",
+                              "disabled": "active_document.selection_is_only_text"
                             },
                             "behavior": [
                               {
@@ -18001,7 +18009,8 @@
                         "col": 9,
                         "summary": "Gradient angle (degrees)",
                         "bind": {
-                          "value": "panel.angle"
+                          "value": "panel.angle",
+                          "disabled": "active_document.selection_is_only_text"
                         },
                         "min": -180,
                         "max": 180,
@@ -18045,7 +18054,8 @@
                         "col": 9,
                         "summary": "Aspect ratio (percentage)",
                         "bind": {
-                          "value": "panel.aspect_ratio"
+                          "value": "panel.aspect_ratio",
+                          "disabled": "active_document.selection_is_only_text"
                         },
                         "min": 1,
                         "max": 1000,
@@ -18092,7 +18102,8 @@
                         "summary": "Method",
                         "col": 9,
                         "bind": {
-                          "value": "panel.method"
+                          "value": "panel.method",
+                          "disabled": "active_document.selection_is_only_text"
                         },
                         "options": [
                           {
@@ -18142,7 +18153,8 @@
                         "col": 9,
                         "label": "Dither",
                         "bind": {
-                          "checked": "panel.dither"
+                          "checked": "panel.dither",
+                          "disabled": "active_document.selection_is_only_text"
                         },
                         "behavior": [
                           {
@@ -18293,7 +18305,7 @@
                         "summary": "Selected stop opacity (percentage)",
                         "bind": {
                           "value": "panel.stops[panel.selected_stop_index].opacity",
-                          "disabled": "panel.selected_stop_index < 0"
+                          "disabled": "panel.selected_stop_index < 0 or active_document.selection_is_only_text"
                         },
                         "min": 0,
                         "max": 100,
@@ -18339,7 +18351,7 @@
                         "summary": "Selected stop location (percentage)",
                         "bind": {
                           "value": "if panel.selected_midpoint_index >= 0 then panel.stops[panel.selected_midpoint_index].location + (panel.stops[panel.selected_midpoint_index + 1].location - panel.stops[panel.selected_midpoint_index].location) * panel.stops[panel.selected_midpoint_index].midpoint_to_next / 100 else panel.stops[panel.selected_stop_index].location",
-                          "disabled": "panel.selected_stop_index < 0 and panel.selected_midpoint_index < 0"
+                          "disabled": "(panel.selected_stop_index < 0 and panel.selected_midpoint_index < 0) or active_document.selection_is_only_text"
                         },
                         "min": 0,
                         "max": 100,
