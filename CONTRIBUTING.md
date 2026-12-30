@@ -68,8 +68,32 @@ agreement.
 - Behavior changes must come with tests, and cross-port behavior changes
   must keep the differential harness green across the active ports (Rust,
   Swift) and the `workspace_interpreter/` reference suite.
-- The shared YAML spec (`SCHEMA.md`, `workspace/`) is the source of
-  truth for behavior; spec changes are coordinated through issues.
+- What jas does is written in [`specification/`](specification/README.md).
+  Where another text disagrees, that folder is right. The YAML in
+  `workspace/` is part of the program: both apps read it.
+
+## A change to behavior changes its page
+
+A pull request that makes jas do something else also changes the page in
+`specification/` that says so, in the same pull request. The table in
+[`specification/README.md`](specification/README.md) tells which page.
+
+- The page says what is right, in the present tense. It does not tell the
+  history, and it does not promise anything.
+- If you mend something that a page marks "Not so yet", take the mark away,
+  and its row in `specification/BUGS.md`.
+- If you build something from `specification/NOT_BUILT.md`, take its row
+  away and write how it works on the page it belongs to.
+- If the change leaves what jas does as it was, write this in the pull
+  request's description, on a line of its own, with your reason:
+
+  ```
+  spec: nothing to say: the function only moved to another file
+  ```
+
+`scripts/check_spec_page.py` asks this of every pull request and reports.
+The older design texts, in `transcripts/` and at the root, are kept as they
+are. They are not brought up to date any more.
 
 Thank you — and enjoy the code. The transcripts in `transcripts/` tell
 the story of how it was built.
