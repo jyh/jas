@@ -33,9 +33,11 @@
       "GOLDENS WERE HAND-AUTHORED FROM THE ENCODING, NOT GENERATED FROM A PORT,",
       "so the first run of this family was a real red in BOTH ports rather than",
       "a port agreeing with itself. The Text element is Swift's canon verbatim:",
-      "Text(x: offset, y: offset + 16, content: text) with every other",
-      "parameter defaulted — sans-serif 16pt, normal/normal/none, NO FILL, no",
-      "stroke, unnamed, id-less, appended to the ACTIVE layer and selected.",
+      "Text(x: offset, y: offset + 3.2, content: text) with every other",
+      "parameter but the fill defaulted — sans-serif 16pt, normal/normal/none, no",
+      "stroke, unnamed, id-less, appended to the ACTIVE layer and selected. Its",
+      "fill is black (2026-12-30: without one it was not painted), and y is the",
+      "top, 0.8 of the size above a baseline 16pt below the place.",
       "",
       "WHAT THIS FAMILY CANNOT REACH, stated rather than implied: the WIRE from",
       "the real system clipboard into that dispatch. Swift's is injectable and",
@@ -45,10 +47,8 @@
       "is every line below the clipboard read, because the dispatch was lifted",
       "into `paste_clipboard_text_into`.",
       "",
-      "BANKED, NOT DECIDED HERE: the canon Text element has fill = null (SVG's",
-      "implicit black), and whitespace-only text still becomes a Text element",
-      "because the guard tests byte-emptiness, not trimmed-emptiness. Both are",
-      "Swift's behaviour pinned as ruled, not invented."
+      "BANKED, NOT DECIDED HERE: whitespace-only text still becomes a Text",
+      "element because the guard tests byte-emptiness, not trimmed-emptiness."
     ],
     "name": "paste_clipboard_family_setup_is_two_named_layers_background_and_foreground",
     "setup_svg": "multi_layer.svg",
@@ -99,7 +99,7 @@
   {
     "_doc": [
       "paste_in_place over text: no offset, so the element lands at x = 0 and",
-      "y = 16 (the baseline is offset + 16 in Swift's canon). Separates the two",
+      "y = 3.2 (the baseline is offset + 16). Separates the two",
       "halves of the offset, so a mutation that forces one cannot satisfy both."
     ],
     "name": "paste_in_place_clipboard_plain_text_lands_at_the_origin",

@@ -2155,6 +2155,7 @@ pub(crate) fn build_active_document_view(
             // The layers-panel rollups (see the tab branch): no document,
             // so no item is a container, none is a group, and none is groupable.
             m.insert("layers_panel_selection_showing".to_string(), serde_json::json!([]));
+            m.insert("layers_panel_selection_in_order".to_string(), serde_json::json!([]));
             m.insert("layers_panel_selection_is_container".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_has_group".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_groupable".to_string(), serde_json::Value::Bool(false));
@@ -10535,7 +10536,13 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
 /// `holder` (then nothing is sent).
 pub(crate) fn layers_row_secondary_press(holder: &serde_json::Value, ctx: &serde_json::Value, path: &[usize],
                                          st: &mut crate::workspace::app_state::AppState) -> Option<usize> {
-    let (_, scope) = layers_row_menu(holder, ctx, path)?;
+    // The scope the panel is drawn in does not hold the row selection, which
+    // is the app's. Until 2026-12-30 every row read as unselected here, so a
+    // press inside a selection of several rows made its row the only one.
+    let mut ctx = ctx.clone();
+    ctx["panel"]["layers_panel_selection"] = st.layers_panel_selection().iter()
+        .map(|p| serde_json::json!({ "__path__": p })).collect();
+    let (_, scope) = layers_row_menu(holder, &ctx, path)?;
     let row = holder.get("do")?;
     let acts = resolve_click_behaviors(row, &scope, "secondary_press");
     let _deferred = run_click_behaviors(&acts, &scope, st);
@@ -20400,21 +20407,20 @@ mod layers_row_menu_tests {
     /// the sole selection; a press inside a selection keeps it whole.
     #[test]
     fn a_secondary_press_runs_the_rows_yaml_rule_on_app_state() {
-        let (holder, mut ctx) = holder_and_ctx(false);
+        let (holder, ctx) = holder_and_ctx(false);
         let mut st = crate::workspace::app_state::AppState::new();
         if st.tabs.is_empty() {
             st.tabs.push(crate::workspace::app_state::TabState::new());
             st.active_tab = 0;
         }
-        let set = |ctx: &mut serde_json::Value, st: &mut crate::workspace::app_state::AppState, sel: &[Vec<usize>]| {
+        // Only the app's selection is set: the scope the panel is drawn in has none.
+        let set = |st: &mut crate::workspace::app_state::AppState, sel: &[Vec<usize>]| {
             *st.layers_panel_selection_mut().unwrap() = sel.to_vec();
-            ctx["panel"]["layers_panel_selection"] = serde_json::Value::Array(
-                sel.iter().map(|p| serde_json::json!({"__path__": p})).collect());
         };
-        set(&mut ctx, &mut st, &[vec![1]]);
+        set(&mut st, &[vec![1]]);
         assert!(layers_row_secondary_press(&holder, &ctx, &[0], &mut st).is_some(), "row [0] is a row");
         assert_eq!(st.layers_panel_selection(), &[vec![0]], "an unselected row becomes the sole selection");
-        set(&mut ctx, &mut st, &[vec![1], vec![0]]);
+        set(&mut st, &[vec![1], vec![0]]);
         layers_row_secondary_press(&holder, &ctx, &[0], &mut st);
         assert_eq!(st.layers_panel_selection(), &[vec![1], vec![0]], "a press inside the selection keeps it whole");
         assert!(layers_row_secondary_press(&holder, &ctx, &[7], &mut st).is_none(), "a path that is no row sends nothing");

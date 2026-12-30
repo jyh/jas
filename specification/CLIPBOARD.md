@@ -33,8 +33,6 @@ The drawing holds one layer without a name, and in it a copy of each selected el
 
 **Plain text** becomes one point text: `sans-serif`, size 16, normal, with a black fill and no stroke. `x` is the offset, and the baseline of its first line lies at the offset + 16, one line below the place; so `y`, the top, is the offset + 3.2. Every line end (CR LF, CR, VT, FF, NEL, LS, PS) becomes LF.
 
-> **Not so yet (bug 11).** The `fill` is null, so the text is not painted until it is given one. And `y` is the offset + 16, so the text stands 12.8 points, 0.8 of its size, too low.
-
 `paste` with `svg` treats that string in the same way, except that a string that is no drawing pastes nothing.
 
 ## Where it lands

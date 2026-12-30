@@ -1051,6 +1051,10 @@ pub fn active_document_view(
         m.insert("selection_orphan_count".to_string(), selection_orphan_count(doc).into());
         m.insert("layers_panel_selection_showing".to_string(),
                  layers_sel.iter().map(|p| json!({"__path__": p})).collect());
+        let mut in_order: Vec<_> = layers_sel.iter().collect();
+        in_order.sort();
+        m.insert("layers_panel_selection_in_order".to_string(),
+                 in_order.iter().map(|p| json!({"__path__": p})).collect());
         m.insert("layers_panel_selection_orphan_count".to_string(),
                  layers_panel_selection_orphan_count(doc, layers_sel).into());
         m.insert("symbol_usage".to_string(), symbol_usage(doc));
