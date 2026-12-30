@@ -1,6 +1,6 @@
 # What is left out when a file is opened
 
-An SVG file can hold more than a jas document can. This page says, for each of the 23 names of the notice, exactly when jas reports it, and when the notice is shown. It leans on SVG_READING.md and SVG_TEXT.md, which say what is read instead, and on CSS.md for style sheets and valid values.
+An SVG file can hold more than a jas document can. This page says, for each of the 26 names of the notice, exactly when jas reports it, and when the notice is shown. It leans on SVG_READING.md and SVG_TEXT.md, which say what is read instead, and on CSS.md for style sheets and valid values.
 
 The notice never changes the document. It is worked out from the file alone, by the rules below, and they are not always the same as what reading did: a few things are reported that would not have been seen, and some losses are never reported (*What is not reported*).
 
@@ -33,10 +33,13 @@ The notice has each name at most once, always in this order:
 | `text_features` | extra text features |
 | `css_box` | CSS box styles |
 | `use_cycle` | copies that lead back to themselves |
+| `text_gradient` | gradients on text |
+| `unused_symbol` | unused symbols |
+| `missing_original` | copies whose original is missing |
 
 ## When the notice is shown
 
-In the app, after File > Open has read a file and opened its tab, the dialog `open_unread_notice` (title "Some Parts Were Left Out") opens if there is a name to report. It is shown once for each opening, and not after Revert, Paste, or when a session is restored. Its parameters are the 23 names, each true or false, and `can_overwrite`. On the web `can_overwrite` is false, because saving downloads a new file; so the line "If you save over it, they will be gone." is hidden there. The words are joined as "images", "images and masks", "images, masks and filters". The only button is OK.
+In the app, after File > Open has read a file and opened its tab, the dialog `open_unread_notice` (title "Some Parts Were Left Out") opens if there is a name to report. It is shown once for each opening, and not after Revert, Paste, or when a session is restored. Its parameters are the 26 names, each true or false, and `can_overwrite`. On the web `can_overwrite` is false, because saving downloads a new file; so the line "If you save over it, they will be gone." is hidden there. The words are joined as "images", "images and masks", "images, masks and filters". The only button is OK.
 
 A file that is refused (SVG_READING.md, *When a file is refused*) opens no tab and shows `open_refused_notice` with the file's name instead.
 
@@ -101,13 +104,13 @@ An address whose id does not exist is not reported, nor is a wrong value.
 
 ## Gradients on texts, unused symbols, copies of nothing
 
-The notice also says so when
+**`text_gradient`:** letters of a `text`, `tspan`, `textPath` or an `a` in one have a gradient as `fill` or `stroke`, their own or inherited. Only the colour and opacity of its first stop are kept (SVG_TEXT.md), so a gradient whose stops all look the same loses nothing and is not reported. One without stops has those of the gradient that it names. Hidden letters count too. In a mask a gradient that a `text`, `tspan` or `textPath` says itself is reported as `mask` instead.
 
-- a `text`, `tspan` or `textPath` has a gradient as `fill` or `stroke`, of which only the colour of the first stop is kept (SVG_TEXT.md);
-- the file holds a `symbol` that no `use` names, which is dropped;
-- a `use` names an id that the file does not have: the copy stays and draws nothing (SVG_READING.md, *A use that stays live*).
+**`unused_symbol`:** the file holds a `symbol`, anywhere, that no `use` in the file names, wherever that `use` stands. It is dropped. One with nothing in it that could be drawn is not reported.
 
-> **Not so yet (bug 9).** None of the three is reported, and the notice has no words for them; only a gradient on a text inside a mask counts, as `mask`. A drawing that is saved over its file has lost the gradient and the symbol for good.
+**`missing_original`:** a `use` that the search reaches, also a hidden one, names an id that the file does not have: the copy stays and draws nothing (SVG_READING.md, *A use that stays live*). A `use` without an address is not reported.
+
+*Examples.* `<text fill="url(#g)">Abc</text>` with a gradient from red to blue: reported; with one of a single stop: not. `<symbol id="s"><rect/></symbol>` and nothing else: reported; with `<use href="#s"/>`: not. `<use href="#gone"/>`: reported, but not in `defs`.
 
 ## Blending
 
@@ -218,4 +221,4 @@ These are lost, changed or guessed without a notice:
 - `vector-effect`, `text-rendering` on a text, `backdrop-filter`, `transition`, transforms in three dimensions, `margin`, `hyphens`, `text-indent`, `text-emphasis`, `text-underline-offset`, `glyph-orientation-vertical`;
 - isolation and blend words on elements where they have no effect.
 
-A file that jas has written itself reports nothing, unless a text in it holds something that jas keeps but does not draw, such as `font-variant="all-small-caps"`, or a reference in it leads back to itself.
+A file that jas has written itself reports nothing, unless a text in it holds something that jas keeps but does not draw, such as `font-variant="all-small-caps"`, or a reference in it leads back to itself or has lost its original.

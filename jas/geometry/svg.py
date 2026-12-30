@@ -20182,6 +20182,9 @@ _UNREAD_ORDER = (
     "text_features",
     "css_box",
     "use_cycle",
+    "text_gradient",
+    "unused_symbol",
+    "missing_original",
 )
 _UNREAD_BROWSER_CSS_ONLY_PROPS: frozenset[str] = frozenset({
     "-webkit-mask", "-webkit-mask-image",
@@ -21626,6 +21629,52 @@ def _unread_use_cycle(root: ET.Element, by_id: dict[str, ET.Element]) -> bool:
     return False
 
 
+def _unread_shades_update(raw: str | None, inherited: bool, by_id: dict[str, ET.Element]) -> bool:
+    """Whether the paint ``raw`` is a gradient that is more than one flat colour:
+    a text keeps the colour of the first stop alone (SVG_TEXT.md). Mirrors Rust
+    ``unread_shades_update``."""
+    if raw is None or _ascii_lower(_trim_svg_ws(raw)) in ("", "inherit", "unset", "revert"):
+        return inherited
+    next_id = _unread_extract_url_id(raw)
+    # A gradient without stops has those of the one it names; 32 is a ring.
+    for _ in range(32):
+        node = by_id.get(next_id) if next_id else None
+        if node is None or _strip_ns(node.tag) not in ("linearGradient", "radialGradient"):
+            return False
+
+        def look(stop: ET.Element, name: str, plain: str) -> str:
+            return _ascii_lower(_trim_svg_ws(stop.attrib.get(name) or "")) or plain
+
+        stops = [(look(s, "stop-color", "black"), look(s, "stop-opacity", "1"))
+                 for s in node if _strip_ns(s.tag) == "stop"]
+        if stops:
+            return any(s != stops[0] for s in stops)
+        next_id = _link_fragment_id(_unread_use_href(node))
+    return False
+
+
+def _unread_has_letters(node: ET.Element) -> bool:
+    """Whether ``node`` has letters of its own, and not only in what stands in it."""
+    return any(_trim_svg_ws(s or "") for s in (node.text, *(c.tail for c in node)))
+
+
+def _unread_unused_symbol(root: ET.Element, by_id: dict[str, ET.Element]) -> bool:
+    """Whether the file holds a ``symbol`` with something in it that no ``use``
+    names. The reader drops it: it is read only where it is used (SVG_READING.md,
+    *Symbols*). Mirrors Rust ``unread_unused_symbol``."""
+    symbols = []
+    used = set()
+    for node in root.iter():
+        tag = _strip_ns(node.tag)
+        if tag == "symbol":
+            symbols.append(node)
+        elif tag == "use":
+            target = by_id.get(_link_fragment_id(_unread_use_href(node)) or "")
+            if target is not None:
+                used.add(id(target))
+    return any(id(s) not in used and any(_strip_ns(c.tag) not in _FLATTEN_NON_VISUAL_TAGS for c in s) for s in symbols)
+
+
 def _unread_use_href(node: ET.Element) -> str:
     """The link of a ``<use>``: ``href``, else ``xlink:href``."""
     for key in ("href", f"{{{_XLINK_NS}}}href"):
@@ -21685,6 +21734,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         found.add("filter")
     if _unread_use_cycle(root, by_id):
         found.add("use_cycle")
+    if _unread_unused_symbol(root, by_id):
+        found.add("unused_symbol")
     _CSS_IMG_FUNCS = (
         "linear-gradient(", "radial-gradient(", "conic-gradient(",
         "repeating-linear-gradient(", "repeating-radial-gradient(",
@@ -21792,7 +21843,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     visited_refs: set[tuple] = set()
     visited_masks: set[str] = set()
     max_visits = max(total_nodes * 10, 64)
-    init_tctx = (False, False, False, False, False, "start", False, False, False, False, False, False, True, False, True, False, False, "solid", "auto", False, False, 0, False)
+    init_tctx = (False, False, False, False, False, "start", False, False, False, False, False, False, True, False, True, False, False, "solid", "auto", False, False, 0, False, False, False)
     worklist: list[tuple[ET.Element, bool, bool, bool, bool, tuple]] = [(root, False, False, False, False, init_tctx)]
     visits = 0
 
@@ -21807,7 +21858,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         ws_state = _unread_word_spacing_state(node.attrib.get("word-spacing"))
         eff_ws = inherited_ws if ws_state is None else ws_state
         now_in_text = in_text or tag in ("text", "tspan", "textPath")
-        dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, parent_iso, hf, hs, sw, hst, sdec, pt_tds, pt_tdt, fsz, dal, tfm, shpr = tctx
+        dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, parent_iso, hf, hs, sw, hst, sdec, pt_tds, pt_tdt, fsz, dal, tfm, shpr, fsh, ssh = tctx
         dn = dn or (_ascii_lower(_trim_svg_ws(node.attrib.get("display") or "")) == "none")
         oz = oz or _unread_opacity_is_zero(node.attrib.get("opacity"))
         fsz = _unread_fs_is_zero(node.attrib.get("font-size"), fsz)
@@ -21835,9 +21886,11 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         sw = _unread_stroke_w_pos_update(node.attrib.get("stroke-width"), sw)
         tfm = _unread_update_text_feat_mask(node, tfm)
         shpr = _unread_shape_rend_update(node.attrib.get("shape-rendering"), shpr)
+        fsh = _unread_shades_update(node.attrib.get("fill"), fsh, by_id)
+        ssh = _unread_shades_update(node.attrib.get("stroke"), ssh, by_id)
         iso_attr = _ascii_lower(_trim_svg_ws(node.attrib.get("isolation") or ""))
         eff_iso = parent_iso if iso_attr == "inherit" else (iso_attr == "isolate")
-        next_tctx = (dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, eff_iso, hf, hs, sw, hst, sdec, etds, etdt, fsz, dal, tfm, shpr)
+        next_tctx = (dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, eff_iso, hf, hs, sw, hst, sdec, etds, etdt, fsz, dal, tfm, shpr, fsh, ssh)
         if not dn and not oz and not vh and tag in ("path", "rect", "circle", "ellipse", "line", "polyline", "polygon"):
             if hs and sw and dal:
                 found.add("long_dash_list")
@@ -21899,6 +21952,9 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
             if pstr:
                 here_named["paint-order"] = "stroke"
             _unread_scan_text(node, vh, wm, dr, anc, kws, hdec, here_named, found, pstr, hf, hs, sw, hst, sdec, etds, etdt, fsz, dal, tfm)
+        # In a mask it is a part of the mask that is not read (below).
+        if not in_mask and (fsh or ssh) and (tag in ("text", "tspan", "textPath") or (in_text and tag == "a")) and _unread_has_letters(node):
+            found.add("text_gradient")
 
         filt_val = node.attrib.get("filter")
         if _unread_url_matches(filt_val, filter_ids) or _unread_filter_has_func(filt_val):
@@ -21937,6 +21993,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         if tag == "use":
             tid = _link_fragment_id(_unread_use_href(node))
             if tid is not None:
+                if tid not in by_id:
+                    found.add("missing_original")
                 ref_key = (tid, eff_ws, now_in_text, next_tctx)
                 if tid in by_id and ref_key not in visited_refs:
                     visited_refs.add(ref_key)
