@@ -277,3 +277,44 @@ private func modelWithSquare(
     #expect(model.document.layers[0].children.count == 1,
             "overlapping same-fill paint merges into one Path")
 }
+
+// MARK: - A long stroke
+
+/// A stroke of about 700 pt that turns and crosses itself.
+private let longBlobStroke: [(Double, Double)] = (0...160).map { i in
+    let t = Double(i) * 0.05
+    return (300.0 + 80.0 * cos(t) + 5.0 * t, 300.0 + 60.0 * sin(1.7 * t))
+}
+
+/// The points that the unions of a stroke read stay under "every oval once for
+/// each round of pairs". Adding one oval after the other to the area so far
+/// reads the whole area each time.
+@Test func aLongBlobStrokeReadsEachOvalOnceARound() {
+    func count(_ set: BoolPolygonSet) -> Int { set.reduce(0) { $0 + $1.count } }
+    let ovals = blobBrushSweepOvals(longBlobStroke, tip: (10.0, 0.0, 100.0))
+    #expect(ovals.count > 128)
+    let all = ovals.reduce(0) { $0 + count($1) }
+    var rounds = 0
+    while (1 << rounds) < ovals.count { rounds += 1 }
+    var read = 0
+    _ = unionOfNeighbours(ovals) { a, b in
+        read += count(a) + count(b)
+        return booleanUnion(a, b)
+    }
+    #expect(read <= all * rounds, "\(read) points read, \(all) in the ovals")
+}
+
+/// The area is the one that adding the ovals one after the other gives: the
+/// same rings in the same order, each point where it was.
+@Test func aLongBlobStrokeCoversWhatItsOvalsCover() {
+    for tip in [(10.0, 0.0, 100.0), (20.0, 30.0, 60.0)] {
+        let swept = blobBrushSweepRegion(longBlobStroke, tip: tip)
+        let ovals = blobBrushSweepOvals(longBlobStroke, tip: tip)
+        let oneByOne = ovals.dropFirst().reduce(ovals[0]) { booleanUnion($0, $1) }
+        #expect(swept.count > 1, "the stroke encloses holes")
+        #expect(swept.map(\.count) == oneByOne.map(\.count))
+        for (p, q) in zip(swept.joined(), oneByOne.joined()) {
+            #expect(abs(p.0 - q.0) < 1e-4 && abs(p.1 - q.1) < 1e-4)
+        }
+    }
+}

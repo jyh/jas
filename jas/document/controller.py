@@ -1243,8 +1243,13 @@ class Controller:
             )
         if isinstance(elem, TransformedElem):
             if not elem.scale_strokes and elem.matrix.inverse() is None:
-                # The matrix is in the coordinates: ask the shape it draws.
-                from geometry.transformed import map_element_geometry
+                # The matrix is in the coordinates: ask the shape it draws. What
+                # has no coordinates of its own maps to itself again, without
+                # end; the hit test resolves it.
+                from geometry.transformed import keeps_its_operation, map_element_geometry
+                if keeps_its_operation(elem.child):
+                    return (not elem.child.locked and elem.child.visibility != Visibility.INVISIBLE
+                            and predicate(elem, parent_frame))
                 return cls._selectable_unit_hits(
                     map_element_geometry(elem.child, elem.matrix), vis,
                     cls._compose_frame(parent_frame, elem.transform), predicate)

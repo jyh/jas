@@ -137,6 +137,24 @@ public func booleanExclude(_ a: BoolPolygonSet, _ b: BoolPolygonSet) -> BoolPoly
     runBoolean(a, b, .xor)
 }
 
+/// The union of many sets, `union` taking two at a time: neighbours in pairs,
+/// then those unions in pairs, until one is left. A set left over at the end
+/// goes on as it is. When the sets lie along a line this reads far fewer
+/// points than adding them one after the other, where every step reads all of
+/// the area so far.
+public func unionOfNeighbours(
+    _ sets: [BoolPolygonSet],
+    _ union: (BoolPolygonSet, BoolPolygonSet) -> BoolPolygonSet
+) -> BoolPolygonSet {
+    var sets = sets
+    while sets.count > 1 {
+        sets = stride(from: 0, to: sets.count, by: 2).map { i in
+            i + 1 < sets.count ? union(sets[i], sets[i + 1]) : sets[i]
+        }
+    }
+    return sets.first ?? []
+}
+
 /// `a union b`, honouring each operand's declared fill rule.
 public func booleanUnionRuled(_ a: BoolRuledPolygonSet,
                               _ b: BoolRuledPolygonSet) -> BoolPolygonSet {

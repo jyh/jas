@@ -62,7 +62,9 @@ Select All takes the direct children of every top layer that are neither effecti
 
 The Selection tool's marquee and `select_rect` ask **every direct child of every top layer** that is not effectively locked, in a layer that is not hidden. A child is taken whole when **at least one unlocked, visible leaf in it meets the rectangle**. It need not lie inside: touching some part is enough. So a group is taken through any of its leaves and becomes one entry; it is not taken through a gap, through a locked member, or when it is empty.
 
-An element without any paint is taken too; paint matters only in telling a filled shape from a hollow one. Masks and `outline` mode are not considered. A transformed element is asked through its child, and not taken when the child is locked or invisible.
+An element without any paint is taken too; paint matters only in telling a filled shape from a hollow one. Masks and `outline` mode are not considered. A transformed element is asked through its child, and not taken when the child is locked or invisible. One that is pressed flat, with `scale_strokes` false and a matrix without an inverse, is asked as the shape that it draws, an instance too.
+
+*Example.* An instance of the rect 16, 16, 16, 16, its own place moved down by 96, under the matrix {0, 0, 0, 1, 200, 0} with `scale_strokes` false, is a line at x = 200 from y = 112 to 128. A marquee over a piece of that line takes it.
 
 An instance meets the marquee as its original looks, with its own fill where it has one, the lock and the visibility of the original ignored; a dangling one is never taken. **When the original is a group or a layer, or a transformed element that holds one, the marquee meets the painted box of that group like a filled rect**: gaps, hollow shapes and hidden members count too. So an instance of a group with two rects far apart is taken by a marquee in the gap between them, and the group itself is not.
 

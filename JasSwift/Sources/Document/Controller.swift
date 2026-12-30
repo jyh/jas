@@ -842,7 +842,12 @@ public class Controller {
         }
         if case .live(.transformed(let t)) = elem {
             if !t.scaleStrokes && t.matrix.inverse() == nil {
-                // The matrix is in the coordinates: ask the shape it draws.
+                // The matrix is in the coordinates: ask the shape it draws. What
+                // has no coordinates of its own maps to itself again, without
+                // end; the hit test resolves it.
+                if keepsItsOperation(t.child) {
+                    return !t.child.isLocked && t.child.visibility != .invisible && predicate(elem, parentFrame)
+                }
                 let mapped = mapElementGeometry(t.child, t.matrix)
                 let ownFrame = composeSelectionFrame(parentFrame, elem.transform)
                 return selectableUnitHits(mapped, vis, ownFrame, predicate)

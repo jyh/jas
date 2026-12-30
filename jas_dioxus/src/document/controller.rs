@@ -3952,7 +3952,13 @@ fn selectable_unit_hits(
     }
     if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem {
         if !t.scale_strokes && t.matrix.inverse().is_none() {
-            // The matrix is in the coordinates: ask the shape it draws.
+            // The matrix is in the coordinates: ask the shape it draws. What has
+            // no coordinates of its own maps to itself again, without end; the
+            // hit test resolves it.
+            if crate::geometry::transformed::keeps_its_operation(&t.child) {
+                let seen = !t.child.locked() && t.child.visibility() != Visibility::Invisible;
+                return seen && predicate(elem, parent_frame);
+            }
             let mapped = crate::geometry::transformed::map_element_geometry(&t.child, &t.matrix);
             let own_frame = compose_selection_frame(parent_frame, elem.transform().copied());
             return selectable_unit_hits(&mapped, vis, own_frame, predicate);

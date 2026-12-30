@@ -3059,27 +3059,28 @@ private func blobBrushArcLengthSubsample(
 
 /// Build the swept region from buffer points and tip params.
 /// Subsamples the buffer at ½ × min tip dimension, places an oval
-/// at each sample, and unions all ovals via booleanUnion.
-private func blobBrushSweepRegion(
+/// at each sample, and unites the ovals, neighbours first, so that a
+/// long stroke does not read all of its area again at every oval.
+func blobBrushSweepRegion(
     _ points: [(Double, Double)],
     tip: (Double, Double, Double)
 ) -> BoolPolygonSet {
+    unionOfNeighbours(blobBrushSweepOvals(points, tip: tip), booleanUnion)
+}
+
+/// The ovals of `blobBrushSweepRegion`, in the order of the stroke.
+func blobBrushSweepOvals(
+    _ points: [(Double, Double)],
+    tip: (Double, Double, Double)
+) -> [BoolPolygonSet] {
     let (size, angle, roundness) = tip
     let minDim = min(size, size * roundness / 100.0)
     let spacing = max(minDim * 0.5, 0.5)
     let samples = blobBrushArcLengthSubsample(points, spacing: spacing)
-    var region: BoolPolygonSet = []
-    for (cx, cy) in samples {
-        let oval: BoolPolygonSet = [blobBrushOvalRing(
-            cx: cx, cy: cy,
-            size: size, angleDeg: angle, roundnessPct: roundness)]
-        if region.isEmpty {
-            region = oval
-        } else {
-            region = booleanUnion(region, oval)
-        }
+    return samples.map { cx, cy in
+        [blobBrushOvalRing(cx: cx, cy: cy,
+                           size: size, angleDeg: angle, roundnessPct: roundness)]
     }
-    return region
 }
 
 /// The drag a painted blob follows: `points` smoothed by the curve fitter, with
