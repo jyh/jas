@@ -46,5 +46,48 @@
     "expected_json": "remove_brush_from_selection_after_apply_restores_the_path_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "remove_a_brush_with_settings_is_one_step",
+    "setup_svg": "corner_path_brushed.svg",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "remove_brush_from_selection",
+        "params": {}
+      }
+    ],
+    "expected_json": "remove_a_brush_with_settings_is_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false,
+    "expected_undo_steps": 1
+  },
+  {
+    "name": "another_brush_over_one_with_settings_is_one_step",
+    "setup_svg": "corner_path_brushed.svg",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "apply_brush_to_selection",
+        "params": {
+          "library": "default_brushes",
+          "brush_slug": "oval_5pt"
+        }
+      }
+    ],
+    "expected_json": "another_brush_over_one_with_settings_is_one_step_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false,
+    "expected_undo_steps": 1
   }
 ]

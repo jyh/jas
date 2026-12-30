@@ -15,7 +15,7 @@ import zlib
 import msgpack
 
 from document.document import (
-    Document, ElementSelection, SortedCps,
+    Document, ElementSelection, Selection, SortedCps,
     _SelectionAll, _SelectionPartial,
 )
 import dataclasses
@@ -618,7 +618,9 @@ def _pack_element_base(elem: Element) -> list:
     raise ValueError(f"Unknown element type: {type(elem)}")
 
 
-def _pack_selection(sel: frozenset[ElementSelection]) -> list:
+def _pack_selection(sel: Selection) -> list:
+    """The entries in the order in which they were chosen: it decides ties in
+    Align and which element the panels show, so a reload keeps it."""
     entries = []
     for es in sel:
         if isinstance(es.kind, _SelectionAll):
@@ -627,9 +629,8 @@ def _pack_selection(sel: frozenset[ElementSelection]) -> list:
             kind = [1] + list(es.kind.cps)
         else:
             raise ValueError(f"Unknown selection kind: {type(es.kind)}")
-        entries.append((list(es.path), kind))
-    entries.sort(key=lambda e: e[0])
-    return [list(e) for e in entries]
+        entries.append([list(es.path), kind])
+    return entries
 
 
 def _pack_document(doc: Document) -> list:
@@ -977,7 +978,7 @@ def _unpack_element_body(arr: list) -> Element:
     raise ValueError(f"Unknown element tag: {tag}")
 
 
-def _unpack_selection(arr: list) -> frozenset[ElementSelection]:
+def _unpack_selection(arr: list) -> Selection:
     entries = []
     for item in arr:
         path = tuple(item[0])
@@ -987,7 +988,7 @@ def _unpack_selection(arr: list) -> frozenset[ElementSelection]:
         else:
             kind = _SelectionPartial(SortedCps.from_iter(kind_val[1:]))
         entries.append(ElementSelection(path=path, kind=kind))
-    return frozenset(entries)
+    return Selection(entries)
 
 
 def _unpack_document(arr: list) -> Document:

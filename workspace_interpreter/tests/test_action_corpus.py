@@ -23,8 +23,8 @@ every case into exactly one of four outcomes:
   ``get_panel_state(panel_id)``), ``expected_panel_state`` (subset of
   ``eval_context()["state"]``), ``expected_view`` (exact float comparison of
   ``zoom_level`` / ``view_offset_x`` / ``view_offset_y`` on the held Model),
-  ``expected_can_undo``, and ``expected_can_redo`` (from the store's held
-  Model). Every mismatch must be
+  ``expected_can_undo``, ``expected_can_redo`` and ``expected_undo_steps``
+  (from the store's held Model). Every mismatch must be
   listed in ``REFERENCE_ORACLE_DIFFERS`` as ``(file, case_name, key)`` (a
   two-sided check: unlisted mismatches, listed entries that now match,
   nonexistent cases, and entries whose case is not EQUAL all fail).
@@ -160,7 +160,7 @@ REFERENCE_DIFFERS: set[tuple[str, str]] = set()
 # Known non-document oracle divergences on EQUAL cases, keyed by
 # (fixture_name, case_name, oracle_key) where oracle_key is one of
 # expected_dialog, expected_panel_scope, expected_panel_state, expected_view,
-# expected_can_undo, expected_can_redo. Two-sided check: any unlisted
+# expected_can_undo, expected_can_redo, expected_undo_steps. Two-sided check: any unlisted
 # mismatch fails, and any listed entry that matches, names a nonexistent
 # case, or names a case that is not EQUAL fails as stale.
 REFERENCE_ORACLE_DIFFERS: set[tuple[str, str, str]] = set()
@@ -172,6 +172,7 @@ _COMPARED_ORACLE_KEYS = (
     "expected_view",
     "expected_can_undo",
     "expected_can_redo",
+    "expected_undo_steps",
 )
 
 _DIALOG_OR_PANEL_ORACLE_KEYS = (
@@ -386,6 +387,17 @@ def _compare_oracles(tc: dict, store: StateStore) -> dict[str, str]:
                 mismatches["expected_can_redo"] = (
                     f"can_redo is {got!r}, expected {want!r}"
                 )
+
+    if "expected_undo_steps" in tc:  # last, for counting undoes them
+        model = store._held_model()
+        steps = 0
+        while model.can_undo:
+            model.undo()
+            steps += 1
+        if steps != tc["expected_undo_steps"]:
+            mismatches["expected_undo_steps"] = (
+                f"{steps} undo steps, expected {tc['expected_undo_steps']}"
+            )
 
     return mismatches
 

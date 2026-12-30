@@ -172,7 +172,7 @@ The checks run `parent_path`, then `element`. The form of `element` is **not** t
 - Then `index`: it counts the parent's children **that are not themselves being moved**, and says before which of them the moved ones land. A number greater than their count is a `MissingTarget`.
 - The order among the moved ones is that of the document, whatever the order in `paths`. A path named twice counts once; one that lies inside another moved one travels inside it.
 - A path into a live element of kind `transformed`, however deep, means the whole live element, the outermost.
-- Moved elements keep their place on the page, their selection, and everything else. A locked element may be moved, and out of a locked parent.
+- Moved elements keep their place on the page, their selection, and everything else. One that comes into a selected container is selected with it and has no entry of its own any more. A locked element may be moved, and out of a locked parent.
 
 **`wrap_in_group`** `paths`, (`id`). Puts the elements into one new group.
 

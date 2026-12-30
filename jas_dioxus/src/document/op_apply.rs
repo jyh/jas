@@ -1079,7 +1079,8 @@ fn move_elements_remap(
 /// Carry `old_doc.selection` and `old_doc.selected_layer` onto `new_doc` via
 /// `remap`: surviving selected elements keep their new paths, deleted ones
 /// leave the selection, and `selected_layer` tracks its top-level layer
-/// (clamped if that layer was deleted). Returns `(updated_doc, remap)`.
+/// (clamped if that layer was deleted). What has come into a selected container
+/// is selected with it and loses its own entry. Returns `(updated_doc, remap)`.
 pub fn remap_selection_and_layer(
     old_doc: &crate::document::document::Document,
     mut new_doc: crate::document::document::Document,
@@ -1093,6 +1094,7 @@ pub fn remap_selection_and_layer(
             remap.map_path(&es.path).map(|path| ElementSelection { path, kind: es.kind.clone() })
         })
         .collect();
+    crate::document::document::outermost(&mut new_doc.selection);
     new_doc.selected_layer = if new_doc.layers.is_empty() {
         0
     } else {

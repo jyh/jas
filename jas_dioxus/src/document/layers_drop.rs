@@ -120,7 +120,8 @@ pub fn landing(doc: &Document, dragged: &[ElementPath], row: &ElementPath, at: f
 /// document as it stands before the move. `index` counts the children of
 /// `parent` that do not move, 0 at the bottom. An element named beside its own
 /// container travels inside it. The selection keeps its elements at their new
-/// paths, and new shapes go into the layer they went into before, or into the
+/// paths, except those that have come into a selected container and are
+/// selected with it. New shapes go into the layer they went into before, or into the
 /// top-level layer that holds it now. Twins: JasSwift `LayersPanel.moved`, the reference's
 /// `apply_move_elements`; the cases are `operations/move_elements.json`.
 pub fn moved(doc: &Document, paths: &[ElementPath], parent: &ElementPath, index: usize) -> Move {
@@ -176,6 +177,7 @@ pub fn moved(doc: &Document, paths: &[ElementPath], parent: &ElementPath, index:
     let mut out = super::keep_place::keep_place_from_moves(doc, out, &moves);
     out.selection = doc.selection.iter()
         .map(|es| ElementSelection { path: after(&es.path), kind: es.kind.clone() }).collect();
+    super::document::outermost(&mut out.selection);
     out.selected_layer = after(&vec![doc.selected_layer])[0];
     Move::Moved(out, landed)
 }
