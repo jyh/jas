@@ -271,11 +271,20 @@ impl Side {
         go(self, eps, 12, out)
     }
 
+    /// The two halves, for a search that goes on in them. The box of a half is
+    /// at most 7/8 as wide and as high as that of the whole. None where it is
+    /// not smaller: the numbers are so large that none lies between two
+    /// neighbours, or are none, and the search would not end.
+    fn halves(&self) -> Option<(Side, Side)> {
+        let (u, v) = self.split(0.5);
+        let most = 0.9 * self.hull().size();
+        let smaller = |s: &Side| s.hull().size() <= most;
+        (most.is_finite() && smaller(&u) && smaller(&v)).then_some((u, v))
+    }
+
     /// Whether a point of the side lies nearer than `r` to `p`.
     pub fn is_near(&self, p: Pt, r: f64) -> bool {
-        // Asked so that a number that is not one ends the search too.
-        let near = self.hull().from(p) < r;
-        if !near {
+        if self.hull().from(p) >= r {
             return false;
         }
         match self.h {
@@ -287,12 +296,7 @@ impl Side {
                 if self.hull().size() < 0.01 * r {
                     return false;
                 }
-                let (u, v) = self.split(0.5);
-                // Among huge numbers there may be none between two neighbours.
-                if u == *self || v == *self {
-                    return false;
-                }
-                u.is_near(p, r) || v.is_near(p, r)
+                self.halves().is_some_and(|(u, v)| u.is_near(p, r) || v.is_near(p, r))
             }
         }
     }
@@ -321,14 +325,14 @@ impl Side {
             if hull.from(p) >= r {
                 return;
             }
-            if hull.size() < 0.5 * r || t1 - t0 < 1e-9 {
+            let ends = hull.size() < 0.5 * r || t1 - t0 < 1e-9;
+            let Some((u, v)) = (if ends { None } else { s.halves() }) else {
                 match spans.last_mut() {
                     Some(l) if l.1 == t0 => l.1 = t1,
                     _ => spans.push((t0, t1)),
                 }
                 return;
-            }
-            let (u, v) = s.split(0.5);
+            };
             let m = 0.5 * (t0 + t1);
             go(&u, t0, m, p, r, spans);
             go(&v, m, t1, p, r, spans);
@@ -374,11 +378,10 @@ impl Side {
         let Some((h, k)) = self.h else { return r };
         let to = |p: Pt, q: Pt| (q.0 - p.0, q.1 - p.1);
         let dot = |v: Pt, w: Pt| v.0 * w.0 + v.1 * w.1;
-        let chord = to(self.a, self.b);
-        // All on the way from end to end: it never comes back. A leg that is
-        // square to the way, or no way at all, says nothing.
-        let onward = |v: &Pt| *v == (0.0, 0.0) || dot(*v, chord) > 0.0;
-        if chord != (0.0, 0.0) && [to(self.a, h), to(h, k), to(k, self.b)].iter().all(onward) {
+        // The speed is everywhere a mean of the three legs. Where no two of them
+        // go against each other, no two speeds do, and it never comes back.
+        let (u, v, w) = (to(self.a, h), to(h, k), to(k, self.b));
+        if dot(u, v) >= 0.0 && dot(v, w) >= 0.0 && dot(u, w) >= 0.0 {
             return r;
         }
         let (p, way) = (self.at(t), self.speed(t));
@@ -913,6 +916,26 @@ mod tests {
         assert!(!Side::curve((a, a), (b, a), (b, b), (b, b)).is_near((b, a), 0.01));
     }
 
+    /// Here the halves are two curves by turns, each a half of the other.
+    #[test]
+    fn the_search_near_a_curve_ends_where_two_halves_take_turns() {
+        let a = 2.0_f64.powi(56);
+        let (b, c) = (a + 16.0, a + 32.0);
+        let s = Side::curve((a, 0.0), (b, 0.001), (c, 0.0), (c, 0.0));
+        assert!(!s.is_near((b, 0.0), 0.01));
+        assert!(s.nearest((b, 0.0), 0.01).len() < 2);
+    }
+
+    /// Numbers whose sum is too large for a number, and what is not a number.
+    #[test]
+    fn the_search_near_a_curve_ends_with_what_is_not_a_number() {
+        for x in [1.7e308, f64::INFINITY, f64::NAN] {
+            let s = Side::curve((-x, 0.0), (x, x), (x, -x), (x, 0.0));
+            assert!(!s.is_near((3.0, 0.0), 0.01), "{x}");
+            assert!(s.nearest((3.0, 0.0), 0.01).is_empty(), "{x}");
+        }
+    }
+
     /// Curves that come back beside themselves: a loop from a place to the same
     /// place, and a hairpin whose legs are square to its chord.
     #[test]
@@ -921,6 +944,9 @@ mod tests {
         assert!(pin.own_room(0.1, 0.015) < 0.01, "{}", pin.own_room(0.1, 0.015));
         let drop = Side::curve((0.0, 0.0), (0.001, 100.0), (-0.001, 100.0), (0.0, 0.0));
         assert!(drop.own_room(0.1, 0.015) < 0.01, "{}", drop.own_room(0.1, 0.015));
+        // Every leg goes on along the chord, and yet the last comes back.
+        let lean = Side::curve((0.0, 0.0), (0.0001, 100.0), (0.0002, 100.0), (0.0003, 0.0));
+        assert!(lean.own_room(0.1, 0.015) < 0.01, "{}", lean.own_room(0.1, 0.015));
         let quarter = Side::curve((0.0, -50.0), (27.6, -50.0), (50.0, -27.6), (50.0, 0.0));
         assert_eq!(quarter.own_room(0.4, 0.015), 0.015);
     }
