@@ -1213,8 +1213,15 @@ class StateStore:
         if doc.layers and doc.layers[min(doc.selected_layer, len(doc.layers) - 1)].locked:
             return
         ops = place_instance_ops(doc, master_id if isinstance(master_id, str) else None)
-        for op in (ops + [{"op": "move_selection", "dx": offset, "dy": offset}]) if ops else []:
+        if not ops:
+            return
+        for op in ops:
             self.apply_op(op)
+        # The move is for the reference alone, where the placing selected it.
+        doc = self._held_model().document
+        placed = [doc.get_element_opt(es.path) for es in doc.selection]
+        if len(placed) == 1 and getattr(placed[0], "id", None) == ops[0]["ref_id"]:
+            self.apply_op({"op": "move_selection", "dx": offset, "dy": offset})
 
     def place_concept_instance(self, concept_id) -> None:
         """The Concepts panel's Place Instance on the store's document: the op

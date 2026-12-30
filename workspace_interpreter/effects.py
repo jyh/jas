@@ -1200,9 +1200,9 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
     # names (`panel.selected_symbol`), appended, selected and moved by offset. StateStore.place_instance.
     if "doc.place_instance" in effect:
         spec = effect["doc.place_instance"]
-        if isinstance(spec, dict):
+        if isinstance(spec, dict) and isinstance(spec.get("offset"), (int, float)):
             master = evaluate(str(spec.get("master", "")), store.eval_context(ctx))
-            store.place_instance(master.value if isinstance(master.value, str) else None, spec["offset"])
+            store.place_instance(master.value if isinstance(master.value, str) else None, float(spec["offset"]))
         return None
 
     # doc.place_concept_instance: { concept: <expr> } — the Concepts panel's

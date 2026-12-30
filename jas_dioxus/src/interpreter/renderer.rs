@@ -15099,9 +15099,9 @@ mod tests {
         let Some(Element::Layer(le)) = model.document().get_element(&vec![0, 0]).cloned() else { panic!("a layer") };
         assert_eq!((le.name(), le.common.locked, le.common.visibility, le.color.as_deref()),
                    ("Renamed", true, Visibility::Outline, Some("#112233")));
+        assert_eq!(model.document().layers[0].common(), &outer, "the outer layer is left alone");
         model.undo();
         assert_eq!(model.document().get_element(&vec![0, 0]).unwrap().common().name.as_deref(), Some("Inner"), "one undo step");
-        assert_eq!(tab_layer(&st, 0).common, outer, "the outer layer is left alone");
     }
 
     /// Bug 30: a new layer goes directly above the TOPMOST selected top layer.
