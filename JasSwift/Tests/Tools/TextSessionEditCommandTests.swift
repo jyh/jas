@@ -14,7 +14,7 @@ import Testing
 private func context(_ model: Model) -> ToolContext {
     ToolContext(model: model, controller: Controller(model: model),
                 hitTestSelection: { _ in false }, hitTestHandle: { _ in nil }, hitTestText: { _ in nil },
-                hitTestPathCurve: { x, y in hitTestPathCurve(in: model.document, x: x, y: y) }, requestUpdate: {}, drawElementOverlay: { _, _, _ in })
+                hitTestPathCurve: { x, y in hitTestPathCurve(in: model.document, x: x, y: y, zoom: model.zoomLevel) }, requestUpdate: {}, drawElementOverlay: { _, _, _ in })
 }
 
 private func texts(_ model: Model) -> [String] {
@@ -400,6 +400,25 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
 
 // MARK: - Row 535 (TYPE_TOOL.md, What a click opens)
 
+/// A press and a release 4 pixels of the screen apart are a click, more a drag,
+/// at every zoom (TYPE_TOOL.md): 3 points at 400 % are 12 pixels, 12 points at
+/// 25 % are 3. Mirrors Rust `a_drag_is_told_from_a_click_by_pixels`.
+@Test @MainActor func aDragIsToldFromAClickByPixels() {
+    for (zoom, by, isDrag) in [(1.0, 3.0, false), (1.0, 12.0, true), (4.0, 3.0, true), (0.25, 12.0, false)] {
+        func after(_ tool: any CanvasTool, _ key: String?) -> [Element] {
+            let model = Model(), ctx = context(model)
+            model.zoomLevel = zoom; model.viewOffsetX = 0; model.viewOffsetY = 0
+            drag(tool, ctx, (50 * zoom, 50 * zoom), ((50 + by) * zoom, (50 + by) * zoom))
+            if let key { _ = tool.onKeyEvent(ctx, key, KeyMods()) }
+            return model.document.layers[0].children
+        }
+        if case .text(let t)? = after(TypeTool(), "Z").last {
+            #expect((t.width > 0) == isDrag, "Type, \(by) points at \(zoom): an area")
+        } else { Issue.record("no text at \(zoom)") }
+        #expect((after(TypeOnPathTool(), nil).count == 1) == isDrag, "Type on a Path, \(by) points at \(zoom): a path is drawn")
+    }
+}
+
 /// `text_session/opening.json`, for both type tools. Rust's reader is in
 /// `type_tool.rs`.
 @Test @MainActor func aClickOpensTheTextItCanTypeIn() throws {
@@ -438,7 +457,9 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
             return false
         }
         #expect(kept, "\(c["name"] ?? ""): wore \(was), wears \(now)")
-        #expect(model.document.layers.flatMap { $0.children.flatMap(letters) } == (c["after"] as? [String]),
+        // The reach is in pixels of the screen, so half as far at 200 %.
+        let after = (view.zoom == 2 ? c["after_at_200_percent"] : nil) ?? c["after"]
+        #expect(model.document.layers.flatMap { $0.children.flatMap(letters) } == (after as? [String]),
                 "\(c["tool"] ?? "") \(c["name"] ?? "") at \(view.zoom)")
     }
 }

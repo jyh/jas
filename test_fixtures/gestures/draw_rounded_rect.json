@@ -1,14 +1,6 @@
 [
-  {
-    "name": "draw_rounded_rect",
-    "setup_svg": "circle_basic.svg",
-    "tool": "rounded_rect",
-    "events": [
-      {"kind": "press", "x": 10, "y": 20},
-      {"kind": "move", "x": 110, "y": 70, "dragging": true},
-      {"kind": "release", "x": 110, "y": 70}
-    ],
-    "expected_json": "draw_rounded_rect_expected.json",
-    "expected_can_undo": true
-  }
+  {"name": "draw_rounded_rect", "setup_svg": "circle_basic.svg", "tool": "rounded_rect", "events": [{"kind": "press", "x": 10, "y": 20}, {"kind": "move", "x": 110, "y": 70, "dragging": true}, {"kind": "release", "x": 110, "y": 70}], "expected_json": "draw_rounded_rect_expected.json", "expected_can_undo": true},
+  {"name": "draw_rounded_rect_shift_constrains_to_a_square", "setup_svg": "circle_basic.svg", "tool": "rounded_rect", "events": [{"kind": "press", "x": 10, "y": 20}, {"kind": "move", "x": 110, "y": 70, "dragging": true, "shift": true}, {"kind": "release", "x": 110, "y": 70, "shift": true}], "expected_json": "draw_rounded_rect_shift_expected.json", "expected_can_undo": true},
+  {"name": "draw_rounded_rect_shift_up_left_drag_keeps_the_anchor", "setup_svg": "circle_basic.svg", "tool": "rounded_rect", "events": [{"kind": "press", "x": 210, "y": 220}, {"kind": "move", "x": 110, "y": 170, "dragging": true, "shift": true}, {"kind": "release", "x": 110, "y": 170, "shift": true}], "expected_json": "draw_rounded_rect_shift_up_left_expected.json", "expected_can_undo": true},
+  {"name": "draw_rounded_rect_shift_zoomed_is_a_square_at_non_dyadic_zoom", "setup_svg": "circle_basic.svg", "tool": "rounded_rect", "view": {"zoom_level": 1.5, "view_offset_x": 0.0, "view_offset_y": 0.0, "viewport_w": 800.0, "viewport_h": 600.0}, "events": [{"kind": "press", "x": 30, "y": 50}, {"kind": "move", "x": 120, "y": 95, "dragging": true, "shift": true}, {"kind": "release", "x": 120, "y": 95, "shift": true}], "expected_json": "draw_rounded_rect_shift_zoomed_expected.json", "expected_exact": {"path": [0, 1], "fields": {"width": 60.0, "height": 60.0}}, "expected_can_undo": true}
 ]

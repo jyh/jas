@@ -12,8 +12,14 @@ use std::f64::consts::PI;
 use crate::geometry::element::{is_closed_shape, Element, FillRule, PathCommand, StrokeAlign, Transform, Visibility};
 use crate::geometry::live::{resolved_rings, ElementResolver, LiveVariant, Within};
 
-/// How far from a painted edge a click still hits, in document units.
+/// How far from a painted edge a click still hits, in pixels of the screen.
 pub(crate) const HIT_TOLERANCE: f64 = 3.0;
+
+/// [`HIT_TOLERANCE`] in document units, for the view the document is
+/// registered with (`doc_primitives::register_document_at`).
+fn tolerance() -> f64 {
+    HIT_TOLERANCE / super::doc_primitives::current_zoom()
+}
 
 /// Line segments per Bezier segment; the path flattener's own count.
 const CURVE_STEPS: usize = 20;
@@ -160,7 +166,7 @@ fn dist_to_transformed_segment(
 
 /// Document-space distance from `(dx, dy)` to `t(polylines)` expanded in local
 /// coordinates by stroke reach `r`; infinite where it is more than
-/// `HIT_TOLERANCE` by the bare line and the widest that `t` makes the stroke
+/// [`tolerance`] by the bare line and the widest that `t` makes the stroke
 /// (an ellipse is asked by bisection, too dear for every segment of a drawing).
 fn dist_to_transformed_outline(
     dx: f64, dy: f64, lx: f64, ly: f64,
@@ -176,7 +182,7 @@ fn dist_to_transformed_outline(
             let (ax, ay) = pts[i];
             let (bx, by) = pts[(i + 1) % n];
             let ((pax, pay), (pbx, pby)) = (t.apply_point(ax, ay), t.apply_point(bx, by));
-            if dist_to_segment(dx, dy, pax, pay, pbx, pby) > widest + HIT_TOLERANCE {
+            if dist_to_segment(dx, dy, pax, pay, pbx, pby) > widest + tolerance() {
                 continue;
             }
             best = best.min(dist_to_transformed_segment(dx, dy, lx, ly, ax, ay, bx, by, t, r));
@@ -414,8 +420,8 @@ fn leaf_painted_hit_with(
     };
     if outline_mode {
         return match leaf_to_doc.as_ref() {
-            Some(t) => dist_to_transformed_outline(doc_x, doc_y, px, py, &outline, t, 0.0) <= HIT_TOLERANCE,
-            None => dist_to_outline(px, py, &outline) <= HIT_TOLERANCE,
+            Some(t) => dist_to_transformed_outline(doc_x, doc_y, px, py, &outline, t, 0.0) <= tolerance(),
+            None => dist_to_outline(px, py, &outline) <= tolerance(),
         };
     }
     let has_fill = elem.fill().is_some() || elem.fill_gradient().is_some();
@@ -425,8 +431,8 @@ fn leaf_painted_hit_with(
     if let Some(s) = elem.stroke() {
         let reach = if s.on(is_closed_shape(elem)) == StrokeAlign::Center { s.width / 2.0 } else { s.width };
         return match leaf_to_doc.as_ref() {
-            Some(t) => dist_to_transformed_outline(doc_x, doc_y, px, py, &outline, t, reach) <= HIT_TOLERANCE,
-            None => dist_to_outline(px, py, &outline) <= reach + HIT_TOLERANCE,
+            Some(t) => dist_to_transformed_outline(doc_x, doc_y, px, py, &outline, t, reach) <= tolerance(),
+            None => dist_to_outline(px, py, &outline) <= reach + tolerance(),
         };
     }
     false
@@ -540,7 +546,7 @@ fn deep_hit_in(
 #[cfg(test)]
 mod tests {
     use crate::geometry::test_json::test_json_to_document;
-    use crate::interpreter::doc_primitives::{hit_test, hit_test_deep, register_document};
+    use crate::interpreter::doc_primitives::{hit_test, hit_test_deep, register_document, register_document_at};
     use crate::interpreter::expr_types::Value;
 
     /// Replays `test_fixtures/algorithms/painted_hit.json`, the corpus the
@@ -559,7 +565,7 @@ mod tests {
             let doc = test_json_to_document(&case["document"].to_string());
             let (x, y) = (case["x"].as_f64().unwrap(), case["y"].as_f64().unwrap());
             let got = {
-                let _g = register_document(doc);
+                let _g = register_document_at(doc, case["zoom"].as_f64().unwrap_or(1.0));
                 if case["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) }
             };
             let expect = match case["expect"].as_array() {

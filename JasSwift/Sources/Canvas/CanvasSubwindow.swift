@@ -4302,7 +4302,7 @@ class CanvasNSView: NSView {
     }
 
     private func hitTestPathCurve(_ x: Double, _ y: Double) -> (ElementPath, Element)? {
-        JasLib.hitTestPathCurve(in: document, x: x, y: y)
+        JasLib.hitTestPathCurve(in: document, x: x, y: y, zoom: toolContext?.model.zoomLevel ?? 1)
     }
 
     // MARK: - Event dispatch
@@ -5046,11 +5046,12 @@ public enum CanvasCursor {
 /// converted unseen. `CanvasNSView` injects this into `ToolContext` as the
 /// `hitTestPathCurve` closure; it is a free function so a test binds the
 /// production walk, not one of its own. Rust `hit_test_path_curve`.
-func hitTestPathCurve(in document: Document, x: Double, y: Double) -> (ElementPath, Element)? {
-    topElementToOpen(document, x, y) { e, path, _, _ in
+func hitTestPathCurve(in document: Document, x: Double, y: Double, zoom: Double = 1) -> (ElementPath, Element)? {
+    let reach = (Double(hitRadius) + 2) / zoom
+    return topElementToOpen(document, x, y) { e, path, _, _ in
         switch e {
-        case .path(let v): return distanceToCurve(document, path, v.d, x, y) <= hitRadius + 2
-        case .textPath(let v): return distanceToCurve(document, path, v.d, x, y) <= hitRadius + 2
+        case .path(let v): return distanceToCurve(document, path, v.d, x, y) <= reach
+        case .textPath(let v): return distanceToCurve(document, path, v.d, x, y) <= reach
         default: return false
         }
     }

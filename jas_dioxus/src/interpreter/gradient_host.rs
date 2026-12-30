@@ -434,7 +434,7 @@ pub const PICKING_KEY: &str = "gradient_stop_picking";
 pub fn stop_colour_at(model: &Model, x: f64, y: f64, fill_on_top: bool) -> Option<String> {
     let zoom = model.zoom_level;
     let (doc_x, doc_y) = ((x - model.view_offset_x) / zoom, (y - model.view_offset_y) / zoom);
-    let _doc = crate::interpreter::doc_primitives::register_document(model.document().clone());
+    let _doc = crate::interpreter::doc_primitives::register_document_at(model.document().clone(), zoom);
     let crate::interpreter::expr_types::Value::Path(path) =
         crate::interpreter::doc_primitives::hit_test_deep(doc_x, doc_y) else { return None };
     let e = model.document().get_element(&path)?;

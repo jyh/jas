@@ -2,8 +2,8 @@
 #
 # Three interactions, all committed on mouseup:
 #   - Click on a smooth anchor → convert to corner (collapse handles).
-#   - Drag on a corner anchor → convert to smooth with handles at
-#     the release position.
+#   - Drag from a corner anchor, or from a smooth one → smooth, with
+#     handles at the release position.
 #   - Drag on a bezier control handle → move that handle
 #     independently (cusp).
 #
@@ -58,7 +58,7 @@ handlers:
     - "doc.path.probe_anchor_hit":
         x: "event.doc_x"
         y: "event.doc_y"
-        hit_radius: "8"
+        hit_radius: "8 / active_document.zoom_level"
     - set: { tool.anchor_point.press_x: "event.doc_x" }
     - set: { tool.anchor_point.press_y: "event.doc_y" }
 

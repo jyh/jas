@@ -27,8 +27,8 @@ Alt at release is ignored.
 - **Press** — snapshots the document, clears the paintbrush point
   buffer, pushes the press point. If Option/Alt is held, there is a
   non-empty selection, `paintbrush_edit_selected_paths` is on, and
-  the press is within `paintbrush_edit_within` px of a selected
-  Path, enters `edit` mode with that Path as the target. Otherwise
+  the press is within `paintbrush_edit_within` pixels of the screen of
+  a selected Path, enters `edit` mode with that Path as the target. Otherwise
   enters `drawing` mode.
 - **Drag** — pushes each intermediate position into the buffer.
 - **Release** —
@@ -163,8 +163,9 @@ full frame: every ancestor's transform and its own. The start-point
 of step 4 is mapped the same way, so the buffer and the start-point
 share one space. The fit's control points are mapped back through
 the frame's inverse before step 6, so the splice lands in the path's
-own coordinates. `paintbrush_edit_within` and `fit_error` are
-therefore document-space tolerances. A path whose frame is singular
+own coordinates. `fit_error` is therefore a document-space tolerance.
+`paintbrush_edit_within` counts pixels of the screen, so it is divided
+by the zoom before it is compared. A path whose frame is singular
 is never a target, and a splice into one is abandoned.
 
 ### Preservation rules

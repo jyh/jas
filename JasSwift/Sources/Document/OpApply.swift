@@ -2072,6 +2072,10 @@ private func isScaleIdentity(_ sx: Double, _ sy: Double) -> Bool {
 /// the element's existing transform), returning the new document. Honors
 /// `strokeFactor` (scale_strokes) and `corners` (scale_corners). Mirrors Rust
 /// `op_apply::compose_matrix_over_paths`.
+///
+/// `matrix` is a matrix of the PAGE. An element's own transform is read in its
+/// parent's frame, so inside a transformed group or layer it is taken into that
+/// frame first (`pageMatrixInParent`): the artwork turns where it is seen.
 func composeMatrixOverPaths(
     _ doc: Document, _ paths: [ElementPath], _ matrix: Transform,
     strokeFactor: Double?, corners: (Double, Double)?
@@ -2080,12 +2084,22 @@ func composeMatrixOverPaths(
     for path in paths {
         guard newDoc.tryGetElement(path) != nil else { continue }
         let elem = newDoc.getElement(path)
-        var newElem = elem.withTransformPremultiplied(matrix)
+        var newElem = elem.withTransformPremultiplied(pageMatrixInParent(doc, path, matrix))
         if let f = strokeFactor { newElem = scaleElemStrokeWidth(newElem, f) }
         if let (sxAbs, syAbs) = corners { newElem = scaleElemCorners(newElem, sxAbs, syAbs) }
         newDoc = newDoc.replaceElement(path, with: newElem)
     }
     return newDoc
+}
+
+/// `matrix`, which acts on the PAGE, as it acts in the frame of `path`'s parent:
+/// `P⁻¹ · matrix · P`, `P` the transforms of the groups and layer around it. With
+/// no transform around it, or one that cannot be undone, `matrix` itself.
+/// Twin: Rust `op_apply::page_matrix_in_parent`.
+func pageMatrixInParent(_ doc: Document, _ path: ElementPath, _ matrix: Transform) -> Transform {
+    guard let p = accumulatedTransform(doc, path, includeOwn: false),
+          let inv = p.inverse() else { return matrix }
+    return inv.multiply(matrix.multiply(p))
 }
 
 /// ROUTE 4 SLICE 5: apply a scale by WRAPPING each element at `paths` in a
@@ -2113,6 +2127,7 @@ func wrapScaleOverPathsWithRemap(
     var steps: [PathRemap] = []
     for path in targets {
         guard let elem = newDoc.tryGetElement(path) else { continue }
+        let matrix = pageMatrixInParent(doc, path, matrix)
         let wrapped: Element
         if case .live(.transformed(var t)) = elem, t.scaleStrokes == scaleStrokes,
            // A linked mask scales with the element, so wrap outside both.

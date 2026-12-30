@@ -103,9 +103,10 @@ impl TypeOnPathTool {
     /// hidden path would be converted unseen. Swift `hitTestPathCurve(in:x:y:)`.
     fn hit_test_path_curve(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, Element)> {
         let doc = model.document();
+        let reach = (HIT_RADIUS + 2.0) / model.zoom_level;
         top_element_to_open(doc, x, y, &|e, path, _, _| {
             let (Element::Path(PathElem { d, .. }) | Element::TextPath(TextPathElem { d, .. })) = e else { return None };
-            (distance_to_curve(doc, path, d, x, y) <= HIT_RADIUS + 2.0).then(|| e.clone())
+            (distance_to_curve(doc, path, d, x, y) <= reach).then(|| e.clone())
         })
     }
 
@@ -258,15 +259,14 @@ impl TypeOnPathTool {
 
     fn find_offset_handle(model: &Model, x: f64, y: f64) -> Option<(Vec<usize>, f64)> {
         let doc = model.document();
+        let reach = (OFFSET_HANDLE_RADIUS + 2.0) / model.zoom_level;
         for es in &doc.selection {
             if let Some(Element::TextPath(e)) = doc.get_element(&es.path)
                 && !e.d.is_empty() {
-                    // Drawn at one size on the page, and pressed there.
+                    // Drawn at one size on the screen, and pressed there.
                     let (hx, hy) = path_point_at_offset(&e.d, e.start_offset);
                     let (hx, hy) = accumulated_transform(doc, &es.path, true).map_or((hx, hy), |m| m.apply_point(hx, hy));
-                    if (x - hx).abs() <= OFFSET_HANDLE_RADIUS + 2.0
-                        && (y - hy).abs() <= OFFSET_HANDLE_RADIUS + 2.0
-                    {
+                    if (x - hx).abs() <= reach && (y - hy).abs() <= reach {
                         return Some((es.path.clone(), e.start_offset));
                     }
                 }
@@ -345,7 +345,7 @@ impl CanvasTool for TypeOnPathTool {
         if let Some(session) = self.session.as_ref() {
             let path = session.current_path();
             let near_elem = matches!(model.document().get_element(&path),
-                Some(Element::TextPath(tp)) if distance_to_curve(model.document(), &path, &tp.d, x, y) <= 20.0);
+                Some(Element::TextPath(tp)) if distance_to_curve(model.document(), &path, &tp.d, x, y) * model.zoom_level <= 20.0);
             if near_elem {
                 let cursor = self.cursor_at(model, x, y);
                 let s = self.session.as_mut().unwrap();
@@ -438,7 +438,7 @@ impl CanvasTool for TypeOnPathTool {
                 let dx = x - sx;
                 let dy = y - sy;
                 let dist = (dx * dx + dy * dy).sqrt();
-                if dist > DRAG_THRESHOLD {
+                if dist * model.zoom_level > DRAG_THRESHOLD {
                     let nx = -dy / dist;
                     let ny = dx / dist;
                     let mx = (sx + x) / 2.0;
@@ -499,7 +499,7 @@ impl CanvasTool for TypeOnPathTool {
             } => {
                 let w = (x - start_x).abs();
                 let h = (y - start_y).abs();
-                if w <= DRAG_THRESHOLD && h <= DRAG_THRESHOLD {
+                if w.max(h) * model.zoom_level <= DRAG_THRESHOLD {
                     // Click without drag on empty: do nothing (user must
                     // either drag a curve or click an existing path).
                     return;
@@ -740,7 +740,7 @@ impl CanvasTool for TypeOnPathTool {
                 } else { e.start_offset };
                 let (hx, hy) = path_point_at_offset(&e.d, offset);
                 let (hx, hy) = frame.map_or((hx, hy), |t| t.apply_point(hx, hy));
-                let r = OFFSET_HANDLE_RADIUS;
+                let r = OFFSET_HANDLE_RADIUS * inv_zoom;
                 ctx.set_stroke_style_str("rgb(255,140,0)");
                 ctx.set_line_width(1.5 * inv_zoom);
                 ctx.set_fill_style_str("rgb(255,200,80)");

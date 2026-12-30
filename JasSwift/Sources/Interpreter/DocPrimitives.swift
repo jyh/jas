@@ -26,19 +26,19 @@ private let _currentDocumentTLSKey = "JasLib._currentDocument"
 /// (which stores reference types only).
 private final class DocumentBox {
     let doc: Document?
-    init(_ doc: Document?) { self.doc = doc }
+    let zoom: Double
+    init(_ doc: Document?, zoom: Double) { self.doc = doc; self.zoom = zoom }
 }
 
-private var _currentDocument: Document? {
-    get {
-        (Thread.current.threadDictionary[_currentDocumentTLSKey]
-            as? DocumentBox)?.doc
-    }
-    set {
-        Thread.current.threadDictionary[_currentDocumentTLSKey] =
-            DocumentBox(newValue)
-    }
+private var _currentBox: DocumentBox? {
+    get { Thread.current.threadDictionary[_currentDocumentTLSKey] as? DocumentBox }
+    set { Thread.current.threadDictionary[_currentDocumentTLSKey] = newValue }
 }
+
+private var _currentDocument: Document? { _currentBox?.doc }
+
+/// The zoom of the registered document's view, 1 when none was named.
+var currentDocumentZoom: Double { _currentBox?.zoom ?? 1 }
 
 /// ARC-managed registration. Save the handle to a `let` local — when
 /// it goes out of scope, `deinit` restores the previously-registered
@@ -46,24 +46,25 @@ private var _currentDocument: Document? {
 /// Registration is thread-local: the prior value captured on `init`
 /// and restored on `deinit` is this thread's prior document.
 final class DocRegistration {
-    private let prior: Document?
+    private let prior: DocumentBox?
 
-    fileprivate init(doc: Document) {
-        self.prior = _currentDocument
-        _currentDocument = doc
+    fileprivate init(doc: Document, zoom: Double) {
+        self.prior = _currentBox
+        _currentBox = DocumentBox(doc, zoom: zoom > 0 ? zoom : 1)
     }
 
     deinit {
-        _currentDocument = self.prior
+        _currentBox = self.prior
     }
 }
 
 /// Install `doc` as the current-dispatch document. Returned handle
 /// MUST be bound to a non-underscore local — `let _ = registerDocument(...)`
 /// would destroy it immediately. Usually called at the start of a
-/// tool dispatch.
-func registerDocument(_ doc: Document) -> DocRegistration {
-    DocRegistration(doc: doc)
+/// tool dispatch. `zoom` is the view's: how near a click must be is a distance
+/// on the screen (`hitTolerance`).
+func registerDocument(_ doc: Document, zoom: Double = 1) -> DocRegistration {
+    DocRegistration(doc: doc, zoom: zoom)
 }
 
 /// Peek at the registered document for use by the primitives below.

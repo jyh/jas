@@ -52,5 +52,6 @@
       {"op": "shear_transform", "angle": 20.0, "axis": "", "axis_angle": 0.0, "rx": 48.0, "ry": 48.0}
     ],
     "expected_json": "transform_shear_empty_axis_expected.json"
-  }
+  },
+  {"_doc": "In a group scaled by 2 and 3 the op's matrix is still the page's: it is taken into the group's frame first.", "name": "shear_in_scaled_group", "setup_svg": "group_scaled_path.svg", "ops": [{"op": "select_path", "path": [0, 0, 0]}, {"op": "shear_transform", "angle": 45.0, "axis": "horizontal", "axis_angle": 0.0, "rx": 120.0, "ry": 75.0}], "expected_json": "transform_shear_in_scaled_group_expected.json"}
 ]

@@ -28,7 +28,8 @@ reference point but never modify the selection. Drag is the
 interactive shear gesture. The tool does not double as a selection
 tool.
 
-- **Plain click on canvas** (mousedown + mouseup with no movement).
+- **Plain click on canvas** (mousedown + mouseup, the pointer no more
+  than 2 pixels of the screen away in either direction, at every zoom).
   Sets `state.transform_reference_point` to the click coordinate
   in document space. The reference-point cross moves there. No
   transform applied.
@@ -160,6 +161,11 @@ For each element in the selection (deduplicated by tree-path
 identity), the affine shear with the given angle and axis around
 the reference point is composed onto the element's `transform`.
 The coordinates of the element stay as they are.
+
+The shear is one of the page. Inside a group or a layer that is itself
+transformed, it is taken into that frame first (`P⁻¹ · M · P`, with `P`
+the transforms around the element), so the artwork is sheared where it is
+seen, about the reference point.
 
 **The axis by its word.** shear_transform knows the axes
 horizontal, vertical and custom; a missing axis is horizontal. Any

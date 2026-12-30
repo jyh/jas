@@ -31,7 +31,7 @@ double-clicking commits the path open.
   smooth anchor is mirrored through the anchor position, giving
   tangent-continuous curves.
 - **Click near the first anchor** (once the buffer has ≥ 2
-  anchors, within 8 px of the first) — closes the path: a
+  anchors, within 8 px of the first on the screen) — closes the path: a
   final CurveTo back to the first anchor plus a ClosePath, then
   clears the buffer and returns to idle.
 - **Escape / Enter** — commits the current in-progress path as
@@ -91,7 +91,7 @@ The `pen_overlay` renderer draws:
 - A dashed preview curve from the last anchor to the current
   cursor while in `placing` mode.
 - An orange close-hit indicator circle on the first anchor
-  when the cursor is within `close_radius` (8 px) and the
+  when the cursor is within `close_radius` (8 px on the screen) and the
   buffer has ≥ 2 anchors.
 
 Style: 1 px blue (`rgb(0, 120, 215)`) for the main geometry,

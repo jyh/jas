@@ -1911,6 +1911,9 @@ pub(crate) mod tests {
         "draw_on_a_locked_or_hidden_layer.json",
         "draw_rect_shift_zoomed.json",
         "draw_rounded_rect.json",
+        "distances_on_the_screen.json",
+        "transforms_where_the_artwork_is_seen.json",
+        "selection_click_and_escape.json",
         "draw_polygon.json",
         "draw_star.json",
         // First SELECTION-family gesture (TESTING_STRATEGY.md §5 rec 4):
@@ -8424,7 +8427,9 @@ pub(crate) mod tests {
         // doc_x/doc_y mirror what pointer_event_payload supplies in the app
         // (here == x/y at the identity view); the move-guard + apply read
         // event.doc_x/doc_y (scale.yaml operates in document space).
+        // The drag threshold is in pixels of the screen, so the view is asked.
         let down_ctx = serde_json::json!({
+            "active_document": { "zoom_level": 1.0 },
             "event": { "x": 0.0, "y": 0.0, "doc_x": 0.0, "doc_y": 0.0, "modifiers": { "alt": false, "shift": false } }
         });
         run_effects(&handler("on_mousedown"), &down_ctx, &mut store,
@@ -8434,6 +8439,7 @@ pub(crate) mod tests {
         // NO journal entry (the preview is the overlay, out-of-band).
         let journal_len_after_down = model.journal().len();
         let move_ctx = serde_json::json!({
+            "active_document": { "zoom_level": 1.0 },
             "event": { "x": 96.0, "y": 96.0, "doc_x": 96.0, "doc_y": 96.0, "modifiers": { "alt": false, "shift": false } }
         });
         run_effects(&handler("on_mousemove"), &move_ctx, &mut store,

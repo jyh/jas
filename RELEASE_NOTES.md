@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-29 — Tools act where the artwork is seen, and Escape undoes all of a drag (every app)
+
+**Affects:** Rotate, Shear and Scale on artwork inside a group or a layer that is itself scaled or turned; the Blob Brush's eraser on a blob that was moved, scaled or turned by a transform; the Selection, Interior Selection, Partial Selection, Rounded Rectangle, Anchor Point, Pen, Paintbrush, Gradient and type tools.
+
+**Before:** in a scaled or turned group, Rotate, Shear and Scale worked in the group's own frame, so the artwork went elsewhere. The eraser compared a moved blob with the numbers under its transform: it left the blob alone where it was seen, and cut it from a place where nothing was drawn. A click on one of several selected shapes left them all selected. Escape in a drag left the selection that the press had made. Shift did nothing for the Rounded Rectangle. A drag from a smooth point only took its handles away. How near is near (a click on a line, the first anchor of a Pen path, a handle) was counted in points, so it was four times as far on the screen at 400 %.
+
+**Now:** the artwork turns, shears, grows and is erased where it is seen. A click on one of several selected shapes selects that one alone. Escape, or another tool, brings back the selection from before the press. Shift draws a square with the Rounded Rectangle too. A drag of more than 3 pixels from a smooth point pulls new handles. Those distances are pixels of the screen at every zoom, also the Paintbrush's "Within" setting.
+
+**Not changed:** what these tools do at 100 % to artwork in no transformed group, but for the clicks, Escape, Shift and the smooth point above. The sizes of the brush tips, of the eraser and of the Smooth tool are still points of the page.
+
+**Pinned by** `test_fixtures/gestures/transforms_where_the_artwork_is_seen.json`, `selection_click_and_escape.json`, `distances_on_the_screen.json`, `draw_rounded_rect.json` and `anchor_point_press_smooth_collapses.json`, the `in_scaled_group` cases of `test_fixtures/operations/transform_*.json`, and `test_fixtures/algorithms/painted_hit.json`.
+
 ## 2026-12-29 — Locked and hidden layers take no new drawing, and hidden rows are left alone (every app)
 
 **Affects:** the drawing tools on a locked or hidden active layer; the Layers panel's commands while a search or a type filter hides selected rows; moves and copies of elements by their ids (a recorded or scripted step).

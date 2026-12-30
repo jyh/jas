@@ -518,6 +518,11 @@ pub struct Model {
     /// `undo_stack` so preview-driven applies don't pollute undo
     /// history. See SCALE_TOOL.md §Preview.
     preview_doc_snapshot: Option<Document>,
+    /// The selection as it stood before a selection tool's press changed it
+    /// (`doc.selection.capture`), for the Escape that takes the gesture back.
+    /// The drag's own document change goes back with its transaction; a
+    /// selection is written outside one, so it needs this.
+    kept_selection: Option<crate::document::document::Selection>,
     /// The document as it stood when a live drag began: taken by
     /// [`Model::begin_live_gesture`] at the gesture's first tick, pushed by the next checkpoint (a
     /// transaction or a `snapshot`) in place of the current document, so the
@@ -581,6 +586,7 @@ impl Default for Model {
             layers_panel_selection: Vec::new(),
             layers_reveal_seen: None,
             preview_doc_snapshot: None,
+            kept_selection: None,
             live_baseline: None,
             pending_proposal: None,
             zoom_level: 1.0,
@@ -651,6 +657,7 @@ impl Model {
             layers_panel_selection: Vec::new(),
             layers_reveal_seen: None,
             preview_doc_snapshot: None,
+            kept_selection: None,
             live_baseline: None,
             pending_proposal: None,
             zoom_level: 1.0,
@@ -1391,6 +1398,23 @@ impl Model {
     /// this so subsequent close_dialog flows do not revert.
     pub fn clear_preview_snapshot(&mut self) {
         self.preview_doc_snapshot = None;
+    }
+
+    /// Keep the selection as it is now, for [`Model::restore_selection`].
+    pub fn capture_selection(&mut self) {
+        self.kept_selection = Some(self.document.selection.clone());
+    }
+
+    /// Select again what [`Model::capture_selection`] kept, less any element
+    /// that is no longer there. Used once: a second call does nothing. No
+    /// undo step, as for every write that only selects.
+    pub fn restore_selection(&mut self) {
+        let Some(kept) = self.kept_selection.take() else { return };
+        let mut doc = self.document.clone();
+        doc.selection = kept.into_iter()
+            .filter(|es| doc.get_element(&es.path).is_some())
+            .collect();
+        self.set_document_unbracketed(doc, NonUndoableIntent::Selection);
     }
 
     /// True iff a preview snapshot is currently captured.

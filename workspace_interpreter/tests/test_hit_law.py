@@ -38,8 +38,8 @@ def _doc(children, layer_vis, layer_transform=None):
                                   transform=layer_transform),))
 
 
-def _hit(children, x, y, *, layer_vis=Visibility.PREVIEW, deep=False, layer_transform=None):
-    with doc_primitives.with_doc(_doc(children, layer_vis, layer_transform)):
+def _hit(children, x, y, *, layer_vis=Visibility.PREVIEW, deep=False, layer_transform=None, zoom=1.0):
+    with doc_primitives.with_doc(_doc(children, layer_vis, layer_transform), zoom):
         r = (doc_primitives.hit_test_deep if deep else doc_primitives.hit_test)(x, y)
     return None if r is None else tuple(r)
 
@@ -51,14 +51,15 @@ def _hit(children, x, y, *, layer_vis=Visibility.PREVIEW, deep=False, layer_tran
 _RECORDING: list | None = None
 
 
-def _check(children, x, y, *, expect, layer_vis=Visibility.PREVIEW, deep=False, layer_transform=None):
-    got = _hit(children, x, y, layer_vis=layer_vis, deep=deep, layer_transform=layer_transform)
-    assert got == expect, f"hit at ({x}, {y}) deep={deep}: got {got}, law says {expect}"
+def _check(children, x, y, *, expect, layer_vis=Visibility.PREVIEW, deep=False, layer_transform=None, zoom=1.0):
+    got = _hit(children, x, y, layer_vis=layer_vis, deep=deep, layer_transform=layer_transform, zoom=zoom)
+    assert got == expect, f"hit at ({x}, {y}) deep={deep} zoom={zoom}: got {got}, law says {expect}"
     if _RECORDING is not None:
         _RECORDING.append({
             "document": json.loads(document_to_test_json(_doc(children, layer_vis, layer_transform))),
             "x": float(x), "y": float(y), "deep": deep,
             "expect": None if expect is None else list(expect),
+            **({} if zoom == 1.0 else {"zoom": zoom}),
         })
 
 
@@ -470,6 +471,26 @@ def test_clicks_that_tell_small_faults_apart():
         (Line(x1=0, y1=0, x2=10, y2=0, stroke=INK, transform=Transform.scale(1e5, 1e-4)), -100005, 0, False),
     ):
         _check([elem], x, y, expect=(0, 0) if hit else None)
+
+
+def test_the_tolerance_is_three_pixels_of_the_screen():
+    line = Line(x1=0, y1=0, x2=100, y2=0, stroke=INK)
+    # The band is half the stroke's width and three pixels, which are 0.75
+    # points at 400 % and 12 at 25 %.
+    half = INK.width / 2
+    for zoom, near, far in ((4.0, half + 0.7, half + 0.8), (0.25, half + 11.9, half + 12.1)):
+        for deep in (False, True):
+            _check([line], 50, near, expect=(0, 0), zoom=zoom, deep=deep)
+            _check([line], 50, far, expect=None, zoom=zoom, deep=deep)
+    # A fill is hit where it is, at any zoom, and the view scales nothing else.
+    box = Rect(x=10, y=10, width=10, height=10, fill=RED)
+    _check([box], 19.9, 15, expect=(0, 0), zoom=4.0)
+    _check([box], 20.1, 15, expect=None, zoom=0.25)
+    # In a scaled group the three pixels are still of the screen.
+    grown = Group(children=(Rect(x=10, y=10, width=10, height=10, stroke=INK),), transform=Transform.scale(10, 10))
+    edge = 100 - 10 * half
+    _check([grown], edge - 0.7, 150, expect=(0, 0), zoom=4.0)
+    _check([grown], edge - 0.8, 150, expect=None, zoom=4.0)
 
 
 def test_tolerance_stays_three_doc_units_with_isolation_root():

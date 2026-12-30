@@ -13,8 +13,8 @@ covered in Session F parity sweep.
 
 _Last reviewed: 2026-04-23_
 
-_No known-broken tests._ Shift-to-square and Alt-from-center are
-**not-yet-implemented** (ENH entries, not regressions).
+_No known-broken tests._ Alt-from-center is
+**not-yet-implemented** (an ENH entry, not a regression).
 
 ---
 
@@ -321,8 +321,8 @@ _No retired tests yet._
 
 ## Enhancements
 
-- **ENH-001** Shift-to-square — constrain to a square when Shift is
-  held. Native gap. _Raised during RCT-013 on 2026-04-23._
+- **ENH-001** Shift-to-square — done for both tools (2026-12-29 for the
+  rounded one). _Raised during RCT-013 on 2026-04-23._
 
 - **ENH-002** Alt-from-center — draw centered on the press point when
   Alt is held. Native gap. _Raised during RCT-013 on 2026-04-23._

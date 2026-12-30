@@ -2431,6 +2431,10 @@ fn is_scale_identity(sx: f64, sy: f64) -> bool {
 /// `pub` because the effects.rs PREVIEW path (out-of-band, unbracketed) calls the
 /// SAME compose so the preview matrix is byte-identical to the journaled confirm
 /// matrix without re-implementing it.
+///
+/// `matrix` is a matrix of the PAGE. An element's own transform is read in its
+/// parent's frame, so inside a transformed group or layer it is taken into that
+/// frame first ([`page_matrix_in_parent`]): the artwork turns where it is seen.
 pub fn compose_matrix_over_paths(
     doc: &crate::document::document::Document,
     paths: &[ElementPath],
@@ -2440,6 +2444,7 @@ pub fn compose_matrix_over_paths(
 ) -> crate::document::document::Document {
     let mut new_doc = doc.clone();
     for path in paths {
+        let matrix = page_matrix_in_parent(doc, path, matrix);
         if let Some(elem) = new_doc.get_element_mut(path) {
             // Compose: matrix * existing (pre-multiply), matching scale_apply.
             let current = elem.common().transform.unwrap_or_default();
@@ -2453,6 +2458,22 @@ pub fn compose_matrix_over_paths(
         }
     }
     new_doc
+}
+
+/// `matrix`, which acts on the PAGE, as it acts in the frame of `path`'s parent:
+/// `P⁻¹ · matrix · P`, `P` the transforms of the groups and layer around it. With
+/// no transform around it, or one that cannot be undone, `matrix` itself.
+/// Twin: JasSwift `pageMatrixInParent`, the reference's `_page_matrix_in_parent`.
+pub fn page_matrix_in_parent(
+    doc: &crate::document::document::Document,
+    path: &[usize],
+    matrix: &crate::geometry::element::Transform,
+) -> crate::geometry::element::Transform {
+    let around = crate::document::evaluated_bounds::accumulated_transform(doc, path, false);
+    match around.and_then(|p| p.inverse().map(|inv| (p, inv))) {
+        Some((p, inv)) => inv.multiply(&matrix.multiply(&p)),
+        None => *matrix,
+    }
 }
 
 /// ROUTE 4 SLICE 5 (the helm, 2026-10-16 20:27): apply a scale by WRAPPING
@@ -2499,6 +2520,7 @@ pub fn wrap_scale_over_paths_with_remap(
     let mut steps: Vec<PathRemap> = Vec::new();
     for path in &targets {
         let Some(elem) = new_doc.get_element(path).cloned() else { continue };
+        let matrix = page_matrix_in_parent(doc, path, matrix);
         let wrapped = match elem {
             Element::Live(LiveVariant::Transformed(mut t))
                 if t.scale_strokes == scale_strokes
@@ -2523,7 +2545,7 @@ pub fn wrap_scale_over_paths_with_remap(
                 });
                 let lifted_id = child.common_mut().id.take();
                 let mut t = TransformedElem::new(
-                    std::rc::Rc::new(child), *matrix, scale_strokes);
+                    std::rc::Rc::new(child), matrix, scale_strokes);
                 t.common.id = lifted_id;
                 Element::Live(LiveVariant::Transformed(t))
             }

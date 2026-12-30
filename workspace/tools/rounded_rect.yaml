@@ -5,6 +5,8 @@
 # draws rounded corners (type: rect with rx/ry in the overlay
 # dispatches the rounded path through build_rounded_rect_path).
 #
+# Holding Shift draws a square, as with the Rectangle tool (RECT_TOOL.md).
+#
 # Default corner radius is 10 — matches native
 # tools::rounded_rect_tool::ROUNDED_RECT_RADIUS. Authors can override
 # by editing the constants below if a different default is desired.
@@ -32,6 +34,11 @@ state:
   # rect lands where the user drew it regardless of pan / zoom.
   doc_start_x: { default: 0 }
   doc_start_y: { default: 0 }
+  # The release point and the size, after any Shift constraint (rect.yaml).
+  doc_end_x: { default: 0 }
+  doc_end_y: { default: 0 }
+  doc_w: { default: 0 }
+  doc_h: { default: 0 }
 
 handlers:
 
@@ -55,24 +62,77 @@ handlers:
         - set: { tool.rounded_rect.doc_start_y: "event.doc_y" }
 
   on_mousemove:
+    # With Shift the drag draws a square, as rect.yaml says it: the constraint
+    # is made where the point is written, and the side is carried in doc_w and
+    # doc_h, never recovered by subtracting.
     - if: "tool.rounded_rect.mode == 'drawing'"
       then:
-        - set: { tool.rounded_rect.cur_x: "event.x" }
-        - set: { tool.rounded_rect.cur_y: "event.y" }
+        - set:
+            tool.rounded_rect.cur_x: >-
+              if event.modifiers.shift
+              then tool.rounded_rect.start_x + (if event.x >= tool.rounded_rect.start_x
+                   then max(abs(event.x - tool.rounded_rect.start_x), abs(event.y - tool.rounded_rect.start_y))
+                   else 0 - max(abs(event.x - tool.rounded_rect.start_x), abs(event.y - tool.rounded_rect.start_y)))
+              else event.x
+        - set:
+            tool.rounded_rect.cur_y: >-
+              if event.modifiers.shift
+              then tool.rounded_rect.start_y + (if event.y >= tool.rounded_rect.start_y
+                   then max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x))
+                   else 0 - max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x)))
+              else event.y
 
   on_mouseup:
     - if: "tool.rounded_rect.mode == 'drawing'"
       then:
-        - if: "abs(event.x - tool.rounded_rect.start_x) > 1 and abs(event.y - tool.rounded_rect.start_y) > 1"
+        - set:
+            tool.rounded_rect.cur_x: >-
+              if event.modifiers.shift
+              then tool.rounded_rect.start_x + (if event.x >= tool.rounded_rect.start_x
+                   then max(abs(event.x - tool.rounded_rect.start_x), abs(event.y - tool.rounded_rect.start_y))
+                   else 0 - max(abs(event.x - tool.rounded_rect.start_x), abs(event.y - tool.rounded_rect.start_y)))
+              else event.x
+        - set:
+            tool.rounded_rect.cur_y: >-
+              if event.modifiers.shift
+              then tool.rounded_rect.start_y + (if event.y >= tool.rounded_rect.start_y
+                   then max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x))
+                   else 0 - max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x)))
+              else event.y
+        - set:
+            tool.rounded_rect.doc_end_x: >-
+              if event.modifiers.shift
+              then tool.rounded_rect.doc_start_x + (if event.doc_x >= tool.rounded_rect.doc_start_x
+                   then max(abs(event.doc_x - tool.rounded_rect.doc_start_x), abs(event.doc_y - tool.rounded_rect.doc_start_y))
+                   else 0 - max(abs(event.doc_x - tool.rounded_rect.doc_start_x), abs(event.doc_y - tool.rounded_rect.doc_start_y)))
+              else event.doc_x
+        - set:
+            tool.rounded_rect.doc_end_y: >-
+              if event.modifiers.shift
+              then tool.rounded_rect.doc_start_y + (if event.doc_y >= tool.rounded_rect.doc_start_y
+                   then max(abs(event.doc_y - tool.rounded_rect.doc_start_y), abs(event.doc_x - tool.rounded_rect.doc_start_x))
+                   else 0 - max(abs(event.doc_y - tool.rounded_rect.doc_start_y), abs(event.doc_x - tool.rounded_rect.doc_start_x)))
+              else event.doc_y
+        - set:
+            tool.rounded_rect.doc_w: >-
+              if event.modifiers.shift
+              then max(abs(event.doc_x - tool.rounded_rect.doc_start_x), abs(event.doc_y - tool.rounded_rect.doc_start_y))
+              else abs(event.doc_x - tool.rounded_rect.doc_start_x)
+        - set:
+            tool.rounded_rect.doc_h: >-
+              if event.modifiers.shift
+              then max(abs(event.doc_x - tool.rounded_rect.doc_start_x), abs(event.doc_y - tool.rounded_rect.doc_start_y))
+              else abs(event.doc_y - tool.rounded_rect.doc_start_y)
+        - if: "abs(tool.rounded_rect.cur_x - tool.rounded_rect.start_x) > 1 and abs(tool.rounded_rect.cur_y - tool.rounded_rect.start_y) > 1"
           then:
             - "doc.snapshot": {}
             - "doc.add_element":
                 element:
                   type: rect
-                  x: "min(tool.rounded_rect.doc_start_x, event.doc_x)"
-                  y: "min(tool.rounded_rect.doc_start_y, event.doc_y)"
-                  width: "abs(event.doc_x - tool.rounded_rect.doc_start_x)"
-                  height: "abs(event.doc_y - tool.rounded_rect.doc_start_y)"
+                  x: "min(tool.rounded_rect.doc_start_x, tool.rounded_rect.doc_end_x)"
+                  y: "min(tool.rounded_rect.doc_start_y, tool.rounded_rect.doc_end_y)"
+                  width: "tool.rounded_rect.doc_w"
+                  height: "tool.rounded_rect.doc_h"
                   rx: "10"
                   ry: "10"
     - set: { tool.rounded_rect.mode: "'idle'" }

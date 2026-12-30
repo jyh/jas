@@ -182,7 +182,7 @@ class TypeTool: CanvasTool {
         state = .idle
         let w = abs(x - sx)
         let h = abs(y - sy)
-        if w > dragThreshold || h > dragThreshold {
+        if max(w, h) * ctx.model.zoomLevel > dragThreshold {
             beginSessionNew(ctx, x: min(sx, x), y: min(sy, y), w: w, h: h)
         } else {
             beginSessionNew(ctx, x: sx, y: sy, w: 0, h: 0)

@@ -1526,9 +1526,23 @@ def apply_set_attr_on_selection(model: Model, attr: str, value: str | None) -> t
 # (journals ``copy_selection`` first). Mirrors the Rust P7 helpers.
 
 
+def _page_matrix_in_parent(doc, path, matrix):
+    """``matrix``, which acts on the PAGE, as it acts in the frame of ``path``'s
+    parent: ``P^-1 * matrix * P``, ``P`` the transforms of the groups and layer
+    around it. With no transform around it, or one that cannot be undone,
+    ``matrix`` itself. Mirrors the Rust ``page_matrix_in_parent``."""
+    from document.controller import _accumulated_transform
+    around = _accumulated_transform(doc, path, include_own=False)
+    inverse = around.inverse() if around is not None else None
+    if inverse is None:
+        return matrix
+    return inverse.multiply(matrix.multiply(around))
+
+
 def _compose_matrix_over_paths(doc, paths, matrix, stroke_factor, corners):
     """Compose ``matrix`` against every element at ``paths`` (pre-multiply the
-    element's existing transform). When ``stroke_factor`` is set, multiply stroke
+    element's existing transform), taken into each element's parent frame first
+    (:func:`_page_matrix_in_parent`). When ``stroke_factor`` is set, multiply stroke
     width; when ``corners`` is set, scale rounded-rect rx/ry. Pure (no Model).
     Mirrors the production ``_apply_matrix_to_selection`` + the Rust
     ``compose_matrix_over_paths``."""
@@ -1541,7 +1555,8 @@ def _compose_matrix_over_paths(doc, paths, matrix, stroke_factor, corners):
         except (ValueError, IndexError, KeyError):
             continue
         current = getattr(elem, "transform", None) or Transform()
-        elem = dataclasses.replace(elem, transform=matrix.multiply(current))
+        elem = dataclasses.replace(
+            elem, transform=_page_matrix_in_parent(doc, path, matrix).multiply(current))
         if stroke_factor is not None:
             elem = _scale_stroke_width(elem, stroke_factor)
         if corners is not None:
@@ -1599,10 +1614,12 @@ def wrap_scale_over_paths_with_remap(doc, paths, matrix, scale_strokes: bool, co
 
     new_doc = doc
     steps: list[PathRemap] = []
+    page_matrix = matrix
     for path in targets:
         elem = new_doc.get_element_opt(path)
         if elem is None:
             continue
+        matrix = _page_matrix_in_parent(doc, path, page_matrix)
         if (
             isinstance(elem, TransformedElem)
             and elem.scale_strokes == scale_strokes

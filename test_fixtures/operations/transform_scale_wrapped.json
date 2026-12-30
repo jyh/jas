@@ -133,5 +133,6 @@
       }
     ],
     "expected_json": "transform_scale_wrapped_after_a_move_absorbs_the_translation_expected.json"
-  }
+  },
+  {"_doc": "In a group scaled by 2 and 3 the op's matrix is still the page's: it is taken into the group's frame first.", "name": "scale_wrapped_in_scaled_group", "setup_svg": "group_scaled_path.svg", "ops": [{"op": "select_path", "path": [0, 0, 0]}, {"op": "scale_transform", "sx": 2.0, "sy": 0.5, "rx": 120.0, "ry": 75.0, "scale_strokes": false, "scale_corners": false, "wrap": true}], "expected_json": "transform_scale_wrapped_in_scaled_group_expected.json"}
 ]

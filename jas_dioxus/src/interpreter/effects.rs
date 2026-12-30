@@ -1763,6 +1763,14 @@ fn run_doc_effect(
             // document `doc.snapshot` opened its transaction on, and no step.
             model.abort_txn();
         }
+        // The selection before a selection tool's press, and back to it when
+        // the gesture is cancelled (SELECTION_TOOL.md, Escape).
+        "doc.selection.capture" => {
+            model.capture_selection();
+        }
+        "doc.selection.restore" => {
+            model.restore_selection();
+        }
         "doc.preview.capture" => {
             // Out-of-band document snapshot for dialog Preview flows
             // (Scale / Rotate / Shear). Captures the document state at
@@ -2486,7 +2494,7 @@ fn run_doc_effect(
                 let ry = y1.min(y2);
                 let rw = (x2 - x1).abs();
                 let rh = (y2 - y1).abs();
-                if rw > 1.0 || rh > 1.0 {
+                if rw.max(rh) * model.zoom_level > 1.0 {
                     // Selection-only, so no transaction: partial_select_rect
                     // writes unbracketed (NonUndoableIntent::Selection), and a
                     // txn opened around it was KEPT (the selection is a net
@@ -4575,8 +4583,25 @@ fn path_commit_anchor_edit(
         Some(Element::Path(pe)) => pe.clone(),
         _ => return,
     };
+    // The release point is in DOCUMENT space; the handle it places lives in
+    // the path's LOCAL space. The mirrored handle `2a - h` commutes with any
+    // affine map, so mapping the one point is exact.
+    let pull_handles = |model: &mut Model| {
+        let (hx, hy) = crate::document::evaluated_bounds::document_point_to_path_local(
+            model.document(), &path, target_x, target_y);
+        model.begin_txn();
+        let new_pe = convert_corner_to_smooth(&pe, anchor_idx, hx, hy);
+        let doc = model.document().replace_element(&path, Element::Path(new_pe));
+        model.set_document(doc);
+    };
     match mode.as_str() {
         "pressed_smooth" => {
+            // A click takes the handles away; a drag of more than 3 pixels of
+            // the screen pulls new ones out, as from a corner.
+            if (target_x - origin_x).hypot(target_y - origin_y) * model.zoom_level > 3.0 {
+                pull_handles(model);
+                return;
+            }
             model.begin_txn();
             let new_pe = convert_smooth_to_corner(&pe, anchor_idx);
             let doc = model.document().replace_element(
@@ -4587,21 +4612,11 @@ fn path_commit_anchor_edit(
             // Only commit when the drag moved past a tiny threshold
             // (matches native's > 1 px guard). A plain click on a
             // corner anchor was historically a no-op.
-            let moved = (target_x - origin_x).hypot(target_y - origin_y);
+            let moved = (target_x - origin_x).hypot(target_y - origin_y) * model.zoom_level;
             if moved <= 1.0 {
                 return;
             }
-            // The release point is in DOCUMENT space; the handle it places
-            // lives in the path's LOCAL space. The mirrored handle `2a - h`
-            // commutes with any affine map, so mapping the one point is exact.
-            let (hx, hy) = crate::document::evaluated_bounds::document_point_to_path_local(
-                model.document(), &path, target_x, target_y);
-            model.begin_txn();
-            let new_pe = convert_corner_to_smooth(
-                &pe, anchor_idx, hx, hy);
-            let doc = model.document().replace_element(
-                &path, Element::Path(new_pe));
-            model.set_document(doc);
+            pull_handles(model);
         }
         "pressed_handle" => {
             let handle_type = store
@@ -4609,12 +4624,12 @@ fn path_commit_anchor_edit(
                 .as_str().unwrap_or("").to_string();
             let dx = target_x - origin_x;
             let dy = target_y - origin_y;
-            if dx.abs() <= 0.5 && dy.abs() <= 0.5 {
+            if dx.abs().max(dy.abs()) * model.zoom_level <= 0.5 {
                 return;
             }
             // The drag is a DOCUMENT-space delta; the handle moves in the
             // path's LOCAL space (the mapping `Controller::move_path_handle`
-            // uses). The threshold above stays a screen-space distance.
+            // uses). The threshold above is a distance on the screen.
             let (ldx, ldy) = crate::document::evaluated_bounds::document_delta_to_path_local(
                 model.document(), &path, dx, dy);
             model.begin_txn();
@@ -6645,7 +6660,8 @@ fn blob_brush_commit_erasing(
 ) {
     use crate::algorithms::boolean::{boolean_intersect, boolean_subtract};
     use crate::geometry::element::{Element, PathElem};
-    use crate::geometry::path_ops::{path_to_polygon_set, polygon_set_to_path};
+    use crate::geometry::path_ops::{
+        path_to_polygon_set, polygon_set_to_path, transform_polygon_set};
 
     let points: Vec<(f64, f64)> = super::point_buffers::with_points(
         buffer_name, |p| p.to_vec());
@@ -6678,13 +6694,27 @@ fn blob_brush_commit_erasing(
             if pe.common.tool_origin.as_deref() != Some("blob_brush") {
                 continue;
             }
+            let path = vec![li, ci];
+            // The sweep is on the PAGE, `d` in the element's own space: the
+            // sweep is taken into that space, so it erases the ink where it is
+            // seen, and the outline it does not touch keeps its numbers. A
+            // frame with no inverse draws nothing there is to erase.
+            let local_sweep;
+            let swept = match crate::document::evaluated_bounds::accumulated_transform(
+                &doc, &path, true) {
+                None => &swept,
+                Some(t) => {
+                    let Some(inv) = t.inverse() else { continue };
+                    local_sweep = transform_polygon_set(&swept, &inv);
+                    &local_sweep
+                }
+            };
             let existing = path_to_polygon_set(&pe.d);
-            let intersection = boolean_intersect(&existing, &swept);
+            let intersection = boolean_intersect(&existing, swept);
             if intersection.is_empty() {
                 continue;
             }
-            let remainder = boolean_subtract(&existing, &swept);
-            let path = vec![li, ci];
+            let remainder = boolean_subtract(&existing, swept);
             let new_d = polygon_set_to_path(&remainder);
             if new_d.is_empty() {
                 new_doc = new_doc.delete_element(&path);

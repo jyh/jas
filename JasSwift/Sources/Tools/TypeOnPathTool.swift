@@ -82,12 +82,12 @@ class TypeOnPathTool: CanvasTool {
 
     private func findSelectedTextPathHandle(_ ctx: ToolContext, _ x: Double, _ y: Double)
         -> (ElementPath, TextPath)? {
-        let r = offsetHandleRadius + 2
+        let r = (offsetHandleRadius + 2) / ctx.model.zoomLevel
         for es in ctx.document.selection {
             guard pathIsValid(ctx.document, es.path) else { continue }
             let elem = ctx.document.getElement(es.path)
             if case .textPath(let tp) = elem, !tp.d.isEmpty {
-                // Drawn at one size on the page, and pressed there.
+                // Drawn at one size on the screen, and pressed there.
                 let at = pathPointAtOffset(tp.d, t: tp.startOffset)
                 let (hx, hy) = accumulatedTransform(ctx.document, es.path, includeOwn: true)?.applyPoint(at.0, at.1) ?? at
                 if abs(x - hx) <= r && abs(y - hy) <= r {
@@ -103,7 +103,7 @@ class TypeOnPathTool: CanvasTool {
         // 1) If editing, click that stays on the edited element moves the caret
         if let s = session {
             if pathIsValid(ctx.document, s.path), case .textPath(let tp) = ctx.document.getElement(s.path),
-               distanceToCurve(ctx.document, s.path, tp.d, x, y) <= 20 {
+               distanceToCurve(ctx.document, s.path, tp.d, x, y) * ctx.model.zoomLevel <= 20 {
                 let cursor = cursorAt(ctx, x, y)
                 s.setInsertion(cursor, extend: false)
                 s.dragActive = true
@@ -187,7 +187,7 @@ class TypeOnPathTool: CanvasTool {
         dragEnd = (x, y)
         let dx = x - sx, dy = y - sy
         let dist = (dx * dx + dy * dy).squareRoot()
-        if dist > dragThreshold {
+        if dist * ctx.model.zoomLevel > dragThreshold {
             let nx = -dy / dist, ny = dx / dist
             let mx = (sx + x) / 2, my = (sy + y) / 2
             controlPt = (mx + nx * dist * 0.3, my + ny * dist * 0.3)
@@ -228,7 +228,7 @@ class TypeOnPathTool: CanvasTool {
         dragStart = nil
         dragEnd = nil
         let w = abs(x - sx), h = abs(y - sy)
-        if w <= dragThreshold && h <= dragThreshold {
+        if max(w, h) * ctx.model.zoomLevel <= dragThreshold {
             controlPt = nil
             return
         }
@@ -451,7 +451,7 @@ class TypeOnPathTool: CanvasTool {
             }
             let own = pathPointAtOffset(tp.d, t: offset)
             let (hx, hy) = accumulatedTransform(ctx.document, es.path, includeOwn: true)?.applyPoint(own.0, own.1) ?? own
-            let r = offsetHandleRadius
+            let r = offsetHandleRadius / ctx.model.zoomLevel
             cgCtx.setLineWidth(1.5)
             cgCtx.move(to: sp(hx, hy - r))
             cgCtx.addLine(to: sp(hx + r, hy))

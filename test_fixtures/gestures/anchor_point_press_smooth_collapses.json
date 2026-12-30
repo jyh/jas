@@ -1,28 +1,6 @@
 [
- {
-  "_doc": "The anchor at (50,50) has an out-handle at (66.67,0) away from it, so the Convert tool reads it as SMOOTH (ANCHOR_POINT_TOOLS.md, press-time priority 2): the commit collapses it to a corner, and the out-handle moves onto the anchor. The drag does not matter for a smooth anchor. Named for what it does; the corner-to-smooth case is anchor_point_drag_corner_to_smooth.",
-  "name": "anchor_point_press_smooth_collapses",
-  "setup_svg": "path_all_commands.svg",
-  "tool": "anchor_point",
-  "events": [
-   {
-    "kind": "press",
-    "x": 50,
-    "y": 50
-   },
-   {
-    "kind": "move",
-    "x": 70,
-    "y": 50,
-    "dragging": true
-   },
-   {
-    "kind": "release",
-    "x": 70,
-    "y": 50
-   }
-  ],
-  "expected_json": "anchor_point_press_smooth_collapses_expected.json",
-  "expected_can_undo": true
- }
+  {"_doc": "The anchor at (50,50) has an out-handle at (66.67,0), away from it, so the tool reads it as smooth (ANCHOR_POINT_TOOLS.md, press-time priority 2). A click takes its handles away.", "name": "anchor_point_press_smooth_collapses", "setup_svg": "path_all_commands.svg", "tool": "anchor_point", "events": [{"kind": "press", "x": 50, "y": 50}, {"kind": "release", "x": 50, "y": 50}], "expected_json": "anchor_point_press_smooth_collapses_expected.json", "expected_can_undo": true, "expected_undo_steps": 1},
+  {"_doc": "The pointer goes 20 from the same anchor before the release: new handles, one at the release point and one as far on the other side, as from a corner. Before 12-29 the drag only took the old ones away.", "name": "anchor_point_drag_from_smooth_pulls_new_handles", "setup_svg": "path_all_commands.svg", "tool": "anchor_point", "events": [{"kind": "press", "x": 50, "y": 50}, {"kind": "move", "x": 70, "y": 50, "dragging": true}, {"kind": "release", "x": 70, "y": 50}], "expected_json": "anchor_point_drag_from_smooth_pulls_new_handles_expected.json", "expected_can_undo": true, "expected_undo_steps": 1},
+  {"_doc": "This anchor has a handle on either side; both are replaced.", "name": "anchor_point_drag_from_smooth_replaces_both_handles", "setup_svg": "path_all_commands.svg", "tool": "anchor_point", "events": [{"kind": "press", "x": 100, "y": 50}, {"kind": "move", "x": 100, "y": 60, "dragging": true}, {"kind": "release", "x": 100, "y": 70}], "expected_json": "anchor_point_drag_from_smooth_replaces_both_handles_expected.json", "expected_can_undo": true, "expected_undo_steps": 1},
+  {"_doc": "In a group scaled by 2 and 3: the corner is dragged smooth, and dragged again. The handles are at the second release, where the path is drawn.", "name": "anchor_point_drag_from_smooth_in_scaled_group", "setup_svg": "group_scaled_path.svg", "tool": "anchor_point", "events": [{"kind": "press", "x": 120, "y": 120}, {"kind": "move", "x": 140, "y": 120, "dragging": true}, {"kind": "release", "x": 140, "y": 120}, {"kind": "press", "x": 120, "y": 120}, {"kind": "move", "x": 120, "y": 150, "dragging": true}, {"kind": "release", "x": 120, "y": 150}], "expected_json": "anchor_point_drag_from_smooth_in_scaled_group_expected.json", "expected_can_undo": true, "expected_undo_steps": 2}
 ]

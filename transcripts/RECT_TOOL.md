@@ -21,8 +21,11 @@ non-zero `rx` / `ry` corner radii.
 - **Drag** — updates the current corner. The preview rectangle
   follows the cursor and normalizes negative drags (dragging
   up-and-left works fine).
-- **Release** — if the rectangle is at least 1 pt in both
-  dimensions, snapshots the document and appends a new Rect
+- **Shift held during the drag** — both tools draw a square: its side
+  is the longer of the two distances from the press, towards the
+  pointer in both directions.
+- **Release** — if the rectangle is more than 1 pixel of the screen
+  in both dimensions, snapshots the document and appends a new Rect
   element using the model's default fill and stroke. Shorter
   "stray click" gestures are suppressed; no invisible zero-size
   rect is deposited.
@@ -55,8 +58,5 @@ other state-level defaults) being set by the user before drawing.
 
 ## Known gaps
 
-- **Shift-constrained square** — the incumbent's rect tool
-  constrains to a square when Shift is held. Not currently
-  wired; a future revision can add a square-snap primitive.
 - **Alt-from-center draw** — the incumbent's rect tool draws
   centered on the press point when Alt is held. Also not wired.

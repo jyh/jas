@@ -3312,8 +3312,8 @@ public let gradientPickingKey = "gradient_stop_picking"
 /// on the active attribute, its fill when `fillOnTop`, else its stroke. Nil
 /// when nothing is hit or that attribute has no solid colour (none, or a
 /// gradient over it). Mirrors `gradient_host::stop_colour_at`.
-public func gradientStopColourAt(_ doc: Document, docX: Double, docY: Double, fillOnTop: Bool) -> String? {
-    let registration = registerDocument(doc)
+public func gradientStopColourAt(_ doc: Document, docX: Double, docY: Double, fillOnTop: Bool, zoom: Double = 1) -> String? {
+    let registration = registerDocument(doc, zoom: zoom)
     let hit = withExtendedLifetime(registration) { docHitTestDeep(docX, docY) }
     guard case .path(let path) = hit, let e = doc.tryGetElement(path) else { return nil }
     if (fillOnTop ? e.fillGradient : e.strokeGradient) != nil { return nil }
@@ -3331,7 +3331,7 @@ public func gradientStopPickPressIntercept(model: Model, store: StateStore, docX
     guard armed else { return false }
     store.set(gradientPickingKey, false)
     let fillOnTop = jsonBool(store.get("fill_on_top")) ?? true
-    guard let colour = gradientStopColourAt(model.document, docX: docX, docY: docY, fillOnTop: fillOnTop) else {
+    guard let colour = gradientStopColourAt(model.document, docX: docX, docY: docY, fillOnTop: fillOnTop, zoom: model.zoomLevel) else {
         return true
     }
     store.set("gradient_stop_color", colour)

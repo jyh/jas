@@ -23,4 +23,4 @@ handlers:
     - "doc.path.delete_anchor_near":
         x: "event.doc_x"
         y: "event.doc_y"
-        hit_radius: "8"
+        hit_radius: "8 / active_document.zoom_level"

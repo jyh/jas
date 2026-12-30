@@ -23652,7 +23652,7 @@
             "doc.path.insert_anchor_on_segment_near": {
               "x": "event.doc_x",
               "y": "event.doc_y",
-              "hit_radius": "8"
+              "hit_radius": "8 / active_document.zoom_level"
             }
           }
         ]
@@ -23709,7 +23709,7 @@
             "doc.path.probe_anchor_hit": {
               "x": "event.doc_x",
               "y": "event.doc_y",
-              "hit_radius": "8"
+              "hit_radius": "8 / active_document.zoom_level"
             }
           },
           {
@@ -24458,7 +24458,7 @@
             "doc.path.delete_anchor_near": {
               "x": "event.doc_x",
               "y": "event.doc_y",
-              "hit_radius": "8"
+              "hit_radius": "8 / active_document.zoom_level"
             }
           }
         ]
@@ -25003,16 +25003,11 @@
                         ],
                         "else": [
                           {
-                            "if": "not selection_contains(hit)",
-                            "then": [
-                              {
-                                "doc.set_selection": {
-                                  "paths": [
-                                    "hit"
-                                  ]
-                                }
-                              }
-                            ]
+                            "doc.set_selection": {
+                              "paths": [
+                                "hit"
+                              ]
+                            }
                           }
                         ]
                       }
@@ -25267,10 +25262,13 @@
         ],
         "on_leave": [
           {
-            "if": "tool.interior_selection.mode == 'drag_move'",
+            "if": "tool.interior_selection.mode != 'idle'",
             "then": [
               {
                 "doc.snapshot.restore": {}
+              },
+              {
+                "doc.selection.restore": {}
               }
             ]
           },
@@ -25281,6 +25279,9 @@
           }
         ],
         "on_mousedown": [
+          {
+            "doc.selection.capture": {}
+          },
           {
             "let": {
               "hit": "hit_test_deep(event.doc_x, event.doc_y)"
@@ -25501,10 +25502,13 @@
             "if": "event.key == 'Escape'",
             "then": [
               {
-                "if": "tool.interior_selection.mode == 'drag_move'",
+                "if": "tool.interior_selection.mode != 'idle'",
                 "then": [
                   {
                     "doc.snapshot.restore": {}
+                  },
+                  {
+                    "doc.selection.restore": {}
                   }
                 ]
               },
@@ -25985,7 +25989,7 @@
                     "doc.paintbrush.edit_start": {
                       "x": "event.doc_x",
                       "y": "event.doc_y",
-                      "within": "state.paintbrush_edit_within"
+                      "within": "state.paintbrush_edit_within / active_document.zoom_level"
                     }
                   },
                   {
@@ -26064,7 +26068,7 @@
                 "doc.paintbrush.edit_commit": {
                   "buffer": "paintbrush",
                   "fit_error": "if state.paintbrush_fidelity == 1 then 0.5 else (state.paintbrush_fidelity - 1) * 2.5",
-                  "within": "state.paintbrush_edit_within"
+                  "within": "state.paintbrush_edit_within / active_document.zoom_level"
                 }
               }
             ]
@@ -26197,13 +26201,16 @@
         ],
         "on_leave": [
           {
-            "if": "tool.partial_selection.mode == 'moving' or tool.partial_selection.mode == 'handle'",
+            "if": "tool.partial_selection.mode != 'idle'",
             "then": [
               {
                 "doc.preview.clear": {}
               },
               {
                 "doc.snapshot.restore": {}
+              },
+              {
+                "doc.selection.restore": {}
               }
             ]
           },
@@ -26215,10 +26222,13 @@
         ],
         "on_mousedown": [
           {
+            "doc.selection.capture": {}
+          },
+          {
             "doc.path.probe_partial_hit": {
               "x": "event.doc_x",
               "y": "event.doc_y",
-              "hit_radius": "8",
+              "hit_radius": "8 / active_document.zoom_level",
               "shift": "event.modifiers.shift"
             }
           },
@@ -26343,7 +26353,7 @@
             "if": "tool.partial_selection.mode == 'moving_pending' or tool.partial_selection.mode == 'moving'",
             "then": [
               {
-                "if": "not tool.partial_selection.snapshotted and hypot(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) > 4",
+                "if": "not tool.partial_selection.snapshotted and hypot(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) * active_document.zoom_level > 4",
                 "then": [
                   {
                     "doc.snapshot": {}
@@ -26476,7 +26486,7 @@
             "if": "tool.partial_selection.mode == 'handle'",
             "then": [
               {
-                "if": "not tool.partial_selection.snapshotted and hypot(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) > 0.5",
+                "if": "not tool.partial_selection.snapshotted and hypot(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) * active_document.zoom_level > 0.5",
                 "then": [
                   {
                     "doc.snapshot": {}
@@ -26562,13 +26572,16 @@
             "if": "event.key == 'Escape'",
             "then": [
               {
-                "if": "tool.partial_selection.mode == 'moving' or tool.partial_selection.mode == 'handle'",
+                "if": "tool.partial_selection.mode != 'idle'",
                 "then": [
                   {
                     "doc.preview.clear": {}
                   },
                   {
                     "doc.snapshot.restore": {}
+                  },
+                  {
+                    "doc.selection.restore": {}
                   }
                 ]
               },
@@ -26794,7 +26807,7 @@
             "if": "anchor_buffer_length('pen') > 0 || not active_document.drawing_refused",
             "then": [
               {
-                "if": "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8)",
+                "if": "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
                 "then": [
                   {
                     "doc.snapshot": {}
@@ -27585,7 +27598,7 @@
                 }
               },
               {
-                "if": "abs(event.doc_x - tool.rotate.press_x) > 2 || abs(event.doc_y - tool.rotate.press_y) > 2",
+                "if": "abs(event.doc_x - tool.rotate.press_x) * active_document.zoom_level > 2 || abs(event.doc_y - tool.rotate.press_y) * active_document.zoom_level > 2",
                 "then": [
                   {
                     "set": {
@@ -27721,6 +27734,18 @@
         },
         "doc_start_y": {
           "default": 0
+        },
+        "doc_end_x": {
+          "default": 0
+        },
+        "doc_end_y": {
+          "default": 0
+        },
+        "doc_w": {
+          "default": 0
+        },
+        "doc_h": {
+          "default": 0
         }
       },
       "handlers": {
@@ -27786,12 +27811,12 @@
             "then": [
               {
                 "set": {
-                  "tool.rounded_rect.cur_x": "event.x"
+                  "tool.rounded_rect.cur_x": "if event.modifiers.shift then tool.rounded_rect.start_x + (if event.x >= tool.rounded_rect.start_x\n     then max(abs(event.x - tool.rounded_rect.start_x), abs(event.y - tool.rounded_rect.start_y))\n     else 0 - max(abs(event.x - tool.rounded_rect.start_x), abs(event.y - tool.rounded_rect.start_y)))\nelse event.x"
                 }
               },
               {
                 "set": {
-                  "tool.rounded_rect.cur_y": "event.y"
+                  "tool.rounded_rect.cur_y": "if event.modifiers.shift then tool.rounded_rect.start_y + (if event.y >= tool.rounded_rect.start_y\n     then max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x))\n     else 0 - max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x)))\nelse event.y"
                 }
               }
             ]
@@ -27802,7 +27827,37 @@
             "if": "tool.rounded_rect.mode == 'drawing'",
             "then": [
               {
-                "if": "abs(event.x - tool.rounded_rect.start_x) > 1 and abs(event.y - tool.rounded_rect.start_y) > 1",
+                "set": {
+                  "tool.rounded_rect.cur_x": "if event.modifiers.shift then tool.rounded_rect.start_x + (if event.x >= tool.rounded_rect.start_x\n     then max(abs(event.x - tool.rounded_rect.start_x), abs(event.y - tool.rounded_rect.start_y))\n     else 0 - max(abs(event.x - tool.rounded_rect.start_x), abs(event.y - tool.rounded_rect.start_y)))\nelse event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.cur_y": "if event.modifiers.shift then tool.rounded_rect.start_y + (if event.y >= tool.rounded_rect.start_y\n     then max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x))\n     else 0 - max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x)))\nelse event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.doc_end_x": "if event.modifiers.shift then tool.rounded_rect.doc_start_x + (if event.doc_x >= tool.rounded_rect.doc_start_x\n     then max(abs(event.doc_x - tool.rounded_rect.doc_start_x), abs(event.doc_y - tool.rounded_rect.doc_start_y))\n     else 0 - max(abs(event.doc_x - tool.rounded_rect.doc_start_x), abs(event.doc_y - tool.rounded_rect.doc_start_y)))\nelse event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.doc_end_y": "if event.modifiers.shift then tool.rounded_rect.doc_start_y + (if event.doc_y >= tool.rounded_rect.doc_start_y\n     then max(abs(event.doc_y - tool.rounded_rect.doc_start_y), abs(event.doc_x - tool.rounded_rect.doc_start_x))\n     else 0 - max(abs(event.doc_y - tool.rounded_rect.doc_start_y), abs(event.doc_x - tool.rounded_rect.doc_start_x)))\nelse event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.doc_w": "if event.modifiers.shift then max(abs(event.doc_x - tool.rounded_rect.doc_start_x), abs(event.doc_y - tool.rounded_rect.doc_start_y)) else abs(event.doc_x - tool.rounded_rect.doc_start_x)"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.doc_h": "if event.modifiers.shift then max(abs(event.doc_x - tool.rounded_rect.doc_start_x), abs(event.doc_y - tool.rounded_rect.doc_start_y)) else abs(event.doc_y - tool.rounded_rect.doc_start_y)"
+                }
+              },
+              {
+                "if": "abs(tool.rounded_rect.cur_x - tool.rounded_rect.start_x) > 1 and abs(tool.rounded_rect.cur_y - tool.rounded_rect.start_y) > 1",
                 "then": [
                   {
                     "doc.snapshot": {}
@@ -27811,10 +27866,10 @@
                     "doc.add_element": {
                       "element": {
                         "type": "rect",
-                        "x": "min(tool.rounded_rect.doc_start_x, event.doc_x)",
-                        "y": "min(tool.rounded_rect.doc_start_y, event.doc_y)",
-                        "width": "abs(event.doc_x - tool.rounded_rect.doc_start_x)",
-                        "height": "abs(event.doc_y - tool.rounded_rect.doc_start_y)",
+                        "x": "min(tool.rounded_rect.doc_start_x, tool.rounded_rect.doc_end_x)",
+                        "y": "min(tool.rounded_rect.doc_start_y, tool.rounded_rect.doc_end_y)",
+                        "width": "tool.rounded_rect.doc_w",
+                        "height": "tool.rounded_rect.doc_h",
                         "rx": "10",
                         "ry": "10"
                       }
@@ -27983,7 +28038,7 @@
                 }
               },
               {
-                "if": "abs(event.doc_x - tool.scale.press_x) > 2 || abs(event.doc_y - tool.scale.press_y) > 2",
+                "if": "abs(event.doc_x - tool.scale.press_x) * active_document.zoom_level > 2 || abs(event.doc_y - tool.scale.press_y) * active_document.zoom_level > 2",
                 "then": [
                   {
                     "set": {
@@ -28151,6 +28206,9 @@
         },
         "snapshotted": {
           "default": false
+        },
+        "plain_press": {
+          "default": false
         }
       },
       "handlers": {
@@ -28163,13 +28221,16 @@
         ],
         "on_leave": [
           {
-            "if": "tool.selection.mode == 'drag_move'",
+            "if": "tool.selection.mode != 'idle'",
             "then": [
               {
-                "doc.preview.restore": {}
+                "doc.preview.clear": {}
               },
               {
-                "doc.preview.clear": {}
+                "doc.snapshot.restore": {}
+              },
+              {
+                "doc.selection.restore": {}
               }
             ]
           },
@@ -28190,6 +28251,9 @@
           }
         ],
         "on_mousedown": [
+          {
+            "doc.selection.capture": {}
+          },
           {
             "let": {
               "hit": "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
@@ -28319,6 +28383,11 @@
                     "set": {
                       "tool.selection.snapshotted": "false"
                     }
+                  },
+                  {
+                    "set": {
+                      "tool.selection.plain_press": "not event.modifiers.shift and not event.modifiers.alt"
+                    }
                   }
                 ]
               }
@@ -28391,7 +28460,7 @@
             ]
           },
           {
-            "if": "tool.selection.mode == 'drag_move'",
+            "if": "tool.selection.mode == 'drag_move' and (tool.selection.snapshotted or event.doc_x != tool.selection.press_doc_x or event.doc_y != tool.selection.press_doc_y)",
             "then": [
               {
                 "if": "not tool.selection.snapshotted",
@@ -28568,6 +28637,30 @@
             ]
           },
           {
+            "if": "tool.selection.mode == 'drag_move' and tool.selection.plain_press and not tool.selection.snapshotted and not event.modifiers.shift",
+            "then": [
+              {
+                "let": {
+                  "hit": "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
+                },
+                "in": [
+                  {
+                    "if": "hit != null",
+                    "then": [
+                      {
+                        "doc.set_selection": {
+                          "paths": [
+                            "hit"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
             "if": "tool.selection.mode == 'drag_move'",
             "then": [
               {
@@ -28591,13 +28684,16 @@
             "if": "event.key == 'Escape'",
             "then": [
               {
-                "if": "tool.selection.mode == 'drag_move'",
+                "if": "tool.selection.mode != 'idle'",
                 "then": [
                   {
-                    "doc.preview.restore": {}
+                    "doc.preview.clear": {}
                   },
                   {
-                    "doc.preview.clear": {}
+                    "doc.snapshot.restore": {}
+                  },
+                  {
+                    "doc.selection.restore": {}
                   }
                 ]
               },
@@ -28758,7 +28854,7 @@
                 }
               },
               {
-                "if": "abs(event.doc_x - tool.shear.press_x) > 2 || abs(event.doc_y - tool.shear.press_y) > 2",
+                "if": "abs(event.doc_x - tool.shear.press_x) * active_document.zoom_level > 2 || abs(event.doc_y - tool.shear.press_y) * active_document.zoom_level > 2",
                 "then": [
                   {
                     "set": {
