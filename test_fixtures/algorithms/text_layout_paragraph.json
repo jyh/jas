@@ -2431,6 +2431,872 @@
         ],
         "line_count": 4
       }
+    },
+    {
+      "name": "justify_comma_hangs_at_the_right",
+      "content": "ab cd, ef",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 9,
+          "text_align": "justify",
+          "hanging_punctuation": true
+        }
+      ],
+      "expected": {
+        "char_count": 9,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 50.0,
+            "x": 20.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 70.0,
+            "x": 60.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 80.0,
+            "x": 70.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 80.0,
+            "x": 80.0
+          },
+          {
+            "idx": 7,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 8,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          }
+        ],
+        "line_count": 2
+      }
+    },
+    {
+      "name": "justify_hangs_at_both_sides",
+      "content": "\"ab cd, ef",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 10,
+          "text_align": "justify",
+          "hanging_punctuation": true
+        }
+      ],
+      "expected": {
+        "char_count": 10,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 0.0,
+            "x": -10.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 50.0,
+            "x": 20.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 70.0,
+            "x": 60.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 80.0,
+            "x": 70.0
+          },
+          {
+            "idx": 7,
+            "line": 0,
+            "right": 80.0,
+            "x": 80.0
+          },
+          {
+            "idx": 8,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 9,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          }
+        ],
+        "line_count": 2
+      }
+    },
+    {
+      "name": "justify_hangs_at_the_left_alone",
+      "content": "\"ab cd ef",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 9,
+          "text_align": "justify",
+          "hanging_punctuation": true
+        }
+      ],
+      "expected": {
+        "char_count": 9,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 0.0,
+            "x": -10.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 50.0,
+            "x": 20.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 70.0,
+            "x": 60.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 70.0,
+            "x": 70.0
+          },
+          {
+            "idx": 7,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 8,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          }
+        ],
+        "line_count": 2
+      }
+    },
+    {
+      "name": "justify_all_last_line_hangs",
+      "content": "ab cd.",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 6,
+          "text_align": "justify",
+          "hanging_punctuation": true,
+          "last_line_align": "justify"
+        }
+      ],
+      "expected": {
+        "char_count": 6,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 50.0,
+            "x": 20.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 70.0,
+            "x": 60.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 80.0,
+            "x": 70.0
+          }
+        ],
+        "line_count": 1
+      }
+    },
+    {
+      "name": "justify_one_word_does_not_stretch",
+      "content": "\"abcd, ef",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 9,
+          "text_align": "justify",
+          "hanging_punctuation": true
+        }
+      ],
+      "expected": {
+        "char_count": 9,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 0.0,
+            "x": -10.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 40.0,
+            "x": 30.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 50.0,
+            "x": 40.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 7,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 8,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          }
+        ],
+        "line_count": 2
+      }
+    },
+    {
+      "name": "justify_first_line_indent_and_hanging",
+      "content": "ab cd, ef",
+      "max_width": 90.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 9,
+          "text_align": "justify",
+          "hanging_punctuation": true,
+          "first_line_indent": 20.0
+        }
+      ],
+      "expected": {
+        "char_count": 9,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 40.0,
+            "x": 30.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 70.0,
+            "x": 40.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 80.0,
+            "x": 70.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 100.0,
+            "x": 100.0
+          },
+          {
+            "idx": 7,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 8,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          }
+        ],
+        "line_count": 2
+      }
+    },
+    {
+      "name": "justify_without_hanging_keeps_the_comma_inside",
+      "content": "ab cd, ef",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 9,
+          "text_align": "justify",
+          "hanging_punctuation": false
+        }
+      ],
+      "expected": {
+        "char_count": 9,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 40.0,
+            "x": 20.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 50.0,
+            "x": 40.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 70.0,
+            "x": 60.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 70.0,
+            "x": 70.0
+          },
+          {
+            "idx": 7,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 8,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          }
+        ],
+        "line_count": 2
+      }
+    },
+    {
+      "name": "justify_all_blank_at_the_end_takes_no_room",
+      "content": "ab cd ",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 6,
+          "text_align": "justify",
+          "hanging_punctuation": false,
+          "last_line_align": "justify"
+        }
+      ],
+      "expected": {
+        "char_count": 6,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 50.0,
+            "x": 20.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 70.0,
+            "x": 60.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 70.0,
+            "x": 70.0
+          }
+        ],
+        "line_count": 1
+      }
+    },
+    {
+      "name": "justify_all_hangs_before_blanks_at_the_end",
+      "content": "\"ab cd.  ",
+      "max_width": 90.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 9,
+          "text_align": "justify",
+          "hanging_punctuation": true,
+          "last_line_align": "justify"
+        }
+      ],
+      "expected": {
+        "char_count": 9,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 0.0,
+            "x": -10.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 70.0,
+            "x": 20.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 80.0,
+            "x": 70.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 7,
+            "line": 0,
+            "right": 100.0,
+            "x": 100.0
+          },
+          {
+            "idx": 8,
+            "line": 0,
+            "right": 100.0,
+            "x": 100.0
+          }
+        ],
+        "line_count": 1
+      }
+    },
+    {
+      "name": "justify_all_nothing_but_blanks",
+      "content": "   ",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 3,
+          "text_align": "justify",
+          "hanging_punctuation": true,
+          "last_line_align": "justify"
+        }
+      ],
+      "expected": {
+        "char_count": 3,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 0.0,
+            "x": 0.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 0.0,
+            "x": 0.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 0.0,
+            "x": 0.0
+          }
+        ],
+        "line_count": 1
+      }
+    },
+    {
+      "name": "justify_all_one_word_stays_at_the_left",
+      "content": "\"abcd,",
+      "max_width": 90.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 6,
+          "text_align": "justify",
+          "hanging_punctuation": true,
+          "last_line_align": "justify"
+        }
+      ],
+      "expected": {
+        "char_count": 6,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 0.0,
+            "x": -10.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 40.0,
+            "x": 30.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 50.0,
+            "x": 40.0
+          }
+        ],
+        "line_count": 1
+      }
+    },
+    {
+      "name": "justify_added_hyphen_does_not_hang",
+      "content": "(so computer is",
+      "max_width": 100.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 15,
+          "text_align": "justify",
+          "hanging_punctuation": true,
+          "hyphenate": true,
+          "hyphenate_bias": 0
+        }
+      ],
+      "expected": {
+        "char_count": 15,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 0.0,
+            "x": -10.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "right": 40.0,
+            "x": 20.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "right": 50.0,
+            "x": 40.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "right": 60.0,
+            "x": 50.0
+          },
+          {
+            "idx": 6,
+            "line": 0,
+            "right": 70.0,
+            "x": 60.0
+          },
+          {
+            "idx": 7,
+            "line": 0,
+            "right": 80.0,
+            "x": 70.0
+          },
+          {
+            "idx": 8,
+            "line": 0,
+            "right": 90.0,
+            "x": 80.0
+          },
+          {
+            "idx": 9,
+            "line": 0,
+            "right": 100.0,
+            "x": 90.0
+          },
+          {
+            "idx": 9,
+            "line": 1,
+            "right": 10.0,
+            "x": 0.0
+          },
+          {
+            "idx": 10,
+            "line": 1,
+            "right": 20.0,
+            "x": 10.0
+          },
+          {
+            "idx": 11,
+            "line": 1,
+            "right": 30.0,
+            "x": 20.0
+          },
+          {
+            "idx": 12,
+            "line": 1,
+            "right": 40.0,
+            "x": 30.0
+          },
+          {
+            "idx": 13,
+            "line": 1,
+            "right": 50.0,
+            "x": 40.0
+          },
+          {
+            "idx": 14,
+            "line": 1,
+            "right": 60.0,
+            "x": 50.0
+          }
+        ],
+        "line_count": 2
+      }
     }
   ]
 }
