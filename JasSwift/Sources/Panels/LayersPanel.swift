@@ -149,8 +149,9 @@ public enum LayersPanel {
     /// the document as it stands before the move. `index` counts the children
     /// of `parent` that do not move, 0 at the bottom. An element named beside
     /// its own container travels inside it. The selection keeps its elements
-    /// at their new paths, and new shapes go into the layer they went into
-    /// before, or into the top-level layer that holds it now. Twins: Rust
+    /// at their new paths, except those that have come into a selected
+    /// container and are selected with it. New shapes go into the layer they
+    /// went into before, or into the top-level layer that holds it now. Twins: Rust
     /// `layers_drop::moved`, the reference's `apply_move_elements`; the cases
     /// are `operations/move_elements.json`.
     public static func moved(_ doc: Document, _ paths: [ElementPath], under parent: ElementPath,

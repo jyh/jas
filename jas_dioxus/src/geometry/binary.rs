@@ -2331,9 +2331,6 @@ mod tests {
         }
     }
 
-    /// The live transform operation (council 2026-10-16, ruling 4) round-trips
-    /// WHOLE: the child (with its own paint and transform), the matrix, and
-    /// the Scale Strokes choice in both values, nested one wrapper in another.
     #[test]
     fn binary_keeps_the_order_of_the_selection() {
         let doc = Document {
@@ -2350,6 +2347,9 @@ mod tests {
         assert_eq!(paths, [[0, 2], [0, 0], [0, 1]]);
     }
 
+    /// The live transform operation (council 2026-10-16, ruling 4) round-trips
+    /// WHOLE: the child (with its own paint and transform), the matrix, and
+    /// the Scale Strokes choice in both values, nested one wrapper in another.
     #[test]
     fn binary_round_trips_a_transformed_wrapper() {
         use crate::geometry::live::{LiveVariant, TransformedElem};
