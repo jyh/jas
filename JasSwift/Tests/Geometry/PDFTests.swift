@@ -50,6 +50,47 @@ import PDFKit
     #expect(mediaBox.height == 400)
 }
 
+/// EXPORT.md, Scale and place: `fit_to_page` prints a page that is larger than
+/// the paper smaller, all of it alike. The cases are shared with Rust.
+@Test func fitToPageShrinksAPageToThePaper() throws {
+    let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures").appendingPathComponent("print/fit_to_page.json"))) as? [String: Any])
+    let cases = try #require(root["cases"] as? [[String: Any]])
+    #expect(cases.count >= 12)
+    for c in cases {
+        let name = c["name"] as! String
+        let board = c["artboard"] as! [Double], want = c["page"] as! [Double]
+        let custom = c["custom"] as? [Double] ?? [612, 792]
+        let p = PrintPreferences(
+            mediaSize: MediaSize(rawValue: c["media_size"] as! String)!, mediaWidth: custom[0], mediaHeight: custom[1],
+            orientation: Orientation(rawValue: c["orientation"] as? String ?? "portrait")!,
+            autoRotate: c["auto_rotate"] as? Bool ?? true,
+            scalingMode: ScalingMode(rawValue: c["scaling_mode"] as? String ?? "fit_to_page")!,
+            marksAndBleed: MarksAndBleed(trimMarks: c["trim_marks"] as? Bool ?? false, markOffset: 6))
+        // The middle ninth of the artboard is black.
+        let ninth = Rect(x: 50 + board[0] / 3, y: 60 + board[1] / 3, width: board[0] / 3, height: board[1] / 3,
+                         fill: Fill(color: .black))
+        let doc = Document(layers: [Layer(children: [.rect(ninth)])],
+                           artboards: [Artboard(id: "a", name: "A1", x: 50, y: 60, width: board[0], height: board[1])],
+                           printPreferences: p)
+        let page = try #require(PDFDocument(data: documentToPdf(doc))?.page(at: 0))
+        let box = page.bounds(for: .mediaBox)
+        #expect(abs(box.width - want[0]) < 1e-3 && abs(box.height - want[1]) < 1e-3, "\(name): \(box)")
+        // It is seen in the middle of the page, and as large as it should be.
+        let f = c["scale"] as? Double ?? 1
+        let (w, h) = (Int(want[0]), Int(want[1]))
+        let cg = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        page.draw(with: .mediaBox, to: cg)
+        let px = cg.data!.assumingMemoryBound(to: UInt8.self)
+        func inked(_ x: Double, _ y: Double) -> Bool { px[(Int(y) * w + Int(x)) * 4 + 3] > 127 }
+        let (mx, my, dx, dy) = (want[0] / 2, want[1] / 2, board[0] * f / 6, board[1] * f / 6)
+        #expect(inked(mx, my) && inked(mx - dx + 3, my) && inked(mx, my + dy - 3), "\(name): the middle")
+        #expect(!inked(mx - dx - 3, my) && !inked(mx, my + dy + 3), "\(name): beside it")
+    }
+}
+
 @Test func pdfEmptyDocPicksFallbackPageSize() {
     // Direct init() leaves artboards empty; collectPages then falls
     // through to a single 612x792 page.

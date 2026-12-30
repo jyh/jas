@@ -1124,7 +1124,13 @@ fn draw_element_body(
         Element::Line(_) | Element::Rect(_) | Element::Ellipse(_) | Element::Polyline(_) | Element::Polygon(_) | Element::Path(_)
         | Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_) | crate::geometry::live::LiveVariant::Recorded(_)
             | crate::geometry::live::LiveVariant::Generated(_)) => {
-            let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
+            // An oval gradient on the stroke opens a layer, which begins where the
+            // context already is. Asked only then: it is a slow question.
+            let frame = if crate::geometry::element::has_an_oval_on_its_stroke(elem) { read_ctx_transform(ctx) } else { None };
+            let mut painter = match frame {
+                Some((a, b, c, d, e, f)) => crate::painter::canvas2d::Canvas2dPainter::at_frame(ctx, Transform { a, b, c, d, e, f }),
+                None => crate::painter::canvas2d::Canvas2dPainter::new(ctx),
+            };
             if outline {
                 crate::painter::element_render::emit_outline_body(&mut painter, elem, base_alpha);
             } else {
@@ -3384,6 +3390,44 @@ mod ph4_conversion_tests {
         assert_eq!(alpha_at(&s, 2.0, 4.0), 0,
                    "…and not at the identity origin, which is where an unframed \
                     layer surface puts it");
+    }
+
+    /// A line with an oval gradient on it, red all over.
+    fn oval_line(mode: BlendMode) -> Element {
+        let red = |location| GradientStop { color: Color::from_hex("#ff0000").unwrap(), opacity: 100.0, location, midpoint_to_next: 50.0 };
+        Element::Line(LineElem {
+            x1: 0.0, y1: 2.0, x2: 4.0, y2: 2.0,
+            stroke: Some(crate::geometry::element::Stroke::new(Color::BLACK, 4.0)),
+            width_points: vec![],
+            common: CommonProps { mode, ..CommonProps::default() },
+            stroke_gradient: Some(Box::new(crate::geometry::element::Gradient {
+                gtype: crate::geometry::element::GradientType::Radial, aspect_ratio: 50.0,
+                stops: vec![red(0.0), red(100.0)], ..Default::default()
+            })),
+        })
+    }
+
+    /// CANVAS.md, On a stroke: an oval gradient lies on its element at every
+    /// zoom and in every place of the view.
+    #[wasm_bindgen_test]
+    fn an_oval_gradient_on_a_stroke_lies_on_its_element_in_a_zoomed_view() {
+        let (s, ctx) = surface(16, 8);
+        let _ = ctx.translate(8.0, 0.0);
+        let _ = ctx.scale(2.0, 2.0);
+        draw_element(&ctx, TargetSize::of(&s), &oval_line(BlendMode::Normal), Visibility::Preview);
+        let seen: String = (0..16).map(|x| if alpha_at(&s, x as f64 + 0.5, 6.0) > 127 { '#' } else { '.' }).collect();
+        assert_eq!(seen, "........########");
+    }
+
+    /// …and its element's blend mode counts: red multiplied with blue is black.
+    #[wasm_bindgen_test]
+    fn an_oval_gradient_on_a_stroke_is_blended() {
+        for (mode, want) in [(BlendMode::Normal, [255, 0, 0, 255]), (BlendMode::Multiply, [0, 0, 0, 255])] {
+            let (s, ctx) = surface(8, 8);
+            draw_element(&ctx, TargetSize::of(&s), &opaque_rect(0.0, 0.0, 8.0, 8.0, Color::from_hex("#0000ff").unwrap()), Visibility::Preview);
+            draw_element(&ctx, TargetSize::of(&s), &oval_line(mode), Visibility::Preview);
+            assert_eq!(s.read_rgba(2, 2, 1, 1).unwrap()[..], want, "{mode:?}");
+        }
     }
 
     /// Render `elem` and return a one-character-per-column occupancy scan of row
