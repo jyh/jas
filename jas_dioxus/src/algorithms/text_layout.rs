@@ -1127,11 +1127,9 @@ pub fn layout_with_paragraphs_widths(
             let mut right_hang_w = 0.0_f64;
             if seg.hanging_punctuation {
                 // Justify is treated like Left/Center for left-edge
-                // hangs: even though the body composer stretches the
-                // line to fill the max width, the leading punctuation
-                // should still hang into the margin so the visible
-                // left edge stays straight. Right hangs on Justify
-                // body lines need composer support and stay disabled.
+                // hangs. A stretched line has been made as much wider as
+                // hangs at its two sides (`justify_layout`), so moving it to
+                // the left lets the right side hang too.
                 let allow_left = matches!(seg.text_align,
                     TextAlign::Left | TextAlign::Center | TextAlign::Justify);
                 let allow_right = matches!(seg.text_align,
@@ -1512,6 +1510,18 @@ fn justify_layout(
             let to = br.item_idx;
             let is_first = para_start == 0 && lidx == 0;
             let line_width = if is_first { first_width } else { max_width };
+            // A stretched line fills its room with what stands between its
+            // hanging characters (TEXT_LAYOUT.md, "Hanging punctuation").
+            let stretched = !is_last || seg.last_line_align == TextAlign::Justify;
+            let hyphen = match items[to] { Item::Penalty { width, .. } => width, _ => 0.0 };
+            let hung = if seg.hanging_punctuation && stretched {
+                let (first, end) = (items[from].char_idx(), items[to].char_idx());
+                let left = if first < end && is_left_hanger(chars[first]) { widths[first] } else { 0.0 };
+                let right = if first < end && hyphen == 0.0 && is_right_hanger(chars[end - 1]) { widths[end - 1] } else { 0.0 };
+                left + right
+            } else {
+                0.0
+            };
             // Walk items[from..=to], placing glyphs left-to-right.
             // Glue widths use the line's adjustment ratio. Trailing
             // glue (when br.item_idx is a Glue) is dropped.
@@ -1577,13 +1587,10 @@ fn justify_layout(
                             // ratio for JUSTIFY_ALL (it stretches the
                             // line's regular glues to fill the box,
                             // ignoring the fil_glue terminator).
-                            let r = if is_last && seg.last_line_align != TextAlign::Justify {
+                            let r = if !stretched {
                                 0.0
-                            } else if is_last && seg.last_line_align == TextAlign::Justify {
-                                last_line_justify_ratio(&items, from, to, line_width)
-                            } else if is_first && first_line_extra < 0.0 {
-                                let hyphen = match items[to] { Item::Penalty { width, .. } => width, _ => 0.0 };
-                                last_line_justify_ratio(&items, from, to, line_width - hyphen)
+                            } else if is_last || (is_first && first_line_extra < 0.0) || hung > 0.0 {
+                                last_line_justify_ratio(&items, from, to, line_width - hyphen + hung)
                             } else {
                                 br.ratio
                             };

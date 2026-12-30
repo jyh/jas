@@ -1169,11 +1169,9 @@ public func layoutTextWithParagraphs(_ content: String,
             var rightHangW: Double = 0
             if seg.hangingPunctuation {
                 // Justify is treated like Left/Center for left-edge
-                // hangs: the body composer stretches the line to fill
-                // the max width, but the leading punctuation should
-                // still hang into the margin so the visible left edge
-                // of the paragraph is straight. Right hangs on Justify
-                // body lines need composer support and stay disabled.
+                // hangs. A stretched line has been made as much wider as
+                // hangs at its two sides (`justifyLayoutSegment`), so moving
+                // it to the left lets the right side hang too.
                 let allowLeft = seg.textAlign == .left
                     || seg.textAlign == .center
                     || seg.textAlign == .justify
@@ -1405,6 +1403,17 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
             let to = br.itemIdx
             let isFirst = paraStart == 0 && lidx == 0
             let lineWidth = isFirst ? max(0, maxWidth - firstLineExtra) : maxWidth
+            // A stretched line fills its room with what stands between its
+            // hanging characters (TEXT_LAYOUT.md, "Hanging punctuation").
+            let stretched = !isLast || seg.lastLineAlign == .justify
+            var hyphen = 0.0
+            if case .penalty(let pw, _, _, _) = items[to] { hyphen = pw }
+            var hung = 0.0
+            let (first, end) = (items[from].charIdx, items[to].charIdx)
+            if seg.hangingPunctuation, stretched, first < end {
+                if isLeftHanger(chars[first]) { hung += widths[first] }
+                if hyphen == 0, isRightHanger(chars[end - 1]) { hung += widths[end - 1] }
+            }
             var x: Double = 0
             let lineStartChar = items[from].charIdx
             var lineEndChar = items[from].charIdx
@@ -1448,16 +1457,11 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                         lineEndChar = runEnd
                     } else {
                         let r: Double
-                        if isLast && seg.lastLineAlign != .justify {
+                        if !stretched {
                             r = 0
-                        } else if isLast && seg.lastLineAlign == .justify {
+                        } else if isLast || (isFirst && firstLineExtra < 0) || hung > 0 {
                             r = lastLineJustifyRatio(items: items, from: from,
-                                                      to: to, lineWidth: lineWidth)
-                        } else if isFirst && firstLineExtra < 0 {
-                            var hyphen = 0.0
-                            if case .penalty(let pw, _, _, _) = items[to] { hyphen = pw }
-                            r = lastLineJustifyRatio(items: items, from: from,
-                                                      to: to, lineWidth: lineWidth - hyphen)
+                                                      to: to, lineWidth: lineWidth - hyphen + hung)
                         } else {
                             r = br.ratio
                         }

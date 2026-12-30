@@ -13,7 +13,6 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
 | 22 | Make an instance, then join its original into a compound shape | The instance is no longer seen | Not settled: keep a picture of it, or ask first | not looked at | LIVE.md |
-| 31 | Hanging Punctuation on a justified text | A comma at the end of a line does not hang | It hangs, at both sides | yes | TEXT_LAYOUT.md |
 | 32 | Rename an artboard to nothing, to blanks, or to 300 letters | Taken as typed; an empty name cannot be clicked again | Refuse an empty name, cut off blanks, stop at 256 | not looked at | ARTBOARDS_PRINT.md |
 | 33 | Type `abc` into a number field | The field goes on showing `abc`; the value stays | It shows the value again | not looked at | WIDGET_EVENTS.md |
 | 34 | Drag a shape and press Alt just before letting go | The original stays moved, and the copy lands twice as far | The original goes back, the copy lies at the pointer | not looked at | TOOLS.md |

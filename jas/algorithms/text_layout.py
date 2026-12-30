@@ -1119,11 +1119,9 @@ def layout_with_paragraphs(
             right_hang_w = 0.0
             if seg.hanging_punctuation:
                 # Justify is treated like Left/Center for left-edge
-                # hangs: the body composer stretches the line to fill
-                # the max width, but leading punctuation should still
-                # hang into the margin so the visible left edge of the
-                # paragraph is straight. Right hangs on Justify body
-                # lines need composer support and stay disabled.
+                # hangs. A stretched line has been made as much wider as
+                # hangs at its two sides (`_justify_layout`), so moving it
+                # to the left lets the right side hang too.
                 allow_left = seg.text_align in (
                     TextAlign.LEFT, TextAlign.CENTER, TextAlign.JUSTIFY)
                 allow_right = seg.text_align in (TextAlign.RIGHT, TextAlign.CENTER)
@@ -1643,6 +1641,17 @@ def _justify_layout_segment(
             to_ = br.item_idx
             is_first = k == 0 and lidx == 0
             line_width = max(0.0, max_width - first_line_extra) if is_first else max_width
+            # A stretched line fills its room with what stands between its
+            # hanging characters (TEXT_LAYOUT.md, "Hanging punctuation").
+            stretched = not is_last or seg.last_line_align == TextAlign.JUSTIFY
+            hyphen = items[to_].width if isinstance(items[to_], KPPenalty) else 0.0
+            hung = 0.0
+            first, end = items[from_].char_idx, items[to_].char_idx
+            if seg.hanging_punctuation and stretched and first < end:
+                if is_left_hanger(content[first]):
+                    hung += widths[first]
+                if hyphen == 0.0 and is_right_hanger(content[end - 1]):
+                    hung += widths[end - 1]
             x = 0.0
             line_start_char = items[from_].char_idx
             line_end_char = items[from_].char_idx
@@ -1684,16 +1693,11 @@ def _justify_layout_segment(
                             wi += 1
                         line_end_char = run_end
                     else:
-                        if is_last and seg.last_line_align != TextAlign.JUSTIFY:
+                        if not stretched:
                             r = 0.0
-                        elif is_last and seg.last_line_align == TextAlign.JUSTIFY:
+                        elif is_last or (is_first and first_line_extra < 0.0) or hung > 0.0:
                             r = _last_line_justify_ratio(
-                                items, from_, to_, line_width)
-                        elif is_first and first_line_extra < 0.0:
-                            end = items[to_]
-                            hyphen = end.width if isinstance(end, KPPenalty) else 0.0
-                            r = _last_line_justify_ratio(
-                                items, from_, to_, line_width - hyphen)
+                                items, from_, to_, line_width - hyphen + hung)
                         else:
                             r = br.ratio
                         adj = (item.width + r * item.stretch

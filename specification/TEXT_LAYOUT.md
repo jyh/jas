@@ -92,9 +92,9 @@ The last line of a **justified** range takes `text_align_last` in place of `just
 
 Only the **one** first and the **one** last character of a line are looked at, trailing spaces aside. The left side hangs in `left`, `center` and `justify`, the right side in `right`, `center` and the stretched lines of `justify`. **A stretched line fills its room with what stands between the hanging characters**: it begins h to the left of the room and ends k to the right of it. In the last line of a justified range that is not stretched the side still goes by the `text_align` of the range: with `text_align_last` `right` the left side still hangs, and the right side does not. h and k are the width of that character. A line that begins with a space does not hang. The hyphen that hyphenation adds does not hang.
 
-> **Not so yet (bug 31).** In a justified paragraph only the left side hangs; a comma at the right stays inside the margin. A stretched line that begins with a hanging character is only moved to the left by its width, and so ends that much before the right margin.
-
 *Example.* `"Hi, there."`, W 80, 10 for each letter, `right`: `"Hi,␣` has v = 40 and k = 10, so the line begins at 50 and the comma lies from 80 to 90; `there."` begins at 20 and its quote lies from 80 to 90. With `center` the first begins at 20 and the second at 10.
+
+*Example.* `"ab cd, ef`, W 70, `justify`: the first line is `"ab cd,`. It goes from −10 to 80, its space 30 wide, so that `ab cd` lies from 0 to 70.
 
 ### Spaces between
 
@@ -142,6 +142,7 @@ Equal costs do occur with letters of one width, so for the same choice add up in
 - Letters stand side by side at their widths. A space becomes natural + r · stretch for r ≥ 0, natural + r · shrink for r < 0. In a row of several spaces the first gets this width and the others are 0 wide at its right edge.
 - The spaces at which a line ends are trailing spaces, 0 wide, at the right edge of the last word.
 - **The last line of each stretch** (not only of the range) has r = 0, so natural spaces, if `text_align_last` is not `justify`. If it is, r is worked out for that line without the filler, whatever its size, and for the width E, in the first line of the range E − F, whichever sign F has; a line with a single word stays as it is.
+- **A stretched line that hangs** (*Hanging punctuation*) gets its r in the same way for its width and h + k, a hyphen at its end taken off first. The search for the breaks knows nothing of hanging.
 - **The first line with F < 0**, when it is not the last of its stretch, gets its r in the same way for the width E − F, a hyphen at its end taken off first.
 - `jas_letter_spacing_*`, `jas_glyph_scaling_*` and `jas_single_word_justify` have no effect: only spaces give way, and a line of a single word stays at the left.
 
