@@ -189,7 +189,7 @@ Alphabetic numbers go on like the columns of a spreadsheet: 26 `z.`, 27 `aa.`, 7
 
 **Counting:** going through the paragraphs in order, a style that begins with `num-` gets one more than the paragraph before if that had the very same style, else 1. Every other paragraph gets 0 and ends the row. So decimal, decimal, disc, decimal is 1, 2, 0, 1. Nothing sets another first number, and there are no levels.
 
-**Which lines get a marker.** Every line that begins a paragraph: the first of a range, and each line after a line end. A line that only wrapped gets none. An empty line between two others has a marker and is counted; the empty line after a line end that is the last character of its range has none and ends the row.
+**Which lines get a marker.** Every line that begins a paragraph: the first of a range, and each line after a line end. A line that only wrapped gets none. An empty line between two others has a marker and is counted; the empty line after a line end that is the last character of its range has none and ends the row, unless another list follows at once: then it takes the marker of that next range and is counted there.
 
 The marker stands at x = L from the text's `x`, on the baseline of its line, whatever the alignment and the anchor; the letters begin 12 behind it, however wide the marker is.
 

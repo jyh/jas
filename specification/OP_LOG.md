@@ -321,7 +321,7 @@ A step may have a `name`, and a `label` that marks it as a named version of the 
 
 A step that has ended is kept only if the document has changed from its beginning to its end. Compared are the elements, the masters, the selection, `selected_layer`, the artboards with their options, the setup and the print settings. When all are equal the step is dropped without a trace: nothing to undo, and **what Redo holds stays**.
 
-- A move by 0, a move there and back within one step, a name set to the name it had: no step. But a move by 0 gives a live element without a transform the identity (DOCUMENT.md, *Moving an element*), and that is a change.
+- A move by 0, a move there and back within one step, a name set to the name it had: no step. But a move by 0 gives a live element without a transform the identity, unless it is a compound shape (DOCUMENT.md, *Moving an element*), and that is a change.
 - **Selecting:** alone, or through the tools and panels, a selection is never a step. Within a step it is a change like others. So a step that holds only a `select_all` is kept when the selection becomes another one, and Undo brings the old selection back; the same `select_all` outside a step makes none.
 - A move of 0.0000001 points is a change of an element and so a step.
 
@@ -336,7 +336,7 @@ A step that has ended is kept only if the document has changed from its beginnin
 - Zoom, scrolling, the tool, panels and dialogs are not part of the document and stay.
 - `undo` and `redo` can also be sent as operations. They first end the step that is open, then go back or forth. **The next operation that is no selecting one begins a new step,** and all that follow belong to it, selecting ones too. Selecting operations before it stand alone and make no step. This new step has no name, nor has the one that `snapshot` begins; `snapshot` begins it at once, so that a selecting operation right after it counts.
 
-`active_document.can_undo` is true when there is a step to take back, an open one that has changed something included. `can_redo` is true when Undo has been pressed since the last kept step, and while an open step has changed something it is false.
+`active_document.can_undo` is true when there is a step to take back, an open one that has changed something included. `can_redo` is true when Undo has been pressed since the last kept step, and while an open step has changed something it is false. While a text is being typed both are those of the typing session (TYPING.md).
 
 ### Nudges join
 
@@ -375,7 +375,7 @@ Drags on the canvas do not join: two drags of the same element are two steps.
 - **Another command during a drag** (a key's action, Undo, saving) first ends the step with what the drag has done so far, then runs. What the mouse still does until the release is a step of its own. Undo during a drag thus takes back the drag so far. When the drag has changed nothing yet, nothing is kept, the steps that can be redone stay, and Undo takes back the step before.
 - **An Artboard drag** is only a preview until the release, and no step before it (TOOLS.md).
 - **A release that never came,** because the mouse left the window: the next press ends the old gesture first. Its step is kept.
-- **Changing the tool** ends the gesture likewise: what a drag has moved so far stays moved and is a step. The selection becomes, with the same three tools, what it was before the press. Which tools make several steps out of one stay (the pen) is in TOOLS_DRAWING.md.
+- **Changing the tool** in the middle of a drag takes the drag back as Escape does, and leaves no step (not so yet: bug 50, in TOOLS.md; what the drag has moved so far stays moved and is a step). The selection becomes, with the same three tools, what it was before the press. Which tools make several steps out of one stay (the pen) is in TOOLS_DRAWING.md.
 
 **A slider or a colour field that is dragged** changes the document on every move of the mouse, and is one step. The document of the first change is kept aside; the release makes the step from it. Undo while such a drag is open gives up that kept document.
 

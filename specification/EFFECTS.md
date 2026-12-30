@@ -109,7 +109,7 @@ In a tool a key may have `tool.id.`, `panel.` (the panel in front), `dialog.` or
 
 `{key, value, panel}`. `panel` is the short name (`stroke`) or the full id (`stroke_panel_content`). In `value` the name `panel` means **the state of the panel that is written, as it is now**, not as it was when the action started; all other names are those of the action.
 
-Without `panel` the panel is the one in which the widget stands, or whose menu was used. (Not so yet: such a write goes to the Stroke panel, whatever its key is. Only the Magic Wand panel is hurt by it: bug 14, in TOOLS.md.) The keys marked "by name" below find their own panel in any case.
+Without `panel` the panel is the one in which the widget stands, or whose menu was used. (Not so yet: such a write goes to the Stroke panel, whatever its key is. Two places are hurt by it: the Magic Wand panel, bug 14 in TOOLS.md, and Dither in the Gradient panel, bug 51 in PANELS.md.) The keys marked "by name" below find their own panel in any case.
 
 Most writes are simply kept: no type is checked, a key that is not declared is kept too, and null is a value. These keys do something else or are more careful:
 

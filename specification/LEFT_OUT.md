@@ -89,7 +89,7 @@ An address whose id does not exist is not reported, nor is a wrong value.
 
 ## Structure and style sheets
 
-**`deep_groups`:** a branch had more than 64 containers inside one another and was opened (SVG_READING.md, *Too deep*), also in `defs`. 64 are fine, 65 are reported. Depth that arises only because a `use` was opened is not reported.
+**`deep_groups`:** a branch had more than 64 elements inside one another and was opened (SVG_READING.md, *Too deep*). Every element around a container counts as a level, also a `defs`, `symbol`, `clipPath`, `mask` or one of an unknown name. So straight under the root 64 groups are fine and 65 are reported; in a `defs` 63 and 64; in a `symbol` in that `defs` 62 and 63. Depth that arises only because a `use` was opened is not reported.
 
 **`external_stylesheet`:** a `style` element, also one inside `defs`, has an `@import` that stands before all rules, has any address but an empty one or `data:…`, and whose conditions hold: without conditions, `screen`, or a `supports(…)` that is true. Not reported: `@import … print`, an `@import` behind a rule, the processing instruction `xml-stylesheet`, a `link` element.
 

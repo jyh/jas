@@ -127,7 +127,7 @@ A double click on the name, F2 or Enter makes the name a text field with the sto
 Isolating a group or layer lets a person work in it alone. `panel.isolation_stack` holds the isolated containers, the outermost first; the last counts. It makes no undo step and is not saved.
 
 - **In:** a double click on the row, or Enter Isolation Mode with exactly one row selected, a container. A leaf cannot be isolated. Isolating the same container twice puts it on the list twice. A double click with the Selection tool on a group does the same, and one on empty canvas goes out by one.
-- **Out by one:** Escape, Exit Isolation Mode. With nothing isolated they do nothing.
+- **Out by one:** Escape while the panel's list has the keys, Exit Isolation Mode. With nothing isolated they do nothing.
 - **The bar** above the search field shows the path: a click on a name goes back to that level, the arrow at its left leaves isolation altogether.
 - **The rows** are now only what lies in the container; its own row is not shown, and the indents begin anew. The canvas dims all else (CANVAS.md).
 - The Selection tool finds only what is in the container, and a marquee takes the container's children (TOOLS.md). Select All is not bound by it, nor are the menu commands. **Entering changes neither the selection of elements nor the row selection**, not even when they lie outside; only a double click on a row leaves that row alone selected.

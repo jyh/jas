@@ -44,7 +44,7 @@ The band is carried through the element's whole frame to the page. The outline i
 
 ### Inside one container
 
-While a person works inside a group, a click asks only the direct children of that container, topmost first, and takes one of them; a group among them is taken whole. This is `hit_test` with a third argument `root`, the path of the container. The result is `root` followed by the child's index. It is null when `root` is `[]`, leads to nothing, to a leaf or to a transformed element, or is itself locked or invisible, on its own or from above.
+While a person works inside a group, a click asks only the direct children of that container, topmost first, and takes one of them; a group among them is taken whole. This is `hit_test` with a third argument `root`, the path of the container. The result is `root` followed by the child's index. A `root` of `[]` counts as none: the whole document is asked. The result is null when `root` leads to nothing, to a leaf or to a transformed element, or is itself locked or invisible, on its own or from above.
 
 ## The verbs that name an element
 

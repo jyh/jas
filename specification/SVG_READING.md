@@ -67,7 +67,7 @@ On a drawn element:
 - `requiredExtensions`, when present, must name (space list) at least one address, and only `http://www.w3.org/1999/xhtml` and `http://www.w3.org/1998/Math/MathML`. An empty value fails.
 - `requiredFeatures` is not asked.
 
-An element that fails is treated as if it were not there, with all it holds: a `use` that points at it draws nothing, and a gradient inside it is not found. The root, a `clipPath` and a gradient are not asked for conditions; the children of a `clipPath` are.
+An element that fails is treated as if it were not there, with all it holds: a `use` that points at it draws nothing, and a gradient inside it is not found. But a `use` that points at a shape or a group inside it draws a copy of that. The root, a `clipPath` and a gradient are not asked for conditions; the children of a `clipPath` are.
 
 ## The size of the drawing and the user unit
 
@@ -166,7 +166,7 @@ Each direct child of a `defs` under the root that is itself readable and has an 
 
 ### Name, id, lock
 
-- `name` is `inkscape:label`, else the text of the first `title` directly inside the element, with its white space as it stands. A title that is empty or holds only white space gives null. An `inkscape:label` that is empty gives null too, and the title is then not asked.
+- `name` is `inkscape:label`, else the text of the first `title` directly inside the element, with its white space as it stands. A title that is empty or holds only white space gives null; white space written as a character reference or in CDATA is kept and becomes the name. An `inkscape:label` that is empty gives null too, and the title is then not asked.
 - `id` is the `id` attribute; an empty one is none. In step 12 the first element with an id keeps it, the layers before the masters (DOCUMENT.md, *Ids*). `xml:id` is no id. A reference in the file, `use`, `url(#…)`, always means the first element with that id **in the file**, for gradients the last.
 - Lock and jas's own fields: SVG_WRITING.md.
 

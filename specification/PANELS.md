@@ -182,6 +182,8 @@ Stop 0 is selected at first and no midpoint (−1). A selected stop that the gra
 | 3 | each leaf keeps its own gradient, or gets the proposal of its *own* colour, and only the one field is changed; an edit of the stops gives all leaves the same stops |
 | 4 | no document change. Angle, aspect, method and dither are remembered in the panel; the type buttons only set `state.gradient_type`, and the panel goes on showing its old type; the fields of the stops do nothing |
 
+> **Not so yet (bug 51).** In case 4 a click on Dither does not tick it, and nothing is remembered.
+
 The colour under a gradient stays as it was. Lines have no fill, and texts take no gradient; they are passed over. While nothing but texts is selected, the type buttons, the fields and the tiles cannot be used.
 
 > **Not so yet (bug 20).** With only a text selected everything in the panel looks as if it could be used. Linear, Radial and the angle change nothing.
@@ -230,11 +232,13 @@ A double click opens Brush Options for the brush in the library.
 | Remove Brush Stroke | a selected path has a brush; one inside a selected group does not count | takes brush and overrides from the selection and from new strokes. The stroke stays |
 | Brush Options for Selection | exactly one element is selected, a path with a brush | the dialog edits its own angle, roundness and size |
 | New Brush | something is selected | Brush Options opens empty. **The selection is not used** as the artwork. After OK the new brush is the one that is selected in the panel |
-| Duplicate, Delete, Brush Options… | brushes are selected in the panel | on the selected library; Options for the first of them. If the brush for new strokes is deleted, new strokes have no brush |
+| Duplicate, Delete, Brush Options… | brushes are selected in the panel | on the selected library; Options for the first of them (not so yet: bug 49, below). If the brush for new strokes is deleted, new strokes have no brush |
 | Select All Unused | always | all brushes of the selected library that no stroke names |
 | Sort by Name | a library is selected | the selection stays |
 | Show … Brushes | always | switches a type on or off |
 | Make Persistent | always | the library is opened when the program starts |
+
+> **Not so yet (bug 49).** Brush Options… of the menu opens the dialog empty, whatever is selected. A double click on a brush shows it.
 
 > **Not so yet (bug 38).** A new brush is not selected. The panel keeps the selection that it had.
 
@@ -329,7 +333,7 @@ A side of 0 cannot be stretched, so H on a level line does nothing. A typed 0 fl
 
 *Examples.* A rectangle at 7.5, 15, 30 by 60, without a transform. R = 30: {0.866025, −0.5, 0.5, 0.866025, −19.485572, 17.278857}. Sh = 20: {1, 0, −0.363970, 1, 16.378661, 0}.
 
-**R and Sh, several elements.** The selection is turned as one piece about the centre of its box, by the typed angle minus that of the first element, also when the field was blank; the shear likewise by the difference of the two angles, along the page's x. *Example.* The first element stands at 0, the second at −30; R = 40 leaves them at 40 and 10.
+**R and Sh, several elements.** The selection is turned as one piece about the centre of its box, by the typed angle minus that of the first element, which is the one that was selected first, not the undermost; also when the field was blank; the shear likewise by the difference of the two angles, along the page's x. *Example.* The first element stands at 0, the second at −30; R = 40 leaves them at 40 and 10.
 
 **Opacity** (0 to 100) and **Blend** are written on every selected element.
 
@@ -358,7 +362,7 @@ ARTBOARDS_PRINT.md has the selection, the actions and the names. For the panel:
 - For the action `artboards_panel_select` the `modifier` is `none`, `shift` or `meta`; any other word does nothing. With `none` an id that does not exist is selected all the same.
 - Undoing New or Duplicate leaves the id of the artboard that has gone in the selection, if it was selected.
 - **Artboard Options…** of the menu opens for the selected one that was selected first.
-- A drag of a row puts the selected rows at the line that is shown, as one undo step.
+- A row cannot be dragged to another place. Up and Down move the selected ones.
 - After a click on a row the panel has the keys: Delete and Backspace delete the selected artboards, F2 and Enter rename, Ctrl+A selects all, Alt with Up and Down moves.
 
 > **Not so yet (bug 5).** The panel never gets the keys. Delete, pressed after a click on a row, deletes what is selected in the drawing, and the artboard stays.

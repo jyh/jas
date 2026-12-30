@@ -97,6 +97,8 @@ Changing the selection alone, the view and the tool's state is never a step. A g
 
 **Leaving a tool in the middle of a drag** does what Escape does: it puts the document back in the Selection, Interior Selection, Partial Selection, Artboard and Gradient tools, and in the first three the selection too (their `on_leave` says so). Scale, Rotate, Shear and Lasso have changed nothing yet. The zoom and the pan stay as they are.
 
+> **Not so yet (bug 50).** Only the selection is put back. With the three selection tools and the Gradient tool, what the drag has moved so far stays moved, as one undo step. The Artboard tool does put the artboard back, but leaves an undo step, and Undo then puts the artboard where the drag had brought it. Escape does it right.
+
 ## Keys
 
 1. **Escape and Enter both reach the tool as the key `Escape`.** A waiting pick of a gradient stop goes first, then a text being typed. After the tool, Escape alone also leaves the editing of a mask.
@@ -209,7 +211,7 @@ SELECTION.md says what a click, a marquee and a lasso take. The YAML says the re
 - A press on empty canvas clears the selection, unless Shift is held; the release takes what the marquee touches, and Shift at the *release* decides whether it is added.
 - **Without a move there is no marquee.** A click takes only what is hit where it goes down, and in outline mode the inside of a shape is not hit.
 - **A double click on a group** enters it: clicks and marquees then see only its children, and a press outside finds nothing and clears the selection. A double click on a leaf does nothing. A double click where nothing is hit leaves one level. Escape does not leave.
-- **Escape in a drag or a marquee, or choosing another tool, takes back all of it:** the elements are where they were, and the selection is what it was before the press. After the release Escape changes nothing.
+- **Escape in a drag or a marquee, or choosing another tool, takes back all of it.** (Another tool: not so yet, bug 50, above.) The elements are where they were, and the selection is what it was before the press. After the release Escape changes nothing.
 
 > **Not so yet (bug 34).** When Alt is seen for the first time at the release, the originals stay where the drag has brought them, and the copies are made from there by the whole way once more: a rect dragged by 30 stays at 30 with a copy at 60.
 

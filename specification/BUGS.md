@@ -51,7 +51,7 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 37 | Duplicate two overlapping artboards that share a shape | The shape is copied twice | Once | not looked at | ARTBOARDS_PRINT.md |
 | 38 | Make a new brush | It is not chosen in the panel | It is chosen | not looked at | PANELS.md |
 | 39 | Delete the brush in use and paint on | The Paintbrush still names the deleted brush | It forgets it | not looked at | PANELS.md |
-| 40 | Save Brush Library | Afterwards only the new library is open | Not settled: perhaps the others stay open | not looked at | PANELS.md |
+| 40 | Save Brush Library | Afterwards only the new library is open | Not settled: perhaps the others stay open | not looked at | EFFECTS.md |
 | 41 | Draw on a locked layer | Nothing, without a word; the Pen drops a half-made path when its layer is locked meanwhile | jas says that the layer is locked | not looked at | TOOLS_DRAWING.md |
 | 42 | Press Ctrl+Z in the middle of a drag, then let go | The rest of the drag still moves the shape | The drag is over | not looked at | TOOLS.md |
 | 43 | Open the same file twice | Two tabs of one name | Not settled: perhaps the tab that is open comes forward | not looked at | APP.md |
@@ -60,6 +60,9 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 46 | Type 370 for a gradient's angle, or 5000 for its aspect or for the size of an arrowhead | The number is written into the drawing as typed | It is held at the field's limits, as in other number fields | not looked at | WIDGET_EVENTS.md |
 | 47 | Swatches panel: Duplicate, Delete, Select All Unused, Add Used Colors or Sort by Name, from the menu | Nothing | What each item says | not looked at | PANELS.md |
 | 48 | In outline mode, click in the inside of a filled shape | The shape is selected | Nothing: only its outline can be hit | not looked at | TOOLS.md |
+| 49 | Select a brush in the Brushes panel and choose Brush Options… from the menu | The form is empty: no name, plain numbers | It shows the selected brush, as after a double click | not looked at | PANELS.md |
+| 50 | Drag a shape with a selection tool, or a gradient's handle, and choose another tool with its key before letting go | It stays where the drag had brought it, as one undo step; an artboard goes back but leaves an undo step | The drag is taken back, as with Escape | not looked at | TOOLS.md |
+| 51 | With nothing selected, click Dither in the Gradient panel | Nothing | It is ticked and remembered, as the angle and the method are | not looked at | PANELS.md |
 
 Three rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
 

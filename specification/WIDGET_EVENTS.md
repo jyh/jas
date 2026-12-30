@@ -129,7 +129,7 @@ A name that has no value is null for every expression, so a widget may be disabl
 | Miter limit `9999`, the join is `miter` | `panel.miter_limit` and `state.stroke_miter_limit` 500 |
 | `stk_weight` commits `2 mm` | `panel.weight` and `state.stroke_width` 5.669291338582678 |
 | `stk_weight` commits empty | nothing: `BadValue` |
-| `ch_leading` commits empty | `panel.leading` null |
+| `ch_leading` commits empty | `panel.leading` 1.2 times the size, as a number that stays when the size changes. The `line_height` of a selected text becomes null |
 | `grad_angle_combo` commits `500` | `panel.angle` 180, then by its behavior `state.gradient_angle` 180 (not so yet: bug 46, above) |
 | `op_mode` commits `separator` | nothing: `BadValue` |
 | `op_opacity` and `op_opacity_slider` commit `55.5` | 55.5 and 56 |

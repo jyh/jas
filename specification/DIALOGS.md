@@ -76,7 +76,7 @@ A preview is no undo step and does not mark the document as modified.
 
 ## Scale, Rotate, Shear
 
-All three work on the selection about the point that was clicked with the tool on the canvas, and about the middle of the selection when none was clicked (not so yet: bug 17, in TOOLS.md; jas uses the middle unless `state.transform_reference_point` is set). They open by Alt+click with the tool or a double click on its slot. With nothing selected OK writes the state, closes and leaves the document alone. What the operations do is in EDITING.md.
+They open in two ways. An Alt+click with the tool on the canvas opens them for that point, and they work about it (not so yet: bug 17, in TOOLS.md; jas uses the middle unless `state.transform_reference_point` is set). A double click on the tool's slot opens them for the middle of the selection, also when a point was clicked before. With nothing selected OK writes the state, closes and leaves the document alone. What the operations do is in EDITING.md.
 
 | | Scale | Rotate | Shear |
 |---|---|---|---|

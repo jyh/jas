@@ -140,6 +140,7 @@ def _repo(tmp: pathlib.Path) -> pathlib.Path:
     git(r, "init", "-q", "-b", "main")
     git(r, "config", "user.email", "t@example.invalid")
     git(r, "config", "user.name", "t")
+    git(r, "config", "commit.gpgsign", "false")
     for f in (RUST, SWIFT, YAML, PAGE, MADE, "assets/icon.svg", "workspace/tests/a.yaml", "README.md"):
         _write(r, f, "1\n")
     _commit(r, "base")
