@@ -1,5 +1,7 @@
 # Rotate
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md). Where the two disagree, that page is right.
+
 The Rotate Tool pivots the current selection around a configurable
 reference point. The rotation angle is set either by an interactive
 canvas drag or by typing a degree value into the Rotate Tool

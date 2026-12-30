@@ -506,6 +506,11 @@ jobs:
           MB="$(git merge-base refs/remotes/origin/main HEAD)" || exit 1
           if [ "$MB" != "$(git rev-parse HEAD)" ]; then RANGE="$MB..HEAD"; else RANGE="$(sh scripts/pick_scan_range.sh)" || exit 1; fi
           python scripts/check_release_note.py --range "$RANGE"
+      # The question itself is asked in spec-page.yml, which reads the description and only reports. Here the check
+      # proves on both platform families that it can fail.
+      - name: The specification check can fail
+        if: ${{ !cancelled() }}
+        run: python scripts/check_spec_page.py --self-test
       # The other direction (STATUS-flask section 449): a panel-YAML change can
       # move the plan a WinUI baseline pins, which only the box's re-certify
       # sees. This NAMES the baselines frozen on each changed panel (advice for
@@ -787,6 +792,11 @@ jobs:
           MB="$(git merge-base refs/remotes/origin/main HEAD)" || exit 1
           if [ "$MB" != "$(git rev-parse HEAD)" ]; then RANGE="$MB..HEAD"; else RANGE="$(sh scripts/pick_scan_range.sh)" || exit 1; fi
           python scripts/check_release_note.py --range "$RANGE"
+      # The question itself is asked in spec-page.yml, which reads the description and only reports. Here the check
+      # proves on both platform families that it can fail.
+      - name: The specification check can fail (Windows lane)
+        if: ${{ !cancelled() }}
+        run: python scripts/check_spec_page.py --self-test
 
       # check_private_paths.py ALSO BELONGS ON THIS LANE, and the lane-coverage
       # gate is what said so: it landed wired to ubuntu only, and main went red

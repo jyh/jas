@@ -1,5 +1,7 @@
 # WORKSPACE.yaml Schema
 
+> **History.** What jas does is now written in [specification/SCHEMA.md](specification/SCHEMA.md), [specification/EFFECTS.md](specification/EFFECTS.md) and [specification/WIDGET_EVENTS.md](specification/WIDGET_EVENTS.md). Where they disagree with this page, they are right.
+
 A generic, app-agnostic schema for declaratively describing the complete UI of a
 desktop-style application: layout, visual presentation, behavior, menus, dialogs,
 keyboard shortcuts, and reactive state. Designed to be rendered by a generic web

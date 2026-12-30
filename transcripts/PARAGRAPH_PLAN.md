@@ -1,5 +1,7 @@
 # Paragraph Panel — Implementation Plan
 
+> **History.** What jas does is now written in [specification/TEXT_PANELS.md](../specification/TEXT_PANELS.md). Where the two disagree, that page is right.
+
 Scope: implement the Paragraph panel specified in `PARAGRAPH.md`
 across all five apps (`jas_flask`, `jas_dioxus`, `JasSwift`,
 `jas_ocaml`, `jas`), on branch `paragraph-panel`.

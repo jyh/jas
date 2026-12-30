@@ -1,4 +1,7 @@
 # `<mixed>` — what a panel shows for a selection that disagrees
+
+> **History.** What jas does is now written in [specification/PANELS.md](../specification/PANELS.md) and [specification/TEXT_PANELS.md](../specification/TEXT_PANELS.md). Where they disagree with this page, they are right.
+
 **Raised by JYH at council, 2026-07-29. RULED at council 2026-12-29: a field
 that differs is BLANK, in every panel, as the Paragraph panel had it. Built the
 same day for Stroke, Character, Object Properties, Opacity and Gradient, field by field

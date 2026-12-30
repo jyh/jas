@@ -1,5 +1,7 @@
 # The saved file
 
+> **History.** What jas does is now written in [specification/SVG_WRITING.md](specification/SVG_WRITING.md) and [specification/SVG_READING.md](specification/SVG_READING.md). Where they disagree with this page, they are right.
+
 jas saves a drawing as SVG. This page says what stands in that file: first
 what it means that something is missing, then every attribute of jas's own,
 then one whole file with words on it. How a file of another program is

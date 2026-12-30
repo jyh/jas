@@ -1,5 +1,7 @@
 # Brush Options dialog
 
+> **History.** What jas does is now written in [specification/DIALOGS.md](../specification/DIALOGS.md). Where the two disagree, that page is right.
+
 The Brush Options dialog edits a brush's parameters. It is the entry
 point for creating new brushes, editing existing library brushes, and
 overriding brush parameters on a single stroke. This document is the

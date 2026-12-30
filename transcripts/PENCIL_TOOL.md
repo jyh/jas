@@ -1,5 +1,7 @@
 # Pencil tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Pencil tool produces a smoothed Bezier path from a
 freehand drag. Mouse movement is sampled into a point buffer
 during the drag; on release the samples are fit to a cubic

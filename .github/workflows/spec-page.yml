@@ -1,0 +1,39 @@
+name: Specification
+
+# Asks one thing of a pull request: does a change to the program bring its page in `specification/` along, or does the
+# description say why there is nothing to say? See scripts/check_spec_page.py, and CONTRIBUTING.md for the rule.
+#
+# It reports, and a merge does not wait for it. It has a workflow of its own because it reads the description, so it
+# must run again when only the description was edited, and the Tests workflow should not.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spec-page-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  spec-page:
+    name: a change to the program has its page (reports only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/check_spec_page.py --self-test
+      - name: the pull request's own delta, and its description
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          DESCRIPTION: ${{ github.event.pull_request.body }}
+        run: |
+          MB="$(git merge-base "$BASE" "$HEAD")" || exit 1
+          python scripts/check_spec_page.py --range "$MB..$HEAD" --description-env DESCRIPTION

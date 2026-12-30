@@ -1,5 +1,7 @@
 # Shear
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md). Where the two disagree, that page is right.
+
 The Shear Tool slants the current selection along a configurable
 axis, around a configurable reference point. The shear angle and
 axis are set either by an interactive canvas drag or by typing

@@ -1,5 +1,7 @@
 # Path Eraser tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Path Eraser tool sweeps a rectangular eraser across the
 canvas; paths that intersect the rectangle are split or
 deleted. Curves are preserved exactly via De Casteljau

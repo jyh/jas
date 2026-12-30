@@ -11,7 +11,7 @@ no third-party requests; static hosting on GitHub Pages.
 
 Jas is a small, inspectable vector-illustration editor (shapes, a full Pen/Pencil path suite, native in-place text, SVG files that it can open again) built as **four parallel native implementations held to one behaviour by a shared corpus** — Rust, Swift, OCaml, and Python — plus a thin Flask web reference renderer, all driven from one shared executable YAML specification ([`workspace/`](workspace/)). Cross-language differential testing against the shared spec is how correctness is enforced, rather than trusting any single implementation. As of the `five-port-parity` tag (2026-07-22), active development continues in the **Rust and Swift** ports; the OCaml and Python-Qt ports are preserved at that tag as the N-version study concluded, verified by tag-pinned CI canaries in [`.github/workflows/test.yml`](.github/workflows/test.yml) (see `POLICY.md` §1). New features start in the shared spec and its test corpus, land in Rust, get tuned, then propagate to Swift with matching tests.
 
-This repository is the artifact for the paper **"Jas: AI-Paired Engineering as a Revival of N-Version Programming"** (Jason Hickey) — [read it on arXiv](https://arxiv.org/abs/2606.07828). (Its working source in [`article/`](article/) still carries the draft title, "Five Implementations, One Spec"; the published v1 prints the title above.) The founding vision lives in [`transcripts/AI.md`](transcripts/AI.md), the original prompts in [`transcripts/TRANSCRIPT.md`](transcripts/TRANSCRIPT.md), and the per-feature specifications in [`transcripts/`](transcripts/). Status: actively maintained, Apache-2.0.
+This repository is the artifact for the paper **"Jas: AI-Paired Engineering as a Revival of N-Version Programming"** (Jason Hickey) — [read it on arXiv](https://arxiv.org/abs/2606.07828). (Its working source in [`article/`](article/) still carries the draft title, "Five Implementations, One Spec"; the published v1 prints the title above.) **What jas does is written in [`specification/`](specification/README.md)**; where another text disagrees, that folder is right. The founding vision lives in [`transcripts/AI.md`](transcripts/AI.md), the original prompts in [`transcripts/TRANSCRIPT.md`](transcripts/TRANSCRIPT.md), and the older design texts, feature by feature, in [`transcripts/`](transcripts/). Status: actively maintained, Apache-2.0.
 *(The paper's “five” are the four native ports plus the Flask reference renderer, and the count was accurate at publication — arXiv v1 stands as the published record; development has since narrowed to Rust and Swift per `POLICY.md` §1. The difference is evolution, not error.)*
 
 ## The five ports, one panel
@@ -129,8 +129,13 @@ supports:
 
 ## Design
 
-All four ports share one set of design documents, kept deliberately
-short:
+**[`specification/`](specification/README.md) says what jas does**, page by
+page: the drawing, files, operations, tools, the window, and what is not
+built. A change to the program changes its page
+([CONTRIBUTING.md](CONTRIBUTING.md)).
+
+The older design documents say how the ports are built and how things
+came to be. Where one of them describes what jas does, it is history:
 
 - [ARCH.md](ARCH.md) — MVC architecture, Model/Controller/Canvas
   boundaries, the `CanvasTool` interface, and the directory layout
@@ -153,9 +158,9 @@ short:
   shortcut set used as a reference.
 - [REQUIREMENTS.md](REQUIREMENTS.md) — the high-level product
   requirements the project started from.
-- [`transcripts/`](transcripts/) — the per-feature specifications and
-  manual test scripts, still maintained, and the original prompts
-  ([`TRANSCRIPT.md`](transcripts/TRANSCRIPT.md)).
+- [`transcripts/`](transcripts/) — the older design texts, feature by
+  feature, kept as history; the manual test scripts; and the original
+  prompts ([`TRANSCRIPT.md`](transcripts/TRANSCRIPT.md)).
 
 ## Project structure
 

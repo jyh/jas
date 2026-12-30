@@ -1,5 +1,7 @@
 # Gradient Panel — Implementation Plan
 
+> **History.** What jas does is now written in [specification/PANELS.md](../specification/PANELS.md). Where the two disagree, that page is right.
+
 Scope: implement the Gradient panel specified in `GRADIENT.md` across
 all five apps (`jas_flask`, `jas_dioxus`, `JasSwift`, `jas_ocaml`,
 `jas`), on branch `gradient-panel`.

@@ -1,5 +1,7 @@
 # Hand Tool
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md). Where the two disagree, that page is right.
+
 The **Hand Tool** pans the canvas by click-and-drag, sliding the
 view across the document without modifying any content. It modifies
 view state only: `active_document.view_offset_x` and

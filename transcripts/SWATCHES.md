@@ -1,5 +1,7 @@
 # Swatches
 
+> **History.** What jas does is now written in [specification/PANELS.md](../specification/PANELS.md). Where the two disagree, that page is right.
+
 The Swatches panel manages named color swatches organised into
 libraries. This document is the requirements description from which
 `workspace/panels/swatches.yaml` is generated.

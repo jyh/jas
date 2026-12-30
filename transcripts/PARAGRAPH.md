@@ -1,5 +1,7 @@
 # Paragraph
 
+> **History.** What jas does is now written in [specification/TEXT_PANELS.md](../specification/TEXT_PANELS.md). Where the two disagree, that page is right.
+
 The Paragraph panel sets properties of paragraphs — spans of text
 across which alignment, indentation, spacing, bullets/numbering, and
 hyphenation are uniform. This document is the requirements

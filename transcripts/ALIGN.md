@@ -1,5 +1,7 @@
 # Align
 
+> **History.** What jas does is now written in [specification/ALIGN.md](../specification/ALIGN.md) and [specification/PANELS.md](../specification/PANELS.md). Where they disagree with this page, they are right.
+
 ## Overview
 
 The Align panel performs three families of operations on the

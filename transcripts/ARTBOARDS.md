@@ -1,5 +1,7 @@
 # Artboards
 
+> **History.** What jas does is now written in [specification/ARTBOARDS_PRINT.md](../specification/ARTBOARDS_PRINT.md) and [specification/PANELS.md](../specification/PANELS.md). Where they disagree with this page, they are right.
+
 The Artboards Panel sets properties of artboards. Every document has at least
 one artboard, which is an area intended for printing. When the document is
 printed, its contents are clipped to the artboards, and one artboard is printed

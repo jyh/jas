@@ -1,5 +1,7 @@
 # Rectangle tools
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 Two tools draw axis-aligned rectangles: the plain **Rectangle**
 tool and the **Rounded Rectangle** tool. They share a state
 machine, a preview overlay shape, and a zero-size-suppression

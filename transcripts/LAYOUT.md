@@ -1,5 +1,7 @@
 # Layout
 
+> **History.** What jas does is now written in [specification/WIDGET_EVENTS.md](../specification/WIDGET_EVENTS.md) and [specification/WORKSPACE.md](../specification/WORKSPACE.md). Where they disagree with this page, they are right.
+
 ## Overview
 
 The workspace YAML describes UI layout in a Bootstrap-flavored

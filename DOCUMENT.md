@@ -1,5 +1,7 @@
 # Document, Layers, and Elements
 
+> **History.** What jas does is now written in [specification/DOCUMENT.md](specification/DOCUMENT.md). Where the two disagree, that page is right.
+
 This document describes the immutable document model, its tree structure,
 element types, and supporting types (colors, strokes, fills, transforms,
 path commands).

@@ -1,5 +1,7 @@
 # Eyedropper
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md). Where the two disagree, that page is right.
+
 The Eyedropper tool samples appearance attributes from a clicked source
 element and writes them to other elements. The five attribute groups it
 samples — Fill, Stroke, Opacity, Character, Paragraph — map to the

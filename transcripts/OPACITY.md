@@ -1,5 +1,7 @@
 # Opacity
 
+> **History.** What jas does is now written in [specification/PANELS.md](../specification/PANELS.md) and [specification/EDITING.md](../specification/EDITING.md). Where they disagree with this page, they are right.
+
 The Opacity Panel sets opacity properties of the current selection. The
 displayed tab title resolves through the i18n key `panel_title.opacity`
 (English: "Opacity").

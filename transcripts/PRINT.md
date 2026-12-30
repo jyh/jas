@@ -1,5 +1,7 @@
 # Print
 
+> **History.** What jas does is now written in [specification/ARTBOARDS_PRINT.md](../specification/ARTBOARDS_PRINT.md) and [specification/EXPORT.md](../specification/EXPORT.md). Where they disagree with this page, they are right.
+
 Vector illustration projects ship for one of two destinations: digital
 distribution (PDF, web) and physical printing (consumer printer, commercial
 press). The application has neither path today. This document specifies the

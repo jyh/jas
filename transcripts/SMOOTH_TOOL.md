@@ -1,5 +1,7 @@
 # Smooth tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Smooth tool re-fits a segment range of the *selected*
 paths through a smoother curve. Drag across a path and the
 portion of the path within the influence circle is replaced

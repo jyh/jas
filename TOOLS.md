@@ -1,5 +1,7 @@
 # Toolbar and Tools
 
+> **History.** What jas does is now written in [specification/TOOLS.md](specification/TOOLS.md), [specification/TOOLS_DRAWING.md](specification/TOOLS_DRAWING.md) and [specification/TYPING.md](specification/TYPING.md). Where they disagree with this page, they are right.
+
 This document describes the toolbar layout, the CanvasTool interface, the
 ToolContext facade, and each of the fifteen tools.
 

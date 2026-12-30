@@ -1,5 +1,7 @@
 # Workspace System
 
+> **History.** What jas does is now written in [specification/WORKSPACE.md](specification/WORKSPACE.md). Where the two disagree, that page is right.
+
 The workspace system manages the application window layout: pane positions,
 dock panels, snap constraints, and persistence. It is implemented identically
 across four projects — Rust (jas\_dioxus), Swift (JasSwift), OCaml

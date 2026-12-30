@@ -1,5 +1,7 @@
 # Dash Alignment
 
+> **History.** What jas does is now written in [specification/STROKES.md](specification/STROKES.md). Where the two disagree, that page is right.
+
 > **Scope note (2026-07-22):** open or future work described in this document is re-scoped by the `five-port-parity` freeze to the active ports (Rust, Swift) plus the `workspace_interpreter/` reference — see `POLICY.md` §1. Completed work described four- or five-wide is historical fact as of the tag.
 
 ## Motivation

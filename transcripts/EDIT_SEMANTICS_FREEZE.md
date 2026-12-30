@@ -1,5 +1,7 @@
 # EDIT SEMANTICS FREEZE — what survives an edit?
 
+> **History.** What jas does is now written in [specification/EDITING.md](../specification/EDITING.md) and [specification/OP_LOG.md](../specification/OP_LOG.md). Where they disagree with this page, they are right.
+
 > **RATIFIED BY JYH, 2026-07-27.** The law, its six defined terms, the §3.5
 > violation table as the repair queue, the §4 enforcement doctrine, and the
 > ratification condition (*the law is not reported ENFORCED until the corpus can

@@ -1,5 +1,7 @@
 # When the notice on opening names a part
 
+> **History.** What jas does is now written in [specification/LEFT_OUT.md](specification/LEFT_OUT.md). Where the two disagree, that page is right.
+
 The dialog `open_unread_notice` says what was left out of an opened SVG.
 The answer (`left_out`) holds the keys, such as `word_spacing`, each
 once, in the order of the `params` in the dialog's YAML, which is the

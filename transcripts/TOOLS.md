@@ -1,5 +1,7 @@
 # Canvas tools — index
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md) and [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where they disagree with this page, they are right.
+
 Every canvas tool in the app has its own design doc. Tools are
 grouped by purpose; follow the link for gesture set, state
 machine, and known gaps.

@@ -1,5 +1,7 @@
 # Selection tools
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md) and [specification/SELECTION.md](../specification/SELECTION.md). Where they disagree with this page, they are right.
+
 Three related tools manage which elements and parts of elements
 are selected. They share a cursor, a visual vocabulary (marquee,
 selection bounds, control points), and a set of mouse gestures;

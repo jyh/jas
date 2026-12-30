@@ -1,5 +1,7 @@
 # Layers
 
+> **History.** What jas does is now written in [specification/LAYERS.md](../specification/LAYERS.md). Where the two disagree, that page is right.
+
 The Layer Panel displays the elements in the document. An example is shown in examples/layers.png.
 
 Each element has a row in the panel.
