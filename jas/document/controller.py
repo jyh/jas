@@ -2733,19 +2733,11 @@ def _leaf_strokes(leaf) -> tuple[list[Stroke | None], bool]:
 
 
 def selection_panel_strokes(doc: Document) -> tuple[list[Stroke | None], bool]:
-    """The strokes the Stroke panel shows, and whether they are ranges of a
-    text that differ (STROKE.md, "The display side has its own rule"): those of
-    the first selected element, in a group its first member with a stroke."""
-    for es in doc.selection:
-        elem = doc.get_element_opt(es.path)
-        if elem is None:
-            continue
-        leaves = [_leaf_strokes(x) for x in _painted_leaves(elem)]
-        if leaves:
-            strokes, is_text = next(
-                (x for x in leaves if any(s is not None for s in x[0])), leaves[0])
-            return strokes, is_text and any(s != strokes[0] for s in strokes)
-    return [], False
+    """The strokes the Stroke panel shows, and whether they differ (STROKE.md,
+    "The display side has its own rule"): those of every selected element, a
+    group's members and a text's ranges each for itself."""
+    strokes, _ = _selection_effective_strokes(doc)
+    return strokes, any(s != strokes[0] for s in strokes)
 
 
 def selection_stroke_summary(doc: Document) -> StrokeSummary:
@@ -2771,10 +2763,9 @@ def selection_stroke_summary(doc: Document) -> StrokeSummary:
 
 @dataclass(frozen=True)
 class StrokePanelSummary:
-    """Property-by-property Stroke panel summary across selected ranges
-    (TSPAN.md, Row 754). Each field holds the common value shared by every
-    selected range, or ``None`` when any two ranges differ (or when any range
-    has no stroke)."""
+    """The Stroke panel's summary of the selected strokes, property by property
+    (TSPAN.md, Row 754). Each field holds the value they all share, or ``None``
+    when two differ (or when one is no stroke)."""
     has_any_stroke: bool = False
     width: float | None = None
     linecap: object | None = None
@@ -2783,6 +2774,8 @@ class StrokePanelSummary:
     align: object | None = None
     dashed: bool | None = None
     dash_pattern: tuple[float, ...] | None = None
+    #: The six lengths one by one, where the patterns differ too.
+    dash_lengths: tuple[float | None, ...] = (None,) * 6
     dash_align_anchors: bool | None = None
     start_arrow: object | None = None
     end_arrow: object | None = None
@@ -2791,8 +2784,14 @@ class StrokePanelSummary:
     arrow_align: object | None = None
 
 
+def _dash_length(s: Stroke, i: int) -> float | None:
+    """Length ``i`` of the pattern; an odd one goes round twice, as painted."""
+    n = len(s.dash_pattern)
+    return s.dash_pattern[i % n] if i < n or (n % 2 and i < 2 * n) else None
+
+
 def selection_stroke_panel_summary(doc: Document) -> StrokePanelSummary:
-    """What the ranges of the text that the panel shows share
+    """What the strokes that the panel shows share
     (:func:`selection_panel_strokes`), one property at a time."""
     if not doc.selection:
         return StrokePanelSummary()
@@ -2817,6 +2816,7 @@ def selection_stroke_panel_summary(doc: Document) -> StrokePanelSummary:
         align=_common(lambda s: s.align),
         dashed=_common(lambda s: bool(s.dash_pattern)),
         dash_pattern=_common(lambda s: tuple(s.dash_pattern)),
+        dash_lengths=tuple(_common(lambda s, i=i: _dash_length(s, i)) for i in range(6)),
         dash_align_anchors=_common(lambda s: s.dash_align_anchors),
         start_arrow=_common(lambda s: s.start_arrow),
         end_arrow=_common(lambda s: s.end_arrow),

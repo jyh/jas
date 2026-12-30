@@ -375,7 +375,8 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     }
 
     // ── Opacity panel overrides ─────────────────────────────
-    // Phase 1 panel-local: emit the OpacityPanelState fields as-is.
+    // The panel's own fields, and over them the opacity and the mode of what
+    // is selected.
     // `blend_mode` is serialized via serde (snake_case). The key is
     // named `blend_mode` rather than `mode` to avoid colliding with
     // the Color panel's state.mode.
@@ -384,6 +385,9 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
         .unwrap_or_else(|_| J::String("normal".into()));
     m.insert("blend_mode".into(), blend_mode_json);
     m.insert("opacity".into(), serde_json::json!(op.opacity));
+    if let Some(tab) = st.tab() {
+        m.extend(crate::interpreter::properties_host::opacity_values(tab.model.document()));
+    }
     m.insert("thumbnails_hidden".into(), J::Bool(op.thumbnails_hidden));
     m.insert("options_shown".into(), J::Bool(op.options_shown));
     m.insert("new_masks_clipping".into(), J::Bool(op.new_masks_clipping));
@@ -2094,7 +2098,49 @@ mod stroke_panel_override_tests {
         }
     }
 
-    // Part B.3: rotation / opacity / blend from the first selected element.
+    /// Several selected elements: a field is blank where they differ, in the
+    /// Character and the Object Properties panels (ruled 2026-12-29).
+    #[test]
+    fn several_elements_follow_the_shared_cases() {
+        use crate::interpreter::renderer::commit_panel_field;
+        use crate::workspace::workspace::PanelKind;
+        let raw = include_str!(concat!("../../../test_fixtures/", "properties/several_elements.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let cases = data["cases"].as_array().unwrap();
+        assert!(cases.len() >= 12);
+        let mut wrong = vec![];
+        for c in cases {
+            let drawn: String = c["elements"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()).collect();
+            let mut doc = crate::geometry::svg::svg_to_document(
+                &format!("<svg xmlns='http://www.w3.org/2000/svg'><g>{drawn}</g></svg>"));
+            doc.selection = c["select"].as_array().unwrap().iter()
+                .map(|i| ElementSelection::all(vec![0, i.as_u64().unwrap() as usize])).collect();
+            let mut st = AppState::new();
+            st.tabs = vec![TabState::new()];
+            st.active_tab = 0;
+            st.tabs[0].model.set_document_for_test(doc);
+            let kind = match c["panel"].as_str().unwrap() {
+                "character" => PanelKind::Character,
+                "properties" => PanelKind::Properties,
+                "opacity" => PanelKind::Opacity,
+                other => panic!("no panel {other}"),
+            };
+            let mut ask = |st: &AppState, want: &str| for (k, want) in c[want].as_object().unwrap() {
+                let got = build_live_panel_overrides(st)[k].clone();
+                if got.as_f64().zip(want.as_f64()).map_or(&got != want, |(a, b)| (a - b).abs() > 0.01) {
+                    wrong.push(format!("{}: {k} shows {got}, want {want}", c["name"]));
+                }
+            };
+            ask(&st, "shows");
+            if let Some(commit) = c["commit"].as_array() {
+                commit_panel_field(&mut st, Some(kind), commit[0].as_str().unwrap(), &commit[1]);
+                ask(&st, "then");
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    // Part B.3: rotation / opacity / blend from the selected element.
     #[test]
     fn properties_attrs_from_first_selected() {
         use crate::geometry::element::{Transform, BlendMode};

@@ -7420,8 +7420,8 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
     }
 }
 
-/// A tspan's letter spacing is in em here, its line height a multiple of its
-/// size and its shift a number (TSPAN.md); a file may say each in any unit, and
+/// A tspan's letter spacing is in em here, its line height a number of points
+/// and its shift a number (TSPAN.md); a file may say each in any unit, and
 /// a shift in a word.
 private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _ textFont: Double, _ aroundLs: LetterSpacing) {
     if let v = node.said("letter-spacing") {
@@ -7444,9 +7444,16 @@ private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _
         default: break
         }
     }
+    // A number is handed down as a number, and each span inside goes by its own size.
+    let raw = trimSvgWs(node.said("line-height") ?? "")
+    if isCssCalc(raw), evalCssCalc(raw, mode: .number, whole: 0.0, font: here.font, rootFont: here.rootFont, rootVw: here.rootVw, rootVh: here.rootVh, allowUnitless: false, allowPct: false, pctAsNumber: false) != nil {
+        for case let c as XMLElement in node.children ?? [] where c.tag == "tspan" || c.tag == "a" {
+            if c.said("line-height").map(takes) ?? true { c.say("line-height", raw) }
+        }
+    }
     remake(node, "line-height") {
         guard here.font > 0 else { return nil }
-        return resolveLineHeightPx($0, here.font, here.rootFont, here.rootVw, here.rootVh).map { $0 / here.font }
+        return resolveLineHeightPx($0, here.font, here.rootFont, here.rootVw, here.rootVh).flatMap { Double(svgFmt($0 * here.unit)) }
     }
     remake(node, "baseline-shift") {
         switch $0 {

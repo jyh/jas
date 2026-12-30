@@ -1484,7 +1484,12 @@ def _justify_layout_segment(
 ) -> TextLayout | None:
     """Justify-mode line layout via the every-line composer. Returns
     ``None`` when no feasible composition exists (caller falls back
-    to greedy first-fit). Mirrors Rust ``justify_layout``."""
+    to greedy first-fit). Mirrors Rust ``justify_layout``.
+
+    The caller moves the first line by ``first_line_extra``. An indented one
+    has so much less room; a hanging one breaks as early as if it did not hang,
+    and is then stretched on to the right margin (PARAGRAPH.md, "The room of an
+    indented first line")."""
     from algorithms.knuth_plass import (
         compose, KPBox, KPGlue, KPOpts, KPPenalty, PENALTY_INFINITY,
     )
@@ -1636,6 +1641,8 @@ def _justify_layout_segment(
             is_last = lidx == line_count - 1
             from_ = (prev_break + 1) if prev_break is not None else 0
             to_ = br.item_idx
+            is_first = k == 0 and lidx == 0
+            line_width = max(0.0, max_width - first_line_extra) if is_first else max_width
             x = 0.0
             line_start_char = items[from_].char_idx
             line_end_char = items[from_].char_idx
@@ -1681,7 +1688,12 @@ def _justify_layout_segment(
                             r = 0.0
                         elif is_last and seg.last_line_align == TextAlign.JUSTIFY:
                             r = _last_line_justify_ratio(
-                                items, from_, to_, max_width)
+                                items, from_, to_, line_width)
+                        elif is_first and first_line_extra < 0.0:
+                            end = items[to_]
+                            hyphen = end.width if isinstance(end, KPPenalty) else 0.0
+                            r = _last_line_justify_ratio(
+                                items, from_, to_, line_width - hyphen)
                         else:
                             r = br.ratio
                         adj = (item.width + r * item.stretch

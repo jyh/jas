@@ -2510,7 +2510,7 @@ class SettleTextFullTest(absltest.TestCase):
         doc = svg_to_document(svg)
         ts = doc.layers[0].children[0].tspans[0]
         self.assertAlmostEqual(ts.letter_spacing, 0.125, places=6)
-        self.assertAlmostEqual(ts.line_height, 1.5, places=6)
+        self.assertAlmostEqual(ts.line_height, 18.0, places=6)  # 24px, in points
         self.assertAlmostEqual(ts.baseline_shift, 6.9, places=6)  # (16 * 0.575)px * 0.75 = 6.9pt
 
     def test_multiline_join_split_and_unanimous_fill_hoist(self):

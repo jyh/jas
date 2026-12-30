@@ -4722,8 +4722,8 @@ fn tspan_svg_around(
     }
     // The per-range character attributes. Each length carries the model's
     // unit, which SVG reads as written and which reopens exactly: a baseline
-    // shift in pt (+ is up), tracking and a dx in em; leading is a
-    // multiplier, as CSS's unitless `line-height` is.
+    // shift in pt (+ is up), tracking and a dx in em; leading is a bare
+    // number of points, which only this app writes as an attribute.
     if let Some(v) = t.baseline_shift {
         attrs.push_str(&format!(" baseline-shift=\"{}pt\"", fmt(v)));
     }
@@ -14682,6 +14682,15 @@ fn css_clear_prop_attr(node: &mut XmlNode, prop: &str) {
 }
 
 fn css_write_prop_attr(node: &mut XmlNode, tag: &str, outermost: bool, prop: String, value: String) {
+    // In a style a bare number is a multiple of the size; as an attribute of a
+    // span it is this app's own, in points.
+    let value = if prop == "line-height" && matches!(tag, "tspan" | "a")
+        && parse_svg_number_strict(trim_svg_ws(&value)).is_some()
+    {
+        format!("calc({})", trim_svg_ws(&value))
+    } else {
+        value
+    };
     if GEOMETRY_PROPERTIES.contains(&prop.as_str()) {
         if css_geometry_applies(tag, &prop, outermost) {
             if matches!(prop.as_str(), "rx" | "ry") && trim_svg_ws(&value).eq_ignore_ascii_case("auto") {

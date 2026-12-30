@@ -132,9 +132,9 @@ private func fillHex(_ model: Model) -> String? { model.document.getElement([0, 
         }
     }
 
-    // 2. Swatch Options: rgb and web_safe_rgb (so_hex uses typed_hex(v, false),
-    // matching dialog_actions/panel_menu_actions.json::swatch_options_ok_edits_the_selected_swatch)
-    for mode in ["rgb", "web_safe_rgb"] {
+    // 2. Swatch Options: rgb as typed, web_safe_rgb snapped to a web colour, as
+    // in the Color panel.
+    for (mode, key) in [("rgb", "typed"), ("web_safe_rgb", "web_safe")] {
         let store = openDlg("swatch_options", params: [
             "mode": "'edit'", "color": "'#0000ff'", "color_mode": "'\(mode)'", "swatch_name": "'Blue'",
         ])
@@ -142,7 +142,7 @@ private func fillHex(_ model: Model) -> String? { model.document.getElement([0, 
         for v in vectors {
             let text = try #require(v["text"] as? String)
             DialogWidgetActions.write("hex", text, store: store)
-            if let want = v["typed"] as? String { cur = want }
+            if let want = v[key] as? String { cur = want }
             #expect(store.getDialog("color") as? String == cur, "swatch_options mode=\(mode) text=\(text)")
             #expect(store.getDialog("hex") as? String == String(cur.dropFirst()), "swatch_options hex mode=\(mode) text=\(text)")
         }

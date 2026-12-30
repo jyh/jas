@@ -823,10 +823,24 @@ def shown_on_range(
         if max(lo, start) >= min(hi, at):
             continue
         own = shown_values(attrs_over(base, p))
-        out = own if out is None else {
-            k: v if v == own[k] else (False if isinstance(own[k], bool) else None)
-            for k, v in out.items()}
+        out = own if out is None else _shared(out, own)
     return shown_values(base) if out is None else out
+
+
+def shown_of_texts(texts: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the panel shows of whole texts, each given by its attributes: a
+    field what all of them share, as :func:`shown_on_range` has it for pieces.
+    Empty with no text: the panel's own values stand."""
+    out: dict[str, Any] = {}
+    for n, text in enumerate(texts):
+        own = shown_values(text)
+        out = _shared(out, own) if n else own
+    return out
+
+
+def _shared(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    return {k: v if v == b[k] else (False if isinstance(b[k], bool) else None)
+            for k, v in a.items()}
 
 
 def shown_at_caret(

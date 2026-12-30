@@ -3709,11 +3709,9 @@ public func pathIsSelectedOrUnder(_ selected: Set<ElementPath>, _ path: ElementP
 /// hard-coded 1.0. BOTH ports did it identically, so no cross-language gate saw
 /// it. The eighth consumer of the container-blind premise.
 ///
-/// ONLY THE CONTAINER CASE CHANGES. A single leaf and a uniform multi-selection
-/// resolve to the value they always did. A MIXED selection still falls back to
-/// the first element's stroke — the pre-existing lie, deliberately left alone:
-/// showing the tab default instead would be a DIFFERENT lie, not progress, and
-/// the honest answer is `<mixed>`, scoped in transcripts/MIXED_SELECTION.md.
+/// Strokes that differ have no one stroke to show: this is then the first, and
+/// the panel shows what they share instead (``selectionStrokePanelSummary(_:)``,
+/// ruled 2026-12-29).
 ///
 /// Twin: Rust `selection_stroke_for_panel`.
 public func selectionStrokeForPanel(_ doc: Document) -> Stroke? {
@@ -3758,33 +3756,18 @@ private func collectLeafStrokes(_ leaf: Element, _ out: inout [Stroke?], _ hasTe
     }
 }
 
-/// The strokes the Stroke panel shows, and whether they are ranges of a text
-/// that differ (STROKE.md, "The display side has its own rule"): those of the
-/// first selected element, in a group its first member with a stroke. Twin:
-/// Rust `selection_panel_strokes`.
-public func selectionPanelStrokes(_ doc: Document) -> (strokes: [Stroke?], rangesDiffer: Bool) {
-    for es in doc.selection {
-        var found: (strokes: [Stroke?], isText: Bool)? = nil
-        func visit(_ elem: Element) {
-            elem.forEachPaintable { leaf in
-                if case .live(.transformed(let tr)) = leaf { return visit(tr.child) }
-                if let f = found, f.strokes.contains(where: { $0 != nil }) { return }
-                var strokes: [Stroke?] = [], isText = false
-                collectLeafStrokes(leaf, &strokes, &isText)
-                if found == nil || strokes.contains(where: { $0 != nil }) { found = (strokes, isText) }
-            }
-        }
-        guard let elem = doc.tryGetElement(es.path) else { continue }
-        visit(elem)
-        if let f = found { return (f.strokes, f.isText && f.strokes.contains { $0 != f.strokes[0] }) }
-    }
-    return ([], false)
+/// The strokes the Stroke panel shows, and whether they differ (STROKE.md,
+/// "The display side has its own rule"): those of every selected element, a
+/// group's members and a text's ranges each for itself. Twin: Rust
+/// `selection_panel_strokes`.
+public func selectionPanelStrokes(_ doc: Document) -> (strokes: [Stroke?], differ: Bool) {
+    let (strokes, _) = selectionEffectiveStrokes(doc)
+    return (strokes, strokes.contains { $0 != strokes[0] })
 }
 
-/// Property-by-property Stroke panel summary across selected ranges (TSPAN.md,
-/// Row 754). Each field holds the common value when every selected range is
-/// stroked and agrees on it, or `nil` when any two ranges differ (or any range
-/// is unstroked).
+/// The Stroke panel's summary of the selected strokes, property by property
+/// (TSPAN.md, Row 754). Each field holds the common value when every one of
+/// them is a stroke and has it, or `nil` when two differ (or one is no stroke).
 public struct StrokePanelSummary: Equatable {
     public var hasAnyStroke: Bool = false
     public var width: Double? = nil
@@ -3794,6 +3777,8 @@ public struct StrokePanelSummary: Equatable {
     public var align: StrokeAlign? = nil
     public var dashed: Bool? = nil
     public var dashPattern: [Double]? = nil
+    /// The six lengths one by one, where the patterns differ too.
+    public var dashLengths: [Double?] = Array(repeating: nil, count: 6)
     public var dashAlignAnchors: Bool? = nil
     public var startArrow: Arrowhead? = nil
     public var endArrow: Arrowhead? = nil
@@ -3804,7 +3789,7 @@ public struct StrokePanelSummary: Equatable {
     public init() {}
 }
 
-/// What the ranges of the text that the panel shows share
+/// What the strokes that the panel shows share
 /// (``selectionPanelStrokes(_:)``), one property at a time.
 public func selectionStrokePanelSummary(_ doc: Document) -> StrokePanelSummary {
     guard !doc.selection.isEmpty else { return StrokePanelSummary() }
@@ -3825,6 +3810,13 @@ public func selectionStrokePanelSummary(_ doc: Document) -> StrokePanelSummary {
     out.align = common(\.align)
     out.dashed = common { !$0.dashPattern.isEmpty }
     out.dashPattern = common(\.dashPattern)
+    // An odd pattern goes round twice, as it is painted.
+    out.dashLengths = (0..<6).map { i in
+        common { s -> Double? in
+            let n = s.dashPattern.count
+            return i < n || (n % 2 == 1 && i < 2 * n) ? s.dashPattern[i % n] : nil
+        } ?? nil
+    }
     out.dashAlignAnchors = common(\.dashAlignAnchors)
     out.startArrow = common(\.startArrow)
     out.endArrow = common(\.endArrow)

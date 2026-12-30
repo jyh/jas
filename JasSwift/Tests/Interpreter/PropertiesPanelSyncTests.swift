@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JasLib
 
@@ -83,7 +84,51 @@ private func rectT(_ x: Double, _ y: Double, _ w: Double, _ h: Double,
     #expect((panel["prop_h"] as? Double) == 40)
 }
 
-// MARK: - Part B.3: rotation / opacity / blend (first selected element)
+private func readFixture(_ rel: String) throws -> [String: Any] {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures/\(rel)"))
+    return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+}
+
+/// Several selected elements: a field is blank where they differ, in the
+/// Character and the Object Properties panels (ruled 2026-12-29).
+@MainActor @Test func severalElementsFollowTheSharedCases() throws {
+    let cases = try #require(try readFixture("properties/several_elements.json")["cases"] as? [[String: Any]])
+    #expect(cases.count >= 12)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let drawn = try #require(c["elements"] as? [String]).joined()
+        let doc = svgToDocument("<svg xmlns='http://www.w3.org/2000/svg'><g>\(drawn)</g></svg>")
+        let model = Model(document: Document(
+            layers: doc.layers, selectedLayer: 0,
+            selection: try #require(c["select"] as? [Int]).map { ElementSelection.all([0, $0]) }))
+        let panel = try #require(c["panel"] as? String)
+        model.stateStore.initPanel("character_panel_content", defaults: [:])
+        func ask(_ which: String) throws {
+            for (key, want) in try #require(c[which] as? [String: Any], "\(name): \(which)") {
+                let shown = panel == "opacity" ? shownPanelState("opacity_panel_content", model: model)
+                    : panel == "character" ? characterPanelLiveOverrides(model: model) : propertiesPanelLiveOverrides(model: model)
+                let got = try #require(shown?[key], "\(name): \(key)")
+                let same: Bool
+                switch got {
+                case let on as Bool: same = on == (want as? Bool)
+                case let n as Double: same = jsonNumber(want).map { abs($0 - n) < 0.01 } ?? false
+                case let word as String: same = word == want as? String
+                default: same = got is NSNull && want is NSNull
+                }
+                #expect(same, "\(name): \(key) shows \(got), want \(want)")
+            }
+        }
+        try ask("shows")
+        guard let commit = c["commit"] as? [Any] else { continue }
+        commitPanelWidgetValue(model: model, panelId: "\(panel)_panel_content",
+                               key: try #require(commit[0] as? String), value: commit[1])
+        try ask("then")
+    }
+}
+
+// MARK: - Part B.3: rotation / opacity / blend (one selected element)
 
 @Test func propertiesAttrsFromFirstSelected() {
     let rect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10,
@@ -106,7 +151,7 @@ private func rectT(_ x: Double, _ y: Double, _ w: Double, _ h: Double,
     #expect((o["prop_shear"] as? Double) == 0)
 }
 
-// MARK: - SHEAR-FIELD display (first selected element)
+// MARK: - SHEAR-FIELD display (one selected element)
 
 @Test func propertiesShearFromFirstSelected() {
     // T1: SHEAR_TOOL.md c = -tan(angle), so c=+1 reads -45 and shearMatrix(+30, "horizontal") reads +30.

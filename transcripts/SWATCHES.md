@@ -226,7 +226,9 @@ Per-swatch fields:
   modes are converted to RGB when saved.
 - **color_mode** — one of `grayscale`, `rgb`, `hsb`, `cmyk`,
   `web_safe_rgb`. Controls which slider set the Swatch Options
-  dialog defaults to. Does not affect storage.
+  dialog defaults to. In `web_safe_rgb` the dialog gives a web-safe
+  colour: a code typed in the hex box, and the colour that OK stores, are
+  taken to the nearest one. The other modes do not affect storage.
 - **color_type** — currently always `"process"`. Reserved for future
   spot-color support.
 - **global** — boolean; reserved for a future feature where updating

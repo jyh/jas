@@ -193,22 +193,30 @@ public func propertiesPanelLiveOverrides(model: Model) -> [String: Any] {
     let doc = model.document
     let b = selectionEvaluatedBounds(doc)
     func r2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
-    // Part B.3: rotation / opacity / blend from the FIRST selected element
-    // (like the Stroke weight). Defaults 0deg / 100% / normal.
-    var rotation = 0.0, shear = 0.0, opacity = 100.0, blend = "normal"
-    if let first = doc.selection.first,
-       let elem = doc.tryGetElement(first.path) {
-        if let t = elem.transform {
-            rotation = propRotationDeg(t)
-            shear = propShearAngle(t)
-        }
-        opacity = elem.opacity * 100.0
-        blend = elem.blendMode.rawValue
+    // Part B.3: rotation / shear / opacity / blend are what the selected
+    // elements share, each compared as shown; a field that differs is blank
+    // (ruled 2026-12-29). Defaults 0deg / 0deg / 100% / normal.
+    let elems = doc.selection.compactMap { doc.tryGetElement($0.path) }
+    func shared<T: Equatable>(_ standard: T, _ get: (Element) -> T) -> T? {
+        guard let first = elems.first.map(get) else { return standard }
+        return elems.dropFirst().allSatisfy { get($0) == first } ? first : nil
     }
     return ["prop_x": r2(b.x), "prop_y": r2(b.y),
             "prop_w": r2(b.width), "prop_h": r2(b.height),
-            "prop_rotation": rotation, "prop_shear": r2(shear),
-            "prop_opacity": r2(opacity), "prop_blend": blend]
+            "prop_rotation": shared(0.0) { $0.transform.map(propRotationDeg) ?? 0 } ?? NSNull(),
+            "prop_shear": shared(0.0) { r2($0.transform.map(propShearAngle) ?? 0) } ?? NSNull(),
+            "prop_opacity": shared(100.0) { r2($0.opacity * 100) } ?? NSNull(),
+            // A select has no null: its blank is the empty word.
+            "prop_blend": shared("normal") { $0.blendMode.rawValue } ?? ""]
+}
+
+/// The Opacity panel's two fields as the selection has them: what its elements
+/// share, a blank where they differ (OPACITY.md, Multi-selection). Empty with
+/// nothing selected: the panel's own values stand. Twin: Rust `opacity_values`.
+func opacityPanelLiveOverrides(model: Model) -> [String: Any] {
+    guard !model.document.selection.isEmpty else { return [:] }
+    let shown = propertiesPanelLiveOverrides(model: model)
+    return ["opacity": shown["prop_opacity"] ?? NSNull(), "blend_mode": shown["prop_blend"] ?? ""]
 }
 
 // MARK: - Part B.2: editing (apply a field edit back to the selection)

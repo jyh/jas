@@ -7169,8 +7169,8 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
     }
 }
 
-/// A tspan's letter spacing is in em here, its line height a multiple of its
-/// size and its shift a number (TSPAN.md); a file may say each in any unit, and
+/// A tspan's letter spacing is in em here, its line height a number of points
+/// and its shift a number (TSPAN.md); a file may say each in any unit, and
 /// a shift in a word.
 fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64, text_font: f64, around_ls: LetterSpacing) {
     if let Some(v) = node.attrs.remove("letter-spacing") {
@@ -7194,11 +7194,22 @@ fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64, text_font: f64, 
             _ => {}
         }
     }
+    // A number is handed down as a number, and each span inside goes by its own size.
+    let raw = node.attrs.get("line-height").map(|v| super::trim_svg_ws(v).to_string()).unwrap_or_default();
+    if is_css_calc(&raw)
+        && eval_css_calc(&raw, CalcMode::Number, 0.0, here.font, here.root_font, here.root_vw, here.root_vh, false, false, false).is_some()
+    {
+        for c in node.children.iter_mut().filter(|c| matches!(strip_ns(&c.tag), "tspan" | "a")) {
+            if c.attrs.get("line-height").is_none_or(|v| takes(v)) {
+                c.attrs.insert("line-height".into(), raw.clone());
+            }
+        }
+    }
     remake(node, "line-height", |s| {
         (here.font > 0.0)
             .then(|| resolve_line_height_px(s, here.font, here.root_font, here.root_vw, here.root_vh))
             .flatten()
-            .map(|v| v / here.font)
+            .and_then(|v| fmt(v * here.unit).parse().ok())
     });
     remake(node, "baseline-shift", |s| match s {
         "super" => Some(here.font * BS_SUPER_SUB_RATIO),

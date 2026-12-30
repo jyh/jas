@@ -56,7 +56,8 @@ fn prop_rotation_deg(t: &crate::geometry::element::Transform) -> f64 {
 
 /// The eight values the panel shows, from the selection (decision-5 Part B.1
 /// and B.3). The box is the selection's EVALUATED bounds, in document points;
-/// rotation, shear, opacity and blend are the FIRST selected element's.
+/// rotation, shear, opacity and blend are what the selected elements share,
+/// and blank where they differ.
 /// Numbers are rounded to two decimals. Nothing selected reads 0 / 0 / 0 / 0,
 /// 0 degrees, 0 shear, 100 percent and `normal`.
 pub fn live_values(doc: &Document) -> Map<String, Value> {
@@ -67,23 +68,23 @@ pub fn live_values(doc: &Document) -> Map<String, Value> {
     m.insert("prop_y".into(), json!(r2(py)));
     m.insert("prop_w".into(), json!(r2(pw)));
     m.insert("prop_h".into(), json!(r2(ph)));
-    let mut rot = 0.0_f64;
-    let mut shear = 0.0_f64;
-    let mut op = 100.0_f64;
-    let mut blend = Value::String("normal".into());
-    if let Some(e) = doc.selection.first().and_then(|es| doc.get_element(&es.path)) {
-        if let Some(t) = e.transform() {
-            rot = prop_rotation_deg(t);
-            shear = prop_shear_angle_deg(t);
-        }
-        op = e.opacity() * 100.0;
+    // The rest is what the selected elements share, each compared as shown; a
+    // field that differs is blank (ruled 2026-12-29).
+    let own = |e: &crate::geometry::element::Element| {
+        let (rot, shear) = e.transform().map_or((0.0, 0.0), |t| (prop_rotation_deg(t), prop_shear_angle_deg(t)));
         // Blend serializes to its snake_case id via serde.
-        blend = serde_json::to_value(e.mode()).unwrap_or_else(|_| Value::String("normal".into()));
+        let blend = serde_json::to_value(e.mode()).unwrap_or_else(|_| "normal".into());
+        [json!(rot), json!(r2(shear)), json!(r2(e.opacity() * 100.0)), blend]
+    };
+    let shared = doc.selection.iter()
+        .filter_map(|es| doc.get_element(&es.path).map(own))
+        .reduce(|all, one| std::array::from_fn(|i| if all[i] == one[i] { one[i].clone() } else { Value::Null }))
+        .unwrap_or_else(|| [json!(0.0), json!(0.0), json!(100.0), "normal".into()]);
+    for (key, v) in ["prop_rotation", "prop_shear", "prop_opacity", "prop_blend"].into_iter().zip(shared) {
+        // A select has no null: its blank is the empty word.
+        let v = if v.is_null() && key == "prop_blend" { "".into() } else { v };
+        m.insert(key.into(), v);
     }
-    m.insert("prop_rotation".into(), json!(rot));
-    m.insert("prop_shear".into(), json!(r2(shear)));
-    m.insert("prop_opacity".into(), json!(r2(op)));
-    m.insert("prop_blend".into(), blend);
     m
 }
 
@@ -219,6 +220,19 @@ pub fn opacity_prop_key(key: &str) -> Option<&'static str> {
         "blend_mode" => Some("prop_blend"),
         _ => None,
     }
+}
+
+/// The Opacity panel's two fields as the selection has them: what its elements
+/// share, a blank where they differ (OPACITY.md, Multi-selection). Empty with
+/// nothing selected: the panel's own values stand.
+pub fn opacity_values(doc: &Document) -> Map<String, Value> {
+    if doc.selection.is_empty() {
+        return Map::new();
+    }
+    let shown = live_values(doc);
+    ["opacity", "blend_mode"].into_iter()
+        .filter_map(|k| Some((k.to_string(), shown.get(opacity_prop_key(k)?)?.clone())))
+        .collect()
 }
 
 /// Apply a Properties-panel field edit to the selection (decision-5 Part B.2):

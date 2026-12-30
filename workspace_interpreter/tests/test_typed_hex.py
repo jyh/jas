@@ -74,9 +74,8 @@ def test_dialog_hex_boxes_use_typed_hex():
             assert store.get_dialog("color") == cur, f"color_picker web_only={web_only} text={v['text']!r}"
             assert store.get_dialog("hex") == cur[1:], f"color_picker hex web_only={web_only} text={v['text']!r}"
 
-    # 2. Swatch Options: rgb and web_safe_rgb (so_hex uses typed_hex without web-safe snapping,
-    # matching dialog_actions/panel_menu_actions.json::swatch_options_ok_edits_the_selected_swatch)
-    for mode in ("rgb", "web_safe_rgb"):
+    # 2. Swatch Options: rgb as typed, web_safe_rgb snapped to a web colour, as in the Color panel
+    for mode, key in (("rgb", "typed"), ("web_safe_rgb", "web_safe")):
         store = open_dlg(
             "swatch_options",
             {"mode": "'edit'", "color": "'#0000ff'", "color_mode": f"'{mode}'", "swatch_name": "'Blue'"},
@@ -84,8 +83,8 @@ def test_dialog_hex_boxes_use_typed_hex():
         cur = "#0000ff"
         for v in vectors:
             store.set_dialog("hex", v["text"])
-            if v["typed"] is not None:
-                cur = v["typed"]
+            if v[key] is not None:
+                cur = v[key]
             assert store.get_dialog("color") == cur, f"swatch_options mode={mode} text={v['text']!r}"
             assert store.get_dialog("hex") == cur[1:], f"swatch_options hex mode={mode} text={v['text']!r}"
 

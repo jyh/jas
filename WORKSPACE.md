@@ -204,9 +204,13 @@ Dock.Top       → Window.Top
 Dock.Bottom    → Window.Bottom
 ```
 
-When a pane is resized or the window is resized, snap constraints propagate
-position changes to maintain alignment. Panes can be undocked (losing snaps)
-and re-snapped by dragging near an edge.
+A drag of the border between two snapped panes resizes both
+(`drag_shared_border`), and a resize of the window scales every pane in
+proportion. **The `resize_pane` operation moves no neighbour.** It sets the
+width and the height of the one pane, within its limits, and leaves its place,
+the other panes and the snap constraints as they are; so the panes may then
+overlap or stand apart. Panes can be undocked (losing snaps) and re-snapped by
+dragging near an edge.
 
 ## Moving a Panel to Another Group
 

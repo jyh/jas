@@ -14,6 +14,7 @@ Rust web app read the display on demand and have no loop.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -301,3 +302,58 @@ def test_half_turn_reads_positive_180():
     assert s_multi.get_panel(PID, "prop_rotation") == 180.0
     assert m_multi.document.get_element((0, 0)).transform == before_t0
     assert m_multi.document.get_element((0, 1)).transform == before_t1
+
+
+with open(os.path.join(os.path.dirname(__file__), "..", "..", "test_fixtures",
+                       "properties", "several_elements.json"), encoding="utf-8") as _f:
+    SEVERAL = json.load(_f)["cases"]
+
+
+@pytest.mark.parametrize("case", [c for c in SEVERAL if c["panel"] != "opacity"], ids=lambda c: c["name"])
+def test_several_elements_show_what_they_share(case):
+    """A field is blank where the selected elements differ, in the Character
+    and the Object Properties panels (ruled 2026-12-29)."""
+    import dataclasses
+
+    from document.controller import Controller
+    from document.document import ElementSelection, Selection
+    from document.model import Model
+    from geometry.svg import svg_to_document
+    from workspace_interpreter.character_law import shown_of_texts
+
+    doc = svg_to_document("<svg xmlns='http://www.w3.org/2000/svg'><g>"
+                          + "".join(case["elements"]) + "</g></svg>")
+    model = Model(document=dataclasses.replace(doc, selection=Selection(
+        ElementSelection.all((0, i)) for i in case["select"])))
+    character = case["panel"] == "character"
+    store = StateStore() if character else _wired(model)
+    if character:
+        store.init_panel("character_panel_content", {})
+
+    def shown():
+        if character:
+            held = (effects._character_attrs_of(model.document.get_element(es.path))
+                    for es in model.document.selection)
+            return shown_of_texts([a for a in held if a is not None])
+        sync_properties_panel_from_selection(store, model)
+        return store.get_panel_state(PID)
+
+    def ask(want):
+        got = shown()
+        assert {k: got[k] for k in want} == {
+            k: pytest.approx(v, abs=0.01) if isinstance(v, float) else v
+            for k, v in want.items()}
+
+    ask(case["shows"])
+    if "commit" in case:
+        field, value = case["commit"]
+        store.set_panel("character_panel_content" if character else PID, field, value)
+        if character:
+            effects.apply_character_panel_to_selection(store, Controller(model), field)
+        ask(case["then"])
+
+
+def test_the_several_elements_cases_are_whole():
+    # The reference has no Opacity panel: its two cases are the apps' own.
+    assert {c["panel"] for c in SEVERAL} == {"character", "properties", "opacity"}
+    assert len(SEVERAL) >= 12 and sum("commit" in c for c in SEVERAL) >= 5

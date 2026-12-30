@@ -59,19 +59,21 @@ state:
     type: number
     default: 0
     description: >
-      Rotation angle of the FIRST selected element's transform, in degrees
-      (atan2 of the linear part). 0 when there is no rotation.
+      Rotation angle of the selected element's transform, in degrees
+      (atan2 of the linear part). 0 when there is no rotation. This and the
+      three below are what the selected elements share, and blank where
+      they differ.
   prop_shear:
     type: number
     default: 0
     description: >
-      Horizontal shear (skew) angle of the FIRST selected element's
+      Horizontal shear (skew) angle of the selected element's
       transform, in degrees, from the rotation/shear/scale decomposition.
       0 when there is no shear.
   prop_opacity:
     type: number
     default: 100
-    description: "Opacity of the FIRST selected element, 0-100 percent."
+    description: "Opacity of the selected element, 0-100 percent."
   prop_blend:
     type: enum
     values:
@@ -92,7 +94,7 @@ state:
       - color
       - luminosity
     default: normal
-    description: "Blend mode of the FIRST selected element."
+    description: "Blend mode of the selected element. An empty word is the blank."
   prop_constrain:
     type: bool
     default: false
@@ -211,12 +213,13 @@ content:
                 - set_panel_state: { key: prop_constrain, value: "not panel.prop_constrain" }
 
     # ── Rotation ────────────────────────────────────────────
-    # Per-element attrs (rotation / opacity / blend) reflect the FIRST
-    # selected element, like the Stroke panel weight. Bound widgets so the
+    # Per-element attrs (rotation / shear / opacity / blend) are what the
+    # selected elements share, blank where they differ. Bound widgets so the
     # value re-reads on the sync's panel write AND a user edit applies back.
     # Editing rotation: a single object is set to the absolute angle about
     # its bbox center (decompose/recompose); a multi-selection rotates
-    # rigidly about the bbox center by the delta from the first angle.
+    # rigidly about the bbox center by the delta from the first element's
+    # angle, blank field or not.
     - type: container
       layout: row
       style: { gap: 4, alignment: center }
@@ -227,7 +230,7 @@ content:
         - id: prop_rotation_input
           type: number_input
           summary: "Selection rotation"
-          description: "Rotation angle of the first selected element, in degrees. Editing rotates about the bbox center; a multi-selection rotates rigidly as a group by the delta."
+          description: "Rotation angle of the selected element, in degrees; blank when several differ. Editing rotates about the bbox center; a multi-selection rotates rigidly as a group by the delta from the first element's angle."
           style: { flex: 1 }
           bind:
             disabled: "active_document.selection_count == 0"
@@ -237,7 +240,7 @@ content:
           style: { width: 12, font_size: 10, color: "{{theme.colors.text}}" }
 
     # ── Shear ───────────────────────────────────────────────
-    # Horizontal shear (skew) angle of the FIRST selected element, decomposed
+    # Horizontal shear (skew) angle of the selected element, decomposed
     # from its transform. Editing sets the absolute shear about the bbox
     # center (keeping rotation/scale); a multi-selection shears rigidly as a
     # group by the delta from the first element's shear angle.
@@ -251,7 +254,7 @@ content:
         - id: prop_shear_input
           type: number_input
           summary: "Selection shear"
-          description: "Horizontal shear (skew) angle of the first selected element, in degrees. Editing shears about the bbox center; a multi-selection shears as a group by the delta."
+          description: "Horizontal shear (skew) angle of the selected element, in degrees; blank when several differ. Editing shears about the bbox center; a multi-selection shears as a group by the delta from the first element's angle."
           style: { flex: 1 }
           bind:
             disabled: "active_document.selection_count == 0"
@@ -273,7 +276,7 @@ content:
           min: 0
           max: 100
           summary: "Selection opacity"
-          description: "Opacity of the first selected element, 0-100 percent. Editing sets opacity on every selected element."
+          description: "Opacity of the selected element, 0-100 percent; blank when several differ. Editing sets opacity on every selected element."
           style: { flex: 1 }
           bind:
             disabled: "active_document.selection_count == 0"
@@ -293,7 +296,7 @@ content:
         - id: prop_blend_select
           type: select
           summary: "Selection blend mode"
-          description: "Blend mode of the first selected element. Editing sets the blend mode on every selected element."
+          description: "Blend mode of the selected element; blank when several differ. Editing sets the blend mode on every selected element."
           style: { flex: 1 }
           bind:
             disabled: "active_document.selection_count == 0"

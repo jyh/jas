@@ -1,5 +1,10 @@
 # `<mixed>` — what a panel shows for a selection that disagrees
-**Raised by JYH at council, 2026-07-29. PARTLY BUILT — the model half exists.**
+**Raised by JYH at council, 2026-07-29. RULED at council 2026-12-29: a field
+that differs is BLANK, in every panel, as the Paragraph panel had it. Built the
+same day for Stroke, Character, Object Properties, Opacity and Gradient, field by field
+(§6.2 and §6.3 are answered by that; STROKE.md and CHARACTER.md have the
+rules). A mixed colour, §6.1, stays as COLOR.md says. What follows is the
+state of 2026-07-29.**
 
 > JYH: *"for a mixed selection, the panel should probably show `<mixed>`. For
 > example, when we select a 5pt line and a 1pt line simultaneously, there is no

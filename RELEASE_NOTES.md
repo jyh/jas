@@ -22,6 +22,32 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-29 — A justified paragraph with an indented first line keeps to its box (every app)
+
+**Affects:** area text that is justified (Justify Left, Center, Right or All) and whose paragraph has a First-Line Indent.
+
+**Before:** in the browser app the first line was stretched to the whole width of the box and then moved in by the indent, so it ran over the right edge by as much. With a hanging first line (an indent below 0) that line stopped short of the right edge in both apps. A paragraph of one indented line with Justify All ran over, or stopped short, in both.
+
+**Now:** the first line begins at its indent and ends at the right edge, as the others do, also where it is the only line, under Justify All.
+
+In the browser app an indented first line has less room now, so a paragraph may break its lines sooner, as it already did in the Mac app.
+
+**Not changed:** the last line under Justify Left, Center and Right, and paragraphs that are not justified.
+
+**Pinned by** the five `justify` cases with a first-line indent in `test_fixtures/algorithms/text_layout_paragraph.json`.
+
+## 2026-12-29 — A panel shows a blank where the selected objects differ (every app)
+
+**Affects:** the Stroke, Character, Properties, Opacity and Gradient panels with several objects selected, or a group; the hex field of Swatch Options in the mode Web Safe RGB; the Leading field over letters of an imported SVG file.
+
+**Before:** a field showed the value of the first object, as if all had it, and the Opacity panel showed its own last value and not the selection's. Web Safe RGB in Swatch Options kept any colour. Letters with a leading of their own in CSS (`font: 14px/20px`) showed the leading as a multiple, 1.43, where the field is in points.
+
+**Now:** a field shows a value only if all the objects share it, and is blank otherwise; each dash and gap goes by itself. Leaving a blank field changes nothing, and a value typed in one goes to every object (a Rotation or a Shear in Properties still adds its difference from the first one's to each). The Opacity panel shows the selection's opacity and blend mode. Web Safe RGB takes a code that is typed, and the colour that OK stores, to the nearest web-safe one. The leading is shown in points: 15.
+
+**Not changed:** how anything is drawn. The Color panel keeps its own rule for several objects. With nothing selected each panel shows what the next object will get.
+
+**Pinned by** `test_fixtures/stroke_apply/panel_display.json`, `test_fixtures/properties/several_elements.json`, `test_fixtures/gradient_stop/menu_rows.json`, `test_fixtures/dialog_actions/panel_menu_actions.json` and the `a_leading_…` cases of `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-29 — The brushes' "Keep Selected" and the Blob Brush's Fidelity do what they say (every app)
 
 **Affects:** the Paintbrush with "Keep Selected" off, the Blob Brush with it on, and the shape of every new Blob Brush stroke.
@@ -1606,8 +1632,8 @@ model itself.
 
 **Affects:** SVG files with more than 64 groups, links or drawings inside one another.
 
-**What changed.** 200 of them ended the browser app. Such a file opens, and levels
-past the 64th are taken apart. The picture is the same but for a faded group whose
+**What changed.** 200 of them ended the browser app. Such a file opens, and as many
+levels as are past 64 are taken apart, first those that only move what is in them. The picture is the same but for a faded group whose
 members overlap, or an effect on such a level; the app says so when it opens one.
 
 **Pinned by:** `test_fixtures/svg_deep_groups/deep_groups.json`.

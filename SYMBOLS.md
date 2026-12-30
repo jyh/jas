@@ -149,7 +149,10 @@ store is non-empty (mirroring `print_preferences`):
   becomes a layer: no copy resolves a layer's own id. `x` and `y` on a `<use>` are the innermost step of its
   transform, a percentage being one of the drawing it stands in. Copies stay live
   32 deep; deeper ones are opened, as far as 100 deep and 100,000 elements a
-  file, and past that nothing is drawn.
+  file, and past that nothing is drawn. A `<use>` is opened too where the groups
+  round it and the groups in its target, those of further copies in it counted
+  with them, are more than 64 together: in 30 groups a copy of a target of 34
+  stays live and one of 35 is opened.
 
   **What an opened `<use>` becomes.** A `<use>` that is opened is a group round
   what it draws, with the id and the transform of the use, its `x` and `y`

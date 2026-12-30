@@ -2694,8 +2694,8 @@ def _dash_fields(pattern, own: dict) -> dict:
 
 
 def _shown_lengths(store: StateStore, pattern) -> dict:
-    """The dash fields beside a selection with this dash pattern. Without one
-    (no dashes, or ranges that differ) none changes: the panel's own stand."""
+    """The dash fields beside a selection with this dash pattern. Without
+    dashes none changes: the panel's own stand."""
     if not pattern:
         return {}
     return _dash_fields(pattern, {
@@ -2705,8 +2705,9 @@ def _shown_lengths(store: StateStore, pattern) -> dict:
 def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
     """The panel map of a dash edit made in the panel: its dash fields are the
     panel's own as SHOWN, a blank length blank (:func:`stroke_panel_state`
-    would fill it from the global, a length nobody sees) and a blank box
-    unticked, and they are the panel's own from here on. A write to the global
+    would fill it from the global, a length nobody sees) but for the first
+    pair, which is never blank (beside strokes that differ it is the panel's
+    own then), and a blank box unticked, and they are the panel's own from here on. A write to the global
     alone leaves both as they are."""
     from workspace_interpreter.stroke_law import DASH, STROKE_EDIT_GROUPS, stroke_field_name
 
@@ -2715,6 +2716,10 @@ def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
         return panel
     family = {f: held[f] for f, g in STROKE_EDIT_GROUPS.items() if g == DASH and f in held}
     family["dashed"] = bool(family.get("dashed"))
+    for f in _STROKE_PANEL_DASHES[:2]:
+        if family.get(f, 0.0) is None:
+            own = store.get(_STROKE_PANEL_OWN_FIELDS[f])
+            family[f] = _STROKE_PANEL_FIELDS[f] if own is None else own
     store.adopt({_STROKE_PANEL_OWN_FIELDS[f]: v for f, v in family.items()})
     return {**panel, **family}
 
@@ -2722,10 +2727,10 @@ def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
 def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     """Mirror the SELECTED element's stroke into the Stroke panel's fields, so
     they show its effective (baked) width and the rest of it, not the YAML
-    default. Reads the FIRST selected element's stroke, in a group its first
-    member's (``selection_panel_strokes``); falls back to
-    ``model.default_stroke``, in every field, when nothing is selected or the
-    element has no stroke.
+    default. A field that the selected strokes do not share is blank
+    (``selection_panel_strokes``); falls back to
+    ``model.default_stroke``, in every field, when nothing is selected or
+    no element has a stroke.
 
     Sets the PANEL state (``stroke_panel_content.weight``, the value the weight
     widget binds), NOT the global ``stroke_width`` — so this DISPLAY sync does
@@ -2756,10 +2761,10 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
             from document.controller import (
                 selection_panel_strokes, selection_stroke_panel_summary,
             )
-            strokes, ranges_differ = selection_panel_strokes(doc)
+            strokes, differ = selection_panel_strokes(doc)
         except Exception:
-            strokes, ranges_differ = None, False
-        if ranges_differ:
+            strokes, differ = None, False
+        if differ:
             ps = selection_stroke_panel_summary(doc)
             store.set_panel("stroke_panel_content", "weight",
                             float(ps.width) if ps.width is not None else None)
@@ -2771,13 +2776,15 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
                             float(ps.miter_limit) if ps.miter_limit is not None else None)
             store.set_panel("stroke_panel_content", "align_stroke",
                             getattr(ps.align, "value", "") if ps.align is not None else "")
-            # The dash family: what the ranges share, and the panel's own
-            # lengths where their patterns differ. A blank box starts an
+            # The dash family: what the strokes share. A blank box starts an
             # edit as an unticked one does.
             store.set_panel("stroke_panel_content", "dashed", ps.dashed)
             store.set_panel("stroke_panel_content", "dash_align_anchors",
                             ps.dash_align_anchors)
-            for field, value in _shown_lengths(store, ps.dash_pattern).items():
+            lengths = (dict(zip(_STROKE_PANEL_DASHES, ps.dash_lengths))
+                       if ps.dash_pattern is None
+                       else _shown_lengths(store, ps.dash_pattern))
+            for field, value in lengths.items():
                 store.set_panel("stroke_panel_content", field, value)
             store.set_panel("stroke_panel_content", "start_arrowhead",
                             getattr(ps.start_arrow, "value", "") if ps.start_arrow is not None else "")
@@ -3084,25 +3091,26 @@ def sync_properties_panel_from_selection(store: StateStore, model) -> None:
     doc = model.document
     x, y, w, h = selection_evaluated_bounds(doc)
     pid = "properties_panel_content"
-    # Per-element attrs (rotation / opacity / blend) reflect the FIRST
-    # selected element, like the Stroke panel weight (Part B.3). Defaults
-    # when nothing is selected: 0 degrees, 100%, normal.
-    rotation, opacity, blend, shear = 0.0, 100.0, "normal", 0.0
-    if doc.selection:
-        first = next(iter(doc.selection))
+    # The per-element attributes (Part B.3) are what the selected elements
+    # share, each compared as shown; a field that differs is blank (ruled
+    # 2026-12-29). Defaults when nothing is selected: 0 degrees, 100%, normal.
+    own = []
+    for es in doc.selection:
         try:
-            elem = doc.get_element(first.path)
+            elem = doc.get_element(es.path)
         except Exception:
-            elem = None
-        if elem is not None:
-            t = getattr(elem, "transform", None)
-            if t is not None:
-                rotation = _prop_rotation_deg(t)
-                shear = _shear_angle_deg((t.a, t.b, t.c, t.d, t.e, t.f))
-            opacity = float(getattr(elem, "opacity", 1.0)) * 100.0
-            bm = getattr(elem, "blend_mode", None)
-            if bm is not None:
-                blend = getattr(bm, "value", "normal")
+            continue
+        t = getattr(elem, "transform", None)
+        bm = getattr(elem, "blend_mode", None)
+        own.append((
+            0.0 if t is None else _prop_rotation_deg(t),
+            0.0 if t is None else nearest(float(_shear_angle_deg(
+                (t.a, t.b, t.c, t.d, t.e, t.f))), 2),
+            nearest(float(getattr(elem, "opacity", 1.0)) * 100.0, 2),
+            getattr(bm, "value", "normal")))
+    rotation, shear, opacity, blend = [
+        held[0] if all(v == held[0] for v in held) else None
+        for held in zip(*(own or [(0.0, 0.0, 100.0, "normal")]))]
     # Guard ALL EIGHT panel writes so subscribe_properties_panel does NOT
     # treat these sync pushes as user edits (Part B.2). Only genuine widget
     # edits (made while _PROPS_SYNCING is False) apply back to the selection.
@@ -3119,9 +3127,10 @@ def sync_properties_panel_from_selection(store: StateStore, model) -> None:
         store.set_panel(pid, "prop_w", nearest(float(w), 2))
         store.set_panel(pid, "prop_h", nearest(float(h), 2))
         store.set_panel(pid, "prop_rotation", rotation)
-        store.set_panel(pid, "prop_opacity", nearest(float(opacity), 2))
-        store.set_panel(pid, "prop_blend", blend)
-        store.set_panel(pid, "prop_shear", nearest(float(shear), 2))
+        store.set_panel(pid, "prop_opacity", opacity)
+        # A select has no null: its blank is the empty word.
+        store.set_panel(pid, "prop_blend", "" if blend is None else blend)
+        store.set_panel(pid, "prop_shear", shear)
     finally:
         _PROPS_SYNCING = False
 

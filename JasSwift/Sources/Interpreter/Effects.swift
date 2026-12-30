@@ -1659,7 +1659,8 @@ func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradie
 /// panel scope (the role `strokePanelLiveOverrides` plays for Stroke). A
 /// uniform gradient reads as itself; a solid/none selection reads as the seed
 /// its first edit will promote from; nothing selected contributes nothing, so
-/// the stored panel stands; a mixed selection contributes only `stops`, the
+/// the stored panel stands; a mixed selection shows each field its members
+/// share and a blank where they differ (ruled 2026-12-29), but for `stops`, the
 /// first member's (GRADIENT.md §Multi-selection). Mirrors
 /// `gradient_host::live_values`. A stored chosen stop that the stops shown do
 /// not have is overridden too (``chosenStop(_:of:)``), unless a press is held:
@@ -1694,13 +1695,19 @@ private func gradientPanelSelectionValues(model: Model) -> [String: Any] {
     switch selectionGradient(model.document, fillOnTop: fillOnTop) {
     case .empty: return [:]
     case .mixed:
-        guard let first = firstMemberGradient(model.document, fillOnTop: fillOnTop) else {
-            return ["preview_state": false]
+        var out: [String: Any] = [:]
+        for es in model.document.selection {
+            model.document.tryGetElement(es.path)?.forEachPaintable { leaf in
+                let own = gradientPanelValues(memberGradient(leaf, fillOnTop: fillOnTop))
+                guard !out.isEmpty else { return out = own }
+                for (k, v) in own where k != "stops" && out[k] as? AnyHashable != v as? AnyHashable {
+                    // A choice by name has no null: its blank is the empty word.
+                    out[k] = v is String ? "" : NSNull()
+                }
+            }
         }
-        return ["preview_state": false, "stops": first.stops.map { s -> [String: Any] in
-            ["color": s.color, "opacity": s.opacity, "location": s.location,
-             "midpoint_to_next": s.midpointToNext]
-        }]
+        out["preview_state"] = false
+        return out
     // `preview_state`: the panel shows a SEED when the active attribute is
     // solid or none (gradient.yaml), which the Gradient menu's transforms are
     // disabled on (row 147).

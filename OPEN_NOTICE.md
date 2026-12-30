@@ -123,9 +123,19 @@ the two without the other, `transition`.
 
 **`deep_groups`.** More than 64 `<g>`, inner `<svg>`, `<switch>` and
 `<a>` (not in a text) in one another, in `<defs>` too, and empty ones
-too: 64 are kept, 65 are named. The levels past the 64th are opened into
-their parent (RELEASE_NOTES.md, 2026-12-19). One that is opened loses its
-`mask` or `filter`, which is named too, and its clip, which is named
+too: 64 are kept, 65 are named. The extra ones are opened into their
+parent (RELEASE_NOTES.md, 2026-12-19), no more than are needed, and only
+in a branch that is too deep. They need not be the deepest ones. First go
+those that say nothing but a `transform` attribute or a link, wherever in
+the branch they stand, the innermost of them first; then those without
+clip, mask, filter, `isolation: isolate` and `class` (an inner `<svg>`
+that cuts at its edges counts as a clip), again the innermost first;
+last, whatever is still deeper than 64. What an opened group says goes to
+its children: a transform is multiplied in front of theirs, an opacity
+with theirs, and its paint and font hold for those that say none. So a
+faded group of overlapping shapes stays one group as long as enough plain
+groups stand round it. One that is opened loses its `id` and its blend
+mode (no `blending` is named for it), its `mask` or `filter`, which is named too, and its clip, which is named
 `clip_path` unless it can go to a single drawn child that has no
 `transform` and no other clip. The cut of an inner `<svg>` is always lost.
 

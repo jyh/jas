@@ -54,15 +54,13 @@ private func filled(_ g: Gradient?, _ c: Color = Color(r: 0, g: 0, b: 1)) -> Ele
     #expect((o["preview_state"] as? Bool) == true)
 }
 
-@Test func gradientPanelAddsNothingWithNoSelectionAndOnlyTheFirstStopsWhenMixed() {
+@Test func gradientPanelAddsNothingWithNoSelectionAndTheFirstStopsWhenMixed() {
     #expect(gradientPanelLiveOverrides(model: gradientModel([filled(blueRadial)], selected: [])).isEmpty)
     // GRADIENT.md §Multi-selection: the slider shows the first element's
-    // stops; every other field stands as the store holds it, except that a
-    // mixed selection is not a seeded preview. Mirrors gradient_host.rs
-    // `live_values_are_empty_with_no_selection_and_only_the_first_stops_when_mixed`.
+    // stops, and a mixed selection is not a seeded preview. Mirrors gradient_host.rs
+    // `live_values_are_empty_with_no_selection_and_the_first_stops_when_mixed`.
     let mixed = gradientModel([filled(blueRadial), filled(nil)], selected: [[0, 0], [0, 1]])
     let o = gradientPanelLiveOverrides(model: mixed)
-    #expect(Set(o.keys) == ["preview_state", "stops"])
     #expect((o["preview_state"] as? Bool) == false)
     #expect((o["stops"] as? [[String: Any]])?.map { $0["color"] as? String } == blueRadial.stops.map { $0.color })
 }

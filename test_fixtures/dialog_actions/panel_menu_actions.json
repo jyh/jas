@@ -771,7 +771,7 @@
   {
     "name": "swatch_options_ok_edits_the_selected_swatch",
     "setup_svg": "rect_basic.svg",
-    "note": "swatches.yaml menu Swatch Options... (open_swatch_options, mode edit) opens on the selected swatch; a new name and hex, then OK (swatch_options_confirm -> swatch.store, edit mode) REPLACES that swatch: name and '#rrggbb' lower-case colour, the library's length unchanged.",
+    "note": "swatches.yaml menu Swatch Options... (open_swatch_options, mode edit) opens on the selected swatch; a new name and hex, then OK (swatch_options_confirm -> swatch.store, edit mode) REPLACES that swatch: name and '#rrggbb' lower-case colour (the swatch is a Web Safe RGB one, so 1A2B3C is stored as the nearest web colour, #333333; until 2026-12-29 as typed), the library's length unchanged.",
     "panel_state": {
       "swatches_panel_content": {
         "selected_library": "web_colors",
@@ -820,9 +820,130 @@
     "expected_dialog": null,
     "expected_data": {
       "swatch_libraries.web_colors.swatches.3.name": "Navy Three",
-      "swatch_libraries.web_colors.swatches.3.color": "#1a2b3c",
+      "swatch_libraries.web_colors.swatches.3.color": "#333333",
       "swatch_libraries.web_colors.swatches.2.name": "R=0 G=0 B=102",
       "swatch_libraries.web_colors.swatches.215.name": "R=255 G=255 B=255"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "swatch_options_web_safe_hex_snaps",
+    "setup_svg": "rect_basic.svg",
+    "note": "In Web Safe RGB mode a typed hex is the nearest web colour, as in the Color panel: 1A2B3C is #333333. Before 2026-12-29 it stayed as typed.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [
+          3
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "open_swatch_options"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_color_mode"
+          },
+          "event": "commit",
+          "value": "web_safe_rgb"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_hex"
+          },
+          "event": "commit",
+          "value": "1A2B3C"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "swatch_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "swatch_libraries.web_colors.swatches.3.color": "#333333",
+      "swatch_libraries.web_colors.swatches.3.color_mode": "web_safe_rgb"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "swatch_options_ok_in_web_safe_mode_snaps",
+    "setup_svg": "rect_basic.svg",
+    "note": "The hex is typed in RGB, and then the mode is Web Safe RGB: OK stores the nearest web colour of #abcdef.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [
+          3
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "open_swatch_options"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_color_mode"
+          },
+          "event": "commit",
+          "value": "rgb"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_hex"
+          },
+          "event": "commit",
+          "value": "ABCDEF"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "so_color_mode"
+          },
+          "event": "commit",
+          "value": "web_safe_rgb"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "swatch_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "swatch_libraries.web_colors.swatches.3.color": "#99ccff",
+      "swatch_libraries.web_colors.swatches.3.color_mode": "web_safe_rgb"
     },
     "expected_can_undo": false
   },

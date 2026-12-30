@@ -660,14 +660,18 @@ private func asDoubleValue(_ v: Any) -> Double? {
 
 /// The Character panel's fields as shown (CHARACTER.md, Selection model): while
 /// a text is being typed in, of the letters selected or of the letter typed
-/// next; else of the first selected text. `nil` with no text: the caller falls
+/// next; else what the selected texts share. `nil` with no text: the caller falls
 /// back to the stored panel scope. An `NSNull` is a blank field. Rust
 /// `shown_character_values`.
 public func characterPanelLiveOverrides(model: Model) -> [String: Any]? {
     let doc = model.document
     guard let session = model.currentEditSession else {
-        guard let first = doc.selection.first else { return nil }
-        return CharacterAttrs(element: doc.getElement(first.path)).map(shownValues)?.mapValues(\.base)
+        var out: [String: AnyHashable]?
+        for es in doc.selection {
+            guard let elem = doc.tryGetElement(es.path), let a = CharacterAttrs(element: elem) else { continue }
+            out = out.map { sharedValues($0, shownValues(a)) } ?? shownValues(a)
+        }
+        return out?.mapValues(\.base)
     }
     guard pathIsValid(doc, session.path) else { return nil }
     let elem = doc.getElement(session.path)
@@ -699,13 +703,17 @@ func shownOnLetters(_ base: CharacterAttrs, _ pieces: [Tspan], _ lo: Int, _ hi: 
         end += t.content.unicodeScalars.count
         if max(lo, start) >= min(hi, end) { continue }
         let own = shownValues(attrsOver(base, t))
-        guard let all = out else { out = own; continue }
-        out = all.merging(own) { a, b in
-            if a == b { return a }
-            return b.base is Bool ? AnyHashable(false) : AnyHashable(NSNull())
-        }
+        out = out.map { sharedValues($0, own) } ?? own
     }
     return out ?? shownValues(base)
+}
+
+/// What two of them share: a field that differs is `NSNull`, and a button is off.
+private func sharedValues(_ all: [String: AnyHashable], _ own: [String: AnyHashable]) -> [String: AnyHashable] {
+    all.merging(own) { a, b in
+        if a == b { return a }
+        return b.base is Bool ? AnyHashable(false) : AnyHashable(NSNull())
+    }
 }
 
 /// What the panel shows at a caret: what a letter typed there gets.

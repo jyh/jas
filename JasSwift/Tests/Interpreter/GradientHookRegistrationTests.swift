@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JasLib
 
@@ -169,6 +170,28 @@ struct GradientHookRegistrationTests {
         #expect(g(0)?.dither == true && g(0)?.stops.map(\.color) == ["#ff0000", "#0000ff"] && g(0)?.angle == 30)
         #expect(g(1)?.dither == true && g(1)?.stops.map(\.color) == ["#0000ff", "#ff0000"])
         #expect(g(2)?.dither == true && g(2)?.stops.map(\.color) == ["#ff0000", "#ffffff"], "promoted from its own seed")
+    }
+
+    /// Each field by itself: what the members share, and a blank where they
+    /// differ. Mirrors `a_mixed_selection_shows_what_its_members_share`.
+    @Test func aMixedSelectionShowsWhatItsMembersShare() {
+        func graded(_ type: GradientType, _ angle: Double, _ method: GradientMethod, _ dither: Bool) -> Element {
+            .rect(Rect(x: 0, y: 0, width: 10, height: 10, fillGradient: Gradient(
+                type: type, angle: angle, method: method, dither: dither,
+                stops: [GradientStop(color: "#ff0000", location: 0), GradientStop(color: "#0000ff", location: 100)])))
+        }
+        let solid = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1))))
+        func shown(_ elems: Element...) -> [String: Any] {
+            gradientPanelLiveOverrides(model: Model(document: Document(
+                layers: [Layer(name: "L", children: elems)],
+                selection: elems.indices.map { ElementSelection.all([0, $0]) })))
+        }
+        let v = shown(graded(.linear, 30, .smooth, true), graded(.linear, 0, .classic, false))
+        #expect(v["type"] as? String == "linear" && v["aspect_ratio"] as? Double == 100 && v["stroke_sub_mode"] as? String == "within")
+        #expect(v["angle"] is NSNull && v["dither"] is NSNull && v["method"] as? String == "")
+        #expect(v["preview_state"] as? Bool == false && (v["stops"] as? [Any])?.count == 2)
+        let w = shown(graded(.radial, 0, .classic, false), solid)
+        #expect(w["type"] as? String == "" && w["angle"] as? Double == 0, "a member without a gradient counts as its seed, a linear one")
     }
 
     /// The stop combos on a MIXED selection start from the FIRST member's

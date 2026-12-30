@@ -554,6 +554,10 @@ pub fn engine_scope_open(slice: &PanelState, store: &StateStore, model: &Model, 
         if panel_id == crate::interpreter::properties_host::PROPERTIES_PANEL {
             panel.extend(crate::interpreter::properties_host::live_values(model.document()));
         }
+        // The Opacity panel's opacity and mode are the selection's too.
+        if panel_id == "opacity_panel_content" {
+            panel.extend(crate::interpreter::properties_host::opacity_values(model.document()));
+        }
         // G11 (STATUS-jas row 73): the Layers isolation stack is the MODEL's
         // (`effects::ISOLATION_STACK` writes it there), published here as the
         // `panel.isolation_stack` the breadcrumb and `exit_isolation_mode` read.
