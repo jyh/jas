@@ -313,6 +313,18 @@ mod tests {
             is_at(model.document(), "made again", "path_after", "box_after");
             let saved = crate::geometry::svg::document_to_svg(model.document());
             is_at(&svg_to_document(&saved), "saved and opened", "path_after", "box_after");
+            let copy = parse_path(&case["path_after"]);
+            if copy != [0, 0] {
+                // Expanded, the original is gone, and its copy shows nothing.
+                model.begin_txn();
+                Controller::expand_compound_shape(&mut model);
+                model.commit_txn();
+                let r = crate::document::id_index::IndexResolver(model.id_index());
+                let gone = element_box_on_page(model.document(), &copy, &r, Element::geometric_bounds);
+                assert!(gone.is_none_or(|b| (b.2, b.3) == (0.0, 0.0)), "{name}, expanded: {gone:?}");
+                model.undo();
+                is_at(model.document(), "not expanded", "path_after", "box_after");
+            }
             model.begin_txn();
             Controller::release_compound_shape(&mut model);
             model.commit_txn();

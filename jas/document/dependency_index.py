@@ -76,7 +76,7 @@ class DependencyIndex:
     deps: dict[str, list[str]] = field(default_factory=dict)
     # id -> sorted list of ids that reference it (in-edges; reverse of deps).
     # Only *targetable* ids (present in the node walk) appear, so a reference to
-    # an absent or operand-nested id contributes no rdeps entry.
+    # an absent or mask-internal id contributes no rdeps entry.
     rdeps: dict[str, list[str]] = field(default_factory=dict)
     # Sorted list of *referencing* ids at least one of whose dependencies()
     # targets is not in the targetable set (absent, or inside a mask).

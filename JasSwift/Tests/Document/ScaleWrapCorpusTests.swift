@@ -539,6 +539,17 @@ struct ScaleWrapCorpusTests {
             model.redo()
             try isAt(model.document, "made again", "path_after", "box_after")
             try isAt(svgToDocument(documentToSvg(model.document)), "saved and opened", "path_after", "box_after")
+            let copy = try #require((tc["path_after"] as? [NSNumber])?.map { $0.intValue })
+            if copy != [0, 0] {
+                // Expanded, the original is gone, and its copy shows nothing.
+                model.beginTxn()
+                ctrl.expandCompoundShape()
+                model.commitTxn()
+                let gone = elementBoxOnPage(model.document, copy, IdIndexResolver(index: model.idIndex)) { $0.geometricBounds }
+                #expect(gone.map { $0.width == 0 && $0.height == 0 } ?? true, "\(name), expanded")
+                model.undo()
+                try isAt(model.document, "not expanded", "path_after", "box_after")
+            }
             model.beginTxn()
             ctrl.releaseCompoundShape()
             model.commitTxn()
