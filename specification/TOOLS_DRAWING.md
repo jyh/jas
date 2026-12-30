@@ -140,8 +140,6 @@ It takes its points as the pencil does, the repeated last one included, and fits
 | `stroke_brush` | `state.stroke_brush`, if not empty |
 | `stroke_brush_overrides` | `state.stroke_brush_overrides`, if not empty |
 
-> **Not so yet (bug 16).** Without such a `size` the stroke is always 1 pt wide, whatever the Weight is: the Weight does not reach the tool.
-
 **Alt at the release** closes the path with a bare `Z`, without a further curve. The overlay shows this with a dashed line. A click leaves a dot, as with the pencil.
 
 **Keep Selected** (`paintbrush_keep_selected`, on at first): with it the new path alone is selected; without it the selection stays what it was.
@@ -236,8 +234,6 @@ Paint, id, `Z` and selection stay. All of one drag is one step. Escape and anoth
 
 **What it reaches.** Every `path`, at any depth of groups, selected or not. Not: other types; what is in a transformed element; anything locked, or in a locked group or layer; anything hidden, or in a hidden group or layer; a path whose frame cannot be turned back. A path is met where it is drawn, with all transforms.
 
-> **Not so yet (bug 6).** The lock of a top layer does not protect what is in it: the path eraser cuts it, and the three anchor tools below change it.
-
 **Cutting.** Each piece of the path (`M` and at least one command) is dealt with alone.
 1. In a closed piece the `Z` goes, and if its last end is not the start, an `L` to the start takes its place.
 2. Each command is seen as flat parts: a line as one; a `C` or `Q` as 20, between t = i/20 and (i+1)/20; `S`, `T`, `A` as one line to their end.
@@ -270,7 +266,7 @@ The closed square 0,0 – 100,0 – 100,100 – 0,100, clicked at 50, 0: one pat
 
 ## The three anchor tools
 
-**What they reach.** All look through every `path` at any depth of groups, selected or not, *undermost first*. Not: other types; what is locked, or in a locked group or layer (not so yet for a layer: bug 6, above); what is hidden, or in a hidden group or layer; a path whose frame cannot be turned back; a path inside a transformed element, unless that wrapper is the innermost entered container. Something lying on top does not matter: they work through it. Distances are measured where the path is drawn, in **px** of the screen, so 8 px are 4 pt at a zoom of 2.
+**What they reach.** All look through every `path` at any depth of groups, selected or not, *undermost first*. Not: other types; what is locked, or in a locked group or layer; what is hidden, or in a hidden group or layer; a path whose frame cannot be turned back; a path inside a transformed element, unless that wrapper is the innermost entered container. Something lying on top does not matter: they work through it. Distances are measured where the path is drawn, in **px** of the screen, so 8 px are 4 pt at a zoom of 2.
 
 If nothing is within reach, nothing happens; the selection stays. Each change is one step and touches `d` only.
 

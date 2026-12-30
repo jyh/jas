@@ -252,8 +252,6 @@ The seed is the leaf under the pointer; locked elements cannot be hit. `doc.magi
 
 A candidate must fulfil **every criterion that is switched on** in the Magic Wand panel, with the tolerance that stands there; the column "plain" gives what the panel shows at first and after Reset. With none on, only the seed itself is taken; the seed is always taken.
 
-> **Not so yet (bug 14).** What a person sets in the panel does not reach the wand: it always works with the plain values. And Reset leaves the ticks and the numbers in the panel as they are.
-
 | criterion (`magic_wand_…`) | plain | fulfilled when |
 |---|---|---|
 | `fill_color`, `fill_tolerance` | on, 32 | √(Δr² + Δg² + Δb²) ≤ the tolerance, the parts from 0 to 255 and not rounded; or neither has a fill. One with and one without: no |
@@ -422,17 +420,13 @@ Everything goes to every leaf in the target: groups and layers are entered. A le
 
 | what | effect on the target |
 |---|---|
-| fill | the source's: its solid fill with the opacity, and its gradient; none if the source has none. When the source has no gradient, one of the target stays and covers the new fill |
-| stroke | replaced by the source's: colour, gradient, opacity, width, cap, join, mitre limit, `align`, dash pattern and offset, arrowheads with their scales and their `arrow_align`. `dash_align_anchors` stays the target's. A source without a stroke takes the stroke away |
+| fill | the source's: its solid fill with the opacity, and its gradient; none if the source has none. When the source has no gradient, one of the target goes, as it would cover the new fill. A text can carry no gradient: from a source whose fill is only that it keeps its own |
+| stroke | replaced by the source's: colour, gradient (or none, if the source has none), opacity, width, cap, join, mitre limit, `align`, dash pattern and offset, arrowheads with their scales and their `arrow_align`. `dash_align_anchors` stays the target's. A source without a stroke takes the stroke away. A text keeps its own from a source whose stroke is only a gradient |
 | brush | the source's brush, also without a stroke; `stroke_brush_overrides` stay the target's own. A line or polyline turns into a path for it, a line into one without a fill; other shapes take none. A source without a brush takes it away |
 | width points | on lines and paths, also one that has just become a path: the source's, or none |
 | opacity, mode | the source's |
 
-> **Not so yet (bug 10).** Gradients are not taken over. From a source whose fill is only a gradient, as in an opened file, the target loses its fill; from one whose gradient was made in jas it gets the solid paint beneath.
-
 **The options** in the tool's dialog say what is given: what is switched off there stays as the target has it. Those for character and paragraph do nothing, as no text attribute is taken.
-
-> **Not so yet (bug 15).** The options do not reach the tool, which works as if all were on.
 
 ## The Gradient tool
 

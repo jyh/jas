@@ -233,6 +233,36 @@ let bridgedStateKeys: [String] = [
     "magic_wand_opacity",
     "magic_wand_opacity_tolerance",
     "magic_wand_blending_mode",
+    // The stroke Weight, which the Paintbrush paints with when its brush has
+    // no size of its own. The host lays the live Weight over the default.
+    "stroke_width",
+    // The Eyedropper's options (state.eyedropper_*). `eyedropper_cache` is
+    // NOT here: the tool writes it itself.
+    "eyedropper_fill",
+    "eyedropper_stroke",
+    "eyedropper_stroke_color",
+    "eyedropper_stroke_weight",
+    "eyedropper_stroke_cap_join",
+    "eyedropper_stroke_align",
+    "eyedropper_stroke_dash",
+    "eyedropper_stroke_arrowheads",
+    "eyedropper_stroke_profile",
+    "eyedropper_stroke_brush",
+    "eyedropper_opacity",
+    "eyedropper_opacity_alpha",
+    "eyedropper_opacity_blend",
+    "eyedropper_character",
+    "eyedropper_character_font",
+    "eyedropper_character_size",
+    "eyedropper_character_leading",
+    "eyedropper_character_kerning",
+    "eyedropper_character_tracking",
+    "eyedropper_character_color",
+    "eyedropper_paragraph",
+    "eyedropper_paragraph_align",
+    "eyedropper_paragraph_indent",
+    "eyedropper_paragraph_space",
+    "eyedropper_paragraph_hyphenate",
 ]
 
 /// YAML-driven tool. Holds a parsed ToolSpec and a private StateStore
@@ -349,6 +379,10 @@ final class YamlTool: CanvasTool {
             if let v = model.stateStore.get(k) {
                 store.set(k, v)
             }
+        }
+        // The Weight that a new shape takes (Rust `build_tool_state_map`).
+        if let w = (model.defaultStroke ?? model.appDefaultStroke)?.width {
+            store.set("stroke_width", w)
         }
     }
 

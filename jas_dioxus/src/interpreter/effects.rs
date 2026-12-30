@@ -4437,6 +4437,7 @@ fn find_in_editable_paths<R>(
         None
     }
     for (li, layer) in doc.layers.iter().enumerate() {
+        if layer.locked() { continue; }
         for (ci, child) in layer.children().into_iter().flatten().enumerate() {
             if let Some(r) = walk(child, &[li, ci], layer.visibility(), layer.transform().copied(), isolated, visit) {
                 return Some(r);
@@ -5533,7 +5534,7 @@ fn path_probe_partial_hit(
         let mut hit: Option<(Vec<usize>, usize)> = None;
         'outer: for (li, layer) in doc.layers.iter().enumerate() {
             let layer_vis = layer.visibility();
-            if layer_vis == Visibility::Invisible { continue; }
+            if layer_vis == Visibility::Invisible || layer.locked() { continue; }
             if let Some(children) = layer.children() {
                 for (ci, child) in children.iter().enumerate().rev() {
                     if child.locked() { continue; }
@@ -5696,6 +5697,7 @@ pub(crate) fn path_erase_at_rect(
     let mut changed = false;
     let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
     for (li, layer) in doc.layers.iter().enumerate() {
+        if layer.locked() { continue; }
         let Some(children) = layer.children() else { continue };
         match erase_in_children(&doc, children, &[li], &[li], layer.visibility(), rect, eraser_size, &mut existing_ids, &mut steps) {
             Err(()) => return,
@@ -14568,6 +14570,41 @@ mod tests {
             "a locked DIRECT path gains nothing");
         assert_eq!(path_at(&s7_insert_anchor(&locked, 15.0, 107.5), &[0, 1, 0]).d.len(), 3,
             "a locked NESTED path gains nothing");
+    }
+
+    /// Bug 6: the lock of a top layer protects what is in it, too. The same
+    /// presses that change the open layer (the controls above) do nothing.
+    #[test]
+    fn a_locked_layer_is_safe_from_the_path_tools() {
+        let press = |locked: bool, effect: serde_json::Value| {
+            let mut m = s7_model(false);
+            let mut doc = m.document().clone();
+            doc.layers[0].common_mut().locked = locked;
+            m.set_document_unbracketed(doc, crate::document::model::NonUndoableIntent::TestOnly);
+            let mut store = StateStore::new();
+            run_effects(&vec![effect], &serde_json::json!({}), &mut store, Some(&mut m), None, None, None);
+            let changed = format!("{:?}", m.document().layers[0].children()) != format!("{:?}", s7_model(false).document().layers[0].children());
+            let mode = ["anchor_point", "partial_selection"].map(|t| store.get_tool(t, "mode").as_str().unwrap_or("").to_string());
+            (changed, m.document().selection.len(), mode)
+        };
+        let at = |x: f64, y: f64| serde_json::json!({"x": x, "y": y, "hit_radius": 5});
+        for (y, what) in [(0.0, "a path"), (100.0, "a path in a group")] {
+            for (effect, args) in [
+                ("doc.path.delete_anchor_near", at(30.0, y)),
+                ("doc.path.insert_anchor_on_segment_near", at(15.0, y + 7.5)),
+                ("doc.path.erase_at_rect", serde_json::json!({
+                    "last_x": 30.0, "last_y": y - 20.0, "x": 30.0, "y": y + 20.0, "eraser_size": 2.0})),
+            ] {
+                assert!(press(false, serde_json::json!({effect: args})).0, "control: {effect} on {what}");
+                assert!(!press(true, serde_json::json!({effect: args})).0, "{effect} on {what} in a locked layer");
+            }
+            let anchor = serde_json::json!({"doc.path.probe_anchor_hit": at(30.0, y)});
+            assert_eq!(press(false, anchor.clone()).2[0], "pressed_smooth", "control: {what}");
+            assert_ne!(press(true, anchor).2[0], "pressed_smooth", "{what} in a locked layer");
+            let partial = serde_json::json!({"doc.path.probe_partial_hit": at(30.0, y)});
+            assert_eq!(press(false, partial.clone()).1, 1, "control: {what}");
+            assert_eq!(press(true, partial).1, 0, "Partial Selection takes no point of {what} in a locked layer");
+        }
     }
 
     #[test]

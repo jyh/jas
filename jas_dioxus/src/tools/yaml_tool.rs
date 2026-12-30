@@ -442,6 +442,36 @@ pub(crate) const BRIDGED_STATE_KEYS: &[&str] = &[
     "magic_wand_opacity",
     "magic_wand_opacity_tolerance",
     "magic_wand_blending_mode",
+    // The stroke Weight, which the Paintbrush paints with when its brush has
+    // no size of its own. The host lays the live Weight over the default.
+    "stroke_width",
+    // The Eyedropper's options (state.eyedropper_*). `eyedropper_cache` is
+    // NOT here: the tool writes it itself.
+    "eyedropper_fill",
+    "eyedropper_stroke",
+    "eyedropper_stroke_color",
+    "eyedropper_stroke_weight",
+    "eyedropper_stroke_cap_join",
+    "eyedropper_stroke_align",
+    "eyedropper_stroke_dash",
+    "eyedropper_stroke_arrowheads",
+    "eyedropper_stroke_profile",
+    "eyedropper_stroke_brush",
+    "eyedropper_opacity",
+    "eyedropper_opacity_alpha",
+    "eyedropper_opacity_blend",
+    "eyedropper_character",
+    "eyedropper_character_font",
+    "eyedropper_character_size",
+    "eyedropper_character_leading",
+    "eyedropper_character_kerning",
+    "eyedropper_character_tracking",
+    "eyedropper_character_color",
+    "eyedropper_paragraph",
+    "eyedropper_paragraph_align",
+    "eyedropper_paragraph_indent",
+    "eyedropper_paragraph_space",
+    "eyedropper_paragraph_hyphenate",
 ];
 
 impl CanvasTool for YamlTool {
@@ -7434,6 +7464,22 @@ mod tests {
              into the selected target, got {:?}",
             fill.color,
         );
+    }
+
+    /// Bug 15: with Fill switched off in the options, the target keeps its own.
+    #[test]
+    fn eyedropper_leaves_what_its_options_switch_off() {
+        for (on, filled) in [(true, true), (false, false)] {
+            let mut tool = eyedropper_yaml_tool().expect("the tool");
+            let mut model = eyedropper_seam_model();
+            Controller::set_selection(
+                &mut model, vec![crate::document::document::ElementSelection::all(vec![0, 1])]);
+            tool.sync_global_state(serde_json::json!({"eyedropper_fill": on}).as_object().unwrap());
+            tool.on_press(&mut model, 5.0, 5.0, false, false);
+            tool.on_release(&mut model, 5.0, 5.0, false, false);
+            let target = model.document().get_element(&vec![0, 1]).unwrap();
+            assert_eq!(target.fill().is_some(), filled, "eyedropper_fill: {on}");
+        }
     }
 
     #[test]

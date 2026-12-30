@@ -386,8 +386,6 @@ LIVE.md, *Symbols and masters*, has the operations. A row shows the name and the
 
 Five switches and four tolerances for the tool of that name (TOOLS.md). The plain values are 32, 32, 5 pt and 5 per cent, with all on but Blending Mode. A tolerance is disabled while its switch is off. Colour tolerances are held in 0 to 255, the others in 0 to 100. Each edit is written to the panel and to the key `state.magic_wand_…`, which the tool reads, so the next click with the wand goes by it; the document does not change. **Reset** in the panel's menu brings all nine back to their plain values.
 
-None of this is so yet: bug 14, in TOOLS.md, *Magic Wand*. A switch stays as it was when it is clicked. A typed tolerance stands in its field and is not used, and Reset does nothing. The switch Stroke Weight even changes the drawing: it sets the strokes of the selected elements to 1 pt.
-
 ## Where the YAML says something else
 
 | the YAML | jas |

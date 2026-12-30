@@ -2269,6 +2269,7 @@ private func pathEraseAtRect(
     var changed = false
     for li in 0..<newLayers.count {
         let layer = newLayers[li]
+        if layer.locked { continue }
         let rebuilt = eraseInChildren(layer.children, [li], [li], layer.visibility)
         if aborted { return }
         if let newChildren = rebuilt {
@@ -2365,7 +2366,7 @@ private func findInEditablePaths<R>(
         }
         return nil
     }
-    for (li, layer) in doc.layers.enumerated() where layer.visibility != .invisible {
+    for (li, layer) in doc.layers.enumerated() where layer.visibility != .invisible && !layer.locked {
         for (ci, child) in layer.children.enumerated() {
             if let r = walk(child, [li, ci], layer.transform) { return r }
         }
@@ -2622,7 +2623,7 @@ private func findElementCpNear(
         return nil
     }
     for (li, layer) in doc.layers.enumerated() {
-        if layer.visibility == .invisible { continue }
+        if layer.visibility == .invisible || layer.locked { continue }
         for (ci, child) in layer.children.enumerated().reversed() {
             if child.isLocked { continue }
             if child.visibility == .invisible { continue }

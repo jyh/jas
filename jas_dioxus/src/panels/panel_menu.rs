@@ -562,6 +562,15 @@ pub fn typed_panel_slot_keys() -> Vec<(&'static str, &'static str)> {
         ("character_panel_content", "small_caps"),
         ("character_panel_content", "superscript"),
         ("character_panel_content", "subscript"),
+        ("magic_wand_panel_content", "fill_color"),
+        ("magic_wand_panel_content", "fill_tolerance"),
+        ("magic_wand_panel_content", "stroke_color"),
+        ("magic_wand_panel_content", "stroke_tolerance"),
+        ("magic_wand_panel_content", "stroke_weight"),
+        ("magic_wand_panel_content", "stroke_weight_tolerance"),
+        ("magic_wand_panel_content", "opacity"),
+        ("magic_wand_panel_content", "opacity_tolerance"),
+        ("magic_wand_panel_content", "blending_mode"),
     ]
 }
 
@@ -583,6 +592,9 @@ fn live_panel_state(
         // The menu checks the cap and the join that the body shows (row 793).
         "stroke_panel_content" => {
             return crate::workspace::dock_panel::stroke_panel_fields(st).into_iter().collect();
+        }
+        "magic_wand_panel_content" => {
+            return crate::workspace::dock_panel::magic_wand_fields(st).into_iter().collect();
         }
         "swatches_panel_content" => vec![
             ("thumbnail_size", s(&st.swatches_panel.thumbnail_size)),

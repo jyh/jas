@@ -262,6 +262,10 @@ impl JasEngine {
         let mut state: serde_json::Map<_, _> = crate::tools::yaml_tool::BRIDGED_STATE_KEYS.iter()
             .map(|k| ((*k).to_string(), self.store.borrow().get(k).clone())).collect();
         state.extend(self.panel.borrow().effective(&self.model.borrow()).state_keys());
+        // The Weight that a new shape takes, as in the web's map.
+        if let Some(s) = self.model.borrow().default_stroke {
+            state.insert("stroke_width".into(), serde_json::json!(s.width));
+        }
         (self.artboard_facts(), state)
     }
 

@@ -3309,23 +3309,23 @@ actions:
       state.magic_wand_<key> (per-document persistence).
     category: magic_wand
     effects:
-      - set_panel_state: { key: fill_color, value: "true" }
+      - set_panel_state: { panel: magic_wand, key: fill_color, value: "true" }
       - set: { magic_wand_fill_color: "true" }
-      - set_panel_state: { key: fill_tolerance, value: "32" }
+      - set_panel_state: { panel: magic_wand, key: fill_tolerance, value: "32" }
       - set: { magic_wand_fill_tolerance: "32" }
-      - set_panel_state: { key: stroke_color, value: "true" }
+      - set_panel_state: { panel: magic_wand, key: stroke_color, value: "true" }
       - set: { magic_wand_stroke_color: "true" }
-      - set_panel_state: { key: stroke_tolerance, value: "32" }
+      - set_panel_state: { panel: magic_wand, key: stroke_tolerance, value: "32" }
       - set: { magic_wand_stroke_tolerance: "32" }
-      - set_panel_state: { key: stroke_weight, value: "true" }
+      - set_panel_state: { panel: magic_wand, key: stroke_weight, value: "true" }
       - set: { magic_wand_stroke_weight: "true" }
-      - set_panel_state: { key: stroke_weight_tolerance, value: "5.0" }
+      - set_panel_state: { panel: magic_wand, key: stroke_weight_tolerance, value: "5.0" }
       - set: { magic_wand_stroke_weight_tolerance: "5.0" }
-      - set_panel_state: { key: opacity, value: "true" }
+      - set_panel_state: { panel: magic_wand, key: opacity, value: "true" }
       - set: { magic_wand_opacity: "true" }
-      - set_panel_state: { key: opacity_tolerance, value: "5" }
+      - set_panel_state: { panel: magic_wand, key: opacity_tolerance, value: "5" }
       - set: { magic_wand_opacity_tolerance: "5" }
-      - set_panel_state: { key: blending_mode, value: "false" }
+      - set_panel_state: { panel: magic_wand, key: blending_mode, value: "false" }
       - set: { magic_wand_blending_mode: "false" }
 
   # ── Boolean panel ─────────────────────────────────────────────

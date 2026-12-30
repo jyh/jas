@@ -28,15 +28,14 @@
 //!     toggle copies that field on Path / Line; other element types
 //!     have no profile.
 //!
-//!   - Gradient / pattern fills are not sampled in Phase 1 — only
-//!     solid fills round-trip. A non-solid source fill is treated as
-//!     "no fill data sampled" (cached as `None`).
+//!   - Patterns are not sampled. A gradient is, beside the solid paint.
 
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::element::{
-    BlendMode, Color, Element, Fill, Stroke, StrokeWidthPoint, Visibility,
-    fabricated_stroke, put_stroke_brush_on, with_fill, with_stroke, with_stroke_brush, with_width_points,
+    BlendMode, Element, Fill, Gradient, Stroke, StrokeWidthPoint, Visibility,
+    fabricated_stroke, put_stroke_brush_on, with_fill, with_fill_gradient, with_stroke, with_stroke_brush,
+    with_stroke_gradient, with_width_points,
 };
 
 // ---------------------------------------------------------------------------
@@ -59,6 +58,14 @@ pub struct Appearance {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<Stroke>,
+
+    /// The gradients, which cover the solid paints. A fill that is only a
+    /// gradient, as in an opened file, has `fill: None` beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_gradient: Option<Gradient>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_gradient: Option<Gradient>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f64>,
@@ -191,6 +198,8 @@ pub fn extract_appearance(element: &Element) -> Appearance {
     Appearance {
         fill: element.fill().copied(),
         stroke: element.stroke().copied(),
+        fill_gradient: element.fill_gradient().cloned(),
+        stroke_gradient: element.stroke_gradient().cloned(),
         opacity: Some(element.common().opacity),
         blend_mode: Some(element.common().mode),
         stroke_brush: extract_stroke_brush(element),
@@ -234,12 +243,28 @@ pub fn apply_appearance(
 
     // ── Fill ──
     if config.fill {
-        result = with_fill(&result, appearance.fill);
+        // The gradient goes with the fill, or goes away: it would cover it.
+        result = with_fill_gradient(&result, appearance.fill_gradient.clone().map(Box::new));
+        // A text carries no gradient: a fill that is only one cannot be given
+        // to it, and it keeps its own.
+        let not_taken = appearance.fill.is_none() && appearance.fill_gradient.is_some()
+            && result.fill_gradient().is_none();
+        if !not_taken {
+            result = with_fill(&result, appearance.fill);
+        }
     }
 
     // ── Stroke (master + sub-toggles, then brush + profile separately) ──
     if config.stroke {
-        result = apply_stroke_with_subs(&result, appearance.stroke.as_ref(), config);
+        // The gradient is part of the stroke's colour, and goes as it does.
+        if config.stroke_color {
+            result = with_stroke_gradient(&result, appearance.stroke_gradient.clone().map(Box::new));
+        }
+        let not_taken = appearance.stroke.is_none() && appearance.stroke_gradient.is_some()
+            && result.stroke_gradient().is_none();
+        if !not_taken {
+            result = apply_stroke_with_subs(&result, appearance.stroke.as_ref(), config);
+        }
         if config.stroke_brush {
             // A brush alone would show nothing on a target without a stroke, so
             // it gets one there, as for every other sub-toggle. A source without
@@ -393,6 +418,62 @@ mod tests {
         })
     }
 
+    /// A radial that is not round, with a midpoint: each of its numbers must
+    /// come through the cache.
+    fn oval() -> Gradient {
+        let mut g = Gradient::seed(Some(Color::rgb(1.0, 0.0, 0.0)));
+        g.gtype = crate::geometry::element::GradientType::Radial;
+        g.aspect_ratio = 50.0;
+        g.angle = 30.0;
+        g.stops[0].midpoint_to_next = 20.0;
+        g
+    }
+
+    /// The gradient goes with the paint, also from a source whose fill is
+    /// only a gradient; a solid source takes the target's away, which would
+    /// cover it; the options hold each back.
+    #[test]
+    fn gradients_are_taken_over() {
+        let on = EyedropperConfig::default();
+        let through = |e: &Element| -> Appearance {
+            serde_json::from_value(serde_json::to_value(extract_appearance(e)).unwrap()).unwrap()
+        };
+        let made = with_stroke_gradient(
+            &with_fill_gradient(&rect_with(Some(red_fill()), Some(blue_stroke())), Some(Box::new(oval()))),
+            Some(Box::new(oval())));
+        let plain = rect_with(Some(Fill::new(Color::rgb(0.0, 1.0, 0.0))), Some(Stroke::new(Color::rgb(0.0, 0.0, 0.0), 1.0)));
+
+        let got = apply_appearance(&plain, &through(&made), &on);
+        assert_eq!(got.fill_gradient(), Some(&oval()));
+        assert_eq!(got.stroke_gradient(), Some(&oval()));
+        assert_eq!((got.fill(), got.stroke()), (made.fill(), made.stroke()));
+
+        let opened = with_fill_gradient(&rect_with(None, None), Some(Box::new(oval())));
+        let got = apply_appearance(&plain, &through(&opened), &on);
+        assert_eq!((got.fill(), got.fill_gradient()), (None, Some(&oval())));
+
+        let got = apply_appearance(&made, &through(&plain), &on);
+        assert_eq!((got.fill(), got.fill_gradient()), (plain.fill(), None));
+        assert_eq!((got.stroke(), got.stroke_gradient()), (plain.stroke(), None));
+
+        let off = EyedropperConfig { fill: false, stroke_color: false, ..on };
+        let got = apply_appearance(&plain, &through(&made), &off);
+        assert_eq!((got.fill_gradient(), got.stroke_gradient()), (None, None));
+    }
+
+    /// A text can carry no gradient, so a fill that is only one leaves it its
+    /// own rather than none.
+    #[test]
+    fn a_text_keeps_its_fill_when_it_cannot_take_the_gradient() {
+        let doc = crate::geometry::svg::svg_to_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20" fill="#ff0000">a</text></svg>"##);
+        let text = doc.get_element(&vec![0, 0]).unwrap().clone();
+        assert!(matches!(text, Element::Text(_)) && text.fill().is_some(), "the control");
+        let opened = with_fill_gradient(&rect_with(None, None), Some(Box::new(oval())));
+        let got = apply_appearance(&text, &extract_appearance(&opened), &EyedropperConfig::default());
+        assert_eq!(got.fill(), text.fill());
+    }
+
     #[test]
     fn extract_rect_with_fill_and_stroke() {
         let el = rect_with(Some(red_fill()), Some(blue_stroke()));
@@ -417,6 +498,8 @@ mod tests {
         let app = Appearance {
             fill: Some(red_fill()),
             stroke: Some(blue_stroke()),
+            fill_gradient: Some(oval()),
+            stroke_gradient: None,
             opacity: Some(0.75),
             blend_mode: Some(BlendMode::Multiply),
             stroke_brush: Some("calligraphic_default".to_string()),

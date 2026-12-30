@@ -16,7 +16,6 @@ pub mod brushes_panel;
 pub mod character_panel;
 pub mod color_panel;
 pub mod layers_panel;
-pub mod magic_wand_panel;
 pub mod opacity_panel;
 pub mod paragraph_panel;
 pub mod properties_panel;
@@ -55,13 +54,12 @@ pub fn panel_menu(kind: PanelKind) -> Vec<PanelMenuItem> {
         PanelKind::Align => align_panel::menu_items(),
         PanelKind::Boolean => boolean_panel::menu_items(),
         PanelKind::Opacity => opacity_panel::menu_items(),
-        PanelKind::MagicWand => magic_wand_panel::menu_items(),
         PanelKind::Symbols => symbols_panel::menu_items(),
         // Gradient / Concepts have no native panel module: their menu is the
         // bundle's, as it is for every other panel. Until 2026-09-26 this arm
         // returned nothing, so both menus were empty although the bundle
         // declares them (Concepts' Place Instance, each panel's Close).
-        PanelKind::Gradient | PanelKind::Concepts => {
+        PanelKind::Gradient | PanelKind::Concepts | PanelKind::MagicWand => {
             panel_menu::menu_items_from_yaml(panel_kind_to_content_id(kind))
         }
     }
@@ -89,11 +87,10 @@ pub(crate) fn panel_dispatch(
         PanelKind::Align => align_panel::dispatch(cmd, addr, state),
         PanelKind::Boolean => boolean_panel::dispatch(cmd, addr, state),
         PanelKind::Opacity => { opacity_panel::dispatch(cmd, addr, state); Vec::new() }
-        PanelKind::MagicWand => { magic_wand_panel::dispatch(cmd, addr, state); Vec::new() }
         PanelKind::Symbols => { symbols_panel::dispatch(cmd, addr, state); Vec::new() }
         // No native module (YAML-rendered): no bespoke menu commands, so the
         // generic route runs each item's YAML action in the panel's scope.
-        PanelKind::Gradient | PanelKind::Concepts => panel_menu::dispatch_yaml_menu(
+        PanelKind::Gradient | PanelKind::Concepts | PanelKind::MagicWand => panel_menu::dispatch_yaml_menu(
             panel_kind_to_content_id(kind), cmd, addr, state),
     }
 }
@@ -564,7 +561,7 @@ mod tests {
     #[test]
     fn every_typed_write_target_round_trips_through_the_menu_context() {
         let claimed = panel_menu::typed_panel_slot_keys();
-        assert_eq!(claimed.len(), 19, "the typed-slot census changed; add a probe below");
+        assert_eq!(claimed.len(), 28, "the typed-slot census changed; add a probe below");
         for (content_id, key) in claimed {
             // A value the key's own enum / type accepts and that is NOT the
             // declared default, so a write that silently does nothing reds.
@@ -598,6 +595,10 @@ mod tests {
                 ("opacity_panel_content", k) => { let _ = k; ("true", serde_json::json!(true)) }
                 ("character_panel_content", "snap_to_glyph_visible") => ("false", serde_json::json!(false)),
                 ("character_panel_content", k) => { let _ = k; ("true", serde_json::json!(true)) }
+                // The wand's settings, each in the document's `state.magic_wand_*`.
+                ("magic_wand_panel_content", "blending_mode") => ("true", serde_json::json!(true)),
+                ("magic_wand_panel_content", k) if k.ends_with("tolerance") => ("7", serde_json::json!(7.0)),
+                ("magic_wand_panel_content", k) => { let _ = k; ("false", serde_json::json!(false)) }
                 other => panic!("no probe for {other:?}"),
             };
             let layout = WorkspaceLayout::default_layout();
