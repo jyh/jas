@@ -661,8 +661,10 @@ class Document:
             raise ValueError("Path must be non-empty")
         new_layers = list(self.layers)
         if len(path) == 1:
+            # Only layers stand among the layers: what is none gets a nameless
+            # one around it, as in a saved file.
             if not isinstance(new_elem, Layer):
-                raise ValueError("Top-level element must be a Layer")
+                new_elem = Layer(name=None, children=(new_elem,))
             new_layers[path[0]] = new_elem
         else:
             new_layers[path[0]] = _replace_in_group(self.layers[path[0]], path[1:], new_elem)

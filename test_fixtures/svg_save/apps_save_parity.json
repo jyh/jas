@@ -1,5 +1,5 @@
 {
-  "description": "Shared SVG save-parity corpus for Rust and Swift (with universal idempotence and invariants checked in all three ports). Covers 6dp recorded recipe floats (a1), mask/gradient defs and attribute ordering (a2), Scale Strokes OFF drawn fallbacks preserving common props and empty paths (a3), radialGradient spreadMethod ordering after fx/fy and gradientTransform (a4), and omitting empty jas:tool-origin (a5).",
+  "description": "Shared SVG save-parity corpus for Rust and Swift (with universal idempotence and invariants checked in all three ports). Covers 6dp recorded recipe floats (a1), mask/gradient defs and attribute ordering (a2), Scale Strokes OFF drawn fallbacks preserving common props and empty paths (a3), radialGradient spreadMethod ordering after fx/fy and gradientTransform (a4), omitting empty jas:tool-origin (a5), and the form that keeps a copy shown when its original is hidden (b1 to b5).",
   "cases": [
     {
       "name": "a1_recorded_recipe_six_decimal_floats",
@@ -132,6 +132,71 @@
       ],
       "forbid": [
         "jas:tool-origin="
+      ],
+      "apps_require": [],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "b1_copy_of_a_hidden_layer_stays_shown",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\"><g inkscape:groupmode=\"layer\" id=\"tree\" display=\"none\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" stroke=\"none\"/></g><g inkscape:groupmode=\"layer\" inkscape:label=\"Copies\"><g data-jas-live=\"reference\" data-jas-target=\"tree\"/></g></svg>",
+      "require": [
+        "data-jas-live=\"reference\" data-jas-target=\"tree\""
+      ],
+      "forbid": [
+        "<use"
+      ],
+      "apps_require": [],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "b2_copy_of_a_hidden_operand_stays_shown",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Art\"><g data-jas-live=\"compound_shape\" data-jas-operation=\"union\" data-jas-schema=\"2\" fill=\"#f00\"><rect id=\"tree\" display=\"none\" x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" stroke=\"none\"/><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" stroke=\"none\"/></g></g><g inkscape:groupmode=\"layer\" inkscape:label=\"Copies\"><g data-jas-live=\"reference\" data-jas-target=\"tree\"/></g></svg>",
+      "require": [
+        "data-jas-live=\"reference\" data-jas-target=\"tree\""
+      ],
+      "forbid": [
+        "<use"
+      ],
+      "apps_require": [],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "b3_copy_of_a_hidden_scaled_shape_stays_shown",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Art\"><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" data-jas-matrix=\"matrix(2,0,0,2,0,0)\" id=\"scaled\"><rect id=\"tree\" display=\"none\" x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" stroke=\"none\"/></g></g><g inkscape:groupmode=\"layer\" inkscape:label=\"Copies\"><g data-jas-live=\"reference\" data-jas-target=\"tree\"/></g></svg>",
+      "require": [
+        "data-jas-live=\"reference\" data-jas-target=\"tree\""
+      ],
+      "forbid": [
+        "<use"
+      ],
+      "apps_require": [],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "b4_copy_of_a_hidden_operand_of_a_master_stays_shown",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\"><defs><g data-jas-live=\"compound_shape\" id=\"m\" data-jas-operation=\"union\" data-jas-schema=\"2\" fill=\"#f00\"><rect id=\"tree\" display=\"none\" x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" stroke=\"none\"/><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" stroke=\"none\"/></g></defs><g inkscape:groupmode=\"layer\" inkscape:label=\"Art\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" stroke=\"none\"/></g><g inkscape:groupmode=\"layer\" inkscape:label=\"Copies\"><g data-jas-live=\"reference\" data-jas-target=\"tree\"/></g></svg>",
+      "require": [
+        "data-jas-live=\"reference\" data-jas-target=\"tree\""
+      ],
+      "forbid": [
+        "<use"
+      ],
+      "apps_require": [],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "b5_copy_of_a_shown_layer_is_a_use",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\"><g inkscape:groupmode=\"layer\" id=\"tree\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" stroke=\"none\"/></g><g inkscape:groupmode=\"layer\" inkscape:label=\"Copies\"><g data-jas-live=\"reference\" data-jas-target=\"tree\"/></g></svg>",
+      "require": [
+        "<use href=\"#tree\""
+      ],
+      "forbid": [
+        "data-jas-live=\"reference\""
       ],
       "apps_require": [],
       "apps_forbid": [],

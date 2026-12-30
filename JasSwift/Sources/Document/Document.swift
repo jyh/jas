@@ -621,15 +621,20 @@ public struct Document: Equatable {
         return replaceElement(parent, with: withChildren(holder, Array(members[..<at]) + elems + members[at...]))
     }
 
+    /// `element` as it stands among the layers, where only layers can: what is
+    /// none gets a nameless layer around it, as in a saved file. So New Symbol
+    /// leaves a layer with an instance in a layer's place.
+    private func asLayer(_ element: Element) -> Layer {
+        if case .layer(let l) = element { return l }
+        return Layer(children: [element])
+    }
+
     /// Return a new document with the element at path replaced by newElem.
     public func replaceElement(_ path: ElementPath, with newElem: Element) -> Document {
         guard !path.isEmpty else { fatalError("Path must be non-empty") }
         var newLayers = layers
         if path.count == 1 {
-            guard case .layer(let l) = newElem else {
-                fatalError("Replacing a layer requires a .layer element")
-            }
-            newLayers[path[0]] = l
+            newLayers[path[0]] = asLayer(newElem)
         } else {
             let layerElem = replaceInGroup(.layer(layers[path[0]]), Array(path.dropFirst()), newElem)
             // replaceInGroup always returns a Group or Layer, so this branch is unreachable.
@@ -650,10 +655,7 @@ public struct Document: Equatable {
         for (path, newElem) in updates {
             guard let li = path.first else { fatalError("Path must be non-empty") }
             if path.count == 1 {
-                guard case .layer(let l) = newElem else {
-                    fatalError("Replacing a layer requires a .layer element")
-                }
-                newLayers[li] = l
+                newLayers[li] = asLayer(newElem)
                 byLayer.removeValue(forKey: li)
             } else {
                 if byLayer[li] == nil { layerOrder.append(li) }

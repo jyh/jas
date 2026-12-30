@@ -761,8 +761,8 @@
       "checker_gap": "each vector pins exact matrix-entry spelling bytes and transform/instance-transform output, and each default-attribute case pins save1==save2 idempotence and omission/presence of default-printing attributes across all three ports",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_save_spelling.py)",
-        "rust": "path literal (include_str! in src/geometry/svg.rs matrix_entry_spelling_corpus, default_attrs_idempotence_corpus and characters_a_file_can_not_hold)",
-        "swift": "path literal (Tests/Geometry/SvgTests.swift matrixEntrySpellingCorpus, defaultAttrsIdempotenceCorpus and charactersAFileCanNotHold)"
+        "rust": "path literal (include_str! in src/geometry/svg.rs matrix_entry_spelling_corpus, default_attrs_idempotence_corpus, new_symbol_of_a_layer_corpus and characters_a_file_can_not_hold)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift matrixEntrySpellingCorpus, defaultAttrsIdempotenceCorpus, newSymbolOfALayerCorpus and charactersAFileCanNotHold)"
       },
       "notes": "Shared SVG writer laws across Rust, Swift, and Python: matrix multiplier spelling (fmt_matrix_entry / fmtMatrixEntry) with 4dp translations, and save-1==save-2 idempotence for default-printing stroke-dashoffset/opacity/fill-opacity/stroke-opacity/rgba alpha. characters.json pins that a character XML 1.0 can not say is left out of the file (escape_xml / escapeXml / _escape_xml), and that a text holding one saves as a file that opens."
     },
