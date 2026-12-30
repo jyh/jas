@@ -91,6 +91,8 @@ A new id has eight characters out of `0`–`9` and `a`–`z`, by chance. It is n
 
 **No id stands twice.** When a document is opened, the first element that has an id keeps it, and every later one with the same id loses it. The order is: layers from the undermost, then the masters; in each, a container before its children, and an element's operands, child and mask subtree counted with it. A copy (duplicate, paste, Alt+drag) is born without ids, in its whole subtree and its masks. Only an operation that is given an id can write one that is taken; then a reference finds the first element with it, in the same order.
 
+> **Not so yet (bug 52).** When a path with a mask is cut into parts, by the Path Eraser or by Divide, each part has the mask with its ids. After a reload only the first still has them.
+
 **What a reference can find.** An id is found on an element below a layer, at any depth, also on the child of a transformed element and on an operand of a compound shape, and on a master and what lies inside it. The id of a top layer and of anything inside a mask is not found: a reference to it stays empty.
 
 ## Visibility and lock

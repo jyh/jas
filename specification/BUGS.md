@@ -32,8 +32,20 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 49 | Select a brush in the Brushes panel and choose Brush Options… from the menu | The form is empty: no name, plain numbers | It shows the selected brush, as after a double click | not looked at | PANELS.md |
 | 50 | Drag a shape with a selection tool, or a gradient's handle, and choose another tool with its key before letting go | It stays where the drag had brought it, as one undo step; an artboard goes back but leaves an undo step | The drag is taken back, as with Escape | not looked at | TOOLS.md |
 | 51 | With nothing selected, click Dither in the Gradient panel | Nothing | It is ticked and remembered, as the angle and the method are | not looked at | PANELS.md |
+| 52 | Give a path a mask in which something has an id, and cut the path in two with the Path Eraser, or divide it | The masks of both parts have the same id in them; after a reload the second mask has it no more | No id stands twice: the masks of the parts are copied without ids | not looked at | DOCUMENT.md |
+| 53 | Make an instance of a group that stands among the layers and holds a layer; save and open | The instance is a plain copy, or gone when nothing in the group can be seen | It stays an instance | not looked at | SVG_WRITING.md |
+| 54 | Change a field of an artboard by less than a millionth, from 0.0000001 to 0 for example | The change is made but is no undo step | It is one | not looked at | OP_LOG.md |
+| 55 | Cut something in a moved layer and choose Paste in Place | It gets a transform of about 0.00003 pt where it had none: the clipboard's numbers are rounded | Not settled: perhaps so small a rest is dropped | not looked at | CLIPBOARD.md |
+| 56 | Save, open and save a shape flattened to a sliver that has an elliptical arc in its path | The curve moves by a few hundredths of a pixel at the second saving: the arc is written with four decimals and read as curves | Not settled | not looked at | SVG_WRITING.md |
 
-Two rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
+Four rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
+
+## Where these pages do not agree or do not say
+
+| About | What the pages say | What jas does | Page |
+|---|---|---|---|
+| The active layer when layers are grouped | OP_LOG.md: every operation that wraps elements corrects `selected_layer`. EDITING.md: it is not corrected when layers are grouped | It is not corrected. When all layers become one compound shape and that is expanded, no layer is left and the active one is number 1 | OP_LOG.md, EDITING.md |
+| Several transformed shapes one inside the other, only the innermost with an id | A transformed shape without an id takes over its child's id when it is read. Which of the several gets it is not said | An instance that stands in its own original can come out differently at the second saving | SVG_WRITING.md |
 
 ## Decisions not followed yet
 

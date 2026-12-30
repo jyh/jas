@@ -321,6 +321,8 @@ A step may have a `name`, and a `label` that marks it as a named version of the 
 
 A step that has ended is kept only if the document has changed from its beginning to its end. Compared are the elements, the masters, the selection, `selected_layer`, the artboards with their options, the setup and the print settings. When all are equal the step is dropped without a trace: nothing to undo, and **what Redo holds stays**.
 
+> **Not so yet (bug 54).** Two artboards count as equal when their numbers differ by less than a millionth, so such a change is made without a step.
+
 - A move by 0, a move there and back within one step, a name set to the name it had: no step. But a move by 0 gives a live element without a transform the identity, unless it is a compound shape (DOCUMENT.md, *Moving an element*), and that is a change.
 - **Selecting:** alone, or through the tools and panels, a selection is never a step. Within a step it is a change like others. So a step that holds only a `select_all` is kept when the selection becomes another one, and Undo brings the old selection back; the same `select_all` outside a step makes none.
 - A move of 0.0000001 points is a change of an element and so a step.
