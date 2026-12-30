@@ -296,7 +296,7 @@ public func buildActiveDocumentView(
     let topLevelSelected = layersPanelSelection
         .filter { $0.count == 1 }
         .map { $0[0] }
-    let newLayerInsertIndex = topLevelSelected.min().map { $0 + 1 }
+    let newLayerInsertIndex = topLevelSelected.max().map { $0 + 1 }
         ?? m.document.layers.count
     let sortedSelection = m.document.selection.sorted { a, b in
         for (x, y) in zip(a.path, b.path) {

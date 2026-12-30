@@ -33,9 +33,20 @@ private func selectMaster(_ model: Model, _ id: String?) {
     guard case .live(.reference(let r)) = kids[1] else { Issue.record("not a reference"); return }
     #expect(r.target.id == "m1")
     #expect(r.id != nil && r.id != "m1", "its id is minted")
+    #expect(r.transform == Transform(a: 1, b: 0, c: 0, d: 1, e: 24, f: 24), "beside the one that is there (bug 21)")
     #expect(model.document.selection.map(\.path) == [[0, 1]], "the instance is selected")
     model.undo()
     #expect(model.document.layers == before.layers, "ONE undo")
+}
+
+@Test func placeInstancePutsNothingIntoALockedLayer() {
+    let seed = modelWithMaster().document
+    let model = Model(document: seed.replacing(layers: [seed.layers[0].withLocked(true)]))
+    selectMaster(model, "m1")
+    let (before, steps) = (model.document, model.journal.count)
+    LayersPanel.dispatchYamlAction("place_instance", model: model)
+    #expect(model.document == before)
+    #expect(model.journal.count == steps, "no undo step")
 }
 
 @Test func placeInstanceWithNoMasterSelectedChangesNothing() {

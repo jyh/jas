@@ -138,8 +138,6 @@ Preview is greyed out while Show is off. Template and Print are always greyed ou
 
 **OK** in `create` puts a new, empty layer at `active_document.new_layer_insert_index` (LAYERS.md); in `edit` it writes the same to the layer, wherever that stands. It writes name, lock, colour, and visibility: `invisible` without Show, `preview` with Show and Preview, `outline` with Show alone. The name is stored as typed, blanks and the empty text too. One undo step. The new layer does not become the selected one.
 
-> **Not so yet (bug 19).** For a layer inside another layer the dialog shows the right values, but OK changes nothing.
-
 ## Swatch Options
 
 - **`create`** (New Swatch): empty name, the active colour, RGB, for the library that the panel has selected. OK adds the swatch at the end of that library.

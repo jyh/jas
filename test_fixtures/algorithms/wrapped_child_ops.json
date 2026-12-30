@@ -62,8 +62,8 @@
       "subject": "group",
       "initial_selection": [[0, 1, 0, 0], [0, 2]],
       "op": {"op": "wrap_in_group", "paths": [[0, 1, 0, 0], [0, 2]]},
-      "expect_leaves": [["before", 500.0, 10.0], ["a", 20.0, 20.0], ["after", 900.0, 10.0], ["b", 60.0, 20.0]],
-      "expect_selection": [[0, 1, 0, 0, 0], [0, 1, 0, 0, 1]]
+      "expect_leaves": [["before", 500.0, 10.0], ["b", 60.0, 20.0], ["a", 20.0, 20.0], ["after", 900.0, 10.0]],
+      "expect_selection": [[0, 2, 0], [0, 2, 1]]
     },
     {
       "name": "move_selection_wrapped_rect",

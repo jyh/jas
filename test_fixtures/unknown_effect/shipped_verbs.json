@@ -313,7 +313,8 @@
       "concept": "panel.selected_concept"
     },
     "doc.place_instance": {
-      "master": "panel.selected_symbol"
+      "master": "panel.selected_symbol",
+      "offset": 24
     },
     "doc.preview.clear": {},
     "doc.preview.restore": {},

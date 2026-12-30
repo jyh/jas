@@ -1495,6 +1495,175 @@
         ]
       },
       "expect_transforms": {
+        "a": [
+          0.0,
+          1.0,
+          -1.0,
+          0.0,
+          100.0,
+          20.0
+        ],
+        "z": [
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          5.0,
+          7.0
+        ],
+        "uz": [
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          40.0,
+          12.0
+        ],
+        "wz": [
+          0.5,
+          0.0,
+          0.0,
+          0.5,
+          80.0,
+          60.0
+        ]
+      },
+      "check_page_invariance": [
+        "a",
+        "z",
+        "uz",
+        "wz"
+      ]
+    },
+    {
+      "name": "wrap_in_group_into_the_parent_of_the_topmost_live_copies",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 20.0,
+                "id": "z",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": {
+                  "a": 1.0,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 1.0,
+                  "e": 5.0,
+                  "f": 7.0
+                },
+                "type": "rect",
+                "visibility": "preview",
+                "width": 30.0,
+                "x": 10.0,
+                "y": 20.0
+              },
+              {
+                "children": [
+                  {
+                    "fill": null,
+                    "height": 20.0,
+                    "id": "a",
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 30.0,
+                    "x": 10.0,
+                    "y": 20.0
+                  },
+                  {
+                    "id": "uz",
+                    "kind": "reference",
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "target": "z",
+                    "transform": {
+                      "a": 1.0,
+                      "b": 0.0,
+                      "c": 0.0,
+                      "d": 1.0,
+                      "e": 40.0,
+                      "f": 12.0
+                    },
+                    "type": "live",
+                    "visibility": "preview"
+                  }
+                ],
+                "id": "g",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "transform": {
+                  "a": 0.0,
+                  "b": 1.0,
+                  "c": -1.0,
+                  "d": 0.0,
+                  "e": 100.0,
+                  "f": 20.0
+                },
+                "type": "group",
+                "visibility": "preview"
+              },
+              {
+                "id": "wz",
+                "kind": "reference",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "target": "z",
+                "transform": {
+                  "a": 0.5,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 0.5,
+                  "e": 80.0,
+                  "f": 60.0
+                },
+                "type": "live",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": []
+      },
+      "op": {
+        "op": "wrap_in_group",
+        "paths": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ]
+        ]
+      },
+      "expect_transforms": {
         "a": null,
         "z": [
           0.0,

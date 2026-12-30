@@ -1195,14 +1195,14 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                     )
         return None
 
-    # doc.place_instance: { master: <expr> } — the Symbols panel's Place
-    # Instance: a minted by-id reference to the master the expression names
-    # (`panel.selected_symbol`), appended and selected. StateStore.place_instance.
+    # doc.place_instance: { master: <expr>, offset } — the Symbols panel's
+    # Place Instance: a minted by-id reference to the master the expression
+    # names (`panel.selected_symbol`), appended, selected and moved by offset. StateStore.place_instance.
     if "doc.place_instance" in effect:
         spec = effect["doc.place_instance"]
         if isinstance(spec, dict):
             master = evaluate(str(spec.get("master", "")), store.eval_context(ctx))
-            store.place_instance(master.value if isinstance(master.value, str) else None)
+            store.place_instance(master.value if isinstance(master.value, str) else None, spec["offset"])
         return None
 
     # doc.place_concept_instance: { concept: <expr> } — the Concepts panel's
@@ -1332,10 +1332,8 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
 
     # doc.wrap_in_group: { paths } — PHASE3 sub-tollgate 3
     # Wraps a set of elements in a new Group at the position of the
-    # topmost source path. Children are ordered by their document
-    # position (not selection order). All paths must share the same
-    # parent — this check is the caller's responsibility (via
-    # enabled_when on the YAML action).
+    # topmost source path, in that one's container. Children are ordered
+    # by their document position (not selection order).
     if "doc.wrap_in_group" in effect:
         from workspace_interpreter.expr_types import ValueType
         spec = effect["doc.wrap_in_group"]
@@ -1363,11 +1361,15 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                 normalized.append(tuple(p))
         if not normalized:
             return None
-        # Sort by document order (ascending) for children; track
-        # topmost for insertion.
+        # Sort by document order (ascending) for children. The group goes
+        # where the topmost stood: each component of its path less the
+        # deletions earlier in that same container.
         sorted_paths = sorted(normalized)
-        insert_path_parent = sorted_paths[0][:-1]
-        insert_index = sorted_paths[0][-1] if sorted_paths[0] else 0
+        front = sorted_paths[-1]
+        place = [at - sum(1 for d in set(sorted_paths) if len(d) == k + 1 and d[:k] == front[:k] and d[k] < at)
+                 for k, at in enumerate(front)]
+        insert_path_parent = tuple(place[:-1])
+        insert_index = place[-1] if place else 0
         # Collect element clones in document order
         children = []
         import copy

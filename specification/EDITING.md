@@ -62,7 +62,7 @@ Deleting is told in DOCUMENT.md. Lock and Hide write the flag on the selected el
 
 *Example.* Layer 0 has the transform {2, 0, 0, 2, 0, 0} and three rects; layer 1 has none and three rects. Selected are `[0,0]`, `[0,2]` and `[1,1]`. The group stands at `[1,1]`; its first two children get the transform {2, 0, 0, 2, 0, 0}.
 
-`wrap_in_group` differs: one element is enough. Its group, too, stands at the place of the topmost one (not so yet: LAYERS.md, bug 30).
+`wrap_in_group` differs: one element is enough. Its group, too, stands at the place of the topmost one.
 
 ## Ungrouping
 

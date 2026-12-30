@@ -244,8 +244,8 @@ In every case a file `<id>.json`, the library as indented JSON, is handed to the
 | `doc.insert_at: {parent_path, index, element}` | puts it into that container at `index`; `path()` is the document's top level. An index beyond the end is the end |
 | `doc.unpack_group_at: path` | puts the group's children in its place |
 | `doc.wrap_in_layer: {paths, name}` | a new layer above all others takes the elements, in their order in the document |
-| `doc.wrap_in_group: {paths}` | a group takes them, at the place of the topmost (not so yet: at that of the undermost; bug 30, in LAYERS.md) |
-| `doc.set: {path, fields}` | writes `name`, `color`, `common.visibility`, `common.locked` or `common.opacity` of a layer (not so yet for a layer inside another layer: bug 19, in DIALOGS.md, *Layer Options*). For any other element it does nothing: use the verbs `set_element_name` and `set_element_visibility` |
+| `doc.wrap_in_group: {paths}` | a group takes them, at the place of the topmost |
+| `doc.set: {path, fields}` | writes `name`, `color`, `common.visibility`, `common.locked` or `common.opacity` of a layer. For any other element it does nothing: use the verbs `set_element_name` and `set_element_visibility` |
 
 **Going back to the saved file.** `doc.revert` puts the document as it was last saved in place of the present one. It works only when the document has changes and there is a saved version that can be read. It is one undo step, nothing is selected afterwards, and the document counts as unchanged.
 

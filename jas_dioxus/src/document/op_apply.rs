@@ -1346,10 +1346,31 @@ fn collect_children_for_wrap(
     (children, ids, resolved)
 }
 
+/// Where the topmost of `sorted` (paths in document order, none inside another)
+/// stands once all of them are deleted: the place of the group that takes them.
+/// A deleted path shifts component `k` of the topmost's own path exactly when it
+/// is a direct child of the same container with a smaller index: deleting a whole
+/// subtree removes one entry from its parent, so every later sibling (an ANCESTOR
+/// of the topmost included) slides back one. The twin is JasSwift
+/// `placeOfTheTopmost`.
+pub(crate) fn place_of_the_topmost(doc: &crate::document::document::Document, sorted: &[ElementPath]) -> ElementPath {
+    let mut deleted: Vec<ElementPath> = sorted.iter().map(|p| doc.deletion_target(p)).collect();
+    deleted.sort();
+    deleted.dedup();
+    let Some(front) = deleted.last().cloned() else { return Vec::new() };
+    let mut place = front.clone();
+    for (k, slot) in place.iter_mut().enumerate() {
+        *slot -= deleted.iter()
+            .filter(|d| **d != front && d.len() == k + 1 && d[..k] == front[..k] && d[k] < front[k])
+            .count();
+    }
+    place
+}
+
 /// Wrap the elements at `paths` in a new Group (OP_LOG.md §9 Phase P5). Collects
 /// clones in document order, reverse-deletes the sources, builds a Group carrying
 /// them as children (with the optional value-in-op `id`), and inserts it at the
-/// TOPMOST source index under the shared parent. Self-bracketing through
+/// TOPMOST source's place, in that one's container. Self-bracketing through
 /// `edit_document` (joins an open transaction; opens its own otherwise), so the
 /// renderer.rs handler and the op_apply arm share ONE mutation body. Returns
 /// `(changed, targets)`: `changed` is `false` (no-op, journals nothing) when no
@@ -1367,15 +1388,11 @@ pub fn apply_wrap_in_group(
     if children.is_empty() {
         return (false, Vec::new());
     }
-    // The insertion site is the topmost (smallest) source path, lifted out of
-    // any TransformedElem wrapper (which deletion_target removes along with its
-    // child). An empty topmost path is malformed.
-    let first = doc.deletion_target(&sorted[0]);
-    if first.is_empty() {
-        return (false, Vec::new());
-    }
-    let insert_parent: ElementPath = first[..first.len() - 1].to_vec();
-    let insert_index = first[first.len() - 1];
+    // Where the topmost stood: below what lay above it, above what lay between.
+    // An empty path is malformed.
+    let place = place_of_the_topmost(&doc, &sorted);
+    let Some((&insert_index, parent)) = place.split_last() else { return (false, Vec::new()) };
+    let insert_parent: ElementPath = parent.to_vec();
     // Reverse-delete the sources (descending paths keep indices valid).
     let mut new_doc = doc.clone();
     let mut deleted_rev: Vec<ElementPath> = Vec::new();

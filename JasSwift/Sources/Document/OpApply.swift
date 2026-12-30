@@ -1217,17 +1217,34 @@ private func collectChildrenForWrap(
     return (children, ids, resolved)
 }
 
+/// Where the topmost of `sorted` (paths in document order, none inside another)
+/// stands once all of them are deleted: the place of the group that takes them.
+/// A deleted path shifts component `k` of the topmost's own path exactly when it
+/// is a direct child of the same container with a smaller index. Mirrors Rust
+/// `place_of_the_topmost`.
+func placeOfTheTopmost(_ doc: Document, _ sorted: [ElementPath]) -> ElementPath {
+    let deleted = Set(sorted.map { doc.deletionTarget($0) })
+    guard let front = deleted.max(by: { $0.lexicographicallyPrecedes($1) }) else { return [] }
+    var place = front
+    for k in front.indices {
+        place[k] -= deleted.filter { d in
+            d != front && d.count == k + 1 && d.prefix(k) == front.prefix(k) && d[k] < front[k]
+        }.count
+    }
+    return place
+}
+
 /// Wrap the elements at `paths` in a new Group, inserting it at the TOPMOST
-/// source index. Optional value-in-op `id`. Returns (changed, targets). Mirrors
+/// source's place, in that one's container. Optional value-in-op `id`. Returns (changed, targets). Mirrors
 /// Rust `apply_wrap_in_group`.
 func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> (Bool, [String]) {
     let doc = model.document
     let (children, childIds, sorted) = collectChildrenForWrap(doc, paths)
     if children.isEmpty { return (false, []) }
-    let first = doc.deletionTarget(sorted[0])
-    if first.isEmpty { return (false, []) }
-    let insertParent = Array(first.dropLast())
-    let insertIndex = first[first.count - 1]
+    // Where the topmost stood: below what lay above it, above what lay between.
+    let place = placeOfTheTopmost(doc, sorted)
+    guard let insertIndex = place.last else { return (false, []) }
+    let insertParent = Array(place.dropLast())
     // Reverse-delete the sources (descending paths keep indices valid).
     var newDoc = doc
     var deletedRev: [ElementPath] = []

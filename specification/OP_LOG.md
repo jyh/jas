@@ -177,7 +177,7 @@ The checks run `parent_path`, then `element`. The form of `element` is **not** t
 **`wrap_in_group`** `paths`, (`id`). Puts the elements into one new group.
 
 - An empty list does nothing. Paths that name nothing are passed over; when none is left, `MissingTarget`. An element inside another listed one is not taken out of it. The child of a transformed element stands for the whole of it; an element deeper in it counts as itself, and the group is made in there when it is the first.
-- One element is enough. The group's children stand in the order of the document. The group stands where the topmost of them stood, in that one's container; elements from other containers come to it (not so yet: it stands where the undermost stood, bug 30 in LAYERS.md).
+- One element is enough. The group's children stand in the order of the document. The group stands where the topmost of them stood, in that one's container; elements from other containers come to it.
 - The group has no name, no transform, and the `id` if it is a string, also `""`. The selection follows into the group; the group is not selected.
 - Layers can be wrapped as well; the group then stands among the layers.
 
@@ -414,5 +414,5 @@ The document has a layer A with three rectangles, `[0,0]` at 0,0, `[0,1]` at 20,
 
 1. In one step: `move_selection` by 1; `delete_at` without a path; a verb `frob`; `move_selection` by 2. The second is refused with `MissingParam`, the third with `UnknownVerb`; the rectangle stands at 3,0; there is one step.
 2. Three steps: one moves by 1; one is `{"op": "undo"}`; one names `[0,0]` "q". The rectangle stands at 0,0 with the name; `can_undo` is true, `can_redo` false. Had the third step been a `delete_at` of `[0,9]`, it would have been refused with `MissingTarget`, and `can_redo` would be true.
-3. `wrap_in_group` with `[[0,2],[0,0]]` and the id `g1`: layer A holds the one at 20,0 at `[0,0]`, and at `[0,1]` the group `g1` with the rectangles at 0,0 and 40,0 in it. The selection is `[0,1,0]`. (Not so yet, bug 30: the group is at `[0,0]`, the one at 20,0 at `[0,1]`, the selection `[0,0,0]`.)
+3. `wrap_in_group` with `[[0,2],[0,0]]` and the id `g1`: layer A holds the one at 20,0 at `[0,0]`, and at `[0,1]` the group `g1` with the rectangles at 0,0 and 40,0 in it. The selection is `[0,1,0]`.
 4. `move_elements` with `paths` `[[0,2],[0,0]]`, `parent` `[0]`, `index` 1: the only child that stays is the one at 20,0, and the two land above it, first the one at 0,0. The order of x is 20, 0, 40; the selection is `[0,1]`. `index` 2 would be a `MissingTarget`.

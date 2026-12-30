@@ -14010,19 +14010,19 @@ mod tests {
         assert_eq!(op.op, "wrap_in_group", "the journaled verb is wrap_in_group");
         assert_eq!(op.params["paths"], serde_json::json!([[0], [2]]),
             "the op carries the RESOLVED plain index arrays (sorted document order)");
-        // (2) the live doc: new Group at idx 0 (topmost source) wrapping A + C; B
-        // survives at idx 1.
+        // (2) the live doc: the Group stands where C stood (topmost source),
+        // wrapping A + C; B is below it.
         let layers = &model.document().layers;
         assert_eq!(layers.len(), 2);
-        match &layers[0] {
+        match &layers[1] {
             Element::Group(g) => {
                 assert_eq!(g.children.len(), 2, "the group wraps both selections");
                 assert_eq!(g.children[0].common().name.as_deref(), Some("A"));
                 assert_eq!(g.children[1].common().name.as_deref(), Some("C"));
             }
-            other => panic!("expected Group at idx 0, got {other:?}"),
+            other => panic!("expected Group at idx 1, got {other:?}"),
         }
-        assert_eq!(tab_layer(&st, 1).name(), "B");
+        assert_eq!(tab_layer(&st, 0).name(), "B");
         // (3) targets: A and C are id-less, no container id assigned ⇒ empty.
         assert!(op.targets.is_empty(),
             "id-less wrapped elements + no assigned id ⇒ empty targets");
@@ -14581,14 +14581,14 @@ mod tests {
         dispatch_action("new_group", &params, &mut st);
         let layers = &st.tabs[st.active_tab].model.document().layers;
         assert_eq!(layers.len(), 2);
-        // New Group at idx 0 (topmost source), B remains at idx 1
-        match &layers[0] {
+        // The Group stands where C stood (topmost source), above B
+        match &layers[1] {
             Element::Group(g) => {
                 assert_eq!(g.children.len(), 2);
             }
-            other => panic!("expected Group at idx 0, got {:?}", other),
+            other => panic!("expected Group at idx 1, got {:?}", other),
         }
-        assert_eq!(tab_layer(&st, 1).name(), "B");
+        assert_eq!(tab_layer(&st, 0).name(), "B");
     }
 
     /// Back(wall pair(left right) Inner(deep)) Front(door): the drawing of
@@ -15081,6 +15081,38 @@ mod tests {
         assert_eq!(layer.name(), "Renamed");
         assert!(layer.common.locked);
         assert_eq!(layer.common.visibility, Visibility::Outline);
+    }
+
+    /// Bug 19: a layer inside another layer is written as well, and it alone.
+    #[test]
+    fn layer_options_confirm_updates_a_layer_inside_a_layer() {
+        let mut st = make_state_with_layers(vec![("Outer".into(), Visibility::Preview, false), ("Inner".into(), Visibility::Preview, false)]);
+        let mut doc = st.tabs[st.active_tab].model.document().clone();
+        let inner = doc.layers.remove(1);
+        doc.layers[0].children_mut().unwrap().push(std::rc::Rc::new(inner));
+        st.tabs[st.active_tab].model.set_document_for_test(doc);
+        let outer = tab_layer(&st, 0).common.clone();
+        let params = serde_json::json!({"layer_id": "0.0", "name": "Renamed", "lock": true, "show": true,
+                                        "preview": false, "color": "#112233"});
+        dispatch_action("layer_options_confirm", params.as_object().unwrap(), &mut st);
+        let model = &mut st.tabs[st.active_tab].model;
+        let Some(Element::Layer(le)) = model.document().get_element(&vec![0, 0]).cloned() else { panic!("a layer") };
+        assert_eq!((le.name(), le.common.locked, le.common.visibility, le.color.as_deref()),
+                   ("Renamed", true, Visibility::Outline, Some("#112233")));
+        model.undo();
+        assert_eq!(model.document().get_element(&vec![0, 0]).unwrap().common().name.as_deref(), Some("Inner"), "one undo step");
+        assert_eq!(tab_layer(&st, 0).common, outer, "the outer layer is left alone");
+    }
+
+    /// Bug 30: a new layer goes directly above the TOPMOST selected top layer.
+    #[test]
+    fn a_new_layer_goes_above_the_topmost_selected_one() {
+        let mut st = make_state_with_layers(["A", "B", "C", "D"].map(|n| (n.to_string(), Visibility::Preview, false)).to_vec());
+        *st.layers_panel_selection_mut().unwrap() = vec![vec![2], vec![0]];
+        dispatch_action("new_layer", &serde_json::Map::new(), &mut st);
+        let names: Vec<_> = st.tabs[st.active_tab].model.document().layers.iter()
+            .map(|l| l.common().name.clone().unwrap()).collect();
+        assert_eq!(names, ["A", "B", "C", "Layer 1", "D"]);
     }
 
     #[test]
@@ -16489,12 +16521,43 @@ mod tests {
                 assert_eq!(r.target.0, "m1");
                 let id = r.common.id.clone().expect("a minted id");
                 assert_ne!(id, "m1");
+                let t = r.common.transform.expect("beside the one that is there (bug 21)");
+                assert_eq!((t.a, t.b, t.c, t.d, t.e, t.f), (1.0, 0.0, 0.0, 1.0, 24.0, 24.0));
             }
             other => panic!("not a reference: {other:?}"),
         }
         assert_eq!(doc.selection.iter().map(|es| es.path.clone()).collect::<Vec<_>>(), vec![vec![0, 1]]);
         st.tabs[st.active_tab].model.undo();
         assert_eq!(st.tabs[st.active_tab].model.document().layers, before.layers, "one undo");
+
+        let mut locked = before.clone();
+        locked.layers[0].common_mut().locked = true;
+        let steps = st.tabs[st.active_tab].model.journal().len();
+        st.tabs[st.active_tab].model.set_document_for_test(locked.clone());
+        let _ = dispatch_action("place_instance", &serde_json::Map::new(), &mut st);
+        assert_eq!(st.tabs[st.active_tab].model.document().layers, locked.layers, "nothing into a locked layer");
+        assert_eq!(st.tabs[st.active_tab].model.journal().len(), steps, "and no undo step");
+    }
+
+    /// While a mask is edited the instance goes into the mask and the selection
+    /// stays: what is selected must not be moved in its stead.
+    #[test]
+    fn place_instance_into_a_mask_moves_nothing_that_is_selected() {
+        use crate::document::test_fixture::{model_with, rect};
+        let mut model = model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[0]);
+        let mut doc = model.document().clone();
+        let mut subtree = crate::geometry::element::GroupElem { children: vec![], common: Default::default(),
+                                                               isolated_blending: false, knockout_group: false };
+        subtree.common.name = Some("mask".into());
+        doc.get_element_mut(&vec![0, 0]).unwrap().common_mut().mask = Some(Box::new(crate::geometry::element::Mask {
+            subtree: Box::new(Element::Group(subtree)), clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+        }));
+        model.set_document_for_test(doc);
+        model.editing_target = crate::document::model::EditingTarget::Mask(vec![0, 0]);
+        crate::interpreter::symbols_host::place_instance(&mut model, "m1", 24.0);
+        let e = model.document().get_element(&vec![0, 0]).unwrap();
+        assert!(e.common().transform.is_none(), "the masked shape stays");
+        assert_eq!(e.common().mask.as_ref().unwrap().subtree.children().unwrap().len(), 1, "the instance is in the mask");
     }
 
     /// W2b-18. The web view publishes the Brushes panel's two gates, from the

@@ -153,6 +153,9 @@ import Foundation
         layersPanelSelection: [[1]]
     )
     #expect(view["new_layer_insert_index"] as? Int == 2)
+    // Several: above the topmost of them, whatever the order of the selection.
+    let several = buildActiveDocumentView(model: model, layersPanelSelection: [[1], [0]])
+    #expect(several["new_layer_insert_index"] as? Int == 2)
 }
 
 // W2b-13b, fork F-I. Expand's predicate holds for a COMPOUND SHAPE and for no

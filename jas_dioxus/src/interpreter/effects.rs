@@ -3238,19 +3238,15 @@ fn run_doc_effect(
         // the action's `snapshot`. The reference's `StateStore.place_instance`
         // the same. Nothing when the expression names no master.
         "doc.place_instance" => {
-            match spec.get("master").and_then(|v| v.as_str()) {
-                Some(expr) => {
+            match (spec.get("master").and_then(|v| v.as_str()), spec.get("offset").and_then(|v| v.as_f64())) {
+                (Some(expr), Some(offset)) => {
                     if let Value::Str(master) = eval_expr(expr, store, ctx) {
                         if !master.is_empty() {
-                            for op in crate::interpreter::symbols_host::place_instance_ops(model.document(), &master)
-                                .unwrap_or_default()
-                            {
-                                let _ = crate::document::op_apply::op_apply(model, &op);
-                            }
+                            crate::interpreter::symbols_host::place_instance(model, &master, offset);
                         }
                     }
                 }
-                None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.place_instance:{spec}"))),
+                _ => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.place_instance:{spec}"))),
             }
         }
         // doc.place_concept_instance: { concept: <expr> }: the Concepts panel's

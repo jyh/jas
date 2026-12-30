@@ -192,8 +192,8 @@
             },
             "doc.place_instance": {
               "type": "object",
-              "required": ["master"],
-              "properties": { "master": { "type": "string" } }
+              "required": ["master", "offset"],
+              "properties": { "master": { "type": "string" }, "offset": { "type": "number" } }
             },
             "doc.place_concept_instance": {
               "type": "object",

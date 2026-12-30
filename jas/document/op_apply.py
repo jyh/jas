@@ -1244,7 +1244,7 @@ def _collect_children_for_wrap(doc, paths: list[tuple[int, ...]]):
 
 def apply_wrap_in_group(model: Model, paths: list[tuple[int, ...]], id: str | None) -> tuple[bool, list[str]]:
     """Wrap the elements at ``paths`` in a new Group, inserted at the TOPMOST
-    source index. Returns ``(changed, targets)``. Mirrors the Rust
+    source's place, in that one's container. Returns ``(changed, targets)``. Mirrors the Rust
     ``apply_wrap_in_group``."""
     from document.keep_place import keep_place_from_moves
     from geometry.element import Group
@@ -1252,11 +1252,15 @@ def apply_wrap_in_group(model: Model, paths: list[tuple[int, ...]], id: str | No
     children, child_ids, sorted_paths = _collect_children_for_wrap(doc, paths)
     if not children:
         return (False, [])
-    first = doc.deletion_target(sorted_paths[0])
-    if not first:
+    # Where the topmost stood: each component of its path less the deletions
+    # earlier in that same container (as `Controller.group_selection`).
+    deleted = {tuple(doc.deletion_target(p)) for p in sorted_paths}
+    front = max(deleted)
+    if not front:
         return (False, [])
-    insert_parent = first[:-1]
-    insert_index = first[-1]
+    place = tuple(at - sum(1 for d in deleted if len(d) == k + 1 and d[:k] == front[:k] and d[k] < at)
+                  for k, at in enumerate(front))
+    insert_parent, insert_index = place[:-1], place[-1]
     new_doc = doc
     deleted_rev: list[tuple[int, ...]] = []
     for p in reversed(sorted_paths):

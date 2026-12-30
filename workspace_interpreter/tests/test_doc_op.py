@@ -404,7 +404,13 @@ def test_place_instance_from_actions_yaml_appends_a_reference_to_the_panel_selec
     ref = kids[1]
     assert type(ref).__name__ == "ReferenceElem" and ref.target == "m1"
     assert ref.id is not None and ref.id != "m1", "its id is minted"
+    assert (ref.transform.e, ref.transform.f) == (24, 24), "beside the one that is there"
     assert {es.path for es in after.selection} == {(0, 1)}, "the instance is selected"
+
+    store = _store(replace(doc, layers=(replace(doc.layers[0], locked=True),)))
+    before = json.dumps(store._document, sort_keys=True)
+    run_effects(effects, {"panel": {"selected_symbol": "m1"}}, store)
+    assert json.dumps(store._document, sort_keys=True) == before, "a locked layer: nothing"
 
     store = _store(doc)
     before = json.dumps(store._document, sort_keys=True)

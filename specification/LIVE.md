@@ -94,8 +94,6 @@ A **master** is an element in the document's `symbols`; it is not on the canvas.
 | Delete Symbol, `delete_symbol` | The master goes. Its instances stay and show nothing. When it is in use, the panel's action asks first. |
 | `detach` | The instance becomes an ordinary drawing, see next. |
 
-> **Not so yet (bug 21).** Place Instance gives the reference no transform, so it lies exactly where the master was drawn, often on another instance, and nothing seems to happen. It also puts it into a locked layer.
-
 ### Detaching
 
 `detach` works on a reference that shows something; on anything else it does nothing. The result is a copy of the original without any ids, painted with the reference's own paint, in the reference's place:
