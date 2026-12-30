@@ -2947,7 +2947,19 @@ pub fn document_to_svg(doc: &Document) -> String {
     }
     let at = lines.len();
     for layer in &doc.layers {
-        lines.push(element_svg(layer, "  "));
+        if matches!(layer, Element::Layer(_) | Element::Group(_)) {
+            lines.push(element_svg(layer, "  "));
+        } else {
+            // Read bare, neighbours without a layer all go into one.
+            let around = LayerElem {
+                children: vec![std::rc::Rc::new(layer.clone())],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            };
+            lines.push(element_svg(&Element::Layer(around), "  "));
+        }
     }
     // The standard gradients and <mask> defs the document referred to (I1b-2b,
     // row 607), written ahead of the layers. Empty for a plain document, so its
@@ -23163,6 +23175,48 @@ mod tests {
                 assert!(saved1.contains(r), "{name}: missing {r:?} in save1:\n{saved1}");
             }
             assert_eq!(saved1, saved2, "{name}: save2 != save1");
+        }
+    }
+
+    #[test]
+    fn new_symbol_of_a_layer_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/new_symbol_of_a_layer.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid new_symbol_of_a_layer.json");
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let doc = svg_to_document(data["svg"].as_str().unwrap());
+            let mut model = crate::document::model::Model::new(doc, None);
+            for op in case["ops"].as_array().unwrap() {
+                crate::document::op_apply::op_apply(&mut model, op).unwrap();
+            }
+            let saved = document_to_svg(model.document());
+            let opened = svg_to_document(&saved);
+            let layers: Vec<serde_json::Value> = opened.layers.iter().map(|l| {
+                let copies: Vec<&str> = l.children().unwrap().iter().filter_map(|c| match &**c {
+                    Element::Live(crate::geometry::live::LiveVariant::Reference(r)) => Some(r.target.0.as_str()),
+                    _ => None,
+                }).collect();
+                serde_json::json!({"name": l.common().name, "copies_of": copies})
+            }).collect();
+            assert_eq!(serde_json::Value::from(layers), case["layers"], "{name}:\n{saved}");
+            assert_eq!(document_to_svg(&opened), saved, "{name}: save2 != save1");
+        }
+    }
+
+    /// Whatever stands bare among the layers gets a layer of its own in the
+    /// file; a group there is a layer when it is read.
+    #[test]
+    fn every_leaf_among_the_layers_is_saved_in_its_own_layer() {
+        let mut doc = svg_to_document(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><g><rect width=\"9\" height=\"9\"/><rect x=\"9\" width=\"9\" height=\"9\"/>\
+             <g><rect y=\"9\" width=\"9\" height=\"9\"/></g></g></svg>");
+        let children = doc.layers[0].children().unwrap().to_vec();
+        doc.layers = children.iter().map(|c| (**c).clone()).collect();
+        let opened = svg_to_document(&document_to_svg(&doc));
+        let counts: Vec<usize> = opened.layers.iter().map(|l| l.children().unwrap().len()).collect();
+        assert_eq!(counts, [1, 1, 1]);
+        for (was, is) in children.iter().zip(&opened.layers).take(2) {
+            assert_eq!(**was, *is.children().unwrap()[0]);
         }
     }
 

@@ -4,6 +4,7 @@ Claims:
   - test_fixtures/svg_save/matrix_entry_spelling.json
   - test_fixtures/svg_save/default_attrs_idempotence.json
   - test_fixtures/svg_save/apps_save_parity.json
+  - test_fixtures/svg_save/new_symbol_of_a_layer.json
 """
 
 from __future__ import annotations
@@ -87,6 +88,25 @@ def test_apps_save_parity_corpus():
         if saved1 != saved2:
             failures.append(f"{case['name']}: save2 != save1:\nSAVE1:\n{saved1}\nSAVE2:\n{saved2}")
     assert not failures, f"{len(failures)} failure(s):\n" + "\n".join(failures)
+
+
+def test_new_symbol_of_a_layer_corpus():
+    """``svg_save/new_symbol_of_a_layer.json``: an instance among the layers is saved in a layer of its own."""
+    from document.model import Model
+    from document.op_apply import op_apply
+
+    with open(os.path.join(ROOT, "test_fixtures", "svg_save", "new_symbol_of_a_layer.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    for case in data["cases"]:
+        model = Model(document=svg_to_document(data["svg"]))
+        for op in case["ops"]:
+            op_apply(model, op)
+        saved = document_to_svg(model.document)
+        opened = svg_to_document(saved)
+        layers = [{"name": layer.name or None, "copies_of": [c.target for c in layer.children if hasattr(c, "target")]}
+                  for layer in opened.layers]
+        assert layers == case["layers"], f"{case['name']}:\n{saved}"
+        assert document_to_svg(opened) == saved, case["name"]
 
 
 def test_characters_a_file_can_not_hold():

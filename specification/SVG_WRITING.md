@@ -91,7 +91,7 @@ An element has one `style` attribute at most; its declarations are joined with `
 
 A layer is `<g inkscape:groupmode="layer" …>` with its children inside, a group a `<g …>`. An empty layer is written too.
 
-Everything at the top of a document is a layer. If a document holds something else there, a group comes back as a layer without a colour, and a leaf comes back in a layer of its own around it. A document without any layer comes back with one empty layer named `Layer`.
+Everything at the top of a document is a layer. If a document holds something else there, a group comes back as a layer without a colour, and a leaf is written in a layer of its own, without a name, and comes back in it. A document without any layer comes back with one empty layer named `Layer`.
 
 ## Shapes
 
@@ -255,7 +255,7 @@ The element's own `fill` and `stroke`, for the kinds that write them as attribut
 
 ### References
 
-A reference is `<use href="#target" …/>` with the common attributes when all of this holds: it has no own fill, no own stroke, no instance transform, and its target is not itself invisible (a target that does not exist, or that is found only inside a mask, does not count as invisible).
+A reference is `<use href="#target" …/>` with the common attributes when all of this holds: it has no own fill, no own stroke, no instance transform, and its target is not itself invisible, wherever it stands: a top layer, an operand of a compound shape, the child of a transformed shape and a master count too (a target that does not exist, or that is found only inside a mask, does not count as invisible).
 
 Every other reference is
 

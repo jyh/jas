@@ -1979,6 +1979,36 @@ private func spelledMultiplier(_ v: Double) -> String {
     }
 }
 
+@Test func newSymbolOfALayerCorpus() throws {
+    let url = URL(fileURLWithPath: #file)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_save/new_symbol_of_a_layer.json")
+    let data = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    for c in try #require(data["cases"] as? [[String: Any]]) {
+        let name = try #require(c["name"] as? String)
+        let model = Model(document: svgToDocument(try #require(data["svg"] as? String)))
+        for op in try #require(c["ops"] as? [[String: Any]]) {
+            #expect(opApply(model, Controller(model: model), op) == nil, "\(name)")
+        }
+        let saved = documentToSvg(model.document)
+        let opened = svgToDocument(saved)
+        let want = try #require(c["layers"] as? [[String: Any]])
+        #expect(opened.layers.map(\.name) == want.map { $0["name"] as? String }, "\(name):\n\(saved)")
+        let copies = opened.layers.map { layer in
+            layer.children.compactMap { child -> String? in
+                if case .live(.reference(let r)) = child { return r.target.id }
+                return nil
+            }
+        }
+        #expect(copies == want.map { $0["copies_of"] as? [String] ?? [] }, "\(name):\n\(saved)")
+        #expect(documentToSvg(opened) == saved, "\(name): save2 != save1")
+    }
+}
+
 @Test func appsSaveParityCorpus() throws {
     let url = URL(fileURLWithPath: #file)
         .deletingLastPathComponent()
