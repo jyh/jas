@@ -385,7 +385,8 @@ def _collect_ref_ids(elem: "Element", out: dict[str, "Element"]) -> None:
 
     First-occurrence wins (the unique-id invariant means there are no
     collisions in practice; this just makes the build deterministic).
-    Recurses through Group / Layer ``children``. Mirrors the Rust
+    Recurses through Group / Layer ``children``, a ``TransformedElem``'s
+    ``child`` and a ``CompoundShape``'s ``operands``. Mirrors the Rust
     ``collect_ref_ids``.
     """
     eid = getattr(elem, "id", None)
@@ -397,6 +398,10 @@ def _collect_ref_ids(elem: "Element", out: dict[str, "Element"]) -> None:
             _collect_ref_ids(child, out)
     elif getattr(elem, "child", None) is not None:
         _collect_ref_ids(elem.child, out)
+    else:
+        # An original that became an operand keeps its copies (LIVE.md).
+        for operand in getattr(elem, "operands", ()):
+            _collect_ref_ids(operand, out)
 
 
 class DocResolver:
@@ -430,7 +435,7 @@ def resolver_from_document(doc: "Document") -> DictResolver:
     Phase 4, REFERENCE_GRAPH.md §2.4).
 
     Also indexes ``doc.symbols`` (SYMBOLS.md §2): each master is walked
-    with the same operands-opaque discipline so a ``ReferenceElem``
+    with the same discipline so a ``ReferenceElem``
     instance can resolve a master by its ``id``. Unlike layers, a
     master's OWN id is a valid target (a master is reached only through a
     reference), so each master is indexed directly (its own id +

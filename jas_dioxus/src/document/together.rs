@@ -94,13 +94,17 @@ impl Moves {
         Some(by)
     }
 
-    /// What a live copy can name: the element and, in a container, what is in
-    /// it (an id index has no more of a live element than its own).
+    /// What a live copy can name and what is moved: the element and, in a
+    /// container or a compound shape, what is in it. The child of a transformed
+    /// element stays where it is: its matrix is moved.
     fn note(&mut self, e: &Element, by: (f64, f64)) {
         if let Some(id) = &e.common().id { self.0.entry(id.clone()).or_insert(by); }
-        let Some(children) = e.children() else { return };
+        let parts = match e {
+            Element::Live(LiveVariant::CompoundShape(cs)) => &cs.operands,
+            _ => match e.children() { Some(children) => children, None => return },
+        };
         let by = inside(e.transform(), by);
-        for c in children { self.note(c, by); }
+        for p in parts { self.note(p, by); }
     }
 
     /// Give back, in every live copy that `e`, already moved, is or holds, what
@@ -276,6 +280,55 @@ mod tests {
                 (gdx - dx).abs() < 1e-3 && (gdy - dy).abs() < 1e-3,
                 "{name}: moved by ({gdx:.3}, {gdy:.3}), expected ({dx}, {dy})"
             );
+        }
+
+        // An original that becomes an operand keeps its copies: made, undone,
+        // made again, saved and opened, released.
+        for case in data["make_compound_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let is_at = |doc: &Document, when: &str, path: &str, want: &str| {
+                let r = DocResolver::new(doc);
+                let at = element_box_on_page(doc, &parse_path(&case[path]), &r, Element::geometric_bounds)
+                    .unwrap_or_else(|| panic!("{name}, {when}: shows nothing"));
+                for (got, want) in [at.0, at.1, at.2, at.3].iter().zip(case[want].as_array().unwrap()) {
+                    assert!((got - want.as_f64().unwrap()).abs() < 1e-3, "{name}, {when}: {at:?}");
+                }
+            };
+            let mut doc = svg_to_document(case["svg"].as_str().unwrap());
+            is_at(&doc, "before", "path_before", "box_before");
+            doc.selection = case["select_paths"].as_array().unwrap().iter()
+                .map(|p| ElementSelection::all(parse_path(p))).collect();
+            let mut model = Model::new(doc, None);
+            let make = |model: &mut Model| {
+                model.begin_txn();
+                Controller::make_compound_shape(model);
+                model.commit_txn();
+            };
+            make(&mut model);
+            is_at(model.document(), "made", "path_after", "box_after");
+            assert!(crate::document::dependency_index::dependency_index(model.document()).dangling.is_empty(), "{name}");
+            model.undo();
+            is_at(model.document(), "undone", "path_before", "box_before");
+            model.redo();
+            is_at(model.document(), "made again", "path_after", "box_after");
+            let saved = crate::geometry::svg::document_to_svg(model.document());
+            is_at(&svg_to_document(&saved), "saved and opened", "path_after", "box_after");
+            let copy = parse_path(&case["path_after"]);
+            if copy != [0, 0] {
+                // Expanded, the original is gone, and its copy shows nothing.
+                model.begin_txn();
+                Controller::expand_compound_shape(&mut model);
+                model.commit_txn();
+                let r = crate::document::id_index::IndexResolver(model.id_index());
+                let gone = element_box_on_page(model.document(), &copy, &r, Element::geometric_bounds);
+                assert!(gone.is_none_or(|b| (b.2, b.3) == (0.0, 0.0)), "{name}, expanded: {gone:?}");
+                model.undo();
+                is_at(model.document(), "not expanded", "path_after", "box_after");
+            }
+            model.begin_txn();
+            Controller::release_compound_shape(&mut model);
+            model.commit_txn();
+            is_at(model.document(), "released", "path_before", "box_before");
         }
     }
 }

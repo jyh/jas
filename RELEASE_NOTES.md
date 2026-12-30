@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-30 — A copy keeps showing an original that was joined into a compound shape (every app)
+
+**Affects:** drawings in which an element that has live copies (Make Instance) was joined into a compound shape, by Make Compound Shape or Alt+click on a shape mode.
+
+**Before:** the copies stayed in the drawing and showed nothing, until the compound shape was released.
+
+**Now:** they go on showing the original as it was drawn, with its own paint. They follow it when the compound shape is moved. A copy that is itself part of a compound shape with its original takes part in the result. Deleting such a compound shape asks first, as deleting the original does.
+
+**Not changed:** the compound shape itself, unless a copy of one of its parts is in it. Expand Compound Shape still takes the parts away, and copies of them then show nothing.
+
+**Pinned by** `test_fixtures/algorithms/copy_selection_transform_and_together.json` (`make_compound_cases`), `test_fixtures/expected/dependency_index.json` and `test_fixtures/expected/orphaned_references.json`.
+
 ## 2026-12-30 — Hanging Punctuation hangs at both sides of justified text (every app)
 
 **Affects:** area text that is justified and has Hanging Punctuation on; and, with Justify All, a paragraph that ends in blanks.

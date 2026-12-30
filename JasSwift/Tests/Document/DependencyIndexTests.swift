@@ -110,11 +110,10 @@ private func docWithLayer(_ children: [Element]) -> Document {
     #expect(!idx.cycles.contains("tail"))
 }
 
-@Test func compoundOperandIdIsOpaque() {
-    // A CompoundShape with one operand carrying id="op1". The walk does NOT
-    // recurse into operands, so op1 is NOT targetable. A reference r4->op1
-    // must therefore come out DANGLING, and op1 gets NO rdeps entry. This
-    // pins the operands-opaque decision.
+@Test func compoundOperandIdIsATarget() {
+    // A CompoundShape with one operand carrying id="op1". A copy of it goes on
+    // showing it (LIVE.md), so r4->op1 is NOT dangling and op1 has r4 in its
+    // rdeps.
     let op1 = rectWithId("op1")
     let op2 = rectWithId(nil)
     let compound = Element.live(.compoundShape(CompoundShape(
@@ -125,13 +124,12 @@ private func docWithLayer(_ children: [Element]) -> Document {
     let idx = DependencyIndex.build(docWithLayer([compound, reference("r4", "op1")]))
 
     // The compound contributes no out-edge (dependencies == []), so it is
-    // not in `deps`; op1 is invisible to the index entirely.
+    // not in `deps`; neither has op1 one.
     #expect(idx.deps["cs"] == nil)
     #expect(idx.deps["op1"] == nil)
-    // r4's edge to op1 is dangling because op1 is operand-nested/opaque.
     #expect(idx.deps["r4"] == ["op1"])
-    #expect(idx.dangling == ["r4"])
-    #expect(idx.rdeps["op1"] == nil)  // op1 is not targetable -> no rdeps entry
+    #expect(idx.dangling.isEmpty)
+    #expect(idx.rdeps["op1"] == ["r4"])
     // The compound IS targetable (top-level layer child) but unreferenced,
     // so it has no rdeps entry either.
     #expect(idx.rdeps["cs"] == nil)
@@ -157,7 +155,19 @@ private func docWithLayer(_ children: [Element]) -> Document {
     #expect(idx.cycles.isEmpty)
 }
 
-@Test func groupChildrenAreWalkedButOperandsAreNot() {
+/// A copy that is an operand depends on its original; one without an id goes by
+/// its place in the compound. Deleting the compound that holds an original asks.
+@Test func referencesInOperandsAreFound() {
+    let idless = Element.live(.reference(ReferenceElem(target: ElementRef("a"), name: nil)))
+    let compound = Element.live(.compoundShape(CompoundShape(
+        operation: .union, operands: [reference("r1", "a"), idless, rectWithId("op1")], name: nil)))
+    let doc = docWithLayer([rectWithId("a"), compound, reference("r4", "op1")])
+    #expect(DependencyIndex.build(doc).rdeps["a"] == ["/0/1/1", "r1"])
+    #expect(DependencyIndex.orphanedReferences(doc, [[0, 0]]) == ["/0/1/1", "r1"])
+    #expect(DependencyIndex.orphanedReferences(doc, [[0, 0], [0, 1]]) == ["r4"])
+}
+
+@Test func groupChildrenAreWalked() {
     // A group nesting a reference proves the walk recurses into Group/Layer.
     let innerRef = reference("g_ref", "a")
     let group = Element.group(Group(children: [innerRef]))
@@ -358,7 +368,7 @@ private func idlessReference(_ target: String) -> Element {
         compound,
         reference("r4", "op1"),
     ]))
-    #expect(idx.topoOrder == ["a", "r3", "r4", "r1", "r2", "c1", "c2"])
+    #expect(idx.topoOrder == ["a", "op1", "r3", "r1", "r2", "r4", "c1", "c2"])
 }
 
 @Test func topoOrderChainIsDependenciesFirst() {

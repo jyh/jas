@@ -17,6 +17,7 @@
 
 use crate::document::document::Document;
 use crate::geometry::element::*;
+use crate::geometry::live::LiveVariant;
 
 /// Persistent id->element index (REFERENCE_GRAPH.md §2.4). `RedBlackTreeMap`
 /// gives O(log n) lookup/insert, O(1) structure-sharing clone (so each undo
@@ -96,8 +97,13 @@ fn collect_ref_ids(elem: &std::rc::Rc<Element>, out: &mut IdIndex) {
         for child in children {
             collect_ref_ids(child, out);
         }
-    } else if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem.as_ref() {
-        collect_ref_ids(&t.child, out);
+    } else if let Element::Live(live) = elem.as_ref() {
+        match live {
+            LiveVariant::Transformed(t) => collect_ref_ids(&t.child, out),
+            // An original that became an operand keeps its copies (LIVE.md).
+            LiveVariant::CompoundShape(cs) => cs.operands.iter().for_each(|o| collect_ref_ids(o, out)),
+            _ => {}
+        }
     }
 }
 
@@ -112,7 +118,7 @@ fn collect_ref_ids(elem: &std::rc::Rc<Element>, out: &mut IdIndex) {
 /// are not resolution targets in Phase 1 (references target shapes).
 ///
 /// Also indexes `doc.symbols` (SYMBOLS.md §2): each master is walked with the
-/// same operands-opaque discipline so a `ReferenceElem` instance can resolve a
+/// same discipline so a `ReferenceElem` instance can resolve a
 /// master by its `common.id`. Unlike layers, a master's OWN id is a valid
 /// target (a master is reached only through a reference), so each master is
 /// indexed directly (its own id + id-bearing descendants), not skipped like a
@@ -145,7 +151,7 @@ pub fn rebuild_id_index(doc: &Document) -> IdIndex {
 }
 
 /// Remove every id contributed by `elem`'s subtree from `idx` (the inverse of
-/// [`collect_ref_ids`]). Walks Group/Layer children only, exactly mirroring the
+/// [`collect_ref_ids`]). Walks what the builder walks, exactly mirroring the
 /// builder's descent so the set of touched ids matches. Under the unique-id
 /// invariant each id is owned by a single live node, so removing the ids of a
 /// vanished subtree never drops an id another live node still owns.
@@ -157,8 +163,12 @@ fn remove_ref_ids(elem: &std::rc::Rc<Element>, idx: &mut IdIndex) {
         for child in children {
             remove_ref_ids(child, idx);
         }
-    } else if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem.as_ref() {
-        remove_ref_ids(&t.child, idx);
+    } else if let Element::Live(live) = elem.as_ref() {
+        match live {
+            LiveVariant::Transformed(t) => remove_ref_ids(&t.child, idx),
+            LiveVariant::CompoundShape(cs) => cs.operands.iter().for_each(|o| remove_ref_ids(o, idx)),
+            _ => {}
+        }
     }
 }
 

@@ -511,6 +511,50 @@ struct ScaleWrapCorpusTests {
             #expect(abs(gdx - dx) < 1e-3 && abs(gdy - dy) < 1e-3,
                     "\(name): moved by (\(gdx), \(gdy)), expected (\(dx), \(dy))")
         }
+
+        // An original that becomes an operand keeps its copies: made, undone,
+        // made again, saved and opened, released.
+        for tc in try #require(corpus["make_compound_cases"] as? [[String: Any]]) {
+            let name = try #require(tc["name"] as? String)
+            func isAt(_ doc: Document, _ when: String, _ path: String, _ want: String) throws {
+                let p = try #require((tc[path] as? [NSNumber])?.map { $0.intValue })
+                let want = try #require((tc[want] as? [NSNumber])?.map { $0.doubleValue })
+                let at = elementBoxOnPage(doc, p, RebuildResolver(document: doc)) { $0.geometricBounds }
+                let got = at.map { [$0.x, $0.y, $0.width, $0.height] } ?? []
+                #expect(got.count == 4 && zip(got, want).allSatisfy { abs($0 - $1) < 1e-3 },
+                        "\(name), \(when): \(got), expected \(want)")
+            }
+            let doc = svgToDocument(try #require(tc["svg"] as? String))
+            try isAt(doc, "before", "path_before", "box_before")
+            let paths = try #require(tc["select_paths"] as? [[NSNumber]]).map { $0.map { $0.intValue } }
+            let model = Model(document: doc.replacing(selection: paths.map(ElementSelection.all)))
+            let ctrl = Controller(model: model)
+            model.beginTxn()
+            ctrl.makeCompoundShape()
+            model.commitTxn()
+            try isAt(model.document, "made", "path_after", "box_after")
+            #expect(DependencyIndex.build(model.document).dangling.isEmpty, "\(name)")
+            model.undo()
+            try isAt(model.document, "undone", "path_before", "box_before")
+            model.redo()
+            try isAt(model.document, "made again", "path_after", "box_after")
+            try isAt(svgToDocument(documentToSvg(model.document)), "saved and opened", "path_after", "box_after")
+            let copy = try #require((tc["path_after"] as? [NSNumber])?.map { $0.intValue })
+            if copy != [0, 0] {
+                // Expanded, the original is gone, and its copy shows nothing.
+                model.beginTxn()
+                ctrl.expandCompoundShape()
+                model.commitTxn()
+                let gone = elementBoxOnPage(model.document, copy, IdIndexResolver(index: model.idIndex)) { $0.geometricBounds }
+                #expect(gone.map { $0.width == 0 && $0.height == 0 } ?? true, "\(name), expanded")
+                model.undo()
+                try isAt(model.document, "not expanded", "path_after", "box_after")
+            }
+            model.beginTxn()
+            ctrl.releaseCompoundShape()
+            model.commitTxn()
+            try isAt(model.document, "released", "path_before", "box_before")
+        }
     }
 
     @Test func copySelectionWholeCorpus() throws {

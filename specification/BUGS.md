@@ -12,7 +12,6 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
-| 22 | Make an instance, then join its original into a compound shape | The instance is no longer seen | Not settled: keep a picture of it, or ask first | not looked at | LIVE.md |
 | 32 | Rename an artboard to nothing, to blanks, or to 300 letters | Taken as typed; an empty name cannot be clicked again | Refuse an empty name, cut off blanks, stop at 256 | not looked at | ARTBOARDS_PRINT.md |
 | 33 | Type `abc` into a number field | The field goes on showing `abc`; the value stays | It shows the value again | not looked at | WIDGET_EVENTS.md |
 | 34 | Drag a shape and press Alt just before letting go | The original stays moved, and the copy lands twice as far | The original goes back, the copy lies at the pointer | not looked at | TOOLS.md |
@@ -34,7 +33,7 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 50 | Drag a shape with a selection tool, or a gradient's handle, and choose another tool with its key before letting go | It stays where the drag had brought it, as one undo step; an artboard goes back but leaves an undo step | The drag is taken back, as with Escape | not looked at | TOOLS.md |
 | 51 | With nothing selected, click Dither in the Gradient panel | Nothing | It is ticked and remembered, as the angle and the method are | not looked at | PANELS.md |
 
-Three rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
+Two rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
 
 ## Decisions not followed yet
 

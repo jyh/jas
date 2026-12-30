@@ -4578,8 +4578,8 @@ pub(crate) mod tests {
     ///   - a 2-cycle: c1 -> c2 and c2 -> c1;
     ///   - a CompoundShape (subtract_front, two rect operands) whose FIRST
     ///     operand carries id "op1", and a reference r4 targeting "op1".
-    /// r4 must come out DANGLING because op1 is operand-nested/opaque (the walk
-    /// does not recurse into operands) — this pins the operands-opaque decision.
+    /// r4 must NOT come out dangling: a copy goes on showing its original when
+    /// that has become an operand (LIVE.md).
     ///
     /// Construct it here (not as a parsed string) so the document is
     /// unambiguous; the two generated fixtures then let the sibling apps parse
@@ -4606,8 +4606,8 @@ pub(crate) mod tests {
                 CommonProps { id: Some(id.to_string()), ..Default::default() },
             ))))
         };
-        // Compound whose first operand carries id "op1" (operand-nested ->
-        // opaque to the by-id graph); the compound itself carries id "cs".
+        // Compound whose first operand carries id "op1"; the compound itself
+        // carries id "cs".
         let compound = Rc::new(Element::Live(LiveVariant::CompoundShape(CompoundShape {
             operation: CompoundOperation::SubtractFront,
             operands: vec![rect(Some("op1"), 0.0), rect(None, 20.0)],
@@ -4836,9 +4836,8 @@ pub(crate) mod tests {
             (vec![vec![0, 1]], vec![]),
             // delete c1 -> c2 (which references c1) is orphaned.
             (vec![vec![0, 4]], vec!["c2".to_string()]),
-            // delete the compound `cs` -> nothing orphaned (op1 is operand-opaque,
-            // so r4 was already dangling, not orphaned-by-this-delete; cs has no rdeps).
-            (vec![vec![0, 6]], vec![]),
+            // delete the compound `cs` -> r4, which shows its operand op1.
+            (vec![vec![0, 6]], vec!["r4".to_string()]),
         ]
     }
 

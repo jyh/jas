@@ -39,7 +39,9 @@ One operand gives itself; none gives nothing. An operand that gives nothing take
 
 **Paint.** The result is painted with the compound's own `fill` and `stroke`. The paint, opacity, mode, visibility and mask of the operands do not show. The compound's transform, opacity and mask apply to the result.
 
-**Operands are inside.** They have no tree path, cannot be selected one by one, and their ids cannot be the target of a reference. So when an original becomes an operand, its instances stay in the document and show nothing, also after the drawing was saved and opened again. They show it again when the compound shape is released.
+**Operands are inside.** They have no tree path and cannot be selected one by one. But their ids can be the target of a reference: **when an original becomes an operand, its instances go on showing it,** with its own paint, as it was drawn. They follow it when the compound shape is moved, and undo, saving and opening change nothing about it. When both an original and its instance are operands, both take part in the result.
+
+*Example.* The rect 100, 100, 100, 80 has an instance with the transform {1, 0, 0, 1, 0, 250}. Joined with another shape by Make, it leaves the instance's box at 100, 350, 100, 80. The compound moved by (30, 0), the instance is at 130.
 
 **Make** needs two or more selected elements with the same parent, else it does nothing. They leave the drawing and become the operands, unchanged; the compound stands where the undermost of them stood and becomes the selection. It takes the fill, stroke and mode of the topmost operand, and its opacity. When the topmost is a group, fill and stroke are those of its first leaf, and the opacity is the group's times the leaf's. The compound has no name, id, mask or transform.
 
@@ -47,7 +49,7 @@ One operand gives itself; none gives nothing. An operand that gives nothing take
 
 **Release** puts the operands back in the compound's place, in their order. The compound's transform is composed outside each operand's own. Its opacity is handed on to them where that is exact, and what is lost of its look is told, as by Ungroup (not so yet: EDITING.md, *Ungrouping*). Each keeps its own paint, id and name; the compound's paint, name and id are gone. All operands become selected.
 
-**Expand** replaces the compound by one element that looks the same. Rings of fewer than three points are left out. One ring becomes a polygon; several become one path with the `fill_rule` `evenodd`, in which each ring is a closed piece, so a hole stays a hole. The element has the compound's fill, stroke and common fields, its name, id and transform too, so instances of the compound go on showing it. It becomes selected. A compound whose result is empty is removed, and nothing takes its place.
+**Expand** replaces the compound by one element that looks the same. Rings of fewer than three points are left out. One ring becomes a polygon; several become one path with the `fill_rule` `evenodd`, in which each ring is a closed piece, so a hole stays a hole. The element has the compound's fill, stroke and common fields, its name, id and transform too, so instances of the compound go on showing it. The operands are gone, and an instance of one of them shows nothing. It becomes selected. A compound whose result is empty is removed, and nothing takes its place.
 
 *Example.* An `exclude` of the rects 0, 0, 12, 12 and 6, 0, 12, 12, expanded, gives one path of two pieces, one from x = 0 to 6, one from x = 12 to 18.
 
@@ -75,7 +77,7 @@ The original's own `visibility` and `locked` are not looked at: an instance of a
 
 A copy follows its original by itself. When an original and its live copies are moved together, each copy's transform is corrected so that everything travels exactly by the move and not twice: from its e and f is taken the linear part of (reference's `transform` · `instance_transform`) applied to the original's move, as it is in the original's parent. A transform that comes out as the identity becomes null.
 
-- Selected whole, or with every control point, counts; an original of which only some points move does not. What lies in a selected group or layer moves along and counts. So does an instance that is the child of a selected transformed element or an operand of a selected compound shape: it is itself corrected.
+- Selected whole, or with every control point, counts; an original of which only some points move does not. What lies in a selected group or layer, and an operand of a selected compound shape, moves along and counts. So does an instance that is the child of a selected transformed element or an operand of a selected compound shape: it is itself corrected.
 - **An original that is not moved but shows something that is:** when it is an instance, or a transformed element around one, what it shows travels by the linear part of all its own transforms applied to the move of what it refers to, and that is taken as the original's move. So on through any number of instances. It is not followed into groups.
 - **Only moving is corrected.** Scaled, turned or sheared together, both are changed, and the copy shows the change twice.
 
@@ -196,9 +198,9 @@ Any other operation is skipped. The result is the union of all copies, each unde
 
 ## What depends on what
 
-A reference depends on its target, a recorded element on its inputs. jas looks for such elements everywhere: in containers, in the child of a transformed element, in masks and in masters. The operands of compound shapes are not searched.
+A reference depends on its target, a recorded element on its inputs. jas looks for such elements everywhere: in containers, in the child of a transformed element, among the operands of compound shapes, in masks and in masters.
 
-**Orphans** of a deletion are the elements that depend on an id in the deleted elements (at any depth) and are not deleted themselves. Their number is `active_document.selection_orphan_count` for the selection, and `active_document.layers_panel_selection_orphan_count` for those rows chosen in the Layers panel that its search and filter leave showing. An original deleted together with all its instances asks nothing.
+**Orphans** of a deletion are the elements that depend on an id in the deleted elements (at any depth, operands of compound shapes too) and are not deleted themselves. Their number is `active_document.selection_orphan_count` for the selection, and `active_document.layers_panel_selection_orphan_count` for those rows chosen in the Layers panel that its search and filter leave showing. An original deleted together with all its instances asks nothing.
 
 **An original never goes without a word.** The orphans stay and show nothing until the original is there again. They are never turned to another element, a part or a joined shape for example.
 

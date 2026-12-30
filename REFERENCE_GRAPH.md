@@ -172,15 +172,14 @@ exposing the by-id reference graph:
 - `dangling`: sorted referencing ids whose target is not in the **targetable set**.
 - `cycles`: sorted ids on a cycle (DFS over `deps`, sorted neighbours; self-target counts).
 
-**Operands are opaque to the by-id graph (Fork F-operand-opaque).** The walk (and
-the resolver's `id→element` index) recurses into **Group/Layer children only, never
-a CompoundShape's operands** — a compound's operands are *owned* (`children()`),
-`CompoundShape.dependencies() == []`, "zero blast radius". So the targetable set =
-ids reachable via layers + group/layer children; an id that exists *only* inside a
-compound operand is **not targetable**, and a reference to it is `dangling`. This was
-a 3-vs-1 divergence (Rust/Swift/Python already stop at compounds; OCaml recursed into
-operands) — resolved by making OCaml stop too, so render targetability and the index
-agree in all apps. Pinned by the index's `dangling` field on a reference-to-operand-id.
+**Operands are targets (Fork F-operand-opaque, turned round 2026-12-30).** The walk
+(and the resolver's `id→element` index) recurses into Group/Layer children, the child
+of a transformed element and a CompoundShape's operands. A compound's operands are
+still *owned* (`CompoundShape.dependencies() == []`), but an original that is joined
+into a compound shape keeps its live copies: they go on showing it, and deleting the
+compound asks first, as deleting the original would. Until then the walk stopped at
+compounds and such a copy showed nothing. The frozen ports still stop there. Pinned
+by the index's `rdeps` on a reference-to-operand-id.
 
 **An ID-LESS referrer is keyed by its path (row 325).** Authoring always mints a
 reference's id (`create_reference`), but import keeps an id-less `<use href="#a"/>`

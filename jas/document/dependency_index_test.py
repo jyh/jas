@@ -2,8 +2,8 @@
 
 Mirrors the 11 Rust unit tests in
 ``jas_dioxus/src/document/dependency_index.rs``. The index is a pure function
-of the Document over the by-id reference graph; operands are OPAQUE (the walk
-recurses Group/Layer children only).
+of the Document over the by-id reference graph; the walk
+goes into Group/Layer children and a compound's operands.
 """
 
 from absl.testing import absltest
@@ -120,11 +120,10 @@ class DependencyIndexTest(absltest.TestCase):
         self.assertEqual(idx.cycles, ["c1", "c2"])
         self.assertNotIn("tail", idx.cycles)
 
-    def test_compound_operand_id_is_opaque(self):
-        # A CompoundShape with one operand carrying id="op1". The walk does NOT
-        # recurse into operands, so op1 is NOT targetable. A reference r4->op1
-        # must therefore come out DANGLING, and op1 gets NO rdeps entry. This
-        # pins the operands-opaque decision.
+    def test_compound_operand_id_is_a_target(self):
+        # A CompoundShape with one operand carrying id="op1". A copy of it goes
+        # on showing it (LIVE.md), so r4->op1 is NOT dangling and op1 has r4 in
+        # its rdeps.
         op1 = _rect_with_id("op1")
         op2 = _rect_with_id(None)
         compound = CompoundShape(
@@ -137,18 +136,17 @@ class DependencyIndexTest(absltest.TestCase):
             _reference("r4", "op1"),
         ]))
         # The compound contributes no out-edge (dependencies() == []), so it is
-        # not in `deps`; op1 is invisible to the index entirely.
+        # not in `deps`; neither has op1 one.
         self.assertNotIn("cs", idx.deps)
         self.assertNotIn("op1", idx.deps)
-        # r4's edge to op1 is dangling because op1 is operand-nested/opaque.
         self.assertEqual(idx.deps.get("r4"), ["op1"])
-        self.assertEqual(idx.dangling, ["r4"])
-        self.assertNotIn("op1", idx.rdeps)
+        self.assertEqual(idx.dangling, [])
+        self.assertEqual(idx.rdeps.get("op1"), ["r4"])
         # The compound IS targetable (top-level layer child) but unreferenced,
         # so it has no rdeps entry either.
         self.assertNotIn("cs", idx.rdeps)
 
-    def test_group_children_are_walked_but_operands_are_not(self):
+    def test_group_children_are_walked(self):
         # A group nesting a reference proves the walk recurses into Group/Layer.
         inner_ref = _reference("g_ref", "a")
         group = Group(children=(inner_ref,))
@@ -328,7 +326,7 @@ class DependencyIndexTest(absltest.TestCase):
             _reference("r4", "op1"),
         ]))
         self.assertEqual(
-            idx.topo_order, ["a", "r3", "r4", "r1", "r2", "c1", "c2"])
+            idx.topo_order, ["a", "op1", "r3", "r1", "r2", "r4", "c1", "c2"])
 
     def test_topo_order_chain_is_dependencies_first(self):
         # The chain/diamond fixture graph: b; s1->b; s2->s1; t1->b; t2->b; d1->s1.

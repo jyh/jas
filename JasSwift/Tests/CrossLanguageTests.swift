@@ -432,9 +432,9 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 // MARK: - Dependency index cross-language pin (REFERENCE_GRAPH.md §3)
 
 /// Read the shared input document fixture, build the dependency index,
-/// serialize it, and assert byte-equality with the shared index fixture. All
-/// five apps run this same pair of fixtures; passing means Swift agrees on the
-/// canonical index shape (deps/rdeps/dangling/cycles, operands-opaque).
+/// serialize it, and assert byte-equality with the shared index fixture. Every
+/// active port runs this same pair of fixtures; passing means Swift agrees on the
+/// canonical index shape (deps/rdeps/dangling/cycles, operands among them).
 @Test func dependencyIndexCrossLanguage() {
     // Parse the shared input document.
     let input = readFixture("expected/dependency_index_input.json")
