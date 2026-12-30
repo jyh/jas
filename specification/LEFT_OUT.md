@@ -104,9 +104,9 @@ An address whose id does not exist is not reported, nor is a wrong value.
 
 ## Gradients on texts, unused symbols, copies of nothing
 
-**`text_gradient`:** letters of a `text`, `tspan`, `textPath` or an `a` in one have a gradient as `fill` or `stroke`, their own or inherited. Only the colour and opacity of its first stop are kept (SVG_TEXT.md), so a gradient whose stops all look the same loses nothing and is not reported. One without stops has those of the gradient that it names. Hidden letters count too. In a mask a gradient that a `text`, `tspan` or `textPath` says itself is reported as `mask` instead.
+**`text_gradient`:** letters of a `text`, `tspan`, `textPath` or an `a` in one have a gradient as `fill` or `stroke`, their own or inherited. Only the colour and opacity of its first stop are kept (SVG_TEXT.md), so a gradient whose stops all say the same colour and opacity loses nothing and is not reported. The words are compared, without regard to capitals: `red` and `#f00` count as two. One without stops has those of the gradient that it names. Hidden letters count too. In a mask a gradient that a `text`, `tspan` or `textPath` says itself is reported as `mask` instead.
 
-**`unused_symbol`:** the file holds a `symbol`, anywhere, that no `use` in the file names, wherever that `use` stands. It is dropped. One with nothing in it that could be drawn is not reported.
+**`unused_symbol`:** the file holds a `symbol`, anywhere, that no `use` in the file names, wherever that `use` stands. It is dropped. One that holds nothing, or only a `title`, a gradient or the like, is not reported; an empty `g` in it is enough.
 
 **`missing_original`:** a `use` that the search reaches, also a hidden one, names an id that the file does not have: the copy stays and draws nothing (SVG_READING.md, *A use that stays live*). A `use` without an address is not reported.
 
