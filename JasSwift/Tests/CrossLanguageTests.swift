@@ -7315,6 +7315,11 @@ private func assertActionTest(_ tc: [String: Any]) {
     assertActionLayout(tc, layout)
     assertActionCanUndo(tc, model)
     assertActionCanRedo(tc, model)
+    // `expected_undo_steps`: an action of several writes is one step. Last, for
+    // counting undoes them. Rust `assert_action_undo_steps`.
+    if let want = tc["expected_undo_steps"] {
+        #expect(drainUndo(model) == corpusInt(want), "Action test '\(name)': undo steps")
+    }
 }
 
 /// A corpus value read as a JSON BOOLEAN, or nil. `JSONSerialization` hands a

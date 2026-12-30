@@ -2859,8 +2859,9 @@ fn run_yaml_effect(
         return deferred;
     }
 
-    // snapshot — PHASE3 §5.2
-    if eff.get("snapshot").is_some() {
+    // snapshot, and its other name (EFFECTS.md): the step is open for the whole
+    // list. The runner below would close it with this one effect.
+    if eff.get("snapshot").is_some() || eff.get("doc.snapshot").is_some() {
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
             tab.model.begin_txn();
         }

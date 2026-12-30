@@ -4159,7 +4159,7 @@ pub(crate) mod tests {
         let expected_file = tc["expected_json"].as_str().unwrap();
         let expected = read_fixture(&format!("actions/{}", expected_file));
         let expected = expected.trim();
-        let (st, deferred) = run_action_model_deferred(tc);
+        let (mut st, deferred) = run_action_model_deferred(tc);
         let actual = document_to_test_json(st.tabs[st.active_tab].model.document());
 
         if actual != expected {
@@ -4176,6 +4176,7 @@ pub(crate) mod tests {
         assert_action_layout(tc, &st);
         assert_action_can_undo(tc, &st);
         assert_action_can_redo(tc, &st);
+        assert_action_undo_steps(tc, &mut st);
     }
 
     #[cfg(feature = "web")]
@@ -4201,6 +4202,16 @@ pub(crate) mod tests {
             got, want,
             "Action test '{name}': can_undo is {got} but the corpus pins {want}"
         );
+    }
+
+    /// OPTIONAL assertion, the last one, for it undoes them:
+    /// `expected_undo_steps`, how many undo steps the case's actions left. An
+    /// action of several writes is one step. Mirrors Swift's `assertActionTest`.
+    #[cfg(feature = "web")]
+    fn assert_action_undo_steps(tc: &serde_json::Value, st: &mut crate::workspace::app_state::AppState) {
+        let Some(want) = tc.get("expected_undo_steps") else { return };
+        let got = drain_undo(&mut st.tabs[st.active_tab].model);
+        assert_eq!(Some(got), want.as_u64(), "Action test '{}': undo steps", tc["name"]);
     }
 
     #[cfg(feature = "web")]
