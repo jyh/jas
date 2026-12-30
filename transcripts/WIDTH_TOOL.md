@@ -1,5 +1,7 @@
 # Width Tool
 
+> **History.** This is not built. What is asked for and not built is listed in [specification/NOT_BUILT.md](../specification/NOT_BUILT.md); what jas does is in [specification/](../specification/README.md).
+
 We need to revise the following informal text.
 
 The **Width Tool (Shift + W)** is one of the incumbent's most intuitive features. It allows you to transform a uniform path into a dynamic, variable-width stroke without having to expand the path into a shape.

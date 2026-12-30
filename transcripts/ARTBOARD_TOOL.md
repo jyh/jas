@@ -1,5 +1,7 @@
 # Artboard Tool
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md) and [specification/ARTBOARDS_PRINT.md](../specification/ARTBOARDS_PRINT.md). Where they disagree with this page, they are right.
+
 The **Artboard Tool** edits artboards on the canvas: create, activate,
 move, resize, and duplicate. It writes to the document's
 `document.artboards` list and to the panel-selection state defined in

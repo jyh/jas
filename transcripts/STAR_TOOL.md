@@ -1,5 +1,7 @@
 # Star tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Star tool draws an N-pointed star inscribed in the
 axis-aligned bounding box defined by the press point and the
 release point. The star has `points` outer vertices and

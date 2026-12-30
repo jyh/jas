@@ -1,5 +1,7 @@
 # Menu System
 
+> **History.** What jas does is now written in [specification/APP.md](specification/APP.md). Where the two disagree, that page is right.
+
 This document describes the menu bar structure, keyboard shortcuts, command
 dispatch, and the implementation of each menu command.
 

@@ -1,5 +1,7 @@
 # Reference-Based Live Dependency Graph
 
+> **History.** What jas does is now written in [specification/LIVE.md](specification/LIVE.md). Where the two disagree, that page is right.
+
 **Status:** design locked (2026-06-15) · **Branch:** `live-reference-graph` · **Lead app:** jas_dioxus (Rust) · **Propagation:** Flask-spec → Rust → Swift → OCaml → Python
 
 This is the keystone of the liveness architecture (VISION §6.2, §7): elements that

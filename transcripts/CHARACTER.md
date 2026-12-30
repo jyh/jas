@@ -1,5 +1,7 @@
 # Character
 
+> **History.** What jas does is now written in [specification/TEXT_PANELS.md](../specification/TEXT_PANELS.md). Where the two disagree, that page is right.
+
 The Character panel allows setting properties of text in the selection.
 An example is shown in `examples/character.png`. This document is the
 requirements description from which `workspace/panels/character.yaml`

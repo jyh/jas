@@ -1,5 +1,7 @@
 # Tspan
 
+> **History.** What jas does is now written in [specification/TEXT.md](specification/TEXT.md) and [specification/SVG_TEXT.md](specification/SVG_TEXT.md). Where they disagree with this page, they are right.
+
 > **Scope note (2026-07-22):** open or future work described in this document is re-scoped by the `five-port-parity` freeze to the active ports (Rust, Swift) plus the `workspace_interpreter/` reference — see `POLICY.md` §1. Completed work described four- or five-wide is historical fact as of the tag.
 
 Sub-structure of a `Text` element that carries per-character-range

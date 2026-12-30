@@ -1,5 +1,7 @@
 # Type tools
 
+> **History.** What jas does is now written in [specification/TYPING.md](../specification/TYPING.md). Where the two disagree, that page is right.
+
 Two tools place and edit text: the **Type** tool (point text
 and area text) and the **Type on Path** tool (text flowed along
 an existing path). Both are permanent-native per

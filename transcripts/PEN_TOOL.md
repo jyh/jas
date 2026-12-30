@@ -1,5 +1,7 @@
 # Pen tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Pen tool constructs an open or closed Bezier path by
 placing anchors one click at a time. Click-to-place drops a
 corner anchor; click-and-drag drops a smooth anchor and lets

@@ -1,5 +1,7 @@
 # Gradient Tool
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md). Where the two disagree, that page is right.
+
 The **Gradient tool** edits a gradient where it is drawn. It is the
 canvas side of the Gradient panel (`GRADIENT.md`): the panel edits a
 gradient by numbers and a strip of stops, and the tool by handles on the

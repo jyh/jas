@@ -1,5 +1,7 @@
 # Selection
 
+> **History.** What jas does is now written in [specification/SELECTION.md](specification/SELECTION.md). Where the two disagree, that page is right.
+
 This document describes the selection model, the three selection tools, hit
 testing, and the operations that act on selections.
 

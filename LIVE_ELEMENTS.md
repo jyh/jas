@@ -1,5 +1,7 @@
 # Live Elements — the unifying model
 
+> **History.** What jas does is now written in [specification/LIVE.md](specification/LIVE.md). Where the two disagree, that page is right.
+
 **Status:** design proposed (2026-06-17) · **Scope:** the single abstraction under
 which all non-destructive, parametric elements live · **Relationship to other docs:**
 this generalizes the keystone in `VISION.md` §6.2 (stable identity + live graph) and

@@ -1,5 +1,7 @@
 # Anchor-point tools
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 Three small tools edit the anchors of already-drawn paths. They
 complement the Pen tool (which creates paths one anchor at a
 time) and the Partial Selection tool (which moves existing

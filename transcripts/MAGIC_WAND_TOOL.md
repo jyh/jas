@@ -1,5 +1,7 @@
 # Magic Wand
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md) and [specification/PANELS.md](../specification/PANELS.md). Where they disagree with this page, they are right.
+
 The Magic Wand Tool selects elements that share visual properties
 with a clicked seed element — fill color, stroke color, stroke
 weight, opacity, and blending mode — within user-configurable

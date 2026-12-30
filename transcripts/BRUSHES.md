@@ -1,5 +1,7 @@
 # Brushes
 
+> **History.** What jas does is now written in [specification/PANELS.md](../specification/PANELS.md) and [specification/STROKES.md](../specification/STROKES.md). Where they disagree with this page, they are right.
+
 The Brushes panel curates a set of named brushes organised into
 libraries, and applies a selected brush to the stroke of the current
 canvas selection. This document is the requirements description from

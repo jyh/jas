@@ -1,5 +1,7 @@
 # Boolean Operations
 
+> **History.** What jas does is now written in [specification/BOOLEAN.md](../specification/BOOLEAN.md) and [specification/PANELS.md](../specification/PANELS.md). Where they disagree with this page, they are right.
+
 The Boolean Operations Panel performs boolean operations on the geometry of the current selection. Operand handling, paint inheritance, element-type rules, and precision are specified in the subsections below. The core set-theoretic algorithm is already implemented in each app's `algorithms/boolean` module (for example, `jas_ocaml/lib/algorithms/boolean.ml` and `jas_dioxus/src/algorithms/boolean.rs`); this document specifies the panel, dialogs, and glue that connect it to document geometry.
 
 ## Terminology

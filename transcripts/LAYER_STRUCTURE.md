@@ -1,5 +1,7 @@
 # LAYER STRUCTURE UNDER GROUP AND PASTE — a phase brief
 
+> **History.** What jas does is now written in [specification/LAYERS.md](../specification/LAYERS.md), [specification/EDITING.md](../specification/EDITING.md) and [specification/CLIPBOARD.md](../specification/CLIPBOARD.md). Where they disagree with this page, they are right.
+
 **Opened 2026-07-28 at council, from JYH's question: "when we group elements
 into an object, does it also flatten the layers?"** The answer turned out to be
 no — it refuses — and pulling the thread found three defects of one family.

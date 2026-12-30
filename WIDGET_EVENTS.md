@@ -1,5 +1,7 @@
 # Widget Events
 
+> **History.** What jas does is now written in [specification/WIDGET_EVENTS.md](specification/WIDGET_EVENTS.md). Where the two disagree, that page is right.
+
 > **Scope note.** This contract binds the active ports (Rust, Swift), the
 > engine's panel door, and the `workspace_interpreter/` reference, per
 > `POLICY.md` §1. The frozen ports honor the tag, not this document.

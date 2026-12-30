@@ -1,4 +1,7 @@
 # THE TRANSFORM BOX — a design brief
+
+> **History.** This is not built. What is asked for and not built is listed in [specification/NOT_BUILT.md](../specification/NOT_BUILT.md); what jas does is in [specification/](../specification/README.md).
+
 **Raised by JYH at council, 2026-07-29. NOT SPECCED, NOT BUILT.**
 This brief states the shape, records what already exists, and leaves the open
 questions OPEN. It is a thing to come back to, not a plan to execute.

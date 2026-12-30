@@ -1,5 +1,7 @@
 # Scale
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md). Where the two disagree, that page is right.
+
 The Scale Tool resizes the current selection around a configurable
 reference point. The scale factor is set either by an interactive
 canvas drag or by typing percentages into the Scale Tool Options

@@ -1,5 +1,7 @@
 # Line tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Line tool draws a straight line segment between two points.
 Press to anchor the start point, drag to position the end point,
 release to commit a new `Line` element to the document.

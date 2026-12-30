@@ -1,5 +1,7 @@
 # Gradient
 
+> **History.** What jas does is now written in [specification/PANELS.md](../specification/PANELS.md) and [specification/CANVAS.md](../specification/CANVAS.md). Where they disagree with this page, they are right.
+
 The Gradient panel edits the gradient value of the active fill or stroke.
 This document is the requirements description from which
 `workspace/panels/gradient.yaml` is generated.

@@ -1,5 +1,7 @@
 # Color
 
+> **History.** What jas does is now written in [specification/PANELS.md](../specification/PANELS.md) and [specification/DIALOGS.md](../specification/DIALOGS.md). Where they disagree with this page, they are right.
+
 The Color panel is an inline color editor for the active fill or stroke
 color. This document is the requirements description from which
 `workspace/panels/color.yaml` is generated.

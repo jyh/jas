@@ -1,5 +1,7 @@
 # Paintbrush tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Paintbrush tool draws a freehand Bezier path with the active
 brush applied. Mouse movement is sampled into a point buffer during
 the drag; on release the samples are fit to a cubic Bezier spline,

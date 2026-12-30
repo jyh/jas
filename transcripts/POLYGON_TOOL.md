@@ -1,5 +1,7 @@
 # Polygon tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Polygon tool draws a regular N-gon whose first edge runs
 from the press point to the release point. The polygon has a
 fixed number of sides (default 5, controlled by the workspace

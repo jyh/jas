@@ -1,5 +1,7 @@
 # Blob Brush tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Blob Brush tool paints filled regions by sweeping a tip-shape
 oval along a freehand drag, then unioning the swept region with any
 existing Blob Brush element(s) it overlaps. The result is a single

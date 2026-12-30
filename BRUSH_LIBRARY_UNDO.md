@@ -1,5 +1,7 @@
 # Undo for brush-library edits — the question, measured
 
+> **History.** What jas does is now written in [specification/PANELS.md](specification/PANELS.md). Where the two disagree, that page is right.
+
 Status: **RULED C, 2026-09-27 — the promise is WITHDRAWN.** Library edits are not
 undoable. `transcripts/BRUSHES.md` "Undo semantics", `BRUSH_OPTIONS_DIALOG.md`, and the
 `duplicate_brush` / `delete_brush` descriptions now say so. An arm in

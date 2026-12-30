@@ -1,5 +1,7 @@
 # Keyboard Shortcuts
 
+> **History.** What jas does is now written in [specification/APP.md](specification/APP.md) and [specification/NOT_BUILT.md](specification/NOT_BUILT.md). Where they disagree with this page, they are right.
+
 ## Popular shortcuts
 
  

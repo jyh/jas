@@ -1,5 +1,7 @@
 # Symbols — reusable masters with live instances
 
+> **History.** What jas does is now written in [specification/LIVE.md](specification/LIVE.md) and [specification/PANELS.md](specification/PANELS.md). Where they disagree with this page, they are right.
+
 **Status:** design proposed (2026-06-16) · **Branch:** `symbols` · **Lead app:** jas_dioxus (Rust) · **Propagation:** Rust → Swift → OCaml → Python
 
 Symbols are the Phase-3 capstone of the reference graph (see `REFERENCE_GRAPH.md`

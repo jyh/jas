@@ -1,5 +1,7 @@
 # Lasso tool
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md). Where the two disagree, that page is right.
+
 The Lasso tool selects the elements that a freehand polygon
 meets, by their shape and not by their bounding box. Drag to
 accumulate the polygon vertices; on release, every element inside

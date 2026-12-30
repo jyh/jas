@@ -1,5 +1,7 @@
 # Stroke
 
+> **History.** What jas does is now written in [specification/PANELS.md](../specification/PANELS.md) and [specification/STROKES.md](../specification/STROKES.md). Where they disagree with this page, they are right.
+
 The Stroke panel edits the stroke attributes of the selected path(s).
 This document is the requirements description from which
 `workspace/panels/stroke.yaml` is generated.

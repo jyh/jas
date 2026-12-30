@@ -1,5 +1,7 @@
 # Requirements
 
+> **History.** What jas does is now written in [specification/README.md](specification/README.md) and [specification/NOT_BUILT.md](specification/NOT_BUILT.md). Where they disagree with this page, they are right.
+
 The software must be built as a vector-based environment where all visual elements are defined by mathematical paths rather than pixels. This architecture ensures "resolution independence," allowing designs to scale from business cards to billboards without loss of quality .
 
 ### **Objectives of the Creative Professional**

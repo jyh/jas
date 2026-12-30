@@ -1,5 +1,7 @@
 # Recorded Live Elements — history-based parametric modeling
 
+> **History.** What jas does is now written in [specification/LIVE.md](specification/LIVE.md). Where the two disagree, that page is right.
+
 The novel, artist-direct live-element provenance (`LIVE_ELEMENTS.md` §4): promote a
 segment of the operation-log into a Live element whose generator is "replay these
 operations against the current inputs." A demonstration becomes a live relationship.

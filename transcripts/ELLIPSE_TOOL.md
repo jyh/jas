@@ -1,5 +1,7 @@
 # Ellipse tool
 
+> **History.** What jas does is now written in [specification/TOOLS_DRAWING.md](../specification/TOOLS_DRAWING.md). Where the two disagree, that page is right.
+
 The Ellipse tool drags out an ellipse inscribed in the
 axis-aligned bounding box defined by the press point and the
 release point. Behaviorally identical to the Rectangle tool,

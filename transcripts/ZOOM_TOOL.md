@@ -1,5 +1,7 @@
 # Zoom Tool
 
+> **History.** What jas does is now written in [specification/TOOLS.md](../specification/TOOLS.md). Where the two disagree, that page is right.
+
 The **Zoom Tool** changes the canvas zoom level via click, marquee
 drag, scrubby drag, or mouse wheel, and provides keyboard shortcuts
 for fit-to-artboard, fit-all-artboards, fit-window, and actual-size
