@@ -232,7 +232,7 @@ The effect `doc.path.probe_partial_hit: {x, y, hit_radius, shift}` decides what 
    `mode` becomes `moving_pending`.
 3. **Else** `mode` is `marquee`.
 
-> **Not so yet (bugs 6 and 35).** The lock of a top layer is not looked at: points of what is in it can be chosen and dragged, and Delete then deletes the element, though the marquee does not take them. And in an element that is selected whole every point counts as chosen, so a drag of one corner moves the whole element.
+> **Not so yet (bug 35).** In an element that is selected whole every point counts as chosen, so a drag of one corner moves the whole element.
 
 Points and handles are compared on the page, through all transforms.
 
