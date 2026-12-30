@@ -498,14 +498,17 @@ impl CompoundShape {
         apply_operation(self.operation, &self.operand_leaves(resolver, visiting)).1
     }
 
-    /// The shape under the cutter, where Subtract Front takes nothing of it: it
-    /// stays as it is, also when it crosses itself.
-    fn whole_leaf<'a>(&self, operands: &'a [Vec<Leaf>]) -> Option<&'a Leaf> {
+    /// The shape under the cutter, where Subtract Front takes nothing of it and
+    /// the cutter has no anchor on its outline: it stays as it is, also when it
+    /// crosses itself. `shown` is what the compound shows.
+    fn whole_leaf<'a>(&self, operands: &'a [Vec<Leaf>], shown: &Region) -> Option<&'a Leaf> {
         let (CompoundOperation::SubtractFront, [below, cutter]) = (self.operation, operands) else { return None };
         let [leaf] = &below[..] else { return None };
         let outlines: Vec<Vec<Outline>> = [below, cutter].map(|o| o.iter().map(|l| l.outline.clone()).collect()).to_vec();
         let lost = with_net(&outlines, |net| net.region(&|c: &[bool]| c[0] && c[1], Whose::All))?;
-        (lost.is_empty() && has_area(&outlines[0])).then_some(leaf)
+        let alone = with_net(&outlines[..1], |net| net.region(&|c: &[bool]| c[0], Whose::All))?;
+        let anchors = |r: &Region| r.outline().sides().count();
+        (lost.is_empty() && !shown.is_empty() && anchors(&alone) == anchors(shown)).then_some(leaf)
     }
 
     /// The leaves of each operand, the undermost first.
@@ -536,7 +539,7 @@ impl LiveElement for CompoundShape {
     fn expand(&self, resolver: &dyn ElementResolver) -> Vec<Rc<Element>> {
         let operands = self.operand_leaves(resolver, &mut VisitSet::new());
         let (region, _) = apply_operation(self.operation, &operands);
-        let whole = self.whole_leaf(&operands).and_then(super::boolean_result::of_leaf);
+        let whole = self.whole_leaf(&operands, &region).and_then(super::boolean_result::of_leaf);
         whole.or_else(|| super::boolean_result::of_several(&region, &operands, None, false)).map_or(Vec::new(), |mut e| {
             *e.common_mut() = self.common.clone();
             let e = super::element::with_stroke(&super::element::with_fill(&e, self.fill), self.stroke);

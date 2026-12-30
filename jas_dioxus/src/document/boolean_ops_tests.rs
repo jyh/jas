@@ -1098,3 +1098,109 @@ fn merge_unites_one_gradient_only_at_one_place() {
     assert_eq!(a.shown(), ["polygon 0,0 20,0 20,20 0,20"]);
     assert_eq!(fill_of(&a, 0), red_to_blue(|_| ()));
 }
+
+// -- what a reviewer asked -------------------------------------------------
+
+fn expanded(op: CompoundOperation, pair: Vec<Element>) -> Vec<String> {
+    let mut model = Model::new(doc(pair, &[0, 1]), None);
+    Controller::make_compound_shape_with_op(&mut model, op);
+    assert_eq!(kids(model.document()).len(), 1);
+    Controller::expand_compound_shape(&mut model);
+    kids(model.document()).iter().map(show).collect()
+}
+
+/// The page's own example: the anchors of both stay on the common line.
+#[test]
+fn expand_keeps_the_cutters_anchors_on_a_common_line() {
+    let pair = || vec![rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 2.0, 10.0, 6.0)];
+    assert_eq!(expanded(CompoundOperation::SubtractFront, pair()), ["polygon 0,0 10,0 10,2 10,8 10,10 0,10"]);
+    assert_shown(&run("subtract_front", pair()), &["rect 0,0 10x10", "rect 10,2 10x6"][..1]);
+}
+
+/// A shape too thin for any region is not there when the cutter covers it.
+#[test]
+fn expand_gives_nothing_where_the_compound_shows_nothing() {
+    let pair = vec![rect(5.0, 0.0, 0.005, 10.0), rect(0.0, -5.0, 20.0, 20.0)];
+    assert_eq!(expanded(CompoundOperation::SubtractFront, pair), Vec::<String>::new());
+}
+
+/// BOOLEAN.md, *How near is touching*: a shape that is thin all over is not cut
+/// and stays where the points on it stay.
+#[test]
+fn divide_keeps_a_thin_shape_that_nothing_covers() {
+    let thin = || rect(50.0, 0.0, 0.005, 10.0);
+    let a = run("divide", vec![rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 0.0, 10.0, 10.0), thin()]);
+    assert_eq!(a.shown().last().unwrap(), "rect 50,0 0.005x10");
+    assert_eq!(a.shown().len(), 4);
+    assert!(!run("divide", vec![rect(0.0, 0.0, 10.0, 10.0), thin()]).changed);
+    // Under a shape that covers it, it goes.
+    let a = run("divide", vec![rect(5.0, 1.0, 0.005, 5.0), rect(0.0, 0.0, 10.0, 10.0)]);
+    assert_shown(&a, &["rect 0,0 10x10"]);
+}
+
+/// A transform without an inverse: the numbers stay the line's own.
+#[test]
+fn a_flat_line_keeps_its_own_numbers_when_idle_anchors_go() {
+    let on = BooleanOptions { remove_redundant_points: true, ..Default::default() };
+    let flat = under(pen(vec![m(0.0, 0.0), l(10.0, 0.0), l(20.0, 0.0), l(50.0, 0.0)]), 2.0, 0.0, 0.0, 5.0);
+    let a = run_with(doc(vec![flat, rect(60.0, 0.0, 90.0, 10.0)], &[0, 1]), "subtract_front", on);
+    let Element::Path(p) = a.only() else { panic!("{:?}", a.shown()) };
+    let end = match p.d.last() { Some(PathCommand::LineTo { x, .. }) => *x, d => panic!("{d:?}") };
+    assert!((end - 30.0).abs() < 1e-6, "{:?}", a.shown());
+}
+
+/// The first anchor of the new ring, its leftmost, goes with the option: the
+/// widths stay at their places.
+#[test]
+fn widths_stay_at_their_places_when_the_first_anchor_is_idle() {
+    // The left side is one curve, cut in its middle at 0,20, where the path begins.
+    let bow = Side::curve((40.0, 40.0), (-40.0 / 3.0, 40.0), (-40.0 / 3.0, 0.0), (40.0, 0.0));
+    let (u, v) = bow.split(0.5);
+    let old = wide(vec![m(0.0, 20.0), v.command(), l(40.0, 40.0), u.command(), Z], &[(0.0, 1.0), (0.5, 5.0), (1.0, 1.0)]);
+    let cut = |remove: bool| {
+        let on = BooleanOptions { remove_redundant_points: remove, ..Default::default() };
+        let a = run_with(doc(vec![old.clone(), rect(30.0, 10.0, 40.0, 20.0)], &[0, 1]), "subtract_front", on);
+        match a.only() { Element::Path(q) => q, e => panic!("{}", show(&e)) }
+    };
+    // The width where the outline is nearest to `p`.
+    let at = |q: &PathElem, p: Pt| -> f64 {
+        let sides = Outline::from_path(&q.d, FillRule::NonZero.into()).rings.remove(0);
+        let long: Vec<f64> = sides.iter().map(|s| line_cut::length(s, 0.0, 1.0)).collect();
+        let (mut before, mut best) = (0.0, (f64::MAX, 0.0));
+        for (s, l) in sides.iter().zip(&long) {
+            for k in 0..=200 {
+                let t = k as f64 / 200.0;
+                best = if dist(s.at(t), p) < best.0 { (dist(s.at(t), p), before + line_cut::length(s, 0.0, t)) } else { best };
+            }
+            before += l;
+        }
+        evaluate_width_at(&q.width_points, best.1 / before).0
+    };
+    let (kept, tidied) = (cut(false), cut(true));
+    assert_ne!(kept.d[0], tidied.d[0], "the first anchor went");
+    for p in [(40.0, 5.0), (40.0, 35.0), bow.at(0.2), bow.at(0.4), bow.at(0.7)] {
+        assert!((at(&kept, p) - at(&tidied, p)).abs() < 0.1, "{p:?}: {} {}", at(&kept, p), at(&tidied, p));
+    }
+}
+
+/// None of the old line is left, so there is no width to keep.
+#[test]
+fn a_crop_inside_a_path_with_widths_is_a_polygon() {
+    let old = wide(vec![m(0.0, 0.0), l(40.0, 0.0), l(40.0, 40.0), l(0.0, 40.0), Z], &[(0.0, 1.0), (1.0, 5.0)]);
+    let a = run("crop", vec![old, rect(10.0, 10.0, 10.0, 10.0)]);
+    assert!(a.shown()[0].starts_with("polygon"), "{:?}", a.shown());
+}
+
+/// What stands in a locked group is told as it is when it is locked itself.
+#[test]
+fn the_notice_in_a_locked_group_names_a_line_and_looks_into_no_group() {
+    let within = |members: Vec<Element>, op: &str| {
+        let n = members.len();
+        let mut d = doc(vec![locked(group(members))], &[]);
+        d.selection = (0..n).map(|k| ElementSelection::all(vec![0, 0, k])).collect();
+        run_doc(d, op).told
+    };
+    assert_eq!(within(vec![rect(0.0, 0.0, 9.0, 9.0), line(0.0, 5.0, 90.0, 5.0)], "crop"), Some(Told::CannotCut("line")));
+    assert_eq!(within(vec![rect(0.0, 0.0, 9.0, 9.0), group(vec![text()])], "union"), None);
+    assert_eq!(within(vec![rect(0.0, 0.0, 9.0, 9.0), text()], "union"), Some(Told::Texts(1)));
+}

@@ -22,7 +22,7 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
-## 2026-12-30 — Boolean operations and live shapes keep their curves (browser app)
+## 2026-12-30 — Boolean operations and live shapes keep their curves (browser and Windows apps)
 
 **Old drawings look different where they hold a live compound shape** made of circles, rounded rectangles or curves: as soon as such a drawing is opened, the shape is drawn with true curves instead of small corners, and a rounded rectangle in it has its round corners, which were left out before. That is so on the canvas and in the PDF. Nothing is asked and nothing in the file changes: it holds the parts of the shape and not their outline. Drawings without live shapes look as they did.
 
@@ -32,7 +32,11 @@ here.*
 
 **Now:** the curves are cut where they cross and stay curves. A live compound shape of round parts is smooth at every size. A shape that an operation does not touch stays the element it was, with its type, its numbers and its id, and what comes out of a shape stands where that shape stood: a text or a shape between two others no longer comes to lie above both. A gradient on a shape that is cut or united keeps its colours at their places on the page, where it used to be stretched over the new outline. Shapes nearer than 0.01 pt touch, and slivers thinner than that are left out. Lines take part: they are cut where the shapes say so and stay lines. A text that an operation cannot use stays as it was, and the app says so (*Left As It Was*). Precision and the two Simplify settings are gone from Boolean Options; a saved layout that still names them opens as before. Simplify is an item of the Object menu. It redraws straight stretches as curves and leaves curves alone.
 
-**Not changed:** the numbers and the order of corners where all shapes have straight sides, but for the last digit that is written of a few, which had been rounded once more. The Blob Brush, the eraser, and drawings without live shapes. The Mac app still makes corners, and does not show Simplify in its menu.
+**Shapes with straight sides** come out with the same outline, but for what is nearer or thinner than 0.01 pt and for the last digit that is written of some numbers. How they are written can differ: a rectangle that comes out whole stays a rectangle and is no longer written as a polygon, the pieces of Divide stand in the order of the shapes they came from, and an operation that changes nothing leaves nothing to undo.
+
+**The other versions:** the Windows version runs the same program and changes with it. The Mac app still makes corners and does not show Simplify in its menu; its Boolean Options have lost the same three settings, and it works with the plain value the precision had.
+
+**Not changed:** the Blob Brush, the eraser, and drawings without live shapes.
 
 **Pinned by** `algorithms/outline_boolean_tests.rs` and `document/boolean_ops_tests.rs` in `jas_dioxus/src/`, `the_live_arm_paints_curves` for the canvas, and the cases with an `expected_json_curves` in `test_fixtures/actions/boolean.json`.
 

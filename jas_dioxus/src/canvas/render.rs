@@ -5121,7 +5121,7 @@ mod a7_knockout_pixel_tests {
             let ctx = s.ctx().clone();
             let idx = rebuild_id_index(&doc);
             render(
-                &ctx, 64.0, 64.0, &doc, 1.0, &[], None, None,
+                &ctx, 64.0, 64.0, &doc, &[], None, None,
                 &serde_json::json!({}), &idx, 1, 1.0,
             );
             if expect_hit {

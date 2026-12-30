@@ -176,18 +176,23 @@ impl Entry {
 
     fn collect(&mut self, was: Rc<Element>, around: Around, resolver: &dyn ElementResolver) -> Node {
         if was.locked() {
-            let why = match &*was {
-                Element::Text(_) | Element::TextPath(_) => {
-                    self.texts += 1;
-                    Why::Text
-                }
-                e if e.is_group_or_layer() => Why::Locked,
-                _ if is_line(&was, around.over) => Why::Line,
-                _ => Why::Locked,
-            };
-            return Node::Rest(was, why);
+            return self.locked(was.clone(), &was, around.over);
         }
         self.counted(was.clone(), was, around, resolver)
+    }
+
+    /// A locked element, which counts as `elem`. For the notice a text is a text
+    /// all the same and a line a line; into a group nobody looks.
+    fn locked(&mut self, was: Rc<Element>, elem: &Rc<Element>, over: Option<Transform>) -> Node {
+        let why = match &**elem {
+            Element::Text(_) | Element::TextPath(_) => {
+                self.texts += 1;
+                Why::Text
+            }
+            _ if is_line(elem, over) => Why::Line,
+            _ => Why::Locked,
+        };
+        Node::Rest(was, why)
     }
 
     /// `elem` is what `was` counts as.
@@ -219,7 +224,7 @@ impl Entry {
             }
             Element::Live(LiveVariant::Transformed(t)) => match t.released() {
                 Element::Live(LiveVariant::Transformed(same)) if same == *t => self.shape(was, elem, around, resolver),
-                child if child.locked() => Node::Rest(was, Why::Locked),
+                child if child.locked() => self.locked(was, &Rc::new(child), around.over),
                 child => self.counted(was, Rc::new(child), Around { transformed: true, ..around }, resolver),
             },
             _ if is_line(&elem, around.over) => {
@@ -423,8 +428,8 @@ fn selected(doc: &Document, depth: usize) -> Option<Vec<Entry>> {
     if within_locked {
         for e in &mut out {
             let was = e.elem().clone();
-            let why = if matches!(&*was, Element::Text(_) | Element::TextPath(_)) { Why::Text } else { Why::Locked };
-            *e = Entry { path: e.path.clone(), node: Node::Rest(was, why), shapes: Vec::new(), lines: Vec::new(), texts: e.texts };
+            *e = Entry { path: e.path.clone(), node: Node::Rest(was.clone(), Why::Locked), shapes: Vec::new(), lines: Vec::new(), texts: 0 };
+            e.node = e.locked(was.clone(), &was, None);
         }
     }
     Some(out)
@@ -700,7 +705,7 @@ impl Work<'_> {
 
     fn divided(&mut self) -> Option<Done> {
         let outlines = self.outlines();
-        let regions: Vec<(Vec<bool>, Region)> = with_net_at(self.home(), &outlines, |net| {
+        let (regions, thin): (Vec<(Vec<bool>, Region)>, Vec<bool>) = with_net_at(self.home(), &outlines, |net| {
             let mut out = Vec::new();
             for set in net.covers() {
                 let top = set.iter().rposition(|c| *c)?;
@@ -709,7 +714,14 @@ impl Work<'_> {
                     out.push((set, region));
                 }
             }
-            Some(out)
+            // One so thin that no circle fits into it has no region. It stays as
+            // it is, unless what lies above covers it.
+            let mut thin = Vec::new();
+            for k in 0..outlines.len() {
+                let none = !out.iter().any(|(s, _)| s[k]) && net.region(&|c: &[bool]| c[k], Whose::One(k))?.is_empty();
+                thin.push(none && !lies_in_what_goes(&outlines, k, &|c: &[bool]| c[k + 1..].contains(&true)));
+            }
+            Some((out, thin))
         })?;
         // The list, built operand by operand. An entry is the set of the shapes
         // so far that cover it, or what is left of a line.
@@ -757,7 +769,7 @@ impl Work<'_> {
         let owner = |set: &[bool]| set.iter().rposition(|c| *c).unwrap_or(0);
         // How many regions belong to a shape, and whether it is as it was.
         let own = |k: usize| regions.iter().filter(|(s, _)| owner(s) == k).count();
-        let same = |k: usize| own(k) == 1 && regions.iter().filter(|(s, _)| s[k]).count() == 1;
+        let same = |k: usize| thin[k] || own(k) == 1 && regions.iter().filter(|(s, _)| s[k]).count() == 1;
         let mut done = self.nothing_yet();
         for i in self.operands.clone() {
             let mut cut: Cut = Vec::new();
@@ -966,8 +978,10 @@ impl Work<'_> {
             _ => None,
         };
         let widths = profile.filter(|p| !p.width_points.is_empty() && region.rings.len() == 1).map(|p| {
-            closed_share(p, region, at, common.transform)
+            closed_share(p, region, at, common.transform, kept.rings.first().and_then(|r| r.first()).map(|s| s.a))
         });
+        // Nothing of the old line is left: no width to keep.
+        let widths = widths.filter(|w| !w.is_empty());
         let brush = profile.and_then(|p| p.stroke_brush.clone());
         let made = of_outline(&back(&kept, common.transform), widths.is_some() || brush.is_some())?;
         let made = match made {
@@ -1204,7 +1218,8 @@ fn line_of(line: &Line, stretches: &[(usize, f64, f64)], widths: &[StrokeWidthPo
             }
             let there = line_cut::sides_between(&line.pieces[s.0], s.1, s.2);
             let tidied = if whole { without_idle(&there) } else { open_without_idle(&there) };
-            let same = tidied.len() == there.len();
+            // Without an inverse nothing leads back into the line's own numbers.
+            let same = tidied.len() == there.len() || line.frame.is_some_and(|t| t.inverse().is_none());
             (if same { own } else { placed(&tidied, line.frame.and_then(|t| t.inverse())) }, whole)
         })
         .collect();
@@ -1295,8 +1310,9 @@ fn line_runs(piece: &Piece, s: &(usize, f64, f64), places: &Shares) -> Vec<Run> 
     runs
 }
 
-/// The width points of a cut path on the one new ring of its result.
-fn closed_share(old: &PathElem, region: &Region, at: usize, worn: Option<Transform>) -> Vec<StrokeWidthPoint> {
+/// The width points of a cut path on the one new ring of its result, which
+/// will begin at the anchor `first`.
+fn closed_share(old: &PathElem, region: &Region, at: usize, worn: Option<Transform>, first: Option<Pt>) -> Vec<StrokeWidthPoint> {
     let rings: Vec<Shares> = path_pieces(&old.d)
         .iter()
         .map(|p| piece_sides(p))
@@ -1304,8 +1320,11 @@ fn closed_share(old: &PathElem, region: &Region, at: usize, worn: Option<Transfo
         .map(|(sides, z)| Shares::new(&if z { closed_ring(sides) } else { sides }))
         .collect();
     let home = worn.and_then(|t| t.inverse());
-    let runs: Vec<Run> = region.rings[0]
+    let new = &region.rings[0];
+    let begin = new.iter().position(|s| Some(s.side.a) == first).unwrap_or(0);
+    let runs: Vec<Run> = new[begin..]
         .iter()
+        .chain(&new[..begin])
         .map(|s| {
             let side = home.map_or(s.side, |t| s.side.mapped(&t));
             let own = s.sources.iter().find(|o| o.operand == at && o.leaf == 0);

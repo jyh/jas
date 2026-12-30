@@ -273,7 +273,9 @@ impl Side {
 
     /// Whether a point of the side lies nearer than `r` to `p`.
     pub fn is_near(&self, p: Pt, r: f64) -> bool {
-        if self.hull().from(p) >= r {
+        // Asked so that a number that is not one ends the search too.
+        let near = self.hull().from(p) < r;
+        if !near {
             return false;
         }
         match self.h {
@@ -286,6 +288,10 @@ impl Side {
                     return false;
                 }
                 let (u, v) = self.split(0.5);
+                // Among huge numbers there may be none between two neighbours.
+                if u == *self || v == *self {
+                    return false;
+                }
                 u.is_near(p, r) || v.is_near(p, r)
             }
         }
@@ -369,7 +375,10 @@ impl Side {
         let to = |p: Pt, q: Pt| (q.0 - p.0, q.1 - p.1);
         let dot = |v: Pt, w: Pt| v.0 * w.0 + v.1 * w.1;
         let chord = to(self.a, self.b);
-        if [to(self.a, h), to(h, k), to(k, self.b)].iter().all(|v| dot(*v, chord) >= 0.0) {
+        // All on the way from end to end: it never comes back. A leg that is
+        // square to the way, or no way at all, says nothing.
+        let onward = |v: &Pt| *v == (0.0, 0.0) || dot(*v, chord) > 0.0;
+        if chord != (0.0, 0.0) && [to(self.a, h), to(h, k), to(k, self.b)].iter().all(onward) {
             return r;
         }
         let (p, way) = (self.at(t), self.speed(t));
@@ -895,5 +904,24 @@ mod tests {
         }
         let area = ring_area(&set[0]);
         assert!((area.abs() - std::f64::consts::PI * 100.0).abs() < 0.1, "{area}");
+    }
+
+    /// Where halving a curve gives the same curve again, the search ends.
+    #[test]
+    fn the_search_near_a_curve_ends_with_huge_numbers() {
+        let (a, b) = (1e17 + 16.0, 1e17 + 32.0);
+        assert!(!Side::curve((a, a), (b, a), (b, b), (b, b)).is_near((b, a), 0.01));
+    }
+
+    /// Curves that come back beside themselves: a loop from a place to the same
+    /// place, and a hairpin whose legs are square to its chord.
+    #[test]
+    fn a_hairpin_and_a_loop_have_little_room() {
+        let pin = Side::curve((0.0, 0.0), (0.0, 100.0), (0.001, 100.0), (0.001, 0.0));
+        assert!(pin.own_room(0.1, 0.015) < 0.01, "{}", pin.own_room(0.1, 0.015));
+        let drop = Side::curve((0.0, 0.0), (0.001, 100.0), (-0.001, 100.0), (0.0, 0.0));
+        assert!(drop.own_room(0.1, 0.015) < 0.01, "{}", drop.own_room(0.1, 0.015));
+        let quarter = Side::curve((0.0, -50.0), (27.6, -50.0), (50.0, -27.6), (50.0, 0.0));
+        assert_eq!(quarter.own_room(0.4, 0.015), 0.015);
     }
 }
