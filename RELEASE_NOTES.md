@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-30 — Hanging Punctuation hangs at both sides of justified text (every app)
+
+**Affects:** area text that is justified and has Hanging Punctuation on; and, with Justify All, a paragraph that ends in blanks.
+
+**Before:** in a stretched line only a quote or bracket at the left hung. A comma or full stop at the right stayed inside the box, and a line that hung at the left stopped short of the right edge by as much. With Justify All, blanks at the very end of a paragraph were stretched as if a word came after them, so its last line stopped short too.
+
+**Now:** what stands between the hanging characters fills the box, and the characters hang outside it at both sides. Blanks at the end of a stretched last line take no room.
+
+**Not changed:** where the lines break, last lines that are not stretched, and text without Hanging Punctuation but for those blanks.
+
+**Pinned by** the `justify_…hang…` and `justify_all_…` cases in `test_fixtures/algorithms/text_layout_paragraph.json`.
+
 ## 2026-12-29 — A justified paragraph with an indented first line keeps to its box (every app)
 
 **Affects:** area text that is justified (Justify Left, Center, Right or All) and whose paragraph has a First-Line Indent.
