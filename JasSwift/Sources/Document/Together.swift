@@ -73,14 +73,16 @@ struct Moves {
         return (inv.a * v.0 + inv.c * v.1, inv.b * v.0 + inv.d * v.1)
     }
 
-    /// What a live copy can name: the element and, in a container, what is in it
-    /// (an id index has no more of a live element than its own).
+    /// What a live copy can name and what is moved: the element and, in a
+    /// container or a compound shape, what is in it. The child of a transformed
+    /// element stays where it is: its matrix is moved.
     private mutating func note(_ e: Element, _ v: (Double, Double)) {
         if let id = e.id, by[id] == nil { by[id] = v }
         let children: [Element]
         switch e {
         case .group(let g): children = g.children
         case .layer(let l): children = l.children
+        case .live(.compoundShape(let cs)): children = cs.operands
         default: return
         }
         let v = Self.inside(e.transform, v)

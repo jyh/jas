@@ -18,19 +18,17 @@ import Foundation
 /// - `topoOrder` — a deterministic topological ordering (dependencies-first) of
 ///                 the by-id graph; the only intentionally-non-sorted output
 ///
-/// ## Operands are OPAQUE to the by-id graph (locked design)
+/// ## Operands are in the by-id graph, masks only half
 ///
 /// The node walk recurses into Group/Layer children, `TransformedElem.child`,
-/// and `Mask.subtree` (for out-edges only), never into a `CompoundShape`'s
-/// operands. Per REFERENCE_GRAPH.md a compound's operands are *owned*
-/// (containment), and `LiveVariant.dependencies` is `[]` for a compound.
-/// Because no render-time resolver (`rebuildIdIndex` in `Document.swift`)
-/// descends into operands or `Mask.subtree`, the **targetable set** of ids is
-/// the ids found in `layers` (Group/Layer children and `TransformedElem.child`)
-/// and `symbols` — *not* operand-nested or mask-internal ids. Walking
-/// `Mask.subtree` still records out-edges of live references inside a mask (so
-/// `rdeps` and `orphanedReferences` see them), while a reference whose target
-/// lives only inside an operand or a mask is **dangling** (not in `targetable`).
+/// a `CompoundShape`'s operands, and `Mask.subtree` (for out-edges only).
+/// `LiveVariant.dependencies` is `[]` for a compound: its operands are *owned*.
+/// The **targetable set** is what the render-time resolver finds
+/// (`rebuildIdIndex` in `Document.swift`): the ids in `layers` and `symbols`,
+/// operands included, *not* mask-internal ids. Walking `Mask.subtree` still
+/// records out-edges of live references inside a mask (so `rdeps` and
+/// `orphanedReferences` see them), while a reference whose target lives only
+/// inside a mask is **dangling** (not in `targetable`).
 ///
 /// ## Determinism
 ///
@@ -72,10 +70,10 @@ public struct DependencyIndex: Equatable {
     public let deps: [String: [String]]
     /// `id -> sorted list of ids that reference it` (in-edges; reverse of
     /// `deps`). Only **targetable** ids (present in the node walk) appear, so a
-    /// reference to an absent or operand-nested id contributes no `rdeps` entry.
+    /// reference to an absent or mask-internal id contributes no `rdeps` entry.
     public let rdeps: [String: [String]]
     /// Sorted list of *referencing* ids at least one of whose `dependencies`
-    /// targets is not in the targetable set (absent, or operand-opaque).
+    /// targets is not in the targetable set (absent, or inside a mask).
     public let dangling: [String]
     /// Sorted, de-duplicated list of ids that lie on a cycle in the `deps`
     /// graph (a node that can reach itself). A self-target (`R -> R`) is a cycle.
@@ -105,11 +103,11 @@ public struct DependencyIndex: Equatable {
     /// no document state is mutated. See the type docs for the locked semantics.
     public static func build(_ doc: Document) -> DependencyIndex {
         // Phase 1: gather the node set (targetable ids) and raw out-edges by
-        // walking layers + Group/Layer children (operands stay opaque), THEN
+        // walking layers + Group/Layer children and operands, THEN
         // the master store (SYMBOLS.md §6). Including doc.symbols puts master
         // ids in the targetable set so an instance -> master is not dangling,
         // and rdeps[master] lists the master's instances. Masters are walked
-        // with the SAME operands-opaque discipline as layers; their OWN id is
+        // with the SAME discipline as layers; their OWN id is
         // targetable (a master is reached only through a reference). Sorted by
         // id first for deterministic first-occurrence-wins on the (well-formed:
         // impossible) duplicate-id case.
@@ -143,11 +141,11 @@ public struct DependencyIndex: Equatable {
             for target in sorted {
                 if targetable.contains(target) {
                     // Reverse edge: only targetable ids get an `rdeps` entry, so
-                    // an absent / operand-nested target contributes none.
+                    // an absent / mask-internal target contributes none.
                     rdeps[target, default: []].append(id)
                 } else {
                     // Target not in the node walk -> this referencing id is
-                    // dangling (absent target, or operand-nested = opaque).
+                    // dangling (absent target, or inside a mask).
                     dangling.insert(id)
                 }
             }
@@ -186,11 +184,9 @@ public struct DependencyIndex: Equatable {
 
 extension DependencyIndex {
     /// Collect every id-bearing element id within `elem`'s subtree, recursing
-    /// into **Group/Layer children, `TransformedElem.child`, and
-    /// `Mask.subtree`** — the SAME walk discipline as ``walk``: a
-    /// `CompoundShape`'s operands are opaque (the node walk never enters them),
-    /// so an id that exists only inside an operand is not a node and is not
-    /// collected. An id-less referrer is collected by its
+    /// into **Group/Layer children, `TransformedElem.child`, a
+    /// `CompoundShape`'s operands, and `Mask.subtree`** — the SAME walk
+    /// discipline as ``walk``. An id-less referrer is collected by its
     /// ``dependencyPathKey(_:_:)`` (`path` is `elem`'s own path), so a referrer
     /// deleted with its target is not orphaned. The set de-dups inherently.
     private static func collectIds(_ elem: Element, _ ids: inout Set<String>, _ path: ElementPath, _ prefix: String = "") {
@@ -206,6 +202,8 @@ extension DependencyIndex {
             for (i, child) in l.children.enumerated() { collectIds(child, &ids, path + [i], prefix) }
         case .live(.transformed(let t)):
             collectIds(t.child, &ids, path + [0], prefix)
+        case .live(.compoundShape(let cs)):
+            for (i, operand) in cs.operands.enumerated() { collectIds(operand, &ids, path + [i], prefix) }
         default:
             break
         }
@@ -224,12 +222,11 @@ extension DependencyIndex {
     /// Algorithm (REFERENCE_GRAPH.md, locked semantics):
     /// 1. `deletedIds` — the id-bearing ids within every deletion subtree.
     ///    Each path is resolved via ``Document/tryGetElement(_:)`` (invalid
-    ///    paths skipped), then walked with the operands-opaque discipline
-    ///    (``collectIds(_:_:)``); an id only inside a `CompoundShape` operand is
-    ///    therefore NOT a deleted target.
+    ///    paths skipped), then walked (``collectIds(_:_:)``); an id inside a
+    ///    `CompoundShape` operand is a deleted target too.
     /// 2. Build `idx = DependencyIndex.build(doc)`. For each deleted target `t`,
     ///    its referrers are `idx.rdeps[t]` (only **targetable** ids ever get an
-    ///    rdeps entry, so an operand-nested target contributes none).
+    ///    rdeps entry, so a mask-internal target contributes none).
     /// 3. `orphaned = { r in rdeps[t] for all deleted t : r not in deletedIds }`
     ///    — references whose target is being deleted but which survive the delete.
     ///
@@ -292,8 +289,8 @@ private func elementDependencies(_ elem: Element) -> [ElementRef] {
 }
 
 /// Walk `elem` in canonical pre-order, recursing into Group/Layer children,
-/// `TransformedElem.child`, and `Mask.subtree` (`CompoundShape` operands are
-/// never entered — the operands-opaque rule). Outside masks, records every
+/// `TransformedElem.child`, a `CompoundShape`'s operands (keyed by their place
+/// after its path), and `Mask.subtree`. Outside masks, records every
 /// id-bearing element's id in `targetable` and its out-edges in `outEdges`.
 /// Inside `Mask.subtree` (`inMask == true`), ids are NOT added to `targetable`
 /// (no render resolver resolves mask-internal ids), while live references still
@@ -344,7 +341,7 @@ private func walk(_ elem: Element,
             }
         }
     }
-    // Recurse into Group/Layer children, TransformedElem child, and Mask.subtree — never a compound's operands.
+    // Recurse into Group/Layer children, TransformedElem child, a compound's operands, and Mask.subtree.
     switch elem {
     case .group(let g):
         for (i, child) in g.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil, inMask) }
@@ -352,6 +349,8 @@ private func walk(_ elem: Element,
         for (i, child) in l.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil, inMask) }
     case .live(.transformed(let t)):
         walk(t.child, &targetable, &outEdges, path + [0], prefix, nextInherited, inMask)
+    case .live(.compoundShape(let cs)):
+        for (i, operand) in cs.operands.enumerated() { walk(operand, &targetable, &outEdges, path + [i], prefix, nil, inMask) }
     default:
         break
     }
@@ -385,7 +384,7 @@ public func dependencyPathKey(_ path: ElementPath, _ prefix: String) -> String {
 ///
 /// - **NODES** = the sorted set of all ids that are a `deps`-key OR an
 ///   `rdeps`-key (every id that is a source or a *present* target of an edge).
-///   Dangling / operand-opaque targets (referenced but not present/targetable,
+///   Dangling / mask-internal targets (referenced but not present/targetable,
 ///   i.e. they appear in `deps` values but are not nodes) are NOT nodes and
 ///   create NO topo edge.
 /// - Each node's **dependency count** = the number of its `deps` targets that
@@ -422,7 +421,7 @@ private func computeTopoOrder(_ deps: [String: [String]],
     let nodes = nodeSet.sorted()
 
     // Remaining dependency count per node: number of its deps targets that are
-    // themselves nodes (present). Non-node (dangling/opaque) targets are ignored.
+    // themselves nodes (present). Non-node (dangling) targets are ignored.
     var remaining: [String: Int] = [:]
     for node in nodes {
         let count = (deps[node] ?? []).filter { nodeSet.contains($0) }.count

@@ -15,6 +15,8 @@ import json
 import os
 import sys
 
+import pytest
+
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 JAS_DIR = os.path.join(REPO_ROOT, "jas")
 if JAS_DIR not in sys.path:
@@ -26,8 +28,9 @@ from document.model import Model
 from document.op_apply import op_apply
 from geometry.element import aabb_through, control_points
 from geometry.live import resolver_from_document
-from geometry.svg import svg_to_document
+from geometry.svg import document_to_svg, svg_to_document
 import workspace_interpreter.effects as effects
+from workspace_interpreter.boolean_law import make_compound_shape, release_compound_shape
 
 CORPUS_PATH = os.path.join(
     REPO_ROOT, "test_fixtures", "algorithms", "copy_selection_transform_and_together.json"
@@ -95,6 +98,20 @@ def test_copy_selection_transform_and_together_corpus():
         assert abs(got_dx - dx) < 1e-3 and abs(got_dy - dy) < 1e-3, (
             f"{name}: moved by ({got_dx:.3f}, {got_dy:.3f}), expected ({dx}, {dy})"
         )
+
+    # An original that becomes an operand keeps its copies.
+    for case in data["make_compound_cases"]:
+        name = case["name"]
+        doc = svg_to_document(case["svg"])
+        assert _box_on_page(doc, tuple(case["path_before"])) == pytest.approx(case["box_before"]), name
+        m = Model()
+        m.set_document_unbracketed(dataclasses.replace(doc, selection=Selection(
+            [ElementSelection.all(tuple(p)) for p in case["select_paths"]])))
+        make_compound_shape(m)
+        for when, now in (("made", m.document), ("saved and opened", svg_to_document(document_to_svg(m.document)))):
+            assert _box_on_page(now, tuple(case["path_after"])) == pytest.approx(case["box_after"]), f"{name}, {when}"
+        release_compound_shape(m)
+        assert _box_on_page(m.document, tuple(case["path_before"])) == pytest.approx(case["box_before"]), f"{name}, released"
 
 
 WHOLE_CORPUS_PATH = os.path.join(

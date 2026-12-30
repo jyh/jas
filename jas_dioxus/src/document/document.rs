@@ -302,8 +302,8 @@ impl Document {
     /// be minted onto it. Swift's `Document.elementIds` is the twin.
     ///
     /// Deliberately UNLIKE [`crate::document::id_index::rebuild_id_index`],
-    /// which is operands-opaque on purpose (an operand is not a reference
-    /// resolution target). The two walks answer different questions: "what may
+    /// which leaves out top layers and masks on purpose (a reference does not
+    /// find what is there). The two walks answer different questions: "what may
     /// a reference name?" vs "what id is already taken?". Uniqueness spans the
     /// whole document (REFERENCE_GRAPH.md §2.5), so this one must be wider.
     pub fn element_ids(&self) -> HashSet<String> {

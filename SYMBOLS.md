@@ -239,9 +239,9 @@ Master ids obey the same **unique-within-document invariant** (Fork F-dup-id):
 the id space spans `layers` + `symbols`; import normalization (first-pre-order-
 wins) treats `symbols` as part of the pre-order walk. The dependency index's
 **targetable set** gains the master ids; `rdeps[master]` is the master's instance
-list (the Symbols-panel usage count and the safe-delete signal). Operands stay
-opaque (Fork F-operand-opaque) — a master may be a group but, for now, not a
-bare compound operand (the compound-as-master case waits on §9).
+list (the Symbols-panel usage count and the safe-delete signal). Operands are
+targets as well (REFERENCE_GRAPH.md §2.6), but a master may be a group and, for
+now, not a bare compound operand (the compound-as-master case waits on §9).
 
 ## 7. Operations (value-in-op id minting, as always)
 

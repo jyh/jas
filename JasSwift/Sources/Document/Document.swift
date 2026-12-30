@@ -436,8 +436,8 @@ public struct Document: Equatable {
     /// target by name, so a canvas element must not be minted onto it. Rust's
     /// `Document::element_ids` is the twin.
     ///
-    /// Deliberately UNLIKE `rebuildIdIndex`, which is operands-opaque on
-    /// purpose (an operand is not a reference resolution target). The two
+    /// Deliberately UNLIKE `rebuildIdIndex`, which leaves out top layers and
+    /// masks on purpose (a reference does not find what is there). The two
     /// walks answer different questions: "what may a reference name?" vs
     /// "what id is already taken?". Uniqueness spans the whole document
     /// (REFERENCE_GRAPH.md §2.5), so this one must be wider.
@@ -764,7 +764,7 @@ public typealias IdIndex = TreeDictionary<String, Element>
 /// resolution targets (references target shapes), matching the Rust reference.
 ///
 /// Also indexes `doc.symbols` (SYMBOLS.md §2): each master is walked with the
-/// same operands-opaque discipline so a `ReferenceElem` instance can resolve a
+/// same discipline so a `ReferenceElem` instance can resolve a
 /// master by its `id`. Unlike a top-level layer, a master's OWN id is a valid
 /// target (a master is reached only through a reference), so each master is
 /// indexed directly (its own id + id-bearing descendants), not skipped.
@@ -798,6 +798,8 @@ private func collectRefIds(_ elem: Element, into index: inout IdIndex) {
     case .group(let g): for c in g.children { collectRefIds(c, into: &index) }
     case .layer(let l): for c in l.children { collectRefIds(c, into: &index) }
     case .live(.transformed(let t)): collectRefIds(t.child, into: &index)
+    // An original that became an operand keeps its copies (LIVE.md).
+    case .live(.compoundShape(let cs)): for o in cs.operands { collectRefIds(o, into: &index) }
     default: break
     }
 }

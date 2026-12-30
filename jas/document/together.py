@@ -28,11 +28,12 @@ def moves_of(moved) -> dict[str, tuple[float, float]]:
     out: dict[str, tuple[float, float]] = {}
 
     def note(e, by) -> None:
-        # What a live copy can name: the element and, in a container, what is
-        # in it (an id index has no more of a live element than its own).
+        # What a live copy can name and what is moved: the element and, in a
+        # container or a compound shape, what is in it. The child of a
+        # transformed element stays where it is: its matrix is moved.
         if getattr(e, "id", None) is not None:
             out.setdefault(e.id, by)
-        children = getattr(e, "children", None)
+        children = getattr(e, "children", None) or getattr(e, "operands", None)
         if children:
             by = _inside(e.transform, *by)
             for c in children:

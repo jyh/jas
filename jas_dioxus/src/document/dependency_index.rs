@@ -16,19 +16,17 @@
 //! - `topo_order`— a deterministic topological ordering (dependencies-first) of
 //!                 the by-id graph; the only intentionally-non-sorted output
 //!
-//! ## Operands are OPAQUE to the by-id graph (locked design)
+//! ## Operands are in the by-id graph, masks only half
 //!
 //! The node walk recurses into Group/Layer children, `TransformedElem.child`,
-//! and `Mask.subtree` (for out-edges only), never into a `CompoundShape`'s
-//! operands. Per REFERENCE_GRAPH.md a compound's operands are *owned*
-//! (`children()`), and `CompoundShape::dependencies()` is `[]`. Because no
-//! render-time resolver (`id_index::collect_ref_ids`) descends into operands
-//! or `Mask.subtree`, the **targetable set** of ids is the ids found in
-//! `layers` (Group/Layer children and `TransformedElem.child`) and `symbols` —
-//! *not* operand-nested or mask-internal ids. Walking `Mask.subtree` still
-//! records out-edges of live references inside a mask (so `rdeps` and
+//! a `CompoundShape`'s operands, and `Mask.subtree` (for out-edges only).
+//! `CompoundShape::dependencies()` is `[]`: its operands are *owned*. The
+//! **targetable set** is what the render-time resolver finds
+//! (`id_index::collect_ref_ids`): the ids in `layers` and `symbols`, operands
+//! included, *not* mask-internal ids. Walking `Mask.subtree` still records
+//! out-edges of live references inside a mask (so `rdeps` and
 //! `orphaned_references` see them), while a reference whose target lives only
-//! inside an operand or a mask is **dangling** (not in `targetable`).
+//! inside a mask is **dangling** (not in `targetable`).
 //!
 //! ## Determinism
 //!
@@ -79,10 +77,10 @@ pub struct DependencyIndex {
     pub deps: BTreeMap<String, Vec<String>>,
     /// `id -> sorted list of ids that reference it` (in-edges; reverse of
     /// `deps`). Only **targetable** ids (present in the node walk) appear, so a
-    /// reference to an absent or operand-nested id contributes no `rdeps` entry.
+    /// reference to an absent or mask-internal id contributes no `rdeps` entry.
     pub rdeps: BTreeMap<String, Vec<String>>,
     /// Sorted list of *referencing* ids at least one of whose `dependencies()`
-    /// targets is not in the targetable set (absent, or operand-opaque).
+    /// targets is not in the targetable set (absent, or inside a mask).
     pub dangling: Vec<String>,
     /// Sorted, de-duplicated list of ids that lie on a cycle in the `deps`
     /// graph (a node that can reach itself). A self-target (`R -> R`) is a cycle.
@@ -126,8 +124,8 @@ fn element_dependencies(elem: &Element) -> Vec<ElementRef> {
 }
 
 /// Walk `elem` in canonical pre-order, recursing into Group/Layer children,
-/// `TransformedElem.child`, and `Mask.subtree` (`CompoundShape` operands are
-/// never entered — the operands-opaque rule). Outside masks, records every
+/// `TransformedElem.child`, a `CompoundShape`'s operands (keyed by their place
+/// after its path), and `Mask.subtree`. Outside masks, records every
 /// id-bearing element's id in `targetable` and its out-edges in `out_edges`.
 /// Inside `Mask.subtree` (`in_mask == true`), ids are NOT added to `targetable`
 /// (no render resolver resolves mask-internal ids), while live references still
@@ -191,6 +189,12 @@ fn walk(
         path.push(0);
         walk(&t.child, targetable, out_edges, path, prefix, next_inherited, in_mask);
         path.pop();
+    } else if let Element::Live(LiveVariant::CompoundShape(cs)) = elem {
+        for (i, operand) in cs.operands.iter().enumerate() {
+            path.push(i);
+            walk(operand, targetable, out_edges, path, prefix, None, in_mask);
+            path.pop();
+        }
     }
     if let Some(mask) = &elem.common().mask {
         let mask_prefix = format!("{}/mask", path_key(path, prefix));
@@ -225,11 +229,11 @@ pub fn path_key(path: &[usize], prefix: &str) -> String {
 /// no document state is mutated. See the module docs for the locked semantics.
 pub fn dependency_index(doc: &Document) -> DependencyIndex {
     // Phase 1: gather the node set (targetable ids) and raw out-edges by
-    // walking layers (Group/Layer children, TransformedElem.child, and
-    // Mask.subtree for edges only; operands stay opaque), THEN the master store
+    // walking layers (Group/Layer children, TransformedElem.child, operands,
+    // and Mask.subtree for edges only), THEN the master store
     // (SYMBOLS.md §6). Including doc.symbols puts master ids in the targetable
     // set so an instance -> master is not dangling, and rdeps[master] lists the
-    // master's instances. Masters are walked with the SAME operands-opaque
+    // master's instances. Masters are walked with the SAME
     // discipline as layers; their OWN id is targetable (a master is reached
     // only through a reference). Sorted by id first for deterministic
     // first-occurrence-wins on the (well-formed: impossible) duplicate-id case.
@@ -262,11 +266,11 @@ pub fn dependency_index(doc: &Document) -> DependencyIndex {
         for target in &sorted {
             if targetable.contains(target) {
                 // Reverse edge: only targetable ids get an `rdeps` entry, so an
-                // absent / operand-nested target contributes none.
+                // absent / mask-internal target contributes none.
                 rdeps.entry(target.clone()).or_default().push(id.clone());
             } else {
                 // Target not in the node walk -> this referencing id is dangling
-                // (absent target, or operand-nested = operands-opaque).
+                // (absent target, or inside a mask).
                 dangling.insert(id.clone());
             }
         }
@@ -308,7 +312,7 @@ pub fn dependency_index(doc: &Document) -> DependencyIndex {
 ///
 /// - **NODES** = the sorted set of all ids that are a `deps`-key OR an
 ///   `rdeps`-key (every id that is a source or a *present* target of an edge).
-///   Dangling / operand-opaque targets (referenced but not present/targetable,
+///   Dangling / mask-internal targets (referenced but not present/targetable,
 ///   i.e. they appear in `deps` values but are not nodes) are NOT nodes and
 ///   create NO topo edge.
 /// - Each node's **dependency count** = the number of its `deps` targets that
@@ -347,7 +351,7 @@ fn topo_order(
     }
 
     // Remaining dependency count per node: number of its deps targets that are
-    // themselves nodes (present). Non-node (dangling/opaque) targets are ignored.
+    // themselves nodes (present). Non-node (dangling) targets are ignored.
     let mut remaining: BTreeMap<String, usize> = BTreeMap::new();
     for node in &nodes {
         let count = deps
@@ -492,10 +496,8 @@ fn dfs_cycles(
 // reference graph the index exposes, so it lives here next to `rdeps`.
 
 /// Collect every id-bearing element id within `elem`'s subtree, recursing into
-/// **Group/Layer children, `TransformedElem.child`, and `Mask.subtree`** —
-/// the SAME walk discipline as [`walk`]: a `CompoundShape`'s operands are
-/// opaque (`Element::children()` is `None` for `Element::Live`), so an id that
-/// exists only inside an operand is not a node and is not collected. An id-less
+/// **Group/Layer children, `TransformedElem.child`, a `CompoundShape`'s
+/// operands, and `Mask.subtree`** — the SAME walk discipline as [`walk`]. An id-less
 /// referrer is collected by its [`path_key`] (`path` is `elem`'s own path), so
 /// a referrer deleted with its target is not orphaned. First occurrence of a
 /// duplicate id still inserts it (the set de-dups inherently).
@@ -515,6 +517,12 @@ fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>, path: &mut Vec<usize>
         path.push(0);
         collect_ids(&t.child, ids, path, prefix);
         path.pop();
+    } else if let Element::Live(LiveVariant::CompoundShape(cs)) = elem {
+        for (i, operand) in cs.operands.iter().enumerate() {
+            path.push(i);
+            collect_ids(operand, ids, path, prefix);
+            path.pop();
+        }
     }
     if let Some(mask) = &elem.common().mask {
         let mask_prefix = format!("{}/mask", path_key(path, prefix));
@@ -532,11 +540,11 @@ fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>, path: &mut Vec<usize>
 /// Algorithm (REFERENCE_GRAPH.md, locked semantics):
 /// 1. `deleted_ids` — the id-bearing ids within every deletion subtree.
 ///    Each path is resolved via `doc.get_element` (invalid paths skipped),
-///    then walked with the operands-opaque discipline ([`collect_ids`]); an id
-///    only inside a `CompoundShape` operand is therefore NOT a deleted target.
+///    then walked ([`collect_ids`]); an id inside a `CompoundShape` operand is
+///    a deleted target too.
 /// 2. Build `idx = dependency_index(doc)`. For each deleted target `t`, its
 ///    referrers are `idx.rdeps[t]` (only **targetable** ids ever get an rdeps
-///    entry, so an operand-nested target contributes none).
+///    entry, so a mask-internal target contributes none).
 /// 3. `orphaned = { r in rdeps[t] for all deleted t : r not in deleted_ids }` —
 ///    references whose target is being deleted but which survive the delete.
 ///
@@ -838,11 +846,10 @@ mod tests {
     }
 
     #[test]
-    fn compound_operand_id_is_opaque() {
-        // A CompoundShape with one operand carrying id="op1". The walk does NOT
-        // recurse into operands, so op1 is NOT targetable. A reference r4->op1
-        // must therefore come out DANGLING, and op1 gets NO rdeps entry. This
-        // pins the operands-opaque decision.
+    fn compound_operand_id_is_a_target() {
+        // A CompoundShape with one operand carrying id="op1". A copy of it goes
+        // on showing it (LIVE.md), so r4->op1 is NOT dangling and op1 has r4 in
+        // its rdeps.
         let op1 = rect_with_id(Some("op1"));
         let op2 = rect_with_id(None);
         let compound = Rc::new(Element::Live(LiveVariant::CompoundShape(CompoundShape {
@@ -859,16 +866,12 @@ mod tests {
         let idx = dependency_index(&doc);
 
         // The compound contributes no out-edge (dependencies() == []), so it is
-        // not in `deps`; op1 is invisible to the index entirely.
+        // not in `deps`; neither has op1 one.
         assert!(!idx.deps.contains_key("cs"));
         assert!(!idx.deps.contains_key("op1"));
-        // r4's edge to op1 is dangling because op1 is operand-nested/opaque.
         assert_eq!(idx.deps.get("r4"), Some(&vec!["op1".to_string()]));
-        assert_eq!(idx.dangling, vec!["r4".to_string()]);
-        assert!(
-            idx.rdeps.get("op1").is_none(),
-            "op1 is not targetable -> no rdeps entry"
-        );
+        assert!(idx.dangling.is_empty());
+        assert_eq!(idx.rdeps.get("op1"), Some(&vec!["r4".to_string()]));
         // The compound IS targetable (top-level layer child) but unreferenced,
         // so it has no rdeps entry either.
         assert!(idx.rdeps.get("cs").is_none());
@@ -899,7 +902,26 @@ mod tests {
     }
 
     #[test]
-    fn group_children_are_walked_but_operands_are_not() {
+    fn references_in_operands_are_found() {
+        // A copy that is an operand depends on its original; one without an id
+        // goes by its place in the compound.
+        let idless = Rc::new(Element::Live(LiveVariant::Reference(ReferenceElem::new(
+            ElementRef("a".to_string()), CommonProps::default()))));
+        let compound = Rc::new(Element::Live(LiveVariant::CompoundShape(CompoundShape {
+            operation: CompoundOperation::Union,
+            operands: vec![reference("r1", "a"), idless],
+            fill: None,
+            stroke: None,
+            common: CommonProps::default(),
+        })));
+        let doc = doc_with_layer(vec![rect_with_id(Some("a")), compound]);
+        assert_eq!(dependency_index(&doc).rdeps.get("a"), Some(&strs(&["/0/1/1", "r1"])));
+        assert_eq!(orphaned_references(&doc, &[vec![0, 0]]), strs(&["/0/1/1", "r1"]));
+        assert!(orphaned_references(&doc, &[vec![0, 0], vec![0, 1]]).is_empty());
+    }
+
+    #[test]
+    fn group_children_are_walked() {
         use crate::geometry::element::GroupElem;
         // A group nesting a reference proves the walk recurses into Group/Layer.
         let inner_ref = reference("g_ref", "a");
@@ -1064,11 +1086,9 @@ mod tests {
     }
 
     #[test]
-    fn orphaned_compound_operand_target_is_not_orphaned_by_delete() {
-        // op1 lives only inside a CompoundShape operand (operand-opaque), so it
-        // is never a targetable node and r4 -> op1 is already dangling, not
-        // orphaned-by-this-delete. Deleting the compound `cs` (no rdeps of its
-        // own) therefore orphans nothing.
+    fn orphaned_copy_of_an_operand_when_its_compound_goes() {
+        // op1 is an operand of `cs` and r4 shows it: with the compound it is
+        // gone, and jas asks first.
         let op1 = rect_with_id(Some("op1"));
         let op2 = rect_with_id(None);
         let compound = Rc::new(Element::Live(LiveVariant::CompoundShape(CompoundShape {
@@ -1082,7 +1102,7 @@ mod tests {
             },
         })));
         let doc = doc_with_layer(vec![compound, reference("r4", "op1")]);
-        assert!(orphaned_references(&doc, &[vec![0, 0]]).is_empty());
+        assert_eq!(orphaned_references(&doc, &[vec![0, 0]]), strs(&["r4"]));
     }
 
     #[test]
@@ -1324,8 +1344,8 @@ mod tests {
     fn topo_order_worked_example_matches_locked_spec() {
         // The cross-language fixture graph (REFERENCE_GRAPH.md §8 worked
         // example): deps c1<->c2, r1->a, r2->a, r3->ghost, r4->op1; nodes are
-        // {a,c1,c2,r1,r2,r3,r4} (ghost/op1 are non-nodes). Expected sequence:
-        // ready {a,r3,r4} sorted -> a,r3,r4 frees r1,r2 -> r1,r2; cycle c1,c2 trail.
+        // {a,c1,c2,op1,r1,r2,r3,r4} (ghost is a non-node). Expected sequence:
+        // ready {a,op1,r3} sorted frees r1,r2,r4 -> r1,r2,r4; cycle c1,c2 trail.
         let op1 = rect_with_id(Some("op1"));
         let op2 = rect_with_id(None);
         let compound = Rc::new(Element::Live(LiveVariant::CompoundShape(CompoundShape {
@@ -1351,7 +1371,7 @@ mod tests {
         let idx = dependency_index(&doc);
         assert_eq!(
             idx.topo_order,
-            vec!["a", "r3", "r4", "r1", "r2", "c1", "c2"]
+            vec!["a", "op1", "r3", "r1", "r2", "r4", "c1", "c2"]
                 .into_iter()
                 .map(String::from)
                 .collect::<Vec<_>>()
