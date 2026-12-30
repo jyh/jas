@@ -1139,6 +1139,25 @@ mod revert_tests {
         doc
     }
 
+    /// Ctrl+S, the menu and the question on closing all save through
+    /// [`save_active_document`]. Until 2026-12-30 Ctrl+S left the old version
+    /// for Revert, which then went back to before that save.
+    #[test]
+    fn a_save_is_the_version_revert_returns_to() {
+        let mut st = tab_with_saved(Some("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+        let layer = |st: &mut AppState, n: usize| st.tab_mut().unwrap().model.with_txn(|m| {
+            let mut doc = m.document().clone();
+            doc.layers = vec![crate::document::document::Document::default().layers[0].clone(); n];
+            m.set_document(doc);
+        });
+        layer(&mut st, 2);
+        assert!(save_active_document(&mut st));
+        assert!(!st.tab().unwrap().model.is_modified());
+        layer(&mut st, 3);
+        assert!(apply_revert(&mut st));
+        assert_eq!(st.tab().unwrap().model.document().layers.len(), 2, "as it was saved, not as it was opened");
+    }
+
     fn tab_with_saved(saved: Option<&str>) -> AppState {
         let mut st = AppState::new();
         st.tabs.clear();

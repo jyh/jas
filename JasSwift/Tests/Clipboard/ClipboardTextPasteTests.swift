@@ -63,7 +63,7 @@ import Foundation
             return
         }
         #expect(t.content == "hello from another app")
-        #expect(t.x == 24 && t.y == 40, "text landed at (\(t.x), \(t.y)), expected (24, 40)")
+        #expect(t.x == 24 && t.y == 27.2, "text landed at (\(t.x), \(t.y)), expected (24, 27.2)")
         #expect(model.document.selection == [ElementSelection.all([0, 1])],
                 "the pasted text must be the selection")
     }
@@ -175,7 +175,7 @@ import Foundation
             return
         }
         #expect(t.content == "a note")
-        #expect(t.x == 24 && t.y == 40)
+        #expect(t.x == 24 && t.y == 27.2)
     }
 
     /// A LOCKED ACTIVE LAYER refuses a text paste — driven THROUGH THE REAL
@@ -234,7 +234,7 @@ import Foundation
             Issue.record("expected a Text element in the last layer")
             return
         }
-        #expect(t.x == 0 && t.y == 16)
+        #expect(t.x == 0 && t.y == 3.2)
     }
 
     /// An UNREADABLE pasteboard (nil, not the empty string) is the other half of

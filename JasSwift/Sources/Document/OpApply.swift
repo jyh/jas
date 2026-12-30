@@ -1790,11 +1790,11 @@ public func clipboardTextIsSvg(_ text: String) -> Bool {
 
 /// Paste a non-SVG clipboard payload as a Text element in the ACTIVE layer.
 ///
-/// The element sits at `(offset, offset + 16)` — the baseline is one 16pt line
-/// below the paste origin, so `paste_in_place` puts it at `(0, 16)` — and takes
-/// every other parameter's default. It carries NO FILL (SVG's implicit black);
-/// that is pinned rather than invented, and banked in LAYER_STRUCTURE.md rather
-/// than decided here.
+/// The first baseline is one 16pt line below the paste origin; `y` is the top,
+/// 0.8 of the size above it, so `(offset, offset + 3.2)`, and `paste_in_place`
+/// puts it at `(0, 3.2)`. The fill is black, as a text without a fill is not
+/// painted (until 2026-12-30 it had none, and nothing was seen); every other
+/// parameter is the default. Mirrors Rust `paste_text_element_into`.
 ///
 /// **FIELD-PRESERVING, and that is a REPAIR.** This body used to rebuild the
 /// target as `Layer(name:children:opacity:transform:)` — a hand-written
@@ -1813,7 +1813,8 @@ private func pasteTextElementInto(_ doc: Document, text: String, offset: Double)
     var layers = doc.layers
     var target = layers[active]
     let at = target.children.count
-    target.children.append(.text(Text(x: offset, y: offset + 16.0, content: normalizeTextLineBreaks(text))))
+    target.children.append(.text(Text(x: offset, y: offset + 3.2, content: normalizeTextLineBreaks(text),
+                                      fill: Fill(color: .black))))
     layers[active] = target
     // `replacing(...)` so artboards / artboardOptions / documentSetup /
     // printPreferences survive — the designated initializer's empty defaults

@@ -89,8 +89,6 @@ While a search or a filter is on, rows can be selected and changed as always, bu
 | square | plain | selects the element on the canvas |
 | square | Cmd | adds it to the selection of elements, or takes it out |
 
-> **Not so yet (bug 18).** A press with the right button on one of several selected rows makes it the only one. Delete Selection, Duplicate and the others in the context menu then do that one row.
-
 **A Shift range over a collapsed container** takes only the rows that are shown. It changes nothing when the last member of the row selection is not among them. The action `layers_panel_select` with `modifier` `shift`, called by a script of the YAML, differs: it takes in everything that the collapsed containers in the range hold, and leaves nothing selected when one end of the range is itself hidden in a collapsed container.
 
 *Example.* A layer has from bottom to top a, the group G with b and c, and e. e is selected, then Shift and a: e, G, c, b, a, in this order.
@@ -195,13 +193,11 @@ By the action itself, without the menu's guard, rows of different containers can
 
 Every selected element gets a copy directly above it, with the same name and everything in it but without ids. The row selection and the selection of elements stay with the originals. A duplicated layer is a new top layer.
 
-Which rows are copied does not depend on the order in which they were selected. *Example.* A layer holds a, G, e, and a and e are selected: a, a, G, e, e. (Not so yet: bug 4, under *Deleting*.)
+Which rows are copied does not depend on the order in which they were selected. *Example.* A layer holds a, G, e, and a and e are selected: a, a, G, e, e.
 
 ### Deleting
 
 Exactly the selected elements go, whatever the order in which their rows were selected.
-
-> **Not so yet (bug 4).** Delete, Duplicate and Flatten work off the row selection from its last member to its first, each at the path that it had at the beginning. That comes out right only when the list runs from the undermost row to the topmost. A Shift click makes the other order: of a to f, a click on b and a Shift click on d make Delete remove b, d and f, and a, c, e are left.
 
 - A container goes with all it holds. A selected row inside another selected one makes no difference.
 - When elements elsewhere refer by id to what would go, the panel asks first (DIALOGS.md, *Questions before something is lost*). Delete then does the same; Cancel changes nothing.
@@ -214,7 +210,7 @@ A new layer, named as above (the names are counted before anything moves), is pu
 
 ### Flatten Artwork
 
-Each selected **group** is dissolved: its children take its place, in their order. **Only this one level:** groups inside it stay, unless they are selected too. If a group and a group in it are both selected, both are dissolved, whichever was selected first (not so yet: bug 4, above; if the inner one was selected first, it stays). Selected layers and leaves are not changed, not even the groups in a selected layer. The group's transform goes over to the children; what becomes of its opacity, mode and mask, and that jas says what is lost, is told in EDITING.md, *Ungrouping* (not so yet: they are lost without a word). A locked group stays (not so yet: EDITING.md, *Locked elements*). Afterwards the row selection is empty. If no group was selected there is no undo step.
+Each selected **group** is dissolved: its children take its place, in their order. **Only this one level:** groups inside it stay, unless they are selected too. If a group and a group in it are both selected, both are dissolved, whichever was selected first. Selected layers and leaves are not changed, not even the groups in a selected layer. The group's transform goes over to the children; what becomes of its opacity, mode and mask, and that jas says what is lost, is told in EDITING.md, *Ungrouping* (not so yet: they are lost without a word). A locked group stays (not so yet: EDITING.md, *Locked elements*). Afterwards the row selection is empty. If no group was selected there is no undo step.
 
 ## Dragging rows
 

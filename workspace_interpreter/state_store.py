@@ -2160,6 +2160,8 @@ class StateStore:
                 "new_layer_insert_index": 0,
                 "layers_panel_selection_count": len(showing),
                 "layers_panel_selection_showing": showing,
+                "layers_panel_selection_in_order": sorted(
+                    (p for p in showing if _row_path(p) is not None), key=_row_path),
                 # No document: nothing can be stranded (row 327).
                 "layers_panel_selection_orphan_count": 0,
                 # No document: no item is a container, none is a group, and none is groupable.
@@ -2256,6 +2258,8 @@ class StateStore:
             "new_layer_insert_index": insert_idx,
             "layers_panel_selection_count": len(showing),
             "layers_panel_selection_showing": showing,
+            "layers_panel_selection_in_order": sorted(
+                (p for p in showing if _row_path(p) is not None), key=_row_path),
             "layers_panel_selection_is_container": layers_panel_selection_is_container,
             "layers_panel_selection_has_group": layers_panel_selection_has_group,
             "layers_panel_selection_groupable": layers_panel_selection_groupable,

@@ -18,6 +18,7 @@ runtime_contexts:
       view_offset_y: 0.0
       layers_panel_selection_count: 0
       layers_panel_selection_showing: []
+      layers_panel_selection_in_order: []
       layers_panel_selection_is_container: false
       layers_panel_selection_has_group: false
       layers_panel_selection_groupable: false
@@ -122,6 +123,13 @@ runtime_contexts:
           layers_panel_selection_* fact here is about these: nobody deletes a
           row that they do not see. The hidden rows stay selected, and show it
           again when the search is cleared.
+      layers_panel_selection_in_order:
+        type: list
+        description: >
+          The same rows in document order, a container before what it holds
+          and a lower element before a higher one, whatever the order in which
+          they were selected. A command that changes the tree row by row walks
+          this backwards, so that no row it still has to do has moved.
       layers_panel_selection_is_container:
         type: bool
         description: "True when the sole selected layer item is a container (group or layer); a Transformed wrapper stays false until isolating one has a design of its own"

@@ -2124,7 +2124,8 @@ actions:
       panel it acts on the selected rows that are showing
       (active_document.layers_panel_selection_showing): a row that a search or
       a type filter hides stays in the document. Iterates in reverse path
-      order to keep indices valid across deletions. The delete is
+      order (layers_panel_selection_in_order, not the order of the clicks) to
+      keep indices valid across deletions. The delete is
       reference-aware (warn, then orphan), as delete_selection is on the
       canvas: when deleting the panel selection would leave one or more
       live instances pointing at a deleted target
@@ -2152,7 +2153,7 @@ actions:
           else:
             - snapshot
             - foreach:
-                source: "reverse(active_document.layers_panel_selection_showing)"
+                source: "reverse(active_document.layers_panel_selection_in_order)"
                 as: p
               do:
                 - doc.delete_at: p
@@ -2178,7 +2179,7 @@ actions:
     effects:
       - snapshot
       - foreach:
-          source: "reverse(active_document.layers_panel_selection_showing)"
+          source: "reverse(active_document.layers_panel_selection_in_order)"
           as: p
         do:
           - doc.delete_at: p
@@ -2197,7 +2198,7 @@ actions:
     effects:
       - snapshot
       - foreach:
-          source: "reverse(active_document.layers_panel_selection_showing)"
+          source: "reverse(active_document.layers_panel_selection_in_order)"
           as: p
         do:
           - doc.clone_at: p
@@ -2236,7 +2237,7 @@ actions:
     effects:
       - snapshot
       - foreach:
-          source: "reverse(active_document.layers_panel_selection_showing)"
+          source: "reverse(active_document.layers_panel_selection_in_order)"
           as: p
         do:
           - doc.unpack_group_at: p

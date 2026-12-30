@@ -2173,11 +2173,12 @@ def normalize_text_line_breaks(text: str) -> str:
 
 def _paste_text_element_into(doc, text: str, offset: float):
     """A non-SVG payload as a Text element in the ACTIVE layer at ``(offset,
-    offset + 16)``, every other field at its default and NO fill. A locked
-    active layer refuses (section 15). Mirrors Rust
+    offset + 3.2)``, its first baseline one 16pt line below the place, with a
+    black fill and every other field at its default. A locked active layer
+    refuses (section 15). Mirrors Rust
     ``paste_text_element_into``."""
     from document.document import ElementSelection
-    from geometry.element import Text
+    from geometry.element import Fill, RgbColor, Text
     active = _active_paste_target(doc)
     if active is None:
         return None
@@ -2185,7 +2186,8 @@ def _paste_text_element_into(doc, text: str, offset: float):
     at = len(layer.children)
     layer = dataclasses.replace(
         layer, children=layer.children + (
-            Text(x=offset, y=offset + 16.0, content=normalize_text_line_breaks(text)),))
+            Text(x=offset, y=offset + 3.2, content=normalize_text_line_breaks(text),
+                 fill=Fill(color=RgbColor(0.0, 0.0, 0.0))),))
     from document.keep_place import keep_place
     new_doc = dataclasses.replace(
         doc, layers=doc.layers[:active] + (layer,) + doc.layers[active + 1:],

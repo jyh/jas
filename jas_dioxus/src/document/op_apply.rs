@@ -2113,11 +2113,11 @@ pub fn clipboard_text_is_svg(text: &str) -> bool {
 
 /// Paste a non-SVG clipboard payload as a Text element in the ACTIVE layer.
 ///
-/// Swift's canon verbatim: the element sits at `(offset, offset + 16)` — the
-/// baseline is one 16pt line below the paste origin, so `paste_in_place` puts
-/// it at `(0, 16)` — and takes every other parameter's default. It carries NO
-/// FILL (SVG's implicit black); that is pinned rather than invented, and
-/// banked in LAYER_STRUCTURE.md rather than decided here.
+/// The first baseline is one 16pt line below the paste origin; `y` is the top,
+/// 0.8 of the size above it, so `(offset, offset + 3.2)`, and `paste_in_place`
+/// puts it at `(0, 3.2)`. The fill is black, as a text without a fill is not
+/// painted (until 2026-12-30 it had none, and nothing was seen); every other
+/// parameter is the default.
 ///
 /// Field-preserving by construction: it mutates the target layer through
 /// `children_mut()` and never rebuilds it from a field list, which is the shape
@@ -2133,13 +2133,13 @@ fn paste_text_element_into(
     offset: f64,
 ) -> Option<crate::document::document::Document> {
     use crate::document::document::ElementSelection;
-    use crate::geometry::element::{CommonProps, Element, TextElem};
+    use crate::geometry::element::{Color, CommonProps, Element, Fill, TextElem};
     let active = active_paste_target(doc)?;
     let mut new_doc = doc.clone();
     let normalized = crate::geometry::tspan::normalize_text_line_breaks(text);
     let elem = Element::Text(TextElem::from_string(
         offset,
-        offset + 16.0,
+        offset + 3.2,
         normalized.into_owned(),
         "sans-serif",
         16.0,
@@ -2148,7 +2148,7 @@ fn paste_text_element_into(
         "none",
         0.0,
         0.0,
-        None,
+        Some(Fill::new(Color::BLACK)),
         None,
         CommonProps::default(),
     ));
@@ -4437,7 +4437,7 @@ mod paste_layer_structure_tests {
         match &*l.children[1] {
             Element::Text(t) => {
                 assert_eq!(t.content(), "a note");
-                assert_eq!((t.x, t.y), (24.0, 40.0), "text baseline is offset + 16");
+                assert_eq!((t.x, t.y), (24.0, 27.2), "the first baseline is offset + 16, and y the top, 12.8 above it");
             }
             other => panic!("expected a Text element, got {other:?}"),
         }
@@ -4505,7 +4505,7 @@ mod paste_layer_structure_tests {
         assert_eq!(out.selection[0].path, vec![1, 0], "clamped to the last layer");
         match &out.layers[1] {
             Element::Layer(l) => match &*l.children[0] {
-                Element::Text(t) => assert_eq!((t.x, t.y), (0.0, 16.0)),
+                Element::Text(t) => assert_eq!((t.x, t.y), (0.0, 3.2)),
                 other => panic!("expected a Text element, got {other:?}"),
             },
             other => panic!("expected a Layer, got {other:?}"),

@@ -173,6 +173,7 @@ public func buildActiveDocumentView(
             "new_layer_insert_index": 0,
             "layers_panel_selection_count": 0,
             "layers_panel_selection_showing": [Any](),
+            "layers_panel_selection_in_order": [Any](),
             "layers_panel_selection_is_container": false,
             "layers_panel_selection_has_group": false,
             "layers_panel_selection_groupable": false,
@@ -392,6 +393,8 @@ public func buildActiveDocumentView(
         "new_layer_insert_index": newLayerInsertIndex,
         "layers_panel_selection_count": layersPanelSelection.count,
         "layers_panel_selection_showing": layersPanelSelection.map { ["__path__": $0] },
+        "layers_panel_selection_in_order": layersPanelSelection
+            .sorted { $0.lexicographicallyPrecedes($1) }.map { ["__path__": $0] },
         "layers_panel_selection_is_container": layersPanelSelectionIsContainer,
         "layers_panel_selection_has_group": layersPanelSelectionHasGroup,
         "layers_panel_selection_groupable": layersPanelSelectionGroupable,
