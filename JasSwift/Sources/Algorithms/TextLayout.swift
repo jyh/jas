@@ -1411,9 +1411,9 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
             // Blanks at the end of a stretched last line are trailing spaces too:
             // the items from here on take no room.
             var wordsEnd = to
-            if stretched, isLast,
-               let box = (from..<to).last(where: { if case .box = items[$0] { return true } else { return false } }) {
-                wordsEnd = box + 1
+            if stretched, isLast {
+                let box = (from..<to).last { if case .box = items[$0] { return true } else { return false } }
+                wordsEnd = box.map { $0 + 1 } ?? from
             }
             var hung = 0.0
             let (first, end) = (items[from].charIdx, items[wordsEnd].charIdx)

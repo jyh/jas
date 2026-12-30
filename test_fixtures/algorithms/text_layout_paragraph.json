@@ -3082,6 +3082,46 @@
       }
     },
     {
+      "name": "justify_all_nothing_but_blanks",
+      "content": "   ",
+      "max_width": 70.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 3,
+          "text_align": "justify",
+          "hanging_punctuation": true,
+          "last_line_align": "justify"
+        }
+      ],
+      "expected": {
+        "char_count": 3,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "right": 0.0,
+            "x": 0.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "right": 0.0,
+            "x": 0.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "right": 0.0,
+            "x": 0.0
+          }
+        ],
+        "line_count": 1
+      }
+    },
+    {
       "name": "justify_all_one_word_stays_at_the_left",
       "content": "\"abcd,",
       "max_width": 90.0,

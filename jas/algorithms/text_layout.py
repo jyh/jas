@@ -1120,7 +1120,7 @@ def layout_with_paragraphs(
             if seg.hanging_punctuation:
                 # Justify is treated like Left/Center for left-edge
                 # hangs. A stretched line has been made as much wider as
-                # hangs at its two sides (`_justify_layout`), so moving it
+                # hangs at its two sides (`_justify_layout_segment`), so moving it
                 # to the left lets the right side hang too.
                 allow_left = seg.text_align in (
                     TextAlign.LEFT, TextAlign.CENTER, TextAlign.JUSTIFY)
@@ -1650,7 +1650,7 @@ def _justify_layout_segment(
             words_end = to_
             if stretched and is_last:
                 boxes = [ii for ii in range(from_, to_) if isinstance(items[ii], KPBox)]
-                words_end = boxes[-1] + 1 if boxes else to_
+                words_end = boxes[-1] + 1 if boxes else from_
             hung = 0.0
             first, end = items[from_].char_idx, items[words_end].char_idx
             if seg.hanging_punctuation and stretched and first < end:

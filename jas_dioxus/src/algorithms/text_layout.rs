@@ -1517,7 +1517,7 @@ fn justify_layout(
             // Blanks at the end of a stretched last line are trailing spaces too:
             // the items from here on take no room.
             let words_end = if stretched && is_last {
-                (from..to).rev().find(|&ii| matches!(items[ii], Item::Box { .. })).map_or(to, |ii| ii + 1)
+                (from..to).rev().find(|&ii| matches!(items[ii], Item::Box { .. })).map_or(from, |ii| ii + 1)
             } else {
                 to
             };
