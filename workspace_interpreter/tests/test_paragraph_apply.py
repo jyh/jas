@@ -457,6 +457,36 @@ def test_live_values_and_apply_field_guard():
 # ── Shipped effect verbs: toggle_paragraph_field & reset_paragraph_panel ─────
 
 
+def test_the_paragraph_dialogs_preview_shows_what_they_would_write_and_cancel_puts_it_back():
+    """Preview, while it is ticked, writes the open dialog's fields to the
+    selected wrappers with no undo step; a field at its default is left out;
+    unticked, and after Cancel, the document is the one it opened on."""
+    from geometry.test_json import document_to_test_json
+    from workspace_interpreter.effects import run_effects
+    from workspace_interpreter.loader import load_workspace
+    from workspace_interpreter.state_store import StateStore
+    ws = load_workspace(os.path.dirname(WORKSPACE_JSON))
+    for dialog, key, attr, value in (("paragraph_hyphenation", "hyphenate_min_word", "jas_hyphenate_min_word", 9),
+                                     ("paragraph_justification", "word_spacing_min", "jas_word_spacing_min", 70)):
+        store = StateStore(document=json.loads(document_to_test_json(_text_doc(area=True))))
+        before = store._held_model().document.layers
+        def run(effects):
+            run_effects(effects, {}, store, actions=ws["actions"], dialogs=ws["dialogs"], diagnostics=[])
+        run([{"open_dialog": {"id": dialog}}])
+        run([{"set": {f"dialog.{key}": value}}])
+        assert store._held_model().document.layers == before, "Preview is not ticked"
+        run([{"set": {"dialog.preview": "true"}}])
+        w = _wrapper_of(store._held_model().document)
+        assert getattr(w, attr) == value
+        assert w.jas_hyphenate_min_before is None and w.jas_letter_spacing_min is None, "a default is left out"
+        assert not store._held_model().can_undo
+        run([{"set": {"dialog.preview": "false"}}])
+        assert store._held_model().document.layers == before
+        run([{"set": {"dialog.preview": "true"}}, {"close_dialog": None}])
+        assert store._held_model().document.layers == before
+        assert not store._held_model().can_undo
+
+
 def test_toggle_paragraph_field_and_reset_paragraph_panel_effects():
     from geometry.test_json import document_to_test_json
     from workspace_interpreter.effects import run_effects

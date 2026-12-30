@@ -362,6 +362,8 @@ pub fn document_facts(model: &Model) -> Map<String, Value> {
     m.insert("is_modified".into(), model.is_modified().into());
     m.insert("selection_has_compound_shape".into(),
              crate::interpreter::boolean_host::selection_has_compound_shape(model.document()).into());
+    m.insert("selection_is_only_text".into(),
+             crate::interpreter::document_views::selection_is_only_text(model.document()).into());
     let (has_brushed, single_brushed) =
         crate::interpreter::document_views::brushed_stroke_facts(model.document());
     m.insert("selection_has_brushed_stroke".into(), has_brushed.into());
@@ -1076,6 +1078,23 @@ mod tests {
         assert_eq!(read(&m), Value::from(0), "an unreferenced rect");
         Controller::select_element(&mut m, &vec![0, 0]);
         assert_eq!(read(&m), Value::from(1), "the referenced rect");
+    }
+
+    /// The Gradient panel's controls are disabled while only texts are
+    /// selected (PANELS.md): the engine's scope says when that is.
+    #[test]
+    fn the_engine_scope_says_when_only_texts_are_selected() {
+        use crate::document::document::ElementSelection;
+        let read = |selected: &[usize]| {
+            let mut doc = crate::geometry::svg::svg_to_document(
+                r#"<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="20">T</text><rect width="9" height="9"/></svg>"#);
+            doc.selection = selected.iter().map(|i| ElementSelection::all(vec![0, *i])).collect();
+            engine_scope(&PanelState::default(), &StateStore::new(), &Model::new(doc, None), "gradient_panel_content")
+                ["active_document"]["selection_is_only_text"].clone()
+        };
+        assert_eq!(read(&[0]), Value::Bool(true), "a text");
+        assert_eq!(read(&[0, 1]), Value::Bool(false), "a text and a rectangle");
+        assert_eq!(read(&[]), Value::Bool(false), "nothing");
     }
 
     /// W2b-18. The engine's scope answers the Brushes panel's two gates from

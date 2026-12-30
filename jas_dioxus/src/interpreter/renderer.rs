@@ -2195,6 +2195,7 @@ pub(crate) fn build_active_document_view(
                 m.insert(k.to_string(), serde_json::Value::Bool(v));
             }
             // The Brushes panel's two gates (W2b-18): nothing is selected.
+            m.insert("selection_is_only_text".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_has_brushed_stroke".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_is_single_brushed_stroke".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_brush_library".to_string(), serde_json::Value::Null);
@@ -7989,7 +7990,10 @@ fn render_gradient_tile(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -
         .and_then(|g| gradient_css_background(&g))
         .unwrap_or_else(|| "#888".to_string());
 
-    let on_click = build_click_handler(el, ctx, rctx);
+    let disabled = el.get("bind").and_then(|b| b.get("disabled")).and_then(|v| v.as_str())
+        .is_some_and(|e| expr::eval(e, ctx).to_bool());
+    let on_click = if disabled { None } else { build_click_handler(el, ctx, rctx) };
+    let (cursor, dim) = if disabled { ("default", "opacity:0.4;") } else { ("pointer", "opacity:1;") };
 
     let data_bind = gradient_expr.map(|s| s.to_string()).unwrap_or_default();
 
@@ -8000,8 +8004,9 @@ fn render_gradient_tile(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -
             "aria-label": ax_name.clone(),
             class: "jas-gradient-tile",
             "data-type": "gradient-tile",
+            "aria-disabled": disabled.then_some("true"),
             "data-bind-gradient": "{data_bind}",
-            style: "width:{sz}px;height:{sz}px;background:{bg};border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);box-sizing:border-box;cursor:pointer;",
+            style: "width:{sz}px;height:{sz}px;background:{bg};border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);box-sizing:border-box;cursor:{cursor};{dim}",
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
         }
     }
@@ -21098,6 +21103,42 @@ mod tile_and_cell_tests {
         for (name, px) in [("small", 16), ("medium", 32), ("large", 64)] {
             let ctx = json!({"panel": {"thumbnail_size": name}});
             assert_eq!((gradient_tile_px(&tiles[0], &ctx), swatch_px(&swatches[0], &ctx)), (px, px as u64), "{name}");
+        }
+    }
+
+    /// PANELS.md, Gradient: while nothing but texts is selected, alone or in
+    /// groups, the type buttons, the fields and the tiles are disabled.
+    #[test]
+    fn the_gradient_controls_are_disabled_while_only_texts_are_selected() {
+        const T: &str = r#"<text x="0" y="20">T</text>"#;
+        const P: &str = r#"<text><textPath path="M0,0 L50,0">P</textPath></text>"#;
+        const R: &str = r#"<rect width="9" height="9"/>"#;
+        const IDS: [&str; 8] = ["grad_linear_button", "grad_radial_button", "grad_angle_combo", "grad_aspect_combo",
+            "grad_method_dropdown", "grad_dither_checkbox", "grad_stop_opacity_combo", "grad_stop_location_combo"];
+        let widgets = shipped(&|v| v["type"] == "gradient_tile" || v["id"].as_str().is_some_and(|i| IDS.contains(&i)));
+        assert_eq!(widgets.len(), 9, "the eight controls and the tile");
+        for (name, body, selected, only) in [
+            ("a text", T.to_string(), vec![0], true),
+            ("a text on a path", P.to_string(), vec![0], true),
+            ("both", format!("{T}{P}"), vec![0, 1], true),
+            ("a group of texts", format!("<g>{T}<g>{P}</g></g>"), vec![0], true),
+            ("a text and a rectangle", format!("{T}{R}"), vec![0, 1], false),
+            ("a group of a text and a rectangle", format!("<g>{T}{R}</g>"), vec![0], false),
+            ("a rectangle beside a text", format!("{T}{R}"), vec![1], false),
+            ("nothing", T.to_string(), vec![], false),
+        ] {
+            let mut doc = crate::geometry::svg::svg_to_document(
+                &format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"><g inkscape:groupmode="layer">{body}</g></svg>"#));
+            doc.selection = selected.into_iter().map(|i| crate::document::document::ElementSelection::all(vec![0, i])).collect();
+            let mut st = crate::workspace::app_state::AppState::new();
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+            st.active_tab = 0;
+            st.tabs[0].model.set_document_for_test(doc);
+            let ctx = json!({"active_document": super::build_active_document_view(&st), "panel": {"selected_stop_index": 0}});
+            for w in &widgets {
+                let disabled = w["bind"]["disabled"].as_str().expect("a disabled bind");
+                assert_eq!(crate::interpreter::expr::eval(disabled, &ctx).to_bool(), only, "{name}: {}", w["id"]);
+            }
         }
     }
 

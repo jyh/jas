@@ -23,6 +23,22 @@ pub fn brushed_stroke_facts(doc: &Document) -> (bool, bool) {
     (brushed > 0, doc.selection.len() == 1 && brushed == 1)
 }
 
+/// `active_document.selection_is_only_text` (runtime_contexts.yaml): something
+/// is selected and every leaf of it, at any depth, is a text or a text on a
+/// path, which take no gradient. An empty group has no leaf, and a stale
+/// selection path counts as nothing.
+pub fn selection_is_only_text(doc: &Document) -> bool {
+    let (mut texts, mut others) = (0, 0);
+    for es in &doc.selection {
+        let Some(elem) = doc.get_element(&es.path) else { continue };
+        crate::geometry::element::for_each_paintable(elem, &mut |leaf| match leaf {
+            Element::Text(_) | Element::TextPath(_) => texts += 1,
+            _ => others += 1,
+        });
+    }
+    texts > 0 && others == 0
+}
+
 /// The sole selected brushed stroke's brush id split at its first `/` into
 /// `(selection_brush_library, selection_brush_slug)` (`runtime_contexts.yaml`),
 /// both `None` unless `selection_is_single_brushed_stroke` is true and the id
@@ -1044,6 +1060,7 @@ pub fn active_document_view(
     // object is already at the macro recursion ceiling, so the symbols
     // list is attached here (SYMBOLS.md §8).
     if let serde_json::Value::Object(m) = &mut view {
+        m.insert("selection_is_only_text".to_string(), selection_is_only_text(doc).into());
         m.insert("selection_has_brushed_stroke".to_string(), has_brushed_stroke.into());
         m.insert("selection_is_single_brushed_stroke".to_string(), single_brushed_stroke.into());
         m.insert("selection_brush_library".to_string(), brush_lib.into());

@@ -229,6 +229,7 @@ In every case a file `<id>.json`, the library as indented JSON, is handed to the
 | `doc.create_artboard`, `doc.duplicate_artboard`, `doc.delete_artboard_by_id`, `doc.set_artboard_field: {id, field, value}`, `doc.set_artboard_options_field: {field, value}`, `doc.move_artboards_up`, `doc.move_artboards_down` | see ARTBOARDS_PRINT.md |
 | `doc.set_document_setup_field`, `doc.set_print_preferences_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_graphics_field`, `doc.set_color_management_field`, `doc.set_advanced_field`: `{field, value}`, and `doc.set_output_ink_field: {index, field, value}` | one field of the document's print settings; `field` is written plainly. An unknown field or a value of the wrong type does nothing (see ARTBOARDS_PRINT.md) |
 | `doc.preview.capture`, `doc.preview.restore`, `doc.preview.clear` | keep the document as it is now, put it back, forget it. Without a kept document, putting back does nothing |
+| `doc.paragraph_dialog.preview` | show what OK in the dialog it names, `paragraph_justification` or `paragraph_hyphenation`, would write, without an undo step |
 | `align_…`, `distribute_…`, `reset_align_panel` | see ALIGN.md |
 | `boolean_…`, `repeat_boolean_operation`, `reset_boolean_panel`, `make_compound_shape`, `release_compound_shape`, `expand_compound_shape`, `release_transform` | see BOOLEAN.md and LIVE.md; the value beside them (`true`) means nothing |
 | `reset_paragraph_panel`, `toggle_paragraph_field: field` | see TEXT_PANELS.md |

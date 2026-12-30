@@ -676,11 +676,29 @@
     },
     "paragraph_hyphenation_confirm": {
       "class": "ui-state",
-      "doc_verbs": []
+      "doc_verbs": [
+        "doc.preview.clear"
+      ]
+    },
+    "paragraph_hyphenation_preview": {
+      "class": "preview",
+      "doc_verbs": [
+        "doc.paragraph_dialog.preview",
+        "doc.preview.restore"
+      ]
     },
     "paragraph_justification_confirm": {
       "class": "ui-state",
-      "doc_verbs": []
+      "doc_verbs": [
+        "doc.preview.clear"
+      ]
+    },
+    "paragraph_justification_preview": {
+      "class": "preview",
+      "doc_verbs": [
+        "doc.paragraph_dialog.preview",
+        "doc.preview.restore"
+      ]
     },
     "paste": {
       "class": "journaling",
@@ -1378,6 +1396,7 @@
       "doc.move_artboards_up",
       "doc.new_symbol",
       "doc.op",
+      "doc.paragraph_dialog.preview",
       "doc.paste",
       "doc.place_concept_instance",
       "doc.place_instance",
@@ -1416,7 +1435,7 @@
       "doc-direct": 5,
       "journaling": 70,
       "native-intercept": 1,
-      "preview": 3,
+      "preview": 5,
       "tool-lifecycle": 1,
       "ui-state": 185,
       "view": 6
@@ -1478,7 +1497,7 @@
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 270,
+    "total_actions": 272,
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",
@@ -1523,6 +1542,7 @@
       "never": [
         "doc.clone_at",
         "doc.create_layer",
+        "doc.paragraph_dialog.preview",
         "doc.preview.clear",
         "doc.preview.restore",
         "doc.set",

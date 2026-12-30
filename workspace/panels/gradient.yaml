@@ -247,7 +247,7 @@ content:
       do:
         type: gradient_tile
         summary: "{{g.name}}"
-        bind: { gradient: "g" }
+        bind: { gradient: "g", disabled: "active_document.selection_is_only_text" }
         size: "{{panel.thumbnail_size}}"
         behavior:
           - event: click
@@ -288,7 +288,7 @@ content:
                       type: icon_button
                       summary: "Linear"
                       icon: gradient_linear
-                      bind: { checked: "panel.type == 'linear'" }
+                      bind: { checked: "panel.type == 'linear'", disabled: "active_document.selection_is_only_text" }
                       behavior:
                         - event: click
                           effects:
@@ -297,7 +297,7 @@ content:
                       type: icon_button
                       summary: "Radial"
                       icon: gradient_radial
-                      bind: { checked: "panel.type == 'radial'" }
+                      bind: { checked: "panel.type == 'radial'", disabled: "active_document.selection_is_only_text" }
                       behavior:
                         - event: click
                           effects:
@@ -343,7 +343,7 @@ content:
                   type: combo_box
                   col: 9
                   summary: "Gradient angle (degrees)"
-                  bind: { value: "panel.angle" }
+                  bind: { value: "panel.angle", disabled: "active_document.selection_is_only_text" }
                   min: -180
                   max: 180
                   options: [-135, -90, -45, 0, 45, 90, 135, 180]
@@ -364,7 +364,7 @@ content:
                   type: combo_box
                   col: 9
                   summary: "Aspect ratio (percentage)"
-                  bind: { value: "panel.aspect_ratio" }
+                  bind: { value: "panel.aspect_ratio", disabled: "active_document.selection_is_only_text" }
                   min: 1
                   max: 1000
                   options: [25, 50, 75, 100, 150, 200, 400]
@@ -385,7 +385,7 @@ content:
                   type: select
                   summary: "Method"
                   col: 9
-                  bind: { value: "panel.method" }
+                  bind: { value: "panel.method", disabled: "active_document.selection_is_only_text" }
                   options:
                     - { value: classic, label: "Classic" }
                     - { value: smooth,  label: "Smooth" }
@@ -408,7 +408,7 @@ content:
                   type: checkbox
                   col: 9
                   label: "Dither"
-                  bind: { checked: "panel.dither" }
+                  bind: { checked: "panel.dither", disabled: "active_document.selection_is_only_text" }
                   behavior:
                     - event: change
                       description: >-
@@ -518,7 +518,7 @@ content:
                   summary: "Selected stop opacity (percentage)"
                   bind:
                     value: "panel.stops[panel.selected_stop_index].opacity"
-                    disabled: "panel.selected_stop_index < 0"
+                    disabled: "panel.selected_stop_index < 0 or active_document.selection_is_only_text"
                   min: 0
                   max: 100
                   options: [0, 25, 50, 75, 100]
@@ -542,7 +542,7 @@ content:
                     # A selected midpoint shows its absolute location, a + (b - a) * midpoint / 100
                     # for its pair a, b (GRADIENT.md STOP_LOCATION_COMBO); a selected stop, its own.
                     value: "if panel.selected_midpoint_index >= 0 then panel.stops[panel.selected_midpoint_index].location + (panel.stops[panel.selected_midpoint_index + 1].location - panel.stops[panel.selected_midpoint_index].location) * panel.stops[panel.selected_midpoint_index].midpoint_to_next / 100 else panel.stops[panel.selected_stop_index].location"
-                    disabled: "panel.selected_stop_index < 0 and panel.selected_midpoint_index < 0"
+                    disabled: "(panel.selected_stop_index < 0 and panel.selected_midpoint_index < 0) or active_document.selection_is_only_text"
                   min: 0
                   max: 100
                   behavior:

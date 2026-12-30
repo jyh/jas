@@ -168,5 +168,502 @@
     "expected_dialog": null,
     "expected_document": "unchanged",
     "expected_can_undo": false
+  },
+  {
+    "name": "paragraph_justification_preview_shows_what_ok_writes",
+    "setup_svg": "text_area_two_para.svg",
+    "note": "Preview, while it is ticked, shows what OK would write and follows each change; no undo step.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_justification"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_word_spacing_min"
+          },
+          "event": "commit",
+          "value": "70"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_auto_leading"
+          },
+          "event": "commit",
+          "value": "130"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "paragraph_justification"
+    },
+    "expected_document": "changed",
+    "expected_json": "paragraph_justification_ok_writes_the_edited_fields_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "name": "paragraph_justification_preview_unticked_shows_the_drawing_unchanged",
+    "setup_svg": "text_area_two_para.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_justification"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_word_spacing_min"
+          },
+          "event": "commit",
+          "value": "70"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_auto_leading"
+          },
+          "event": "commit",
+          "value": "130"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_preview"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "paragraph_justification"
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "paragraph_justification_preview_cancelled_puts_the_drawing_back",
+    "setup_svg": "text_area_two_para.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_justification"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_word_spacing_min"
+          },
+          "event": "commit",
+          "value": "70"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_auto_leading"
+          },
+          "event": "commit",
+          "value": "130"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "dismiss_dialog",
+            "label": "Cancel"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "paragraph_justification_preview_then_ok_writes_once",
+    "setup_svg": "text_area_two_para.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_justification"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_word_spacing_min"
+          },
+          "event": "commit",
+          "value": "70"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_auto_leading"
+          },
+          "event": "commit",
+          "value": "130"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "paragraph_justification_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "changed",
+    "expected_json": "paragraph_justification_ok_writes_the_edited_fields_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "paragraph_justification_preview_then_ok_is_undone_in_one_step",
+    "setup_svg": "text_area_two_para.svg",
+    "note": "One undo leads to the drawing the dialog opened on, not to a preview.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_justification"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_word_spacing_min"
+          },
+          "event": "commit",
+          "value": "70"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "pj_auto_leading"
+          },
+          "event": "commit",
+          "value": "130"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "paragraph_justification_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "action": "undo"
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "paragraph_hyphenation_preview_shows_what_ok_writes",
+    "setup_svg": "text_area_two_para.svg",
+    "note": "Preview, while it is ticked, shows what OK would write and follows each change; no undo step.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_hyphenation"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_master"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_min_word"
+          },
+          "event": "commit",
+          "value": "5"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "paragraph_hyphenation"
+    },
+    "expected_document": "changed",
+    "expected_json": "paragraph_hyphenation_ok_writes_the_edited_fields_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "name": "paragraph_hyphenation_preview_unticked_shows_the_drawing_unchanged",
+    "setup_svg": "text_area_two_para.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_hyphenation"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_master"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_min_word"
+          },
+          "event": "commit",
+          "value": "5"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_preview"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "paragraph_hyphenation"
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "paragraph_hyphenation_preview_cancelled_puts_the_drawing_back",
+    "setup_svg": "text_area_two_para.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_hyphenation"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_master"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_min_word"
+          },
+          "event": "commit",
+          "value": "5"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "dismiss_dialog",
+            "label": "Cancel"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "paragraph_hyphenation_preview_then_ok_writes_once",
+    "setup_svg": "text_area_two_para.svg",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_hyphenation"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_master"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_min_word"
+          },
+          "event": "commit",
+          "value": "5"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "paragraph_hyphenation_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "changed",
+    "expected_json": "paragraph_hyphenation_ok_writes_the_edited_fields_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "paragraph_hyphenation_preview_then_ok_is_undone_in_one_step",
+    "setup_svg": "text_area_two_para.svg",
+    "note": "One undo leads to the drawing the dialog opened on, not to a preview.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "action": "open_paragraph_hyphenation"
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_preview"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_master"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ph_min_word"
+          },
+          "event": "commit",
+          "value": "5"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "paragraph_hyphenation_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "action": "undo"
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_can_undo": false
   }
 ]

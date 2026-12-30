@@ -960,6 +960,12 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         model.restorePreviewSnapshot()
         return nil
     }
+    // doc.paragraph_dialog.preview: <dialog id>: what OK in the open
+    // Justification or Hyphenation dialog would write, shown and not recorded.
+    effects["doc.paragraph_dialog.preview"] = { spec, _, store in
+        DialogWidgetActions.previewParagraphDialog(spec as? String ?? "", model: model, store: store)
+        return nil
+    }
     effects["doc.preview.clear"] = { _, _, _ in
         model.clearPreviewSnapshot()
         return nil

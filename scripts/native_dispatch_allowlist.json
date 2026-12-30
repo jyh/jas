@@ -57,20 +57,6 @@
    "reason": "Cancel runs the YAML's own close_dialog with the tool table, so the preview is restored"
   },
   {
-   "file": "JasSwift/Sources/Interpreter/DialogWidgetActions.swift",
-   "action": "paragraph_hyphenation_confirm",
-   "sites": 1,
-   "class": "J",
-   "reason": "OK applies the dialog's fields, then runs the YAML (the engine's panel_behavior intercept)"
-  },
-  {
-   "file": "JasSwift/Sources/Interpreter/DialogWidgetActions.swift",
-   "action": "paragraph_justification_confirm",
-   "sites": 1,
-   "class": "J",
-   "reason": "OK applies the dialog's fields, then runs the YAML (the engine's panel_behavior intercept)"
-  },
-  {
    "file": "JasSwift/Sources/Interpreter/PanelWidgetEvents.swift",
    "action": "set_active_color_none",
    "sites": 1,

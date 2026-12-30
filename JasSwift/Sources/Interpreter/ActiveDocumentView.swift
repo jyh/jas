@@ -181,6 +181,7 @@ public func buildActiveDocumentView(
             "any_layer_visible": false,
             "any_layer_preview": false,
             "any_layer_unlocked": false,
+            "selection_is_only_text": false,
             "selection_has_brushed_stroke": false,
             "selection_is_single_brushed_stroke": false,
             "selection_brush_library": NSNull(),
@@ -436,6 +437,7 @@ public func buildActiveDocumentView(
         // a selected element is a brushed stroke when it is a path carrying a
         // non-empty stroke_brush. Only the selected elements are read. Mirrors
         // Rust's `document_views::brushed_stroke_facts`.
+        "selection_is_only_text": selectionIsOnlyText(m.document),
         "selection_has_brushed_stroke": brushedCount > 0,
         "selection_is_single_brushed_stroke": m.document.selection.count == 1 && brushedCount == 1,
         "selection_brush_library": brushLibrary,
@@ -731,4 +733,21 @@ func symbolUsage(_ doc: Document) -> [String: Any] {
         out[id] = rdeps[id]?.count ?? 0
     }
     return out
+}
+
+/// `active_document.selection_is_only_text` (runtime_contexts.yaml): something
+/// is selected and every leaf of it, at any depth, is a text or a text on a
+/// path, which take no gradient. An empty group has no leaf, and a stale
+/// selection path counts as nothing. Twin of Rust `selection_is_only_text`.
+func selectionIsOnlyText(_ document: Document) -> Bool {
+    var texts = 0, others = 0
+    for es in document.selection {
+        document.tryGetElement(es.path)?.forEachPaintable { leaf in
+            switch leaf {
+            case .text, .textPath: texts += 1
+            default: others += 1
+            }
+        }
+    }
+    return texts > 0 && others == 0
 }

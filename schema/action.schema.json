@@ -234,6 +234,7 @@
               "required": ["op"],
               "properties": { "op": { "type": "string" } }
             },
+            "doc.paragraph_dialog.preview": { "enum": ["paragraph_justification", "paragraph_hyphenation"] },
             "doc.preview.clear": {},
             "doc.preview.restore": {},
             "doc.rotate.apply": {},

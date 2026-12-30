@@ -236,8 +236,6 @@ Other rules:
 - An emptied number field is refused: a blank one can be filled in, but not made blank again.
 - **Preview**, while it is ticked, shows in the drawing what OK would write, and follows each change of a field. Without the tick the drawing is as it was before the dialog, and so it is after Cancel or Escape. A preview is no undo step.
 
-> **Not so yet (bug 27).** In both dialogs Preview keeps its tick and does nothing. The drawing changes at OK.
-
 - Cancel and Escape change nothing.
 
 *Example.* An area text of two paragraphs: the first with `jas_auto_leading` 150 and `jas_word_spacing_min` 70, the second with `jas_word_spacing_min` 90. Justification opens with `auto_leading` and `word_spacing_min` blank and `single_word_justify` `justify`. Auto leading 130 and OK: both paragraphs have 130, and still 70 and 90. If instead `word_spacing_min` is set to 80 and OK pressed, both lose that attribute, and 150 stays on the first.

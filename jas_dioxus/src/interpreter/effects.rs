@@ -1785,6 +1785,15 @@ fn run_doc_effect(
             // repeated dialog changes don't compound.
             model.restore_preview_snapshot();
         }
+        // doc.paragraph_dialog.preview: <dialog id>: what OK in the open
+        // Justification or Hyphenation dialog would write, shown and not
+        // recorded (`on_change`, while Preview is ticked).
+        "doc.paragraph_dialog.preview" => {
+            let get = |k: &str| Some(value_to_json(&eval_expr(&format!("dialog.{k}"), store, ctx))).filter(|v| !v.is_null());
+            if !crate::interpreter::paragraph_host::preview_dialog(model, spec.as_str().unwrap_or(""), get) {
+                report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.paragraph_dialog.preview:{spec}")));
+            }
+        }
         "doc.preview.clear" => {
             // Drop the preview snapshot without restoring. OK actions
             // call this so the close_dialog flow doesn't revert the

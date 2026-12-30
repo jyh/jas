@@ -125,6 +125,7 @@
       "doc.paste": "swift_platform_table",
       "doc.place_concept_instance": "swift_platform_table",
       "doc.place_instance": "swift_platform_table",
+      "doc.paragraph_dialog.preview": "swift_platform_table",
       "doc.preview.clear": "swift_platform_table",
       "doc.preview.restore": "swift_platform_table",
       "doc.promote_to_concept": "swift_platform_table",
@@ -304,6 +305,7 @@
     "doc.op": {
       "op": "undo"
     },
+    "doc.paragraph_dialog.preview": "paragraph_justification",
     "doc.paste": {
       "text": "param.clipboard",
       "offset": 24,

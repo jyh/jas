@@ -1427,6 +1427,36 @@ class StateStore:
             if model.document is not before:
                 self._render_held_document(model)
 
+    def preview_paragraph_dialog(self, dialog_id) -> None:
+        """What OK in the open Justification or Hyphenation dialog would write
+        on every selected paragraph wrapper, on the document without an undo
+        step: a blank field leaves the wrapper's own value, a field at its
+        default is left out. Mirrors Rust ``paragraph_host::preview_dialog``."""
+        if self._document is None or self.get_dialog_id() is None \
+                or all(dialog != dialog_id for _, dialog, _ in _PARAGRAPH_WRAPPER_FIELDS):
+            return
+        from dataclasses import replace
+        model = self._held_model()
+        from geometry.element import Text, TextPath
+        from workspace_interpreter.paragraph_law import ensure_paragraph_wrapper
+        defaults = _paragraph_dialog_defaults()
+        updates = {}
+        for key, dialog, attr in _PARAGRAPH_WRAPPER_FIELDS:
+            value = self.get_dialog(key)
+            if dialog == dialog_id and value is not None:
+                updates[attr] = None if _paragraph_value_same(value, defaults[key]) else value
+        doc = model.document
+        for es in doc.selection:
+            elem = doc.get_element_opt(es.path)
+            if not isinstance(elem, (Text, TextPath)):
+                continue
+            tspans = list(elem.tspans)
+            for i in ensure_paragraph_wrapper(tspans):
+                tspans[i] = replace(tspans[i], **updates)
+            doc = doc.replace_element(es.path, replace(elem, tspans=tuple(tspans)))
+        model.set_document_unbracketed(doc)
+        self._render_held_document(model)
+
     def transform_reference_point(self, value) -> tuple[float, float]:
         """Resolve the transform pivot (``state.transform_reference_point`` or
         selection union centre) on the held Model's document."""
@@ -2084,6 +2114,7 @@ class StateStore:
             if isinstance(raw_brush, str) and "/" in raw_brush:
                 brush_lib, brush_slug = raw_brush.split("/", 1)
         brush_facts = {
+            "selection_is_only_text": self._selection_is_only_text(canvas_sel),
             "selection_has_brushed_stroke": len(brushed) > 0,
             "selection_is_single_brushed_stroke": single_brushed,
             "selection_brush_library": brush_lib,
@@ -2470,6 +2501,19 @@ class StateStore:
         elem = self.get_element(path) if self._document is not None else None
         brush = elem.get("stroke_brush") if isinstance(elem, dict) else None
         return isinstance(brush, str) and brush != ""
+
+    def _selection_is_only_text(self, canvas_sel: list[tuple[int, ...]]) -> bool:
+        """Something is selected and every leaf of it, at any depth of a
+        group, is a text or a text on a path (runtime_contexts.yaml)."""
+        def leaves(elem: object) -> list:
+            if not isinstance(elem, dict):
+                return []
+            if elem.get("type") in ("group", "layer"):
+                return [k for c in elem.get("children") or [] for k in leaves(c)]
+            return [elem.get("type")]
+        kinds = [k for p in canvas_sel if self._document is not None
+                 for k in leaves(self.get_element(p))]
+        return bool(kinds) and all(k in ("text", "text_path") for k in kinds)
 
     def _selection_orphan_count(self, canvas_sel: list[tuple[int, ...]]) -> int:
         # With no reference anywhere in the document nothing can be stranded,

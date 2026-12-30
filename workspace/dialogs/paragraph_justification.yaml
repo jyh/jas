@@ -20,11 +20,9 @@ paragraph_justification:
     rule, omitting attrs that match the spec defaults). Cancel
     closes without committing.
 
-    Preview-on rollback is still on the to-do list: the Phase 0
-    snapshot harness only captures top-level state keys, and the
-    Justification dialog needs a per-wrapper attr snapshot so
-    Cancel can restore live-applied edits. Until that lands, leave
-    Preview off when you might want to bail out.
+    Preview: while it is ticked the drawing shows what OK would write
+    and follows each change of a field. Cancel puts back the document the
+    dialog opened on; only OK makes the undo step.
 
     Defaults per PARAGRAPH.md §Reset Panel: word spacing
     80 / 100 / 133 %; letter spacing 0 / 0 / 0 %; glyph scaling
@@ -109,16 +107,10 @@ paragraph_justification:
       default: false
       description: >
         Preview checkbox. When on, every edit live-applies to the
-        selected paragraphs. Cancel always rolls back to the on-open
-        snapshot via the Phase 0 preview snapshot/restore harness.
+        selected paragraphs. Cancel always rolls back to the
+        document the dialog opened on.
         Defaults to off each time the dialog opens.
 
-  # Preview snapshot/restore wiring (Phase 0 schema slot). Stays
-  # empty for Phase 8: the harness only handles top-level state
-  # keys, but Justification dialog needs to snapshot per-paragraph-
-  # wrapper attrs across the selection. A future patch extends the
-  # harness to capture attr maps keyed by element path and wires
-  # each dialog field's restore here.
   # Each field opens on the value every selected paragraph agrees on, and
   # null (a blank field) where they differ (PARAGRAPH.md §Justification
   # Dialog, "Mixed selection"). An absent attribute reads as the default
@@ -137,6 +129,8 @@ paragraph_justification:
     auto_leading: "active_document.paragraph_wrappers.auto_leading"
     single_word_justify: "active_document.paragraph_wrappers.single_word_justify"
   preview_targets: {}
+  doc_preview: true
+  on_change: paragraph_justification_preview
 
   content:
     type: container

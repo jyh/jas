@@ -1543,11 +1543,14 @@ fn opt_b(value: Option<bool>) -> Option<Option<bool>> {
 
 /// Write `write` onto every paragraph wrapper of every selected Text /
 /// TextPath, repairing the wrapper first. One `edit_document`, so the whole
-/// OK is ONE undo step. Returns whether anything was selected to write.
+/// OK is ONE undo step. A preview the dialog shows is taken back first, so that
+/// one undo leads to the document the dialog opened on. Returns whether
+/// anything was selected to write.
 fn write_selected_wrappers(
     model: &mut crate::document::model::Model, write: impl Fn(&mut Tspan),
 ) -> bool {
     use crate::geometry::element::Element;
+    model.restore_preview_snapshot();
     let mut doc = model.document().clone();
     let paths: Vec<Vec<usize>> = doc.selection.iter()
         .filter(|es| matches!(doc.get_element(&es.path),
@@ -1579,6 +1582,23 @@ fn write_selected_wrappers(
         doc = doc.replace_element(&path, new_elem);
     }
     model.edit_document(doc);
+    true
+}
+
+/// The Preview of the dialog named `dialog`: what its OK would write, on the
+/// document without an undo step. The caller has put back the document the
+/// dialog opened on. False for a name that is neither dialog.
+pub fn preview_dialog(
+    model: &mut crate::document::model::Model, dialog: &str, get: impl Fn(&str) -> Option<serde_json::Value>,
+) -> bool {
+    use crate::document::model::{Model, NonUndoableIntent};
+    let mut shown = Model::new(model.document().clone(), None);
+    match dialog {
+        "paragraph_justification" => apply_justification_dialog(&mut shown, &JustificationDialogValues::from_dialog(get)),
+        "paragraph_hyphenation" => apply_hyphenation_dialog(&mut shown, &HyphenationDialogValues::from_dialog(get)),
+        _ => return false,
+    };
+    model.set_document_unbracketed(shown.document().clone(), NonUndoableIntent::PreviewReapply);
     true
 }
 
