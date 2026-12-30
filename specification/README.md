@@ -8,7 +8,7 @@ The pages are read together with three things that they do not repeat: `workspac
 
 **They say what is right**, which is nearly always what jas does. Where the program has a known bug, or does not follow a decision yet, the page gives the rule and then says so, in a paragraph of its own that begins "Not so yet":
 
-> **Not so yet (bug 6).** What jas does today.
+> **Not so yet (bug 14).** What jas does today.
 
 BUGS.md lists all these places. What has been wished for and does not exist is in NOT_BUILT.md.
 

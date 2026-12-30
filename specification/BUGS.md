@@ -2,7 +2,7 @@
 
 The pages say what is right. In the places listed here jas does something else today. Each page says so at the spot itself, in a paragraph that always begins the same way:
 
-> **Not so yet (bug 6).** What jas does today.
+> **Not so yet (bug 14).** What jas does today.
 
 The number is the one in the first table. A paragraph that begins "Not so yet (ruled …)" is about a decision that the program does not follow yet; those are in the second table. Whoever mends one of them takes away the paragraph and the row with it.
 
@@ -12,7 +12,6 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
-| 6 | Lock a layer, then use an anchor tool, the Path Eraser or Partial Selection on a path in it | The path changes | Nothing: locked means locked | yes | TOOLS.md, TOOLS_DRAWING.md |
 | 9 | Open a file with a gradient on a text, an unused symbol, or a copy of something missing | They are changed or lost without a notice | The notice names them | yes; the gradient on a text not looked at | LEFT_OUT.md |
 | 10 | Select a shape and click with the Eyedropper on one with a gradient | The fill is lost, or a plain colour comes | The gradient is taken over | yes | TOOLS.md |
 | 14 | Change something in the Magic Wand panel, then click with the wand | The wand selects as before; Reset leaves the ticks and numbers | The wand obeys the panel | not known | TOOLS.md |

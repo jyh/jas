@@ -2352,6 +2352,36 @@ private func s7CommandCount(
     #expect(s7CommandCount(true, ins, 15, 107.5, at: [0, 1, 0]) == 3)
 }
 
+/// Bug 6: the lock of a top layer protects what is in it, too. The same
+/// presses change the open layer. Mirrors the Rust
+/// `a_locked_layer_is_safe_from_the_path_tools`.
+@Test func aLockedLayerIsSafeFromThePathTools() {
+    func press(_ locked: Bool, _ effect: String, _ args: [String: Any]) -> (Bool, Int, String) {
+        let open = s7Model(locked: false).document.layers[0]
+        let layer = Layer(name: "L", children: open.children, locked: locked)
+        let model = Model(document: Document(layers: [layer], selectedLayer: 0, selection: []))
+        let store = StateStore()
+        runEffects([[effect: args]], ctx: [:], store: store, platformEffects: buildYamlToolEffects(model: model))
+        return (model.document.layers != [layer], model.document.selection.count,
+                (store.getTool("anchor_point", "mode") as? String) ?? "")
+    }
+    func at(_ x: Double, _ y: Double) -> [String: Any] { ["x": x, "y": y, "hit_radius": 5] }
+    for y in [0.0, 100.0] {  // a path, and a path in a group
+        for (effect, args) in [
+            ("doc.path.delete_anchor_near", at(30, y)),
+            ("doc.path.insert_anchor_on_segment_near", at(15, y + 7.5)),
+            ("doc.path.erase_at_rect", ["last_x": 30.0, "last_y": y - 20, "x": 30.0, "y": y + 20, "eraser_size": 2.0]),
+        ] {
+            #expect(press(false, effect, args).0, "control: \(effect) at \(y)")
+            #expect(!press(true, effect, args).0, "\(effect) at \(y) in a locked layer")
+        }
+        #expect(press(false, "doc.path.probe_anchor_hit", at(30, y)).2 == "pressed_smooth")
+        #expect(press(true, "doc.path.probe_anchor_hit", at(30, y)).2 != "pressed_smooth")
+        #expect(press(false, "doc.path.probe_partial_hit", at(30, y)).1 == 1)
+        #expect(press(true, "doc.path.probe_partial_hit", at(30, y)).1 == 0)
+    }
+}
+
 // MARK: - brush.options_confirm reads whole numbers (bank 10-16 §1 item 1)
 //
 // A dialog commit stores an integral number as a Swift `Int`
