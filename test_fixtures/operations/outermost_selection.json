@@ -82,5 +82,27 @@
    {"op": "add_to_selection", "path": [0, 1, 0]}
   ],
   "expected_json": "outermost_selection_the_layer_expected.json"
+ },
+ {
+  "_doc": "A selected element that is moved into a selected group is selected with it and loses its entry: the turn meets it once.",
+  "name": "moved_into_the_selected_group",
+  "setup_svg": "group_solo_and_cluster.svg",
+  "ops": [
+   {"op": "select_by_ids", "ids": ["cluster", "solo"]},
+   {"op": "move_elements", "paths": [[0, 0]], "parent": [0, 1], "index": 2},
+   {"op": "rotate_transform", "angle": 90.0, "rx": 0.0, "ry": 0.0}
+  ],
+  "expected_json": "outermost_selection_moved_into_the_group_expected.json"
+ },
+ {
+  "_doc": "The same when a new group is made inside the selected one.",
+  "name": "wrapped_inside_the_selected_group",
+  "setup_svg": "group_solo_and_cluster.svg",
+  "ops": [
+   {"op": "select_by_ids", "ids": ["solo", "cluster"]},
+   {"op": "wrap_in_group", "paths": [[0, 0], [0, 1, 0]]},
+   {"op": "rotate_transform", "angle": 90.0, "rx": 0.0, "ry": 0.0}
+  ],
+  "expected_json": "outermost_selection_wrapped_inside_the_group_expected.json"
  }
 ]

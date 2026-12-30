@@ -193,7 +193,7 @@ public enum LayersPanel {
         out = KeepPlace.keepPlaceFromMoves(doc, out, moves)
         return .moved(out.replacing(
             selectedLayer: after([doc.selectedLayer])[0],
-            selection: doc.selection.map { ElementSelection(path: after($0.path), kind: $0.kind) }), landed)
+            selection: outermost(doc.selection.map { ElementSelection(path: after($0.path), kind: $0.kind) })), landed)
     }
 
     /// What the tree draws while rows are dragged over the row `over`.

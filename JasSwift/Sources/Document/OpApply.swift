@@ -976,7 +976,8 @@ private func moveElementsRemap(
 /// Carry `oldDoc.selection` and `oldDoc.selectedLayer` onto `newDoc` via
 /// `remap`: surviving selected elements keep their new paths, deleted ones
 /// leave the selection, and `selectedLayer` tracks its top-level layer
-/// (clamped if that layer was deleted). Returns `(updatedDoc, remap)`.
+/// (clamped if that layer was deleted). What has come into a selected container
+/// is selected with it and loses its own entry. Returns `(updatedDoc, remap)`.
 /// Mirrors Rust `remap_selection_and_layer`.
 func remapSelectionAndLayer(
     _ oldDoc: Document,
@@ -998,7 +999,7 @@ func remapSelectionAndLayer(
             newLayer = min(oldDoc.selectedLayer, maxLayer)
         }
     }
-    return (newDoc.replacing(selectedLayer: newLayer, selection: newSel), remap)
+    return (newDoc.replacing(selectedLayer: newLayer, selection: outermost(newSel)), remap)
 }
 
 /// Delete the element at `path`. Returns (changed, targets): `changed` is false

@@ -155,7 +155,7 @@ The order of the entries matters for Align's ties, for Copy and for the "first s
 | group | the group |
 | ungroup | only the freed children, each whole. Selected elements that were no groups fall out. Without a selected group nothing changes |
 | ungroup all | nothing, if any group was dissolved; else the same as before |
-| wrapping, unpacking, moving in the tree, inserting | each entry follows its element; an unpacked group's entry goes |
+| wrapping, unpacking, moving in the tree, inserting | each entry follows its element; an unpacked group's entry goes, and so does that of an element which has come into a selected container |
 | `delete_at` | each entry follows its element; those deleted go |
 | locking or making invisible by path | the element and all that is in it fall out |
 | boolean operation | the results; nothing when there are none |

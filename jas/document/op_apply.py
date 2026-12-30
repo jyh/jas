@@ -1054,7 +1054,8 @@ def _remap_selection_and_layer(old_doc, new_doc, map_path) -> tuple:
     """Carry ``old_doc.selection`` and ``old_doc.selected_layer`` onto ``new_doc``
     via ``map_path``: each surviving selected element keeps its new path, deleted
     elements leave the selection, and ``selected_layer`` tracks its top-level
-    layer (clamped if that layer was deleted). Returns ``(updated_doc, remap)``
+    layer (clamped if that layer was deleted). What has come into a selected
+    container is selected with it and loses its own entry. Returns ``(updated_doc, remap)``
     where ``remap`` maps any old path to its new path (or ``None`` if deleted)."""
     import dataclasses
     from document.document import Selection
@@ -1073,7 +1074,7 @@ def _remap_selection_and_layer(old_doc, new_doc, map_path) -> tuple:
         else:
             new_layer = min(old_doc.selected_layer, len(new_doc.layers) - 1)
     updated = dataclasses.replace(
-        new_doc, selection=Selection(new_sel), selected_layer=new_layer
+        new_doc, selection=Selection(new_sel).outermost(), selected_layer=new_layer
     )
     return updated, remap
 
@@ -1409,7 +1410,8 @@ def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tupl
     document as it stands before the move. ``index`` counts the children of
     ``parent`` that do not move, 0 at the bottom. An element named beside its
     own container travels inside it. The selection keeps its elements at their
-    new paths, and new shapes go into the layer they went into before, or into
+    new paths, except those that have come into a selected container and are
+    selected with it. New shapes go into the layer they went into before, or into
     the top-level layer that holds it now. A refused move changes nothing.
     Returns ``(changed, targets)``."""
     import dataclasses
@@ -1451,7 +1453,7 @@ def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tupl
         out = _document_insert_element_at(out, landed, e)
         moves.append((roots[j], landed))
     out = keep_place_from_moves(doc, out, moves)
-    sel = Selection(dataclasses.replace(es, path=moved(es.path)) for es in doc.selection)
+    sel = Selection(dataclasses.replace(es, path=moved(es.path)) for es in doc.selection).outermost()
     layer = moved((doc.selected_layer,))[0] if doc.layers else 0
     model.edit_document_with_remap(
         dataclasses.replace(out, selection=sel, selected_layer=layer),
