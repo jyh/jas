@@ -113,7 +113,10 @@ Stored as a sub-object on the brush:
 ```
 
 For `fixed` mode, the object is `{ "mode": "fixed" }`; the combo's
-base value lives on the parent parameter (e.g., `angle`).
+base value lives on the parent parameter (e.g., `angle`). A `min` and a
+`max` that were typed before the mode became `fixed` are kept in the
+object, where they do nothing, so that `random` finds them again:
+`{ "mode": "fixed", "min": 80, "max": 120 }`.
 
 ## Layout
 

@@ -90,9 +90,9 @@ handlers:
     - if: "tool.blob_brush.mode == 'erasing'"
       then:
         - "buffer.push": { buffer: "blob_brush", x: "event.doc_x", y: "event.doc_y" }
+        # The eraser goes where the pointer went: Fidelity is for painting.
         - "doc.blob_brush.commit_erasing":
             buffer: "blob_brush"
-            fidelity_epsilon: "if state.blob_brush_fidelity == 1 then 0.5 else (state.blob_brush_fidelity - 1) * 2.5"
     - set: { tool.blob_brush.mode: "'idle'" }
     - set: { tool.blob_brush.alt_held: "false" }
     - "buffer.clear": { buffer: "blob_brush" }

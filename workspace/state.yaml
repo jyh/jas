@@ -216,7 +216,8 @@ state:
     default: true
     description: >
       When true, the path committed by a Paintbrush drag becomes
-      the canvas selection after commit.
+      the canvas selection after commit. When false, the selection
+      stays what it was.
 
   paintbrush_edit_selected_paths:
     type: bool
@@ -243,12 +244,11 @@ state:
     type: number
     default: 3
     description: >
-      5-stop slider position (1-5) for commit-time polygon
-      simplification. Maps to RDP epsilon as
-      [0.5, 2.5, 5.0, 7.5, 10.0] pt. Lower tick = more faithful
-      to raw sweep; higher tick = smoother output boundary.
-      See BLOB_BRUSH_TOOL.md §Fidelity → simplification tolerance
-      mapping.
+      5-stop slider position (1-5) for how much the painted drag is
+      smoothed. Maps to the curve fitter's error as
+      [0.5, 2.5, 5.0, 7.5, 10.0], as paintbrush_fidelity does. Lower
+      tick = more faithful to the drag; higher tick = smoother stroke.
+      See BLOB_BRUSH_TOOL.md §Fidelity.
 
   blob_brush_keep_selected:
     type: bool

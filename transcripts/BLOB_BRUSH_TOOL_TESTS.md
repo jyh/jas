@@ -30,14 +30,6 @@ _Last reviewed: 2026-06-25_
   at stroke time. Calligraphic brushes with these variation modes
   render at their base size / angle / roundness. Phase 2 (shared
   with Paintbrush).
-- **RDP boundary simplification at fidelity epsilon** — commit
-  pipeline step 4 is not yet implemented. The committed Path is
-  the raw 16-seg-per-dab polygon-union boundary. Fidelity slider
-  values are read and written (BB-110) but do not affect visible
-  output. Deferred to a follow-up inside Phase 1.
-- **`blob_brush_keep_selected` (select new element after commit)**
-  — not wired yet. Phase 1 commits leave the selection unchanged;
-  the option's dialog state persists but has no runtime effect.
 - **Flask** — tool is spec-only; requires `buffer.*` primitives
   in the JS engine.
 
@@ -173,9 +165,8 @@ Unless a session or test says otherwise:
    (`state.stroke_brush == null`), so tip shape reads from
    `state.blob_brush_size` / `_angle` / `_roundness`.
 
-Point buffer name = `"blob_brush"`. Default Fidelity = tick 3, RDP
-`epsilon = 5.0` (reserved; not yet honored at commit — see Known
-broken). Default tip: size 10 pt, angle 0°, roundness 100%.
+Point buffer name = `"blob_brush"`. Default Fidelity = tick 3, a
+fitting error of 5.0. Default tip: size 10 pt, angle 0°, roundness 100%.
 
 ---
 
@@ -297,29 +288,27 @@ Full pass: ~57 min.
 
 ## Session C — Fidelity slider (~4 min)
 
-_RDP boundary simplification is not yet applied at commit time (see
-Known broken). These tests exercise the slider's state handling;
-visual-smoothness results will become meaningful once RDP lands._
+_The drag is smoothed on the release, by the curve fitter
+(BLOB_BRUSH_TOOL.md § Fidelity)._
 
 - [ ] **BB-030** [wired] Default Fidelity = tick 3.
       Do: Verify `state.blob_brush_fidelity == 3` on a fresh load.
-      Expect: Value is 3. Corresponding RDP epsilon (spec) = 5.0.
+      Expect: Value is 3. The fitting error is 5.0.
       — last: —
 
-- [ ] **BB-031** [wired] Ticks map to the five expected epsilons.
+- [ ] **BB-031** [wired] Ticks map to the five expected errors.
       Do: Cycle through tick 1..5 in the Options dialog; note
       the associated Accurate/Smooth label at each end.
-      Expect: Tick 1 = Accurate (ε 0.5), tick 5 = Smooth (ε 10.0);
+      Expect: Tick 1 = Accurate (0.5), tick 5 = Smooth (10.0);
       ticks 2/3/4 untitled. The label updates as you move the
       slider.
       — last: —
 
-- [ ] **BB-032** [pending, blocked by RDP] Tick 1 preserves more
-      boundary detail than tick 5.
+- [ ] **BB-032** [wired] Tick 1 keeps more of the hand than tick 5.
       Do: Draw a jittery swept path at tick 1; undo; re-draw the
       same shape at tick 5.
-      Expect (post-RDP): tick-1 commit has more boundary segments
-      than tick-5. Pre-RDP: no visible difference; mark as pending.
+      Expect: At tick 1 the stroke trembles as the hand did; at tick 5
+      it is a smooth band.
       — last: —
 
 ---
@@ -421,11 +410,11 @@ visual-smoothness results will become meaningful once RDP lands._
       remain (A+C merged, B).
       — last: —
 
-- [ ] **BB-076** [pending, blocked] `blob_brush_keep_selected =
-      true` selects the merged element after commit.
-      Do: Set the option. Draw a stroke.
-      Expect (once wired): committed Path is selected. Currently:
-      selection unchanged; track as pending.
+- [ ] **BB-076** [wired] `blob_brush_keep_selected = true` selects
+      the blob after the commit.
+      Do: Set the option. Draw a stroke, then one that joins it.
+      Expect: Each time the blob is selected, and it alone. With the
+      option off the selection stays what it was.
       — last: —
 
 ---

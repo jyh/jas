@@ -86,19 +86,28 @@ Dialog buttons: **Reset** (restores defaults above; affects dialog
 state only, does not commit until OK), **Cancel** (discards edits),
 **OK** (writes all six values to `state.blob_brush_*`).
 
-### Fidelity → simplification tolerance mapping
+### Fidelity: how much the drag is smoothed
 
-The Fidelity slider has 5 discrete tick stops. Position maps to
-the Ramer-Douglas-Peucker epsilon used when simplifying the unioned
-boundary (§ Fill and stroke → Commit pipeline step 4):
+The Fidelity slider has 5 discrete tick stops, and smooths the drag as
+the Paintbrush's slider does. On the release the places the pointer went
+through are fitted with curves (`fit_curve`), and the tip is swept along
+the curves instead of from place to place. Position maps to the fitter's
+error, the bound for the square of the deviation:
 
-| Tick | Label     | RDP `epsilon` (pt) |
-|------|-----------|--------------------|
-| 1    | Accurate  | 0.5                |
-| 2    | —         | 2.5                |
-| 3    | (default) | 5.0                |
-| 4    | —         | 7.5                |
-| 5    | Smooth    | 10.0               |
+| Tick | Label     | `fit_curve` error | At most this far from the drag |
+|------|-----------|-------------------|--------------------------------|
+| 1    | Accurate  | 0.5               | 0.7 pt                         |
+| 2    | —         | 2.5               | 1.6 pt                         |
+| 3    | (default) | 5.0               | 2.2 pt                         |
+| 4    | —         | 7.5               | 2.7 pt                         |
+| 5    | Smooth    | 10.0              | 3.2 pt                         |
+
+The width of the stroke stays that of the tip, a dot stays round, and a
+blob that is painted into keeps its own outline where the stroke does not
+reach. (Simplifying the finished outline, as an earlier draft had it,
+would flatten a dot of 10 pt to a line at the default.) A drag of one or
+two places has nothing to smooth. The eraser is not smoothed: it goes
+where the pointer went.
 
 ### Runtime tip resolution
 
@@ -158,7 +167,9 @@ existing elements.
 
 ### Commit pipeline
 
-1. Discretize each buffered dab to a 16-segment polygon
+0. Smooth the drag (§ Fidelity) and place a dab at every half of the
+   tip's smaller side along it.
+1. Discretize each dab to a 16-segment polygon
    (ring). The ring of one dab has 16 points. The first is the
    end of the first axis of the tip (at angle 0: half the size
    to the right of the centre), turned clockwise by the angle
@@ -176,13 +187,11 @@ existing elements.
 3. Run `boolean_union` (from `algorithms/boolean`) pairwise over
    the dab rings. The module operates on a flat `PolygonSet`; see
    `algorithms/boolean` for the even-odd fill contract.
-4. Simplify the boundary rings via Ramer-Douglas-Peucker at
-   `epsilon` = fidelity tolerance (§ Fidelity mapping).
-5. Emit as a single Path element with one `MoveTo … ClosePath`
+4. Emit as a single Path element with one `MoveTo … ClosePath`
    subpath per ring, inserted at the document's current insertion
    point.
-6. If `blob_brush_keep_selected` is on, select the new element
-   after commit.
+5. If `blob_brush_keep_selected` is on, select the new element, and
+   it alone. Off, the selection stays what it was.
 
 ### Adapter helpers
 
@@ -233,16 +242,15 @@ set):
 
 1. Compute `R = boolean_union(sweptRegion, M₁, M₂, …, Mₙ)`
    pairwise (associative; order-independent).
-2. Simplify `R` via RDP at the fidelity tolerance.
-3. Convert `R` back to `PathCommand`s via
+2. Convert `R` back to `PathCommand`s via
    `polygon_set_to_path`. Multiple rings → multiple
    `MoveTo … ClosePath` subpaths in a **single** Path element
    (one layer-tree entry, one undo unit, one future-erase
    candidate).
-4. Remove every element in `matches` from the document.
-5. Insert the unified Path at the **lowest z-index** among
+3. Remove every element in `matches` from the document.
+4. Insert the unified Path at the **lowest z-index** among
    `matches`.
-6. Give the unified Path its attributes by the **cardinality
+5. Give the unified Path its attributes by the **cardinality
    law** (JYH, ratified 2026-07-26): *identity survives a
    one-to-one edit; it does not survive a change in
    cardinality.* The arm is chosen by `n`, the match count:
@@ -304,9 +312,10 @@ set):
      (equal opacity, equal transform, …) should carry to the
      merged element. Today none of them do. This awaits a
      ruling; do not guess it in code.
-7. Selection state follows `blob_brush_keep_selected`.
+6. Selection state follows `blob_brush_keep_selected`: on, the unified
+   Path is selected, and it alone.
 
-All of (4)–(6) happens within the single undo step opened by
+All of (3)–(5) happens within the single undo step opened by
 `doc.snapshot` at mousedown.
 
 ### Z-order invariant
@@ -414,7 +423,7 @@ mode (same dab sampling, same buffer). At commit:
    - **Empty `R_M`** — `S` fully covers `M`. Remove `M` from the
      document.
    - **Non-empty `R_M`** — replace `M.d` with
-     `polygon_set_to_path(simplify(R_M))`. All other attributes
+     `polygon_set_to_path(R_M)`. All other attributes
      (fill, opacity, mask, `jas:tool-origin`, …) preserved. If
      `R_M` contains multiple disjoint rings, emit a single Path
      with multiple subpaths (same convention as § Multi-element

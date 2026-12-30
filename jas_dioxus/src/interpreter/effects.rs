@@ -12,7 +12,7 @@ use super::expr::eval;
 use super::expr_types::Value;
 use super::state_store::{StateStore, StoreWrite};
 use crate::document::controller::Controller;
-use crate::document::document::ElementPath;
+use crate::document::document::{ElementPath, ElementSelection};
 use crate::document::model::{Model, NonUndoableIntent};
 use crate::algorithms::fit_curve::fit_curve;
 use crate::geometry::element::{
@@ -2265,7 +2265,21 @@ fn run_doc_effect(
                     stroke_brush_overrides,
                     fill_rule: crate::geometry::element::FillRule::NonZero,
                 });
+                // Drawing selects the new path. With `keep_selected` false (the
+                // Paintbrush's option), what was selected stays so. A caller
+                // or a host that says nothing gets the default, true.
+                let off = match args.get("keep_selected") {
+                    Some(serde_json::Value::String(s)) => matches!(eval_expr(s, store, ctx), Value::Bool(false)),
+                    v => v == Some(&serde_json::Value::Bool(false)),
+                };
+                let leave = (off && !model.drawing_refused())
+                    .then(|| model.document().selection.clone());
                 Controller::draw_element(model, elem);
+                if let Some(before) = leave {
+                    let mut doc = model.document().clone();
+                    doc.selection = before;
+                    model.edit_document(doc);
+                }
             }
         }
         "doc.path.probe_anchor_hit" => {
@@ -2596,8 +2610,9 @@ fn run_doc_effect(
             // sweep buffer, generates dabs at arc-length intervals,
             // unions them into a swept region, merges with qualifying
             // existing blob-brush elements (per BLOB_BRUSH_TOOL.md
-            // §Merge condition + §Multi-element merge), simplifies
-            // the boundary, and commits as a single filled Path.
+            // §Merge condition + §Multi-element merge), and commits as
+            // a single filled Path. The drag is smoothed first, by
+            // `fidelity_epsilon`.
             if let serde_json::Value::Object(args) = spec {
                 let buffer = args.get("buffer").and_then(|v| v.as_str())
                     .unwrap_or("").to_string();
@@ -2627,9 +2642,7 @@ fn run_doc_effect(
                 if buffer.is_empty() {
                     return;
                 }
-                let epsilon = eval_number(args.get("fidelity_epsilon"), store, ctx);
-                blob_brush_commit_erasing(
-                    model, store, ctx, &buffer, epsilon);
+                blob_brush_commit_erasing(model, store, ctx, &buffer);
             }
         }
         "doc.scale.apply" => {
@@ -6258,6 +6271,29 @@ fn blob_brush_sweep_region(
     region
 }
 
+/// The drag a painted blob follows: `points` smoothed by the curve fitter,
+/// with `error` as for the Paintbrush, and flattened again
+/// (BLOB_BRUSH_TOOL.md §Fidelity). A drag of two places or fewer has nothing
+/// to smooth.
+fn blob_brush_smoothed(points: &[(f64, f64)], error: f64) -> Vec<(f64, f64)> {
+    const STEPS: usize = 20;
+    let mut places = points.to_vec();
+    places.dedup();
+    if places.len() < 3 || error <= 0.0 {
+        return points.to_vec();
+    }
+    let mut out = vec![places[0]];
+    for (x0, y0, x1, y1, x2, y2, x3, y3) in fit_curve(&places, error) {
+        for i in 1..=STEPS {
+            let t = i as f64 / STEPS as f64;
+            let u = 1.0 - t;
+            let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            out.push((a * x0 + b * x1 + c * x2 + d * x3, a * y0 + b * y1 + c * y2 + d * y3));
+        }
+    }
+    out
+}
+
 /// Compare two Fill values for merge purposes per BLOB_BRUSH_TOOL.md
 /// §Merge condition. Returns true iff both are solid colors with
 /// matching sRGB hex and opacity, neither is a gradient or None.
@@ -6285,9 +6321,9 @@ fn blob_brush_fill_matches(a: &Option<Fill>, b: &Option<Fill>) -> bool {
 fn blob_brush_commit_painting(
     model: &mut Model, store: &StateStore, ctx: &serde_json::Value,
     buffer_name: &str,
-    _fidelity_epsilon: f64, // RDP simplify deferred to follow-up
+    fidelity_epsilon: f64,
     merge_only_with_selection: bool,
-    _keep_selected: bool, // Selection update deferred; future follow-up
+    keep_selected: bool,
 ) {
     use crate::algorithms::boolean::boolean_union;
     use crate::document::artboard::{generate_element_id, mint_unique_ids};
@@ -6303,7 +6339,7 @@ fn blob_brush_commit_painting(
     }
 
     let tip = blob_brush_effective_tip(store, ctx);
-    let swept = blob_brush_sweep_region(&points, tip);
+    let swept = blob_brush_sweep_region(&blob_brush_smoothed(&points, fidelity_epsilon), tip);
     // The layer is asked while a mask is edited too: a blob goes into a layer
     // then as well (LAYERS.md, "Drawing on a layer").
     if swept.is_empty() || model.document().active_layer_refuses_drawing() {
@@ -6605,7 +6641,10 @@ fn blob_brush_commit_painting(
 
     // 1 -> 1 replaces in place so no path shifts and selection/focus survive.
     if matches.len() == 1 {
-        let new_doc = doc.replace_element(&matches[0], new_elem);
+        let mut new_doc = doc.replace_element(&matches[0], new_elem);
+        if keep_selected {
+            new_doc.selection = vec![ElementSelection::all(matches[0].clone())];
+        }
         model.edit_document(new_doc);
         return;
     }
@@ -6646,8 +6685,11 @@ fn blob_brush_commit_painting(
         (vec![insert_layer, child_count], remap)
     };
     new_doc = new_doc.insert_element_at(&insert_path, new_elem);
-    let (remapped, remap) =
+    let (mut remapped, remap) =
         crate::document::op_apply::remap_selection_and_layer(&doc, new_doc, remap);
+    if keep_selected {
+        remapped.selection = vec![ElementSelection::all(insert_path)];
+    }
     model.edit_document_with_remap(remapped, remap);
 }
 
@@ -6656,7 +6698,6 @@ fn blob_brush_commit_painting(
 fn blob_brush_commit_erasing(
     model: &mut Model, store: &StateStore, ctx: &serde_json::Value,
     buffer_name: &str,
-    _fidelity_epsilon: f64,
 ) {
     use crate::algorithms::boolean::{boolean_intersect, boolean_subtract};
     use crate::geometry::element::{Element, PathElem};

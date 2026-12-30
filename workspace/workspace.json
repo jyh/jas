@@ -11520,7 +11520,7 @@
     "paintbrush_keep_selected": {
       "type": "bool",
       "default": true,
-      "description": "When true, the path committed by a Paintbrush drag becomes the canvas selection after commit.\n"
+      "description": "When true, the path committed by a Paintbrush drag becomes the canvas selection after commit. When false, the selection stays what it was.\n"
     },
     "paintbrush_edit_selected_paths": {
       "type": "bool",
@@ -11535,7 +11535,7 @@
     "blob_brush_fidelity": {
       "type": "number",
       "default": 3,
-      "description": "5-stop slider position (1-5) for commit-time polygon simplification. Maps to RDP epsilon as [0.5, 2.5, 5.0, 7.5, 10.0] pt. Lower tick = more faithful to raw sweep; higher tick = smoother output boundary. See BLOB_BRUSH_TOOL.md \u00a7Fidelity \u2192 simplification tolerance mapping.\n"
+      "description": "5-stop slider position (1-5) for how much the painted drag is smoothed. Maps to the curve fitter's error as [0.5, 2.5, 5.0, 7.5, 10.0], as paintbrush_fidelity does. Lower tick = more faithful to the drag; higher tick = smoother stroke. See BLOB_BRUSH_TOOL.md \u00a7Fidelity.\n"
     },
     "blob_brush_keep_selected": {
       "type": "bool",
@@ -24391,8 +24391,7 @@
               },
               {
                 "doc.blob_brush.commit_erasing": {
-                  "buffer": "blob_brush",
-                  "fidelity_epsilon": "if state.blob_brush_fidelity == 1 then 0.5 else (state.blob_brush_fidelity - 1) * 2.5"
+                  "buffer": "blob_brush"
                 }
               }
             ]
@@ -26049,6 +26048,7 @@
                   "stroke_brush": "state.stroke_brush",
                   "stroke_brush_overrides": "state.stroke_brush_overrides",
                   "fill_new_strokes": "state.paintbrush_fill_new_strokes",
+                  "keep_selected": "state.paintbrush_keep_selected",
                   "close": "event.modifiers.alt"
                 }
               }

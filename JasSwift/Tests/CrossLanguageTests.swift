@@ -5170,6 +5170,7 @@ private let gestureFixtures = [
     "draw_on_a_locked_or_hidden_layer.json",
     "draw_rect_shift_zoomed.json",
     "draw_rounded_rect.json",
+    "brush_options.json",
     "distances_on_the_screen.json",
     "transforms_where_the_artwork_is_seen.json",
     "selection_click_and_escape.json",

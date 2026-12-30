@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-29 — The brushes' "Keep Selected" and the Blob Brush's Fidelity do what they say (every app)
+
+**Affects:** the Paintbrush with "Keep Selected" off, the Blob Brush with it on, and the shape of every new Blob Brush stroke.
+
+**Before:** the Paintbrush selected each new stroke even with the box off, and the Blob Brush never did, on or off. The Blob Brush's Fidelity slider changed nothing: a stroke went from place to place as the hand had, at both ends.
+
+**Now:** with the box on the new stroke is selected (for the Blob Brush also the blob that it grew or joined), and with it off the selection stays what it was. Fidelity smooths the drag before the tip is swept along it, by the same measure as the Paintbrush's slider: at most 0.7 points from the hand at Accurate, 2.2 at the default and 3.2 at Smooth.
+
+**Not changed:** the width of a stroke, a dot, a straight stroke, and blobs drawn before. The eraser still goes exactly where the pointer goes.
+
+**Pinned by** `test_fixtures/gestures/brush_options.json`.
+
 ## 2026-12-29 — Tools act where the artwork is seen, and Escape undoes all of a drag (every app)
 
 **Affects:** Rotate, Shear and Scale on artwork inside a group or a layer that is itself scaled or turned; the Blob Brush's eraser on a blob that was moved, scaled or turned by a transform; the Selection, Interior Selection, Partial Selection, Rounded Rectangle, Anchor Point, Pen, Paintbrush, Gradient and type tools.

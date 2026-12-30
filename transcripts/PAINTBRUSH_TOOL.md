@@ -36,7 +36,9 @@ Alt at release is ignored.
     held at release, the committed path is closed (last command is
     `Z`). Runs `fit_curve(points, fit_error)` where `fit_error`
     derives from `paintbrush_fidelity` (see § Tool options). Appends
-    the resulting Path to the document per § Fill and stroke.
+    the resulting Path to the document per § Fill and stroke, and
+    selects it. With `paintbrush_keep_selected` off the selection stays
+    what it was before the stroke.
   - In `edit` mode: runs the splice per § Edit gesture. Alt at
     release is ignored.
 - **Escape** — cancels the drag, clearing the buffer without
