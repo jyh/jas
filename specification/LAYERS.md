@@ -173,7 +173,7 @@ All but the two for isolation are one undo step. The selected rows are here alwa
 
 The three "All" commands write only on the top layers, not on what they hold, and not on a group that stands among the top layers. Each has the label of what it will do; but the label also looks at a group among the top layers, so with such a group shown and all layers hidden it says Hide All Layers, and the layers are shown.
 
-**The context menu** has Options for Layer… (only on a layer; it opens the Layer Options dialog for the clicked row; for a layer inside another one OK does not write yet: bug 19, in DIALOGS.md, *Layer Options*), Duplicate, Delete Selection, Enter Isolation Mode for the row that was clicked (while anything is isolated, Exit Isolation Mode instead), Flatten Artwork and Collect in New Layer.
+**The context menu** has Options for Layer… (only on a layer; it opens the Layer Options dialog for the clicked row), Duplicate, Delete Selection, Enter Isolation Mode for the row that was clicked (while anything is isolated, Exit Isolation Mode instead), Flatten Artwork and Collect in New Layer.
 
 ### New layer
 
@@ -181,13 +181,11 @@ An empty layer, unlocked, shown, without a colour. Its name is `Layer n` with th
 
 *Example.* Three layers, the first and the third selected: the new one gets the index 3.
 
-> **Not so yet (bug 30).** The new layer goes directly above the undermost of the selected layers; in the example it gets the index 1. A new group stands at the place of the undermost element in it, below what lay between, so that a grouped element can slip behind its neighbours.
-
 ### New group
 
-The elements are put into a nameless group in the order of the document, whatever the order of the row selection. It stands at the place of the topmost of them (not so yet: bug 30, above). *Example.* A layer holds a to f from below, and b and e are grouped: a, c, d, the group, f. Afterwards the row selection holds the same elements, now inside the group.
+The elements are put into a nameless group in the order of the document, whatever the order of the row selection. It stands at the place of the topmost of them. *Example.* A layer holds a to f from below, and b and e are grouped: a, c, d, the group, f. Afterwards the row selection holds the same elements, now inside the group.
 
-By the action itself, without the menu's guard, rows of different containers can be grouped too: the group then stands where the topmost of all stood, in its container (not so yet: where the undermost stood, bug 30). Even top layers can; the group then stands among the top layers.
+By the action itself, without the menu's guard, rows of different containers can be grouped too: the group then stands where the topmost of all stood, in its container. Even top layers can; the group then stands among the top layers.
 
 ### Duplicating
 

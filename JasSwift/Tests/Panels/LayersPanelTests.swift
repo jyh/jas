@@ -494,6 +494,28 @@ private func runLayersEffects(_ effects: [Any], model: Model) {
     #expect(model.document.layers[0].visibility == .outline)
 }
 
+/// Bug 19: a layer inside another layer is written as well, and it alone. Rust
+/// `layer_options_confirm_updates_a_layer_inside_a_layer`.
+@Test func layerOptionsConfirmUpdatesALayerInsideALayer() throws {
+    let outer = Layer(name: "Outer", children: [.layer(Layer(name: "Inner", children: [], id: "in"))], id: "out")
+    let model = Model(document: Document(layers: [outer]))
+    LayersPanel.dispatchYamlAction("layer_options_confirm", model: model, params: [
+        "layer_id": "0.0", "name": "Renamed", "lock": true, "show": true, "preview": false, "color": "#112233"])
+    guard case .layer(let l)? = model.document.tryGetElement([0, 0]) else { Issue.record("no layer"); return }
+    #expect(l.name == "Renamed" && l.locked && l.visibility == .outline && l.color == "#112233" && l.id == "in")
+    #expect(model.document.layers[0].withChildren(outer.children) == outer, "the outer layer is left alone")
+    model.undo()
+    #expect(model.document.layers == [outer], "one undo step")
+}
+
+/// Bug 30: a new layer goes directly above the TOPMOST selected top layer. Rust
+/// `a_new_layer_goes_above_the_topmost_selected_one`.
+@Test func aNewLayerGoesAboveTheTopmostSelectedOne() {
+    let model = Model(document: Document(layers: ["A", "B", "C", "D"].map { Layer(name: $0, children: []) }))
+    LayersPanel.dispatchYamlAction("new_layer", model: model, panelSelection: [[2], [0]])
+    #expect(model.document.layers.map(\.name) == ["A", "B", "C", "Layer 1", "D"])
+}
+
 @Test func layerOptionsConfirmCreateModeAppendsLayer() {
     let model = Model(document: Document(layers: [
         Layer(name: "Existing", children: []),

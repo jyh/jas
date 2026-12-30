@@ -2029,30 +2029,10 @@ impl Controller {
         if elements.len() != roots.len() {
             return;
         }
-        // The destination: the FRONTMOST root's own path, with each component
-        // shifted down by the deletions that land EARLIER in that same
-        // container. A deleted path shifts `front[k]` exactly when it is a
-        // direct child of `front[..k]` with a smaller index — deleting a whole
-        // subtree removes one entry from its parent, so every later sibling
-        // (including an ANCESTOR of the frontmost element) slides back one.
-        // Computing this arithmetically rather than reusing `roots[0]` is what
-        // makes the general cross-parent case land where the artist was
-        // looking.
-        let front = roots.last().expect("roots is non-empty; len >= 2 checked above");
-        let front_target = doc.deletion_target(front);
-        let mut deleted_targets: Vec<ElementPath> = roots.iter().map(|p| doc.deletion_target(p)).collect();
-        deleted_targets.sort();
-        deleted_targets.dedup();
-        let mut insert_path = front_target.clone();
-        for k in 0..front_target.len() {
-            let shift = deleted_targets
-                .iter()
-                .filter(|d| {
-                    **d != front_target && d.len() == k + 1 && d[..k] == front_target[..k] && d[k] < front_target[k]
-                })
-                .count();
-            insert_path[k] -= shift;
-        }
+        // The destination: where the FRONTMOST root stood. Computing it
+        // rather than reusing `roots[0]` is what makes the general
+        // cross-parent case land where the artist was looking.
+        let insert_path = crate::document::op_apply::place_of_the_topmost(doc, &roots);
         // Delete the sources in reverse document order (descending paths keep
         // the remaining indices valid).
         let mut new_doc = doc.clone();

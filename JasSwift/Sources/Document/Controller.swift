@@ -1833,24 +1833,8 @@ public class Controller {
         // quiet in Rust would be a crash here. Check resolvability first.
         guard roots.allSatisfy({ pathResolves(doc, $0) }) else { return }
         let elements = roots.map { doc.getElement($0) }
-        // The destination: the FRONTMOST root's own path, with each component
-        // shifted down by the deletions that land EARLIER in that same
-        // container. A deleted path shifts `front[k]` exactly when it is a
-        // direct child of `front[..k]` with a smaller index — deleting a whole
-        // subtree removes one entry from its parent, so every later sibling
-        // (including an ANCESTOR of the frontmost element) slides back one.
-        let front = roots[roots.count - 1]
-        let frontTarget = doc.deletionTarget(front)
-        let deletedTargets = Set(roots.map { doc.deletionTarget($0) })
-            .sorted { $0.lexicographicallyPrecedes($1) }
-        var insertPath = frontTarget
-        for k in 0..<frontTarget.count {
-            let shift = deletedTargets.filter { d in
-                d != frontTarget && d.count == k + 1
-                    && Array(d.prefix(k)) == Array(frontTarget.prefix(k)) && d[k] < frontTarget[k]
-            }.count
-            insertPath[k] -= shift
-        }
+        // The destination: where the FRONTMOST root stood.
+        let insertPath = placeOfTheTopmost(doc, roots)
         // Delete the sources in reverse document order (descending paths keep
         // the remaining indices valid). `deleteElement` recurses.
         var newDoc = doc

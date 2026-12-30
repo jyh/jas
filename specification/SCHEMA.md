@@ -285,7 +285,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `top_level_layers` | for each layer from the undermost up: `kind` (`Layer`), `name`, `common` with `visibility`, `locked`, `opacity`, `path`, `color` (null for none), and `children`. A child has `kind` (its type label), `name`, `common` with `visibility` and `locked`, and its own `children` |
 | `top_level_layer_paths` | their paths |
 | `next_layer_name` | `Layer N`, N the smallest number from 1 whose name no layer has |
-| `new_layer_insert_index` | one more than the **greatest** top-level index in the row selection (not so yet: jas takes the smallest; bug 30, in LAYERS.md); with no layer selected there, the number of layers |
+| `new_layer_insert_index` | one more than the **greatest** top-level index in the row selection; with no layer selected there, the number of layers |
 | `layers_panel_selection_showing` | the rows of `panel.layers_panel_selection` that are showing, as paths, in the same order. The commands of the panel act on these |
 | `layers_panel_selection_in_order` | the same rows in document order: a container before what it holds, a lower element before a higher one. A command that changes the tree row by row walks this backwards |
 | `layers_panel_selection_count`, `layers_panel_selection_orphan_count` | of the row selection |

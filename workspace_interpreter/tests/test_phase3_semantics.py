@@ -550,11 +550,24 @@ class TestDocWrapInGroupEffect:
             }},
         ], {}, store, diagnostics=[])
         assert len(store.document()["layers"]) == 2
-        group = store.document()["layers"][0]
+        # The group stands where the topmost, C, stood: above B
+        group = store.document()["layers"][1]
         # Children in document order: A, C
         assert [c["name"] for c in group["children"]] == ["A", "C"]
         # Middle layer B remains
-        assert store.document()["layers"][1]["name"] == "B"
+        assert store.document()["layers"][0]["name"] == "B"
+
+    def test_the_group_goes_into_the_topmosts_container(self):
+        doc = _make_doc([
+            Layer(name='A'),
+            Layer(name='B', children=(Layer(name='x'), Layer(name='y'), Layer(name='z'))),
+        ])
+        store = StateStore(document=doc)
+        run_effects([{"doc.wrap_in_group": {"paths": [{"__path__": p} for p in ([0], [1, 0], [1, 1])]}}],
+                    {}, store, diagnostics=[])
+        (b,) = store.document()["layers"]
+        assert [c.get("name") for c in b["children"]] == [None, "z"]
+        assert [c["name"] for c in b["children"][0]["children"]] == ["A", "x", "y"]
 
 
 class TestNewGroupAction:
@@ -584,11 +597,18 @@ class TestNewGroupAction:
         })
         store.set_active_panel("layers")
         run_effects(effects, {}, store, diagnostics=[])
-        # Expect: Group(A,C) at index 0, B at index 1
+        # Expect: B at index 0, Group(A,C) above it, where C stood
         assert len(store.document()["layers"]) == 2
-        assert store.document()["layers"][0]["type"] == "group"
-        assert [c["name"] for c in store.document()["layers"][0]["children"]] == ["A", "C"]
-        assert store.document()["layers"][1]["name"] == "B"
+        assert store.document()["layers"][1]["type"] == "group"
+        assert [c["name"] for c in store.document()["layers"][1]["children"]] == ["A", "C"]
+        assert store.document()["layers"][0]["name"] == "B"
+
+    def test_new_layer_goes_above_the_topmost_selected(self):
+        store = StateStore(document=_make_doc([Layer(name=n) for n in "ABCD"]))
+        store.init_panel("layers", {"layers_panel_selection": [{"__path__": [2]}, {"__path__": [0]}]})
+        store.set_active_panel("layers")
+        run_effects(self._load_action("new_layer")["effects"], {}, store, diagnostics=[])
+        assert [l["name"] for l in store.document()["layers"]] == ["A", "B", "C", "Layer 1", "D"]
 
 
 class TestDocWrapInLayerEffect:

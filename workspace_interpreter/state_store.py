@@ -1199,18 +1199,29 @@ class StateStore:
         for op in ops:
             self.apply_op(op)
 
-    def place_instance(self, master_id) -> None:
+    def place_instance(self, master_id, offset: float) -> None:
         """The Symbols panel's Place Instance on the store's document: the op
-        ``document.controller.place_instance_ops`` mints, applied through the
-        op layer (as :meth:`make_instance`). Nothing without a master."""
+        ``document.controller.place_instance_ops`` mints, then the move by
+        ``offset``, applied through the op layer (as :meth:`make_instance`).
+        Nothing without a master or into a locked active layer."""
         if self._document is None:
             return
         import json
         from document.controller import place_instance_ops
         from geometry.test_json import test_json_to_document
         doc = test_json_to_document(json.dumps(self._document))
-        for op in place_instance_ops(doc, master_id if isinstance(master_id, str) else None) or []:
+        if doc.layers and doc.layers[min(doc.selected_layer, len(doc.layers) - 1)].locked:
+            return
+        ops = place_instance_ops(doc, master_id if isinstance(master_id, str) else None)
+        if not ops:
+            return
+        for op in ops:
             self.apply_op(op)
+        # The move is for the reference alone, where the placing selected it.
+        doc = self._held_model().document
+        placed = [doc.get_element_opt(es.path) for es in doc.selection]
+        if len(placed) == 1 and getattr(placed[0], "id", None) == ops[0]["ref_id"]:
+            self.apply_op({"op": "move_selection", "dx": offset, "dy": offset})
 
     def place_concept_instance(self, concept_id) -> None:
         """The Concepts panel's Place Instance on the store's document: the op
@@ -2213,11 +2224,11 @@ class StateStore:
                     brush_facts["element_tree"], sel,
                     panel.get("search_query") or "", panel.get("type_filter") or [])
         sel_paths = [p for p in map(_row_path, showing) if p is not None]
-        # Insertion index: min of selected top-level indices + 1, else end.
+        # Insertion index: directly above the topmost selected top layer, else end.
         insert_idx = len(layers)
         top_level_indices = [p[0] for p in sel_paths if len(p) == 1]
         if top_level_indices:
-            insert_idx = min(top_level_indices) + 1
+            insert_idx = max(top_level_indices) + 1
         # runtime_contexts.yaml's two layers-panel rollups — "the sole
         # selected layer item is a container (group or layer)" and "at least
         # one selected layer item is a group". Declared there, read by

@@ -854,11 +854,11 @@ pub fn active_document_view(
         n += 1;
     }
     let next_layer_name = format!("Layer {n}");
-    // new_layer_insert_index: min(selected top-level indices) + 1, else end
+    // new_layer_insert_index: directly above the topmost selected top layer, else end
     let top_level_selected: Vec<usize> = layers_sel.iter()
         .filter_map(|p| if p.len() == 1 { Some(p[0]) } else { None })
         .collect();
-    let new_layer_insert_index = match top_level_selected.iter().min() {
+    let new_layer_insert_index = match top_level_selected.iter().max() {
         Some(&i) => i + 1,
         None => model.document().layers.len(),
     };

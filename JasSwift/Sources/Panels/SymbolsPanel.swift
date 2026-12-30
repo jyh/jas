@@ -89,13 +89,19 @@ public enum SymbolsPanel {
         return nil
     }
 
-    /// The one value-in-op op Place Instance applies (`doc.place_instance` in
-    /// actions.yaml): `place_instance` of `master` with a freshly minted
-    /// reference id (SYMBOLS.md §7), or nil when the mint fails. Rust
-    /// `symbols_host::place_instance_ops`.
-    static func placeInstanceOps(_ doc: Document, master: String) -> [[String: Any]]? {
-        guard let refId = mint(doc, 1)?[0] else { return nil }
-        return [["op": "place_instance", "master_id": master, "ref_id": refId]]
+    /// Place Instance (`doc.place_instance` in actions.yaml, SYMBOLS.md §7), as
+    /// value-in-op ops: `place_instance` of `master` with a freshly minted
+    /// reference id, then the move by `offset` that keeps it off the instance
+    /// already there. Nothing into a locked active layer. The move is for the
+    /// reference alone: where the placing did not select it (it went into the
+    /// mask being edited) nothing is moved. Rust `symbols_host::place_instance`.
+    static func placeInstance(_ model: Model, _ controller: Controller, master: String, offset: Double) {
+        guard !model.document.activeLayerLocked, let refId = mint(model.document, 1)?[0] else { return }
+        opApply(model, controller, ["op": "place_instance", "master_id": master, "ref_id": refId])
+        let doc = model.document
+        guard doc.selection.count == 1, let es = doc.selection.first,
+              doc.tryGetElement(es.path)?.id == refId else { return }
+        opApply(model, controller, ["op": "move_selection", "dx": offset, "dy": offset])
     }
 
     /// Mint `count` collision-free element ids against every id already in

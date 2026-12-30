@@ -187,16 +187,18 @@ fn normalize_path_markers(raw: &[serde_json::Value]) -> Vec<Vec<usize>> {
     out
 }
 
-/// Write one dotted field of the TOP-LEVEL layer at `path` (`common.visibility`,
+/// Write one dotted field of the layer at `path`, whatever holds it (`common.visibility`,
 /// `common.locked`, `common.opacity`, `name`, and the layer's own `color`,
 /// row 53(b), read through `normalize_layer_color` so a non-colour writes
 /// nothing). A locked layer is locked by
 /// inheritance at read time, never by setting the flag on its contents.
-/// Anything else, or a path that is not one top-level index, does nothing.
+/// Anything else, or a path to something that is no layer, does nothing.
 fn set_field(model: &mut Model, path: &[usize], dotted: &str, value: &Value) {
-    let [idx] = path else { return };
     let mut doc = model.document().clone();
-    let Some(elem) = doc.layers.get_mut(*idx) else { return };
+    let Some(elem) = doc.get_element_mut(&path.to_vec()) else { return };
+    if !matches!(elem, Element::Layer(_)) {
+        return;
+    }
     let written = match (dotted, value) {
         ("common.visibility", Value::Str(s)) => match s.as_str() {
             "invisible" => Some(Visibility::Invisible),

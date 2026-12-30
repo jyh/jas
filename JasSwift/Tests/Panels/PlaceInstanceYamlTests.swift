@@ -33,9 +33,35 @@ private func selectMaster(_ model: Model, _ id: String?) {
     guard case .live(.reference(let r)) = kids[1] else { Issue.record("not a reference"); return }
     #expect(r.target.id == "m1")
     #expect(r.id != nil && r.id != "m1", "its id is minted")
+    #expect(r.transform == Transform(a: 1, b: 0, c: 0, d: 1, e: 24, f: 24), "beside the one that is there (bug 21)")
     #expect(model.document.selection.map(\.path) == [[0, 1]], "the instance is selected")
     model.undo()
     #expect(model.document.layers == before.layers, "ONE undo")
+}
+
+@Test func placeInstancePutsNothingIntoALockedLayer() {
+    let seed = modelWithMaster().document
+    let model = Model(document: seed.replacing(layers: [seed.layers[0].withLocked(true)]))
+    selectMaster(model, "m1")
+    let (before, steps) = (model.document, model.journal.count)
+    LayersPanel.dispatchYamlAction("place_instance", model: model)
+    #expect(model.document == before)
+    #expect(model.journal.count == steps, "no undo step")
+}
+
+/// While a mask is edited the instance goes into the mask and the masked shape
+/// is what is selected: it must not be moved in the instance's stead.
+@Test func placeInstanceIntoAMaskMovesNothingThatIsSelected() {
+    let model = modelWithMaster()
+    let doc = model.document
+    let mask = Mask(subtreeElement: .group(Group(children: [])), clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+    model.setDocumentForTest(doc.replaceElement([0, 0], with: withMask(doc.getElement([0, 0]), mask: mask)))
+    model.editingTarget = .mask([0, 0])
+    selectMaster(model, "m1")
+    LayersPanel.dispatchYamlAction("place_instance", model: model)
+    guard case .rect(let r) = model.document.getElement([0, 0]) else { Issue.record("no rect"); return }
+    #expect(r.x == 0 && r.transform == nil, "the masked shape stays")
+    #expect(r.mask?.subtreeElement.members?.count == 1, "the instance is in the mask")
 }
 
 @Test func placeInstanceWithNoMasterSelectedChangesNothing() {

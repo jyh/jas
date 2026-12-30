@@ -18,6 +18,7 @@ use serde_json::{json, Map, Value};
 use crate::document::artboard::{generate_element_id, mint_unique_ids};
 use crate::document::document::SelectionKind;
 use crate::document::model::Model;
+use crate::document::op_apply::op_apply;
 use crate::geometry::element::{Element, Transform};
 use crate::geometry::live::LiveVariant;
 use crate::interpreter::expr::eval;
@@ -34,14 +35,25 @@ pub fn delete_symbol_ops(doc: &crate::document::document::Document, master: &str
         .then(|| vec![json!({"op": "delete_symbol", "master_id": master})])
 }
 
-/// The one value-in-op op the Symbols panel's Place Instance applies
-/// (`doc.place_instance` in actions.yaml): `place_instance` of `master` with a
-/// freshly minted reference id (SYMBOLS.md §7), or `None` when the mint fails.
-/// The reference's `document.controller.place_instance_ops` mints the same op.
-pub fn place_instance_ops(doc: &crate::document::document::Document, master: &str) -> Option<Vec<Value>> {
-    let mut existing = doc.element_ids();
-    let ids = mint_unique_ids(1, &mut existing, &mut || generate_element_id(None))?;
-    Some(vec![json!({"op": "place_instance", "master_id": master, "ref_id": ids[0]})])
+/// The Symbols panel's Place Instance (`doc.place_instance` in actions.yaml,
+/// SYMBOLS.md §7), as value-in-op ops: `place_instance` of `master` with a
+/// freshly minted reference id, then the move by `offset` that keeps it off the
+/// instance already there. Nothing into a locked active layer. The move is for
+/// the reference alone: where the placing did not select it (it went into the
+/// mask being edited) nothing is moved.
+pub fn place_instance(model: &mut Model, master: &str, offset: f64) {
+    if model.document().active_layer_locked() {
+        return;
+    }
+    let mut existing = model.document().element_ids();
+    let Some(ids) = mint_unique_ids(1, &mut existing, &mut || generate_element_id(None)) else { return };
+    let _ = op_apply(model, &json!({"op": "place_instance", "master_id": master, "ref_id": ids[0]}));
+    let doc = model.document();
+    let placed = matches!(doc.selection.as_slice(), [es]
+        if doc.get_element(&es.path).is_some_and(|e| e.common().id.as_ref() == Some(&ids[0])));
+    if placed {
+        let _ = op_apply(model, &json!({"op": "move_selection", "dx": offset, "dy": offset}));
+    }
 }
 
 /// The one value-in-op op Make Symbol applies (`doc.new_symbol` in
@@ -76,7 +88,7 @@ pub fn run_new_symbol(model: &mut Model) -> Option<String> {
     let path: Vec<usize> = ops[0]["path"].as_array()?.iter()
         .filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
     for op in &ops {
-        let _ = crate::document::op_apply::op_apply(model, op);
+        let _ = op_apply(model, op);
     }
     new_symbol_master(model.document(), &path)
 }

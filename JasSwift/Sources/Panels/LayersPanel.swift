@@ -554,11 +554,8 @@ public enum LayersPanel {
             let fields = (spec["fields"] as? [String: Any]) ?? [:]
             let pathVal = evaluate(pathExpr, context: callCtx)
             guard case .path(let indices) = pathVal,
-                  indices.count == 1,
-                  indices[0] >= 0 && indices[0] < model.document.layers.count
+                  case .layer(let layer)? = model.document.tryGetElement(indices)
             else { return nil }
-            let idx = indices[0]
-            let layer = model.document.layers[idx]
             var newVisibility = layer.visibility
             var newLocked = layer.locked
             var newName = layer.name
@@ -591,7 +588,6 @@ public enum LayersPanel {
                 default: break
                 }
             }
-            var newLayers = model.document.layers
             // Clone-then-mutate the THREE fields this effect speaks to. The
             // rebuild this replaced named 6 of Layer's 11 stored fields, so
             // every lock toggle, eye click and panel rename DESTROYED the
@@ -599,15 +595,13 @@ public enum LayersPanel {
             // §2.4) along with its blend mode, mask and both opacity flags —
             // the Swift copy-site omission class. Gated by
             // `CopySiteOmissionTests.layersPanelDocSetKeepsLayerIdentity`.
-            newLayers[idx] = layer.withName(newName)
-                                  .withLocked(newLocked)
-                                  .withVisibility(newVisibility)
-                                  .withColor(newColor)
-            // .replacing(...) preserves documentSetup / printPreferences
-            // — passing them through the designated init silently drops
-            // any field not enumerated, which would reset the user's
-            // Print dialog state on every layer rename / lock toggle.
-            model.editDocument(model.document.replacing(layers: newLayers))
+            let written = layer.withName(newName)
+                               .withLocked(newLocked)
+                               .withVisibility(newVisibility)
+                               .withColor(newColor)
+            // `replaceElement` keeps every other document field (Document Setup,
+            // the Print dialog's state).
+            model.editDocument(model.document.replaceElement(indices, with: .layer(written)))
             return nil
         }
         // Phase 3 Group B: delete/clone/insert. The returned Element (top-
@@ -894,9 +888,9 @@ public enum LayersPanel {
             return nil
         }
 
-        // doc.place_instance: { master: <expr> }: the Symbols panel's Place
-        // Instance, the value-in-op op ``SymbolsPanel/placeInstanceOps`` mints
-        // for the master the expression names. Rust's `doc.place_instance`.
+        // doc.place_instance: { master: <expr>, offset }: the Symbols panel's
+        // Place Instance, ``SymbolsPanel/placeInstance`` of the master the
+        // expression names. Rust's `doc.place_instance`.
         // doc.new_symbol: {}: Make Symbol, the op ``SymbolsPanel/newSymbolOps``
         // mints; returns the master it made (read after the op) for `as:`,
         // which the YAML then panel-selects. Rust's `doc.new_symbol`.
@@ -909,9 +903,9 @@ public enum LayersPanel {
 
         let docPlaceInstanceHandler: PlatformEffect = { value, callCtx, _ in
             guard let spec = value as? [String: Any], let expr = spec["master"] as? String,
-                  case .string(let master) = evaluate(expr, context: callCtx), !master.isEmpty,
-                  let ops = SymbolsPanel.placeInstanceOps(model.document, master: master) else { return nil }
-            for op in ops { opApply(model, controller, op) }
+                  let offset = jsonNumber(spec["offset"]),
+                  case .string(let master) = evaluate(expr, context: callCtx), !master.isEmpty else { return nil }
+            SymbolsPanel.placeInstance(model, controller, master: master, offset: offset)
             return nil
         }
 
