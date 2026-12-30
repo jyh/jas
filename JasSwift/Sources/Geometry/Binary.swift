@@ -1317,8 +1317,10 @@ private func packElementBase(_ elem: Element) -> MsgValue {
     }
 }
 
+/// The entries in the order in which they were chosen: it decides ties in Align
+/// and which element the panels show, so a reload keeps it.
 private func packSelection(_ sel: Selection) -> MsgValue {
-    var entries: [([Int], MsgValue)] = sel.map { es in
+    .array(sel.map { es in
         let path: [MsgValue] = es.path.map { vint($0) }
         let kind: MsgValue
         switch es.kind {
@@ -1328,10 +1330,8 @@ private func packSelection(_ sel: Selection) -> MsgValue {
             v.append(contentsOf: cps.toArray().map { vint($0) })
             kind = .array(v)
         }
-        return (es.path, .array([.array(path), kind]))
-    }
-    entries.sort { $0.0.lexicographicallyPrecedes($1.0) }
-    return .array(entries.map { $0.1 })
+        return .array([.array(path), kind])
+    })
 }
 
 private func packDocument(_ doc: Document) -> MsgValue {

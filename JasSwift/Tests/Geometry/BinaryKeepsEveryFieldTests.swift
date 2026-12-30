@@ -216,3 +216,15 @@ private func packed(_ words: [[UInt8]]) -> [UInt8] { [0x90 | UInt8(words.count)]
         #expect(try read(packed(said + [packed("more"), packed("x")])) == spaced)
     }
 }
+
+/// A reload keeps the order in which elements were chosen. Rust
+/// `binary_keeps_the_order_of_the_selection`.
+@Test func binaryKeepsTheOrderOfTheSelection() throws {
+    let rect = Element.rect(Rect(x: 0, y: 0, width: 9, height: 9))
+    let doc = Document(
+        layers: [Layer(children: [rect, rect, rect])], selectedLayer: 0,
+        selection: [.all([0, 2]), .partial([0, 0], [3, 1]), .all([0, 1])])
+    let back = try binaryToDocument(documentToBinary(doc))
+    #expect(back.selection == doc.selection)
+    #expect(back.selection.map(\.path) == [[0, 2], [0, 0], [0, 1]])
+}

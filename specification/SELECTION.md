@@ -134,7 +134,7 @@ Even all points together make a partial entry, not a whole one. Text and live el
 
 ## The order and the tidying of the selection
 
-The order of the entries matters for Align's ties, for Copy and for the "first selected element" of the panels. It is the order in which things came in, as told above; jas does not sort by path. Edits that make new elements list them in the order of the document, unless a page says otherwise.
+The order of the entries matters for Align's ties, for Copy and for the "first selected element" of the panels. It is the order in which things came in, as told above, and a reload keeps it; jas does not sort by path. Edits that make new elements list them in the order of the document, unless a page says otherwise.
 
 **Covered entries fall out** whenever a command makes a selection: an ancestor and something in it are never both chosen. A document that arrives as JSON (DATA.md) is taken as it stands, with its unsorted and covered entries, until a command makes a new selection. Show All keeps to this too: of a hidden element inside another hidden one, only the outer is selected afterwards.
 

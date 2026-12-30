@@ -964,8 +964,10 @@ fn pack_element_base(elem: &Element) -> Vec<Value> {
     }
 }
 
+/// The entries in the order in which they were chosen: it decides ties in Align
+/// and which element the panels show, so a reload keeps it.
 fn pack_selection(sel: &Selection) -> Value {
-    let mut entries: Vec<(Vec<usize>, Value)> = sel.iter().map(|es| {
+    Value::Array(sel.iter().map(|es| {
         let path: Vec<Value> = es.path.iter().map(|&i| vuint(i)).collect();
         let kind = match &es.kind {
             SelectionKind::All => vint(0),
@@ -975,10 +977,8 @@ fn pack_selection(sel: &Selection) -> Value {
                 Value::Array(v)
             }
         };
-        (es.path.clone(), Value::Array(vec![Value::Array(path), kind]))
-    }).collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    Value::Array(entries.into_iter().map(|(_, v)| v).collect())
+        Value::Array(vec![Value::Array(path), kind])
+    }).collect())
 }
 
 fn pack_document(doc: &Document) -> Value {
@@ -2334,6 +2334,22 @@ mod tests {
     /// The live transform operation (council 2026-10-16, ruling 4) round-trips
     /// WHOLE: the child (with its own paint and transform), the matrix, and
     /// the Scale Strokes choice in both values, nested one wrapper in another.
+    #[test]
+    fn binary_keeps_the_order_of_the_selection() {
+        let doc = Document {
+            selection: vec![
+                ElementSelection::all(vec![0, 2]),
+                ElementSelection::partial(vec![0, 0], [3usize, 1]),
+                ElementSelection::all(vec![0, 1]),
+            ],
+            ..Document::default()
+        };
+        let back = binary_to_document(&document_to_binary(&doc, false)).expect("decode");
+        assert_eq!(back.selection, doc.selection);
+        let paths: Vec<_> = back.selection.iter().map(|es| es.path.clone()).collect();
+        assert_eq!(paths, [[0, 2], [0, 0], [0, 1]]);
+    }
+
     #[test]
     fn binary_round_trips_a_transformed_wrapper() {
         use crate::geometry::live::{LiveVariant, TransformedElem};
