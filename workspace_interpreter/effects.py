@@ -313,7 +313,7 @@ def _named_reference_point(spec: dict, eval_ctx: dict):
     ``state.transform_reference_point``. Rust ``named_reference_point``."""
     from workspace_interpreter.expr_types import ValueType
     if "about_x" in spec:
-        point = [evaluate(str(spec.get(k) or "null"), eval_ctx) for k in ("about_x", "about_y")]
+        point = [evaluate("null" if spec.get(k) is None else str(spec[k]), eval_ctx) for k in ("about_x", "about_y")]
         return [v.value for v in point] if all(v.type == ValueType.NUMBER for v in point) else None
     held = evaluate("state.transform_reference_point", eval_ctx)
     return held.value if held.type == ValueType.LIST else None
