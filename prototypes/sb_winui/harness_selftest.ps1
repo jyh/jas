@@ -2153,6 +2153,10 @@ Test-Case 'is: a script that names no expected_json is REFUSED by name' {
     $j.PSObject.Properties.Remove('expected_json')
     Show-SbScript (Read-SbInputScript ($j | ConvertTo-Json -Depth 6))
 } 'REFUSED: the script names no expected_json'
+Test-Case 'is: the answer for an engine that keeps curves wins where a script has one' {
+    $j = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\test_fixtures\input_scripts\boolean.divide.json'), [System.Text.Encoding]::UTF8)
+    (Read-SbInputScript $j).Expected
+} 'boolean.divide.curves.expected.json'
 Test-Case 'is: an empty expected_json is REFUSED by name' {
     $j = New-SbScript @($sPress, $sMove, $sRelease, $sRead) | ConvertFrom-Json
     $j.expected_json = ' '

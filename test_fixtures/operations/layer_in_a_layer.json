@@ -76,7 +76,9 @@
     {"op": "boolean_union"}
    ]}
   ],
-  "expected_json": "layer_in_a_layer_unite_expected.json"
+  "_doc_curves": "By BOOLEAN.md, The type of a result, two equal rects united are the undermost one's rect. An app that still makes a polygon of them reads expected_json.",
+  "expected_json": "layer_in_a_layer_unite_expected.json",
+  "expected_json_curves": "layer_in_a_layer_unite_curves_expected.json"
  },
  {
   "_doc": "Ungroup All goes into every layer: the group made in the inner one is dissolved with the other.",

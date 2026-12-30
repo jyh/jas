@@ -219,6 +219,36 @@
       "verdict": "leaf_only",
       "reason": "It writes one newly drawn element into a layer's coordinates (TOOLS_DRAWING.md, The element lies under the pointer). No drawing tool makes a Group or a Layer, so none comes here; if one did, the default arm would give it the transform that undoes the layer's, which places its children rightly too, where numbers alone would not.",
       "handled_at": "Geometry/TransformedGeometry.swift::drawnInto (default arm)"
+    },
+    "rust:jas_dioxus/src/document/boolean_ops.rs::is_line": {
+      "verdict": "leaf_only",
+      "reason": "Whether one element is cut like a line. A group never is: BOOLEAN.md says a group is one operand, a shape when it holds one.",
+      "handled_at": "document/boolean_ops.rs, where the operands are told apart (a group that holds only lines is left out and stays)"
+    },
+    "rust:jas_dioxus/src/document/boolean_ops.rs::line_of": {
+      "verdict": "leaf_only",
+      "reason": "Writes what is left of one line, for the line, polyline or path that is_line said yes to.",
+      "handled_at": "document/boolean_ops.rs::is_line"
+    },
+    "rust:jas_dioxus/src/document/boolean_ops.rs::pieces_of": {
+      "verdict": "leaf_only",
+      "reason": "The pieces of one line, for the line, polyline or path that is_line said yes to.",
+      "handled_at": "document/boolean_ops.rs::is_line"
+    },
+    "rust:jas_dioxus/src/geometry/boolean_result.rs::bare": {
+      "verdict": "leaf_only",
+      "reason": "The numbers of a leaf that comes out as it went in. A container has none of its own; a result that is a whole group is that group.",
+      "handled_at": "document/boolean_ops.rs, which keeps an unchanged group as it is"
+    },
+    "rust:jas_dioxus/src/geometry/boolean_result.rs::of_several": {
+      "verdict": "leaf_only",
+      "reason": "Takes the idle anchors out of a polygon, a polyline or a path that a result has the type of. It matches on what `bare` gave, which is never a container: the leaves of a group are looked at one by one.",
+      "handled_at": "document/boolean_ops.rs::leaves, which reaches every shape in a group"
+    },
+    "rust:jas_dioxus/src/workspace/menu_bar.rs::simplify_in_the_object_menu_is_one_step": {
+      "verdict": "leaf_only",
+      "reason": "A test: it looks at the one path it made.",
+      "handled_at": "nowhere: what lies in a selected group stays as it is (EDITING.md, Simplify)"
     }
   }
 }

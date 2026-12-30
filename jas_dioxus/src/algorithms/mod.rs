@@ -17,6 +17,10 @@ pub mod fit_curve;
 pub mod simplify;
 pub mod hit_test;
 pub mod boolean_normalize;
+pub mod outline;
+pub mod outline_boolean;
+pub mod line_cut;
+pub mod outline_tidy;
 pub mod planar;
 pub mod path_text_layout;
 // Pencil shape recognition; consumed by the algorithm_roundtrip

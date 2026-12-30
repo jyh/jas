@@ -552,7 +552,7 @@ pub unsafe extern "C" fn jas_load_svg(engine: *mut c_void, svg: *const u8, len: 
 /// live copy, which may be a symbol no layer holds: `index` is the document's
 /// ids, to look it up by.
 fn first_unpaintable(doc: &Document, index: IdIndex, caps: Caps) -> Option<usize> {
-    let _originals = install_paint_context(index, crate::geometry::live::DEFAULT_PRECISION);
+    let _originals = install_paint_context(index);
     doc.layers
         .iter()
         .position(|layer| subtree_needs_legacy(layer, caps))
@@ -571,7 +571,6 @@ fn first_unpaintable(doc: &Document, index: IdIndex, caps: Caps) -> Option<usize
 unsafe fn paint_document_into(
     surface: *mut c_void,
     doc: &Document,
-    precision: f64,
 ) -> i32 {
     if surface.is_null() {
         return JAS_PAINT_NULL_SURFACE;
@@ -616,12 +615,7 @@ unsafe fn paint_document_into(
         // presenting with its live elements missing, and this function returning
         // `JAS_PAINT_OK`. See `document::paint`, which owns the install so a
         // caller cannot forget it.
-        //
-        // Row 203: the caller's precision. The live export passes the engine
-        // store's `boolean_precision` (`ffi_pointer::engine_paint_precision`),
-        // which is what the web walk paints at; the no-engine test seam passes
-        // `DEFAULT_PRECISION`.
-        crate::document::paint::emit_document(&mut painter, doc, precision);
+        crate::document::paint::emit_document(&mut painter, doc);
         // EndDraw on EVERY path, including the error one: leaving a render
         // target open poisons the NEXT frame with a failure a frame older.
         if let Err(e) = rt.EndDraw(None, None) {
@@ -639,7 +633,7 @@ unsafe fn jas_paint_document_for_test(
     _width: f32,
     _height: f32,
 ) -> i32 {
-    unsafe { paint_document_into(surface, doc, crate::geometry::live::DEFAULT_PRECISION) }
+    unsafe { paint_document_into(surface, doc) }
 }
 
 /// Paint the ENGINE'S LIVE DOCUMENT into a caller-owned DXGI surface.
@@ -674,8 +668,7 @@ pub unsafe extern "C" fn jas_paint_document(
     // DIP-vs-physical scaling booked as jyh/jas#16) needs it, and widening a C
     // ABI later is a change every caller makes in step.
     let _ = (width, height);
-    let precision = crate::ffi_pointer::engine_paint_precision(engine);
-    engine.with_document(|doc| unsafe { paint_document_into(surface, doc, precision) })
+    engine.with_document(|doc| unsafe { paint_document_into(surface, doc) })
 }
 
 /// Paint ONE FRAME: the engine's live document, then the active tool's overlay

@@ -9,15 +9,27 @@ pub type BezierSegment = (f64, f64, f64, f64, f64, f64, f64, f64);
 
 const MAX_ITERATIONS: usize = 4;
 
-/// Fit a cubic Bezier spline to a sequence of 2D points.
+/// Fit a cubic Bezier spline to a sequence of 2D points, as the drawing tools do.
 pub fn fit_curve(points: &[(f64, f64)], error: f64) -> Vec<BezierSegment> {
+    fit(points, error, 0.0)
+}
+
+/// The same for Simplify (EDITING.md, *Fitting cubics to a stretch*), where a
+/// determinant that is 0 but for its last digits is 0: three points in one line
+/// have one, and dividing by it can throw a handle far beyond the end.
+pub fn fit_curve_steady(points: &[(f64, f64)], error: f64) -> Vec<BezierSegment> {
+    fit(points, error, 1e-12)
+}
+
+/// `least` is the part of c₀₀c₁₁ up to which the determinant counts as 0.
+fn fit(points: &[(f64, f64)], error: f64, least: f64) -> Vec<BezierSegment> {
     if points.len() < 2 {
         return Vec::new();
     }
     let t_hat1 = left_tangent(points, 0);
     let t_hat2 = right_tangent(points, points.len() - 1);
     let mut result = Vec::new();
-    fit_cubic(points, 0, points.len() - 1, t_hat1, t_hat2, error, &mut result);
+    fit_cubic(points, 0, points.len() - 1, t_hat1, t_hat2, (error, least), &mut result);
     result
 }
 
@@ -27,7 +39,7 @@ fn fit_cubic(
     last: usize,
     t_hat1: (f64, f64),
     t_hat2: (f64, f64),
-    error: f64,
+    (error, least): (f64, f64),
     result: &mut Vec<BezierSegment>,
 ) {
     let n_pts = last - first + 1;
@@ -48,7 +60,7 @@ fn fit_cubic(
     }
 
     let mut u = chord_length_parameterize(d, first, last);
-    let mut bez_curve = generate_bezier(d, first, last, &u, t_hat1, t_hat2);
+    let mut bez_curve = generate_bezier(d, first, last, &u, t_hat1, t_hat2, least);
     let (mut max_error, mut split_point) = compute_max_error(d, first, last, &bez_curve, &u);
 
     if max_error < error {
@@ -60,7 +72,7 @@ fn fit_cubic(
     if max_error < iteration_error {
         for _ in 0..MAX_ITERATIONS {
             let u_prime = reparameterize(d, first, last, &u, &bez_curve);
-            bez_curve = generate_bezier(d, first, last, &u_prime, t_hat1, t_hat2);
+            bez_curve = generate_bezier(d, first, last, &u_prime, t_hat1, t_hat2, least);
             let (err, sp) = compute_max_error(d, first, last, &bez_curve, &u_prime);
             max_error = err;
             split_point = sp;
@@ -73,14 +85,14 @@ fn fit_cubic(
     }
 
     let t_hat_center = center_tangent(d, split_point);
-    fit_cubic(d, first, split_point, t_hat1, t_hat_center, error, result);
+    fit_cubic(d, first, split_point, t_hat1, t_hat_center, (error, least), result);
     fit_cubic(
         d,
         split_point,
         last,
         (-t_hat_center.0, -t_hat_center.1),
         t_hat2,
-        error,
+        (error, least),
         result,
     );
 }
@@ -92,6 +104,7 @@ fn generate_bezier(
     u_prime: &[f64],
     t_hat1: (f64, f64),
     t_hat2: (f64, f64),
+    least: f64,
 ) -> BezierSegment {
     let n_pts = last - first + 1;
 
@@ -133,8 +146,9 @@ fn generate_bezier(
     let det_c0_x = c[0][0] * x[1] - c[1][0] * x[0];
     let det_x_c1 = x[0] * c[1][1] - x[1] * c[0][1];
 
-    let alpha_l = if det_c0_c1 == 0.0 { 0.0 } else { det_x_c1 / det_c0_c1 };
-    let alpha_r = if det_c0_c1 == 0.0 { 0.0 } else { det_c0_x / det_c0_c1 };
+    let flat = det_c0_c1.abs() <= least * c[0][0] * c[1][1];
+    let alpha_l = if flat { 0.0 } else { det_x_c1 / det_c0_c1 };
+    let alpha_r = if flat { 0.0 } else { det_c0_x / det_c0_c1 };
 
     let seg_length = distance(d[first], d[last]);
     let epsilon = 1.0e-6 * seg_length;

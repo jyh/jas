@@ -2785,9 +2785,6 @@ fn dialog_ctx(engine: &JasEngine, store_ctx: &serde_json::Value) -> serde_json::
 /// AFTER the act: `null` when the click closed it, the parent's id when a
 /// nested dialog returned to it, a new id when the click opened one. The
 /// shell then re-reads [`jas_dialog_plan`].
-/// Its `doc_changed` is also true when the act moved the store's
-/// `boolean_precision` (Boolean Options' OK), which live geometry paints at,
-/// so the shell repaints though the document did not move.
 ///
 /// # ⛔ A refusal runs NOTHING
 ///
@@ -2837,10 +2834,6 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
         Err(r) => return refuse(r),
     };
     let scope = dialog_ctx(engine, &store_ctx);
-    // Live geometry paints at the store's `boolean_precision` (row 203), and
-    // Boolean Options' OK writes it, so an act that moves it changes the
-    // picture with the document unmoved (row 204, flask STATUS §986).
-    let precision = crate::ffi_pointer::engine_paint_precision(engine);
     let (ran, named) = {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
@@ -2866,15 +2859,12 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
     let moved = sync.changed.as_array().map_or(false, |rows| !rows.is_empty());
     // A tool write that was REFUSED was also undone, so it changed nothing.
     let state_changed = ran.state_changed && tool != crate::ffi_pointer::ToolSync::Refused;
-    // The reply's `doc_changed` is the repaint signal (`jas_document_modified`
-    // is the dirty flag), so a moved paint precision sets it.
-    let repaint = ran.doc_changed || crate::ffi_pointer::engine_paint_precision(engine) != precision;
-    if repaint || state_changed || moved {
+    if ran.doc_changed || state_changed || moved {
         *engine.last_error.borrow_mut() = None;
     } else {
         set_panel_event_error(engine, "Unchanged", &ev.widget);
     }
-    let reply = act_reply(engine, &sync.changed, repaint, named);
+    let reply = act_reply(engine, &sync.changed, ran.doc_changed, named);
     JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default())
 }
 
@@ -6486,40 +6476,25 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
-    /// BOOLEAN OPTIONS' OK REPAINTS WHEN IT MOVES THE PAINT PRECISION (row 204,
-    /// flask STATUS §986). Live geometry paints at the store's
-    /// `boolean_precision` (row 203), so OK changing it changes the picture
-    /// while the document stays put; a reply's `doc_changed` is the repaint
-    /// signal (`jas_document_modified` is the dirty flag), and the WinUI
-    /// canvas drew the old precision until an unrelated repaint. The control:
-    /// an OK that leaves the precision where it was repaints nothing.
+    /// Boolean Options' OK stores the two options and repaints nothing: no
+    /// option says how a live shape is drawn (BOOLEAN.md, *Options*).
     #[test]
-    fn boolean_options_ok_repaints_when_the_paint_precision_moves() {
+    fn boolean_options_ok_stores_the_options_and_repaints_nothing() {
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = engine_on("complex_document.svg");
-        let before = crate::ffi_pointer::engine_paint_precision(engine_of(e));
-        let ok = |e| {
-            let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "OK"), "event": "click"}).to_string();
-            let (reply, err) = dialog_event(e, &ev);
-            let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
-            assert_eq!(v["dialog"], serde_json::Value::Null, "OK closed the dialog: {reply}");
-            v
-        };
-        // The control first: OK at the precision the dialog opened with.
         let (reply, err) = dispatch(e, r#"{"action":"open_boolean_options"}"#);
         assert!(reply.contains("boolean_options"), "the dialog opened: {reply} {err}");
-        let v = ok(e);
-        assert_eq!(v["doc_changed"], false, "CONTROL: an OK that moves nothing repaints nothing: {v}");
-        assert_eq!(crate::ffi_pointer::engine_paint_precision(engine_of(e)), before, "CONTROL: unmoved");
-        // Now OK at 5 pt.
-        let (reply, err) = dispatch(e, r#"{"action":"open_boolean_options"}"#);
-        assert!(reply.contains("boolean_options"), "the dialog reopened: {reply} {err}");
-        let (reply, err) = dialog_event(e, r#"{"widget":"bo_precision_input","event":"commit","value":"5"}"#);
-        assert!(!reply.is_empty(), "the commit ran: {err}");
-        let v = ok(e);
-        assert_eq!(crate::ffi_pointer::engine_paint_precision(engine_of(e)), 5.0, "OK wrote the precision: {v}");
-        assert_eq!(v["doc_changed"], true, "OK moved the paint precision, so the shell repaints: {v}");
-        assert_eq!(unsafe { jas_document_modified(e) }, 0, "and the document is not an edit");
+        let stored = |e| engine_of(e).store.borrow().get("boolean_remove_redundant_points").clone();
+        assert_eq!(stored(e), serde_json::json!(false));
+        let (reply, err) = dialog_event(e, r#"{"widget":"bo_remove_redundant_points","event":"click"}"#);
+        assert!(!reply.is_empty(), "the click ran: {err}");
+        let ev = serde_json::json!({"path": dialog_leaf_path(e, "button", "OK"), "event": "click"}).to_string();
+        let (reply, err) = dialog_event(e, &ev);
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{reply} {err}"));
+        assert_eq!(v["dialog"], serde_json::Value::Null, "OK closed the dialog: {reply}");
+        assert_eq!(stored(e), serde_json::json!(true), "OK stored the option");
+        assert_eq!(v["doc_changed"], false, "{v}");
+        assert_eq!(unsafe { jas_document_modified(e) }, 0);
         unsafe { jas_engine_free(e) };
     }
 

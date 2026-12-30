@@ -197,11 +197,8 @@ pub fn get_entry(key: &str) -> Option<SchemaEntry> {
         // Boolean panel state (workspace/state.yaml §Boolean panel state).
         // Mirrored on BooleanPanelState; written from the Boolean
         // Options dialog OK button.
-        "boolean_precision" => Some(SchemaEntry::new(Number, false, true)),
         "boolean_remove_redundant_points" => Some(SchemaEntry::new(Bool, false, true)),
         "boolean_divide_remove_unpainted" => Some(SchemaEntry::new(Bool, false, true)),
-        "boolean_apply_simplify_after_op" => Some(SchemaEntry::new(Bool, false, true)),
-        "boolean_simplify_precision" => Some(SchemaEntry::new(Number, false, true)),
         "last_boolean_op" => crate::interpreter::workspace::Workspace::load()
             .and_then(|w| w.state_defs().get(key).map(declared_entry)),
         // Internal — writable: false

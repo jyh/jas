@@ -144,7 +144,7 @@ fn smoothstep(t: f64) -> f64 {
 
 /// Evaluate width at offset t by smoothly interpolating width control points.
 /// Uses smoothstep for each segment to avoid sharp kinks at control points.
-fn evaluate_width_at(points: &[StrokeWidthPoint], t: f64) -> (f64, f64) {
+pub(crate) fn evaluate_width_at(points: &[StrokeWidthPoint], t: f64) -> (f64, f64) {
     if points.is_empty() {
         return (0.0, 0.0);
     }

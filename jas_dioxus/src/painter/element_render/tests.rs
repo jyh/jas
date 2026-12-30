@@ -378,7 +378,6 @@ fn render_doc(elems: &[Element]) -> String {
     // very first run after it.
     let _paint_context = crate::document::id_index::install_paint_context(
         crate::document::id_index::IdIndex::new(),
-        crate::geometry::live::DEFAULT_PRECISION,
     );
     let mut rec = RecordingPainter::new();
     // The driver owns the view transform and pushes it as ONE matrix (D2).
@@ -1545,7 +1544,7 @@ fn a_live_copy_needs_the_painter_its_original_needs() {
     for e in [refused("refused"), plain, chain, itself] {
         index = index.insert(e.common().id.clone().unwrap(), Rc::new(e));
     }
-    let _originals = install_paint_context(index, crate::geometry::live::DEFAULT_PRECISION);
+    let _originals = install_paint_context(index);
 
     assert!(!subtree_needs_legacy(&copy_of("plain"), all_caps()), "the control");
     assert!(!subtree_needs_legacy(&copy_of("nobody"), all_caps()), "a copy of nothing draws nothing");
@@ -1821,7 +1820,7 @@ fn outline_rides_the_inherited_alpha_but_drops_the_elements_own_paint_opacities(
 
 use crate::document::id_index::{install_paint_context, IdIndex};
 use crate::geometry::live::{
-    CompoundOperation, CompoundShape, ElementRef, LiveVariant, ReferenceElem, DEFAULT_PRECISION,
+    CompoundOperation, CompoundShape, ElementRef, LiveVariant, ReferenceElem,
 };
 
 /// A compound shape with its own paint, as an `Element`.
@@ -2275,7 +2274,7 @@ fn tracking_that_does_not_read_stays_legacy() {
 fn a_live_compound_shape_paints_its_evaluated_geometry_through_the_painter() {
     // The empty index at the default precision these arms always ran under,
     // now INSTALLED, as a host must (row 202).
-    let _ctx = install_paint_context(IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+    let _ctx = install_paint_context(IdIndex::new());
     let elem = live_union(
         overlapping_operands(),
         fill(Color::rgb(1.0, 0.0, 0.0)),
@@ -2317,7 +2316,7 @@ fn a_live_compound_shape_paints_its_evaluated_geometry_through_the_painter() {
 fn a_live_element_with_no_paint_emits_no_ops() {
     // The empty index at the default precision these arms always ran under,
     // now INSTALLED, as a host must (row 202).
-    let _ctx = install_paint_context(IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+    let _ctx = install_paint_context(IdIndex::new());
     let mut rec = RecordingPainter::new();
     emit_element(&mut rec, &live_union(overlapping_operands(), None, None), 1.0);
     assert!(rec.commands().is_empty(), "no paint, no ops: {:?}", rec.commands());
@@ -2344,7 +2343,7 @@ fn a_dangling_reference_paints_nothing() {
         stroke: Some(stroke(Color::rgb(0.0, 0.0, 1.0), 2.0)),
         common: common(),
     }));
-    let _guard = install_paint_context(IdIndex::new(), DEFAULT_PRECISION);
+    let _guard = install_paint_context(IdIndex::new());
     let mut rec = RecordingPainter::new();
     emit_element(&mut rec, &elem, 1.0);
     assert!(rec.commands().is_empty(),
@@ -2371,7 +2370,7 @@ fn a_live_copy_wears_its_originals_paint_or_its_own() {
                           fill(Color::rgb(0.0, 1.0, 0.0)),
                           Some(stroke(Color::rgb(1.0, 0.0, 1.0), 5.0)));
     target.common_mut().id = Some("m1".into());
-    let _guard = install_paint_context(indexed(target), DEFAULT_PRECISION);
+    let _guard = install_paint_context(indexed(target));
     for (own, want) in [(None, Color::rgb(0.0, 1.0, 0.0)), (fill(Color::rgb(1.0, 0.0, 0.0)), Color::rgb(1.0, 0.0, 0.0))] {
         let mut copy = ReferenceElem::new(ElementRef("m1".into()), common());
         copy.fill = own;
@@ -2404,7 +2403,7 @@ fn an_original_that_draws_itself_ends() {
         ..crate::document::document::Document::default()
     };
     let mut rec = RecordingPainter::new();
-    crate::document::paint::emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+    crate::document::paint::emit_document(&mut rec, &doc);
     assert_eq!(rec.commands().iter().filter(|c| matches!(c, Command::FillRect { .. })).count(), 1);
     let resolver = DocResolver::new(&doc);
     assert_eq!(resolved_bounds_with(&doc.layers[0], &resolver, Element::bounds), Some((0.0, 0.0, 10.0, 10.0)));
@@ -2414,34 +2413,22 @@ fn an_original_that_draws_itself_ends() {
     assert!(!crate::geometry::pdf::document_to_pdf(&doc).is_empty());
 }
 
-/// ⭐ THE PRECISION IS READ FROM THE INSTALLED CONTEXT, NOT FROM A CONSTANT.
-/// `canvas::render` evaluates at the walk's own `precision` parameter;
-/// `emit_element` has no such parameter, so row CV made precision part of the
-/// install. A lowering that reached for `DEFAULT_PRECISION` instead would
-/// tessellate the same document differently from the web walk at any non-
-/// default Boolean-panel setting, and nothing else would be looking.
+/// A live shape is painted with its curves: a circle is four of them, however
+/// large it is shown (LIVE.md: it shows the curves, not corners).
 #[test]
-fn the_live_arm_evaluates_at_the_installed_precision() {
-    let curved = || {
-        vec![Element::Ellipse(EllipseElem {
-            cx: 60.0, cy: 60.0, rx: 50.0, ry: 50.0,
-            fill: None, stroke: None, common: common(),
-            fill_gradient: None, stroke_gradient: None,
-        })]
-    };
-    let verts_at = |precision: f64| -> usize {
-        let _guard = install_paint_context(IdIndex::new(), precision);
-        let mut rec = RecordingPainter::new();
-        emit_element(&mut rec, &live_union(curved(), fill(Color::WHITE), None), 1.0);
-        fill_paths(rec.commands())[0].0.len()
-    };
-    let coarse = verts_at(2.0);
-    let fine = verts_at(0.001);
-    assert!(
-        fine > coarse,
-        "a finer installed precision must tessellate the arc into more vertices \
-         (coarse={coarse}, fine={fine}); equal counts mean the arm ignored the install"
-    );
+fn the_live_arm_paints_curves() {
+    let circle = vec![Element::Ellipse(EllipseElem {
+        cx: 60.0, cy: 60.0, rx: 50.0, ry: 50.0,
+        fill: None, stroke: None, common: common(),
+        fill_gradient: None, stroke_gradient: None,
+    })];
+    let _guard = install_paint_context(IdIndex::new());
+    let mut rec = RecordingPainter::new();
+    emit_element(&mut rec, &live_union(circle, fill(Color::WHITE), None), 1.0);
+    let drawn = &fill_paths(rec.commands())[0].0;
+    let curves = drawn.iter().filter(|c| matches!(c, PathCommand::CurveTo { .. })).count();
+    assert_eq!(curves, 4, "{drawn:?}");
+    assert!(!drawn.iter().any(|c| matches!(c, PathCommand::LineTo { .. })), "{drawn:?}");
 }
 
 /// Row 202: A LIVE ELEMENT PAINTED WITH NO CONTEXT INSTALLED IS LOUD. The
@@ -2455,7 +2442,7 @@ fn the_live_arm_evaluates_at_the_installed_precision() {
 fn a_live_element_painted_with_no_context_installed_panics_in_a_debug_build() {
     let shape = || live_union(vec![rect(0.0, 0.0, 10.0, 10.0, fill(Color::WHITE), None)], fill(Color::WHITE), None);
     {
-        let _guard = install_paint_context(IdIndex::new(), 0.5);
+        let _guard = install_paint_context(IdIndex::new());
         let mut rec = RecordingPainter::new();
         emit_element(&mut rec, &shape(), 1.0);
         assert!(!fill_paths(rec.commands()).is_empty(), "CONTROL: installed, it paints");
@@ -2479,7 +2466,7 @@ fn a_live_element_painted_with_no_context_installed_panics_in_a_debug_build() {
 fn a_live_element_in_outline_mode_is_one_black_hairline_and_no_fill() {
     // The empty index at the default precision these arms always ran under,
     // now INSTALLED, as a host must (row 202).
-    let _ctx = install_paint_context(IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+    let _ctx = install_paint_context(IdIndex::new());
     let mut elem = live_union(
         overlapping_operands(),
         fill(Color::rgb(1.0, 0.0, 0.0)),
@@ -2509,7 +2496,7 @@ fn a_live_element_in_outline_mode_is_one_black_hairline_and_no_fill() {
 fn a_live_element_under_an_outlined_group_outlines() {
     // The empty index at the default precision these arms always ran under,
     // now INSTALLED, as a host must (row 202).
-    let _ctx = install_paint_context(IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+    let _ctx = install_paint_context(IdIndex::new());
     let live = live_union(overlapping_operands(), fill(Color::rgb(1.0, 0.0, 0.0)), None);
     let mut g = GroupElem {
         children: vec![Rc::new(live)],
@@ -2530,7 +2517,7 @@ fn a_live_element_under_an_outlined_group_outlines() {
 fn live_geometry_rides_the_inherited_alpha_and_its_own_paint_opacities() {
     // The empty index at the default precision these arms always ran under,
     // now INSTALLED, as a host must (row 202).
-    let _ctx = install_paint_context(IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+    let _ctx = install_paint_context(IdIndex::new());
     let elem = live_union(
         overlapping_operands(),
         fill_op(Color::rgb(1.0, 0.0, 0.0), 0.5),
@@ -2603,7 +2590,7 @@ fn a_subtree_holding_a_live_element_no_longer_forces_legacy() {
 fn the_subtract_rings_are_co_oriented_and_are_read_under_the_declared_even_odd_rule() {
     // The empty index at the default precision these arms always ran under,
     // now INSTALLED, as a host must (row 202).
-    let _ctx = install_paint_context(IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+    let _ctx = install_paint_context(IdIndex::new());
     /// Twice the signed area — positive and negative are opposite orientations.
     fn signed_area2(ring: &[(f64, f64)]) -> f64 {
         let mut a = 0.0;
@@ -2682,7 +2669,7 @@ fn the_subtract_rings_are_co_oriented_and_are_read_under_the_declared_even_odd_r
 fn a_ring_with_one_point_is_skipped_and_emits_no_degenerate_path() {
     // The empty index at the default precision these arms always ran under,
     // now INSTALLED, as a host must (row 202).
-    let _ctx = install_paint_context(IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+    let _ctx = install_paint_context(IdIndex::new());
     use crate::geometry::element::PolygonElem;
     let single_point = Element::Polygon(PolygonElem {
         points: vec![(5.0, 5.0)],

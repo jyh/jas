@@ -396,7 +396,6 @@ fn leaf_painted_hit_with(
         }
         return crate::geometry::transformed::drawn_kept_with(
             t,
-            crate::geometry::live::DEFAULT_PRECISION,
             resolver,
             |drawn, within| {
                 painted_hit_in_with(drawn, px, py, vis, within, leaf_to_doc.as_ref(), include_locked)

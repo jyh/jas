@@ -264,26 +264,14 @@ pub struct WorkspaceLayout {
 /// Serializable mirror of the Boolean Options dialog state. Lives on
 /// WorkspaceLayout so changes survive across sessions. Runtime state
 /// (BooleanPanelState in app_state.rs) is hydrated from this at
-/// startup and writes flow back here whenever the dialog OKs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// startup and writes flow back here whenever the dialog OKs. What an older
+/// jas stored beside the two (a precision, two settings of Simplify) is
+/// passed over.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BooleanOptionsSaved {
-    pub precision: f64,
     pub remove_redundant_points: bool,
     pub divide_remove_unpainted: bool,
-    pub apply_simplify_after_op: bool,
-    pub simplify_precision: f64,
-}
-
-impl Default for BooleanOptionsSaved {
-    fn default() -> Self {
-        Self {
-            precision: 0.0283,
-            remove_redundant_points: false,
-            divide_remove_unpainted: false,
-            apply_simplify_after_op: false,
-            simplify_precision: 0.5,
-        }
-    }
 }
 
 /// Application configuration, saved separately from dock layouts.
@@ -3046,5 +3034,22 @@ mod tests {
         // Registering again is a no-op
         c.register_layout("Custom");
         assert_eq!(c.saved_layouts.len(), 2);
+    }
+
+    /// A layout that an older jas saved names three options that went. It opens
+    /// as before, with the two that are left.
+    #[test]
+    fn a_saved_layout_with_the_old_boolean_options_opens_as_before() {
+        let mut val: serde_json::Value = serde_json::from_str(&WorkspaceLayout::default_layout().to_json().unwrap()).unwrap();
+        val["name"] = "mine".into();
+        val["boolean_options"] = serde_json::json!({
+            "precision": 0.5, "remove_redundant_points": true, "divide_remove_unpainted": true,
+            "apply_simplify_after_op": true, "simplify_precision": 2.0,
+        });
+        let layout = WorkspaceLayout::try_from_json(&val.to_string()).expect("it opens");
+        assert_eq!(layout.name, "mine");
+        assert!(layout.boolean_options.remove_redundant_points && layout.boolean_options.divide_remove_unpainted);
+        let saved: serde_json::Value = serde_json::from_str(&layout.to_json().unwrap()).unwrap();
+        assert_eq!(saved["boolean_options"], serde_json::json!({"remove_redundant_points": true, "divide_remove_unpainted": true}));
     }
 }

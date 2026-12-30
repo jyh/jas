@@ -35,7 +35,10 @@ prefix = ""
 # ⚠️ Exclusion is BY NAME and global. A future FFI type called `Caps` would be
 # silently dropped. Driven both ways when it landed: with these lines the
 # freshness gate passes; without them it FAILS naming exactly these two.
-exclude = ["Capability", "Caps"]
+#
+# `Bx` and `TOUCH` are the inner arithmetic of the boolean operations
+# (algorithms/outline*.rs), declined for the same reason.
+exclude = ["Capability", "Caps", "Bx", "TOUCH"]
 
 [enum]
 prefix_with_name = true

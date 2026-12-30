@@ -177,6 +177,9 @@ DATA_REF_FIELDS = {
     # gradients, stroke brush, width profile).
     "setup_test_json": "test_fixtures/expected",
     "expected_json": "SELF",
+    # What an app answers whose boolean operations keep curves (BOOLEAN.md):
+    # the web version. The others still answer `expected_json`.
+    "expected_json_curves": "SELF",
     "expected_journal_json": "SELF",
     "expected_document_json": "SELF",
     "expected_output_json": "SELF",

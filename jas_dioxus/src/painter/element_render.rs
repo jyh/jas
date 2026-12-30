@@ -1328,53 +1328,49 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
 // Live geometry (row CV)
 // ---------------------------------------------------------------------------
 
-/// The evaluated rings of a live element and the paint to draw them with.
+/// The outline of a live element and the paint to draw it with.
 ///
 /// ⭐ THE FOUR ARMS ARE THE CORE'S OWN CONTRACT, NOT A NATIVE GENERATOR. Each
-/// variant's `evaluate_with(precision, resolver, visiting)` is the same call
+/// variant's `evaluate_with(resolver, visiting)` is the same call
 /// `canvas::render` makes; nothing here evaluates geometry itself, and nothing
 /// here bakes a snapshot. A cycle guard is a fresh local per top-level evaluate,
 /// exactly as legacy does it.
 ///
-/// ⭐ THE AMBIENT STATE COMES FROM THE INSTALLED PAINT CONTEXT. `canvas::render`
-/// has a `precision` parameter threaded down its whole draw stack and a
-/// render-scoped index it installs; `emit_element` has neither and cannot grow
-/// them without changing a ratified signature every backend and caller shares.
-/// Row CV made both ONE install in `document::id_index`, which both walks read
-/// -- see [`crate::document::paint::emit_document`] for the native caller that
-/// performs it, and the module docs there for why a missing install is silent.
+/// ⭐ THE AMBIENT STATE COMES FROM THE INSTALLED PAINT CONTEXT: the index that
+/// by-id references resolve in, which `emit_element` has no parameter for. Both
+/// walks install it -- see [`crate::document::paint::emit_document`] for the
+/// native caller, and the module docs there for why a missing install is silent.
 ///
 /// Each carries its own paint. A live copy is not painted here: it draws what
 /// its original draws ([`crate::document::id_index::draw_original`]).
 pub(crate) fn live_paint(
     v: &crate::geometry::live::LiveVariant,
-) -> (crate::algorithms::boolean::PolygonSet, Option<Fill>, Option<Stroke>) {
+) -> (crate::algorithms::outline::Outline, Option<Fill>, Option<Stroke>) {
     use crate::geometry::live::LiveVariant;
     // Row 202: with nothing installed every reference dangles and this
     // element paints as nothing, with no error. Loud in a debug build.
     debug_assert!(crate::document::id_index::paint_context_installed(),
         "emit_element: a live element painted with no paint context installed \
          (use document::paint::emit_document, or install_paint_context)");
-    let precision = crate::document::id_index::installed_precision();
     let resolver = crate::document::id_index::InstalledResolver;
     let mut visiting = crate::geometry::live::VisitSet::new();
     match v {
         LiveVariant::CompoundShape(cs) => (
-            cs.evaluate_with(precision, &resolver, &mut visiting),
+            cs.evaluate_with(&resolver, &mut visiting),
             cs.fill.clone(),
             cs.stroke.clone(),
         ),
         // A recorded element renders its replayed (derived) geometry, resolved
         // against its inputs (RECORDED_ELEMENTS.md).
         LiveVariant::Recorded(rec) => (
-            rec.evaluate_with(precision, &resolver, &mut visiting),
+            rec.evaluate_with(&resolver, &mut visiting),
             rec.fill.clone(),
             rec.stroke.clone(),
         ),
         // A generated element renders its concept's evaluated geometry, resolving
         // the concept through the resolver's registry (CONCEPTS.md 3b).
         LiveVariant::Generated(ge) => (
-            ge.evaluate_with(precision, &resolver, &mut visiting),
+            ge.evaluate_with(&resolver, &mut visiting),
             ge.fill.clone(),
             ge.stroke.clone(),
         ),
@@ -1383,30 +1379,9 @@ pub(crate) fn live_paint(
         // [`emit_transformed`] and a live copy through its original, and never
         // paints these rings. No paint: theirs is their child's, or the
         // original's.
-        LiveVariant::Transformed(t) => (t.evaluate_with(precision, &resolver, &mut visiting), None, None),
-        LiveVariant::Reference(r) => (r.evaluate_with(precision, &resolver, &mut visiting), None, None),
+        LiveVariant::Transformed(t) => (t.evaluate_with(&resolver, &mut visiting), None, None),
+        LiveVariant::Reference(r) => (r.evaluate_with(&resolver, &mut visiting), None, None),
     }
-}
-
-/// The evaluated rings as ONE path -- the legacy trace, which opens a single
-/// path and closes each ring into it, so a multi-ring result fills with the
-/// non-zero rule as one shape rather than as N overlapping ones.
-///
-/// A ring of fewer than two points is skipped (it has no edge to trace);
-/// `render.rs` skips the same ones with the same test.
-pub(crate) fn live_rings_path(rings: &crate::algorithms::boolean::PolygonSet) -> Vec<PathCommand> {
-    let mut path = Vec::new();
-    for ring in rings {
-        if ring.len() < 2 {
-            continue;
-        }
-        path.push(PathCommand::MoveTo { x: ring[0].0, y: ring[0].1 });
-        for &(x, y) in &ring[1..] {
-            path.push(PathCommand::LineTo { x, y });
-        }
-        path.push(PathCommand::ClosePath);
-    }
-    path
 }
 
 // ---------------------------------------------------------------------------
@@ -1658,7 +1633,7 @@ pub(crate) fn emit_outline_body(p: &mut dyn Painter, elem: &Element, eff: f64) {
         Element::Path(e) => p.stroke_path(&e.d, &brush, &style, eff),
         // Groups recurse in `emit_element_body` and never reach here.
         Element::Group(_) | Element::Layer(_) => {}
-        // ⭐ ROW CV. The hairline traces the EVALUATED rings -- outline mode asks
+        // ⭐ ROW CV. The hairline traces the EVALUATED outline -- outline mode asks
         // "where is this element", and for a live element the answer is its
         // output, not its operands and not its bounds. Legacy reaches the same
         // picture from the other side: under `outline` its Live arm calls
@@ -1667,8 +1642,7 @@ pub(crate) fn emit_outline_body(p: &mut dyn Painter, elem: &Element, eff: f64) {
         // traced path. The element's own paint is dropped entirely, which is
         // why nothing here reads `live_paint`'s second and third members.
         Element::Live(v) => {
-            let (rings, _, _) = live_paint(v);
-            let path = live_rings_path(&rings);
+            let path = live_paint(v).0.to_path();
             if !path.is_empty() {
                 p.stroke_path(&path, &brush, &style, eff);
             }
@@ -1702,8 +1676,8 @@ fn emit_fill_path(
 ///
 /// A live shape is its evaluated output, filled and stroked with its own paint
 /// ([`live_paint`]): nothing at all where that is empty (a dangling reference,
-/// an unknown concept, a cycle). Its rings are the algorithm layer's, which
-/// declares them even-odd (BOOLEAN.md, clause 4).
+/// an unknown concept, a cycle). Its curves are drawn as curves, and it
+/// is read even-odd (LIVE.md, *From an element to its outline*).
 pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
     let (fill, fill_gradient) = (elem.fill(), elem.fill_gradient());
     let closed = |path: Vec<PathCommand>| (path, FillRule::NonZero, &[][..], false);
@@ -1717,8 +1691,8 @@ pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
         Element::Polygon(e) if !e.points.is_empty() => closed(poly_path(&e.points, true)),
         Element::Path(e) => (e.d.clone(), e.fill_rule, &e.width_points[..], true),
         Element::Live(v) => {
-            let (rings, fill, stroke) = live_paint(v);
-            let (path, rule) = (live_rings_path(&rings), crate::algorithms::boolean::RESULT_FILL_RULE.into());
+            let (outline, fill, stroke) = live_paint(v);
+            let (path, rule) = (outline.to_path(), crate::algorithms::boolean::RESULT_FILL_RULE.into());
             if !path.is_empty() {
                 emit_fill_path(p, &path, rule, fill.as_ref(), None, (0.0, 0.0, 0.0, 0.0), eff);
                 if let Some(s) = &stroke {

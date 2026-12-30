@@ -71,6 +71,9 @@ menubar:
       - { id: menu_show_all,    label: "&Show All",    action: show_all,        shortcut: "Ctrl+Alt+3",
           enabled_when: "state.tab_count > 0" }
       - separator
+      - { id: menu_simplify,    label: "Simpli&fy",    action: simplify,
+          enabled_when: "active_document.has_selection" }
+      - separator
       - { id: menu_make_instance, label: "&Make Instance", action: make_instance,
           enabled_when: "active_document.selection_count == 1" }
       - { id: menu_promote_concept, label: "&Promote to Concept", action: promote_to_concept,

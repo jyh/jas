@@ -23,11 +23,8 @@
       "blob_brush_merge_only_with_selection": false,
       "blob_brush_roundness": 100,
       "blob_brush_size": 10,
-      "boolean_apply_simplify_after_op": false,
       "boolean_divide_remove_unpainted": false,
-      "boolean_precision": 0.0283,
       "boolean_remove_redundant_points": false,
-      "boolean_simplify_precision": 0.5,
       "brushes_category_filter": [
         "calligraphic",
         "scatter",

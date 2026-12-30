@@ -62,6 +62,7 @@
       {"action": "boolean_divide", "params": {}}
     ],
     "expected_json": "boolean_divide_overlapping_rects_expected.json",
+    "expected_json_curves": "boolean_divide_overlapping_rects_curves_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
   },
@@ -151,8 +152,8 @@
     "expected_json": "open_boolean_options_expected.json",
     "expected_dialog": {
       "id": "boolean_options",
-      "params": {"precision": 0.0283, "remove_redundant_points": false, "divide_remove_unpainted": false, "apply_simplify_after_op": false, "simplify_precision": 0.5},
-      "state": {"precision": 0.0283, "remove_redundant_points": false, "divide_remove_unpainted": false, "apply_simplify_after_op": false, "simplify_precision": 0.5}
+      "params": {"remove_redundant_points": false, "divide_remove_unpainted": false},
+      "state": {"remove_redundant_points": false, "divide_remove_unpainted": false}
     },
     "expected_can_undo": false,
     "expected_can_redo": false
@@ -253,6 +254,7 @@
       {"action": "boolean_divide", "params": {}}
     ],
     "expected_json": "boolean_divide_one_bar_turned_expected.json",
+    "expected_json_curves": "boolean_divide_one_bar_turned_curves_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
   },
@@ -329,7 +331,10 @@
     "actions": [
       {"action": "boolean_divide", "params": {}}
     ],
+    "note_curves": "By BOOLEAN.md, The type of a result, an operand that Divide does not change stays the element it is: a rect a rect, a group a group; nothing is changed, so there is no undo step. An app that still makes corners reads expected_json.",
     "expected_json": "boolean_divide_inside_a_group_keeps_the_place_of_its_first_operand_expected.json",
+    "expected_json_curves": "boolean_divide_inside_a_group_keeps_the_place_of_its_first_operand_curves_expected.json",
+    "expected_can_undo_curves": false,
     "expected_can_undo": true,
     "expected_can_redo": false
   },
@@ -340,7 +345,9 @@
     "actions": [
       {"action": "boolean_trim", "params": {}}
     ],
+    "note_curves": "By BOOLEAN.md the curves stay: the bite of the circle is two of its curves. An app that still makes corners reads expected_json.",
     "expected_json": "boolean_trim_leaves_a_circle_in_front_as_it_is_expected.json",
+    "expected_json_curves": "boolean_trim_leaves_a_circle_in_front_as_it_is_curves_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
   },
@@ -351,7 +358,9 @@
     "actions": [
       {"action": "boolean_merge", "params": {}}
     ],
+    "note_curves": "By BOOLEAN.md the curves stay: the bite of the circle is two of its curves. An app that still makes corners reads expected_json.",
     "expected_json": "boolean_merge_leaves_a_circle_in_front_as_it_is_expected.json",
+    "expected_json_curves": "boolean_merge_leaves_a_circle_in_front_as_it_is_curves_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
   }

@@ -11961,7 +11961,7 @@ mod tests {
     #[test]
     fn production_capture_feeds_recorded_element_re_derivation() {
         use crate::geometry::live::{
-            capture_recipe, ElementRef, ElementResolver, RecordedElem, DEFAULT_PRECISION,
+            capture_recipe, ElementRef, ElementResolver, RecordedElem,
         };
         use crate::geometry::element::{CommonProps, Element};
         use std::rc::Rc;
@@ -12004,7 +12004,7 @@ mod tests {
         let resolver = OneResolver(Rc::new(eye_el));
 
         let mut visiting = std::collections::BTreeSet::new();
-        let ps = recorded.evaluate_with(DEFAULT_PRECISION, &resolver, &mut visiting);
+        let ps = recorded.evaluate_with(&resolver, &mut visiting).anchors();
 
         // One derived output (the copy), translated +50 from the EDITED source.
         // The SVG px→pt unit conversion (96/72 = ×0.75) maps the edited eye

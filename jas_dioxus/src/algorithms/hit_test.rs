@@ -180,7 +180,6 @@ fn element_intersects_polygon_local(
             }
             None if !t.scale_strokes => crate::geometry::transformed::drawn_kept_with(
                 t,
-                crate::geometry::live::DEFAULT_PRECISION,
                 resolver,
                 |mapped, res| element_intersects_polygon_with(mapped, poly, res),
             )
@@ -562,7 +561,6 @@ fn element_intersects_rect_local(
             }
             None if !t.scale_strokes => crate::geometry::transformed::drawn_kept_with(
                 t,
-                crate::geometry::live::DEFAULT_PRECISION,
                 resolver,
                 |mapped, res| element_intersects_rect_with(mapped, rx, ry, rw, rh, res),
             )

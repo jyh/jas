@@ -283,31 +283,23 @@ pub fn incremental_update_index(mut idx: IdIndex, old_doc: &Document, new_doc: &
 // to different elements, which is the one thing exact functional equivalence
 // across ports cannot survive. `canvas::render` now delegates to this; there is
 // a single place a paint's ambient state lives.
-//
-// ⚖️ PRECISION RIDES WITH THE INDEX because it is the same KIND of thing:
-// LIVE_ELEMENTS.md §2 names the ambient evaluation input not owned by the
-// element — "tessellation precision/tolerance today" — as the evaluation
-// `context`. The web walk evaluates a compound shape at the Boolean panel's
-// precision; a native walk that silently used a different one would tessellate
-// the same document into different geometry and no test would be looking.
 
 /// The ambient, render-scoped evaluation context: what a paint resolves
-/// by-id references against, and the tessellation precision it evaluates at.
+/// by-id references against.
 #[derive(Clone)]
 pub struct PaintContext {
     pub index: IdIndex,
-    pub precision: f64,
 }
 
 impl Default for PaintContext {
-    /// An EMPTY index at the default precision. This is what a caller that
+    /// An EMPTY index. This is what a caller that
     /// installed nothing gets, and it is deliberately the state in which every
     /// by-id reference is DANGLING: under the uniform failure rule
     /// (LIVE_ELEMENTS.md §2) a live element that cannot resolve evaluates to an
     /// empty result, so a walk with no context painted draws nothing for it
     /// rather than reaching for a stale index left by an earlier paint.
     fn default() -> Self {
-        Self { index: IdIndex::new(), precision: crate::geometry::live::DEFAULT_PRECISION }
+        Self { index: IdIndex::new() }
     }
 }
 
@@ -338,25 +330,19 @@ impl Drop for PaintContextGuard {
     fn drop(&mut self) {
         INSTALL_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
         let prior = std::mem::take(&mut self.prior.index);
-        let precision = self.prior.precision;
         CURRENT_PAINT_CONTEXT.with(|c| {
-            *c.borrow_mut() = PaintContext { index: prior, precision };
+            *c.borrow_mut() = PaintContext { index: prior };
         });
     }
 }
 
-/// Install `index` + `precision` for this paint and return the restore guard.
-pub fn install_paint_context(index: IdIndex, precision: f64) -> PaintContextGuard {
+/// Install `index` for this paint and return the restore guard.
+pub fn install_paint_context(index: IdIndex) -> PaintContextGuard {
     let prior = CURRENT_PAINT_CONTEXT.with(|c| {
-        c.replace(PaintContext { index, precision })
+        c.replace(PaintContext { index })
     });
     INSTALL_DEPTH.with(|d| d.set(d.get() + 1));
     PaintContextGuard { prior }
-}
-
-/// The precision the installed context evaluates at.
-pub fn installed_precision() -> f64 {
-    CURRENT_PAINT_CONTEXT.with(|c| c.borrow().precision)
 }
 
 thread_local! {

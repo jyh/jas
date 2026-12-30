@@ -2740,7 +2740,7 @@ mod tests {
     fn id_index_matches_rebuild_after_controller_edits_and_undo_and_resolves() {
         use crate::document::controller::Controller;
         use crate::geometry::live::{
-            ElementResolver, ElementRef, ReferenceElem, VisitSet, DEFAULT_PRECISION,
+            ElementResolver, ElementRef, ReferenceElem, VisitSet,
         };
 
         // A resolver that reads the Model's persistent index, so the test
@@ -2780,7 +2780,7 @@ mod tests {
         let resolver = ModelResolver(model.id_index());
         let reference = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
         let mut visiting = VisitSet::new();
-        let ps = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut visiting);
+        let ps = reference.evaluate_with(&resolver, &mut visiting).anchors();
         assert_eq!(ps.len(), 1, "reference to r1 resolves to its single ring");
 
         // Redo edit 2: index again carries r2 and matches rebuild.
@@ -2810,13 +2810,13 @@ mod tests {
 
     fn resolves(model: &Model, id: &str) -> bool {
         use crate::geometry::live::{
-            ReferenceElem, ElementRef, VisitSet, DEFAULT_PRECISION,
+            ReferenceElem, ElementRef, VisitSet,
         };
         let resolver = IxResolver(model.id_index());
         let reference = ReferenceElem::new(ElementRef(id.into()), CommonProps::default());
         let mut visiting = VisitSet::new();
         !reference
-            .evaluate_with(DEFAULT_PRECISION, &resolver, &mut visiting)
+            .evaluate_with(&resolver, &mut visiting)
             .is_empty()
     }
 

@@ -472,7 +472,9 @@ impl EffectHost for EngineHost {
         // W2b-13: the Boolean panel's 14 keys, with the options the store holds.
         if crate::interpreter::boolean_host::BooleanKey::from_key(key).is_some() {
             let options = crate::interpreter::boolean_host::options_from_store(store);
-            return crate::interpreter::boolean_host::run(model, key, &options);
+            let (ran, told) = crate::interpreter::boolean_host::run_and_tell(model, key, &options);
+            crate::interpreter::boolean_host::tell(store, model, told);
+            return ran;
         }
         // The Boolean panel MENU's Make and Release Compound Shape (row 205):
         // no button names them, so W2b-13's census left them unhosted, and the
@@ -480,7 +482,9 @@ impl EffectHost for EngineHost {
         // STATUS §986). The web runs the same two `Controller` laws
         // (`renderer.rs`); each action's `snapshot` makes it one undo step.
         if key == "make_compound_shape" {
-            crate::document::controller::Controller::make_compound_shape(model);
+            use crate::interpreter::boolean_host::{run_and_tell, tell};
+            let (_, told) = run_and_tell(model, "boolean_union_compound", &Default::default());
+            tell(store, model, told);
             return true;
         }
         if key == "release_compound_shape" {
@@ -500,7 +504,7 @@ impl EffectHost for EngineHost {
         // here too. Swift's `repeat_boolean_operation` reads the same key.
         // Until 2026-10-25 the engine refused the row (flask STATUS 547 F).
         if key == "repeat_boolean_operation" {
-            use crate::interpreter::boolean_host::{options_from_store, run, BooleanKey};
+            use crate::interpreter::boolean_host::{options_from_store, run_and_tell, tell, BooleanKey};
             let Some(last) = store.get("last_boolean_op").as_str().map(str::to_string) else {
                 return true;
             };
@@ -509,7 +513,8 @@ impl EffectHost for EngineHost {
                 return true;
             }
             let options = options_from_store(store);
-            run(model, &op, &options);
+            let (_, told) = run_and_tell(model, &op, &options);
+            tell(store, model, told);
             return true;
         }
         false
@@ -1921,39 +1926,37 @@ mod tests {
 
     /// W2b-13. The ENGINE path reads the Boolean Options from the store. A host
     /// that ignored them would pass every other arm, since no other arm sets
-    /// one (a mutant doing exactly that survived). The control proves the two
-    /// option settings give different documents, so the equality means
-    /// something.
+    /// one. The control proves the two settings give different documents, so
+    /// the equality means something: two bars end to end leave idle corners.
     #[test]
     fn the_engine_host_applies_the_boolean_options_the_store_holds() {
         use crate::document::controller::{BooleanOptions, Controller};
         let two = || model_with(vec![rect(0.0, 0.0, 10.0, 10.0),
-                                     rect(5.0, 5.0, 10.0, 10.0)], &[0, 1]);
+                                     rect(10.0, 0.0, 10.0, 10.0)], &[0, 1]);
         let shape = |m: &Model| {
             let j = crate::geometry::test_json::document_to_test_json(m.document());
             j.split("\"id\":\"").map(|p| p.split_once('"').map_or(p, |(_, r)| r)).collect::<Vec<_>>().join("|")
         };
-        let oracle = |simplify: bool| {
+        let oracle = |remove_redundant_points: bool| {
             let mut m = two();
-            let o = BooleanOptions { apply_simplify_after_op: simplify, simplify_precision: 5.0,
-                                     ..Default::default() };
+            let o = BooleanOptions { remove_redundant_points, ..Default::default() };
             m.with_txn(|m| {
                 Controller::apply_destructive_boolean(m, "union", &o);
-                if simplify { Controller::simplify_selection(m, o.simplify_precision); }
             });
             shape(&m)
         };
         assert_ne!(oracle(true), oracle(false), "the options would be unobservable");
 
-        let mut model = two();
-        let mut store = StateStore::new();
-        store.set("boolean_apply_simplify_after_op", json!(true));
-        store.set("boolean_simplify_precision", json!(5.0));
-        let mut host = EngineHost::default();
-        assert!(host.run("snapshot", &Value::Null, &mut store, Some(&mut model)));
-        assert!(host.run("boolean_union", &Value::Null, &mut store, Some(&mut model)));
-        model.commit_txn();
-        assert_eq!(shape(&model), oracle(true));
+        for on in [true, false] {
+            let mut model = two();
+            let mut store = StateStore::new();
+            store.set("boolean_remove_redundant_points", json!(on));
+            let mut host = EngineHost::default();
+            assert!(host.run("snapshot", &Value::Null, &mut store, Some(&mut model)));
+            assert!(host.run("boolean_union", &Value::Null, &mut store, Some(&mut model)));
+            model.commit_txn();
+            assert_eq!(shape(&model), oracle(on));
+        }
     }
 
     /// W2b-13. boolean.yaml gives the Union button two click behaviors split
