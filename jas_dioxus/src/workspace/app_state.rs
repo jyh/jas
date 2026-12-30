@@ -705,9 +705,9 @@ impl AppState {
     }
 
     /// The app started with `session`, the documents that were open when it was
-    /// last left (the place of the one in front, and each one's name and
-    /// document), or None.
-    fn with_session(session: Option<(usize, Vec<(String, crate::document::document::Document)>)>) -> Self {
+    /// last left (the place of the one in front, and each one's name,
+    /// document and whether it was unsaved), or None.
+    fn with_session(session: Option<(usize, Vec<super::session::RestoredTab>)>) -> Self {
         Self::load_preference_overrides();
         let app_config = Self::load_app_config();
         let workspace_layout = Self::load_or_migrate_workspace(&app_config);
@@ -734,11 +734,15 @@ impl AppState {
                 // plus File > New would otherwise produce a duplicate
                 // Untitled-1. Mirrors OCaml / Python which advance on restore.
                 crate::document::model::advance_next_untitled_past(
-                    &restored.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>(),
+                    &restored.iter().map(|t| t.filename.clone()).collect::<Vec<_>>(),
                 );
                 let tabs: Vec<TabState> = restored
                     .into_iter()
-                    .map(|(filename, doc)| TabState::with_model(Model::new(doc, Some(filename))))
+                    .map(|t| {
+                        let mut model = Model::new(t.document, Some(t.filename));
+                        if t.modified { model.mark_unsaved(); }
+                        TabState::with_model(model)
+                    })
                     .collect();
                 let active = saved_active.min(tabs.len().saturating_sub(1));
                 (tabs, active)
@@ -6277,11 +6281,54 @@ mod paint_in_hand {
         assert_eq!(st.tab().unwrap().model.default_fill.map(|f| f.color.to_hex()).as_deref(), Some("ff0000"));
     }
 
+    /// A drawing that was unsaved when the page was left is unsaved when it
+    /// comes back, so closing it asks. Until 2026-12-30 it counted as saved.
+    #[test]
+    fn a_restored_document_is_as_unsaved_as_it_was() {
+        let tab = |name: &str, modified| super::super::session::RestoredTab {
+            filename: name.into(), document: Document::default(), modified };
+        let mut st = AppState::with_session(Some((0, vec![tab("a", true), tab("b", false)])));
+        assert_eq!(st.tabs.iter().map(|t| t.model.is_modified()).collect::<Vec<_>>(), [true, false]);
+        assert!(crate::interpreter::renderer::request_close_tab(&mut st, 1).is_empty(), "CONTROL: b just closes");
+        let asked = crate::interpreter::renderer::request_close_tab(&mut st, 0);
+        assert!(asked.iter().any(|e| e.get("open_dialog").is_some()), "a is asked about: {asked:?}");
+        assert_eq!(st.tabs.len(), 1);
+    }
+
+    /// Nudge, save, nudge on: the second run is a step of its own, for the
+    /// file holds the first. Until 2026-12-30 it went into the saved step, and
+    /// the drawing read as saved.
+    #[test]
+    fn a_nudge_after_a_save_is_modified_and_one_undo_leads_back() {
+        let mut st = empty_app();
+        st.add_tab(TabState::new());
+        draw(&mut st);
+        let nudge = |st: &mut AppState| {
+            let p = serde_json::json!({ "dx": 1, "dy": 0 });
+            crate::interpreter::renderer::dispatch_action("nudge_selection", p.as_object().unwrap(), st);
+        };
+        crate::interpreter::renderer::dispatch_action("select_all", &serde_json::Map::new(), &mut st);
+        let steps = |st: &AppState| st.tab().unwrap().model.journal_head();
+        let before = steps(&st);
+        nudge(&mut st);
+        nudge(&mut st);
+        assert_eq!(steps(&st), before + 1, "CONTROL: a run is one step");
+        st.tab_mut().unwrap().model.mark_saved();
+        nudge(&mut st);
+        nudge(&mut st);
+        assert!(st.tab().unwrap().model.is_modified(), "the file does not hold these");
+        assert_eq!(steps(&st), before + 2, "and they are one step again");
+        st.tab_mut().unwrap().model.undo();
+        assert!(!st.tab().unwrap().model.is_modified(), "one undo: the saved drawing");
+    }
+
     /// The documents of the last session: the one in front holds the app's
     /// paint, and a place past the last is the last.
     #[test]
     fn a_restored_document_in_front_holds_it() {
-        let two = || vec![("a".to_string(), Document::default()), ("b".to_string(), Document::default())];
+        let tab = |name: &str| super::super::session::RestoredTab {
+            filename: name.into(), document: Document::default(), modified: false };
+        let two = || vec![tab("a"), tab("b")];
         for (saved, front) in [(0, 0), (1, 1), (7, 1)] {
             let st = AppState::with_session(Some((saved, two())));
             assert_eq!((st.active_tab, st.tabs.len()), (front, 2));

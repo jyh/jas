@@ -16344,10 +16344,10 @@ mod tests {
         assert_eq!(report_of_real_action("rearrange_artboards"),
                    vec![Unhandled::Logged("rearrange_artboards (deferred)".into())]);
         // A log BESIDE a handled effect is still a stub for the real work.
-        // (`save` on an untitled document dispatches `save_as`, a log too.)
+        // (`save` on an untitled document dispatches `save_as`, a log too. The
+        // web app takes `save` before its YAML and writes the file.)
         assert_eq!(report_of_real_action("save_and_close"),
-                   vec![Unhandled::Logged("save_as: show native save dialog".into()),
-                        Unhandled::Logged("save_and_close".into())]);
+                   vec![Unhandled::Logged("save_as: show native save dialog".into())]);
         // Save All's work is the host's: its YAML runs the bare verb
         // `app.save_all_then_close` (jas STATUS # 303, a declared effect since
         // row 374, a log before). No host here claims it, so it is REFUSED by

@@ -107,6 +107,56 @@ fn storage_remove(key: &str) {
 // Public API
 // ---------------------------------------------------------------------------
 
+/// One open drawing as the manifest names it: the key its document is stored
+/// under, and whether it had changes that no file holds.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug, Clone, PartialEq)]
+struct ManifestTab {
+    filename: String,
+    key: String,
+    modified: bool,
+}
+
+/// A drawing that comes back from the last session.
+#[derive(Debug, Clone)]
+pub(crate) struct RestoredTab {
+    pub(crate) filename: String,
+    pub(crate) document: Document,
+    /// It had unsaved changes when it was stored, and still has them.
+    pub(crate) modified: bool,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn write_manifest(tabs: &[ManifestTab], active_tab: usize) -> String {
+    let tabs: Vec<_> = tabs.iter()
+        .map(|t| serde_json::json!({ "filename": t.filename, "key": t.key, "modified": t.modified }))
+        .collect();
+    serde_json::json!({ "version": 1, "active_tab": active_tab, "tabs": tabs }).to_string()
+}
+
+/// The front tab and the tabs of a manifest, or `None` when it is not one. A
+/// manifest from before 2026-12-30 does not say whether a tab was modified:
+/// such a tab counts as modified, because one question too many costs less
+/// than a drawing.
+#[cfg(any(target_arch = "wasm32", test))]
+fn read_manifest(text: &str) -> Option<(usize, Vec<ManifestTab>)> {
+    let manifest: serde_json::Value = serde_json::from_str(text).ok()?;
+    let version = manifest.get("version")?.as_u64()?;
+    if version > 1 {
+        log::warn!("session: unsupported version {}", version);
+        return None;
+    }
+    let active_tab = manifest.get("active_tab")?.as_u64()? as usize;
+    let tabs = manifest.get("tabs")?.as_array()?.iter()
+        .map(|t| Some(ManifestTab {
+            filename: t.get("filename")?.as_str()?.to_string(),
+            key: t.get("key")?.as_str()?.to_string(),
+            modified: t.get("modified").and_then(|m| m.as_bool()).unwrap_or(true),
+        }))
+        .collect::<Option<Vec<_>>>()?;
+    Some((active_tab, tabs))
+}
+
 /// Save all open tabs to localStorage.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn save_session(tabs: &[TabState], active_tab: usize) {
@@ -122,19 +172,14 @@ pub(crate) fn save_session(tabs: &[TabState], active_tab: usize) {
         let binary = document_to_binary(tab.model.document(), true);
         let encoded = base64_encode(&binary);
         storage_set(&key, &encoded);
-        tab_entries.push(format!(
-            "{{\"filename\":{},\"key\":\"{}\"}}",
-            serde_json::Value::String(tab.model.filename.clone()),
-            key
-        ));
+        tab_entries.push(ManifestTab {
+            filename: tab.model.filename.clone(),
+            key,
+            modified: tab.model.is_modified(),
+        });
     }
 
-    let manifest = format!(
-        "{{\"version\":1,\"active_tab\":{},\"tabs\":[{}]}}",
-        active_tab,
-        tab_entries.join(",")
-    );
-    storage_set(SESSION_KEY, &manifest);
+    storage_set(SESSION_KEY, &write_manifest(&tab_entries, active_tab));
 
     // Clean up stale document keys beyond current tab count.
     for i in tabs.len()..tabs.len() + 20 {
@@ -151,27 +196,14 @@ pub(crate) fn save_session(tabs: &[TabState], active_tab: usize) {
 pub(crate) fn save_session(_tabs: &[TabState], _active_tab: usize) {}
 
 /// Load saved session from localStorage.
-/// Returns `(active_tab, Vec<(filename, Document)>)`, or `None` if no session.
+/// Returns the front tab and the tabs, or `None` if no session.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn load_session() -> Option<(usize, Vec<(String, Document)>)> {
-    let manifest_str = storage_get(SESSION_KEY)?;
-    let manifest: serde_json::Value = serde_json::from_str(&manifest_str).ok()?;
-
-    let version = manifest.get("version")?.as_u64()?;
-    if version > 1 {
-        log::warn!("session: unsupported version {}", version);
-        return None;
-    }
-
-    let active_tab = manifest.get("active_tab")?.as_u64()? as usize;
-    let tabs_arr = manifest.get("tabs")?.as_array()?;
+pub(crate) fn load_session() -> Option<(usize, Vec<RestoredTab>)> {
+    let (active_tab, tabs) = read_manifest(&storage_get(SESSION_KEY)?)?;
 
     let mut restored = Vec::new();
-    for tab_entry in tabs_arr {
-        let filename = tab_entry.get("filename")?.as_str()?;
-        let key = tab_entry.get("key")?.as_str()?;
-
-        let encoded = match storage_get(key) {
+    for ManifestTab { filename, key, modified } in tabs {
+        let encoded = match storage_get(&key) {
             Some(e) => e,
             None => {
                 log::warn!("session: missing document key '{}'", key);
@@ -197,7 +229,7 @@ pub(crate) fn load_session() -> Option<(usize, Vec<(String, Document)>)> {
                 // leaving the canvas blank.
                 crate::document::artboard::ensure_artboards_invariant(
                     &mut doc.artboards, None);
-                restored.push((filename.to_string(), doc));
+                restored.push(RestoredTab { filename, document: doc, modified });
             }
             Err(e) => {
                 log::warn!("session: binary decode failed for '{}': {}", key, e);
@@ -214,7 +246,7 @@ pub(crate) fn load_session() -> Option<(usize, Vec<(String, Document)>)> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn load_session() -> Option<(usize, Vec<(String, Document)>)> {
+pub(crate) fn load_session() -> Option<(usize, Vec<RestoredTab>)> {
     None
 }
 
@@ -242,6 +274,18 @@ pub(crate) fn clear_session() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_manifest_says_which_drawings_were_unsaved() {
+        let tab = |f: &str, k: &str, modified| ManifestTab { filename: f.into(), key: k.into(), modified };
+        let tabs = vec![tab("a \"b\".svg", "k0", true), tab("Untitled-2", "k1", false)];
+        assert_eq!(read_manifest(&write_manifest(&tabs, 1)), Some((1, tabs)));
+        // One from before it was written down: ask rather than lose it.
+        let old = r#"{"version":1,"active_tab":0,"tabs":[{"filename":"o.svg","key":"k0"}]}"#;
+        assert_eq!(read_manifest(old), Some((0, vec![tab("o.svg", "k0", true)])));
+        assert_eq!(read_manifest(r#"{"version":2,"active_tab":0,"tabs":[]}"#), None);
+        assert_eq!(read_manifest("not json"), None);
+    }
 
     #[test]
     fn base64_roundtrip_empty() {

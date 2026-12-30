@@ -565,7 +565,7 @@ fn dispatch_action_in_dialog(
     // it (the brush-library design, B.3). Off wasm the queue stays on
     // `AppState` for the caller to read.
     #[cfg(target_arch = "wasm32")]
-    drain_pending_writes(st, crate::workspace::clipboard::download_file);
+    drain_pending_writes(st, |name, body| { crate::workspace::clipboard::download_file(name, body); });
     deferred
 }
 
@@ -633,6 +633,14 @@ fn dispatch_action_in_body(
         if let Some(index) = params.get("index").and_then(|v| v.as_u64()) {
             st.close_tab(index as usize);
         }
+        return Vec::new();
+    }
+
+    // Native intercept: `save` writes the file, which the YAML leaves to the
+    // host. Until 2026-12-30 a dispatched `save` (Save Changes' Save) only
+    // logged, so its answer wrote nothing and closed nothing.
+    if action == "save" {
+        crate::workspace::clipboard::save_active_document(st);
         return Vec::new();
     }
 
@@ -19985,6 +19993,44 @@ mod tests {
         let deferred = dispatch_action("discard_and_close_tab", &params, &mut st);
         assert_eq!(st.tabs.len(), 2, "tab 1 is removed");
         assert!(deferred.iter().any(|e| e.get("close_dialog").is_some()), "the dialog closes: {deferred:?}");
+    }
+
+    /// Save Changes' Save, clicked as a person clicks it: the file is written
+    /// and the tab closes. Until 2026-12-30 nothing was written, and the tab
+    /// stayed open and unsaved.
+    #[test]
+    fn save_in_the_question_writes_the_file_and_closes_the_tab() {
+        use crate::workspace::clipboard::LAST_DOWNLOAD;
+        let mut st = three_tabs();
+        for (i, t) in st.tabs.iter_mut().enumerate() { t.model.filename = format!("t{i}"); }
+        st.tabs[1].model.with_txn(|m| m.set_document(crate::document::document::Document::default()));
+        let deferred = request_close_tab(&mut st, 1);
+        let mut dialog = None;
+        apply_deferred_dialog_effects_to(&deferred, &st, &mut dialog);
+        let button = crate::interpreter::workspace::Workspace::load().unwrap().dialog("save_changes_tab").unwrap()
+            ["content"]["children"][1]["children"].as_array().unwrap().iter()
+            .find(|b| b["id"] == "sct_save_btn").unwrap().clone();
+        LAST_DOWNLOAD.with(|l| *l.borrow_mut() = None);
+        click_dialog_action_button(
+            button["action"].as_str().unwrap(), &serde_json::Map::new(), &mut st, &mut dialog);
+        assert_eq!(LAST_DOWNLOAD.with(|l| l.borrow().as_ref().map(|d| d.0.clone())), Some("t1.svg".into()));
+        assert_eq!(st.tabs.iter().map(|t| t.model.filename.as_str()).collect::<Vec<_>>(), ["t0", "t2"]);
+        assert!(dialog.is_none(), "the question is answered");
+    }
+
+    /// The tab goes only when it is saved: this is what keeps the drawing when
+    /// no file was written.
+    #[test]
+    fn an_unsaved_tab_is_not_closed_as_a_saved_one() {
+        let mut st = three_tabs();
+        st.tabs[1].model.with_txn(|m| m.set_document(crate::document::document::Document::default()));
+        st.active_tab = 1;
+        let none = serde_json::Map::new();
+        dispatch_action("close_saved_tab", &none, &mut st);
+        assert_eq!(st.tabs.len(), 3, "it is still unsaved");
+        st.tabs[1].model.mark_saved();
+        dispatch_action("close_saved_tab", &none, &mut st);
+        assert_eq!(st.tabs.len(), 2);
     }
 
     /// Panel menu > Use Preview Bounds is a TOGGLE: `not

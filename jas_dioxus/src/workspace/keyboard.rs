@@ -10,9 +10,8 @@ use dioxus::prelude::*;
 
 use super::app_state::AppState;
 use super::clipboard::{
-    clipboard_read_and_paste, clipboard_write, download_file, open_file_dialog, selection_to_svg,
+    clipboard_read_and_paste, clipboard_write, save_active_document, open_file_dialog, selection_to_svg,
 };
-use crate::geometry::svg::document_to_svg;
 
 /// Check if the keyboard event originated from a text input element.
 /// When true, non-modifier keys (Backspace, Delete, letters) should
@@ -614,16 +613,7 @@ pub(crate) fn make_keydown_handler(
             Key::Character(ref c) if (c == "s" || c == "S") && cmd => {
                 evt.prevent_default();
                 (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    if let Some(tab) = st.tab_mut() {
-                        let svg = document_to_svg(tab.model.document());
-                        let filename = if tab.model.filename.ends_with(".svg") {
-                            tab.model.filename.clone()
-                        } else {
-                            format!("{}.svg", tab.model.filename)
-                        };
-                        download_file(&filename, &svg);
-                        tab.model.mark_saved();
-                    }
+                    save_active_document(st);
                 }));
             }
             Key::Character(ref c) if (c == "o" || c == "O") && cmd => {
