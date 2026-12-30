@@ -294,6 +294,14 @@ private func panelKeyboardRows(_ node: Any) -> [Any] {
     return out
 }
 
+/// Whether a panel has a row for this chord, enabled or not: while the panel
+/// has the keys, such a chord is its own. Mirrors Rust `panel_binds`.
+func panelBinds(_ panel: Any, chord: KeyChord) -> Bool {
+    panelKeyboardRows(panel).contains {
+        (($0 as? [String: Any])?["key"] as? String).flatMap(parseShortcutChord) == chord
+    }
+}
+
 /// Resolve a chord on a focused panel (`test_fixtures/panel_keys/`, STATUS-jas
 /// item 8 class L step 2). The first of the panel's `keyboard:` rows whose key
 /// parses to `chord` and whose `enabled_when` (if any) holds in `context` wins;

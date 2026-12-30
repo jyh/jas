@@ -433,12 +433,14 @@ content:
             - event: click
               action: delete_artboards
 
-# Panel-level keyboard shortcuts
+# Panel-level keyboard shortcuts, while the panel has the keys: after a click
+# in it. A key named here is the panel's even when its row is not enabled, so
+# Delete with every artboard marked does nothing and never reaches the drawing.
 keyboard:
-  - { key: "Delete",       action: delete_artboards }
-  - { key: "Backspace",    action: delete_artboards }
+  - { key: "Delete",       action: delete_artboards, enabled_when: "active_document.artboards_panel_selection_ids.length > 0 and active_document.artboards_panel_selection_ids.length < active_document.artboards_count" }
+  - { key: "Backspace",    action: delete_artboards, enabled_when: "active_document.artboards_panel_selection_ids.length > 0 and active_document.artboards_panel_selection_ids.length < active_document.artboards_count" }
   - { key: "F2",           action: rename_artboard, params: { artboard_id: "active_document.artboards_panel_selection_ids[0]" }, enabled_when: "active_document.artboards_panel_selection_ids.length == 1" }
   - { key: "Enter",        action: rename_artboard, params: { artboard_id: "active_document.artboards_panel_selection_ids[0]" }, enabled_when: "active_document.artboards_panel_selection_ids.length == 1" }
   - { key: "Ctrl+A",       action: artboards_select_all }
-  - { key: "Alt+ArrowUp",  action: move_artboard_up }
-  - { key: "Alt+ArrowDown", action: move_artboard_down }
+  - { key: "Alt+ArrowUp",  action: move_artboard_up, enabled_when: "active_document.artboards_panel_selection_ids.length > 0" }
+  - { key: "Alt+ArrowDown", action: move_artboard_down, enabled_when: "active_document.artboards_panel_selection_ids.length > 0" }

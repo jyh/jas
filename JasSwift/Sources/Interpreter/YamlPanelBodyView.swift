@@ -4966,6 +4966,24 @@ struct YamlPanelBodyView: View {
         return PathBLayout(chrome: chrome, leaves: leaves, panelH: plan.height)
     }
 
+    /// The top and the height of each row the panel repeats, for its keys.
+    private func rowSpans(_ leaves: [PathBLeaf]) -> [(y: Int, h: Int)] {
+        Dictionary(grouping: leaves.filter { !$0.chain.isEmpty }, by: { $0.chain[0] }).values.map { row in
+            let top = row.map(\.y).min() ?? 0
+            return (y: top, h: (row.map { $0.y + $0.h }.max() ?? top) - top)
+        }
+    }
+
+    /// The panel's keys, for a panel that has some as a whole.
+    @ViewBuilder
+    private func withKeys(_ body: some View, _ pid: String, _ layout: PathBLayout) -> some View {
+        if let model, PanelKeys.bindsAsAWhole(pid) {
+            body.modifier(PanelKeysMonitor(contentId: pid, model: model, rows: rowSpans(layout.leaves)))
+        } else {
+            body
+        }
+    }
+
     /// The Path B leaves at one depth of iteration layers (row 281). Leaves
     /// in no further identified iteration render directly, as they always
     /// have; the rest are grouped by their next `<foreach id>#<k>` into a
@@ -5014,7 +5032,7 @@ struct YamlPanelBodyView: View {
     var body: some View {
         if pathBEnabled(), let pid = panelId, !Self.pathBExcluded.contains(pid) {
             let layout = pathBLayout()
-            ZStack(alignment: .topLeading) {
+            withKeys(ZStack(alignment: .topLeading) {
                 // Chrome boxes first (behind): a layout container's
                 // border/background (incl. bind.background selection
                 // highlights). The node is rendered with its content keys
@@ -5036,7 +5054,7 @@ struct YamlPanelBodyView: View {
                 }
                 pathBLayer(layout.leaves, depth: 0, panelH: layout.panelH)
             }
-            .frame(width: 228, height: CGFloat(layout.panelH), alignment: .topLeading)
+            .frame(width: 228, height: CGFloat(layout.panelH), alignment: .topLeading), pid, layout)
             // Default foreground = theme.text, cascaded to all leaves. The flat
             // Path B ZStack has no ancestor container to inherit it from (unlike
             // the normal nested render), so widgets that rely on the inherited

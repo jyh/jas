@@ -449,6 +449,24 @@ pub(crate) fn request_close_tab(st: &mut crate::workspace::app_state::AppState, 
     deferred
 }
 
+/// Dispatch `action` from the menu or a key, and show the dialog it opens.
+/// Until 2026-12-30 the menu dropped what the dispatch deferred, so Quit ran
+/// and its question never came.
+pub(crate) fn dispatch_action_and_show_dialogs(
+    action: &str,
+    act: &std::rc::Rc<std::cell::RefCell<dyn FnMut(Box<dyn FnOnce(&mut crate::workspace::app_state::AppState)>)>>,
+    app: &crate::workspace::app_state::AppHandle,
+    mut dialog_signal: Signal<Option<super::dialog_view::DialogState>>,
+) {
+    let deferred = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (out, name) = (deferred.clone(), action.to_string());
+    (act.borrow_mut())(Box::new(move |st: &mut crate::workspace::app_state::AppState| {
+        *out.borrow_mut() = dispatch_action(&name, &serde_json::Map::new(), st);
+    }));
+    let effects = deferred.borrow().clone();
+    apply_deferred_dialog_effects(&effects, app, &mut dialog_signal);
+}
+
 /// Headless counterpart to [`apply_deferred_dialog_effects`], mutating a plain
 /// `Option<DialogState>` without a Dioxus `Signal`.
 pub(crate) fn apply_deferred_dialog_effects_to(
@@ -3084,10 +3102,16 @@ fn run_yaml_effect(
 
     // app.close_window / app.save_all_then_close (row 374): the window
     // requests a native host carries out. The browser app has no window of its
-    // own to close and saves no file, so here each does NOTHING, on purpose
-    // (actions.yaml, `close_window` and `save_all_then_close`); the arm is
-    // explicit so the silence is the spec's, not an unknown key's.
-    if eff.get("app.close_window").is_some() || eff.get("app.save_all_then_close").is_some() {
+    // own to close, so that part does NOTHING, on purpose (actions.yaml,
+    // `close_window` and `save_all_then_close`); the arm is explicit so the
+    // silence is the spec's, not an unknown key's.
+    if eff.get("app.save_all_then_close").is_some() {
+        // The page can save them, if not close itself: a Save All that wrote
+        // nothing would let the person close the tab on unsaved work.
+        crate::workspace::clipboard::save_modified_documents(st);
+        return deferred;
+    }
+    if eff.get("app.close_window").is_some() {
         return deferred;
     }
 
@@ -6298,6 +6322,9 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
             placeholder: "{placeholder}",
             initial_value: "{value}",
             autofocus: autofocus,
+            // The attribute alone does nothing while another element has the
+            // focus, and here one always has: the panel, or the app.
+            onmounted: move |evt: Event<MountedData>| if autofocus { focus_new_field(&evt); },
             onkeydown: move |evt: Event<KeyboardData>| {
                 if !declares_keydown { return; }
                 // `event.key` is the key's name, as the reference spells it
@@ -9519,20 +9546,138 @@ fn schedule_scroll_into_view(_id: String) {}
 /// an interactive row with visibility, lock, twirl-down, preview, name,
 /// and selection indicator. Clicking the eye cycles visibility; clicking
 /// the lock toggles lock state.
-/// A key on the focused Layers tree, through layers.yaml's `keyboard:` rows
-/// (STATUS-jas item 8 class L, step 2b): the chord resolves in the action
-/// scope (`resolve_panel_key`) and the row's action is dispatched. `None` when
-/// no row binds the chord, so the caller keeps its own default. The returned
-/// effects are the dispatch's deferred ones (a Delete's orphan dialog).
-pub(crate) fn layers_tree_key(
+/// A key on a focused panel, through its `keyboard:` rows: the chord resolves
+/// in the action scope (`resolve_panel_key`) and the row's action is
+/// dispatched. `None` when no row takes the chord. The returned effects are the
+/// dispatch's deferred ones (a Delete's orphan dialog).
+pub(crate) fn panel_key(
     st: &mut crate::workspace::app_state::AppState,
+    content_id: &str,
     chord: &crate::workspace::resolve_key::KeyChord,
 ) -> Option<Vec<serde_json::Value>> {
     let ws = crate::interpreter::workspace::Workspace::load()?;
-    let panel = ws.data().get("panels")?.get("layers_panel_content")?;
     let ctx = build_appstate_ctx(&serde_json::Map::new(), st);
-    let cmd = crate::workspace::resolve_key::resolve_panel_key(panel, chord, &ctx)?;
+    let cmd = crate::workspace::resolve_key::resolve_panel_key(ws.panel(content_id)?, chord, &ctx)?;
     Some(dispatch_action(&cmd.action, &cmd.params, st))
+}
+
+/// Whether a key pressed on a focused panel is that panel's, so that the app
+/// and the drawing are not told of it (APP.md, "Who gets a key"). A dialog, a
+/// waiting pick and a text being typed come first. Until 2026-12-30 Delete on
+/// a row of the Layers tree deleted the drawing's selection as well. Escape
+/// goes on: the tree may have nothing to leave, and a started path has.
+pub(crate) fn panel_owns_key(
+    st: &crate::workspace::app_state::AppState,
+    content_id: &str,
+    chord: &crate::workspace::resolve_key::KeyChord,
+    dialog_open: bool,
+) -> bool {
+    !dialog_open && !text_is_typed(st) && chord.key != "Escape"
+        && crate::interpreter::workspace::Workspace::load()
+            .and_then(|ws| ws.panel(content_id).map(|p| crate::workspace::resolve_key::panel_binds(p, chord)))
+            .unwrap_or(false)
+}
+
+/// Whether a text is being typed on the canvas: every key is its own then.
+fn text_is_typed(st: &crate::workspace::app_state::AppState) -> bool {
+    st.tab().and_then(|t| t.tools.get(&st.active_tool)).is_some_and(|t| t.captures_keyboard())
+}
+
+/// The chord of a key press for a panel's rows. The Mac's Command is the
+/// vocabulary's Ctrl. `None` for a key no row can name.
+fn panel_chord(evt: &Event<KeyboardData>) -> Option<crate::workspace::resolve_key::KeyChord> {
+    use dioxus::prelude::Key;
+    let name = match evt.data().key() {
+        Key::ArrowUp => "ArrowUp".to_string(),
+        Key::ArrowDown => "ArrowDown".to_string(),
+        Key::ArrowLeft => "ArrowLeft".to_string(),
+        Key::ArrowRight => "ArrowRight".to_string(),
+        Key::Delete => "Delete".to_string(),
+        Key::Backspace => "Backspace".to_string(),
+        Key::Enter => "Enter".to_string(),
+        Key::Escape => "Escape".to_string(),
+        Key::F2 => "F2".to_string(),
+        Key::Character(c) => c,
+        _ => return None,
+    };
+    let mods = evt.data().modifiers();
+    Some(crate::workspace::resolve_key::KeyChord::new(
+        &name, mods.ctrl() || mods.meta(), mods.shift(), mods.alt(), false))
+}
+
+/// The keys of a panel whose YAML gives them to the panel as a whole
+/// (artboards.yaml). Its body takes the focus from a click; a button or a field
+/// in it that has the focus itself keeps to its own rules.
+pub(crate) fn panel_body_keydown(
+    evt: &Event<KeyboardData>,
+    content_id: &str,
+    app: &crate::workspace::app_state::AppHandle,
+    mut dialog: Signal<Option<super::dialog_view::DialogState>>,
+    mut revision: Signal<u64>,
+) {
+    if !has_dom_focus(content_id) { return; }
+    let Some(chord) = panel_chord(evt) else { return };
+    if !panel_owns_key(&app.borrow(), content_id, &chord, dialog.peek().is_some()) { return; }
+    evt.stop_propagation();
+    evt.prevent_default();
+    let deferred = panel_key(&mut app.borrow_mut(), content_id, &chord);
+    apply_deferred_dialog_effects(&deferred.unwrap_or_default(), app, &mut dialog);
+    revision += 1;
+}
+
+/// Give the keys to a field that has just appeared, its text selected, so that
+/// what is typed next replaces it. When the field goes away again they return to
+/// the panel it stood in, if that has keys: a Delete after a rename would be the
+/// drawing's otherwise.
+fn focus_new_field(evt: &Event<MountedData>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::{closure::Closure, JsCast};
+        let Some(input) = evt.data().downcast::<web_sys::Element>()
+            .and_then(|e| e.clone().dyn_into::<web_sys::HtmlInputElement>().ok()) else { return };
+        let Some(win) = web_sys::window() else { return };
+        let frame = win.clone();
+        // One frame later: the field is laid out then, and the click that opened
+        // it has had its own say about the focus.
+        let cb = Closure::once_into_js(move || {
+            let _ = input.focus();
+            input.select();
+            let Some(panel) = input.closest("[id$='_panel_content'][tabindex]").ok().flatten()
+                .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+            let left = Closure::<dyn FnMut(web_sys::Event)>::new(move |evt: web_sys::Event| {
+                // The release of the key that ended it may have come first, and
+                // given the focus to the app (KEYBOARD_HOME_JS). After a click
+                // the focus is where the person put it.
+                let by_key = evt.dyn_ref::<web_sys::KeyboardEvent>().map(|k| k.key());
+                if by_key.as_deref().is_some_and(|k| !matches!(k, "Enter" | "Escape")) { return; }
+                let (panel, by_key) = (panel.clone(), by_key.is_some());
+                let back = Closure::once_into_js(move || {
+                    let nobody = web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element())
+                        .is_none_or(|e| e.tag_name() == "BODY"
+                                    || by_key && e.id() == crate::workspace::keyboard::APP_ROOT_ID);
+                    if nobody { let _ = panel.focus(); }
+                });
+                if let Some(w) = web_sys::window() { let _ = w.request_animation_frame(back.unchecked_ref()); }
+            }).into_js_value();
+            // Enter and Escape take the field away, and not every browser tells
+            // a field that is taken away that it has lost the focus.
+            for event in ["blur", "keydown"] {
+                let _ = input.add_event_listener_with_callback(event, left.unchecked_ref());
+            }
+        });
+        let _ = frame.request_animation_frame(cb.unchecked_ref());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = evt;
+}
+
+/// Whether the element with this id is the one with the focus.
+fn has_dom_focus(id: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element())
+        .is_some_and(|e| e.id() == id);
+    #[cfg(not(target_arch = "wasm32"))]
+    { let _ = id; true }
 }
 
 fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
@@ -9754,26 +9899,17 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
         // effects were written: the visible rows, scoped to an isolation).
         // The Mac's Command is the vocabulary's Ctrl. A key no row binds does
         // nothing here, as before.
-        let name = match &key {
-            dioxus::prelude::Key::ArrowUp => "ArrowUp".to_string(),
-            dioxus::prelude::Key::ArrowDown => "ArrowDown".to_string(),
-            dioxus::prelude::Key::ArrowLeft => "ArrowLeft".to_string(),
-            dioxus::prelude::Key::ArrowRight => "ArrowRight".to_string(),
-            dioxus::prelude::Key::Delete => "Delete".to_string(),
-            dioxus::prelude::Key::Backspace => "Backspace".to_string(),
-            dioxus::prelude::Key::Enter => "Enter".to_string(),
-            dioxus::prelude::Key::Escape => "Escape".to_string(),
-            dioxus::prelude::Key::F2 => "F2".to_string(),
-            dioxus::prelude::Key::Character(c) => c.clone(),
-            _ => return,
-        };
-        let mods = evt.data().modifiers();
-        let chord = crate::workspace::resolve_key::KeyChord::new(
-            &name, mods.ctrl() || mods.meta(), mods.shift(), mods.alt(), false);
+        let Some(chord) = panel_chord(&evt) else { return };
+        // A dialog and a text being typed come first.
+        if kb_dialog_signal.peek().is_some() || text_is_typed(&a.borrow()) { return; }
+        if panel_owns_key(&a.borrow(), "layers_panel_content", &chord, kb_dialog_signal.peek().is_some()) {
+            evt.stop_propagation();
+            evt.prevent_default();
+        }
         spawn(async move {
             let deferred = {
                 let mut st = a.borrow_mut();
-                layers_tree_key(&mut st, &chord)
+                panel_key(&mut st, "layers_panel_content", &chord)
             };
             let Some(deferred) = deferred else { return };
             // A Delete that would orphan live instances defers its confirm
@@ -20025,6 +20161,29 @@ mod tests {
         assert!(dialog.is_none(), "the question is answered");
     }
 
+    /// Quit asks, and the question's Save All writes every changed drawing. The
+    /// page cannot close itself, so until 2026-12-30 it wrote nothing either.
+    #[test]
+    fn quit_asks_and_save_all_writes_every_changed_drawing() {
+        let mut st = three_tabs();
+        for (i, t) in st.tabs.iter_mut().enumerate() { t.model.filename = format!("t{i}"); }
+        let none = serde_json::Map::new();
+        let mut dialog = None;
+        let quiet = dispatch_action("quit", &none, &mut st);
+        apply_deferred_dialog_effects_to(&quiet, &st, &mut dialog);
+        assert!(dialog.is_none(), "nothing is changed, so there is nothing to ask");
+        for i in [0, 2] {
+            st.tabs[i].model.with_txn(|m| m.set_document(crate::document::document::Document::default()));
+        }
+        let asks = dispatch_action("quit", &none, &mut st);
+        apply_deferred_dialog_effects_to(&asks, &st, &mut dialog);
+        assert_eq!(dialog.as_ref().map(|d| d.id.as_str()), Some("save_changes_window"));
+        click_dialog_action_button("save_all_and_close", &none, &mut st, &mut dialog);
+        assert!(dialog.is_none(), "the question is answered");
+        assert_eq!(st.tabs.iter().map(|t| (t.model.is_modified(), t.saved_svg.is_some())).collect::<Vec<_>>(),
+                   [(false, true), (false, false), (false, true)], "the changed ones, and only those");
+    }
+
     /// The tab goes only when it is saved: this is what keeps the drawing when
     /// no file was written.
     #[test]
@@ -20130,12 +20289,12 @@ mod tests {
 }
 
 /// The web Layers tree's keys run the panel's `keyboard:` rows (STATUS-jas
-/// item 8 class L, step 2b): `layers_tree_key` resolves a chord against
+/// item 8 class L, step 2b): `panel_key` resolves a chord against
 /// layers.yaml's rows and dispatches the result, so the tree's native key arms
 /// are no longer a second copy of the YAML.
 #[cfg(test)]
 mod layers_tree_key_tests {
-    use super::layers_tree_key;
+    use super::{panel_key, panel_owns_key};
     use crate::workspace::app_state::{AppState, TabState};
     use crate::workspace::resolve_key::KeyChord;
 
@@ -20155,11 +20314,62 @@ mod layers_tree_key_tests {
 
     fn key(name: &str) -> KeyChord { KeyChord::new(name, false, false, false, false) }
 
+    /// Bug 5, and the same in the Layers tree: a key a panel has a row for is
+    /// the panel's alone, also when the row is not enabled; what is before the
+    /// panel in the order (a dialog, a text being typed) keeps it.
+    #[test]
+    fn a_panels_key_is_not_the_drawings_too() {
+        let mut st = AppState::new();
+        st.add_tab(TabState::new());
+        let owns = |st: &AppState, id, c: &KeyChord, dialog| panel_owns_key(st, id, c, dialog);
+        for id in ["artboards_panel_content", "layers_panel_content"] {
+            for k in ["Delete", "Backspace", "F2", "Enter"] {
+                assert!(owns(&st, id, &key(k), false), "{id} {k}");
+                assert!(!owns(&st, id, &key(k), true), "{id} {k}: the dialog's");
+            }
+            assert!(owns(&st, id, &KeyChord::new("a", true, false, false, false), false), "{id} Ctrl+A");
+            assert!(!owns(&st, id, &key("v"), false), "{id}: a tool's letter goes on");
+            assert!(!owns(&st, id, &key("Escape"), false), "{id}: Escape goes on to the tool");
+        }
+        assert!(!owns(&st, "color_panel_content", &key("Delete"), false), "it has no keys");
+        st.active_tool = crate::tools::tool::ToolKind::Type;
+        let kind = st.active_tool;
+        let tab = st.tab_mut().unwrap();
+        let tool = tab.tools.get_mut(&kind).unwrap();
+        tool.on_press(&mut tab.model, 50.0, 50.0, false, false);
+        tool.on_release(&mut tab.model, 50.0, 50.0, false, false);
+        assert!(tool.captures_keyboard(), "positive control: a text is being typed");
+        assert!(!owns(&st, "artboards_panel_content", &key("Delete"), false), "the text's");
+    }
+
+    /// Delete on marked artboards deletes them and no shape; with all of them
+    /// marked it deletes nothing.
+    #[test]
+    fn delete_in_the_artboards_panel_deletes_the_marked_artboards() {
+        let mut st = AppState::new();
+        st.add_tab(TabState::new());
+        let none = serde_json::Map::new();
+        super::dispatch_action("new_artboard", &none, &mut st);
+        let ids = |st: &AppState| st.tab().unwrap().model.document().artboards.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        let two = ids(&st);
+        assert_eq!(two.len(), 2);
+        let panel = "artboards_panel_content";
+        panel_key(&mut st, panel, &KeyChord::new("a", true, false, false, false)).expect("Ctrl+A");
+        assert_eq!(st.artboards_panel_selection(), two);
+        assert!(panel_key(&mut st, panel, &key("Delete")).is_none(), "one artboard has to stay");
+        assert_eq!(ids(&st), two);
+        super::dispatch_action("artboards_panel_select",
+            serde_json::json!({"artboard_id": two[1], "modifier": "none"}).as_object().unwrap(), &mut st);
+        panel_key(&mut st, panel, &key("Delete")).expect("a row takes it");
+        assert_eq!(ids(&st), two[..1]);
+        assert!(panel_key(&mut st, panel, &key("Delete")).is_none(), "nothing is marked now");
+    }
+
     #[test]
     fn down_moves_the_selection_and_the_target_layer() {
         let mut st = two_layers();
         *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
-        assert!(layers_tree_key(&mut st, &key("ArrowDown")).is_some(), "a row resolved");
+        assert!(panel_key(&mut st, "layers_panel_content", &key("ArrowDown")).is_some(), "a row resolved");
         assert_eq!(st.layers_panel_selection(), &[vec![1, 0]]);
         assert_eq!(st.tab().unwrap().model.document().selected_layer, 1);
     }
@@ -20168,7 +20378,7 @@ mod layers_tree_key_tests {
     fn up_with_nothing_selected_selects_the_last_row() {
         let mut st = two_layers();
         st.layers_panel_selection_mut().unwrap().clear();
-        assert!(layers_tree_key(&mut st, &key("ArrowUp")).is_some());
+        assert!(panel_key(&mut st, "layers_panel_content", &key("ArrowUp")).is_some());
         assert_eq!(st.layers_panel_selection(), &[vec![0, 0]]);
     }
 
@@ -20176,7 +20386,7 @@ mod layers_tree_key_tests {
     fn f2_starts_the_rename_of_the_one_selected_row() {
         let mut st = two_layers();
         *st.layers_panel_selection_mut().unwrap() = vec![vec![1, 0]];
-        assert!(layers_tree_key(&mut st, &key("F2")).is_some());
+        assert!(panel_key(&mut st, "layers_panel_content", &key("F2")).is_some());
         assert_eq!(st.layers_renaming(), Some(vec![1, 0]));
     }
 
@@ -20185,7 +20395,7 @@ mod layers_tree_key_tests {
         let mut st = two_layers();
         *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         st.isolation_stack_mut().expect("a tab").push(vec![1]);
-        assert!(layers_tree_key(&mut st, &key("Escape")).is_some());
+        assert!(panel_key(&mut st, "layers_panel_content", &key("Escape")).is_some());
         assert!(st.isolation_stack().is_empty());
     }
 
@@ -20193,7 +20403,7 @@ mod layers_tree_key_tests {
     fn an_unbound_key_is_left_to_the_host() {
         let mut st = two_layers();
         *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
-        assert!(layers_tree_key(&mut st, &key("X")).is_none());
+        assert!(panel_key(&mut st, "layers_panel_content", &key("X")).is_none());
         assert_eq!(st.layers_panel_selection(), &[vec![1]], "nothing moved");
     }
 
@@ -20204,7 +20414,7 @@ mod layers_tree_key_tests {
         let mut st = two_layers();
         *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         let ctrl_a = KeyChord::new("a", true, false, false, false);
-        assert!(layers_tree_key(&mut st, &ctrl_a).is_some(), "the Ctrl+A row resolved");
+        assert!(panel_key(&mut st, "layers_panel_content", &ctrl_a).is_some(), "the Ctrl+A row resolved");
         assert_eq!(st.layers_panel_selection(), &[vec![1], vec![1, 0], vec![0], vec![0, 0]]);
     }
 
@@ -20214,7 +20424,7 @@ mod layers_tree_key_tests {
         *st.layers_panel_selection_mut().unwrap() = vec![vec![1]];
         st.isolation_stack_mut().expect("a tab").push(vec![1]);
         let ctrl_a = KeyChord::new("a", true, false, false, false);
-        assert!(layers_tree_key(&mut st, &ctrl_a).is_some());
+        assert!(panel_key(&mut st, "layers_panel_content", &ctrl_a).is_some());
         assert_eq!(st.layers_panel_selection(), &[vec![1, 0]]);
     }
     /// Row 214: every drivable `set_panel_state` writer (its value a `param.`

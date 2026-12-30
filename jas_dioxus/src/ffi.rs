@@ -2244,7 +2244,7 @@ unsafe fn jas_dispatch_action_inner(
     // `{"panel": <content id>, "key": <name>, "mods"?}`: a key on a focused
     // PANEL (STATUS-jas item 8 class L, step 2b; the Windows Layers tree sends
     // it). It resolves against that panel's `keyboard:` rows in the panel's
-    // scope (`resolve_panel_key`, the law the web's `layers_tree_key` and the
+    // scope (`resolve_panel_key`, the law the web's `panel_key` and the
     // Mac's `LayersPanel.treeKey` run) and then runs as `{"panel", "action",
     // "params"}` below. An UNMODIFIED key no row binds is refused by name: the
     // tool letters are the canvas's, not a focused panel's. A COMMAND chord no

@@ -439,8 +439,15 @@ public enum LayersPanel {
 
     public static func treeKey(_ chord: KeyChord, model: Model,
                                onCloseDialog: (() -> Void)? = nil) -> Bool {
+        panelKey(chord, contentId: "layers_panel_content", model: model, onCloseDialog: onCloseDialog)
+    }
+
+    /// ``treeKey`` for any panel with `keyboard:` rows. Mirrors Rust `panel_key`.
+    @discardableResult
+    static func panelKey(_ chord: KeyChord, contentId: String, model: Model,
+                         onCloseDialog: (() -> Void)? = nil) -> Bool {
         guard let ws = WorkspaceData.load(),
-              let panel = (ws.data["panels"] as? [String: Any])?["layers_panel_content"] else { return false }
+              let panel = (ws.data["panels"] as? [String: Any])?[contentId] else { return false }
         let ctx = actionContext(model: model, ws: ws, panelSelection: [],
                                 artboardsPanelSelection: [], params: [:])
         guard let cmd = resolvePanelKey(panel, chord: chord, context: ctx) else { return false }

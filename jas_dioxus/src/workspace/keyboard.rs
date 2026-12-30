@@ -301,6 +301,34 @@ fn press_the_default(
     }
 }
 
+/// Who answers a key while a text is typed on the canvas (TYPING.md, the table
+/// of keys).
+#[derive(Debug, PartialEq, Eq)]
+enum TypingTakes {
+    /// The typing session: letters, arrows, its own copy, undo and so on.
+    Session,
+    /// The clipboard, whose text comes later.
+    Paste,
+    /// Save, and the typing goes on.
+    Save,
+}
+
+fn typing_takes(key: &Key, cmd: bool) -> TypingTakes {
+    match key {
+        Key::Character(c) if cmd && c.eq_ignore_ascii_case("v") => TypingTakes::Paste,
+        Key::Character(c) if cmd && c.eq_ignore_ascii_case("s") => TypingTakes::Save,
+        _ => TypingTakes::Session,
+    }
+}
+
+/// The action of a command chord that opens a dialog and that no arm of the
+/// handler answers itself: Ctrl+P and Ctrl+Q, as the shared table binds them.
+fn dialog_chord(c: &str, shift: bool, alt: bool) -> Option<&'static str> {
+    let chord = crate::workspace::resolve_key::KeyChord::new(c, true, shift, alt, false);
+    let action = crate::workspace::resolve_key::resolve_key(&chord)?.action;
+    ["open_print_dialog", "quit"].into_iter().find(|a| *a == action)
+}
+
 /// Build the `onkeydown` closure for the main application.
 pub(crate) fn make_keydown_handler(
     act: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>>,
@@ -406,8 +434,16 @@ pub(crate) fn make_keydown_handler(
         if tool_captures {
             // Cmd+V is handled by the async clipboard path so the tool
             // can receive the actual text.
-            let is_paste = (matches!(key, Key::Character(ref c) if c == "v" || c == "V")) && cmd;
-            if !is_paste {
+            let takes = typing_takes(&key, cmd);
+            if takes == TypingTakes::Save {
+                // The save ends the step; the session stays open after it.
+                evt.prevent_default();
+                (act.borrow_mut())(Box::new(|st: &mut AppState| {
+                    save_active_document(st);
+                }));
+                return;
+            }
+            if takes == TypingTakes::Session {
                 let key_str: String = match &key {
                     Key::Character(c) => c.clone(),
                     Key::Enter => "Enter".to_string(),
@@ -650,6 +686,14 @@ pub(crate) fn make_keydown_handler(
                     (act.borrow_mut())(Box::new(|st: &mut AppState| {
                         super::menu_bar::run_model_verb("group", st);
                     }));
+                }
+            }
+            // Print and Quit, kept from the browser.
+            Key::Character(ref c) if cmd && dialog_chord(c, mods.shift(), mods.alt()).is_some() => {
+                evt.prevent_default();
+                if let Some(action) = dialog_chord(c, mods.shift(), mods.alt()) {
+                    crate::interpreter::renderer::dispatch_action_and_show_dialogs(
+                        action, &act, &app_for_keys, dialog_sig);
                 }
             }
             // --- View shortcuts (Ctrl+=/-, Ctrl+0, Ctrl+Alt+0, Ctrl+1)
@@ -980,6 +1024,30 @@ mod tests {
             assert!(chord_edits_text(&k, true, true), "{k:?}");
         }
         for k in [Key::Enter, Key::Escape, Key::Tab] { assert!(!chord_edits_text(&k, false, false), "{k:?}"); }
+    }
+
+    /// Bug 8: Ctrl+S while typing went to the session, which dropped it.
+    #[test]
+    fn a_save_while_typing_is_a_save_and_a_plain_s_is_a_letter() {
+        let takes = |c: &str, cmd| typing_takes(&Key::Character(c.into()), cmd);
+        for c in ["s", "S"] {
+            assert_eq!(takes(c, true), TypingTakes::Save, "Ctrl+{c}");
+            assert_eq!(takes(c, false), TypingTakes::Session, "{c}");
+        }
+        assert_eq!(takes("v", true), TypingTakes::Paste);
+        for c in ["a", "c", "x", "z", "p", "q", "w", "n"] {
+            assert_eq!(takes(c, true), TypingTakes::Session, "Ctrl+{c}");
+        }
+        assert_eq!(typing_takes(&Key::Enter, true), TypingTakes::Session);
+    }
+
+    /// Bugs 12 and 13: Ctrl+P and Ctrl+Q were left to the browser.
+    #[test]
+    fn print_and_quit_are_the_apps_keys() {
+        for c in ["p", "P"] { assert_eq!(dialog_chord(c, false, false), Some("open_print_dialog")); }
+        for c in ["q", "Q"] { assert_eq!(dialog_chord(c, false, false), Some("quit")); }
+        assert_eq!(dialog_chord("p", true, false), None, "Ctrl+Shift+P is the browser's");
+        for c in ["s", "o", "z", "="] { assert_eq!(dialog_chord(c, false, false), None, "{c} has its own arm"); }
     }
 
     /// An undo after a click on a checkbox is the drawing's.

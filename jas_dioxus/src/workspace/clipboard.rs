@@ -747,7 +747,16 @@ fn download_file_in_browser(filename: &str, content: &str) -> Option<()> {
 /// each leaves the same behind: the file, a clean document, and that file as
 /// the version Revert returns to. A document that no file took stays modified.
 pub(crate) fn save_active_document(st: &mut AppState) -> bool {
-    let Some(tab) = st.tab_mut() else { return false };
+    st.tab_mut().is_some_and(save_tab)
+}
+
+/// Save every document that has changes, each to its own file: Save All in the
+/// question that Quit asks. False if a document is still modified afterwards.
+pub(crate) fn save_modified_documents(st: &mut AppState) -> bool {
+    st.tabs.iter_mut().filter(|t| t.model.is_modified()).fold(true, |all, t| save_tab(t) && all)
+}
+
+fn save_tab(tab: &mut super::app_state::TabState) -> bool {
     let svg = document_to_svg(tab.model.document());
     let name = &tab.model.filename;
     let file = if name.ends_with(".svg") { name.clone() } else { format!("{name}.svg") };

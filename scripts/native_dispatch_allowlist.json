@@ -562,6 +562,13 @@
   },
   {
    "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "quit",
+   "sites": 1,
+   "class": "Y",
+   "reason": "dispatch_action_and_show_dialogs(\"quit\"), the YAML and the question it opens"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
    "action": "paste",
    "sites": 1,
    "class": "Y",

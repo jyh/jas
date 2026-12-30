@@ -363,9 +363,8 @@ ARTBOARDS_PRINT.md has the selection, the actions and the names. For the panel:
 - Undoing New or Duplicate leaves the id of the artboard that has gone in the selection, if it was selected.
 - **Artboard Options…** of the menu opens for the selected one that was selected first.
 - A row cannot be dragged to another place. Up and Down move the selected ones.
-- After a click on a row the panel has the keys: Delete and Backspace delete the selected artboards, F2 and Enter rename, Ctrl+A selects all, Alt with Up and Down moves.
-
-> **Not so yet (bug 5).** The panel never gets the keys. Delete, pressed after a click on a row, deletes what is selected in the drawing, and the artboard stays.
+- After a click on a row (on the page: anywhere in the panel but on a button) the panel has the keys, until a click elsewhere: Delete and Backspace delete the selected artboards, F2 and Enter rename, Ctrl+A selects all, Alt with Up and Down moves. A key of these that can do nothing just now, as Delete with all artboards selected, does nothing in the drawing either.
+- The field for a new name has the keys as soon as it appears, on the page with the old name selected. After it the panel has them again.
 
 ## The Symbols panel
 

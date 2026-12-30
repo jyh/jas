@@ -58,8 +58,6 @@ The buttons: **Cancel** changes nothing. **Discard** removes the tab. **Save** s
 
 **Quit, from the menu or with Ctrl+Q, asks about unsaved work.** With no modified document there is nothing to ask. Otherwise the dialog `save_changes_window` opens; its buttons are in DIALOGS.md. A page cannot close its own window, so after the answer the browser's tab is still there, and the person closes it.
 
-> **Not so yet (bug 12).** On the page Quit in the menu does nothing, whether documents are modified or not, and no question appears. Ctrl+Q is left to the browser.
-
 When a person closes the browser's tab, jas does not warn: it stores the session (below), and the documents are there at the next visit.
 
 ## Open
@@ -235,8 +233,8 @@ The first of these that wants the key has it:
 1. **An open dialog** has all keys (DIALOGS.md). The app's chords are kept from the browser and do nothing.
 2. **A field with the focus** (one line, several lines, a `<select>`) has every key without Ctrl. With Ctrl it has those that edit its text: A, C, X without Shift, V and Z with or without Shift, Backspace, Delete, Home, End and the arrows. So Ctrl+Z in a field takes back typing, not a change of the drawing. All other chords go to the app: Ctrl+S saves from inside a field. A slider and a radio button keep the keys without Ctrl for themselves too, and leave all chords to the app. A checkbox and a toggle never take the focus. A button, a tool's button and a dock tab keep only Enter, the space bar and Tab; every other key goes on to the app.
 3. **A waiting pick** of a colour from the canvas for a gradient stop: Escape breaks it off and does nothing else.
-4. **A text being typed on the canvas** has every letter, Enter, Escape, Tab, Backspace, Delete, the arrows, Home and End, with and without modifiers, and the chords it knows (TYPING.md). No letter changes the tool, no arrow nudges, and a chord with a letter that it does not know does nothing at all. Ctrl+S is not among those: it should save as ever, and does not yet (TYPING.md). Ctrl+V pastes into the text, or into the document if the clipboard holds a drawing.
-5. **The tree of the Layers panel, with the focus,** has the keys of its `keyboard` rows, and the bar of the Gradient panel keys of its own (PANELS.md). A click on a row of the Artboards panel should give that panel its `keyboard` rows in the same way; it does not yet (bug 5, in PANELS.md), and Delete pressed there deletes the selection of the drawing.
+4. **A text being typed on the canvas** has every letter, Enter, Escape, Tab, Backspace, Delete, the arrows, Home and End, with and without modifiers, and the chords it knows (TYPING.md). No letter changes the tool, no arrow nudges, and a chord with a letter that it does not know does nothing at all. Ctrl+S saves, and the typing goes on. Ctrl+V pastes into the text, or into the document if the clipboard holds a drawing.
+5. **The tree of the Layers panel, with the focus,** has the keys of its `keyboard` rows, and so has the Artboards panel after a click in it. The bar of the Gradient panel has keys of its own (PANELS.md). The drawing is not told of such a key. Escape alone goes on from the page's tree to the tool as well.
 6. **The tool in use:** Escape, Enter, bare modifiers, and the keys it claims (TOOLS.md, *Keys*).
 7. **The app:** the table below.
 
@@ -271,8 +269,6 @@ The first of these that wants the key has it:
 - **A key held down** repeats: nudges, deleting, undo, zoom. The space bar lends once.
 - A tool's letter pressed while the space bar is down does nothing.
 - Keys that are in no table, F5 or Ctrl+R, are the browser's. Some chords a browser keeps for itself, and the page never sees them: in a common window of Chromium Ctrl+N and Ctrl+W.
-
-> **Not so yet (bug 13).** On the page Ctrl+P is left to the browser, which opens its own print window.
 
 ### Focus
 
