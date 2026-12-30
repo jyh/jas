@@ -169,7 +169,7 @@ They open by a double click on the slot of the tool in use (TOOLS.md). OK stores
 - **Paintbrush**: fidelity 1 to 5, edit distance 1 to 50.
 - **Blob Brush**: angle, roundness and size are boxes that store any text, even `x`. The fields of the variations can be filled in and are not stored.
 - **Eyedropper**: a group's boxes are greyed out while its own box is off. What the choices do on the canvas is in TOOLS.md.
-- **Boolean Options** opens from the menu of the Boolean panel and writes the five `state.boolean_*` keys; precision is at least 0.001 (BOOLEAN.md, *The options*).
+- **Boolean Options** opens from the menu of the Boolean panel and writes the two keys `state.boolean_remove_redundant_points` and `state.boolean_divide_remove_unpainted` (BOOLEAN.md, *The options*). It holds nothing but their two boxes, Remove Redundant Points and Divide and Outline Will Remove Unpainted Artwork, Cancel and OK.
 
 **Tool alternates** are flyouts that open when a slot is held for 250 ms (EFFECTS.md, *Timers*). A press on an entry makes it the tool in use and closes. Enter presses nothing there. What the slot shows afterwards is in TOOLS.md.
 
@@ -184,6 +184,10 @@ They open by a double click on the slot of the tool in use (TOOLS.md). OK stores
 ## Notices
 
 - **`open_unread_notice`** ("Some Parts Were Left Out") names what an opened file had that jas does not keep; which, is in LEFT_OUT.md. The parts are joined `a`, `a and b`, `a, b and c`, in the order of the YAML. The second sentence, about saving over the file, is there only with `can_overwrite`.
+- **`boolean_left_out_notice`** ("Left As It Was") opens after a boolean operation, or a try to make a compound shape, in the cases that BOOLEAN.md names. It is a plain notice with OK; the operation is done already, or does not take place, and the notice is no undo step. It says one of these, the first that fits:
+  - the cutter cannot cut, and nothing was changed: "Nothing was changed: a text cannot cut." or "a line cannot cut.", "a locked element cannot be used up.", "an element that shows nothing cannot cut." (also for one without an area); for a group without a shape the sentence of its undermost member, for an empty one the last of these;
+  - texts were left out: "A text cannot be joined or cut. It was left as it was."; with several "Texts cannot be joined or cut. They were left as they were.";
+  - lines were left out of a compound shape: "A line cannot be part of a compound shape. It was left as it was."; with several "Lines cannot be part of a compound shape. They were left as they were."
 - **`open_refused_notice`** has two forms: for a file its name and "The file itself was not changed."; with `from_clipboard` "The clipboard" and "Nothing was pasted."
 
 ## Saving under a name

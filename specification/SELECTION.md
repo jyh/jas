@@ -25,7 +25,7 @@ A leaf is hit in its **inside** when it has a fill, and on its **outline** when 
 | ellipse | ((px − `cx`)/`rx`)² + ((py − `cy`)/`ry`)² ≤ 1; nothing when a radius is 0 or less |
 | polygon, polyline | the points as a closed ring, by the nonzero rule |
 | path | each piece closed from its end to its start, by the path's `fill_rule`; a piece with fewer than three points does not count |
-| compound, recorded, generated | its rings (LIVE.md), by the even-odd rule, so a hole is not hit |
+| compound, recorded, generated | its outline (LIVE.md), curves as in *Outline* below or finer, by the even-odd rule, so a hole is not hit |
 | text, text on a path | the painted box, edges included, whatever paint the text has, none too |
 | line | nothing |
 
@@ -86,7 +86,7 @@ For a leaf without any transform, its own or from above:
 
 A piece of a path that is a lone `M` counts for a click on a stroke, but not here, unless a `Z` follows it. It still belongs to the painted box of a filled path.
 
-For a compound, generated or recorded element the painted box is the box of its rings, without its stroke.
+For a compound, generated or recorded element the painted box is the box of its outline, without its stroke.
 
 Three consequences are worth knowing. A marquee drawn wholly inside a hollow shape misses it. A marquee in the empty corner of a filled triangle's box takes the triangle, and one in the hole of a filled compound shape takes the compound. An ellipse with a radius of 0 is the line from (`cx` − `rx`, `cy` − `ry`) to (`cx` + `rx`, `cy` + `ry`).
 
@@ -158,10 +158,10 @@ The order of the entries matters for Align's ties, for Copy and for the "first s
 | wrapping, unpacking, moving in the tree, inserting | each entry follows its element; an unpacked group's entry goes, and so does that of an element which has come into a selected container |
 | `delete_at` | each entry follows its element; those deleted go |
 | locking or making invisible by path | the element and all that is in it fall out |
-| boolean operation | the results; nothing when there are none |
-| make compound shape | the compound |
-| release a compound shape | the parts |
-| expand a compound shape | the one element it becomes |
+| boolean operation | the results, the groups that stay, and what was selected and took no part (BOOLEAN.md); nothing when there is none of them |
+| make compound shape | the compound, and what was selected and did not go in |
+| release compound shapes | the parts, and nothing else. When there is nothing to release nothing changes |
+| expand compound shapes | the one element that each becomes, and nothing else. When there is nothing to expand nothing changes |
 | simplify, promote or demote a gradient, Release Transform | the same entries |
 | make instance, place instance, paste | the new elements |
 | make symbol, `redefine`, `detach` | the same entries; the path now names the reference or the copy |

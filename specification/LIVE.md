@@ -12,30 +12,36 @@ A live element stores how a drawing is made, not the drawing itself: jas works i
 
 All five have the common fields of every element, and all but `transformed` can have a `fill` and a `stroke` of their own. None has a gradient, a brush or width points of its own. Compound shapes, generated and recorded elements are filled by the even-odd rule and stroked along each closed ring, never with arrowheads.
 
-## From an element to rings
+## From an element to its outline
 
-Compound shapes, recorded elements and hit tests need an element as an area: a list of closed rings, read by the even-odd rule. Precision is 0.0283 pt unless the Boolean panel has set another (BOOLEAN.md).
+Compound shapes, recorded elements, the boolean operations and the hit tests of live elements need an element as an area. Its **outline** is a list of closed rings. A ring is a chain of sides, each straight or one cubic curve; where two sides meet is an anchor.
 
-- **rect:** its four corners. **Rounded corners are ignored.**
-- **polygon, polyline:** the points; a polyline is closed from its last point to its first.
-- **ellipse:** n points at the angles 360°·i/n, beginning at the right end, with n = the larger of 8 and ⌈π·√(r / (2·precision))⌉, where r is the larger radius. Without a positive radius or precision n is 32.
-- **path:** each piece as a ring; what follows a `Z` without an `M` is a new piece, which begins where the closed one began. `C` and `Q` are cut into 20 equal steps of t; `S`, `T` and `A` count as straight lines to their ends. Fewer than three points give no ring. The rings are read by the path's `fill_rule` first.
-- **text on a path:** the rings of its path. **line, text:** nothing.
-- **group, layer:** the union of the children, each under its own transform. One child alone gives its rings unchanged; none gives nothing.
-- **live element:** its own rings; a reference to something needs the document, see each kind.
+- **rect:** its four corners, clockwise from the top left. With one of the radii 0 it looks like that too, and has these four anchors. **With round corners, both radii above 0,** eight anchors: each corner is a quarter of an ellipse, one cubic curve, with the radii and the factor of CANVAS.md, *One element*. Where two anchors fall on each other, because a radius is half a side, they are one.
+- **polygon, polyline:** the points, joined by straight sides; a polyline is closed from its last point to its first. Read by the nonzero rule, as they are painted.
+- **ellipse:** four cubic curves between its top, right, bottom and left, with handles of 0.5522847498307933 of the radius. It has no area without two positive radii.
+- **path:** each piece as a ring, closed by a straight side where it is open; what follows a `Z` without an `M` is a new piece, which begins where the closed one began. `C` is a curve, `Q` the cubic curve that is the same curve; `S`, `T` and `A` count as straight lines to their ends, as they are painted. The rings are read by the path's `fill_rule`.
+- **text on a path:** the outline of its path, read even-odd. **line, text:** nothing.
+- **group, layer:** the union of the children, each under its own transform (BOOLEAN.md). One child alone gives its own outline unchanged; none gives nothing.
+- **live element:** what it shows; a reference to something needs the document, see each kind.
 
-*Example.* A compound of one ellipse with radii 50 and 20 has n = 94, and so the box −50, −19.988831, 100, 39.977663: no point falls on the top.
+Sides without length do not count. Whatever is worked out is cut and joined as BOOLEAN.md says, *Where the new outline runs* and *How near is touching*: its curves are curves, and its rings are read by the even-odd rule.
+
+*Example.* A compound of one ellipse with radii 50 and 20 about 0, 0 has four curves and the box −50, −20, 100, 40.
+
+> **Not so yet (bug 57).** The Mac app makes corners of the curves and leaves out round corners.
 
 ## Compound shapes
 
-The operands are the `children`, the undermost first. Each is turned to rings and put under its own transform; then:
+The operands are the `children`, the undermost first. Each gives its outline, put under its own transform; then:
 
 | `operation` | result |
 |---|---|
-| `union`, `intersection`, `exclude` | joined one after the other, from the undermost up |
-| `subtract_front` | the topmost operand is cut out of each of the others, and what remains is united |
+| `union`, `intersection`, `exclude` | what the operation of that name makes of them all at once (BOOLEAN.md) |
+| `subtract_front` | the union of the others, less the topmost operand. The anchors of all of them, the topmost too, stay as in a result of several operands |
 
-One operand gives itself; none gives nothing. An operand that gives nothing takes part as an empty area.
+One operand gives itself; none gives nothing. An operand that gives nothing takes part as an empty area. **Inside a compound shape there are no lines:** an open path or polyline without a fill counts as closed by a straight side, and a `line` or a `text` gives nothing. A text on a path gives the outline of its path. (The panel puts none of these in by themselves: BOOLEAN.md, *Compound shapes from the panel*.)
+
+**A drawing made by an older jas** has the compound shape as it was stored, so it is worked out by these rules as soon as it is opened: curves are true curves, and round corners are there. Nothing is asked and nothing in the file changes.
 
 **Paint.** The result is painted with the compound's own `fill` and `stroke`. The paint, opacity, mode, visibility and mask of the operands do not show. The compound's transform, opacity and mask apply to the result.
 
@@ -43,13 +49,13 @@ One operand gives itself; none gives nothing. An operand that gives nothing take
 
 *Example.* The rect 100, 100, 100, 80 has an instance with the transform {1, 0, 0, 1, 0, 250}. Joined with another shape by Make, it leaves the instance's box at 100, 350, 100, 80. The compound moved by (30, 0), the instance is at 130.
 
-**Make** needs two or more selected elements with the same parent, else it does nothing. They leave the drawing and become the operands, unchanged; the compound stands where the undermost of them stood and becomes the selection. It takes the fill, stroke and mode of the topmost operand, and its opacity. When the topmost is a group, fill and stroke are those of its first leaf, and the opacity is the group's times the leaf's. The compound has no name, id, mask or transform.
+**Make** needs two or more selected elements with the same parent that can go in (BOOLEAN.md), else it does nothing. They leave the drawing and become the operands, unchanged; the compound stands where the undermost of them stood and is selected, with what was selected and did not go in. It takes the fill, stroke and mode of the topmost operand, and its opacity. When the topmost is a group, fill and stroke are those of its first leaf that has an area here, so not of a `text` or a `line` that lies below it, but also of an open path, a text on a path or a locked shape, which count in a compound; the opacity is the product of the opacities from the group down to that leaf. The compound has no name, id, mask or transform.
 
 **Release** and **Expand** reach every compound shape in the selection, also through selected groups and layers.
 
 **Release** puts the operands back in the compound's place, in their order. The compound's transform is composed outside each operand's own. Its opacity is handed on to them where that is exact, and what is lost of its look is told, as by Ungroup (not so yet: EDITING.md, *Ungrouping*). Each keeps its own paint, id and name; the compound's paint, name and id are gone. All operands become selected.
 
-**Expand** replaces the compound by one element that looks the same. Rings of fewer than three points are left out. One ring becomes a polygon; several become one path with the `fill_rule` `evenodd`, in which each ring is a closed piece, so a hole stays a hole. The element has the compound's fill, stroke and common fields, its name, id and transform too, so instances of the compound go on showing it. The operands are gone, and an instance of one of them shows nothing. It becomes selected. A compound whose result is empty is removed, and nothing takes its place.
+**Expand** replaces the compound by one element that looks the same: its outline as it is shown, with instances among the operands followed to their originals. BOOLEAN.md, *The type of a result*, says which type it has: one ring of straight sides becomes a polygon, a path is made of the rest, with a hole staying a hole, and a result that is just one of its operands' leaves is of that leaf's type. The element has the compound's fill, stroke and common fields, its name, id and transform too, so instances of the compound go on showing it. The operands are gone, and an instance of one of them shows nothing. Afterwards the elements that have taken the place of compounds are selected and nothing else: a text that was selected beside one falls out, as by Ungroup. Without a compound that can be expanded nothing changes, the selection neither; so it is with Release. A compound whose result is empty is removed, and nothing takes its place.
 
 *Example.* An `exclude` of the rects 0, 0, 12, 12 and 6, 0, 12, 12, expanded, gives one path of two pieces, one from x = 0 to 6, one from x = 12 to 18.
 
@@ -168,14 +174,16 @@ Every transformed element in the selection, also inside selected groups and laye
 |---|---|
 | line, polyline, polygon | the same with each point mapped |
 | rect, m without turn or shear | a rect; `rx` · \|a\|, `ry` · \|d\| |
-| rect, any other m | a closed path with the corners (or the round corners as cubic curves) mapped, starting at the top left, clockwise |
-| ellipse | an ellipse with the mapped centre and the new axes; when these are not level, it gets a rotation about its centre as its transform |
+| rect, any other m | a closed path with the corners (or, as soon as one of the radii is above 0, the round corners as cubic curves) mapped, starting at the top left, clockwise |
+| ellipse | an ellipse with the mapped centre and the new axes, the longer one as `rx`; a rotation about its centre, told below, becomes its transform, unless it is 0 |
 | path | each command mapped; an arc gets new radii and rotation, and the other `sweep` when m mirrors |
 | text, text on a path | keeps its letters and its path and takes m as its transform; its stroke is divided by √\|det\| of the matrix alone, so that it looks as before |
 | group, layer, compound shape | each child or operand treated in this way |
 | transformed, `scale_strokes` false | one wrapper stays, with the matrices composed |
 | transformed, `scale_strokes` true | both wrappers go; the inner one's child is mapped by both matrices, and its stroke is also multiplied by √\|det\| of the inner matrix; a lock of the inner wrapper goes to the child |
 | reference, recorded, generated | cannot hold it: **the wrapper stays**, and nothing changes. One that lies in a group being released gets a wrapper of its own there. |
+
+**The rotation of the ellipse** is ½ · ( atan2(b − c, a + d) + atan2(b + c, a − d) ), where a and b are those of m times the old `rx`, c and d those of m times the old `ry`, and c and d change their sign when m mirrors. *Example.* `rx` 2, `ry` 1 under {1, 0, 0, 3, 0, 0} becomes `rx` 3, `ry` 2 with a quarter turn.
 
 *Examples.* A 3 pt stroked rect 3, 3, 12 by 12 with the transform {1,0,0,1,6,6} under the matrix {2,0,0,3,0,0}. Released with strokes scaled: the same rect with the transform {2,0,0,3,12,18}. Released without: the rect 18, 27, 24 by 36, no transform, stroke 3. A text on a path with a 2 pt stroke under {2, 0, 0, 3, 1, 1} takes that as its transform, and its stroke becomes 0.816497. The rect 0, 0, 12, 12 under {0.6, 0.8, −0.8, 0.6, 0, 0} becomes the path 0,0 – 7.2,9.6 – −2.4,16.8 – −9.6,7.2.
 
@@ -192,7 +200,7 @@ A recorded element has `inputs`, a list of ids, and `ops`, a recipe. jas takes t
 | `copy` | `from` (ids), `dx`, `dy` | Each named element is copied and moved. The copies are named `$0`, `$1`, … in the order they are made, through the whole recipe; a name not found makes no copy and uses no number. **Each copy becomes part of the result.** |
 | `translate` | `ids`, `dx`, `dy` | Moves the named inputs or copies. The originals in the document stay. |
 
-Any other operation is skipped. The result is the union of all copies, each under its transform; the inputs themselves are not in it. It is painted with the recorded element's own `fill` and `stroke`, under its own transform. When one input is missing, or the element depends on itself, it shows nothing. A reference inside an input counts as nothing.
+Any other operation is skipped. The result is the union of all copies, each under its transform, with their curves; the inputs themselves are not in it. It is painted with the recorded element's own `fill` and `stroke`, under its own transform. When one input is missing, or the element depends on itself, it shows nothing. A reference inside an input counts as nothing.
 
 *Example.* The input `m` is the rect 5, 6, 7 by 8 with the transform {2,0,0,2,0,0}. The recipe: `copy` from `m` by (20, 0), `translate` `$0` by (0, 5), `copy` from `$0` by (10, 0). The evaluated box is 30, 17, 24, 16.
 

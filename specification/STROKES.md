@@ -136,7 +136,7 @@ A profile is stored as `width_points` {`t`, `width_left`, `width_right`} on a li
 
 **When they are written.** An edit of the profile, of its flip, **or of the weight** in the Stroke panel writes the width points anew on every selected line and path, also inside groups, each from its own stroke width (after the edit) and the profile the panel holds. With the panel at `uniform` a change of the weight therefore removes a profile.
 
-**When a path is cut** by the path eraser, each part keeps its own share of the profile: the width points are fitted to it, so that the line is as wide at every place as it was in the whole. (The ruling speaks of every edit that changes the line of a path. How the points are fitted when nothing is cut away it does not say.)
+**When a path is cut** by the path eraser, each part keeps its own share of the profile: the width points are fitted to it, so that the line is as wide at every place as it was in the whole. (The ruling speaks of every edit that changes the line of a path. How the points are fitted when nothing is cut away it does not say.) How the boolean operations share them out is in BOOLEAN.md, *Width points and brushes*.
 
 > **Not so yet (ruled 2026-07-27).** Every part gets the whole row of width points anew. A line that is thin at both ends becomes two lines that are each thin at both ends.
 
@@ -220,7 +220,7 @@ A field of the Stroke panel, and the effects that set `state.stroke_…` (EFFECT
 
 ## Gradients on a part of an element
 
-When the path eraser makes **two or more** elements of one (TOOLS_DRAWING.md), fill and stroke gradients are changed so that each part looks as it did in the whole. Both boxes are painted boxes without the element's transform: of the old path and of the part, half the stroke's width on every side included. If one part is left, its gradient stays as it was and now lies over the smaller box.
+When the path eraser makes **two or more** elements of one (TOOLS_DRAWING.md), fill and stroke gradients are changed so that each part looks as it did in the whole. Both boxes are painted boxes without the element's transform: of the old path and of the part, half the stroke's width on every side included. If one part is left, its gradient stays as it was and now lies over the smaller box. **The Boolean operations take the same formulas,** also for one part and for a larger box; what they add for other boxes, transforms, `repeat` and `reflect` is in BOOLEAN.md, *Gradients*, and is not done by the eraser.
 
 **Linear.** Along the direction u = (cos `angle`, −sin `angle`), a box has the middle c (its centre · u) and the half length k = half its diagonal. The old box has c₀, k₀, the part c₁, k₁. A stop at L goes to
 

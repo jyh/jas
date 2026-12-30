@@ -25,7 +25,6 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 42 | Press Ctrl+Z in the middle of a drag, then let go | The rest of the drag still moves the shape | The drag is over | not looked at | TOOLS.md |
 | 43 | Open the same file twice | Two tabs of one name | Not settled: perhaps the tab that is open comes forward | not looked at | APP.md |
 | 44 | Open an HTML file | An empty drawing, without a word | Refuse it, as jas does with plain nonsense | not looked at | SVG_READING.md |
-| 45 | On the Mac: tick Apply Simplify After Each Boolean Operation | Nothing in the program reads it | Simplify, as the web app does | on the Mac only | BOOLEAN.md |
 | 46 | Type 370 for a gradient's angle, 5000 for its aspect, or −5 for the size of an arrowhead | The number is written into the drawing as typed | It is held at the field's limits, as in other number fields | not looked at | WIDGET_EVENTS.md |
 | 47 | Swatches panel: Duplicate, Delete, Select All Unused, Add Used Colors or Sort by Name, from the menu | Nothing | What each item says | not looked at | PANELS.md |
 | 48 | In outline mode, click in the inside of a filled shape | The shape is selected | Nothing: only its outline can be hit | not looked at | TOOLS.md |
@@ -37,6 +36,7 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 54 | Change a field of an artboard by less than a millionth, from 0.0000001 to 0 for example | The change is made but is no undo step | It is one | not looked at | OP_LOG.md |
 | 55 | Cut something in a moved layer and choose Paste in Place | It gets a transform of about 0.00003 pt where it had none: the clipboard's numbers are rounded | Not settled: perhaps so small a rest is dropped | not looked at | CLIPBOARD.md |
 | 56 | Save, open and save a shape flattened to a sliver that has an elliptical arc in its path | The curve moves by a few hundredths of a pixel at the second saving: the arc is written with four decimals and read as curves | Not settled | not looked at | SVG_WRITING.md |
+| 57 | On the Mac: unite two circles, look at a compound shape with round corners, or look for Simplify in the Object menu | Every curve becomes small corners, round corners are lost, and Simplify is not there | The curves stay, and Simplify is there, as in the web app | on the Mac only | BOOLEAN.md, LIVE.md, EDITING.md |
 
 Four rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
 
@@ -60,4 +60,3 @@ Four rows say "not settled". There the page says what jas does, without a mark, 
 | 2026-07-27 | Instances that have lost their original are selected, and marked in the Layers panel | They are neither selected nor marked | LIVE.md |
 | 2026-07-27 | When a path is cut, each part keeps its own share of the width profile | Every part gets the whole profile anew | STROKES.md |
 | 2026-07-27 | A person can take the blob brush's mark off a path | No menu, panel or tool does it | TOOLS_DRAWING.md |
-| 2026-07-27 | The results of the boolean operations keep the gradient of the shape whose paint they wear | The gradient is lost, and the solid paint beneath it is seen | BOOLEAN.md |

@@ -349,7 +349,7 @@ There is one arrangement in use, the **working copy**, always named `Workspace`.
 | `jas_layout:Workspace` | the working copy |
 | `jas_layout:<name>` | a saved workspace |
 
-An arrangement is stored whole: all fields above, the notes of the last places, and the five Boolean options (see EFFECTS.md). A stored one that cannot be read, or whose `version` is not 3, counts as not there.
+An arrangement is stored whole: all fields above, the notes of the last places, and the two Boolean options (see EFFECTS.md). What an older jas stored beside them (a precision, two settings of Simplify) is passed over. A stored one that cannot be read, or whose `version` is not 3, counts as not there.
 
 **At the start** the working copy is read. If it is not there, the active workspace is copied; if that is not there either, it is the start arrangement. The list starts with `Default` although nothing is stored under that name; choosing it then gives the start arrangement.
 

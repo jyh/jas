@@ -45,15 +45,15 @@ An artboard's `fill` is handed to the canvas as a CSS colour. A text that is non
 4. Its paint: **the fill, then the stroke over it, then the arrowheads.** A container paints its children in order instead.
 5. The surface, if there was one, is laid on what is below, once.
 
-A container never clips. What a file clips has become a mask (SVG_READING.md). A line's fill is never painted. An open path or polyline is filled as if closed. A polyline or polygon without points, and a live element without rings, paint nothing.
+A container never clips. What a file clips has become a mask (SVG_READING.md). A line's fill is never painted. An open path or polyline is filled as if closed. A polyline or polygon without points, and a live element without an outline, paint nothing.
 
 **The commands `S`, `T` and `A`** of a path are painted as straight lines to their end point, in fills, strokes and outlines. Files do not lead to this, because reading turns them into `C` and `Q`; a document given as data can.
 
-**Rect:** with `rx` or `ry` above 0 each corner is a quarter of an ellipse with `rx` (at most half the width) and `ry` (at most half the height), drawn as one cubic with the factor 0.5522847498307933.
+**Rect:** with `rx` or `ry` above 0 each corner is a quarter of an ellipse with `rx` (at most half the width) and `ry` (at most half the height), drawn as one cubic with the factor 0.5522847498307933. With one of the two 0 that is a square corner.
 
-**The fill rule** is the path's `fill_rule`. Other shapes use nonzero. The rings of compound shapes, generated and recorded elements are always read even-odd, so that a hole stays a hole.
+**The fill rule** is the path's `fill_rule`. Other shapes use nonzero. The outline of compound shapes, generated and recorded elements is always read even-odd, so that a hole stays a hole.
 
-**Live elements.** What each shows is in LIVE.md. For the picture: compound, generated and recorded elements are painted as one path with their own solid `fill` and `stroke`; without paint of their own they are not seen. They have no gradients and no arrowheads. The ellipses they are worked out from are cut with the precision of the Boolean Options (BOOLEAN.md). A `reference` is painted as its original standing in its place, a transformed element as its child. A reference whose original is missing, or that meets itself, paints nothing.
+**Live elements.** What each shows is in LIVE.md. For the picture: compound, generated and recorded elements are painted as one path with their own solid `fill` and `stroke`; without paint of their own they are not seen. They have no gradients and no arrowheads. Their curves are painted as curves (LIVE.md, *From an element to its outline*). A `reference` is painted as its original standing in its place, a transformed element as its child. A reference whose original is missing, or that meets itself, paints nothing.
 
 ## Colours and opacity
 
@@ -177,7 +177,7 @@ The shape of a stroke (dashes, heads, profiles, brushes, where an outline begins
 
 ## Outline visibility
 
-In `outline` an element shows where it is and not how it looks: its own geometry as a **black line, 1 pt wide**, butt caps, mitre joins, solid. No fill, no gradient, no dashes, no arrowheads, no brush, no blend mode. The line lies in the element's coordinates: it grows with the zoom and with transforms. The opacities of the element and its containers still fade it, but each line for itself: where two outlines of a faded group cross, the crossing is darker. Masks still cut it; the opacities of fill and stroke do not count. Rounded corners are there. Live elements show their rings, references and transformed elements the outline of what they draw. A container in outline makes everything in it outline.
+In `outline` an element shows where it is and not how it looks: its own geometry as a **black line, 1 pt wide**, butt caps, mitre joins, solid. No fill, no gradient, no dashes, no arrowheads, no brush, no blend mode. The line lies in the element's coordinates: it grows with the zoom and with transforms. The opacities of the element and its containers still fade it, but each line for itself: where two outlines of a faded group cross, the crossing is darker. Masks still cut it; the opacities of fill and stroke do not count. Rounded corners are there. Live elements show their outline, references and transformed elements the outline of what they draw. A container in outline makes everything in it outline.
 
 **Text and text on a path are drawn in full, with their own colours, also in outline.** There is one exception. In a masked element, with nothing in outline above it, a simple text (as in *The page as a group*) that is in outline is not painted at all, provided the masked element and its mask hold no text that is not simple.
 
@@ -231,7 +231,7 @@ All are drawn in `rgba(0,120,215,0.9)`, whatever the layer's colour. They lie ov
 | group, layer | the rectangle of its painted box; nothing around the single children | none |
 | text, text on a path | the rectangle of its painted box | none |
 | reference | the rectangle of the painted box of what it shows | at the box's four corners |
-| the other live elements | their rings | at the four corners of their painted box, so off the rings by the stroke's margin |
+| the other live elements | their outline, with its curves | at the four corners of their painted box, so off the outline by the stroke's margin |
 
 - Outline and squares stand under all transforms, the element's and those above it, so a turned group has a turned rectangle. The squares are carried to their place and are themselves never turned or scaled. A rectangle without width or height is not drawn.
 - **A square is white inside when its control point is not selected, blue when it is.** An element selected whole has only blue ones. Each is centred on its point and outlined with 1 pixel, so that it covers 11.
