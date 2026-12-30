@@ -843,19 +843,19 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     //   - dialog: tool-specific direct params (sx/sy, angle,
     //     axis, axis_angle) + copy (from workspace/actions.yaml
     //     <tool>_options_confirm)
-    // Reference point comes from state.transform_reference_point
-    // when set, else falls back to the selection's union bbox
-    // center. See SCALE_TOOL.md / ROTATE_TOOL.md / SHEAR_TOOL.md
+    // The point: `namedReferencePoint`, else the middle of the selection.
+    // See SCALE_TOOL.md / ROTATE_TOOL.md / SHEAR_TOOL.md
     // §Apply behavior.
     effects["doc.scale.apply"] = { spec, ctx, store in
         guard let args = spec as? [String: Any] else { return nil }
         let copy = evalBool(args["copy"], store: store, ctx: ctx)
+        let named = namedReferencePoint(args, store: store, ctx: ctx)
         let (sx, sy): (Double, Double) = {
             if args["sx"] != nil {
                 return (evalNumber(args["sx"], store: store, ctx: ctx),
                         evalNumber(args["sy"], store: store, ctx: ctx))
             }
-            let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+            let (rx, ry) = referencePoint(model, named)
             let px = evalNumber(args["press_x"],  store: store, ctx: ctx)
             let py = evalNumber(args["press_y"],  store: store, ctx: ctx)
             let cx = evalNumber(args["cursor_x"], store: store, ctx: ctx)
@@ -879,10 +879,10 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // `wrap` (route 4 slice 5): emit a Transformed wrapper, opt-in.
         let wrap = evalBool(args["wrap"], store: store, ctx: ctx)
         if evalBool(args["journal"], store: store, ctx: ctx) {
-            scaleApplyJournaled(model: model, store: store, ctx: ctx,
+            scaleApplyJournaled(model: model, named: named,
                                 sx: sx, sy: sy, copy: copy, flags: flags, wrap: wrap)
         } else {
-            scaleApply(model: model, store: store, ctx: ctx,
+            scaleApply(model: model, named: named,
                        sx: sx, sy: sy, copy: copy, flags: flags, wrap: wrap)
         }
         return nil
@@ -890,11 +890,12 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     effects["doc.rotate.apply"] = { spec, ctx, store in
         guard let args = spec as? [String: Any] else { return nil }
         let copy = evalBool(args["copy"], store: store, ctx: ctx)
+        let named = namedReferencePoint(args, store: store, ctx: ctx)
         let thetaDeg: Double = {
             if args["angle"] != nil {
                 return evalNumber(args["angle"], store: store, ctx: ctx)
             }
-            let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+            let (rx, ry) = referencePoint(model, named)
             let px = evalNumber(args["press_x"],  store: store, ctx: ctx)
             let py = evalNumber(args["press_y"],  store: store, ctx: ctx)
             let cx = evalNumber(args["cursor_x"], store: store, ctx: ctx)
@@ -906,10 +907,10 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // OP_LOG.md §9 Phase P7 — journal:true (CONFIRM) journals a
         // rotate_transform op; PREVIEW stays out-of-band (see scale above).
         if evalBool(args["journal"], store: store, ctx: ctx) {
-            rotateApplyJournaled(model: model, store: store, ctx: ctx,
+            rotateApplyJournaled(model: model, named: named,
                                  thetaDeg: thetaDeg, copy: copy)
         } else {
-            rotateApply(model: model, store: store, ctx: ctx,
+            rotateApply(model: model, named: named,
                         thetaDeg: thetaDeg, copy: copy)
         }
         return nil
@@ -917,6 +918,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     effects["doc.shear.apply"] = { spec, ctx, store in
         guard let args = spec as? [String: Any] else { return nil }
         let copy = evalBool(args["copy"], store: store, ctx: ctx)
+        let named = namedReferencePoint(args, store: store, ctx: ctx)
         let (angleDeg, axis, axisAngleDeg): (Double, String, Double) = {
             if args["angle"] != nil && args["axis"] != nil {
                 let a = evalNumber(args["angle"], store: store, ctx: ctx)
@@ -924,7 +926,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
                 let aa = evalNumber(args["axis_angle"], store: store, ctx: ctx)
                 return (a, ax, aa)
             }
-            let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+            let (rx, ry) = referencePoint(model, named)
             let px = evalNumber(args["press_x"],  store: store, ctx: ctx)
             let py = evalNumber(args["press_y"],  store: store, ctx: ctx)
             let cx = evalNumber(args["cursor_x"], store: store, ctx: ctx)
@@ -936,11 +938,11 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // OP_LOG.md §9 Phase P7 — journal:true (CONFIRM) journals a
         // shear_transform op; PREVIEW stays out-of-band (see scale above).
         if evalBool(args["journal"], store: store, ctx: ctx) {
-            shearApplyJournaled(model: model, store: store, ctx: ctx,
+            shearApplyJournaled(model: model, named: named,
                                 angleDeg: angleDeg, axis: axis,
                                 axisAngleDeg: axisAngleDeg, copy: copy)
         } else {
-            shearApply(model: model, store: store, ctx: ctx,
+            shearApply(model: model, named: named,
                        angleDeg: angleDeg, axis: axis,
                        axisAngleDeg: axisAngleDeg, copy: copy)
         }
@@ -3540,23 +3542,33 @@ private func blobBrushInsertAt(
 // See SCALE_TOOL.md / ROTATE_TOOL.md / SHEAR_TOOL.md §Apply behavior.
 // ──────────────────────────────────────────────────────────────────
 
-/// Resolve the active reference point for a transform-tool apply.
-/// Reads state.transform_reference_point — when it's a list of two
-/// numbers, returns those as (rx, ry). Otherwise falls back to the
-/// union bounding-box center of the current selection.
-private func resolveReferencePoint(
-    model: Model, store: StateStore, ctx: [String: Any]
-) -> (Double, Double) {
-    // Custom reference point.
+/// The point a transform-tool apply names, if any: `about_x` / `about_y` where
+/// the caller gives them (the options dialog, which gives null when no point
+/// was clicked for it), else the tool's own `state.transform_reference_point`.
+/// Rust `named_reference_point`.
+private func namedReferencePoint(
+    _ args: [String: Any], store: StateStore, ctx: [String: Any]
+) -> (Double, Double)? {
     let evalCtx = store.evalContext(extra: ctx)
-    let v = evaluate("state.transform_reference_point", context: evalCtx)
-    if case .list(let items) = v, items.count >= 2 {
-        let rx = jsonNumber(items[0].value) ?? Double.nan
-        let ry = jsonNumber(items[1].value) ?? Double.nan
-        if !rx.isNaN && !ry.isNaN { return (rx, ry) }
+    if args["about_x"] != nil {
+        let number = { (key: String) -> Double? in
+            guard let expr = args[key] as? String,
+                  case .number(let n) = evaluate(expr, context: evalCtx) else { return nil }
+            return n
+        }
+        guard let x = number("about_x"), let y = number("about_y") else { return nil }
+        return (x, y)
     }
-    // Fallback: the middle of what the page shows selected, the box the
-    // Properties panel reads. (0, 0) when nothing selected resolves.
+    guard case .list(let items) = evaluate("state.transform_reference_point", context: evalCtx),
+          items.count >= 2, let x = jsonNumber(items[0].value), let y = jsonNumber(items[1].value)
+    else { return nil }
+    return (x, y)
+}
+
+/// The named point, or the middle of what the page shows selected, the box the
+/// Properties panel reads. (0, 0) when nothing selected resolves.
+private func referencePoint(_ model: Model, _ named: (Double, Double)?) -> (Double, Double) {
+    if let named { return named }
     let bb = selectionEvaluatedBounds(model.document)
     return (bb.x + bb.width / 2, bb.y + bb.height / 2)
 }
@@ -3654,7 +3666,7 @@ private func resolveScaleFlags(store: StateStore, ctx: [String: Any]) -> (Bool, 
 /// (two ops in one transaction). The shared `applyScale` (OpApply.swift) makes
 /// the live mutation byte-identical to replay. Mirrors Rust `scale_apply_journaled`.
 private func scaleApplyJournaled(
-    model: Model, store: StateStore, ctx: [String: Any],
+    model: Model, named: (Double, Double)?,
     sx: Double, sy: Double, copy: Bool, flags: (Bool, Bool), wrap: Bool
 ) {
     if abs(sx - 1.0) < 1e-9 && abs(sy - 1.0) < 1e-9 { return }
@@ -3664,7 +3676,7 @@ private func scaleApplyJournaled(
     }
     // Resolve the reference point + flags AFTER the copy (matching the preview
     // path, which resolves the ref point post-copy against the duplicates).
-    let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+    let (rx, ry) = referencePoint(model, named)
     let (scaleStrokes, scaleCorners) = flags
     var op: [String: Any] = [
         "op": "scale_transform", "sx": sx, "sy": sy, "rx": rx, "ry": ry,
@@ -3679,7 +3691,7 @@ private func scaleApplyJournaled(
 /// literals and routes through `opApply` (`rotate_transform`). copy=true journals
 /// `copy_selection` first. Mirrors Rust `rotate_apply_journaled`.
 private func rotateApplyJournaled(
-    model: Model, store: StateStore, ctx: [String: Any],
+    model: Model, named: (Double, Double)?,
     thetaDeg: Double, copy: Bool
 ) {
     if abs(thetaDeg) < 1e-9 { return }
@@ -3687,7 +3699,7 @@ private func rotateApplyJournaled(
     if copy {
         opApply(model, controller, ["op": "copy_selection", "dx": 0.0, "dy": 0.0])
     }
-    let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+    let (rx, ry) = referencePoint(model, named)
     opApply(model, controller, [
         "op": "rotate_transform", "angle": thetaDeg, "rx": rx, "ry": ry,
     ])
@@ -3697,7 +3709,7 @@ private func rotateApplyJournaled(
 /// reference point to literals and routes through `opApply` (`shear_transform`).
 /// copy=true journals `copy_selection` first. Mirrors Rust `shear_apply_journaled`.
 private func shearApplyJournaled(
-    model: Model, store: StateStore, ctx: [String: Any],
+    model: Model, named: (Double, Double)?,
     angleDeg: Double, axis: String, axisAngleDeg: Double, copy: Bool
 ) {
     if abs(angleDeg) < 1e-9 { return }
@@ -3705,7 +3717,7 @@ private func shearApplyJournaled(
     if copy {
         opApply(model, controller, ["op": "copy_selection", "dx": 0.0, "dy": 0.0])
     }
-    let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+    let (rx, ry) = referencePoint(model, named)
     opApply(model, controller, [
         "op": "shear_transform", "angle": angleDeg, "axis": axis,
         "axis_angle": axisAngleDeg, "rx": rx, "ry": ry,
@@ -3719,12 +3731,12 @@ private func shearApplyJournaled(
 /// When copy is true, duplicates the selection first then applies
 /// the matrix to the duplicates.
 private func scaleApply(
-    model: Model, store: StateStore, ctx: [String: Any],
+    model: Model, named: (Double, Double)?,
     sx: Double, sy: Double, copy: Bool, flags: (Bool, Bool), wrap: Bool
 ) {
     if abs(sx - 1.0) < 1e-9 && abs(sy - 1.0) < 1e-9 { return }
     if copy { Controller(model: model).copySelection(dx: 0, dy: 0) }
-    let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+    let (rx, ry) = referencePoint(model, named)
     let matrix = TransformApply.scaleMatrix(sx: sx, sy: sy, rx: rx, ry: ry)
 
     // The SHARED compose, as the confirm path and Rust's preview use, so the
@@ -3745,12 +3757,12 @@ private func scaleApply(
 
 /// Rotate apply. Rigid transform — no stroke / corner options.
 private func rotateApply(
-    model: Model, store: StateStore, ctx: [String: Any],
+    model: Model, named: (Double, Double)?,
     thetaDeg: Double, copy: Bool
 ) {
     if abs(thetaDeg) < 1e-9 { return }
     if copy { Controller(model: model).copySelection(dx: 0, dy: 0) }
-    let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+    let (rx, ry) = referencePoint(model, named)
     let matrix = TransformApply.rotateMatrix(thetaDeg: thetaDeg, rx: rx, ry: ry)
 
     var newDoc = model.document
@@ -3768,12 +3780,12 @@ private func rotateApply(
 /// Shear apply. Pure shear has determinant 1 — strokes preserved
 /// naturally; no stroke / corner options.
 private func shearApply(
-    model: Model, store: StateStore, ctx: [String: Any],
+    model: Model, named: (Double, Double)?,
     angleDeg: Double, axis: String, axisAngleDeg: Double, copy: Bool
 ) {
     if abs(angleDeg) < 1e-9 { return }
     if copy { Controller(model: model).copySelection(dx: 0, dy: 0) }
-    let (rx, ry) = resolveReferencePoint(model: model, store: store, ctx: ctx)
+    let (rx, ry) = referencePoint(model, named)
     let matrix = TransformApply.shearMatrix(
         angleDeg: angleDeg, axis: axis,
         axisAngleDeg: axisAngleDeg, rx: rx, ry: ry)

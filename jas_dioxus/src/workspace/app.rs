@@ -229,6 +229,33 @@ fn install_vendor_stylesheet() {
 /// `test_fixtures/cursor_states/cursor_states.json`.
 use crate::tools::yaml_tool::yaml_cursor_to_css;
 
+/// What a tool's event opened: a dialog's id and its params, as values.
+type OpenedDialog = Option<(String, serde_json::Map<String, serde_json::Value>)>;
+
+/// Give the active tool a double click at (`x`, `y`) of the canvas; the dialog
+/// it opened, if any (the Artboard tool's options).
+fn double_click_tool(st: &mut AppState, x: f64, y: f64) -> OpenedDialog {
+    let kind = st.active_tool;
+    let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
+    let facts = st.artboard_tool_facts();
+    let tab = st.tab_mut()?;
+    let tool = tab.tools.get_mut(&kind)?;
+    tool.sync_global_state(&app_state);
+    tool.set_document_facts(&facts);
+    tool.on_double_click(&mut tab.model, x, y);
+    let (pending, opened) = (tool.drain_pending_panel_writes(), tool.take_opened_dialog());
+    apply_pending_panel_writes(st, pending);
+    opened
+}
+
+/// Open in the app's dialog signal what a tool's event opened.
+fn open_tool_dialog(st: &AppState, opened: OpenedDialog, dialog: &mut Signal<Option<crate::interpreter::dialog_state::DialogState>>) {
+    let Some((id, params)) = opened else { return };
+    let live_state = crate::workspace::dock_panel::build_live_state_map(st);
+    let outer = crate::interpreter::renderer::build_dialog_outer_scope(st);
+    crate::interpreter::dialog_view::open_dialog_with_outer(dialog, &id, &params, &live_state, &outer);
+}
+
 /// Drain a tool's pending panel-state writes and apply each to
 /// AppState. Routes by panel id to the matching apply_*_panel_field
 /// function. Currently the only panel that canvas tools write to is
@@ -831,10 +858,7 @@ pub fn App() -> Element {
                 // A dialog the tool opened (Scale's Alt-click) opens in the app's
                 // dialog signal (flask STATUS §285). Its params are VALUES
                 // resolved in the tool's scope, which `open_dialog` takes as such.
-                if let Some((id, params)) = opened {
-                    let live_state = crate::workspace::dock_panel::build_live_state_map(st);
-                    crate::interpreter::dialog_view::open_dialog(&mut dialog_sig, &id, &params, &live_state);
-                }
+                open_tool_dialog(st, opened, &mut dialog_sig);
             }));
         }
     };
@@ -845,20 +869,10 @@ pub fn App() -> Element {
             let coords = evt.data().element_coordinates();
             let cx = coords.x;
             let cy = coords.y;
+            let mut dialog_sig = yaml_dialog;
             (act.borrow_mut())(Box::new(move |st: &mut AppState| {
-                let kind = st.active_tool;
-                let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
-                let facts = st.artboard_tool_facts();
-                let pending = if let Some(tab) = st.tab_mut()
-                    && let Some(tool) = tab.tools.get_mut(&kind) {
-                        tool.sync_global_state(&app_state);
-                        tool.set_document_facts(&facts);
-                        tool.on_double_click(&mut tab.model, cx, cy);
-                        tool.drain_pending_panel_writes()
-                    } else {
-                        Vec::new()
-                    };
-                apply_pending_panel_writes(st, pending);
+                let opened = double_click_tool(st, cx, cy);
+                open_tool_dialog(st, opened, &mut dialog_sig);
             }));
         }
     };
@@ -1933,6 +1947,20 @@ pub fn App() -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bug 29: the double click itself opens the artboard's options, not the
+    /// next click on the canvas.
+    #[test]
+    fn a_double_click_with_the_artboard_tool_opens_its_options_at_once() {
+        use crate::tools::tool::ToolKind;
+        let mut st = crate::workspace::app_state::AppState::new();
+        st.add_tab(crate::workspace::app_state::TabState::new());
+        st.set_tool(ToolKind::Artboard);
+        let id = st.tabs[0].model.document().artboards[0].id.clone();
+        let (dialog, params) = super::double_click_tool(&mut st, 300.0, 300.0).expect("the options");
+        assert_eq!((dialog.as_str(), params["artboard_id"].as_str()), ("artboard_options", Some(id.as_str())));
+        assert!(super::double_click_tool(&mut st, -900.0, -900.0).is_none(), "not beside the artboard");
+    }
 
     #[test]
     fn yaml_cursor_to_css_translates_semantic_names_to_css_keywords() {

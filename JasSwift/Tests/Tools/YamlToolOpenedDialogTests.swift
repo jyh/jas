@@ -64,34 +64,41 @@ private func makeCtx(model: Model) -> ToolContext {
     #expect(toolParamLiteral([1]) == nil)
 }
 
-// The reference point a transform tool's click sets is APP state
-// (`state.transform_reference_point`, shared by Scale, Rotate and Shear), so
-// the host copies it to the model's store beside the opened dialog (flask
-// STATUS §537; Rust `a_transform_tools_click_point_reaches_the_engines_store`).
-// Before this only the dialog moved, so Rotate Options' OK turned about the
-// selection's centre. The control: a plain click stores the point too, so a
-// dialog opened later from the toolbar sees it.
-@Test func aTransformToolsClickPointReachesTheModelsStore() throws {
-    guard let ws = WorkspaceData.load(),
-          let tools = ws.data["tools"] as? [String: Any] else { Issue.record("no bundle"); return }
+// Bug 17: an Alt+click hands the options dialog the clicked point, and the
+// dialog works about it; opened from the toolbar it has none and works about
+// the middle of the selection, whatever the tool's own point is. Rust
+// `an_alt_click_gives_the_transform_dialog_its_point`,
+// `transform_dialogs_work_about_the_point_they_are_given`.
+@Test func aTransformDialogWorksAboutThePointItWasOpenedFor() throws {
+    let ws = try #require(WorkspaceData.load())
+    let tools = try #require(ws.data["tools"] as? [String: Any])
     for id in ["scale", "rotate", "shear"] {
         for alt in [false, true] {
             let spec = try #require(tools[id] as? [String: Any])
             let tool = try #require(YamlTool.fromWorkspaceTool(spec))
-            let model = Model(document: Document(layers: [Layer(name: "L", children: [])],
-                                                 selectedLayer: 0, selection: []))
+            let rect = Element.rect(Rect(x: 0, y: 0, width: 40, height: 20, fill: Fill(color: .black)))
+            let model = Model(document: Document(layers: [Layer(name: "L", children: [rect])],
+                                                 selectedLayer: 0, selection: [ElementSelection.all([0, 0])]))
             let ctx = makeCtx(model: model)
             tool.activate(ctx)
             tool.onPress(ctx, x: 300, y: 200, shift: false, alt: alt)
             tool.onRelease(ctx, x: 300, y: 200, shift: false, alt: alt)
-            #expect(model.stateStore.get("transform_reference_point") is NSNull,
-                    "\(id): the control, the seeded default stands until the hand-off")
             handOffToolEvent(tool, model: model)
-            let p = model.stateStore.get("transform_reference_point") as? [Any]
-            #expect((p?.compactMap { ($0 as? NSNumber)?.doubleValue }) == [300, 200],
-                    "\(id) alt=\(alt): \(String(describing: p))")
-            #expect((model.stateStore.getDialogId() == "\(id)_options") == alt,
-                    "\(id) alt=\(alt): dialog \(String(describing: model.stateStore.getDialogId()))")
+            #expect((model.stateStore.getDialogId() == "\(id)_options") == alt, "\(id) alt=\(alt)")
+            if !alt { #expect(openToolDialog((id: "\(id)_options", params: [:]), model: model)) }
+
+            var params = model.stateStore.getDialogState()
+            if id == "scale" { params["uniform"] = true; params["uniform_pct"] = 200.0 } else { params["angle"] = 30.0 }
+            if id == "shear" { params["axis"] = "horizontal"; params["axis_angle"] = 0.0 }
+            params["copy"] = false
+            model.stateStore.set("transform_reference_point", [1.0, 2.0])
+            let effects = try #require((ws.actions()["\(id)_options_confirm"] as? [String: Any])?["effects"] as? [Any])
+            runEffects(effects.compactMap { $0 as? [String: Any] }, ctx: ["param": params], store: model.stateStore,
+                       actions: ws.actions(), dialogs: ws.data["dialogs"] as? [String: Any],
+                       platformEffects: buildYamlToolEffects(model: model), model: model)
+            let op = try #require(model.journal.last?.ops.last, "\(id): OK journals")
+            let at = ["rx", "ry"].map { (op.params[$0] as? NSNumber)?.doubleValue }
+            #expect(at == (alt ? [300, 200] : [20, 10]), "\(id) alt=\(alt): \(at)")
         }
     }
 }

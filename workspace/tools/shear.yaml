@@ -90,7 +90,11 @@ handlers:
             - set: { transform_reference_point: "[event.doc_x, event.doc_y]" }
             - if: "tool.shear.alt_held"
               then:
-                - "open_dialog": { id: "shear_options" }
+                # The dialog works about this point. Opened from the toolbar
+                # it is given none, and works about the middle.
+                - "open_dialog":
+                    id: "shear_options"
+                    params: { about_x: "event.doc_x", about_y: "event.doc_y" }
     - set: { tool.shear.mode:  "'idle'" }
     - set: { tool.shear.moved: "false" }
 

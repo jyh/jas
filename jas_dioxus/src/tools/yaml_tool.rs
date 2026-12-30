@@ -395,13 +395,6 @@ impl EffectHost for ToolHost {
 /// namespace (e.g. `transform_reference_point`) are deliberately absent so
 /// the bridge can never clobber a mid-gesture handler write. The set must
 /// stay identical across all four apps for cross-language equivalence.
-/// App-level `state.*` keys a tool's own handlers WRITE (the complement of
-/// [`BRIDGED_STATE_KEYS`]): copied UP from the tool's store to the app's after
-/// every event, so a dialog applying in the app's store (Rotate Options' OK)
-/// reads the point an Alt+click set (flask STATUS §537). Only a key the tool
-/// has set is copied, so a tool that never set it clobbers nothing.
-pub(crate) const TOOL_OWNED_STATE_KEYS: &[&str] = &["transform_reference_point"];
-
 pub(crate) const BRIDGED_STATE_KEYS: &[&str] = &[
     // Which paint the Gradient tool edits (GRADIENT_TOOL.md).
     "fill_on_top",
@@ -566,13 +559,6 @@ impl CanvasTool for YamlTool {
         // way when Escape-to-commit-pen-path stopped working in
         // dx serve. Dispatch here too, with empty modifiers.
         self.on_key_event(model, key, KeyMods::default())
-    }
-
-    fn owned_globals(&self) -> Vec<(String, serde_json::Value)> {
-        TOOL_OWNED_STATE_KEYS.iter()
-            .map(|k| (k.to_string(), self.store.get(k).clone()))
-            .filter(|(_, v)| !v.is_null())
-            .collect()
     }
 
     fn take_opened_dialog(&mut self) -> Option<(String, serde_json::Map<String, serde_json::Value>)> {
@@ -7667,6 +7653,24 @@ mod tests {
         tool.on_key(&mut model, "Delete");
         assert_eq!(model.document().layers[0].children().unwrap().len(), before - 1, "no orphan: deleted");
         assert!(tool.take_opened_dialog().is_none(), "and nothing asked");
+    }
+
+    /// Bug 17: an Alt+click hands the options dialog the clicked point, in the
+    /// document's own coordinates at another zoom.
+    #[test]
+    fn an_alt_click_gives_the_transform_dialog_its_point() {
+        use crate::document::test_fixture::{model_with, rect};
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        for id in ["scale", "rotate", "shear"] {
+            let mut tool = YamlTool::from_workspace_tool(&ws.data()["tools"][id]).expect(id);
+            let mut model = model_with(vec![rect(0.0, 0.0, 10.0, 10.0)], &[0]);
+            model.zoom_level = 2.0;
+            tool.on_press(&mut model, 60.0, 40.0, false, true);
+            tool.on_release(&mut model, 60.0, 40.0, false, true);
+            let (dialog, params) = tool.take_opened_dialog().expect("the options open");
+            assert_eq!(dialog, format!("{id}_options"));
+            assert_eq!((params["about_x"].as_f64(), params["about_y"].as_f64()), (Some(30.0), Some(20.0)), "{id}");
+        }
     }
 
     /// Another tool chosen mid-drag (its letter pressed while the button is

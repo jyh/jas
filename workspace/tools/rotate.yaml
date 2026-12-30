@@ -88,7 +88,11 @@ handlers:
             - set: { transform_reference_point: "[event.doc_x, event.doc_y]" }
             - if: "tool.rotate.alt_held"
               then:
-                - "open_dialog": { id: "rotate_options" }
+                # The dialog works about this point. Opened from the toolbar
+                # it is given none, and works about the middle.
+                - "open_dialog":
+                    id: "rotate_options"
+                    params: { about_x: "event.doc_x", about_y: "event.doc_y" }
     - set: { tool.rotate.mode:  "'idle'" }
     - set: { tool.rotate.moved: "false" }
 

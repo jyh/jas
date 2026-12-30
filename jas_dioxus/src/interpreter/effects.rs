@@ -2652,8 +2652,8 @@ fn run_doc_effect(
             //     cursor_x/y + shift → derive (sx, sy)
             //   - dialog path (from scale_options_confirm action):
             //     sx + sy directly
-            // Reference point comes from state.transform_reference_point
-            // (when set) or the selection's union bbox center.
+            // The point: `named_reference_point`, else the middle of the
+            // selection (`reference_point`).
             //
             // OP_LOG.md §9 Phase P7 — the CONFIRM/PREVIEW boundary. `journal:true`
             // (set only by the CONFIRM action) routes the apply through `op_apply`
@@ -2664,12 +2664,13 @@ fn run_doc_effect(
             // preview channel, OP_LOG.md §8).
             if let serde_json::Value::Object(args) = spec {
                 let copy = eval_bool(args.get("copy"), store, ctx);
+                let named = named_reference_point(args, store, ctx);
                 let (sx, sy) = if args.contains_key("sx") {
                     let sx = eval_number(args.get("sx"), store, ctx);
                     let sy = eval_number(args.get("sy"), store, ctx);
                     (sx, sy)
                 } else {
-                    let (rx, ry) = resolve_reference_point(model, store, ctx);
+                    let (rx, ry) = reference_point(model, named);
                     let px = eval_number(args.get("press_x"), store, ctx);
                     let py = eval_number(args.get("press_y"), store, ctx);
                     let cx = eval_number(args.get("cursor_x"), store, ctx);
@@ -2691,9 +2692,9 @@ fn run_doc_effect(
                 // stored-transform scale.
                 let wrap = eval_bool(args.get("wrap"), store, ctx);
                 if eval_bool(args.get("journal"), store, ctx) {
-                    scale_apply_journaled(model, store, ctx, sx, sy, copy, flags, wrap);
+                    scale_apply_journaled(model, named, sx, sy, copy, flags, wrap);
                 } else {
-                    scale_apply(model, store, ctx, sx, sy, copy, flags, wrap);
+                    scale_apply(model, named, sx, sy, copy, flags, wrap);
                 }
             }
         }
@@ -2706,10 +2707,11 @@ fn run_doc_effect(
             // `rotate_transform` op; PREVIEW stays out-of-band (see scale above).
             if let serde_json::Value::Object(args) = spec {
                 let copy = eval_bool(args.get("copy"), store, ctx);
+                let named = named_reference_point(args, store, ctx);
                 let theta_deg = if args.contains_key("angle") {
                     eval_number(args.get("angle"), store, ctx)
                 } else {
-                    let (rx, ry) = resolve_reference_point(model, store, ctx);
+                    let (rx, ry) = reference_point(model, named);
                     let px = eval_number(args.get("press_x"), store, ctx);
                     let py = eval_number(args.get("press_y"), store, ctx);
                     let cx = eval_number(args.get("cursor_x"), store, ctx);
@@ -2718,9 +2720,9 @@ fn run_doc_effect(
                     drag_to_rotate_angle(px, py, cx, cy, rx, ry, shift)
                 };
                 if eval_bool(args.get("journal"), store, ctx) {
-                    rotate_apply_journaled(model, store, ctx, theta_deg, copy);
+                    rotate_apply_journaled(model, named, theta_deg, copy);
                 } else {
-                    rotate_apply(model, store, ctx, theta_deg, copy);
+                    rotate_apply(model, named, theta_deg, copy);
                 }
             }
         }
@@ -2734,6 +2736,7 @@ fn run_doc_effect(
             // `shear_transform` op; PREVIEW stays out-of-band (see scale above).
             if let serde_json::Value::Object(args) = spec {
                 let copy = eval_bool(args.get("copy"), store, ctx);
+                let named = named_reference_point(args, store, ctx);
                 let (angle_deg, axis, axis_angle_deg) =
                     if args.contains_key("angle") && args.contains_key("axis")
                 {
@@ -2742,7 +2745,7 @@ fn run_doc_effect(
                     let aa = eval_number(args.get("axis_angle"), store, ctx);
                     (a, ax, aa)
                 } else {
-                    let (rx, ry) = resolve_reference_point(model, store, ctx);
+                    let (rx, ry) = reference_point(model, named);
                     let px = eval_number(args.get("press_x"), store, ctx);
                     let py = eval_number(args.get("press_y"), store, ctx);
                     let cx = eval_number(args.get("cursor_x"), store, ctx);
@@ -2752,9 +2755,9 @@ fn run_doc_effect(
                 };
                 if eval_bool(args.get("journal"), store, ctx) {
                     shear_apply_journaled(
-                        model, store, ctx, angle_deg, &axis, axis_angle_deg, copy);
+                        model, named, angle_deg, &axis, axis_angle_deg, copy);
                 } else {
-                    shear_apply(model, store, ctx, angle_deg, &axis, axis_angle_deg, copy);
+                    shear_apply(model, named, angle_deg, &axis, axis_angle_deg, copy);
                 }
             }
         }
@@ -7445,29 +7448,35 @@ fn extract_path_list(
 // See SCALE_TOOL.md / ROTATE_TOOL.md / SHEAR_TOOL.md §Apply behavior.
 // ──────────────────────────────────────────────────────────────────
 
-/// Resolve the active reference point for a transform-tool apply.
-///
-/// Reads `state.transform_reference_point` — when it's a list of
-/// two numbers, returns those as `(rx, ry)`. Otherwise falls back
-/// to the union bounding-box center of the current selection.
-fn resolve_reference_point(
-    model: &Model,
+/// The point a transform-tool apply names, if any: `about_x` / `about_y`
+/// where the caller gives them (the options dialog, which gives null when no
+/// point was clicked for it), else the tool's own
+/// `state.transform_reference_point`.
+fn named_reference_point(
+    args: &serde_json::Map<String, serde_json::Value>,
     store: &StateStore,
     ctx: &serde_json::Value,
-) -> (f64, f64) {
-    // Custom reference point — Value::List wraps a Vec<serde_json::Value>.
-    if let Value::List(items) = eval_expr("state.transform_reference_point", store, ctx) {
-        if items.len() >= 2 {
-            if let (Some(rx), Some(ry)) = (items[0].as_f64(), items[1].as_f64()) {
-                return (rx, ry);
-            }
-        }
+) -> Option<(f64, f64)> {
+    if let Some(x) = args.get("about_x") {
+        let number = |v: Option<&serde_json::Value>| match eval_expr(v?.as_str()?, store, ctx) {
+            Value::Number(n) => Some(n),
+            _ => None,
+        };
+        return Some((number(Some(x))?, number(args.get("about_y"))?));
     }
-    // Fallback: the middle of what the page shows selected, the box the
-    // Properties panel reads. (0, 0) when nothing selected resolves.
-    let (x, y, w, h) =
-        crate::document::evaluated_bounds::selection_evaluated_bounds(model.document());
-    (x + w / 2.0, y + h / 2.0)
+    // Value::List wraps a Vec<serde_json::Value>.
+    let Value::List(items) = eval_expr("state.transform_reference_point", store, ctx) else { return None };
+    Some((items.first()?.as_f64()?, items.get(1)?.as_f64()?))
+}
+
+/// The named point, or the middle of what the page shows selected, the box the
+/// Properties panel reads. (0, 0) when nothing selected resolves.
+fn reference_point(model: &Model, named: Option<(f64, f64)>) -> (f64, f64) {
+    named.unwrap_or_else(|| {
+        let (x, y, w, h) =
+            crate::document::evaluated_bounds::selection_evaluated_bounds(model.document());
+        (x + w / 2.0, y + h / 2.0)
+    })
 }
 
 /// Convert drag inputs (press, cursor, ref) to scale factors per
@@ -7585,8 +7594,7 @@ fn resolve_scale_flags(store: &StateStore, ctx: &serde_json::Value) -> (bool, bo
 /// then transform the copy). The CONFIRM path is `scale_apply_journaled`.
 fn scale_apply(
     model: &mut Model,
-    store: &StateStore,
-    ctx: &serde_json::Value,
+    named: Option<(f64, f64)>,
     sx: f64,
     sy: f64,
     copy: bool,
@@ -7602,7 +7610,7 @@ fn scale_apply(
     if copy {
         Controller::copy_selection(model, 0.0, 0.0);
     }
-    let (rx, ry) = resolve_reference_point(model, store, ctx);
+    let (rx, ry) = reference_point(model, named);
     let matrix = transform_apply::scale_matrix(sx, sy, rx, ry);
     let stroke_factor = crate::document::op_apply::stroke_compensation(sx, sy, scale_strokes);
     let corners = crate::document::op_apply::corner_compensation(sx, sy, scale_corners);
@@ -7626,8 +7634,7 @@ fn scale_apply(
 /// byte-identical to replay.
 fn scale_apply_journaled(
     model: &mut Model,
-    store: &StateStore,
-    ctx: &serde_json::Value,
+    named: Option<(f64, f64)>,
     sx: f64,
     sy: f64,
     copy: bool,
@@ -7644,7 +7651,7 @@ fn scale_apply_journaled(
     // Resolve the reference point + flags AFTER the copy (so the reference point
     // resolves against the now-selected duplicates, matching the preview path,
     // which also resolves the ref point post-copy).
-    let (rx, ry) = resolve_reference_point(model, store, ctx);
+    let (rx, ry) = reference_point(model, named);
     let mut op = serde_json::json!({
         "op": "scale_transform",
         "sx": sx, "sy": sy, "rx": rx, "ry": ry,
@@ -7663,8 +7670,7 @@ fn scale_apply_journaled(
 /// UNBRACKETED (journals nothing). The CONFIRM path is `rotate_apply_journaled`.
 fn rotate_apply(
     model: &mut Model,
-    store: &StateStore,
-    ctx: &serde_json::Value,
+    named: Option<(f64, f64)>,
     theta_deg: f64,
     copy: bool,
 ) {
@@ -7677,7 +7683,7 @@ fn rotate_apply(
     if copy {
         Controller::copy_selection(model, 0.0, 0.0);
     }
-    let (rx, ry) = resolve_reference_point(model, store, ctx);
+    let (rx, ry) = reference_point(model, named);
     let matrix = transform_apply::rotate_matrix(theta_deg, rx, ry);
     let paths = op_apply_selection_paths(model);
     let new_doc = compose_matrix_over_paths(model.document(), &paths, &matrix, None, None);
@@ -7689,8 +7695,7 @@ fn rotate_apply(
 /// (`rotate_transform`). `copy:true` journals `copy_selection` first (two ops).
 fn rotate_apply_journaled(
     model: &mut Model,
-    store: &StateStore,
-    ctx: &serde_json::Value,
+    named: Option<(f64, f64)>,
     theta_deg: f64,
     copy: bool,
 ) {
@@ -7701,7 +7706,7 @@ fn rotate_apply_journaled(
         let op = serde_json::json!({ "op": "copy_selection", "dx": 0.0, "dy": 0.0 });
         let _ = crate::document::op_apply::op_apply(model, &op);
     }
-    let (rx, ry) = resolve_reference_point(model, store, ctx);
+    let (rx, ry) = reference_point(model, named);
     let op = serde_json::json!({
         "op": "rotate_transform", "angle": theta_deg, "rx": rx, "ry": ry,
     });
@@ -7714,8 +7719,7 @@ fn rotate_apply_journaled(
 /// path is `shear_apply_journaled`.
 fn shear_apply(
     model: &mut Model,
-    store: &StateStore,
-    ctx: &serde_json::Value,
+    named: Option<(f64, f64)>,
     angle_deg: f64,
     axis: &str,
     axis_angle_deg: f64,
@@ -7730,7 +7734,7 @@ fn shear_apply(
     if copy {
         Controller::copy_selection(model, 0.0, 0.0);
     }
-    let (rx, ry) = resolve_reference_point(model, store, ctx);
+    let (rx, ry) = reference_point(model, named);
     let matrix = transform_apply::shear_matrix(angle_deg, axis, axis_angle_deg, rx, ry);
     let paths = op_apply_selection_paths(model);
     let new_doc = compose_matrix_over_paths(model.document(), &paths, &matrix, None, None);
@@ -7742,8 +7746,7 @@ fn shear_apply(
 /// `op_apply` (`shear_transform`). `copy:true` journals `copy_selection` first.
 fn shear_apply_journaled(
     model: &mut Model,
-    store: &StateStore,
-    ctx: &serde_json::Value,
+    named: Option<(f64, f64)>,
     angle_deg: f64,
     axis: &str,
     axis_angle_deg: f64,
@@ -7756,7 +7759,7 @@ fn shear_apply_journaled(
         let op = serde_json::json!({ "op": "copy_selection", "dx": 0.0, "dy": 0.0 });
         let _ = crate::document::op_apply::op_apply(model, &op);
     }
-    let (rx, ry) = resolve_reference_point(model, store, ctx);
+    let (rx, ry) = reference_point(model, named);
     let op = serde_json::json!({
         "op": "shear_transform",
         "angle": angle_deg, "axis": axis, "axis_angle": axis_angle_deg,

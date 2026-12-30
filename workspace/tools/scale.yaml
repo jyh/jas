@@ -101,7 +101,11 @@ handlers:
             - set: { transform_reference_point: "[event.doc_x, event.doc_y]" }
             - if: "tool.scale.alt_held"
               then:
-                - "open_dialog": { id: "scale_options" }
+                # The dialog works about this point. Opened from the toolbar
+                # it is given none, and works about the middle.
+                - "open_dialog":
+                    id: "scale_options"
+                    params: { about_x: "event.doc_x", about_y: "event.doc_y" }
     - set: { tool.scale.mode:  "'idle'" }
     - set: { tool.scale.moved: "false" }
 
