@@ -63,7 +63,7 @@ A commit is a text: what was typed or picked. The kinds that are not in this tab
 | `color_hue_bar` | one number | held in 0 to 1 |
 | `color_bar`, `color_gradient` | `u,v`: two numbers, a comma, no space | `[u, v]`, each held in 0 to 1 |
 
-> **Not so yet (bug 46).** A `combo_box` in a panel does not keep to its limits. The gradient's angle takes 370, its aspect 5000 or 0, an arrow scale 5000 or −5, and the drawing gets them. An opacity or location beyond 0 to 100 typed for a gradient stop changes nothing, though the field goes on showing it. A `number_input` keeps to its limits.
+> **Not so yet (bug 46).** A `combo_box` in a panel does not keep to its limits. The gradient's angle takes 370, its aspect 5000 or 0, an arrow scale −5, and the drawing gets them. An opacity or location beyond 0 to 100 typed for a gradient stop changes nothing, though the field goes on showing it. A `number_input` keeps to its limits.
 
 **Options.** An option is an object with `value` and `label`, or a bare value that is its own label. The bare item `separator` is a dividing line and never a value; an object without `value` is not offered. True and false have the texts `True` and `False`. Where `options` is an expression every text is accepted. The options of a combo box are only proposals.
 

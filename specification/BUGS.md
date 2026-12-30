@@ -57,7 +57,7 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 43 | Open the same file twice | Two tabs of one name | Not settled: perhaps the tab that is open comes forward | not looked at | APP.md |
 | 44 | Open an HTML file | An empty drawing, without a word | Refuse it, as jas does with plain nonsense | not looked at | SVG_READING.md |
 | 45 | On the Mac: tick Apply Simplify After Each Boolean Operation | Nothing in the program reads it | Simplify, as the web app does | on the Mac only | BOOLEAN.md |
-| 46 | Type 370 for a gradient's angle, or 5000 for its aspect or for the size of an arrowhead | The number is written into the drawing as typed | It is held at the field's limits, as in other number fields | not looked at | WIDGET_EVENTS.md |
+| 46 | Type 370 for a gradient's angle, 5000 for its aspect, or −5 for the size of an arrowhead | The number is written into the drawing as typed | It is held at the field's limits, as in other number fields | not looked at | WIDGET_EVENTS.md |
 | 47 | Swatches panel: Duplicate, Delete, Select All Unused, Add Used Colors or Sort by Name, from the menu | Nothing | What each item says | not looked at | PANELS.md |
 | 48 | In outline mode, click in the inside of a filled shape | The shape is selected | Nothing: only its outline can be hit | not looked at | TOOLS.md |
 | 49 | Select a brush in the Brushes panel and choose Brush Options… from the menu | The form is empty: no name, plain numbers | It shows the selected brush, as after a double click | not looked at | PANELS.md |

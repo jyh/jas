@@ -171,7 +171,7 @@ They open by a double click on the slot of the tool in use (TOOLS.md). OK stores
 - **Paintbrush**: fidelity 1 to 5, edit distance 1 to 50.
 - **Blob Brush**: angle, roundness and size are boxes that store any text, even `x`. The fields of the variations can be filled in and are not stored.
 - **Eyedropper**: a group's boxes are greyed out while its own box is off. What the choices do on the canvas is in TOOLS.md.
-- **Boolean Options** opens from the menu of the Boolean panel and writes the three `state.boolean_*` keys; precision is at least 0.001 (BOOLEAN.md, *The options*).
+- **Boolean Options** opens from the menu of the Boolean panel and writes the five `state.boolean_*` keys; precision is at least 0.001 (BOOLEAN.md, *The options*).
 
 **Tool alternates** are flyouts that open when a slot is held for 250 ms (EFFECTS.md, *Timers*). A press on an entry makes it the tool in use and closes. Enter presses nothing there. What the slot shows afterwards is in TOOLS.md.
 

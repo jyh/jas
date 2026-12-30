@@ -82,7 +82,7 @@ def answer(description: str) -> tuple[bool, str]:
 def check(repo: pathlib.Path, rev_range: str, description: str) -> tuple[bool, list[str]]:
     """(ok, report lines) for `rev_range` of the form A..B."""
     head = f"check_spec_page [{self_id()}] {rev_range}:"
-    if ".." not in rev_range or "..." in rev_range:
+    if ".." not in rev_range or "..." in rev_range or rev_range.startswith(".."):
         return False, [f"{head} FAIL -- the range must be A..B"]
     a, b = rev_range.split("..", 1)
     b = b or "HEAD"
@@ -201,18 +201,20 @@ def _arms() -> list:
          f"PROGRAM {RUST}"),
         ("many files are counted and not all listed", change(*(f"jas_dioxus/src/f{i}.rs" for i in range(13))), "", False,
          "... and 3 more"),
+        ("a range without its start: FAIL", change(PAGE), "", False, "the range must be A..B", "..HEAD"),
+        ("a range of three dots: FAIL", change(PAGE), "", False, "the range must be A..B", "HEAD~1...HEAD"),
     ]
 
 
 def _run_arm(arm) -> str | None:
     """None if the arm holds, else what it read."""
-    label, build, description, want_ok, want_text = arm
+    label, build, description, want_ok, want_text, *rev_range = arm
     with tempfile.TemporaryDirectory() as t:
         try:
             r = _repo(pathlib.Path(t))
             base = git(r, "rev-parse", "HEAD").strip()
             build(r)
-            ok, lines = check(r, f"{base}..HEAD", description)
+            ok, lines = check(r, rev_range[0] if rev_range else f"{base}..HEAD", description)
         except Exception as e:  # an arm that crashes is a failed arm, never a pass
             ok, lines = None, [f"CRASH {type(e).__name__}: {e}"]
     text = "\n".join(lines)

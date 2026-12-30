@@ -275,7 +275,7 @@ The first of these that wants the key has it:
 - Ctrl+Shift+S saves as Ctrl+S does, though the YAML gives it to Save As.
 - **Arrows** nudge only when the focus is on the canvas or on nothing in particular, something is selected, and neither Ctrl nor Alt is held. On a button, a tab or in a panel they do what the browser does there. How nudges join into one undo step is in OP_LOG.md.
 - With nothing selected, Delete, the arrows, Ctrl+G and the like do nothing and leave no undo step.
-- **Escape** goes to the tool. After that it leaves the view of a mask alone, if there is one; else it ends the editing of a mask. Enter goes to the tool as Escape does, and stops there.
+- **Escape** goes to the tool. After that, if only a mask is being viewed, it ends that view; else it ends the editing of a mask. Enter goes to the tool as Escape does, and stops there.
 - **A key held down** repeats: nudges, deleting, undo, zoom. The space bar lends once.
 - A tool's letter pressed while the space bar is down does nothing.
 - Keys that are in no table, F5 or Ctrl+R, are the browser's. Some chords a browser keeps for itself, and the page never sees them: in a common window of Chromium Ctrl+N and Ctrl+W.

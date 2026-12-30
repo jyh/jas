@@ -189,7 +189,7 @@ An empty layer, unlocked, shown, without a colour. Its name is `Layer n` with th
 
 The elements are put into a nameless group in the order of the document, whatever the order of the row selection. It stands at the place of the topmost of them (not so yet: bug 30, above). *Example.* A layer holds a to f from below, and b and e are grouped: a, c, d, the group, f. Afterwards the row selection holds the same elements, now inside the group.
 
-By the action itself, without the menu's guard, rows of different containers can be grouped too: the group then stands where the undermost of all stood, in its container. Even top layers can; the group then stands among the top layers.
+By the action itself, without the menu's guard, rows of different containers can be grouped too: the group then stands where the topmost of all stood, in its container (not so yet: where the undermost stood, bug 30). Even top layers can; the group then stands among the top layers.
 
 ### Duplicating
 

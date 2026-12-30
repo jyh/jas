@@ -265,7 +265,7 @@ What each field writes into the document is in STROKES.md, *What an edit of the 
 | Limit | 1 to 500; only with a mitre join |
 | Dash and gap 1 | 0 to 1000 pt; not blank |
 | Dash and gap 2, 3 | 0 to 1000 pt, or blank, which clears them |
-| the two arrow scales | at least 1 per cent (not so yet: bug 46, in WIDGET_EVENTS.md) |
+| the two arrow scales | at least 1 per cent, no upper limit (not so yet: bug 46, in WIDGET_EVENTS.md) |
 
 A larger or smaller number is moved to the limit. The Limit and the six lengths are disabled while a brush for new strokes is set, the lengths also while Dashed is off or blank. All seven are typed fields, but on the page a person can still type in them: see WIDGET_EVENTS.md, *Parts of a widget*.
 

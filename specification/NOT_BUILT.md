@@ -17,7 +17,7 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 7 | **Stroke:** two buttons that turn dashing on with set values, an even dash and a dash-dot | none | STROKE.md |
 | 8 | With a brush on the stroke, cap, join, dashes, arrowheads and profile all grey | a brush greys none of them | STROKE.md, BRUSHES.md |
 | 9 | **Gradient:** Add to Swatches puts the gradient into the library | the button does nothing | GRADIENT.md |
-| 10 | An angle goes round: 370 is stored as 10 | the field's limits are −180 and 180 | GRADIENT.md |
+| 10 | An angle goes round: 370 is stored as 10 | the field is meant to stop at −180 and 180, and 370 is stored as 370 (bug 46) | GRADIENT.md |
 | 11 | Within, Along and Across grey while the fill is edited; Within works | never grey for that; Within does nothing | GRADIENT.md |
 | 12 | The list of methods follows the type | always all four | GRADIENT.md |
 | 13 | The bin grey while the selected gradients differ | live | GRADIENT.md |
