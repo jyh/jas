@@ -705,6 +705,9 @@ class _ExportOriginals:
             if hasattr(e, "children"):
                 for c in e.children:
                     index_elem(c)
+            if isinstance(e, CompoundShape):
+                for o in e.operands:
+                    index_elem(o)
             if isinstance(e, TransformedElem):
                 index_elem(e.child)
 

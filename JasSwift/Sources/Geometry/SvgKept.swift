@@ -124,9 +124,14 @@ final class SvgOriginals: ElementResolver, @unchecked Sendable {
     /// without nested hidden source groups. Mirrors Rust `IN_DRAWN_FALLBACK`.
     @TaskLocal static var inDrawnFallback = false
     private let doc: DocResolver?
+    /// The hidden ones among the layers. The index leaves out what stands there.
+    let hiddenLayers: Set<String>
     /// The originals being written, so one that holds its own copy ends.
     var inside: [ElementRef] = []
-    init(_ doc: Document?) { self.doc = doc.map(DocResolver.init) }
+    init(_ doc: Document?) {
+        self.doc = doc.map(DocResolver.init)
+        hiddenLayers = Set((doc?.layers ?? []).filter { $0.visibility == .invisible }.compactMap(\.id))
+    }
     func resolve(_ id: ElementRef) -> Element? { inside.contains(id) ? nil : doc?.resolve(id) }
     func resolveConcept(_ conceptId: String) -> ConceptDef? { conceptDefFromRegistry(conceptId) }
 }
@@ -275,7 +280,8 @@ func transformedOffSvg(_ t: TransformedElem, common: String, indent: String) -> 
 /// element draws nothing, and a live copy of one is drawn).
 func paintedCopySvg(_ r: ReferenceElem, common: String, indent: String) -> String? {
     let names = SvgOriginals.current ?? SvgOriginals(nil)
-    if r.fill == nil, r.stroke == nil, r.instanceTransform == nil, names.resolve(r.target)?.visibility != .invisible { return nil }
+    if r.fill == nil, r.stroke == nil, r.instanceTransform == nil, names.resolve(r.target)?.visibility != .invisible,
+       !names.hiddenLayers.contains(r.target.id) { return nil }
     var said = "reference\" data-jas-target=\"\(escapeXml(r.target.id))\""
     if r.fill != nil { said += " data-jas-own-fill=\"\(escapeXml(canonicalFill(r.fill)))\"" }
     if r.stroke != nil { said += " data-jas-own-stroke=\"\(escapeXml(canonicalStroke(r.stroke)))\"" }

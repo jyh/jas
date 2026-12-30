@@ -154,6 +154,8 @@ pub(super) fn visibility(node: &XmlNode) -> Visibility {
 /// would have to look up.
 struct Originals {
     index: IdIndex,
+    /// The hidden ones among the layers. The index leaves out what stands there.
+    hidden_layers: Vec<String>,
     /// The originals being written, so one that holds its own copy ends.
     inside: Vec<ElementRef>,
 }
@@ -295,7 +297,11 @@ pub(super) struct OriginalsScope(Option<Originals>);
 
 impl OriginalsScope {
     pub(super) fn enter(doc: &crate::document::document::Document) -> Self {
-        let now = Originals { index: rebuild_id_index(doc), inside: Vec::new() };
+        let hidden_layers = doc.layers.iter()
+            .filter(|l| l.visibility() == Visibility::Invisible)
+            .filter_map(|l| l.common().id.clone())
+            .collect();
+        let now = Originals { index: rebuild_id_index(doc), hidden_layers, inside: Vec::new() };
         OriginalsScope(ORIGINALS.with(|o| o.replace(Some(now))))
     }
 }
@@ -407,6 +413,7 @@ fn use_says_it(r: &ReferenceElem) -> bool {
         && r.stroke.is_none()
         && r.transform.is_none()
         && Lookup.resolve(&r.target).is_none_or(|o| o.visibility() != Visibility::Invisible)
+        && !ORIGINALS.with(|o| o.borrow().as_ref().is_some_and(|o| o.hidden_layers.contains(&r.target.0)))
 }
 
 /// A live copy no `<use>` can say. `None` for any other.
