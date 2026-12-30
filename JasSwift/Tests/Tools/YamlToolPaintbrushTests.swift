@@ -120,6 +120,19 @@ private func paintbrushStroke(_ tool: YamlTool, _ ctx: ToolContext) {
     }
 }
 
+// MARK: - the Weight
+
+/// Bug 16: a brush with no size of its own paints as wide as the Weight says.
+@Test func paintbrushPaintsAsWideAsTheWeight() throws {
+    let tool = try #require(paintbrushTool())
+    let model = emptyLayerModel()
+    seedPaintbrushAppState(tool, model, fillNew: false)
+    model.defaultStroke = Stroke(color: .black, width: 8)
+    let ctx = makeCtx(model: model)
+    paintbrushStroke(tool, ctx)
+    #expect(model.document.getElement([0, 0]).stroke?.width == 8)
+}
+
 // MARK: - paint_commits_smoothed_stroke
 
 @Test func paintbrushParityPaintCommitsSmoothedStroke() throws {

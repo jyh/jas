@@ -302,6 +302,68 @@ private func selectionPaths(_ model: Model) -> Set<[Int]> {
     #expect(fill.color == eyedropperSourceColor)
 }
 
+/// Bug 15: with Fill switched off in the options, the target keeps its own.
+/// Rust: `eyedropper_leaves_what_its_options_switch_off`.
+@Test func eyedropperLeavesWhatItsOptionsSwitchOff() throws {
+    for on in [true, false] {
+        let tool = try #require(eyedropperTool())
+        let model = eyedropperSeamModel()
+        let ctx = makeCtx(model: model)
+        Controller(model: model).setSelection([ElementSelection.all([0, 1])])
+        model.stateStore.set("eyedropper_fill", on)
+        tool.onPress(ctx, x: 5, y: 5, shift: false, alt: false)
+        tool.onRelease(ctx, x: 5, y: 5, shift: false, alt: false)
+        #expect((model.document.getElement([0, 1]).fill != nil) == on, "eyedropper_fill: \(on)")
+    }
+}
+
+/// Every option in state.yaml reaches the tool; its sample is its own.
+@Test func eyedropperOptionsAreAllBridged() {
+    let options = (WorkspaceData.load()?.stateDefaults() ?? [:]).keys
+        .filter { $0.hasPrefix("eyedropper_") && $0 != "eyedropper_cache" }
+    #expect(options.count == 25)
+    #expect(options.allSatisfy(bridgedStateKeys.contains))
+    #expect(!bridgedStateKeys.contains("eyedropper_cache"))
+}
+
+/// Bug 14: the wand obeys the panel, and Reset in its menu brings the plain
+/// values back. Rust: `the_magic_wand_obeys_its_panel`.
+@Test @MainActor func magicWandObeysItsPanelAndReset() throws {
+    let model = magicWandSeamModel()
+    let ctx = makeCtx(model: model)
+    let pid = "magic_wand_panel_content"
+    let selected = { () throws -> Int in
+        let tool = try #require(magicWandTool())
+        tool.onPress(ctx, x: 5, y: 5, shift: false, alt: false)
+        tool.onRelease(ctx, x: 5, y: 5, shift: false, alt: false)
+        return model.document.selection.count
+    }
+    let plain = try selected()
+    model.stateStore.initPanel(pid, defaults: WorkspaceData.load()?.panelStateDefaults(pid) ?? [:])
+    model.stateStore.setActivePanel(pid)
+    let defaults = WorkspaceData.load()?.panelStateDefaults(pid) ?? [:]
+    try #require(defaults.count == 9)
+    for (field, value) in defaults {
+        // Each to something else: a switch turned over, a tolerance to 7.
+        let other: Any = (value as? Bool).map { !$0 as Any } ?? 7.0
+        model.stateStore.setPanel(pid, field, other)
+        model.stateStore.set("magic_wand_" + field, other)
+    }
+    model.stateStore.set("magic_wand_blending_mode", false)
+    model.stateStore.set("magic_wand_stroke_color", true)
+    #expect(try selected() == 3 && plain != 3)
+    var layout = WorkspaceLayout.defaultLayout()
+    panelDispatch(.magicWand, cmd: "reset_magic_wand_panel",
+                  addr: PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0),
+                  layout: &layout, model: model)
+    for (field, value) in defaults {
+        for now in [model.stateStore.getPanel(pid, field), model.stateStore.get("magic_wand_" + field)] {
+            #expect((now as? NSNumber)?.doubleValue == (value as? NSNumber)?.doubleValue, "\(field) after Reset")
+        }
+    }
+    #expect(try selected() == plain)
+}
+
 @Test func eyedropperAltClickAppliesCachedColorToTarget() throws {
     let tool = try #require(eyedropperTool())
     let model = eyedropperSeamModel()

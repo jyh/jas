@@ -761,6 +761,22 @@ mod tests {
     use crate::geometry::element::{CommonProps, Element, LayerElem, PathCommand, RectElem};
     use crate::ffi::{jas_engine_free, jas_engine_new};
 
+    /// Bugs 15 and 16: the stroke Weight and the Eyedropper's options are among
+    /// what a tool is told.
+    #[test]
+    fn a_tool_is_told_the_weight_and_the_eyedropper_options() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let engine = unsafe { &*e };
+        engine.with_model_mut(|m| m.default_stroke = Some(crate::geometry::element::Stroke::new(
+            crate::geometry::element::Color::BLACK, 8.0)));
+        engine.with_store_mut(|s| s.set("eyedropper_fill", serde_json::json!(false)));
+        let (_, told) = engine.tool_news();
+        assert_eq!(told["stroke_width"].as_f64(), Some(8.0));
+        assert_eq!(told["eyedropper_fill"], serde_json::json!(false));
+        unsafe { jas_engine_free(e) };
+    }
+
     /// A 100x80 rect at (20,30) in ONE layer, nothing selected.
     fn seed(e: *mut JasEngine) {
         let rect = Element::Rect(RectElem {

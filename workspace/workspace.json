@@ -3912,6 +3912,7 @@
       "effects": [
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "fill_color",
             "value": "true"
           }
@@ -3923,6 +3924,7 @@
         },
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "fill_tolerance",
             "value": "32"
           }
@@ -3934,6 +3936,7 @@
         },
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "stroke_color",
             "value": "true"
           }
@@ -3945,6 +3948,7 @@
         },
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "stroke_tolerance",
             "value": "32"
           }
@@ -3956,6 +3960,7 @@
         },
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "stroke_weight",
             "value": "true"
           }
@@ -3967,6 +3972,7 @@
         },
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "stroke_weight_tolerance",
             "value": "5.0"
           }
@@ -3978,6 +3984,7 @@
         },
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "opacity",
             "value": "true"
           }
@@ -3989,6 +3996,7 @@
         },
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "opacity_tolerance",
             "value": "5"
           }
@@ -4000,6 +4008,7 @@
         },
         {
           "set_panel_state": {
+            "panel": "magic_wand",
             "key": "blending_mode",
             "value": "false"
           }
@@ -19166,6 +19175,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "fill_color",
                               "value": "not panel.fill_color"
                             }
@@ -19218,6 +19228,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "fill_tolerance",
                               "value": "event.value"
                             }
@@ -19260,6 +19271,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "stroke_color",
                               "value": "not panel.stroke_color"
                             }
@@ -19312,6 +19324,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "stroke_tolerance",
                               "value": "event.value"
                             }
@@ -19357,6 +19370,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "stroke_weight",
                               "value": "not panel.stroke_weight"
                             }
@@ -19410,6 +19424,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "stroke_weight_tolerance",
                               "value": "event.value"
                             }
@@ -19458,6 +19473,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "opacity",
                               "value": "not panel.opacity"
                             }
@@ -19511,6 +19527,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "opacity_tolerance",
                               "value": "event.value"
                             }
@@ -19553,6 +19570,7 @@
                         "effects": [
                           {
                             "set_panel_state": {
+                              "panel": "magic_wand",
                               "key": "blending_mode",
                               "value": "not panel.blending_mode"
                             }

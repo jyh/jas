@@ -754,7 +754,34 @@ pub(crate) fn build_tool_state_map(
     if let Some(v) = stroke_value {
         m.insert("stroke_color".into(), v);
     }
+    // The Weight that a new shape takes; with no stroke, the panel's.
+    let weight = st.tab().and_then(|t| t.model.default_stroke).or(st.app_default_stroke)
+        .map_or(st.stroke_panel.weight, |s| s.width);
+    m.insert("stroke_width".into(), serde_json::json!(weight));
     m
+}
+
+/// The Magic Wand panel's content id.
+pub(crate) const MAGIC_WAND_PANEL: &str = "magic_wand_panel_content";
+
+/// Where a Magic Wand panel field lives: `state.magic_wand_<field>` of the
+/// active document, the key the panel's `init:` binds it to and the tool reads.
+pub(crate) fn magic_wand_global(field: &str) -> Option<String> {
+    let ws = Workspace::load()?;
+    crate::interpreter::widget_commit::mirrored_global(ws.panel(MAGIC_WAND_PANEL)?, field).map(str::to_string)
+}
+
+/// The Magic Wand panel's fields as they stand for the active document.
+pub(crate) fn magic_wand_fields(st: &AppState) -> serde_json::Map<String, serde_json::Value> {
+    let Some(ws) = Workspace::load() else { return Default::default() };
+    let defaults = ws.state_defaults();
+    ws.panel_state_defaults(MAGIC_WAND_PANEL).into_keys()
+        .filter_map(|field| {
+            let global = magic_wand_global(&field)?;
+            let v = st.tab().and_then(|t| t.state.get(&global)).or_else(|| defaults.get(&global))?;
+            Some((field, v.clone()))
+        })
+        .collect()
 }
 
 /// Build a minimal state subset for a panel's eval context.
@@ -776,6 +803,14 @@ pub(crate) fn build_panel_state_subset(
             "stroke_profile_flipped",
         ],
         "color" | "swatches" => &["fill_color", "stroke_color", "fill_on_top"],
+        // Its switches write `not state.magic_wand_<field>`.
+        "magic_wand" => &[
+            "magic_wand_fill_color", "magic_wand_fill_tolerance",
+            "magic_wand_stroke_color", "magic_wand_stroke_tolerance",
+            "magic_wand_stroke_weight", "magic_wand_stroke_weight_tolerance",
+            "magic_wand_opacity", "magic_wand_opacity_tolerance",
+            "magic_wand_blending_mode",
+        ],
         "layers" => &["_doc_generation", "_layers_renaming", "_layers_collapsed_count", "_layers_panel_sel_count", "_layers_panel_selection", "_layers_drag_target", "_layers_context_menu", "_layers_search_query", "_layers_isolation_depth", "_layers_type_filter_count", "_layers_filter_open"],
         _ => &["fill_color", "stroke_color", "fill_on_top"],
     };
@@ -971,6 +1006,7 @@ pub(crate) fn live_panel_state_table(st: &AppState)
     let isolation: Vec<serde_json::Value> = st.isolation_stack().iter()
         .map(|p| serde_json::json!({ "__path__": p.iter().map(|&i| i as u64).collect::<Vec<_>>() }))
         .collect();
+    table.entry(MAGIC_WAND_PANEL.to_string()).or_default().extend(magic_wand_fields(st));
     table.entry(LAYERS_PANEL.to_string()).or_default()
         .insert("isolation_stack".into(), serde_json::Value::Array(isolation));
     table

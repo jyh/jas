@@ -140,8 +140,6 @@ It takes its points as the pencil does, the repeated last one included, and fits
 | `stroke_brush` | `state.stroke_brush`, if not empty |
 | `stroke_brush_overrides` | `state.stroke_brush_overrides`, if not empty |
 
-> **Not so yet (bug 16).** Without such a `size` the stroke is always 1 pt wide, whatever the Weight is: the Weight does not reach the tool.
-
 **Alt at the release** closes the path with a bare `Z`, without a further curve. The overlay shows this with a dashed line. A click leaves a dot, as with the pencil.
 
 **Keep Selected** (`paintbrush_keep_selected`, on at first): with it the new path alone is selected; without it the selection stays what it was.

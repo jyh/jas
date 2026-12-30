@@ -1628,6 +1628,9 @@ fn apply_typed_panel_slot(
             commit_panel_field(st, Some(PanelKind::Character), key, resolved);
             true
         }
+        // The wand's settings: the document's, one slot with the global that
+        // the tool reads.
+        (crate::workspace::dock_panel::MAGIC_WAND_PANEL, _) => write_magic_wand_field(st, key, resolved),
         ("color_panel_content", "mode") => {
             if let Some(mode) = resolved
                 .as_str()
@@ -1698,6 +1701,16 @@ fn apply_typed_panel_slot(
         }
         _ => false,
     }
+}
+
+/// Write a Magic Wand panel field to its home, `state.magic_wand_<field>` of
+/// the active document; whether the panel has such a field.
+fn write_magic_wand_field(
+    st: &mut crate::workspace::app_state::AppState, field: &str, v: &serde_json::Value,
+) -> bool {
+    let Some(global) = crate::workspace::dock_panel::magic_wand_global(field) else { return false };
+    apply_set_effects(&serde_json::Map::from_iter([(global, v.clone())]), st);
+    true
 }
 
 /// A path as panel state holds one: a list of child indices, or the store's
@@ -5612,6 +5625,7 @@ pub(crate) fn commit_panel_field(
         // The fields are derived from the selection, so there is no struct to
         // write: the edit goes to the selection (W2b-P).
         Some(PanelKind::Properties) => apply_properties_panel_field(st, f, v),
+        Some(PanelKind::MagicWand) => { write_magic_wand_field(st, f, v); }
         // Artboards, Layers, Swatches: no-op until their per-panel state
         // structs land. Drops the edit silently rather than corrupting stroke
         // state.
@@ -19125,6 +19139,88 @@ mod tests {
             Some(5.0),
             "first tab tool bridge restored",
         );
+    }
+
+    /// Bug 14: what a person sets in the Magic Wand panel stands in the panel
+    /// and in what the tool is told, Reset brings all nine back, nothing goes
+    /// to the drawing's strokes, and another document has its own settings.
+    #[test]
+    fn the_magic_wand_obeys_its_panel() {
+        use crate::panels::panel_dispatch;
+        use crate::workspace::dock_panel::{build_tool_state_map, magic_wand_global, panel_body_eval_ctx_for, MAGIC_WAND_PANEL};
+        use crate::workspace::workspace::{DockId, GroupAddr, PanelAddr, PanelKind};
+        use serde_json::{json, Value};
+
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let panel = ws.panel(MAGIC_WAND_PANEL).unwrap().clone();
+        // What the panel shows and what the tool is told, which must agree.
+        let read = |st: &AppState, field: &str| -> Value {
+            let shown = panel_body_eval_ctx_for(st, MAGIC_WAND_PANEL).unwrap()["panel"][field].clone();
+            let told = build_tool_state_map(st)[&magic_wand_global(field).unwrap()].clone();
+            assert_eq!(shown, told, "{field}: the panel and the tool");
+            shown
+        };
+        let mut st = r470_state_with_a_tab();
+        select_one_rect(&mut st, None, Some(crate::geometry::element::Stroke::new(Color::BLACK, 3.0)));
+        let drawing = st.tabs[0].model.document().layers.clone();
+        let switches = ["fill_color", "stroke_color", "stroke_weight", "opacity", "blending_mode"];
+        let numbers = ["fill_tolerance", "stroke_tolerance", "stroke_weight_tolerance", "opacity_tolerance"];
+        let plain: Vec<(&str, Value)> = switches.iter().chain(&numbers).map(|f| (*f, read(&st, f))).collect();
+
+        for field in switches {
+            let widget = node_with_id(&panel, &format!("mwp_{field}")).expect("the switch");
+            let effects = widget["behavior"][0]["effects"].as_array().unwrap().clone();
+            let was = read(&st, field).as_bool().unwrap();
+            for now in [!was, was, !was] {
+                let ctx = panel_body_eval_ctx_for(&st, MAGIC_WAND_PANEL).unwrap();
+                run_yaml_effects(&effects, &ctx, &mut st);
+                assert_eq!(read(&st, field), json!(now), "{field}");
+            }
+        }
+        for field in numbers {
+            commit_panel_field(&mut st, Some(PanelKind::MagicWand), field, &json!(7.0));
+            assert_eq!(read(&st, field), json!(7.0), "{field}");
+        }
+
+        // Another document: the plain values.
+        st.tabs.push(crate::workspace::app_state::TabState::new());
+        st.active_tab = 1;
+        for (field, value) in &plain {
+            assert_eq!(&read(&st, field), value, "{field} of a second document");
+        }
+        st.active_tab = 0;
+        assert_eq!(read(&st, "fill_tolerance"), json!(7.0));
+
+        let addr = PanelAddr { group: GroupAddr { dock_id: DockId(0), group_idx: 0 }, panel_idx: 0 };
+        panel_dispatch(PanelKind::MagicWand, "reset_magic_wand_panel", addr, &mut st);
+        for (field, value) in &plain {
+            let now = read(&st, field);
+            assert_eq!((now.as_bool(), now.as_f64()), (value.as_bool(), value.as_f64()), "{field} after Reset");
+        }
+        assert_eq!(st.tabs[0].model.document().layers, drawing, "the drawing is as it was");
+    }
+
+    /// Bugs 15 and 16: the Eyedropper's options and the stroke Weight are among
+    /// what a tool is told.
+    #[test]
+    fn a_tool_is_told_the_eyedropper_options_and_the_weight() {
+        use crate::workspace::dock_panel::build_tool_state_map;
+        let mut st = r470_state_with_a_tab();
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let options: Vec<String> = ws.state_defaults().into_keys()
+            .filter(|k| k.starts_with("eyedropper_") && k != "eyedropper_cache").collect();
+        assert_eq!(options.len(), 25);
+        let params: serde_json::Map<String, serde_json::Value> = options.iter()
+            .map(|k| (k["eyedropper_".len()..].to_string(), serde_json::json!(false))).collect();
+        dispatch_action("eyedropper_tool_options_confirm", &params, &mut st);
+        let told = build_tool_state_map(&st);
+        for k in &options {
+            assert_eq!(told.get(k), Some(&serde_json::json!(false)), "{k}");
+        }
+        assert!(!told.contains_key("eyedropper_cache"), "the sample is the tool's own");
+
+        commit_panel_field(&mut st, Some(crate::workspace::workspace::PanelKind::Stroke), "weight", &serde_json::json!(8.0));
+        assert_eq!(r470_num(build_tool_state_map(&st).get("stroke_width")), Some(8.0));
     }
 
     #[test]

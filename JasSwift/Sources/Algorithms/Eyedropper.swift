@@ -18,9 +18,7 @@
 //
 //   - Character and Paragraph extraction / apply is stubbed.
 //   - Stroke profile copies widthPoints on Line / Path only.
-//   - Gradient / pattern fills are not sampled in Phase 1 — only
-//     solid fills round-trip. A non-solid source fill is treated as
-//     "no fill data sampled" (cached as nil).
+//   - Patterns are not sampled. A gradient is, beside the solid paint.
 //
 // Cache serialization: Fill / Stroke / BlendMode in the Swift
 // Element model don't conform to Codable. The Appearance type uses
@@ -61,17 +59,24 @@ public extension Element {
 public struct EyedropperAppearance: Equatable {
     public var fill: Fill?
     public var stroke: Stroke?
+    /// The gradients, which cover the solid paints. A fill that is only a
+    /// gradient, as in an opened file, has `fill` nil beside it.
+    public var fillGradient: Gradient?
+    public var strokeGradient: Gradient?
     public var opacity: Double?
     public var blendMode: BlendMode?
     public var strokeBrush: String?
     public var widthPoints: [StrokeWidthPoint]
 
     public init(fill: Fill? = nil, stroke: Stroke? = nil,
+                fillGradient: Gradient? = nil, strokeGradient: Gradient? = nil,
                 opacity: Double? = nil, blendMode: BlendMode? = nil,
                 strokeBrush: String? = nil,
                 widthPoints: [StrokeWidthPoint] = []) {
         self.fill = fill
         self.stroke = stroke
+        self.fillGradient = fillGradient
+        self.strokeGradient = strokeGradient
         self.opacity = opacity
         self.blendMode = blendMode
         self.strokeBrush = strokeBrush
@@ -152,6 +157,8 @@ public func extractEyedropperAppearance(_ element: Element) -> EyedropperAppeara
     return EyedropperAppearance(
         fill: element.fill,
         stroke: element.stroke,
+        fillGradient: element.fillGradient,
+        strokeGradient: element.strokeGradient,
         opacity: element.opacityValue,
         blendMode: element.blendMode,
         strokeBrush: extractStrokeBrush(element),
@@ -188,12 +195,28 @@ public func applyEyedropperAppearance(
 
     // Fill
     if config.fill {
-        result = withFill(result, fill: appearance.fill)
+        // The gradient goes with the fill, or goes away: it would cover it.
+        // It is set last, as `withFill` takes one away.
+        let painted = withFillGradient(withFill(result, fill: appearance.fill),
+                                       fillGradient: appearance.fillGradient)
+        // A text carries no gradient: a fill that is only one cannot be given
+        // to it, and it keeps its own.
+        let notTaken = appearance.fill == nil && appearance.fillGradient != nil
+            && painted.fillGradient == nil
+        if !notTaken { result = painted }
     }
 
     // Stroke (master + sub-toggles)
     if config.stroke {
-        result = applyStrokeWithSubs(result, src: appearance.stroke, config: config)
+        // The gradient is part of the stroke's colour, and goes as it does.
+        if config.strokeColor {
+            result = withStrokeGradient(result, strokeGradient: appearance.strokeGradient)
+        }
+        let notTaken = appearance.stroke == nil && appearance.strokeGradient != nil
+            && result.strokeGradient == nil
+        if !notTaken {
+            result = applyStrokeWithSubs(result, src: appearance.stroke, config: config)
+        }
         if config.strokeBrush {
             // A brush alone would show nothing on a target without a stroke, so
             // it gets one there, as for every other sub-toggle. A source without
@@ -372,6 +395,8 @@ public extension EyedropperAppearance {
         var out: [String: Any] = [:]
         if let f = fill { out["fill"] = fillToDict(f) }
         if let s = stroke { out["stroke"] = strokeToDict(s) }
+        if let g = fillGradient { out["fill_gradient"] = gradientToDict(g) }
+        if let g = strokeGradient { out["stroke_gradient"] = gradientToDict(g) }
         if let op = opacity { out["opacity"] = op }
         if let bm = blendMode { out["blend_mode"] = bm.rawValue }
         if let sb = strokeBrush { out["stroke_brush"] = sb }
@@ -398,9 +423,24 @@ public extension EyedropperAppearance {
             else { return nil }
             return StrokeWidthPoint(t: t, widthLeft: l, widthRight: r)
         }
-        self.init(fill: f, stroke: s, opacity: op, blendMode: bm,
+        self.init(fill: f, stroke: s,
+                  fillGradient: gradientFromAny(dict["fill_gradient"]),
+                  strokeGradient: gradientFromAny(dict["stroke_gradient"]),
+                  opacity: op, blendMode: bm,
                   strokeBrush: sb, widthPoints: wp)
     }
+}
+
+private func gradientToDict(_ g: Gradient) -> Any {
+    guard let data = try? JSONEncoder().encode(g),
+          let any = try? JSONSerialization.jsonObject(with: data) else { return NSNull() }
+    return any
+}
+
+private func gradientFromAny(_ v: Any?) -> Gradient? {
+    guard let d = v as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: d)
+    else { return nil }
+    return try? JSONDecoder().decode(Gradient.self, from: data)
 }
 
 private func fillToDict(_ f: Fill) -> [String: Any] {

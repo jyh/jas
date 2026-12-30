@@ -331,3 +331,52 @@ private func dashedMagentaStroke() -> Stroke {
     let group: Element = .group(Group(children: []))
     #expect(!isTargetEligible(group))
 }
+
+// MARK: - Gradients (Rust `gradients_are_taken_over`)
+
+/// A radial that is not round, with a midpoint: each of its numbers must come
+/// through the cache.
+private let ovalGradient = Gradient(
+    type: .radial, angle: 30, aspectRatio: 50,
+    stops: [GradientStop(color: "#ff0000", opacity: 100, location: 0, midpointToNext: 20),
+            GradientStop(color: "#ffffff", opacity: 100, location: 100, midpointToNext: 50)])
+
+private func throughTheCache(_ e: Element) throws -> EyedropperAppearance {
+    try #require(EyedropperAppearance(dict: extractEyedropperAppearance(e).toDict()))
+}
+
+@Test func gradientsAreTakenOver() throws {
+    let on = EyedropperConfig()
+    let solid = makeRect(fill: Fill(color: Color(r: 1, g: 0, b: 0)), stroke: Stroke(color: Color(r: 0, g: 0, b: 1), width: 4))
+    let made = withStrokeGradient(withFillGradient(solid, fillGradient: ovalGradient), strokeGradient: ovalGradient)
+    let plain = makeRect(fill: Fill(color: Color(r: 0, g: 1, b: 0)), stroke: Stroke(color: Color(r: 0, g: 0, b: 0), width: 1))
+
+    var got = applyEyedropperAppearance(plain, appearance: try throughTheCache(made), config: on)
+    #expect(got.fillGradient == ovalGradient && got.strokeGradient == ovalGradient)
+    #expect(got.fill == made.fill && got.stroke == made.stroke)
+
+    let opened = withFillGradient(makeRect(fill: nil, stroke: nil), fillGradient: ovalGradient)
+    got = applyEyedropperAppearance(plain, appearance: try throughTheCache(opened), config: on)
+    #expect(got.fill == nil && got.fillGradient == ovalGradient)
+
+    got = applyEyedropperAppearance(made, appearance: try throughTheCache(plain), config: on)
+    #expect(got.fill == plain.fill && got.fillGradient == nil)
+    #expect(got.stroke == plain.stroke && got.strokeGradient == nil)
+
+    var off = on
+    off.fill = false
+    off.strokeColor = false
+    got = applyEyedropperAppearance(plain, appearance: try throughTheCache(made), config: off)
+    #expect(got.fillGradient == nil && got.strokeGradient == nil)
+}
+
+@Test func aTextKeepsItsFillWhenItCannotTakeTheGradient() throws {
+    let doc = svgToDocument("""
+        <svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20" fill="#ff0000">a</text></svg>
+        """)
+    let text = doc.getElement([0, 0])
+    try #require(text.fill != nil)
+    let opened = withFillGradient(makeRect(fill: nil, stroke: nil), fillGradient: ovalGradient)
+    let got = applyEyedropperAppearance(text, appearance: extractEyedropperAppearance(opened), config: EyedropperConfig())
+    #expect(got.fill == text.fill)
+}
