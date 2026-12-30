@@ -140,7 +140,7 @@ Equal costs do occur with letters of one width, so for the same choice add up in
 ### Setting the lines
 
 - Letters stand side by side at their widths. A space becomes natural + r · stretch for r ≥ 0, natural + r · shrink for r < 0. In a row of several spaces the first gets this width and the others are 0 wide at its right edge.
-- The spaces at which a line ends are trailing spaces, 0 wide, at the right edge of the last word.
+- The spaces at which a line ends are trailing spaces, 0 wide, at the right edge of the last word. Only in a last line that is not stretched do they keep their natural width.
 - **The last line of each stretch** (not only of the range) has r = 0, so natural spaces, if `text_align_last` is not `justify`. If it is, r is worked out for that line without the filler, whatever its size, and for the width E, in the first line of the range E − F, whichever sign F has; a line with a single word stays as it is.
 - **A stretched line that hangs** (*Hanging punctuation*) gets its r in the same way for its width and h + k, a hyphen at its end taken off first. The search for the breaks knows nothing of hanging.
 - **The first line with F < 0**, when it is not the last of its stretch, gets its r in the same way for the width E − F, a hyphen at its end taken off first.

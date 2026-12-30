@@ -1645,8 +1645,14 @@ def _justify_layout_segment(
             # hanging characters (TEXT_LAYOUT.md, "Hanging punctuation").
             stretched = not is_last or seg.last_line_align == TextAlign.JUSTIFY
             hyphen = items[to_].width if isinstance(items[to_], KPPenalty) else 0.0
+            # Blanks at the end of a stretched last line are trailing spaces too:
+            # the items from here on take no room.
+            words_end = to_
+            if stretched and is_last:
+                boxes = [ii for ii in range(from_, to_) if isinstance(items[ii], KPBox)]
+                words_end = boxes[-1] + 1 if boxes else to_
             hung = 0.0
-            first, end = items[from_].char_idx, items[to_].char_idx
+            first, end = items[from_].char_idx, items[words_end].char_idx
             if seg.hanging_punctuation and stretched and first < end:
                 if is_left_hanger(content[first]):
                     hung += widths[first]
@@ -1681,7 +1687,7 @@ def _justify_layout_segment(
                     run_end = (items[ii + 1].char_idx
                                 if ii + 1 < len(items)
                                 else (para_start + len(slice_chars)))
-                    if is_trailing:
+                    if ii >= words_end:
                         wi = item.char_idx
                         while wi < run_end:
                             all_glyphs.append(Glyph(
@@ -1697,7 +1703,7 @@ def _justify_layout_segment(
                             r = 0.0
                         elif is_last or (is_first and first_line_extra < 0.0) or hung > 0.0:
                             r = _last_line_justify_ratio(
-                                items, from_, to_, line_width - hyphen + hung)
+                                items, from_, words_end, line_width - hyphen + hung)
                         else:
                             r = br.ratio
                         adj = (item.width + r * item.stretch

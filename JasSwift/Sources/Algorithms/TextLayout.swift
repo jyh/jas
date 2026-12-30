@@ -1408,8 +1408,15 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
             let stretched = !isLast || seg.lastLineAlign == .justify
             var hyphen = 0.0
             if case .penalty(let pw, _, _, _) = items[to] { hyphen = pw }
+            // Blanks at the end of a stretched last line are trailing spaces too:
+            // the items from here on take no room.
+            var wordsEnd = to
+            if stretched, isLast,
+               let box = (from..<to).last(where: { if case .box = items[$0] { return true } else { return false } }) {
+                wordsEnd = box + 1
+            }
             var hung = 0.0
-            let (first, end) = (items[from].charIdx, items[to].charIdx)
+            let (first, end) = (items[from].charIdx, items[wordsEnd].charIdx)
             if seg.hangingPunctuation, stretched, first < end {
                 if isLeftHanger(chars[first]) { hung += widths[first] }
                 if hyphen == 0, isRightHanger(chars[end - 1]) { hung += widths[end - 1] }
@@ -1443,7 +1450,7 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                 case .glue(let gw, let gs, let gz, let charIdx):
                     let runEnd = ii + 1 < items.count
                         ? items[ii + 1].charIdx : (paraStart + sliceChars.count)
-                    if isTrailing {
+                    if ii >= wordsEnd {
                         var wi = charIdx
                         while wi < runEnd {
                             allGlyphs.append(TextGlyph(
@@ -1461,7 +1468,7 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                             r = 0
                         } else if isLast || (isFirst && firstLineExtra < 0) || hung > 0 {
                             r = lastLineJustifyRatio(items: items, from: from,
-                                                      to: to, lineWidth: lineWidth - hyphen + hung)
+                                                      to: wordsEnd, lineWidth: lineWidth - hyphen + hung)
                         } else {
                             r = br.ratio
                         }

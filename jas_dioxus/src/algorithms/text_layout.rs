@@ -1514,8 +1514,15 @@ fn justify_layout(
             // hanging characters (TEXT_LAYOUT.md, "Hanging punctuation").
             let stretched = !is_last || seg.last_line_align == TextAlign::Justify;
             let hyphen = match items[to] { Item::Penalty { width, .. } => width, _ => 0.0 };
+            // Blanks at the end of a stretched last line are trailing spaces too:
+            // the items from here on take no room.
+            let words_end = if stretched && is_last {
+                (from..to).rev().find(|&ii| matches!(items[ii], Item::Box { .. })).map_or(to, |ii| ii + 1)
+            } else {
+                to
+            };
             let hung = if seg.hanging_punctuation && stretched {
-                let (first, end) = (items[from].char_idx(), items[to].char_idx());
+                let (first, end) = (items[from].char_idx(), items[words_end].char_idx());
                 let left = if first < end && is_left_hanger(chars[first]) { widths[first] } else { 0.0 };
                 let right = if first < end && hyphen == 0.0 && is_right_hanger(chars[end - 1]) { widths[end - 1] } else { 0.0 };
                 left + right
@@ -1560,7 +1567,7 @@ fn justify_layout(
                     }
                     Item::Glue { width, stretch, shrink, char_idx } => {
                         let ws_run_end = next_glue_end(&items, ii, para_start + slice_chars.len());
-                        if is_trailing {
+                        if ii >= words_end {
                             // Trailing glue is dropped from layout but
                             // we still emit zero-width trailing-space
                             // glyphs for each ws char so the cursor
@@ -1590,7 +1597,7 @@ fn justify_layout(
                             let r = if !stretched {
                                 0.0
                             } else if is_last || (is_first && first_line_extra < 0.0) || hung > 0.0 {
-                                last_line_justify_ratio(&items, from, to, line_width - hyphen + hung)
+                                last_line_justify_ratio(&items, from, words_end, line_width - hyphen + hung)
                             } else {
                                 br.ratio
                             };
