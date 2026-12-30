@@ -37,6 +37,9 @@ open_unread_notice:
     text_features:       { type: bool, default: false }
     css_box:             { type: bool, default: false }
     use_cycle:           { type: bool, default: false }
+    text_gradient:       { type: bool, default: false }
+    unused_symbol:       { type: bool, default: false }
+    missing_original:    { type: bool, default: false }
     can_overwrite:       { type: bool, default: false }
   state:
     can_overwrite:  { type: bool, default: false }
@@ -68,7 +71,10 @@ open_unread_notice:
         if param.motion_path == true then "motion paths" else "",
         if param.text_features == true then "extra text features" else "",
         if param.css_box == true then "CSS box styles" else "",
-        if param.use_cycle == true then "copies that lead back to themselves" else ""
+        if param.use_cycle == true then "copies that lead back to themselves" else "",
+        if param.text_gradient == true then "gradients on text" else "",
+        if param.unused_symbol == true then "unused symbols" else "",
+        if param.missing_original == true then "copies whose original is missing" else ""
       ], fun x -> x != "")
     parts: >
       (if dialog.items.length >= 1 then dialog.items[0] else "")
@@ -93,7 +99,10 @@ open_unread_notice:
       + (if dialog.items.length >= 20 then (if dialog.items.length == 20 then " and " else ", ") + dialog.items[19] else "")
       + (if dialog.items.length >= 21 then (if dialog.items.length == 21 then " and " else ", ") + dialog.items[20] else "")
       + (if dialog.items.length >= 22 then (if dialog.items.length == 22 then " and " else ", ") + dialog.items[21] else "")
-      + (if dialog.items.length == 23 then " and " + dialog.items[22] else "")
+      + (if dialog.items.length >= 23 then (if dialog.items.length == 23 then " and " else ", ") + dialog.items[22] else "")
+      + (if dialog.items.length >= 24 then (if dialog.items.length == 24 then " and " else ", ") + dialog.items[23] else "")
+      + (if dialog.items.length >= 25 then (if dialog.items.length == 25 then " and " else ", ") + dialog.items[24] else "")
+      + (if dialog.items.length == 26 then " and " + dialog.items[25] else "")
   content:
     type: container
     layout: column

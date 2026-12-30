@@ -14484,6 +14484,9 @@ private let unreadFeatureOrder: [String] = [
     "text_features",
     "css_box",
     "use_cycle",
+    "text_gradient",
+    "unused_symbol",
+    "missing_original",
 ]
 
 private let unreadBrowserCssOnlyProps: Set<String> = [
@@ -15222,6 +15225,8 @@ private struct UnreadTextCtx: Hashable {
     var daLong: Bool = false
     var tfMask: UInt32 = 0
     var shapeRend: Bool = false
+    var fillShades: Bool = false
+    var strokeShades: Bool = false
 }
 
 private func unreadHasLineThrough(_ raw: String?) -> Bool {
@@ -15263,6 +15268,60 @@ private func unreadFillActiveUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
     let low = cssAsciiLower(trimSvgWs(raw))
     if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" { return inherited }
     return low != "none" && low != "transparent"
+}
+
+/// Whether the paint `raw` is a gradient that is more than one flat colour: a
+/// text keeps the colour of the first stop alone (SVG_TEXT.md). Rust
+/// `unread_shades_update`.
+private func unreadShadesUpdate(_ raw: String?, _ inherited: Bool, byId: [String: XMLElement]) -> Bool {
+    guard let raw else { return inherited }
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" { return inherited }
+    var next = unreadExtractUrlId(raw)
+    // A gradient without stops has those of the one it names; 32 is a ring.
+    for _ in 0..<32 {
+        guard let id = next, let node = byId[id] else { return false }
+        let tag = node.localName ?? node.name ?? ""
+        guard tag == "linearGradient" || tag == "radialGradient" else { return false }
+        func look(_ stop: XMLElement, _ name: String, _ plain: String) -> String {
+            let v = cssAsciiLower(trimSvgWs(stop.attribute(forName: name)?.stringValue ?? ""))
+            return v.isEmpty ? plain : v
+        }
+        let stops = (node.children ?? []).compactMap { $0 as? XMLElement }
+            .filter { ($0.localName ?? $0.name) == "stop" }
+            .map { [look($0, "stop-color", "black"), look($0, "stop-opacity", "1")] }
+        if let first = stops.first { return stops.contains { $0 != first } }
+        next = linkFragmentId(node.svgHref() ?? "")
+    }
+    return false
+}
+
+/// Whether `node` has letters of its own, and not only in what stands in it.
+private func unreadHasLetters(_ node: XMLElement) -> Bool {
+    !trimSvgWs(svgOwnText(node)).isEmpty
+}
+
+/// Whether the file holds a `symbol` with something in it that no `use` names.
+/// The reader drops it: it is read only where it is used (SVG_READING.md,
+/// *Symbols*). Rust `unread_unused_symbol`.
+private func unreadUnusedSymbol(_ root: XMLElement, byId: [String: XMLElement]) -> Bool {
+    var symbols: [XMLElement] = []
+    var used = Set<ObjectIdentifier>()
+    var stack = [root]
+    while let node = stack.popLast() {
+        switch node.localName ?? node.name ?? "" {
+        case "symbol": symbols.append(node)
+        case "use":
+            if let id = linkFragmentId(node.svgHref() ?? ""), let target = byId[id] { used.insert(ObjectIdentifier(target)) }
+        default: break
+        }
+        for case let child as XMLElement in node.children ?? [] { stack.append(child) }
+    }
+    return symbols.contains { symbol in
+        !used.contains(ObjectIdentifier(symbol)) && (symbol.children ?? []).contains {
+            ($0 as? XMLElement).map { !flattenNonVisualTags.contains($0.localName ?? $0.name ?? "") } ?? false
+        }
+    }
 }
 
 private func unreadStrokeActiveUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
@@ -16184,6 +16243,8 @@ private func unreadScanIterative(
         let isoAttr = cssAsciiLower(trimSvgWs(node.attribute(forName: "isolation")?.stringValue ?? ""))
         let effIso = (isoAttr == "inherit") ? tctx.isolated : (isoAttr == "isolate")
         nextTctx.isolated = effIso
+        nextTctx.fillShades = unreadShadesUpdate(node.attribute(forName: "fill")?.stringValue, tctx.fillShades, byId: byId)
+        nextTctx.strokeShades = unreadShadesUpdate(node.attribute(forName: "stroke")?.stringValue, tctx.strokeShades, byId: byId)
         if !nextTctx.dispNone && !nextTctx.opZero && !nextTctx.visHidden
             && (tag == "path" || tag == "rect" || tag == "circle" || tag == "ellipse"
                 || tag == "line" || tag == "polyline" || tag == "polygon")
@@ -16290,6 +16351,13 @@ private func unreadScanIterative(
         if tag == "text" && !inText && !nextTctx.dispNone && !nextTctx.opZero {
             unreadScanText(node, nextTctx, found: &found)
         }
+        // In a mask it is a part of the mask that is not read (below).
+        if !inMask && (nextTctx.fillShades || nextTctx.strokeShades)
+            && (tag == "text" || tag == "tspan" || tag == "textPath" || (inText && tag == "a"))
+            && unreadHasLetters(node)
+        {
+            found.insert("text_gradient")
+        }
 
         func attr(_ name: String) -> String? {
             node.attribute(forName: name)?.stringValue
@@ -16349,6 +16417,7 @@ private func unreadScanIterative(
         }
         if tag == "use" {
             if let tid = linkFragmentId(node.svgHref() ?? "") {
+                if byId[tid] == nil { found.insert("missing_original") }
                 let refKey = UnreadRefKey(tid: tid, effWs: effWs, nowInText: nowInText, tctx: nextTctx)
                 if let target = byId[tid], visitedRefs.insert(refKey).inserted {
                     worklist.append((target, true, inMask, effWs, nowInText, nextTctx))
@@ -16427,6 +16496,7 @@ internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: 
     if flat.droppedMask { found.insert("mask") }
     if flat.droppedFilter { found.insert("filter") }
     if unreadUseCycle(root, byId: byId) { found.insert("use_cycle") }
+    if unreadUnusedSymbol(root, byId: byId) { found.insert("unused_symbol") }
     let visits = unreadScanIterative(
         root,
         totalNodes: totalNodes,

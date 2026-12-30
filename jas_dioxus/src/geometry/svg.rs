@@ -16599,6 +16599,9 @@ const UNREAD_ORDER: &[&str] = &[
     "text_features",
     "css_box",
     "use_cycle",
+    "text_gradient",
+    "unused_symbol",
+    "missing_original",
 ];
 
 fn is_unread_browser_css_only_prop(prop: &str) -> bool {
@@ -17455,6 +17458,8 @@ struct UnreadTextCtx {
     da_long: bool,
     tf_mask: u32,
     shape_rend: bool,
+    fill_shades: bool,
+    stroke_shades: bool,
 }
 
 impl UnreadTextCtx {
@@ -17483,6 +17488,8 @@ impl UnreadTextCtx {
             da_long: false,
             tf_mask: 0,
             shape_rend: false,
+            fill_shades: false,
+            stroke_shades: false,
         }
     }
 }
@@ -17531,6 +17538,66 @@ fn unread_fill_active_update(raw: Option<&str>, inherited: bool) -> bool {
         return inherited;
     }
     !matches!(low.as_str(), "none" | "transparent")
+}
+
+/// Whether the paint `raw` is a gradient that is more than one flat colour: a
+/// text keeps the colour of the first stop alone (SVG_TEXT.md).
+fn unread_shades_update(
+    raw: Option<&str>,
+    inherited: bool,
+    by_id: &std::collections::HashMap<&str, &XmlNode>,
+) -> bool {
+    let Some(s) = raw else { return inherited };
+    let low = trim_svg_ws(s).to_ascii_lowercase();
+    if low.is_empty() || matches!(low.as_str(), "inherit" | "unset" | "revert") {
+        return inherited;
+    }
+    let mut next = unread_extract_url_id(s);
+    // A gradient without stops has those of the one it names; 32 is a ring.
+    for _ in 0..32 {
+        let Some(node) = next.and_then(|id| by_id.get(id.as_str()).copied()) else { return false };
+        if !matches!(strip_ns(&node.tag), "linearGradient" | "radialGradient") {
+            return false;
+        }
+        let look = |stop: &XmlNode, name: &str, plain: &str| {
+            let v = stop.attrs.get(name).map(|v| trim_svg_ws(v).to_ascii_lowercase()).unwrap_or_default();
+            if v.is_empty() { plain.to_string() } else { v }
+        };
+        let mut stops = node.children.iter().filter(|c| strip_ns(&c.tag) == "stop")
+            .map(|s| (look(s, "stop-color", "black"), look(s, "stop-opacity", "1")));
+        match stops.next() {
+            Some(first) => return stops.any(|s| s != first),
+            None => next = svg_href_in(&node.attrs).and_then(link_fragment_id),
+        }
+    }
+    false
+}
+
+/// Whether `node` has letters of its own, and not only in what stands in it.
+fn unread_has_letters(node: &XmlNode) -> bool {
+    let inked = |s: &str| !trim_svg_ws(s).is_empty();
+    inked(&node.text) || node.children.iter().any(|c| c.tag == foreign::TEXT && inked(&c.text))
+}
+
+/// Whether the file holds a `symbol` with something in it that no `use` names.
+/// The reader drops it: it is read only where it is used (SVG_READING.md, *Symbols*).
+fn unread_unused_symbol(root: &XmlNode, by_id: &std::collections::HashMap<&str, &XmlNode>) -> bool {
+    let mut symbols = Vec::new();
+    let mut used = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        match strip_ns(&node.tag) {
+            "symbol" => symbols.push(node),
+            "use" => used.extend(svg_href_in(&node.attrs).and_then(link_fragment_id)
+                .and_then(|id| by_id.get(id.as_str())).map(|n| std::ptr::from_ref(*n))),
+            _ => {}
+        }
+        stack.extend(&node.children);
+    }
+    symbols.into_iter().any(|s| {
+        !used.contains(&std::ptr::from_ref(s))
+            && s.children.iter().any(|c| c.tag != foreign::TEXT && !is_non_visual_tag(strip_ns(&c.tag)))
+    })
 }
 
 fn unread_stroke_active_update(raw: Option<&str>, inherited: bool) -> bool {
@@ -18727,6 +18794,8 @@ fn unread_scan_iterative<'a>(
             da_long: unread_dasharray_is_long(node.attrs.get("stroke-dasharray").map(String::as_str), tctx.da_long),
             tf_mask: unread_update_text_feat_mask(node, tctx.tf_mask),
             shape_rend: unread_shape_rend_update(node.attrs.get("shape-rendering").map(String::as_str), tctx.shape_rend),
+            fill_shades: unread_shades_update(node.attrs.get("fill").map(String::as_str), tctx.fill_shades, by_id),
+            stroke_shades: unread_shades_update(node.attrs.get("stroke").map(String::as_str), tctx.stroke_shades, by_id),
         };
         if !next_tctx.disp_none
             && !next_tctx.op_zero
@@ -18838,6 +18907,14 @@ fn unread_scan_iterative<'a>(
         if tag == "text" && !in_text && !next_tctx.disp_none && !next_tctx.op_zero {
             unread_scan_text(node, next_tctx, found);
         }
+        // In a mask it is a part of the mask that is not read (below).
+        if !in_mask
+            && (next_tctx.fill_shades || next_tctx.stroke_shades)
+            && (matches!(tag, "text" | "tspan" | "textPath") || (in_text && tag == "a"))
+            && unread_has_letters(node)
+        {
+            found.insert("text_gradient");
+        }
 
         let filt_val = node.attrs.get("filter").map(|s| s.as_str());
         if unread_url_matches(filt_val, filter_ids) || unread_filter_has_func(filt_val) {
@@ -18895,6 +18972,8 @@ fn unread_scan_iterative<'a>(
                     if visited_refs.insert((key, eff_ws, now_in_text, next_tctx)) {
                         worklist.push((target, true, in_mask, eff_ws, now_in_text, next_tctx));
                     }
+                } else {
+                    found.insert("missing_original");
                 }
             }
         }
@@ -18985,6 +19064,9 @@ fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
     }
     if unread_use_cycle(&root, &by_id) {
         found.insert("use_cycle");
+    }
+    if unread_unused_symbol(&root, &by_id) {
+        found.insert("unused_symbol");
     }
     let visits = unread_scan_iterative(
         &root,

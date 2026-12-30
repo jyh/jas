@@ -73,7 +73,7 @@ place off the page hide nothing.
   shape, a text, an image or a `<use>`, or a group with one of these in
   it that is not `display="none"`.
 
-## The 23 names
+## The 26 names
 
 **`image`.** An `<image>`, with a link or without.
 
@@ -292,3 +292,18 @@ other copies, or by copying a group that it stands in. It has no end, so
 the reader leaves it out. It is looked for where the drawing leads,
 through children and copies, not in a mask, a clip path, a pattern, a
 marker or a filter; whether it would be seen is not asked.
+
+**`text_gradient`.** Letters of a `<text>`, `<tspan>`, `<textPath>` or an
+`<a>` in one whose `fill` or `stroke`, said there or on a group round it,
+is a gradient: only its first stop is kept. Not named: a gradient whose
+stops all say one colour and opacity in the same words, or that has no
+stops; one in a mask (see `mask`). Whether the letters are seen is not
+asked.
+
+**`unused_symbol`.** A `<symbol>`, in `<defs>` or not, that no `<use>` of
+the file names. Not named: one with nothing in it, or only a title and
+the like. An empty `<g>` in it is enough.
+
+**`missing_original`.** A `<use>` of an id that the file does not have.
+Not named: one that no drawing leads to (in `<defs>`, in an unused
+symbol), one without a link, a link to another file.

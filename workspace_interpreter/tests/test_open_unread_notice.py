@@ -87,7 +87,7 @@ def test_open_unread_notice_corpus():
         line2 = evaluate_text(text_nodes[1]["content"], ctx)
         assert line2 == "If you save over it, they will be gone."
 
-    # Verify all 23 unread kinds join cleanly in open_unread_notice.yaml.
+    # Verify all 26 unread kinds join cleanly in open_unread_notice.yaml.
     all_params = {
         k: True
         for k in (
@@ -96,7 +96,7 @@ def test_open_unread_notice_corpus():
             "word_spacing", "text_places", "text_length", "vertical_text",
             "letter_order", "blending", "paint_order", "text_line_style",
             "long_dash_list", "motion_path", "text_features", "css_box",
-            "use_cycle",
+            "use_cycle", "text_gradient", "unused_symbol", "missing_original",
         )
     }
     all_params["can_overwrite"] = True
@@ -107,8 +107,9 @@ def test_open_unread_notice_corpus():
         "filters, patterns, markers, embedded objects, animations, deeply nested groups, "
         "external stylesheets, word spacing, custom letter positions, fitted text lengths, "
         "vertical text, reordered text, blending, text paint order, text line styles, "
-        "long dash patterns, motion paths, extra text features, CSS box styles "
-        "and copies that lead back to themselves."
+        "long dash patterns, motion paths, extra text features, CSS box styles, "
+        "copies that lead back to themselves, gradients on text, unused symbols "
+        "and copies whose original is missing."
     )
 
 
