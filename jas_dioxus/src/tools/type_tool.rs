@@ -178,9 +178,10 @@ impl TypeTool {
         let elem = empty_text_elem(x, y, width, height);
         let mut doc = model.document().clone();
         let layer_idx = doc.selected_layer;
+        let elem = doc.drawn_into_layer(Element::Text(elem), layer_idx);
         let path = if let Some(children) = doc.layers[layer_idx].children_mut() {
             let new_idx = children.len();
-            children.push(std::rc::Rc::new(Element::Text(elem.clone())));
+            children.push(std::rc::Rc::new(elem));
             vec![layer_idx, new_idx]
         } else {
             return;
@@ -397,7 +398,8 @@ impl CanvasTool for TypeTool {
             return;
         }
 
-        if model.drawing_refused() {
+        // The layer is asked while a mask is edited too: the text goes there.
+        if model.document().active_layer_refuses_drawing() {
             return;
         }
         // Empty space: start a press/drag that may create a new text on release.
@@ -904,6 +906,59 @@ mod tests {
             assert_eq!(children.len(), 1);
             assert!(matches!(&*children[0], Element::Text(_)));
         }
+    }
+
+    /// TYPING.md: a new text goes into the layer, also while a mask is edited;
+    /// so it is the layer that is asked, and a locked one takes none.
+    #[test]
+    fn a_new_text_while_a_mask_is_edited_asks_the_layer() {
+        use crate::document::model::EditingTarget;
+        let texts = |locked: bool| {
+            let mut doc = crate::geometry::svg::svg_to_document(include_str!(
+                "../../../test_fixtures/svg/a_masked_rect_above_a_locked_layer.svg"));
+            let path = doc.layers.iter().enumerate()
+                .flat_map(|(l, layer)| (0..layer.children().unwrap().len()).map(move |c| vec![l, c]))
+                .find(|p| doc.get_element(p).unwrap().common().mask.is_some()).expect("a masked element");
+            let active = doc.selected_layer;
+            doc.layers[active].common_mut().locked = locked;
+            let before = doc.layers[active].children().unwrap().len();
+            let mut model = Model::new(doc, None);
+            model.editing_target = EditingTarget::Mask(path);
+            let mut tool = TypeTool::new();
+            tool.on_press(&mut model, 300.0, 300.0, false, false);
+            tool.on_move(&mut model, 380.0, 340.0, false, false, true);
+            tool.on_release(&mut model, 380.0, 340.0, false, false);
+            model.document().layers[active].children().unwrap().len() - before
+        };
+        assert_eq!(texts(false), 1, "into the layer");
+        assert_eq!(texts(true), 0, "the layer is locked");
+    }
+
+    /// TYPING.md: a new text appears where it was drawn, also in a layer that
+    /// has a transform; a turned one gives it the transform that undoes it.
+    #[test]
+    fn a_new_text_lies_under_the_pointer_in_a_layer_with_a_transform() {
+        use crate::geometry::element::Transform;
+        let drag = |layer: Transform| {
+            let mut model = fresh_model();
+            let mut doc = model.document().clone();
+            doc.layers[0].common_mut().transform = Some(layer);
+            model.set_document_for_test(doc);
+            let mut tool = TypeTool::new();
+            tool.on_press(&mut model, 95.0, 40.0, false, false);
+            tool.on_move(&mut model, 135.0, 80.0, false, false, true);
+            tool.on_release(&mut model, 135.0, 80.0, false, false);
+            match model.document().get_element(&vec![0, 0]) {
+                Some(Element::Text(t)) => ((t.x, t.y, t.width, t.height), t.font_size, t.common.transform),
+                other => panic!("no text: {other:?}"),
+            }
+        };
+        let moved_and_enlarged = Transform { a: 2.0, d: 2.0, e: 75.0, ..Transform::IDENTITY };
+        assert_eq!(drag(moved_and_enlarged), ((10.0, 20.0, 20.0, 20.0), 16.0, None));
+        let turned = Transform { a: 0.0, b: 2.0, c: -2.0, d: 0.0, e: 0.0, f: 0.0 };
+        let (at, size, back) = drag(turned);
+        assert_eq!((at, size), ((47.5, 20.0, 20.0, 20.0), 16.0), "in the layer's scale");
+        assert_eq!(turned.multiply(&back.unwrap()).apply_point(47.5, 20.0), (95.0, 40.0), "seen where it was drawn");
     }
 
     #[test]

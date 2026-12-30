@@ -373,9 +373,25 @@ public class Controller {
     }
 
     /// Add an element that was drawn with a tool: ``addElement(_:)``, but for a
-    /// locked or a hidden active layer, which takes no new drawing.
+    /// locked or a hidden active layer, which takes no new drawing. Its
+    /// coordinates are the page's; a layer with a transform gets its own.
     public func drawElement(_ element: Element) {
-        if !model.drawingRefused { addElement(element) }
+        if !model.drawingRefused && !addToEditedMask(element) { drawIntoActiveLayer(element) }
+    }
+
+    /// `element`, drawn on the page, topmost in the active layer and alone
+    /// selected, also while a mask is edited (a new text, TYPING.md).
+    func drawIntoActiveLayer(_ element: Element) {
+        let doc = model.document
+        addToActiveLayer(doc.drawn(element, intoLayer: min(max(0, doc.selectedLayer), max(0, doc.layers.count - 1))))
+    }
+
+    /// While a mask is edited, `element` at the end of its subtree. `false`
+    /// when none is, or when its subtree is no container: the layer gets the
+    /// element then.
+    func addToEditedMask(_ element: Element) -> Bool {
+        guard case .mask(let path) = model.editingTarget else { return false }
+        return addElementToMask(element, at: path)
     }
 
     /// Add an element to the current editing target and select the
@@ -388,15 +404,13 @@ public class Controller {
     /// ``makeMaskOnSelection``, but protects against
     /// externally-built masks).
     public func addElement(_ element: Element) {
-        // Mask-mode: append to mask subtree and bail out on
-        // success. On any "can't route here" failure we fall
-        // through to the content path so the user's stroke isn't
-        // lost.
-        if case .mask(let path) = model.editingTarget {
-            if addElementToMask(element, at: path) {
-                return
-            }
-        }
+        // A mask subtree that is no container takes no child: fall through to
+        // the layer, so the user's stroke isn't lost.
+        if !addToEditedMask(element) { addToActiveLayer(element) }
+    }
+
+    /// `element` topmost in the active layer, and alone selected.
+    private func addToActiveLayer(_ element: Element) {
         let doc = model.document
         guard !doc.layers.isEmpty else { return }
         let idx = min(max(0, doc.selectedLayer), doc.layers.count - 1)
@@ -717,15 +731,19 @@ public class Controller {
         guard let mask = target.mask else { return false }
         // Only Group / Layer accept new children; on any other root
         // the caller falls back to layer-append.
-        guard case .group(let g) = mask.subtreeElement else { return false }
+        let newSubtree: Element
         // T4: the mask's subtree root is a bystander this append rebuilds to
         // reach its children. The nine-argument literal this replaced looked
         // exhaustive and still dropped the two fields it never named — the
         // group's `name` and its `id` — which is precisely why the fix is a
         // structural one and not a longer list.
-        let newGroup = g.withChildren(g.children + [element])
+        switch mask.subtreeElement {
+        case .group(let g): newSubtree = .group(g.withChildren(g.children + [element]))
+        case .layer(let l): newSubtree = .layer(l.withChildren(l.children + [element]))
+        default: return false
+        }
         let newMask = Mask(
-            subtreeElement: .group(newGroup),
+            subtreeElement: newSubtree,
             clip: mask.clip,
             invert: mask.invert,
             disabled: mask.disabled,

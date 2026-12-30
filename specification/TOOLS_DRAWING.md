@@ -10,19 +10,17 @@ This holds for the rectangle, rounded rectangle, ellipse, polygon, star, line, p
 
 **Where it goes.** The new element becomes the topmost child of the layer `selected_layer` (a number beyond the last layer means the last one). A container that is isolated, or a selected group, does not matter. Without any layer nothing happens.
 
-**A locked or hidden layer takes no new drawing.** When the layer `selected_layer` is locked or hidden, the press does nothing: there is no outline, no element and no undo step, and jas says that the layer is locked or hidden. The type tools make no new text there either. If the layer is locked while a path of the pen is half made, jas says so too when the path is finished, and does not add it. The press asks `active_document.drawing_refused`; while a mask is being edited that is false, for the mask takes the element.
+**A locked or hidden layer takes no new drawing.** When the layer `selected_layer` is locked or hidden, the press does nothing: there is no outline, no element and no undo step, and jas says that the layer is locked or hidden. The type tools make no new text there either. If the layer is locked while a path of the pen is half made, jas says so too when the path is finished, and does not add it. The press asks `active_document.drawing_refused`; while a mask is being edited whose subtree is a container that is false, for the mask takes the element.
 
 > **Not so yet (bug 41).** Nothing is drawn, but jas does not say why. A path that the pen has half made when its layer is locked can be gone on with, and is thrown away without a word at the end.
 
-**The element lies under the pointer,** also in a layer that has a transform: its coordinates are then those of the layer, the page's taken back through that transform.
+**The element lies under the pointer,** also in a layer that has a transform: its coordinates are then those of the layer, the page's taken back through that transform. So sizes that are no coordinates, the width of the stroke and the size of the letters, are the layer's: 1 pt in a layer enlarged twice is seen as 2 pt. A rectangle, an ellipse and a text have no numbers for standing aslant. In a layer that turns, shears or mirrors they get a transform that undoes this, but not the layer's enlargement: k = √|determinant| of the layer's transform L; the coordinates are the page's divided by k, and the transform is L⁻¹ · (scale by k). A layer whose transform cannot be turned back shows nothing; an element drawn there keeps the page's coordinates.
 
-> **Not so yet (bug 26).** The page's coordinates are written as they are, also into a layer with a transform. The new element is then drawn displaced by it, and may lie off the page.
+*Example.* The layer is enlarged twice and moved 75 to the right. A rectangle from 95, 40 to 135, 80 gets x 10, y 20 and is 20 by 20.
 
 **While a mask is being edited** the element goes to the end of the mask's subtree, if that is a container, and the masked element is selected in place of the new one. If the subtree is no container, the layer gets it as usual. This holds for the blob brush too, but not for the type tools: their text goes into the drawing (TYPING.md).
 
-> **Not so yet (bug 24).** A blob goes into the active layer, not into the mask; so the blob brush asks for the lock of that layer also while a mask is being edited.
-
-**What it looks like.** Fill and stroke are the document's paint for new elements, the stroke with all its settings: dashes, arrowheads, caps, `align`. At first that is a white fill and a black stroke of 1 pt. A line has no fill. The pencil and the paintbrush differ, see there. The profile of the Stroke panel is *not* taken: a new element has no width points. Nor has it an id, a name, a gradient or a transform. Its opacity is 1, its mode normal.
+**What it looks like.** Fill and stroke are the document's paint for new elements, the stroke with all its settings: dashes, arrowheads, caps, `align`. At first that is a white fill and a black stroke of 1 pt. A line has no fill. The pencil and the paintbrush differ, see there. The profile of the Stroke panel is *not* taken: a new element has no width points. Nor has it an id, a name or a gradient, and a transform only where the layer's makes it necessary (above). Its opacity is 1, its mode normal.
 
 **What is selected.** The new element alone, whole. The paintbrush and the blob brush have an option for it, Keep Selected.
 
@@ -189,18 +187,18 @@ The brush chosen in the Brushes panel changes nothing here, whatever the YAML sa
 
 **Fidelity** (`blob_brush_fidelity`, 1 to 5, at first 3) says how much a painted drag is smoothed. Points that repeat the one before are left out. If three or more remain, they are fitted (*Curve fitting*) with the same e as the paintbrush's: 0.5 for 1, else 2.5·(f − 1). The line is then the first point and, for each curve, its 20 points at t = 1/20, 2/20 … 1. So the middle of the stroke strays from the pointer's way by at most √e: 0.7 pt at 1, 2.2 at 3, 3.2 at 5. The outline itself is not smoothed: the stroke keeps its width and a dot stays round.
 
-**Painting.** The new fill is `state.fill_color` with opacity 1, or none if that is null. Then the sweep is joined with blobs that are there. Every direct child of every layer that is neither locked nor hidden is looked at, layer by layer, from the undermost up. A child joins if:
+**Painting.** The new fill is `state.fill_color` with opacity 1, or none if that is null. While a mask is being edited whose subtree is a container, the sweep goes to the end of that subtree as a new path, and nothing is joined. Otherwise the sweep is joined with blobs that are there. Every direct child of every layer that is neither locked nor hidden is looked at, layer by layer, from the undermost up. A child joins if:
 - it is a `path` with `tool_origin` `blob_brush`;
 - it has a fill, and so has the new one, with the same colour (as `#rrggbb`) and the same opacity (to 10⁻⁹; so only opaque fills join);
 - with `blob_brush_merge_only_with_selection`, it has an entry of its own in the selection;
-- the area so far and the child's area have something in common (their intersection is not empty). The child's own transform is applied, its layer's is not (bug 26, above).
+- the area so far and the child's area have something in common (their intersection is not empty). The child's area is taken where it is seen, through its own transform and its layer's.
 
 The area then grows by the child, **and the next child is compared with the grown area**. But no child is looked at twice: a blob that only touches a later one is not joined. A child that is locked itself is not joined (not so yet: EDITING.md, *Locked elements*); whether it is hidden is not asked. Blobs in groups never join.
 
 | children joined | result |
 |---|---|
 | none | a new path, topmost in the layer `selected_layer`. No stroke, no id |
-| one | that element stays where it is with its id, stroke, transform and everything; only `d` is new (mapped back through its transform), and `fill_rule` |
+| one | that element stays where it is with its id, stroke, transform and everything; only `d` is new (mapped back through its transform and its layer's), and `fill_rule` |
 | two or more | all go. A new path with a fresh id stands in the place of the lowest one, without a stroke or a transform. Opacity, mode, visibility, lock and mask are kept where all of them agree, else plain; the name, if all that have one agree |
 
 `d` is written with `M`, `L` … `Z` for each ring, `fill_rule` is `evenodd`. One step.
@@ -210,8 +208,6 @@ The area then grows by the child, **and the next child is compared with the grow
 *Example.* A click at 50, 50 with the plain tip: `M 55 50 L 54.619398 51.913417 L 53.535534 53.535534 …`, sixteen points, clockwise on the screen.
 
 **Erasing.** Alt at the press makes the whole gesture an erasing one, whatever happens to Alt later. The sweep is taken away from every blob path that it meets, at any depth of groups, **of any colour**, also from hidden ones and in a hidden layer, but not from what is locked, itself or by what it stands in (not so yet: EDITING.md, *Locked elements*). It is taken away where the blob is seen: the area is mapped into the blob's own coordinates through the inverse of all its transforms, so the parts of `d` that it does not touch keep their numbers. A blob whose frame cannot be turned back is left alone. What is left stays one element with everything it had, however many rings it now has (`fill_rule` `evenodd`); with nothing left it is deleted. Paths that no blob brush made are untouched. If nothing is met, there is no step. The active layer does not matter.
-
-> **Not so yet (bug 25).** Only blobs that stand directly in a layer are erased. One in a group stays as it is, and jas does not say why.
 
 Escape or another tool: nothing is painted or erased.
 

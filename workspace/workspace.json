@@ -24422,7 +24422,7 @@
         ],
         "on_mousedown": [
           {
-            "if": "not active_document.layer_refuses_drawing || event.modifiers.alt",
+            "if": "not active_document.drawing_refused || event.modifiers.alt",
             "then": [
               {
                 "doc.snapshot": {}

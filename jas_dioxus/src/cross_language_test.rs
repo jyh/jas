@@ -1914,6 +1914,7 @@ pub(crate) mod tests {
         "brush_options.json",
         "distances_on_the_screen.json",
         "transforms_where_the_artwork_is_seen.json",
+        "draw_where_the_pointer_is.json",
         "selection_click_and_escape.json",
         "draw_polygon.json",
         "draw_star.json",
@@ -7272,13 +7273,20 @@ pub(crate) mod tests {
                 fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
                 common: CommonProps { id: Some(format!("m_{id}")), ..Default::default() },
             });
-            Some(Box::new(Mask {
-                subtree: Box::new(Element::Group(GroupElem {
+            // A mask that is no container takes no drawing: a blob then goes
+            // into the layer though the mask is edited.
+            let subtree = if item["mask_is_a_shape"].as_bool().unwrap_or(false) {
+                mc
+            } else {
+                Element::Group(GroupElem {
                     children: vec![Rc::new(mc)],
                     common: CommonProps::default(),
                     isolated_blending: false,
                     knockout_group: false,
-                })),
+                })
+            };
+            Some(Box::new(Mask {
+                subtree: Box::new(subtree),
                 clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
             }))
         }

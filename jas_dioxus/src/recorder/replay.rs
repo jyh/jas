@@ -141,6 +141,11 @@ pub fn run_gesture_case_on(tc: &Value, doc: crate::document::document::Document)
     seed_case_view(&mut model, tc);
     seed_case_paint(&mut model, tc);
     seed_case_selection(&mut model, tc);
+    // Optional: the element whose mask is being edited.
+    if let Some(path) = tc.get("editing_mask").and_then(|v| v.as_array()) {
+        model.editing_target = crate::document::model::EditingTarget::Mask(
+            path.iter().map(|i| i.as_u64().expect("path indices are integers") as usize).collect());
+    }
 
     let tool_id = tc["tool"].as_str().unwrap();
     let mut tool = build_gesture_tool(tool_id);

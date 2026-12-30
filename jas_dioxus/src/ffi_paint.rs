@@ -2567,7 +2567,10 @@ mod tests {
         // outside, the last one hidden). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
         // ⛔ 160 → 162 (2026-12-29): `square_and_circle` (a rect, a stroked circle) and `square_in_a_square` (two rects).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        assert_eq!(total, 162, "the fixture corpus changed size");
+        // ⛔ 162 → 166 (2026-12-30): `layer_moved_and_enlarged` (a path, a transform on the layer), `layer_turned_and_enlarged`
+        // (an empty layer), `blob_in_a_group_of_a_group` and `a_masked_rect_above_a_locked_layer` (rects, a mask of two shapes).
+        // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        assert_eq!(total, 166, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2779,6 +2782,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 162, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 166, "the whole corpus presents");
     }
 }

@@ -58,10 +58,7 @@ The place pressed is `x`, `y`: the **top** left corner of the text, not its base
 Neither the paint for new elements nor what the Character panel shows is used.
 
 - It is put on top of the active layer, also while a mask is being edited: the mask gets nothing.
-- **It appears where it was drawn**, under the pointer, also in a layer that has a transform of its own.
-
-> **Not so yet (bug 26).** The layer's transform is not taken out: `x`, `y` are always the place on the page. In a layer scaled by 2 and moved by 75, a press at 300, 300 gives a text with `x` 300, `y` 300, which is seen from 675, 600 on, twice as large. A curve drawn with `type_on_path` lies as far off.
-
+- **It appears where it was drawn**, under the pointer, also in a layer that has a transform of its own (TOOLS_DRAWING.md, *What all making tools share*).
 - It is selected whole and typing begins at once.
 - It stays in the document when nothing is typed, or when all its letters are deleted: Escape does not take an empty text away. Making it is an undo step of its own if nothing else happens.
 

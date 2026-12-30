@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 320 240" width="320" height="240">
+  <defs>
+    <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="320" height="240">
+      <rect x="0" y="0" width="40" height="40" fill="rgb(255,255,255)" stroke="none"/>
+      <rect x="80" y="0" width="40" height="40" fill="rgb(255,255,255)" stroke="none"/>
+    </mask>
+  </defs>
+  <g inkscape:groupmode="layer" inkscape:label="Locked" jas:locked="true"/>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 2">
+    <rect x="0" y="0" width="160" height="160" fill="rgb(255,0,0)" stroke="none" mask="url(#m)"/>
+  </g>
+</svg>

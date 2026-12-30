@@ -121,7 +121,8 @@
           "id": "r2",
           "x": 200.0,
           "y": 0.0,
-          "masked": true
+          "masked": true,
+          "mask_is_a_shape": true
         }
       ],
       "initial_selection": [[0, 2]],

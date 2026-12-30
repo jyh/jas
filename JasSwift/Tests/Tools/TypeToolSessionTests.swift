@@ -44,6 +44,81 @@ private func makeCtx(_ model: Model = Model(),
     #expect(tool.isEditing())
 }
 
+/// TYPING.md: a new text appears where it was drawn, also in a layer that has a
+/// transform; a turned one gives it the transform that undoes it.
+@Test func aNewTextLiesUnderThePointerInALayerWithATransform() throws {
+    func drag(_ layer: Transform) throws -> Text {
+        let model = Model(document: Document(layers: [Layer(children: [], transform: layer)]))
+        let tool = TypeTool()
+        let (ctx, _, _) = makeCtx(model)
+        tool.onPress(ctx, x: 95, y: 40, shift: false, alt: false)
+        tool.onMove(ctx, x: 135, y: 80, shift: false, alt: false, dragging: true)
+        tool.onRelease(ctx, x: 135, y: 80, shift: false, alt: false)
+        guard case .text(let t)? = model.document.tryGetElement([0, 0]) else { throw CancellationError() }
+        return t
+    }
+    let moved = try drag(Transform(a: 2, d: 2, e: 75))
+    #expect([moved.x, moved.y, moved.width, moved.height, moved.fontSize] == [10, 20, 20, 20, 16])
+    #expect(moved.transform == nil)
+    let layer = Transform(a: 0, b: 2, c: -2, d: 0)
+    let turned = try drag(layer)
+    #expect([turned.x, turned.y, turned.width, turned.height, turned.fontSize] == [47.5, 20, 20, 20, 16])
+    let seen = layer.multiply(try #require(turned.transform)).applyPoint(47.5, 20)
+    #expect(seen.0 == 95 && seen.1 == 40, "seen where it was drawn")
+}
+
+/// TYPING.md: a new text goes into the layer, also while a mask is edited.
+@Test func aNewTextGoesIntoTheLayerWhileAMaskIsEdited() {
+    let mask = Mask(subtreeElement: .group(Group(children: [])), clip: true, invert: false,
+                    disabled: false, linked: true, unlinkTransform: nil)
+    let model = Model(document: Document(layers: [Layer(children: [
+        .rect(Rect(x: 200, y: 200, width: 10, height: 10, mask: mask))])]))
+    model.editingTarget = .mask([0, 0])
+    let tool = TypeTool()
+    let (ctx, _, _) = makeCtx(model)
+    tool.onPress(ctx, x: 10, y: 20, shift: false, alt: false)
+    tool.onRelease(ctx, x: 10, y: 20, shift: false, alt: false)
+    let children = model.document.layers[0].children
+    #expect(children.count == 2)
+    guard case .text? = children.last else { Issue.record("no text in the layer"); return }
+}
+
+/// So it is the layer that is asked then, and a locked one takes none.
+@Test func aNewTextWhileAMaskIsEditedAsksTheLayer() {
+    let mask = Mask(subtreeElement: .group(Group(children: [])), clip: true, invert: false,
+                    disabled: false, linked: true, unlinkTransform: nil)
+    for make in [{ TypeTool() }, { TypeOnPathTool() }] as [() -> CanvasTool] {
+        for locked in [false, true] {
+            let tool = make()
+            let model = Model(document: Document(layers: [Layer(children: [
+                .rect(Rect(x: 200, y: 200, width: 10, height: 10, mask: mask))], locked: locked)]))
+            model.editingTarget = .mask([0, 0])
+            let (ctx, _, _) = makeCtx(model)
+            tool.onPress(ctx, x: 300, y: 300, shift: false, alt: false)
+            tool.onMove(ctx, x: 380, y: 340, shift: false, alt: false, dragging: true)
+            tool.onRelease(ctx, x: 380, y: 340, shift: false, alt: false)
+            #expect(model.document.layers[0].children.count == (locked ? 1 : 2), "\(type(of: tool)), locked: \(locked)")
+        }
+    }
+}
+
+/// A mask whose subtree is a layer takes what is drawn, as a group does (Rust
+/// asks only whether it is a container).
+@Test func aMaskWhoseSubtreeIsALayerTakesWhatIsDrawn() {
+    let mask = Mask(subtreeElement: .layer(Layer(children: [])), clip: true, invert: false,
+                    disabled: false, linked: true, unlinkTransform: nil)
+    let model = Model(document: Document(layers: [Layer(children: [
+        .rect(Rect(x: 200, y: 200, width: 10, height: 10, mask: mask))], locked: true)]))
+    model.editingTarget = .mask([0, 0])
+    #expect(!model.drawingRefused)
+    Controller(model: model).drawElement(.rect(Rect(x: 0, y: 0, width: 5, height: 5)))
+    #expect(model.document.layers[0].children.count == 1)
+    guard case .layer(let l)? = model.document.tryGetElement([0, 0])?.mask?.subtreeElement else {
+        Issue.record("no layer in the mask"); return
+    }
+    #expect(l.children.count == 1)
+}
+
 @Test func typeToolClickCreatesEmptyPointTextAndSession() {
     let tool = TypeTool()
     let (ctx, model, _) = makeCtx()
@@ -117,6 +192,19 @@ private func makeCtx(_ model: Model = Model(),
         Issue.record("Expected text-path element")
     }
     #expect(tool.isEditing())
+}
+
+/// TYPING.md: a new curve lies where it was drawn, also in a layer that has a
+/// transform.
+@Test func aNewCurveLiesUnderThePointerInALayerWithATransform() {
+    let model = Model(document: Document(layers: [Layer(children: [], transform: Transform(a: 2, d: 2, e: 75))]))
+    let tool = TypeOnPathTool()
+    let (ctx, _, _) = makeCtx(model)
+    tool.onPress(ctx, x: 95, y: 100, shift: false, alt: false)
+    tool.onMove(ctx, x: 195, y: 100, shift: false, alt: false, dragging: true)
+    tool.onRelease(ctx, x: 195, y: 100, shift: false, alt: false)
+    guard case .textPath(let t)? = model.document.tryGetElement([0, 0]) else { Issue.record("no text"); return }
+    #expect(t.d.first == .moveTo(10, 50))
 }
 
 @Test func typeOnPathToolClickOnExistingPathStartsSession() {

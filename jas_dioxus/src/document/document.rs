@@ -479,6 +479,17 @@ impl Document {
                 == crate::geometry::element::Visibility::Invisible
     }
 
+    /// `element`, drawn on the page, as it is written into the layer `layer`:
+    /// a layer with a transform of its own shows it where it was drawn.
+    pub fn drawn_into_layer(&self, element: crate::geometry::element::Element, layer: usize)
+        -> crate::geometry::element::Element
+    {
+        match self.layers.get(layer).and_then(|l| l.child_frame_transform()) {
+            Some(frame) => crate::geometry::transformed::drawn_into(element, &frame),
+            None => element,
+        }
+    }
+
     /// Element-level behavior of the Layers tree LOCK button. Pure: takes a
     /// Document, returns a Document. The twin of [`Self::cycling_element_visibility`].
     /// It lived in the web-gated `interpreter::renderer` until LOCKINHERIT and

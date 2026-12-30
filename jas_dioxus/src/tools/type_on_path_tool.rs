@@ -165,9 +165,10 @@ impl TypeOnPathTool {
         let new_tp = empty_text_path_elem(d);
         let mut doc = model.document().clone();
         let layer_idx = doc.selected_layer;
+        let elem = doc.drawn_into_layer(Element::TextPath(new_tp), layer_idx);
         let path = if let Some(children) = doc.layers[layer_idx].children_mut() {
             let new_idx = children.len();
-            children.push(std::rc::Rc::new(Element::TextPath(new_tp)));
+            children.push(std::rc::Rc::new(elem));
             vec![layer_idx, new_idx]
         } else {
             return;
@@ -384,7 +385,8 @@ impl CanvasTool for TypeOnPathTool {
             return;
         }
 
-        if model.drawing_refused() {
+        // The layer is asked while a mask is edited too: the text goes there.
+        if model.document().active_layer_refuses_drawing() {
             return;
         }
         // Empty space: start a drag-create.
@@ -884,6 +886,49 @@ mod tests {
             assert_eq!(children.len(), 1);
             assert!(matches!(&*children[0], Element::TextPath(_)));
         }
+    }
+
+    /// TYPING.md: a new curve goes into the layer, also while a mask is edited;
+    /// so it is the layer that is asked, and a locked one takes none.
+    #[test]
+    fn a_new_text_while_a_mask_is_edited_asks_the_layer() {
+        use crate::document::model::EditingTarget;
+        let texts = |locked: bool| {
+            let mut doc = crate::geometry::svg::svg_to_document(include_str!(
+                "../../../test_fixtures/svg/a_masked_rect_above_a_locked_layer.svg"));
+            let path = doc.layers.iter().enumerate()
+                .flat_map(|(l, layer)| (0..layer.children().unwrap().len()).map(move |c| vec![l, c]))
+                .find(|p| doc.get_element(p).unwrap().common().mask.is_some()).expect("a masked element");
+            let active = doc.selected_layer;
+            doc.layers[active].common_mut().locked = locked;
+            let before = doc.layers[active].children().unwrap().len();
+            let mut model = Model::new(doc, None);
+            model.editing_target = EditingTarget::Mask(path);
+            let mut tool = TypeOnPathTool::new();
+            tool.on_press(&mut model, 300.0, 300.0, false, false);
+            tool.on_move(&mut model, 380.0, 340.0, false, false, true);
+            tool.on_release(&mut model, 380.0, 340.0, false, false);
+            model.document().layers[active].children().unwrap().len() - before
+        };
+        assert_eq!(texts(false), 1, "into the layer");
+        assert_eq!(texts(true), 0, "the layer is locked");
+    }
+
+    /// TYPING.md: a new curve lies where it was drawn, also in a layer that has
+    /// a transform.
+    #[test]
+    fn a_new_curve_lies_under_the_pointer_in_a_layer_with_a_transform() {
+        use crate::geometry::element::Transform;
+        let mut model = fresh_model();
+        let mut doc = model.document().clone();
+        doc.layers[0].common_mut().transform = Some(Transform { a: 2.0, d: 2.0, e: 75.0, ..Transform::IDENTITY });
+        model.set_document_for_test(doc);
+        let mut tool = TypeOnPathTool::new();
+        tool.on_press(&mut model, 95.0, 100.0, false, false);
+        tool.on_move(&mut model, 195.0, 100.0, false, false, true);
+        tool.on_release(&mut model, 195.0, 100.0, false, false);
+        let Some(Element::TextPath(t)) = model.document().get_element(&vec![0, 0]).cloned() else { panic!("no text") };
+        assert!(matches!(t.d[0], PathCommand::MoveTo { x: 10.0, y: 50.0 }), "{:?}", t.d);
     }
 
     #[test]

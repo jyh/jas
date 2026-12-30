@@ -48,7 +48,7 @@ handlers:
   on_mousedown:
     # A locked or a hidden active layer takes no new drawing: the press does
     # nothing (transcripts/LAYERS.md, "Drawing on a layer").
-    - if: "not active_document.layer_refuses_drawing || event.modifiers.alt"
+    - if: "not active_document.drawing_refused || event.modifiers.alt"
       then:
         - "doc.snapshot": {}
         - "buffer.clear": { buffer: "blob_brush" }
