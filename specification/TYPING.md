@@ -130,7 +130,7 @@ Positions and "letters" are as in TEXT.md, *Counting letters*: one step is one l
 | Tab | nothing; no tab sign is inserted |
 | a key that gives one letter | the letter goes to the caret, replaces the range; the caret stands behind it. With Shift or Alt it is the letter that the key brings then |
 | Ctrl or Cmd with A, C, X, V, Z, Shift+Z | select all, copy, cut, paste, undo, redo of the session |
-| Ctrl or Cmd with S | saves the document, as Save in the File menu does (APP.md). Typing goes on |
+| Ctrl or Cmd with S, with Shift too | saves the document, as Save in the File menu does (APP.md). Typing goes on |
 | Ctrl or Cmd with any other letter | nothing, and the app's command does not run either |
 | any other key with a name (F5, Page Up, …) | nothing |
 

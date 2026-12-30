@@ -166,6 +166,15 @@ pub fn panel_binds_keys(panel: &Value) -> bool {
     !rows.is_empty()
 }
 
+/// Whether a panel has a row for this chord, enabled or not. While the panel
+/// has the keys such a chord is its own: a Delete whose row is not enabled does
+/// nothing, and is not the drawing's instead (APP.md, "Who gets a key").
+pub fn panel_binds(panel: &Value, chord: &KeyChord) -> bool {
+    let mut rows = Vec::new();
+    panel_keyboard_rows(panel, &mut rows);
+    rows.iter().any(|r| r.get("key").and_then(|k| k.as_str()).and_then(parse_shortcut).as_ref() == Some(chord))
+}
+
 /// Resolve a chord on a focused panel (`test_fixtures/panel_keys/`, STATUS-jas
 /// item 8 class L step 2). The first of the panel's `keyboard:` rows whose key
 /// parses to `chord` and whose `enabled_when` (if any) holds in `ctx` wins; its

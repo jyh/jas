@@ -123,7 +123,7 @@
       ]
     },
     "save_all_then_close": {
-      "description": "Save every modified document, then close the application window. The host does it, in that order, and closes only after every save succeeded: a native app saves each tab and quits, and the engine, which can neither save nor close, names it in its reply (`\"save_all_then_close\": true`) for the shell to act on, as `close_window` names a bare close. It is never `close_window`, because a shell that closed on that before saving would lose the edits. Reached from Save Changes' Save All. The browser app saves every modified document and has no window of its own to close. The effect `app.save_all_then_close` is that request: the interpreter records it for the host, never as a bare close, and does nothing else.\n",
+      "description": "Save every modified document, then close the application window. The host does it, in that order, and closes only after every save succeeded: a native app saves each tab and quits, and the engine, which can neither save nor close, names it in its reply (`\"save_all_then_close\": true`) for the shell to act on, as `close_window` names a bare close. It is never `close_window`, because a shell that closed on that before saving would lose the edits. Reached from Save Changes' Save All. The browser app saves every modified document and has no window of its own to close. The effect `app.save_all_then_close` is that request: the reference interpreter records it for the host, never as a bare close, and does nothing else.\n",
       "category": "file",
       "effects": [
         "app.save_all_then_close"
@@ -13284,11 +13284,13 @@
       "keyboard": [
         {
           "key": "Delete",
-          "action": "delete_artboards"
+          "action": "delete_artboards",
+          "enabled_when": "active_document.artboards_panel_selection_ids.length > 0 and active_document.artboards_panel_selection_ids.length < active_document.artboards_count"
         },
         {
           "key": "Backspace",
-          "action": "delete_artboards"
+          "action": "delete_artboards",
+          "enabled_when": "active_document.artboards_panel_selection_ids.length > 0 and active_document.artboards_panel_selection_ids.length < active_document.artboards_count"
         },
         {
           "key": "F2",
@@ -13312,11 +13314,13 @@
         },
         {
           "key": "Alt+ArrowUp",
-          "action": "move_artboard_up"
+          "action": "move_artboard_up",
+          "enabled_when": "active_document.artboards_panel_selection_ids.length > 0"
         },
         {
           "key": "Alt+ArrowDown",
-          "action": "move_artboard_down"
+          "action": "move_artboard_down",
+          "enabled_when": "active_document.artboards_panel_selection_ids.length > 0"
         }
       ]
     },

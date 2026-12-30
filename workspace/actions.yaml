@@ -141,8 +141,8 @@ actions:
       shell that closed on that before saving would lose the edits. Reached
       from Save Changes' Save All. The browser app saves every modified
       document and has no window of its own to close. The effect
-      `app.save_all_then_close` is that request: the interpreter records it
-      for the host, never as a bare close, and does nothing else.
+      `app.save_all_then_close` is that request: the reference interpreter
+      records it for the host, never as a bare close, and does nothing else.
     category: file
     effects:
       - app.save_all_then_close

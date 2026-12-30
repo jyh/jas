@@ -1368,10 +1368,21 @@ pub(crate) fn build_dock_groups(
                             // floating.
                             // The body's DOM id is the panel's YAML content id, as
                             // on the Mac (AXIdentifier) and WinUI (AutomationId).
+                            // A panel with keys of its own takes the focus from a
+                            // click in it, and is no Tab stop.
+                            let takes_keys = content.get("keyboard").is_some();
                             rsx! {
                                 div {
                                     id: "{content_id}",
-                                    style: "background-color:{THEME_BG};",
+                                    style: "background-color:{THEME_BG};outline:none;",
+                                    tabindex: takes_keys.then_some("-1"),
+                                    onkeydown: move |evt: Event<KeyboardData>| if takes_keys {
+                                        crate::interpreter::renderer::panel_body_keydown(
+                                            &evt, content_id,
+                                            &consume_context::<crate::workspace::app_state::AppHandle>(),
+                                            consume_context::<crate::interpreter::dialog_view::DialogCtx>().0,
+                                            consume_context::<Signal<u64>>());
+                                    },
                                     crate::interpreter::renderer::MemoYamlElement {
                                         el: content,
                                         ctx: eval_ctx.into(),

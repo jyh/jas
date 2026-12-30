@@ -961,6 +961,75 @@
       }
     },
     {
+      "name": "artboards_delete_deletes_the_marked_ones",
+      "panel": "artboards_panel_content",
+      "chord": {
+        "key": "Delete"
+      },
+      "ctx": {
+        "panel": {},
+        "active_document": {
+          "artboards_panel_selection_ids": [
+            "a"
+          ],
+          "artboards_count": 2
+        }
+      },
+      "expected": {
+        "action": "delete_artboards",
+        "params": {}
+      }
+    },
+    {
+      "name": "artboards_delete_never_takes_the_last_one",
+      "panel": "artboards_panel_content",
+      "chord": {
+        "key": "Backspace"
+      },
+      "ctx": {
+        "panel": {},
+        "active_document": {
+          "artboards_panel_selection_ids": [
+            "a",
+            "b"
+          ],
+          "artboards_count": 2
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "artboards_delete_with_none_marked_is_no_step",
+      "panel": "artboards_panel_content",
+      "chord": {
+        "key": "Delete"
+      },
+      "ctx": {
+        "panel": {},
+        "active_document": {
+          "artboards_panel_selection_ids": [],
+          "artboards_count": 2
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "artboards_move_needs_a_marked_one",
+      "panel": "artboards_panel_content",
+      "chord": {
+        "key": "ArrowUp",
+        "alt": true
+      },
+      "ctx": {
+        "panel": {},
+        "active_document": {
+          "artboards_panel_selection_ids": [],
+          "artboards_count": 2
+        }
+      },
+      "expected": null
+    },
+    {
       "name": "a_panel_with_no_rows_resolves_to_nothing",
       "panel": "color_panel_content",
       "chord": {
