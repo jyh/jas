@@ -28,7 +28,7 @@ w and h are the artboard's width and height.
 - **The bleed** on each side is the document setup's while `use_document_bleed` is true, else that of `marks_and_bleed`.
 - **The room for marks** r is 0 when none of the five mark switches is on, else `mark_offset` + 14, on all four sides, whichever marks are on.
 
-The page is w + left bleed + right bleed + 2r wide and h + top bleed + bottom bleed + 2r high. The artboard's corner lies r + left bleed from the left edge and r + top bleed from the top. `media_size`, `orientation` and the like play no part.
+The page is w + left bleed + right bleed + 2r wide and h + top bleed + bottom bleed + 2r high. The artboard's corner lies r + left bleed from the left edge and r + top bleed from the top. The paper plays no part, but for `fit_to_page` (below).
 
 *Example.* An artboard of 200 by 100, a bleed of 9 all round, trim marks on, `mark_offset` 6: r is 20, the page 258 by 158, and the artboard's upper left corner lies 29 from the left and 29 from the top. Without marks the page is 218 by 118.
 
@@ -43,9 +43,21 @@ The whole document is drawn on every page and cut off at the edge of the artboar
 
 where x, y is the artboard's corner (with `ignore_artboards` the corner of the box) and s is `custom_scale` / 100 when `scaling_mode` is `custom`, else 1. The page, its cut, the artboard's colour and the marks neither move nor grow with this; strokes and letters grow with s.
 
-**With `fit_to_page`** an artboard that is larger than the paper is printed smaller, width and height alike, so that all of it fits on the paper.
+**With `fit_to_page`** a page that is larger than the paper is printed smaller, width and height alike, so that all of it fits on the paper: the whole page, with its bleed, its marks, the ink's name and the placement, is taken f times as large, f being the smaller of paper width / page width and paper height / page height. The page of the PDF is then f times as large too, so it fills the paper in one direction and may be smaller in the other. A page that fits stays as it is; none is made larger.
 
-> **Not so yet (bug 28).** `fit_to_page` does the same as `do_not_scale`, however large the artboard is; no setting of the paper has an effect (*Which settings count*).
+| `media_size` | the paper, upright |
+|---|---|
+| `letter` | 612 by 792 |
+| `legal` | 612 by 1008 |
+| `tabloid` | 792 by 1224 |
+| `a3` | 842 by 1191 |
+| `a4` | 595 by 842 |
+| `a5` | 420 by 595 |
+| `custom`, `defined_by_driver` | `media_width` by `media_height`; if either is not above 0, nothing is made smaller |
+
+`landscape` exchanges the paper's width and height. With `auto_rotate` the paper is taken upright or turned, whichever gives the larger f, whatever `orientation` says.
+
+*Example.* An artboard of 2000 by 2000 on `letter`: f is 0.306, the page 612 by 612. One of 1584 by 612 with `auto_rotate`: the paper is turned, f is 0.5, the page 792 by 306.
 
 *Example.* An artboard at 300,0; `custom` with 50; placement 10 and 20. The point 320,40 lies 20 to the right of the artboard's left edge and 40 below its top.
 
@@ -83,6 +95,7 @@ A document that is exported while a text is being typed has the drawing as it is
 | the artboards' order, place, size, `fill` | as above |
 | `ignore_artboards`, `print_layers` | as above |
 | `placement_x`, `placement_y`, `scaling_mode`, `custom_scale` | as above |
+| `media_size`, `media_width`, `media_height`, `orientation`, `auto_rotate` | with `fit_to_page` only, as above |
 | all of `marks_and_bleed` but `printer_mark_type`; the setup's four bleeds | as above |
 | `output.mode`, the inks' `name` and `print` | as above |
 | `page_isolated_blending`, `page_knockout_group` | as on the canvas |
@@ -90,7 +103,7 @@ A document that is exported while a text is being typed has the drawing as it is
 | `graphics.flatness` | when it is not 1, handed to the reader of the PDF, held between 0 and 100: how far a curve may be off. Mostly nothing is seen of it |
 | `color_management.rendering_intent` | when it is not `relative_colorimetric`, handed to the reader |
 
-**Without any effect on the PDF:** `copies`, `collate`, `reverse_order`, `artboard_range_mode` and `artboard_range`, `skip_blank_artboards`, `media_size`, `media_width`, `media_height`, `orientation`, `auto_rotate`, `transverse`, the tiling fields, `preset_name`, `printer_name`, `emulsion`, `image_polarity`, `printer_resolution`, `convert_spot_to_process`, `overprint_black`, the inks' `angle`, `frequency` and `dot_shape`, `postscript_level`, `data_format`, `compatible_gradient_printing`, `raster_effects_resolution`, the profiles, `color_handling`, `preserve_rgb_numbers`, both fields of `advanced`; and of the document setup the grid, the paper colour with its switch, the flattener, `discard_white_overprint`, `show_images_outline` and `highlight_substituted_glyphs`. A range of `2` with three artboards still gives three pages.
+**Without any effect on the PDF:** `copies`, `collate`, `reverse_order`, `artboard_range_mode` and `artboard_range`, `skip_blank_artboards`, `transverse`, the tiling fields, `preset_name`, `printer_name`, `emulsion`, `image_polarity`, `printer_resolution`, `convert_spot_to_process`, `overprint_black`, the inks' `angle`, `frequency` and `dot_shape`, `postscript_level`, `data_format`, `compatible_gradient_printing`, `raster_effects_resolution`, the profiles, `color_handling`, `preserve_rgb_numbers`, both fields of `advanced`; and of the document setup the grid, the paper colour with its switch, the flattener, `discard_white_overprint`, `show_images_outline` and `highlight_substituted_glyphs`. A range of `2` with three artboards still gives three pages.
 
 ## The letters
 

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::document::artboard::{Artboard, ArtboardFill};
 use crate::document::document::Document;
 use crate::document::print_preferences::{
-    FontDownload, MarksAndBleed, OutputMode, PrintLayers, ScalingMode,
+    FontDownload, MarksAndBleed, OutputMode, PrintLayers, MediaSize, Orientation, ScalingMode,
 };
 use crate::geometry::element::*;
 pub use crate::geometry::pdf_letters::{Faces, Pictures, PrintedFace, RasterRun, RunPicture};
@@ -103,7 +103,8 @@ fn write_document(b: &mut PdfBuilder, doc: &Document) {
         let page_id = page_obj_ids[i];
         let (content, resources) = build_page(b, &printed, page);
         let content_id = b.write_stream("", &content);
-        b.write_page_obj(page_id, pages_obj_id, &page.media_box, content_id, &resources);
+        let f = fit(doc, page);
+        b.write_page_obj(page_id, pages_obj_id, &page.media_box.map(|n| n * f), content_id, &resources);
         page_refs.push(page_id);
     }
 
@@ -298,7 +299,11 @@ fn readable(t: &TextElem) -> TextElem {
 fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page) -> (String, String) {
     let [_, _, w, h] = page.media_box;
     let label = b.font("Helvetica");
-    let mut p = PdfPainter::new(b, Rect { x: 0.0, y: 0.0, w, h });
+    let f = fit(doc, page);
+    let mut p = PdfPainter::new(b, Rect { x: 0.0, y: 0.0, w: w * f, h: h * f });
+    if f != 1.0 {
+        p.push_state(Transform::scale(f, f));
+    }
     let mut s = String::new();
     let (sx, sy) = scaling_pair(doc);
     let (px, py) = placement_pair(doc);
@@ -373,15 +378,18 @@ fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page) -> (String, Strin
 
     // The marks, in the page's own space.
     let mut s = String::new();
-    let f = p.font_name(label);
-    emit_marks(&mut s, doc, page, &f);
+    let face = p.font_name(label);
+    emit_marks(&mut s, doc, page, &face);
     // Separations label (PRINT.md §Phase 3): the ink's name, so that the channels
     // can be told apart, above the bottom right corner, clear of the page's info
     // at the bottom left.
     if let Some(name) = &page.separation_label {
-        emit_separation_label(&mut s, page, name, &f);
+        emit_separation_label(&mut s, page, name, &face);
     }
     p.write(&s);
+    if f != 1.0 {
+        p.pop_state();
+    }
     p.finish()
 }
 
@@ -569,6 +577,35 @@ fn push_line(s: &mut String, x1: f64, y1: f64, x2: f64, y2: f64) {
     push_num(s, x2);
     push_num(s, y2);
     s.push_str("l\nS\n");
+}
+
+/// How much smaller the whole page is printed, bleed and marks with it, so that
+/// it fits on the paper (EXPORT.md, Scale and place): 1 unless `scaling_mode` is
+/// `fit_to_page` and the page is larger than the paper.
+fn fit(doc: &Document, page: &Page) -> f64 {
+    let p = &doc.print_preferences;
+    if p.scaling_mode != ScalingMode::FitToPage {
+        return 1.0;
+    }
+    let (short, long) = match p.media_size {
+        MediaSize::Letter => (612.0, 792.0),
+        MediaSize::Legal => (612.0, 1008.0),
+        MediaSize::Tabloid => (792.0, 1224.0),
+        MediaSize::A3 => (842.0, 1191.0),
+        MediaSize::A4 => (595.0, 842.0),
+        MediaSize::A5 => (420.0, 595.0),
+        // No driver tells its paper, so the two fields say it.
+        MediaSize::Custom | MediaSize::DefinedByDriver => (p.media_width, p.media_height),
+    };
+    let upright = (short / page.media_box[2]).min(long / page.media_box[3]);
+    let turned = (long / page.media_box[2]).min(short / page.media_box[3]);
+    let f = match p.orientation {
+        _ if p.auto_rotate => upright.max(turned),
+        Orientation::Portrait => upright,
+        Orientation::Landscape => turned,
+    };
+    // A paper of no size is none.
+    if f > 0.0 { f.min(1.0) } else { 1.0 }
 }
 
 fn scaling_pair(doc: &Document) -> (f64, f64) {
@@ -959,7 +996,7 @@ pub(crate) fn of_a_reader(program: &str, args: &[&str], pdf: &[u8]) -> Option<Ve
 mod tests {
     use super::*;
     use crate::document::artboard::Artboard;
-    use crate::document::print_preferences::PrintLayers;
+    use crate::document::print_preferences::{media_size_from, orientation_from, scaling_mode_from, PrintLayers};
     use std::rc::Rc;
 
     fn pdf_starts_with_header(bytes: &[u8]) -> bool {
@@ -1214,6 +1251,41 @@ mod tests {
             "expected union media box; got:\n{}",
             s
         );
+    }
+
+    /// EXPORT.md, Scale and place: `fit_to_page` prints a page that is larger
+    /// than the paper smaller, all of it alike. The cases are shared with the Mac.
+    #[test]
+    fn fit_to_page_shrinks_a_page_to_the_paper() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "print/fit_to_page.json"));
+        let cases: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let cases = cases["cases"].as_array().unwrap();
+        assert!(cases.len() >= 12);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let pair = |v: &serde_json::Value| (v[0].as_f64().unwrap(), v[1].as_f64().unwrap());
+            let mut doc = Document::default();
+            let (width, height) = pair(&case["artboard"]);
+            doc.artboards = vec![Artboard { x: 50.0, y: 60.0, width, height, ..Artboard::default_with_id("a".into()) }];
+            let p = &mut doc.print_preferences;
+            p.scaling_mode = scaling_mode_from(case["scaling_mode"].as_str().unwrap_or("fit_to_page")).unwrap();
+            p.media_size = media_size_from(case["media_size"].as_str().unwrap()).unwrap();
+            p.orientation = orientation_from(case["orientation"].as_str().unwrap_or("portrait")).unwrap();
+            p.auto_rotate = case["auto_rotate"].as_bool().unwrap_or(true);
+            if !case["custom"].is_null() { (p.media_width, p.media_height) = pair(&case["custom"]); }
+            p.marks_and_bleed.trim_marks = case["trim_marks"].as_bool().unwrap_or(false);
+            p.marks_and_bleed.mark_offset = 6.0;
+            let bytes = document_to_pdf(&doc);
+            let s = String::from_utf8_lossy(&bytes);
+            let (w, h) = pair(&case["page"]);
+            let want = format!("/MediaBox [0 0 {} {}]", fmt_pdf_num(w), fmt_pdf_num(h));
+            assert!(s.contains(&want), "{name}: no {want} in\n{s}");
+            let scaled = case["scale"].as_f64().map(|f| format!("{0} 0 0 {0} 0 0 cm", fmt_pdf_num(f)));
+            match scaled {
+                Some(cm) => assert!(s.contains(&cm), "{name}: no {cm} in\n{s}"),
+                None => assert!(!s.contains(" 0 0 cm\n"), "{name}: nothing is scaled in\n{s}"),
+            }
+        }
     }
 
     #[test]

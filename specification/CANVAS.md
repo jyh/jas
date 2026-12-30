@@ -163,8 +163,6 @@ Centre C, focus F, first half axis r and ratio q = `aspect_ratio`/100 are those 
 
 The gradient is laid over the box and seen through whatever the stroke paints: dashes, width profile, arrowheads, brush. For an oval gradient (q not 1) the stroke keeps its even width: the gradient is painted over the whole reach of the stroke, and the stroke, in white, is its mask. It lies on its element at every zoom, in every place of the view and under every transform, and the element's blend mode counts as always.
 
-> **Not so yet (bug 23).** An oval gradient on a stroke is in its place only at zoom 1 with the view not moved and no transform, or inside a masked element. At zoom 2 the whole stroke is painted as at zoom 1: half as large, and in another place. The blend mode of an element that has only such a stroke is lost.
-
 ## Strokes
 
 The shape of a stroke (dashes, heads, profiles, brushes, where an outline begins) is in STROKES.md. What paints when: **first the fill, then the line or the brush, last the heads.** Colour, `opacity`, `width`, `linecap`, `linejoin` and `miter_limit` go to the canvas as they are. All lengths are in the element's coordinates, so a transform that scales unevenly makes the line uneven too.

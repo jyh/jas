@@ -72,7 +72,7 @@ use crate::geometry::element::{
     Color, Element, EllipseElem, Fill, FillRule, Gradient, GradientType,
     PathCommand, PathElem, RectElem, Stroke, StrokeAlign, StrokeWidthPoint,
     Visibility,
-    blend_mode_at, is_closed_path, is_drawn_apart, may_paint_a_place_twice, path_pieces,
+    blend_mode_at, is_closed_path, is_drawn_apart, path_pieces,
 };
 
 use super::capability::{Capability, Caps};
@@ -156,7 +156,7 @@ pub fn element_needs_legacy(elem: &Element, caps: Caps) -> bool {
     // not routed there: the same protection the clause above gives a masked
     // element.
     if active_mask(elem).is_none() && elem.common().mode != crate::painter::BlendMode::Normal {
-        let required = if may_paint_a_place_twice(elem) {
+        let required = if is_drawn_apart(elem, Visibility::Preview) {
             Caps::NONE.with(Capability::IsolatedLayers).with(Capability::NonNormalBlend)
         } else {
             Caps::NONE.with(Capability::NonNormalGroupBlend)

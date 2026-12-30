@@ -4529,9 +4529,20 @@ fn what_is_drawn_apart() {
     let with = |mut e: Element, opacity: f64, mode| { (e.common_mut().opacity, e.common_mut().mode) = (opacity, mode); e };
     let group = |of: Vec<Element>| Element::Group(GroupElem { children: of.into_iter().map(std::rc::Rc::new).collect(), common: common(), isolated_blending: false, knockout_group: false });
     let (one, both) = (square(f, None), square(f, s));
+    let on_the_stroke = |aspect_ratio: f64| {
+        let mut e = square(None, s);
+        if let Element::Rect(r) = &mut e {
+            let radial = Gradient { gtype: crate::geometry::element::GradientType::Radial, aspect_ratio, ..linear_grad(0.0).as_ref().clone() };
+            r.stroke_gradient = Some(Box::new(radial));
+        }
+        e
+    };
     for (name, elem, plain, faded, blended) in [
         ("one paint", one.clone(), false, false, false),
         ("a stroke over a fill", both.clone(), false, true, true),
+        // It goes down as a layer, which would cover and not blend.
+        ("an oval gradient on the stroke", on_the_stroke(50.0), false, false, true),
+        ("a round one", on_the_stroke(100.0), false, false, false),
         ("an empty group", group(vec![]), false, false, true),
         ("a group round one paint", group(vec![one.clone()]), false, false, true),
         ("a group round one of two", group(vec![both.clone()]), false, true, true),

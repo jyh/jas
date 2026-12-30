@@ -3903,6 +3903,15 @@ pub fn may_paint_a_place_twice(elem: &Element) -> bool {
     }
 }
 
+/// Whether the stroke of `elem` has an oval gradient, which a painter lays down
+/// through a layer of its own (`painter::element_render`): the layer has to be
+/// told the frame it opens in, and whatever goes down as a layer cannot be
+/// blended as it lands.
+pub fn has_an_oval_on_its_stroke(elem: &Element) -> bool {
+    elem.stroke().is_some() && elem.stroke_gradient().is_some_and(|g|
+        g.gtype == GradientType::Radial && g.place_on((0.0, 0.0, 1.0, 1.0)).frame().is_some())
+}
+
 /// Whether `elem`, seen as `vis`, is drawn apart and put down once: a mode
 /// blends a thing, and an opacity fades it, as a whole (OPACITY.md, Blending
 /// and Fading). Not an outline, which shows the shape and not its looks.
@@ -3928,7 +3937,7 @@ pub fn is_drawn_apart(elem: &Element, vis: Visibility) -> bool {
         }
     }
     vis != Visibility::Outline
-        && if elem.mode() != BlendMode::Normal { may_paint_a_place_twice(elem) } else { elem.opacity() < 1.0 && shows_through(elem) }
+        && if elem.mode() != BlendMode::Normal { may_paint_a_place_twice(elem) || has_an_oval_on_its_stroke(elem) } else { elem.opacity() < 1.0 && shows_through(elem) }
 }
 
 /// A box, in the frame `elem` stands in, that holds all it paints, so that its

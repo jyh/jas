@@ -1133,6 +1133,22 @@
       },
       "notes": "STATUS-jas item 37, launch half: state.brushes_open_libraries initialised at startup from preferences.brushes.persistent_libraries (state.yaml)."
     },
+    "test_fixtures/print": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "None needed: each runner makes the PDF and reads its page; the Mac's draws it too.",
+      "claim_style": {
+        "rust": "path reference (print/fit_to_page.json, include_str!)",
+        "swift": "path reference (print/fit_to_page.json)"
+      },
+      "notes": "What fit_to_page makes of an artboard larger than the paper (EXPORT.md, Scale and place). The reference makes no PDF."
+    },
     "test_fixtures/preference_actions": {
       "kind": "fixtures",
       "required_consumers": [

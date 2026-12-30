@@ -621,13 +621,13 @@ public func documentToPdf(_ doc: Document) -> Data {
     }
     // Use the first page's mediaBox as the default; per-page mediaBox
     // is set on each beginPDFPage call.
-    var defaultMediaBox = pages.first?.mediaBox ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+    var defaultMediaBox = pages.first.map { printedBox(doc, $0) } ?? CGRect(x: 0, y: 0, width: 612, height: 792)
     guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultMediaBox, nil) else {
         return Data()
     }
     let printed = asPrinted(doc)
     for page in pages {
-        var box = page.mediaBox
+        var box = printedBox(doc, page)
         let pageInfo: CFDictionary = [
             kCGPDFContextMediaBox as String: NSData(bytes: &box, length: MemoryLayout<CGRect>.size)
         ] as CFDictionary
@@ -763,6 +763,8 @@ private func artboardBoundsUnion(_ abs: [Artboard]) -> (Double, Double, Double, 
 // MARK: - Per-page draw
 
 private func drawPage(_ ctx: CGContext, _ doc: Document, _ page: Page) {
+    let f = fit(doc, page)
+    if f != 1 { ctx.scaleBy(x: f, y: f) }
     ctx.saveGState()
     // Phase 4: path-flattening tolerance. CGContext.setFlatness
     // matches the PDF ``i`` operator semantically, but stays inside
@@ -820,7 +822,7 @@ private func drawPage(_ ctx: CGContext, _ doc: Document, _ page: Page) {
     let (px, py) = (doc.printPreferences.placementX, doc.printPreferences.placementY)
     ctx.concatenate(CGAffineTransform(a: sx, b: 0, c: 0, d: -sy, tx: page.trimXOff + px - sx * page.srcX,
                                       ty: page.trimYOff + page.srcH - py + sy * page.srcY))
-    drawPrinted(ctx, doc, page: page.mediaBox)
+    drawPrinted(ctx, doc, page: printedBox(doc, page))
     ctx.restoreGState()
 
     // Marks render in PDF native coordinates (y-up, bottom-left
@@ -970,6 +972,36 @@ private func emitPageInfo(_ ctx: CGContext, tx: Double, ty: Double) {
     ctx.textPosition = CGPoint(x: tx, y: ty - trimMarkLength - 8)
     CTLineDraw(line, ctx)
     ctx.restoreGState()
+}
+
+/// How much smaller the whole page is printed, bleed and marks with it, so that
+/// it fits on the paper (EXPORT.md, Scale and place): 1 unless `scalingMode` is
+/// `fitToPage` and the page is larger than the paper. Rust's `fit`.
+private func fit(_ doc: Document, _ page: Page) -> Double {
+    let p = doc.printPreferences
+    guard p.scalingMode == .fitToPage else { return 1 }
+    let (short, long): (Double, Double)
+    switch p.mediaSize {
+    case .letter: (short, long) = (612, 792)
+    case .legal: (short, long) = (612, 1008)
+    case .tabloid: (short, long) = (792, 1224)
+    case .a3: (short, long) = (842, 1191)
+    case .a4: (short, long) = (595, 842)
+    case .a5: (short, long) = (420, 595)
+    // No driver tells its paper, so the two fields say it.
+    case .custom, .definedByDriver: (short, long) = (p.mediaWidth, p.mediaHeight)
+    }
+    let upright = min(short / page.mediaBox.width, long / page.mediaBox.height)
+    let turned = min(long / page.mediaBox.width, short / page.mediaBox.height)
+    let f = p.autoRotate ? max(upright, turned) : p.orientation == .portrait ? upright : turned
+    // A paper of no size is none.
+    return f > 0 ? min(f, 1) : 1
+}
+
+/// The page as it is printed.
+private func printedBox(_ doc: Document, _ page: Page) -> CGRect {
+    let f = fit(doc, page)
+    return CGRect(x: 0, y: 0, width: page.mediaBox.width * f, height: page.mediaBox.height * f)
 }
 
 private func scalingPair(_ doc: Document) -> (Double, Double) {
