@@ -14,11 +14,8 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 |---|---|---|---|---|---|
 | 5 | Select a shape, click a row of the Artboards panel, press Delete | The shape is deleted | The artboard is deleted | yes | PANELS.md |
 | 6 | Lock a layer, then use an anchor tool, the Path Eraser or Partial Selection on a path in it | The path changes | Nothing: locked means locked | yes | TOOLS.md, TOOLS_DRAWING.md |
-| 8 | Press Ctrl+S while typing a text | No file, no word | Save | no | TYPING.md |
 | 9 | Open a file with a gradient on a text, an unused symbol, or a copy of something missing | They are changed or lost without a notice | The notice names them | yes; the gradient on a text not looked at | LEFT_OUT.md |
 | 10 | Select a shape and click with the Eyedropper on one with a gradient | The fill is lost, or a plain colour comes | The gradient is taken over | yes | TOOLS.md |
-| 12 | File ▸ Quit | Nothing | Ask about unsaved work | no | APP.md |
-| 13 | Ctrl+P | The browser's own print window | The Print dialog of jas | not looked at | APP.md |
 | 14 | Change something in the Magic Wand panel, then click with the wand | The wand selects as before; Reset leaves the ticks and numbers | The wand obeys the panel | not known | TOOLS.md |
 | 15 | Turn Fill off in the Eyedropper's options, then use it | The fill is copied all the same | The fill is left alone | yes | TOOLS.md |
 | 16 | Set the stroke's weight to 8 and paint with the Paintbrush | The stroke is 1 wide | 8 wide, as with Pencil and Line | yes | TOOLS_DRAWING.md |

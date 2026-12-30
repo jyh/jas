@@ -329,7 +329,9 @@ pub(crate) fn MenuBarView(
                         }
                     }));
                 }
-                "quit" | "promote_to_concept"
+                "quit" => crate::interpreter::renderer::dispatch_action_and_show_dialogs(
+                    "quit", &act.0, &app_for_menu, yaml_dialog_sig),
+                "promote_to_concept"
                 | "zoom_in" | "zoom_out" | "zoom_to_actual_size"
                 | "fit_active_artboard" | "fit_all_artboards" | "fit_in_window" => {
                     let action = cmd.to_string();

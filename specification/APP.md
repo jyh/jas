@@ -58,8 +58,6 @@ The buttons: **Cancel** changes nothing. **Discard** removes the tab. **Save** s
 
 **Quit, from the menu or with Ctrl+Q, asks about unsaved work.** With no modified document there is nothing to ask. Otherwise the dialog `save_changes_window` opens; its buttons are in DIALOGS.md. A page cannot close its own window, so after the answer the browser's tab is still there, and the person closes it.
 
-> **Not so yet (bug 12).** On the page Quit in the menu does nothing, whether documents are modified or not, and no question appears. Ctrl+Q is left to the browser.
-
 When a person closes the browser's tab, jas does not warn: it stores the session (below), and the documents are there at the next visit.
 
 ## Open
@@ -271,8 +269,6 @@ The first of these that wants the key has it:
 - **A key held down** repeats: nudges, deleting, undo, zoom. The space bar lends once.
 - A tool's letter pressed while the space bar is down does nothing.
 - Keys that are in no table, F5 or Ctrl+R, are the browser's. Some chords a browser keeps for itself, and the page never sees them: in a common window of Chromium Ctrl+N and Ctrl+W.
-
-> **Not so yet (bug 13).** On the page Ctrl+P is left to the browser, which opens its own print window.
 
 ### Focus
 

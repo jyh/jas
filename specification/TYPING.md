@@ -134,8 +134,6 @@ Positions and "letters" are as in TEXT.md, *Counting letters*: one step is one l
 | Ctrl or Cmd with any other letter | nothing, and the app's command does not run either |
 | any other key with a name (F5, Page Up, …) | nothing |
 
-> **Not so yet (bug 8).** Ctrl+S does nothing while a text is typed: no file is written, no word is said, and the star stays on the tab. Save in the File menu does save.
-
 - **Ctrl, Cmd and Alt change nothing in the arrows, Home, End, Backspace and Delete.** There are no steps by words.
 - **Select all** sets the range from 0 to the end; the caret is at the end.
 - While the session lasts, letters never pick a tool and arrows never nudge. A field of a panel or a dialog that has the focus gets its keys itself (APP.md, *Who gets a key*).

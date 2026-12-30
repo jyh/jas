@@ -449,6 +449,24 @@ pub(crate) fn request_close_tab(st: &mut crate::workspace::app_state::AppState, 
     deferred
 }
 
+/// Dispatch `action` from the menu or a key, and show the dialog it opens.
+/// Until 2026-12-30 the menu dropped what the dispatch deferred, so Quit ran
+/// and its question never came.
+pub(crate) fn dispatch_action_and_show_dialogs(
+    action: &str,
+    act: &std::rc::Rc<std::cell::RefCell<dyn FnMut(Box<dyn FnOnce(&mut crate::workspace::app_state::AppState)>)>>,
+    app: &crate::workspace::app_state::AppHandle,
+    mut dialog_signal: Signal<Option<super::dialog_view::DialogState>>,
+) {
+    let deferred = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (out, name) = (deferred.clone(), action.to_string());
+    (act.borrow_mut())(Box::new(move |st: &mut crate::workspace::app_state::AppState| {
+        *out.borrow_mut() = dispatch_action(&name, &serde_json::Map::new(), st);
+    }));
+    let effects = deferred.borrow().clone();
+    apply_deferred_dialog_effects(&effects, app, &mut dialog_signal);
+}
+
 /// Headless counterpart to [`apply_deferred_dialog_effects`], mutating a plain
 /// `Option<DialogState>` without a Dioxus `Signal`.
 pub(crate) fn apply_deferred_dialog_effects_to(
@@ -3084,10 +3102,16 @@ fn run_yaml_effect(
 
     // app.close_window / app.save_all_then_close (row 374): the window
     // requests a native host carries out. The browser app has no window of its
-    // own to close and saves no file, so here each does NOTHING, on purpose
-    // (actions.yaml, `close_window` and `save_all_then_close`); the arm is
-    // explicit so the silence is the spec's, not an unknown key's.
-    if eff.get("app.close_window").is_some() || eff.get("app.save_all_then_close").is_some() {
+    // own to close, so that part does NOTHING, on purpose (actions.yaml,
+    // `close_window` and `save_all_then_close`); the arm is explicit so the
+    // silence is the spec's, not an unknown key's.
+    if eff.get("app.save_all_then_close").is_some() {
+        // The page can save them, if not close itself: a Save All that wrote
+        // nothing would let the person close the tab on unsaved work.
+        crate::workspace::clipboard::save_modified_documents(st);
+        return deferred;
+    }
+    if eff.get("app.close_window").is_some() {
         return deferred;
     }
 
@@ -20023,6 +20047,29 @@ mod tests {
         assert_eq!(LAST_DOWNLOAD.with(|l| l.borrow().as_ref().map(|d| d.0.clone())), Some("t1.svg".into()));
         assert_eq!(st.tabs.iter().map(|t| t.model.filename.as_str()).collect::<Vec<_>>(), ["t0", "t2"]);
         assert!(dialog.is_none(), "the question is answered");
+    }
+
+    /// Quit asks, and the question's Save All writes every changed drawing. The
+    /// page cannot close itself, so until 2026-12-30 it wrote nothing either.
+    #[test]
+    fn quit_asks_and_save_all_writes_every_changed_drawing() {
+        let mut st = three_tabs();
+        for (i, t) in st.tabs.iter_mut().enumerate() { t.model.filename = format!("t{i}"); }
+        let none = serde_json::Map::new();
+        let mut dialog = None;
+        let quiet = dispatch_action("quit", &none, &mut st);
+        apply_deferred_dialog_effects_to(&quiet, &st, &mut dialog);
+        assert!(dialog.is_none(), "nothing is changed, so there is nothing to ask");
+        for i in [0, 2] {
+            st.tabs[i].model.with_txn(|m| m.set_document(crate::document::document::Document::default()));
+        }
+        let asks = dispatch_action("quit", &none, &mut st);
+        apply_deferred_dialog_effects_to(&asks, &st, &mut dialog);
+        assert_eq!(dialog.as_ref().map(|d| d.id.as_str()), Some("save_changes_window"));
+        click_dialog_action_button("save_all_and_close", &none, &mut st, &mut dialog);
+        assert!(dialog.is_none(), "the question is answered");
+        assert_eq!(st.tabs.iter().map(|t| (t.model.is_modified(), t.saved_svg.is_some())).collect::<Vec<_>>(),
+                   [(false, true), (false, false), (false, true)], "the changed ones, and only those");
     }
 
     /// The tab goes only when it is saved: this is what keeps the drawing when

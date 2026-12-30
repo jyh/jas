@@ -123,7 +123,7 @@
       ]
     },
     "save_all_then_close": {
-      "description": "Save every modified document, then close the application window. The host does it, in that order, and closes only after every save succeeded: a native app saves each tab and quits, and the engine, which can neither save nor close, names it in its reply (`\"save_all_then_close\": true`) for the shell to act on, as `close_window` names a bare close. It is never `close_window`, because a shell that closed on that before saving would lose the edits. Reached from Save Changes' Save All. The browser app has no window of its own to close, so there it does nothing. The effect `app.save_all_then_close` is that request: the interpreter records it for the host, never as a bare close, and does nothing else.\n",
+      "description": "Save every modified document, then close the application window. The host does it, in that order, and closes only after every save succeeded: a native app saves each tab and quits, and the engine, which can neither save nor close, names it in its reply (`\"save_all_then_close\": true`) for the shell to act on, as `close_window` names a bare close. It is never `close_window`, because a shell that closed on that before saving would lose the edits. Reached from Save Changes' Save All. The browser app saves every modified document and has no window of its own to close. The effect `app.save_all_then_close` is that request: the interpreter records it for the host, never as a bare close, and does nothing else.\n",
       "category": "file",
       "effects": [
         "app.save_all_then_close"
