@@ -309,6 +309,11 @@ VERB_TABLE = {
         "note": "out-of-band preview-snapshot channel (OP_LOG.md par.8)",
         "evidence": ["effects.rs `\"doc.preview.restore\" =>`"],
     },
+    "doc.paragraph_dialog.preview": {
+        "journals": "never",
+        "note": "out-of-band preview-snapshot channel (OP_LOG.md par.8)",
+        "evidence": ["effects.rs `\"doc.paragraph_dialog.preview\" =>`"],
+    },
     "doc.preview.clear": {
         "journals": "never",
         "note": "out-of-band preview-snapshot channel (OP_LOG.md par.8)",
@@ -357,6 +362,7 @@ VERB_TABLE = {
 VIEW_PREFIXES = ("doc.zoom.", "doc.pan.")
 PREVIEW_CHANNEL_VERBS = {
     "doc.preview.capture", "doc.preview.restore", "doc.preview.clear",
+    "doc.paragraph_dialog.preview",
 }
 PARAM_GATED_VERBS = {
     v for v, row in VERB_TABLE.items() if row["journals"] == "param-gated"
@@ -392,7 +398,8 @@ CLASS_DEFINITIONS = {
         "direct field writes"),
     "ui-state": (
         "no doc.* verb reachable: state/panel/layout/dialog/log-only "
-        "effect trees"),
+        "effect trees, or none but doc.preview.clear, which only drops a "
+        "kept snapshot"),
 }
 
 
@@ -498,6 +505,10 @@ def classify_action(name, direct):
         return "journaling", verbs, gated_sites or None
     if not verbs:
         return "ui-state", [], None
+    # An OK that only drops the kept snapshot shows no preview: its edit is
+    # written by the host before the tree runs.
+    if verbs == ["doc.preview.clear"]:
+        return "ui-state", verbs, None
     if all(v.startswith(VIEW_PREFIXES) for v in verbs):
         return "view", verbs, None
     if all(v in PREVIEW_CHANNEL_VERBS or v in PARAM_GATED_VERBS for v in verbs):
@@ -693,7 +704,7 @@ def render_md(entries, summary):
     ui = actions_of("ui-state")
     a(f"## UI-state actions ({len(ui)})")
     a("")
-    a("No `doc.*` verb reachable (state/panel/layout/dialog/log-only trees):")
+    a("No `doc.*` verb reachable (state/panel/layout/dialog/log-only trees), or none but `doc.preview.clear`:")
     a("")
     for i in range(0, len(ui), 4):
         a(", ".join(f"`{n}`" for n in ui[i:i + 4]) +

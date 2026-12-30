@@ -51,6 +51,7 @@
     "doc.move_artboards_up",
     "doc.new_symbol",
     "doc.op",
+    "doc.paragraph_dialog.preview",
     "doc.paste",
     "doc.place_concept_instance",
     "doc.place_instance",

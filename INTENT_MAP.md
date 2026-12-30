@@ -7,7 +7,7 @@
 ## Scope -- read this first
 
 **This map covers the ACTION seam (`dispatch_action`) ONLY**: the
-270 actions in the workspace bundle's `actions` map, plus the
+272 actions in the workspace bundle's `actions` map, plus the
 bundle's declared `native_intercepts`. It is the machine enumeration
 of which actions journal through `op_apply` (the enumeration
 OP_LOG.md's actions.yaml<->op_apply unification prose refers to).
@@ -31,7 +31,7 @@ verb list is in `intent_map.json` under
 | `view` | reaches doc.* verbs, all of them zoom/pan view-state writes; never touches the document or the journal |
 | `preview` | the dialog preview channel: reaches only the out-of-band preview-snapshot verbs (doc.preview.*) plus a param-gated transform apply WITHOUT `journal: true`; document changes ride the preview snapshot, never the journal |
 | `doc-direct` | reaches doc.* verbs that write the document (or bind document values) WITHOUT journaling through op_apply -- e.g. doc.set direct field writes |
-| `ui-state` | no doc.* verb reachable: state/panel/layout/dialog/log-only effect trees |
+| `ui-state` | no doc.* verb reachable: state/panel/layout/dialog/log-only effect trees, or none but doc.preview.clear, which only drops a kept snapshot |
 
 ## Summary
 
@@ -40,13 +40,13 @@ verb list is in `intent_map.json` under
 | `doc-direct` | 5 |
 | `journaling` | 70 |
 | `native-intercept` | 1 |
-| `preview` | 3 |
+| `preview` | 5 |
 | `tool-lifecycle` | 1 |
 | `ui-state` | 185 |
 | `view` | 6 |
-| **total** | **271** |
+| **total** | **273** |
 
-(The bundle's `actions` map has 270 entries; `native-intercept` entries
+(The bundle's `actions` map has 272 entries; `native-intercept` entries
 come additively from `native_intercepts`.)
 
 ## Journaling actions (70)
@@ -124,10 +124,12 @@ come additively from `native_intercepts`.)
 | `unlink_opacity_mask` | `doc.op` |
 | `unlock_all` | `doc.op` |
 
-## Preview actions (3)
+## Preview actions (5)
 
 | action | doc.* verbs reached |
 |---|---|
+| `paragraph_hyphenation_preview` | `doc.paragraph_dialog.preview`, `doc.preview.restore` |
+| `paragraph_justification_preview` | `doc.paragraph_dialog.preview`, `doc.preview.restore` |
 | `rotate_options_preview` | `doc.preview.restore`, `doc.rotate.apply` (`doc.rotate.apply` journal:absent/false) |
 | `scale_options_preview` | `doc.preview.restore`, `doc.scale.apply` (`doc.scale.apply` journal:absent/false) |
 | `shear_options_preview` | `doc.preview.restore`, `doc.shear.apply` (`doc.shear.apply` journal:absent/false) |
@@ -163,7 +165,7 @@ come additively from `native_intercepts`.)
 
 ## UI-state actions (185)
 
-No `doc.*` verb reachable (state/panel/layout/dialog/log-only trees):
+No `doc.*` verb reachable (state/panel/layout/dialog/log-only trees), or none but `doc.preview.clear`:
 
 `add_used_colors`, `align_bottom`, `align_horizontal_center`, `align_left`,
 `align_right`, `align_top`, `align_vertical_center`, `apply_artboard_preset`,
@@ -266,6 +268,7 @@ none carries a line number, so a moved arm needs no regeneration.
 | `doc.shear.apply` | param-gated | `shear_transform` | yes | effects.rs `"doc.shear.apply" =>`; op_apply.rs `"shear_transform" =>` |
 | `doc.clone_at` | never (pure ctx binder: clones an element into scope, no mutation) | -- | yes | layer_doc_effects.rs `"doc.clone_at" \| "doc.delete_at" =>` |
 | `doc.create_layer` | never (pure ctx binder: deterministic Layer factory bound via `as:`; the subsequent doc.insert_at journals) | -- | yes | layer_doc_effects.rs `"doc.create_layer" =>` |
+| `doc.paragraph_dialog.preview` | never (out-of-band preview-snapshot channel (OP_LOG.md par.8)) | -- | yes | effects.rs `"doc.paragraph_dialog.preview" =>` |
 | `doc.preview.clear` | never (out-of-band preview-snapshot channel (OP_LOG.md par.8)) | -- | yes | effects.rs `"doc.preview.clear" =>` |
 | `doc.preview.restore` | never (out-of-band preview-snapshot channel (OP_LOG.md par.8)) | -- | yes | effects.rs `"doc.preview.restore" =>` |
 | `doc.set` | never (direct per-field document write via layer_doc_effects::set_field; not routed through op_apply, so it records no op) | -- | yes | layer_doc_effects.rs `"doc.set" =>` |

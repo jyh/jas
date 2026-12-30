@@ -878,6 +878,11 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
     if "doc.preview.restore" in effect:
         store.document_preview("restore")
         return None
+    # doc.paragraph_dialog.preview: <dialog id> — what OK in the open
+    # Justification or Hyphenation dialog would write, shown and not recorded.
+    if "doc.paragraph_dialog.preview" in effect:
+        store.preview_paragraph_dialog(effect["doc.paragraph_dialog.preview"])
+        return None
     if "doc.preview.clear" in effect:
         store.document_preview("clear")
         return None

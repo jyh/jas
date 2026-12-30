@@ -3610,10 +3610,32 @@
         }
       ]
     },
+    "paragraph_justification_preview": {
+      "description": "The Justification dialog's on_change hook: the drawing as it was when the dialog opened, with what OK would write applied while Preview is checked. No undo step.\n",
+      "category": "paragraph",
+      "effects": [
+        {
+          "doc.preview.restore": {}
+        },
+        {
+          "if": {
+            "condition": "dialog.preview",
+            "then": [
+              {
+                "doc.paragraph_dialog.preview": "paragraph_justification"
+              }
+            ]
+          }
+        }
+      ]
+    },
     "paragraph_justification_confirm": {
       "description": "OK handler for the Justification dialog. The native apps and the engine intercept this action before its effects run, reading the 11 dialog state fields (word/letter/glyph spacing min/desired/max + auto-leading + single-word-justify) and writing them as jas:* attributes onto every paragraph wrapper tspan in the selection. Then clears the preview snapshot so close_dialog doesn't restore (commits the user's edits) and closes the dialog. Per the identity-value rule, fields equal to their spec defaults (word-spacing 80/100/133, letter-spacing 0/0/0, glyph-scaling 100/100/100, auto-leading 120, single-word- justify 'justify') are omitted from the wrapper.\n",
       "category": "paragraph",
       "effects": [
+        {
+          "doc.preview.clear": {}
+        },
         {
           "clear_dialog_snapshot": null
         },
@@ -3633,10 +3655,32 @@
         }
       ]
     },
+    "paragraph_hyphenation_preview": {
+      "description": "The Hyphenation dialog's on_change hook: the drawing as it was when the dialog opened, with what OK would write applied while Preview is checked. No undo step.\n",
+      "category": "paragraph",
+      "effects": [
+        {
+          "doc.preview.restore": {}
+        },
+        {
+          "if": {
+            "condition": "dialog.preview",
+            "then": [
+              {
+                "doc.paragraph_dialog.preview": "paragraph_hyphenation"
+              }
+            ]
+          }
+        }
+      ]
+    },
     "paragraph_hyphenation_confirm": {
       "description": "OK handler for the Hyphenation dialog. The native apps and the engine intercept this action before its effects run, reading the 7 dialog state fields (min-word, after-first-N, before-last-N, hyphen-limit, zone, better/faster bias, capitalized-words) plus the master hyphenate toggle, and writing them as jas:hyphenate-* attributes onto every paragraph wrapper tspan in the selection. Also mirrors the master toggle to panel.hyphenate so the main Paragraph panel checkbox reflects the dialog commit. Then clears the preview snapshot so close_dialog does not restore (commits the user's edits) and closes the dialog. Per the identity-value rule, fields equal to their spec defaults (master off, min-word 6, after-first 2, before-last 2, limit 0, zone 0, bias 0, capitalized off) are omitted from the wrapper.\n",
       "category": "paragraph",
       "effects": [
+        {
+          "doc.preview.clear": {}
+        },
         {
           "clear_dialog_snapshot": null
         },
@@ -35719,7 +35763,7 @@
     },
     "paragraph_hyphenation": {
       "summary": "Hyphenation",
-      "description": "Modal dialog for fine-grained hyphenation controls per PARAGRAPH.md \u00a7Hyphenation Dialog. Opened from the Paragraph panel menu (Hyphenation\u2026).\nLayout (top to bottom): - Master checkbox: \"Hyphenation\" (gates the rest of the dialog \u2014\n  when off, all sibling controls render dimmed/non-interactive\n  via bind.disabled = \"not dialog.hyphenate\")\n- 5 numeric input rows: Words Longer Than / After First /\n  Before Last / Hyphen Limit / Hyphenation Zone\n- 7-step discrete slider with endpoint labels (Better Spacing /\n  Fewer Hyphens)\n- Hyphenate Capitalized Words checkbox - Footer: Preview | Cancel | OK\nThe master HYPHENATE_MASTER_CHECKBOX mirrors the Paragraph panel's HYPHENATE_CHECKBOX (both write panel.hyphenate). The OK action commits the master and the 7 sub-fields onto every paragraph wrapper tspan in the selection (per-app apply_hyphenation_dialog_to_selection handles the identity- value rule, omitting attrs that match the spec defaults). The apply path also writes the master back to panel.hyphenate so the main panel checkbox reflects the dialog commit. Cancel closes without committing.\nPreview-on rollback is still on the to-do list: the Phase 0 snapshot harness only captures top-level state keys, and this dialog needs a per-wrapper attr snapshot so Cancel can restore live-applied edits. Until that lands, leave Preview off when you might want to bail out.\nDefaults per PARAGRAPH.md \u00a7Reset Panel: master off, 3 / 1 / 1 letters, 0 hyphens (unlimited), 0 pt zone, bias 0 (Better Spacing), capitalized off.\nThe hyphenation language is inherited from the character-level xml:lang (set via LANGUAGE_DROPDOWN in CHARACTER.md); this dialog has no language control of its own.\n",
+      "description": "Modal dialog for fine-grained hyphenation controls per PARAGRAPH.md \u00a7Hyphenation Dialog. Opened from the Paragraph panel menu (Hyphenation\u2026).\nLayout (top to bottom): - Master checkbox: \"Hyphenation\" (gates the rest of the dialog \u2014\n  when off, all sibling controls render dimmed/non-interactive\n  via bind.disabled = \"not dialog.hyphenate\")\n- 5 numeric input rows: Words Longer Than / After First /\n  Before Last / Hyphen Limit / Hyphenation Zone\n- 7-step discrete slider with endpoint labels (Better Spacing /\n  Fewer Hyphens)\n- Hyphenate Capitalized Words checkbox - Footer: Preview | Cancel | OK\nThe master HYPHENATE_MASTER_CHECKBOX mirrors the Paragraph panel's HYPHENATE_CHECKBOX (both write panel.hyphenate). The OK action commits the master and the 7 sub-fields onto every paragraph wrapper tspan in the selection (per-app apply_hyphenation_dialog_to_selection handles the identity- value rule, omitting attrs that match the spec defaults). The apply path also writes the master back to panel.hyphenate so the main panel checkbox reflects the dialog commit. Cancel closes without committing.\nPreview: while it is ticked the drawing shows what OK would write and follows each change of a field. Cancel puts back the document the dialog opened on; only OK makes the undo step.\nDefaults per PARAGRAPH.md \u00a7Reset Panel: master off, 3 / 1 / 1 letters, 0 hyphens (unlimited), 0 pt zone, bias 0 (Better Spacing), capitalized off.\nThe hyphenation language is inherited from the character-level xml:lang (set via LANGUAGE_DROPDOWN in CHARACTER.md); this dialog has no language control of its own.\n",
       "modal": true,
       "width": 460,
       "state": {
@@ -35778,7 +35822,7 @@
         "preview": {
           "type": "bool",
           "default": false,
-          "description": "Preview checkbox. When on, every edit live-applies to the selected paragraphs. Cancel always rolls back to the on-open snapshot via the Phase 0 preview snapshot/restore harness.\n"
+          "description": "Preview checkbox. When on, every edit live-applies to the selected paragraphs. Cancel always rolls back to the document the dialog opened on.\n"
         }
       },
       "init": {
@@ -35792,6 +35836,8 @@
         "hyphenate_capitalized": "active_document.paragraph_wrappers.hyphenate_capitalized"
       },
       "preview_targets": {},
+      "doc_preview": true,
+      "on_change": "paragraph_hyphenation_preview",
       "content": {
         "type": "container",
         "layout": "column",
@@ -36184,7 +36230,7 @@
     },
     "paragraph_justification": {
       "summary": "Justification",
-      "description": "Modal dialog for fine-grained paragraph justification controls per PARAGRAPH.md \u00a7Justification Dialog. Opened from the Paragraph panel menu (Justification\u2026).\nLayout (top to bottom): - 3\u00d73 grid: Word Spacing / Letter Spacing / Glyph Scaling rows\n  \u00d7 Minimum / Desired / Maximum columns\n- separator (spec's `.hr`) - Auto Leading: row (label col-6 + numeric input col-3) - Single Word Justification: row (label col-6 + dropdown col-4) - Footer: Preview checkbox (left) + Cancel button + OK button\n  (right-aligned)\n\nDialog-local state holds the 11 justification fields. OK commits them onto every paragraph wrapper tspan in the selection (per-app apply functions handle the identity-value rule, omitting attrs that match the spec defaults). Cancel closes without committing.\nPreview-on rollback is still on the to-do list: the Phase 0 snapshot harness only captures top-level state keys, and the Justification dialog needs a per-wrapper attr snapshot so Cancel can restore live-applied edits. Until that lands, leave Preview off when you might want to bail out.\nDefaults per PARAGRAPH.md \u00a7Reset Panel: word spacing 80 / 100 / 133 %; letter spacing 0 / 0 / 0 %; glyph scaling 100 / 100 / 100 %; auto leading 120 %; single word justification = Full Justify.\n",
+      "description": "Modal dialog for fine-grained paragraph justification controls per PARAGRAPH.md \u00a7Justification Dialog. Opened from the Paragraph panel menu (Justification\u2026).\nLayout (top to bottom): - 3\u00d73 grid: Word Spacing / Letter Spacing / Glyph Scaling rows\n  \u00d7 Minimum / Desired / Maximum columns\n- separator (spec's `.hr`) - Auto Leading: row (label col-6 + numeric input col-3) - Single Word Justification: row (label col-6 + dropdown col-4) - Footer: Preview checkbox (left) + Cancel button + OK button\n  (right-aligned)\n\nDialog-local state holds the 11 justification fields. OK commits them onto every paragraph wrapper tspan in the selection (per-app apply functions handle the identity-value rule, omitting attrs that match the spec defaults). Cancel closes without committing.\nPreview: while it is ticked the drawing shows what OK would write and follows each change of a field. Cancel puts back the document the dialog opened on; only OK makes the undo step.\nDefaults per PARAGRAPH.md \u00a7Reset Panel: word spacing 80 / 100 / 133 %; letter spacing 0 / 0 / 0 %; glyph scaling 100 / 100 / 100 %; auto leading 120 %; single word justification = Full Justify.\n",
       "modal": true,
       "width": 460,
       "state": {
@@ -36272,7 +36318,7 @@
         "preview": {
           "type": "bool",
           "default": false,
-          "description": "Preview checkbox. When on, every edit live-applies to the selected paragraphs. Cancel always rolls back to the on-open snapshot via the Phase 0 preview snapshot/restore harness. Defaults to off each time the dialog opens.\n"
+          "description": "Preview checkbox. When on, every edit live-applies to the selected paragraphs. Cancel always rolls back to the document the dialog opened on. Defaults to off each time the dialog opens.\n"
         }
       },
       "init": {
@@ -36289,6 +36335,8 @@
         "single_word_justify": "active_document.paragraph_wrappers.single_word_justify"
       },
       "preview_targets": {},
+      "doc_preview": true,
+      "on_change": "paragraph_justification_preview",
       "content": {
         "type": "container",
         "layout": "column",

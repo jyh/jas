@@ -207,6 +207,22 @@ enum DialogWidgetActions {
         return m.stateStore.getDialogId() == nil
     }
 
+    /// The Preview of the paragraph dialog named `dialog`: what its OK would
+    /// write, on the document without an undo step. The caller has put back the
+    /// document the dialog opened on. Rust `paragraph_host::preview_dialog`.
+    static func previewParagraphDialog(_ dialog: String, model: Model, store: StateStore) {
+        let shown = Model(document: model.document)
+        switch dialog {
+        case "paragraph_justification":
+            applyJustificationDialogToSelection(justificationValues(store), controller: Controller(model: shown))
+        case "paragraph_hyphenation":
+            applyHyphenationDialogToSelection(hyphenationValues(store), controller: Controller(model: shown),
+                                              store: StateStore())
+        default: return
+        }
+        model.setDocumentUnbracketed(shown.document, intent: .previewReapply)
+    }
+
     /// The open dialog's fields by their dialog keys; a null or absent field
     /// is blank (the paragraphs differ) and writes nothing. Rust
     /// `paragraph_host::JustificationDialogValues::from_dialog`.

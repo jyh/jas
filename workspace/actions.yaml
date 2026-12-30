@@ -3048,6 +3048,18 @@ actions:
     category: paragraph
     effects:
       - open_dialog: { id: paragraph_justification }
+  paragraph_justification_preview:
+    description: >
+      The Justification dialog's on_change hook: the drawing as it was when the
+      dialog opened, with what OK would write applied while Preview is
+      checked. No undo step.
+    category: paragraph
+    effects:
+      - "doc.preview.restore": {}
+      - if:
+          condition: "dialog.preview"
+          then:
+            - "doc.paragraph_dialog.preview": paragraph_justification
   paragraph_justification_confirm:
     description: >
       OK handler for the Justification dialog. The native apps and
@@ -3063,6 +3075,7 @@ actions:
       justify 'justify') are omitted from the wrapper.
     category: paragraph
     effects:
+      - "doc.preview.clear": {}
       - clear_dialog_snapshot: null
       - close_dialog: null
   open_paragraph_hyphenation:
@@ -3072,6 +3085,18 @@ actions:
     category: paragraph
     effects:
       - open_dialog: { id: paragraph_hyphenation }
+  paragraph_hyphenation_preview:
+    description: >
+      The Hyphenation dialog's on_change hook: the drawing as it was when the
+      dialog opened, with what OK would write applied while Preview is
+      checked. No undo step.
+    category: paragraph
+    effects:
+      - "doc.preview.restore": {}
+      - if:
+          condition: "dialog.preview"
+          then:
+            - "doc.paragraph_dialog.preview": paragraph_hyphenation
   paragraph_hyphenation_confirm:
     description: >
       OK handler for the Hyphenation dialog. The native apps and
@@ -3089,6 +3114,7 @@ actions:
       capitalized off) are omitted from the wrapper.
     category: paragraph
     effects:
+      - "doc.preview.clear": {}
       - clear_dialog_snapshot: null
       - close_dialog: null
   reset_paragraph_panel:

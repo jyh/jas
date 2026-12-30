@@ -2575,6 +2575,9 @@ public func applyJustificationDialogToSelection(
     }
 
     let model = controller.model
+    // A preview the dialog shows is taken back first, so that one undo leads
+    // to the document the dialog opened on.
+    model.restorePreviewSnapshot()
     let doc = model.document
     let targetPaths = doc.selection.compactMap { es -> [Int]? in
         guard let el = doc.tryGetElement(es.path) else { return nil }
@@ -2684,6 +2687,9 @@ public func applyHyphenationDialogToSelection(
     }
 
     let model = controller.model
+    // A preview the dialog shows is taken back first, so that one undo leads
+    // to the document the dialog opened on.
+    model.restorePreviewSnapshot()
     let doc = model.document
     let targetPaths = doc.selection.compactMap { es -> [Int]? in
         guard let el = doc.tryGetElement(es.path) else { return nil }
