@@ -183,7 +183,7 @@ The brush chosen in the Brushes panel changes nothing here, whatever the YAML sa
 1. The press gives the first point. A move gives one only if it is at least g from the last one kept. The release always gives one.
 2. When painting, the line through these points is smoothed, as told next. When erasing it stays as it is.
 3. Along the line, places are taken at 0, g, 2g, 3g … of its length, running on across the corners, and its last point if the last place is not exactly there.
-4. The ring at each place is united with the area so far, one after the other in this order (BOOLEAN.md). A click gives one ring: with one place, the ring's own points in their order.
+4. The rings at these places are united (BOOLEAN.md): the first with the second, the third with the fourth and so on, one left over at the end going on as it is; then these areas again in pairs, until one is left. So most unions are of small areas, and a long stroke does not hold the app. A click gives one ring: with one place, the ring's own points in their order.
 
 **Fidelity** (`blob_brush_fidelity`, 1 to 5, at first 3) says how much a painted drag is smoothed. Points that repeat the one before are left out. If three or more remain, they are fitted (*Curve fitting*) with the same e as the paintbrush's: 0.5 for 1, else 2.5·(f − 1). The line is then the first point and, for each curve, its 20 points at t = 1/20, 2/20 … 1. So the middle of the stroke strays from the pointer's way by at most √e: 0.7 pt at 1, 2.2 at 3, 3.2 at 5. The outline itself is not smoothed: the stroke keeps its width and a dot stays round.
 

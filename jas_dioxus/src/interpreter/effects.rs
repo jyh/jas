@@ -6259,26 +6259,27 @@ fn blob_brush_arc_length_subsample(
 
 /// Build the swept region from buffer points and tip params.
 /// Subsamples the buffer at ½ × min tip dimension, places an oval
-/// at each sample, and unions all ovals via boolean_union.
+/// at each sample, and unites the ovals, neighbours first, so that a
+/// long stroke does not read all of its area again at every oval.
 fn blob_brush_sweep_region(
     points: &[(f64, f64)], tip: (f64, f64, f64),
 ) -> Vec<Vec<(f64, f64)>> {
-    use crate::algorithms::boolean::boolean_union;
+    use crate::algorithms::boolean::{boolean_union, union_of_neighbours};
+    union_of_neighbours(blob_brush_sweep_ovals(points, tip), boolean_union)
+}
+
+/// The ovals of [`blob_brush_sweep_region`], in the order of the stroke.
+fn blob_brush_sweep_ovals(
+    points: &[(f64, f64)], tip: (f64, f64, f64),
+) -> Vec<Vec<Vec<(f64, f64)>>> {
     let (size, angle, roundness) = tip;
     let min_dim = size.min(size * roundness / 100.0);
     let spacing = (min_dim * 0.5).max(0.5);
     let samples = blob_brush_arc_length_subsample(points, spacing);
-    let mut region: Vec<Vec<(f64, f64)>> = Vec::new();
-    for (cx, cy) in samples {
-        let oval: Vec<Vec<(f64, f64)>> = vec![blob_brush_oval_ring(
-            cx, cy, size, angle, roundness)];
-        if region.is_empty() {
-            region = oval;
-        } else {
-            region = boolean_union(&region, &oval);
-        }
-    }
-    region
+    samples
+        .into_iter()
+        .map(|(cx, cy)| vec![blob_brush_oval_ring(cx, cy, size, angle, roundness)])
+        .collect()
 }
 
 /// The drag a painted blob follows: `points` smoothed by the curve fitter,
@@ -9649,6 +9650,58 @@ mod tests {
     }
 
     // ── Blob Brush commit tests ──
+
+    /// A stroke of about 700 pt that turns and crosses itself.
+    fn long_blob_stroke() -> Vec<(f64, f64)> {
+        (0..=160)
+            .map(|i| {
+                let t = i as f64 * 0.05;
+                (300.0 + 80.0 * t.cos() + 5.0 * t, 300.0 + 60.0 * (1.7 * t).sin())
+            })
+            .collect()
+    }
+
+    /// The points that the unions of a stroke read stay under "every oval once
+    /// for each round of pairs". Adding one oval after the other to the area so
+    /// far reads the whole area each time.
+    #[test]
+    fn a_long_blob_stroke_reads_each_oval_once_a_round() {
+        use crate::algorithms::boolean::{boolean_union, union_of_neighbours};
+        let count = |set: &Vec<Vec<(f64, f64)>>| set.iter().map(Vec::len).sum::<usize>();
+        let ovals = blob_brush_sweep_ovals(&long_blob_stroke(), (10.0, 0.0, 100.0));
+        assert!(ovals.len() > 128);
+        let all: usize = ovals.iter().map(count).sum();
+        let rounds = ovals.len().next_power_of_two().trailing_zeros() as usize;
+        let mut read = 0;
+        union_of_neighbours(ovals, |a, b| {
+            read += count(a) + count(b);
+            boolean_union(a, b)
+        });
+        assert!(read <= all * rounds, "{read} points read, {all} in the ovals");
+    }
+
+    /// The area is the one that adding the ovals one after the other gives:
+    /// the same rings in the same order, each point where it was.
+    #[test]
+    fn a_long_blob_stroke_covers_what_its_ovals_cover() {
+        use crate::algorithms::boolean::boolean_union;
+        for tip in [(10.0, 0.0, 100.0), (20.0, 30.0, 60.0)] {
+            let stroke = long_blob_stroke();
+            let swept = blob_brush_sweep_region(&stroke, tip);
+            let one_by_one = blob_brush_sweep_ovals(&stroke, tip)
+                .into_iter()
+                .reduce(|a, b| boolean_union(&a, &b))
+                .unwrap();
+            assert!(swept.len() > 1, "the stroke encloses holes");
+            assert_eq!(
+                swept.iter().map(Vec::len).collect::<Vec<_>>(),
+                one_by_one.iter().map(Vec::len).collect::<Vec<_>>(),
+            );
+            for (p, q) in swept.iter().flatten().zip(one_by_one.iter().flatten()) {
+                assert!((p.0 - q.0).abs() < 1e-4 && (p.1 - q.1).abs() < 1e-4, "{p:?} {q:?}");
+            }
+        }
+    }
 
     fn seed_blob_brush_sweep() {
         super::super::point_buffers::clear("blob_brush");

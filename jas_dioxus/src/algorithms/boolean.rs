@@ -218,6 +218,27 @@ pub fn boolean_exclude(a: &PolygonSet, b: &PolygonSet) -> PolygonSet {
     run_boolean(a, b, Operation::Xor)
 }
 
+/// The union of many sets, `union` taking two at a time: neighbours in pairs,
+/// then those unions in pairs, until one is left. A set left over at the end
+/// goes on as it is. When the sets lie along a line this reads far fewer
+/// points than adding them one after the other, where every step reads all of
+/// the area so far.
+pub fn union_of_neighbours(
+    mut sets: Vec<PolygonSet>,
+    mut union: impl FnMut(&PolygonSet, &PolygonSet) -> PolygonSet,
+) -> PolygonSet {
+    while sets.len() > 1 {
+        sets = sets
+            .chunks_mut(2)
+            .map(|pair| match pair {
+                [a, b] => union(a, b),
+                rest => std::mem::take(&mut rest[0]),
+            })
+            .collect();
+    }
+    sets.pop().unwrap_or_default()
+}
+
 /// `a ∪ b`, honouring each operand's declared fill rule.
 pub fn boolean_union_ruled(a: &RuledPolygonSet, b: &RuledPolygonSet) -> PolygonSet {
     run_boolean_ruled(a, b, Operation::Union)
