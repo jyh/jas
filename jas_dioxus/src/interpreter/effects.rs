@@ -6337,6 +6337,7 @@ fn blob_brush_commit_painting(
 ) {
     use crate::algorithms::boolean::boolean_union;
     use crate::document::artboard::{generate_element_id, mint_unique_ids};
+    use crate::document::evaluated_bounds::accumulated_transform;
     use crate::geometry::element::{Element, PathElem, CommonProps};
     use crate::geometry::path_ops::{
         path_to_polygon_set, polygon_set_to_path, transform_polygon_set,
@@ -6350,9 +6351,7 @@ fn blob_brush_commit_painting(
 
     let tip = blob_brush_effective_tip(store, ctx);
     let swept = blob_brush_sweep_region(&blob_brush_smoothed(&points, fidelity_epsilon), tip);
-    // The layer is asked while a mask is edited too: a blob goes into a layer
-    // then as well (LAYERS.md, "Drawing on a layer").
-    if swept.is_empty() || model.document().active_layer_refuses_drawing() {
+    if swept.is_empty() || model.drawing_refused() {
         return;
     }
 
@@ -6362,6 +6361,29 @@ fn blob_brush_commit_painting(
         _ => None,
     };
     let new_fill = fill_color.map(Fill::new);
+
+    // A blob as the tool makes it, without a stroke or an id. The rings are
+    // machine-wound (T1's RING TERM, as on the 1 -> 1 arm below), so the
+    // generated-rings constant is stamped: a literal `NonZero` fills exactly
+    // the holes `boolean_union` can wind.
+    let blob = |region: &crate::algorithms::boolean::PolygonSet, common: CommonProps| Element::Path(PathElem {
+        d: polygon_set_to_path(region),
+        fill: new_fill,
+        stroke: None,
+        width_points: Vec::new(),
+        common,
+        fill_gradient: None,
+        stroke_gradient: None,
+        stroke_brush: None,
+        stroke_brush_overrides: None,
+        fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE.into(),
+    });
+    let marked = CommonProps { tool_origin: Some("blob_brush".to_string()), ..CommonProps::default() };
+    // While a mask is edited the blob goes into it, as any drawn element, and
+    // joins no blob of the drawing.
+    if crate::document::controller::Controller::add_to_edited_mask(model, &blob(&swept, marked.clone())) {
+        return;
+    }
 
     // Find matching existing blob-brush elements in the top-level
     // layer's children. Matching == jas:tool-origin == "blob_brush"
@@ -6399,8 +6421,8 @@ fn blob_brush_commit_painting(
             }
             // BOTH SIDES IN DOCUMENT SPACE (BLOB_BRUSH_TOOL.md §Transform).
             // `swept` came from the point buffer in document coordinates;
-            // `pe.d` is in the element's own space, which `common.transform`
-            // maps to the document. Testing them against each other without
+            // `pe.d` is in the element's own space, which its transform and
+            // its layer's map to the document. Testing them against each other without
             // the matrix matches on where the artwork is STORED, not where it
             // is DRAWN: a scaled blob 300 units away used to union with a
             // sweep that never came near it.
@@ -6423,7 +6445,7 @@ fn blob_brush_commit_painting(
             // the guard adds is that the skip is a stated RULE instead of a
             // consequence of the boolean layer's treatment of degenerate
             // input, which no comment there promises.
-            let existing = match pe.common.transform {
+            let existing = match accumulated_transform(&doc, &path, true) {
                 Some(t) => {
                     if t.inverse().is_none() {
                         continue;
@@ -6458,7 +6480,7 @@ fn blob_brush_commit_painting(
     // arm below: the n == 1 arm keeps the source element, hence the source's
     // `transform`, so its `d` must be expressed in the source's LOCAL space;
     // the n == 0 and n >= 2 arms build a transform-less element, whose local
-    // space IS the document. The emptiness guard reads the document-space set,
+    // space is its layer's. The emptiness guard reads the document-space set,
     // which is the one that decides whether anything was painted at all.
     if polygon_set_to_path(&unified).is_empty() {
         return;
@@ -6495,7 +6517,7 @@ fn blob_brush_commit_painting(
         // `continue`d past every singular source), and is written as an abort
         // rather than an unwrap so that a future change to that loop degrades
         // into a no-op edit instead of a panic in the tool.
-        let local = match src.common.transform {
+        let local = match accumulated_transform(&doc, &matches[0], true) {
             Some(t) => match t.inverse() {
                 Some(inv) => transform_polygon_set(&unified, &inv),
                 None => return,
@@ -6532,8 +6554,7 @@ fn blob_brush_commit_painting(
         // drawn rect, ellipse or pen path all commit id-less). Giving one to
         // the blob brush alone would single it out; when creation-time ids
         // land, they land for every tool at once.
-        let mut common = CommonProps::default();
-        common.tool_origin = Some("blob_brush".to_string());
+        let mut common = marked;
         // This arm is `matches.len() != 1`, so a non-empty `matches` here is
         // exactly the N >= 2 merge.
         if matches.len() >= 2 {
@@ -6625,28 +6646,11 @@ fn blob_brush_commit_painting(
                 common.name = Some(first.clone());
             }
         }
-        Element::Path(PathElem {
-            // `common.transform` is left at its default (None) on this arm —
-            // for n == 0 because a fresh blob has no matrix, for n >= 2
-            // because the unanimity carry excludes `transform`. Either way the
-            // element's local space IS the document, so the document-space
-            // union is written straight in.
-            d: polygon_set_to_path(&unified),
-            fill: new_fill,
-            stroke: None,
-            width_points: Vec::new(),
-            common,
-            fill_gradient: None,
-            stroke_gradient: None,
-            stroke_brush: None,
-            stroke_brush_overrides: None,
-            // T1's RING TERM, as on the 1 -> 1 arm above: `unified` is a
-            // machine-wound polygon set (the swept dabs on the 0 -> 1 arm, the
-            // union with the sources on the N -> 1 arm), so the generated-rings
-            // constant is stamped. This used to be a literal `NonZero`, which
-            // fills exactly the holes `boolean_union` can wind.
-            fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE.into(),
-        })
+        // `common.transform` is left at its default (None) on this arm — for
+        // n == 0 because a fresh blob has no matrix, for n >= 2 because the
+        // unanimity carry excludes `transform`. So the element's local space
+        // is its layer's, and the document-space union is written into that.
+        doc.drawn_into_layer(blob(&unified, common), insert_layer)
     };
 
     // 1 -> 1 replaces in place so no path shifts and selection/focus survive.
@@ -6731,61 +6735,63 @@ fn blob_brush_commit_erasing(
     let mut new_doc = doc.clone();
     let mut deleted: Vec<Vec<usize>> = Vec::new();
     // Iterate in reverse order so deletions don't invalidate earlier
-    // indices.
-    for li in (0..doc.layers.len()).rev() {
-        let children = match doc.layers[li].children() {
-            Some(c) => c,
-            None => continue,
+    // indices. Blobs in groups are reached too, at any depth.
+    fn blobs<'a>(container: &'a Element, at: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, &'a PathElem)>) {
+        let (Element::Group(_) | Element::Layer(_)) = container else { return };
+        for (i, child) in container.children().into_iter().flatten().enumerate() {
+            at.push(i);
+            match &**child {
+                Element::Path(pe) if pe.common.tool_origin.as_deref() == Some("blob_brush") =>
+                    out.push((at.clone(), pe)),
+                other => blobs(other, at, out),
+            }
+            at.pop();
+        }
+    }
+    let mut found = Vec::new();
+    for (li, layer) in doc.layers.iter().enumerate() {
+        blobs(layer, &mut vec![li], &mut found);
+    }
+    for (path, pe) in found.into_iter().rev() {
+        // The sweep is on the PAGE, `d` in the element's own space: the
+        // sweep is taken into that space, so it erases the ink where it is
+        // seen, and the outline it does not touch keeps its numbers. A
+        // frame with no inverse draws nothing there is to erase.
+        let local_sweep;
+        let swept = match crate::document::evaluated_bounds::accumulated_transform(
+            &doc, &path, true) {
+            None => &swept,
+            Some(t) => {
+                let Some(inv) = t.inverse() else { continue };
+                local_sweep = transform_polygon_set(&swept, &inv);
+                &local_sweep
+            }
         };
-        for ci in (0..children.len()).rev() {
-            let pe = match &*children[ci] {
-                Element::Path(pe) => pe,
-                _ => continue,
-            };
-            if pe.common.tool_origin.as_deref() != Some("blob_brush") {
-                continue;
-            }
-            let path = vec![li, ci];
-            // The sweep is on the PAGE, `d` in the element's own space: the
-            // sweep is taken into that space, so it erases the ink where it is
-            // seen, and the outline it does not touch keeps its numbers. A
-            // frame with no inverse draws nothing there is to erase.
-            let local_sweep;
-            let swept = match crate::document::evaluated_bounds::accumulated_transform(
-                &doc, &path, true) {
-                None => &swept,
-                Some(t) => {
-                    let Some(inv) = t.inverse() else { continue };
-                    local_sweep = transform_polygon_set(&swept, &inv);
-                    &local_sweep
-                }
-            };
-            let existing = path_to_polygon_set(&pe.d);
-            let intersection = boolean_intersect(&existing, swept);
-            if intersection.is_empty() {
-                continue;
-            }
-            let remainder = boolean_subtract(&existing, swept);
-            let new_d = polygon_set_to_path(&remainder);
-            if new_d.is_empty() {
-                new_doc = new_doc.delete_element(&path);
-                deleted.push(path);
-            } else {
-                // T1's RING TERM again, and this is the arm where the failure
-                // mode bites hardest: `boolean_subtract` can punch a HOLE ring
-                // into the source, and a carried `NonZero` declaration over
-                // machine-wound rings fills exactly that hole back in — the
-                // artist erases a doughnut and sees a disc. Everything else
-                // travels by struct update; the arm is 1 -> 1 for a surviving
-                // element, so the Theseus clause governs the rest.
-                let new_elem = Element::Path(PathElem {
-                    d: new_d,
-                    fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE
-                        .into(),
-                    ..pe.clone()
-                });
-                new_doc = new_doc.replace_element(&path, new_elem);
-            }
+        let existing = path_to_polygon_set(&pe.d);
+        let intersection = boolean_intersect(&existing, swept);
+        if intersection.is_empty() {
+            continue;
+        }
+        let remainder = boolean_subtract(&existing, swept);
+        let new_d = polygon_set_to_path(&remainder);
+        if new_d.is_empty() {
+            new_doc = new_doc.delete_element(&path);
+            deleted.push(path);
+        } else {
+            // T1's RING TERM again, and this is the arm where the failure
+            // mode bites hardest: `boolean_subtract` can punch a HOLE ring
+            // into the source, and a carried `NonZero` declaration over
+            // machine-wound rings fills exactly that hole back in — the
+            // artist erases a doughnut and sees a disc. Everything else
+            // travels by struct update; the arm is 1 -> 1 for a surviving
+            // element, so the Theseus clause governs the rest.
+            let new_elem = Element::Path(PathElem {
+                d: new_d,
+                fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE
+                    .into(),
+                ..pe.clone()
+            });
+            new_doc = new_doc.replace_element(&path, new_elem);
         }
     }
     if !deleted.is_empty() {

@@ -593,6 +593,13 @@ public struct Document: Equatable {
         return effectiveLocked([active])
     }
 
+    /// `element`, drawn on the page, as it is written into the layer `layer`:
+    /// a layer with a transform of its own shows it where it was drawn.
+    func drawn(_ element: Element, intoLayer layer: Int) -> Element {
+        guard layers.indices.contains(layer), let frame = layers[layer].transform else { return element }
+        return drawnInto(element, frame)
+    }
+
     /// Whether the ACTIVE layer takes no new drawing: it is locked, or hidden,
     /// so that the drawing would seem to vanish (transcripts/LAYERS.md,
     /// "Drawing on a layer"). A paste asks for the lock alone

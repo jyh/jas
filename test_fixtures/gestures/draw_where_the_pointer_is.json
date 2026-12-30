@@ -1,0 +1,484 @@
+[
+  {
+    "_doc": "The layer is twice as large and 75 to the right. Drawn at (95,40)-(135,80) on the page, the rect is (10,20) 20 by 20 in the layer, and has no transform. Before 12-30 the page's numbers were written into the layer, and it was seen at (265,80).",
+    "name": "draw_rect_in_a_moved_and_enlarged_layer",
+    "setup_svg": "layer_moved_and_enlarged.svg",
+    "tool": "rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 95,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 115,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 135,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 135,
+        "y": 80
+      }
+    ],
+    "expected_json": "draw_rect_in_a_moved_and_enlarged_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The corners are 10 on the page, 5 in the layer.",
+    "name": "draw_rounded_rect_in_a_moved_and_enlarged_layer",
+    "setup_svg": "layer_moved_and_enlarged.svg",
+    "tool": "rounded_rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 95,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 115,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 135,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 135,
+        "y": 80
+      }
+    ],
+    "expected_json": "draw_rounded_rect_in_a_moved_and_enlarged_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Numbers cannot make a rect stand straight in a layer that is turned: it gets the transform that undoes the turn, and is as large in the layer's units, 2 on the page to 1.",
+    "name": "draw_rect_in_a_turned_layer",
+    "setup_svg": "layer_turned_and_enlarged.svg",
+    "tool": "rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 80
+      }
+    ],
+    "expected_json": "draw_rect_in_a_turned_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "As the rect.",
+    "name": "draw_ellipse_in_a_turned_layer",
+    "setup_svg": "layer_turned_and_enlarged.svg",
+    "tool": "ellipse",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 80
+      }
+    ],
+    "expected_json": "draw_ellipse_in_a_turned_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A line takes the layer's coordinates.",
+    "name": "draw_line_in_a_turned_layer",
+    "setup_svg": "layer_turned_and_enlarged.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 80
+      }
+    ],
+    "expected_json": "draw_line_in_a_turned_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A polygon too.",
+    "name": "draw_polygon_in_a_turned_layer",
+    "setup_svg": "layer_turned_and_enlarged.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 80
+      }
+    ],
+    "expected_json": "draw_polygon_in_a_turned_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A path too.",
+    "name": "draw_with_the_pencil_in_a_turned_layer",
+    "setup_svg": "layer_turned_and_enlarged.svg",
+    "tool": "pencil",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 80
+      }
+    ],
+    "expected_json": "draw_with_the_pencil_in_a_turned_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The blob is as wide on the page as the tip, 10.",
+    "name": "blob_in_a_turned_layer",
+    "setup_svg": "layer_turned_and_enlarged.svg",
+    "tool": "blob_brush",
+    "app_state": {
+      "fill_color": "#ff0000",
+      "blob_brush_size": 10.0,
+      "blob_brush_fidelity": 3
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 80
+      }
+    ],
+    "expected_json": "blob_in_a_turned_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The blob that is there is seen at (75,150)-(105,180), and the stroke ends in it: one blob, in the layer's coordinates. Before 12-30 it was looked for at (0,75)-(15,90).",
+    "name": "blob_joins_one_of_a_moved_and_enlarged_layer",
+    "setup_svg": "layer_moved_and_enlarged.svg",
+    "tool": "blob_brush",
+    "app_state": {
+      "fill_color": "#ff0000",
+      "blob_brush_size": 10.0,
+      "blob_brush_fidelity": 3
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 130,
+        "y": 165
+      },
+      {
+        "kind": "move",
+        "x": 115,
+        "y": 165,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 100,
+        "y": 165,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 165
+      }
+    ],
+    "expected_json": "blob_joins_one_of_a_moved_and_enlarged_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The blob is seen at (60,30)-(120,90). The eraser crosses it at y=60 and cuts it in two; the blue rect is no blob. Before 12-30 a blob in a group stayed whole.",
+    "name": "blob_erase_in_a_group_of_a_group",
+    "setup_svg": "blob_in_a_group_of_a_group.svg",
+    "tool": "blob_brush",
+    "app_state": {
+      "fill_color": "#ff0000",
+      "blob_brush_size": 10.0,
+      "blob_brush_fidelity": 3
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 50,
+        "y": 60,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 60,
+        "alt": true
+      }
+    ],
+    "expected_json": "blob_erase_in_a_group_of_a_group_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A tip of 200 takes all of it: the blob goes, its group stays.",
+    "name": "blob_erase_all_of_one_in_a_group",
+    "setup_svg": "blob_in_a_group_of_a_group.svg",
+    "tool": "blob_brush",
+    "app_state": {
+      "fill_color": "#ff0000",
+      "blob_brush_size": 200.0,
+      "blob_brush_fidelity": 3
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 50,
+        "y": 60,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 60,
+        "alt": true
+      }
+    ],
+    "expected_json": "blob_erase_all_of_one_in_a_group_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The rect goes to the end of the mask, and the active layer's lock is not asked.",
+    "name": "draw_rect_while_a_mask_is_edited",
+    "setup_svg": "a_masked_rect_above_a_locked_layer.svg",
+    "tool": "rect",
+    "editing_mask": [
+      1,
+      0
+    ],
+    "selection": [
+      [
+        1,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 50,
+        "y": 50
+      },
+      {
+        "kind": "move",
+        "x": 70,
+        "y": 50,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 90,
+        "y": 60
+      }
+    ],
+    "expected_json": "draw_rect_while_a_mask_is_edited_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "So does a blob. Before 12-30 it went into the layer, and a locked one refused it.",
+    "name": "blob_while_a_mask_is_edited",
+    "setup_svg": "a_masked_rect_above_a_locked_layer.svg",
+    "tool": "blob_brush",
+    "app_state": {
+      "fill_color": "#ff0000",
+      "blob_brush_size": 10.0,
+      "blob_brush_fidelity": 3
+    },
+    "editing_mask": [
+      1,
+      0
+    ],
+    "selection": [
+      [
+        1,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 50,
+        "y": 50
+      },
+      {
+        "kind": "move",
+        "x": 70,
+        "y": 50,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 90,
+        "y": 60
+      }
+    ],
+    "expected_json": "blob_while_a_mask_is_edited_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

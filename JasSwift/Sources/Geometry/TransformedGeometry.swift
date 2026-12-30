@@ -35,6 +35,65 @@ public func ellipseAxesThrough(_ m: Transform, rx: Double, ry: Double, rotation:
     return (q + r, max(q - r, 0), (a2 + a1) / 2, (a2 - a1) / 2, mirrored)
 }
 
+/// `elem`, newly drawn (its coordinates are the page's, and it has no
+/// transform of its own that matters yet), as it must be written into a
+/// container whose frame is `frame`, so that it is seen where it was drawn
+/// (TOOLS_DRAWING.md, "The element lies under the pointer"). Lines, paths and
+/// polygons take the container's coordinates. A rectangle, an ellipse and a
+/// text do so in a frame that only moves and enlarges; in one that turns,
+/// shears or mirrors their numbers cannot say where they lie, and they take
+/// the transform that undoes it, in the frame's scale, so that a stroke or a
+/// letter is as large as in any element beside it. A frame with no inverse
+/// draws nothing, and leaves the element as it is. Rust `drawn_into`.
+public func drawnInto(_ elem: Element, _ frame: Transform) -> Element {
+    guard let inv = frame.inverse() else { return elem }
+    let mapped = { (p: (Double, Double)) in inv.applyPoint(p.0, p.1) }
+    switch elem {
+    case .line(var e):
+        (e.x1, e.y1) = inv.applyPoint(e.x1, e.y1)
+        (e.x2, e.y2) = inv.applyPoint(e.x2, e.y2)
+        return .line(e)
+    case .polyline(var e):
+        e.points = e.points.map(mapped)
+        return .polyline(e)
+    case .polygon(var e):
+        e.points = e.points.map(mapped)
+        return .polygon(e)
+    case .path(var e):
+        e.d = mapPathCommands(e.d, inv)
+        return .path(e)
+    case .textPath(var e):
+        e.d = mapPathCommands(e.d, inv)
+        return .textPath(e)
+    default:
+        if inv.b == 0 && inv.c == 0 && inv.a > 0 && inv.d > 0 { return scaledAndMoved(elem, inv) }
+        let k = abs(inv.a * inv.d - inv.b * inv.c).squareRoot()
+        return scaledAndMoved(elem, Transform.scale(k, k))
+            .withTransformPremultiplied(inv.multiply(Transform.scale(1 / k, 1 / k)))
+    }
+}
+
+/// A rectangle, an ellipse or a text through `m`, which only moves and
+/// enlarges. Any other kind takes `m` as its transform.
+private func scaledAndMoved(_ elem: Element, _ m: Transform) -> Element {
+    switch elem {
+    case .rect(var e):
+        (e.x, e.y) = m.applyPoint(e.x, e.y)
+        (e.width, e.height, e.rx, e.ry) = (e.width * m.a, e.height * m.d, e.rx * m.a, e.ry * m.d)
+        return .rect(e)
+    case .ellipse(var e):
+        (e.cx, e.cy) = m.applyPoint(e.cx, e.cy)
+        (e.rx, e.ry) = (e.rx * m.a, e.ry * m.d)
+        return .ellipse(e)
+    case .text(var e):
+        (e.x, e.y) = m.applyPoint(e.x, e.y)
+        (e.width, e.height) = (e.width * m.a, e.height * m.d)
+        return .text(e)
+    default:
+        return elem.withTransformPremultiplied(m)
+    }
+}
+
 /// Every coordinate of `d` mapped through `m`. Exact for every command: an
 /// affine map preserves the reflections smooth segments imply, and an
 /// elliptical arc's image is an elliptical arc (new axes from the SVD, the

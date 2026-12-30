@@ -805,9 +805,16 @@ public class Model: ObservableObject {
     @Published public var editingTarget: EditingTarget = .content
 
     /// Whether a drawing tool has nowhere to draw: the active layer refuses it,
-    /// and no mask is being edited, which would take it instead.
+    /// and no mask is being edited, which would take it instead (one whose
+    /// subtree is no container takes nothing).
     public var drawingRefused: Bool {
-        editingTarget == .content && document.activeLayerRefusesDrawing
+        if case .mask(let path) = editingTarget {
+            switch document.tryGetElement(path)?.mask?.subtreeElement {
+            case .group?, .layer?: return false
+            default: break
+            }
+        }
+        return document.activeLayerRefusesDrawing
     }
     /// Mask-isolation path. When non-nil, the canvas renders only
     /// the mask subtree of the element at this path, hiding

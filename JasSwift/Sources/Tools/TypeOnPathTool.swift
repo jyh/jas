@@ -154,7 +154,8 @@ class TypeOnPathTool: CanvasTool {
             }
             return
         }
-        if ctx.model.drawingRefused { return }
+        // The layer is asked while a mask is edited too: the text goes there.
+        if ctx.document.activeLayerRefusesDrawing { return }
         // 4) Start drag-create
         dragStart = (x, y)
         dragEnd = (x, y)
@@ -247,7 +248,7 @@ class TypeOnPathTool: CanvasTool {
         // Inserting the element is the session's first change (create and typing
         // are one undo step).
         ctx.model.typingEvent {
-            ctx.controller.addElement(.textPath(tp))
+            ctx.controller.drawIntoActiveLayer(.textPath(tp))
             ctx.controller.selectElement(path)
         }
         controlPt = nil

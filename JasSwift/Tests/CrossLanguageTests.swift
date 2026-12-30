@@ -2040,7 +2040,9 @@ private func preservationPinReport(
         guard (item["masked"] as? Bool) == true else { return nil }
         let mc = Element.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m_\(id)"))
         return Mask(
-            subtreeElement: .group(Group(children: [mc])),
+            // A mask that is no container takes no drawing: a blob then goes
+            // into the layer though the mask is edited.
+            subtreeElement: (item["mask_is_a_shape"] as? Bool) == true ? mc : .group(Group(children: [mc])),
             clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
         )
     }
@@ -5173,6 +5175,7 @@ private let gestureFixtures = [
     "brush_options.json",
     "distances_on_the_screen.json",
     "transforms_where_the_artwork_is_seen.json",
+    "draw_where_the_pointer_is.json",
     "selection_click_and_escape.json",
     "draw_polygon.json",
     "draw_star.json",
@@ -5429,6 +5432,8 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
     seedCaseView(model, tc)
     seedCasePaint(model, tc)
     seedCaseSelection(model, tc)
+    // Optional: the element whose mask is being edited.
+    if let path = tc["editing_mask"] as? [NSNumber] { model.editingTarget = .mask(path.map(\.intValue)) }
 
     let ctx = gestureToolContext(model)
     tool.activate(ctx)

@@ -197,9 +197,10 @@ private func modelWithSquare(
             "Esc during drag cancels — no blob committed")
 }
 
-@Test func blobBrushLeavesALockedLayerAloneWhileAMaskIsEdited() throws {
-    // A blob goes into the active layer even then, so the layer is asked.
-    // Rust: blob_brush_leaves_a_locked_layer_alone_while_a_mask_is_edited.
+@Test func blobBrushLeavesALockedLayerAloneWhenTheMaskTakesNothing() throws {
+    // There is no mask that is a container, so the blob goes into the active
+    // layer, and that is asked.
+    // Rust: blob_brush_leaves_a_locked_layer_alone_when_the_mask_takes_nothing.
     for locked in [true, false] {
         let tool = try #require(blobBrushTool())
         let model = Model(document: Document(

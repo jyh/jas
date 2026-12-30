@@ -3137,9 +3137,7 @@ private func blobBrushCommitPainting(
 
     let tip = blobBrushEffectiveTip(store: store, ctx: ctx)
     let swept = blobBrushSweepRegion(blobBrushSmoothed(points, error: fidelityEpsilon), tip: tip)
-    // The layer is asked while a mask is edited too: a blob goes into a layer
-    // then as well (LAYERS.md, "Drawing on a layer").
-    if swept.isEmpty || model.document.activeLayerRefusesDrawing { return }
+    if swept.isEmpty || model.drawingRefused { return }
 
     // Resolve fill from state.fill_color.
     let fillVal = evalExprAsValue("state.fill_color", store: store, ctx: ctx)
@@ -3150,6 +3148,12 @@ private func blobBrushCommitPainting(
     default: fillColor = nil
     }
     let newFill: Fill? = fillColor.map { Fill(color: $0) }
+
+    // While a mask is edited the blob goes into it, as any drawn element, and
+    // joins no blob of the drawing.
+    if Controller(model: model).addToEditedMask(.path(Path(
+        d: polygonSetToPath(swept), fill: newFill, stroke: nil,
+        toolOrigin: "blob_brush", fillRule: FillRule(boolResultFillRule)))) { return }
 
     // Find matching existing blob-brush elements in top-level layers'
     // children. Matching == toolOrigin == "blob_brush" + fill matches
@@ -3171,8 +3175,8 @@ private func blobBrushCommitPainting(
             }
             // BOTH SIDES IN DOCUMENT SPACE (BLOB_BRUSH_TOOL.md §Transform).
             // `swept` came from the point buffer in document coordinates;
-            // `pe.d` is in the element's own space, which `transform` maps to
-            // the document. Testing them against each other without the matrix
+            // `pe.d` is in the element's own space, which its transform and its
+            // layer's map to the document. Testing them against each other without the matrix
             // matches on where the artwork is STORED, not where it is DRAWN: a
             // scaled blob 300 units away used to union with a sweep that never
             // came near it.
@@ -3192,7 +3196,7 @@ private func blobBrushCommitPainting(
             // the skip a stated RULE rather than a consequence of the boolean
             // layer's treatment of degenerate input.
             let existing: BoolPolygonSet
-            if let t = pe.transform {
+            if let t = accumulatedTransform(doc, path, includeOwn: true) {
                 if t.inverse() == nil { continue }
                 existing = transformPolygonSet(pathToPolygonSet(pe.d), t)
             } else {
@@ -3222,7 +3226,7 @@ private func blobBrushCommitPainting(
     // arm below: the n == 1 arm keeps the source element, hence the source's
     // `transform`, so its `d` must be expressed in the source's LOCAL space;
     // the n == 0 and n >= 2 arms build a transform-less element, whose local
-    // space IS the document. The emptiness guard reads the document-space set,
+    // space is its layer's. The emptiness guard reads the document-space set,
     // which is the one that decides whether anything was painted at all.
     if polygonSetToPath(unified).isEmpty { return }
     // THE CARDINALITY LAW (JYH, ratified 2026-07-26): "Identity survives a
@@ -3267,7 +3271,7 @@ private func blobBrushCommitPainting(
         // rather than a force-unwrap so that a future change to that loop
         // degrades into a no-op edit instead of a crash in the tool.
         let local: BoolPolygonSet
-        if let t = src.transform {
+        if let t = accumulatedTransform(doc, matches[0], includeOwn: true) {
             guard let inv = t.inverse() else { return }
             local = transformPolygonSet(unified, inv)
         } else {
@@ -3374,8 +3378,8 @@ private func blobBrushCommitPainting(
         }
         // `transform` is left nil on this arm — for n == 0 because a fresh
         // blob has no matrix, for n >= 2 because the unanimity carry excludes
-        // `transform`. Either way the element's local space IS the document,
-        // so the document-space union is written straight in.
+        // `transform`. So the element's local space is its layer's, and the
+        // document-space union is written into that (`inserted`, below).
         newElem = Path(
             d: polygonSetToPath(unified),
             fill: newFill, stroke: nil,
@@ -3406,6 +3410,7 @@ private func blobBrushCommitPainting(
         return
     }
 
+    let inserted = doc.drawn(.path(newElem), intoLayer: insertLayer)
     // Build new document: remove matches in reverse (so earlier
     // indices stay valid), then insert the unified element.
     var newDoc = doc
@@ -3421,7 +3426,7 @@ private func blobBrushCommitPainting(
         // be shorter, but the lowest match's child index is still a
         // valid insertion point at (insertLayer, idx).
         newDoc = blobBrushInsertAt(newDoc, layerIdx: insertLayer,
-                                   childIdx: idx, element: .path(newElem))
+                                   childIdx: idx, element: inserted)
         remap = .sequence([
             .deleteMany(deletedPaths: deletedRev),
             .insert(parent: [insertLayer], index: idx),
@@ -3432,7 +3437,7 @@ private func blobBrushCommitPainting(
         insertPath = [insertLayer, children.count]
         newDoc = blobBrushInsertAt(
             newDoc, layerIdx: insertLayer,
-            childIdx: children.count, element: .path(newElem))
+            childIdx: children.count, element: inserted)
         remap = .insert(parent: [insertLayer], index: children.count)
     }
     var (remapped, _) = remapSelectionAndLayer(doc, newDoc, remap)
@@ -3456,46 +3461,52 @@ private func blobBrushCommitErasing(
     let doc = model.document
     var newDoc = doc
     var deleted: [ElementPath] = []
-    // Iterate in reverse so deletions don't invalidate earlier indices.
-    for li in (0..<doc.layers.count).reversed() {
-        let children = doc.layers[li].children
-        for ci in (0..<children.count).reversed() {
-            guard case .path(let pe) = children[ci] else { continue }
-            guard pe.toolOrigin == "blob_brush" else { continue }
-            let path: ElementPath = [li, ci]
-            // The sweep is on the PAGE, `d` in the element's own space: the
-            // sweep is taken into that space, so it erases the ink where it is
-            // seen, and the outline it does not touch keeps its numbers. A
-            // frame with no inverse draws nothing there is to erase.
-            var swept = swept
-            if let t = accumulatedTransform(doc, path, includeOwn: true) {
-                guard let inv = t.inverse() else { continue }
-                swept = transformPolygonSet(swept, inv)
+    // Iterate in reverse so deletions don't invalidate earlier indices. Blobs
+    // in groups are reached too, at any depth.
+    func blobs(_ children: [Element], _ at: ElementPath) -> [(ElementPath, Path)] {
+        children.enumerated().flatMap { i, child -> [(ElementPath, Path)] in
+            switch child {
+            case .path(let pe) where pe.toolOrigin == "blob_brush": return [(at + [i], pe)]
+            case .group(let g): return blobs(g.children, at + [i])
+            case .layer(let l): return blobs(l.children, at + [i])
+            default: return []
             }
-            let existing = pathToPolygonSet(pe.d)
-            if booleanIntersect(existing, swept).isEmpty { continue }
-            let remainder = booleanSubtract(existing, swept)
-            let newD = polygonSetToPath(remainder)
-            if newD.isEmpty {
-                newDoc = newDoc.deleteElement(path)
-                deleted.append(path)
-            } else {
-                // A surviving remainder is 1 -> 1, so everything but the
-                // geometry travels — routed through `pathWithCommands` rather
-                // than a second hand-written field list, which is how this
-                // site used to be spelled and is exactly the omission
-                // pathology §3.1 exists to stop.
-                //
-                // `rings: .regenerated` — T1's RING TERM, and this is the arm
-                // where the failure mode bites hardest: `booleanSubtract` can
-                // punch a HOLE ring into the source, and a carried `.nonzero`
-                // declaration over machine-wound rings fills exactly that hole
-                // back in — the artist erases a doughnut and sees a disc.
-                let newPe = pathWithCommands(pe, newD,
-                                             identity: .sameElement,
-                                             rings: .regenerated)
-                newDoc = newDoc.replaceElement(path, with: .path(newPe))
-            }
+        }
+    }
+    let found = doc.layers.enumerated().flatMap { blobs($1.children, [$0]) }
+    for (path, pe) in found.reversed() {
+        // The sweep is on the PAGE, `d` in the element's own space: the
+        // sweep is taken into that space, so it erases the ink where it is
+        // seen, and the outline it does not touch keeps its numbers. A
+        // frame with no inverse draws nothing there is to erase.
+        var swept = swept
+        if let t = accumulatedTransform(doc, path, includeOwn: true) {
+            guard let inv = t.inverse() else { continue }
+            swept = transformPolygonSet(swept, inv)
+        }
+        let existing = pathToPolygonSet(pe.d)
+        if booleanIntersect(existing, swept).isEmpty { continue }
+        let remainder = booleanSubtract(existing, swept)
+        let newD = polygonSetToPath(remainder)
+        if newD.isEmpty {
+            newDoc = newDoc.deleteElement(path)
+            deleted.append(path)
+        } else {
+            // A surviving remainder is 1 -> 1, so everything but the
+            // geometry travels — routed through `pathWithCommands` rather
+            // than a second hand-written field list, which is how this
+            // site used to be spelled and is exactly the omission
+            // pathology §3.1 exists to stop.
+            //
+            // `rings: .regenerated` — T1's RING TERM, and this is the arm
+            // where the failure mode bites hardest: `booleanSubtract` can
+            // punch a HOLE ring into the source, and a carried `.nonzero`
+            // declaration over machine-wound rings fills exactly that hole
+            // back in — the artist erases a doughnut and sees a disc.
+            let newPe = pathWithCommands(pe, newD,
+                                         identity: .sameElement,
+                                         rings: .regenerated)
+            newDoc = newDoc.replaceElement(path, with: .path(newPe))
         }
     }
     if !deleted.isEmpty {

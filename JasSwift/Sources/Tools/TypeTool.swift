@@ -108,7 +108,7 @@ class TypeTool: CanvasTool {
         openSession(ctx, TextEditSession(path: path, target: .text, content: "", insertion: 0))
         // Inserting the element is the session's first change.
         ctx.model.typingEvent {
-            ctx.controller.addElement(.text(emptyTextElem(x: x, y: y, width: w, height: h)))
+            ctx.controller.drawIntoActiveLayer(.text(emptyTextElem(x: x, y: y, width: w, height: h)))
             ctx.controller.selectElement(path)
         }
     }
@@ -144,7 +144,8 @@ class TypeTool: CanvasTool {
                 s2.blinkEpochMs = nowMs()
                 ctx.requestUpdate()
             }
-        } else if !ctx.model.drawingRefused {
+        } else if !ctx.document.activeLayerRefusesDrawing {
+            // The layer is asked while a mask is edited too: the text goes there.
             state = .dragging(startX: x, startY: y, curX: x, curY: y)
         }
     }

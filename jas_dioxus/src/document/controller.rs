@@ -434,11 +434,24 @@ fn shift_path_for_insertion(path: &mut ElementPath, inserted_at: &ElementPath) {
 
 impl Controller {
     /// Add an element that was drawn with a tool: [`Self::add_element`], but for
-    /// a locked or a hidden active layer, which takes no new drawing.
+    /// a locked or a hidden active layer, which takes no new drawing. Its
+    /// coordinates are the page's; a layer with a transform gets its own.
     pub fn draw_element(model: &mut Model, element: Element) {
-        if !model.drawing_refused() {
-            Self::add_element(model, element);
+        if model.drawing_refused() || Self::add_to_edited_mask(model, &element) {
+            return;
         }
+        let doc = model.document();
+        let layer = doc.selected_layer.min(doc.layers.len().saturating_sub(1));
+        let element = doc.drawn_into_layer(element, layer);
+        Self::add_to_active_layer(model, element);
+    }
+
+    /// While a mask is edited, `element` at the end of its subtree. `false`
+    /// when none is, or when its subtree is no container: the layer gets the
+    /// element then.
+    pub fn add_to_edited_mask(model: &mut Model, element: &Element) -> bool {
+        let crate::document::model::EditingTarget::Mask(path) = model.editing_target.clone() else { return false };
+        Self::add_element_to_mask(model, element.clone(), &path)
     }
 
     /// Add an element to the current editing target and select the
@@ -451,16 +464,15 @@ impl Controller {
     /// [`Controller::make_mask_on_selection`], but protects against
     /// externally-built masks).
     pub fn add_element(model: &mut Model, element: Element) {
-        // Fast-path the content case first so the common flow stays
-        // cheap.
-        if let crate::document::model::EditingTarget::Mask(path) = model.editing_target.clone() {
-            if Self::add_element_to_mask(model, element.clone(), &path) {
-                return;
-            }
-            // Mask subtree wasn't a container that accepts children
-            // (e.g. a raw shape). Fall through to layer-append so the
-            // user's stroke isn't lost.
+        // A mask subtree that is no container (e.g. a raw shape) takes no
+        // child: fall through to the layer, so the user's stroke isn't lost.
+        if !Self::add_to_edited_mask(model, &element) {
+            Self::add_to_active_layer(model, element);
         }
+    }
+
+    /// `element` topmost in the active layer, and alone selected.
+    fn add_to_active_layer(model: &mut Model, element: Element) {
         let doc = model.document().clone();
         if doc.layers.is_empty() {
             return;

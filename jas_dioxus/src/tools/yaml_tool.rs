@@ -298,9 +298,6 @@ impl YamlTool {
             "isolation_root": model.isolation_stack.last(),
             // A drawing tool's press asks it.
             "drawing_refused": model.drawing_refused(),
-            // The Blob Brush's asks this: a blob goes into the layer even while
-            // a mask is edited.
-            "layer_refuses_drawing": model.document().active_layer_refuses_drawing(),
             "selection_orphan_count":
                 crate::interpreter::document_views::selection_orphan_count(model.document()),
             "artboard_options": {
@@ -5152,8 +5149,9 @@ mod tests {
     }
 
     #[test]
-    fn blob_brush_leaves_a_locked_layer_alone_while_a_mask_is_edited() {
-        // A blob goes into the active layer even then, so the layer is asked.
+    fn blob_brush_leaves_a_locked_layer_alone_when_the_mask_takes_nothing() {
+        // There is no mask that is a container, so the blob goes into the
+        // active layer, and that is asked.
         let Some(mut tool) = blob_brush_yaml_tool() else { return };
         seed_blob_brush_app_state(&mut tool);
         for locked in [true, false] {

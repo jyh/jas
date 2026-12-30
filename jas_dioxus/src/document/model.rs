@@ -987,9 +987,13 @@ impl Model {
     }
 
     /// Whether a drawing tool has nowhere to draw: the active layer refuses it,
-    /// and no mask is being edited, which would take it instead.
+    /// and no mask is being edited, which would take it instead (one whose
+    /// subtree is no container takes nothing).
     pub fn drawing_refused(&self) -> bool {
-        self.editing_target == EditingTarget::Content && self.document().active_layer_refuses_drawing()
+        let mask_takes_it = matches!(&self.editing_target, EditingTarget::Mask(path)
+            if self.document().get_element(path).and_then(|e| e.common().mask.as_ref())
+                .is_some_and(|m| m.subtree.children().is_some()));
+        !mask_takes_it && self.document().active_layer_refuses_drawing()
     }
 
     /// The document as it was when the open transaction began; the document
