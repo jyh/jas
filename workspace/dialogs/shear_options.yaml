@@ -27,7 +27,9 @@ shear_options:
     SHEAR_TOOL.md.
   modal: true
   width: 420
-  params: {}
+  params:
+    about_x: { type: number }
+    about_y: { type: number }
   doc_preview: true
   on_change: shear_options_preview
   state:
@@ -48,7 +50,19 @@ shear_options:
       type: bool
       default: true
       description: "Live-update the canvas with dialog values applied"
+    about_x:
+      type: number
+      default: null
+      nullable: true
+      description: "The point an Alt-click gave, or null: the middle of the selection"
+    about_y:
+      type: number
+      default: null
+      nullable: true
+      description: "See about_x"
   init:
+    about_x: "param.about_x"
+    about_y: "param.about_y"
     angle:      "state.shear_angle"
     axis:       "state.shear_axis"
     axis_angle: "state.shear_axis_angle"
@@ -167,6 +181,8 @@ shear_options:
                   axis_angle: "dialog.axis_angle"
                   preview:    "dialog.preview"
                   copy:       true
+                  about_x: "dialog.about_x"
+                  about_y: "dialog.about_y"
               - { id: sho_cancel, type: button, label: "Cancel", action: dismiss_dialog }
               - id: sho_ok
                 type: button
@@ -179,3 +195,5 @@ shear_options:
                   axis_angle: "dialog.axis_angle"
                   preview:    "dialog.preview"
                   copy:       false
+                  about_x: "dialog.about_x"
+                  about_y: "dialog.about_y"

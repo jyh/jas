@@ -324,12 +324,16 @@
     "doc.rotate.apply": {
       "angle": "param.angle",
       "copy": "param.copy",
+      "about_x": "param.about_x",
+      "about_y": "param.about_y",
       "journal": true
     },
     "doc.scale.apply": {
       "sx": "if param.uniform then param.uniform_pct / 100.0 else param.horizontal_pct / 100.0",
       "sy": "if param.uniform then param.uniform_pct / 100.0 else param.vertical_pct / 100.0",
       "copy": "param.copy",
+      "about_x": "param.about_x",
+      "about_y": "param.about_y",
       "scale_strokes": "param.scale_strokes",
       "scale_corners": "param.scale_corners",
       "wrap": "true",
@@ -396,6 +400,8 @@
       "axis": "param.axis",
       "axis_angle": "param.axis_angle",
       "copy": "param.copy",
+      "about_x": "param.about_x",
+      "about_y": "param.about_y",
       "journal": true
     },
     "doc.snapshot": {},

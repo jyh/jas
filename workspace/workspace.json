@@ -6908,6 +6908,12 @@
         },
         "copy": {
           "type": "bool"
+        },
+        "about_x": {
+          "type": "number"
+        },
+        "about_y": {
+          "type": "number"
         }
       },
       "effects": [
@@ -6930,6 +6936,8 @@
             "sx": "if param.uniform then param.uniform_pct / 100.0 else param.horizontal_pct / 100.0",
             "sy": "if param.uniform then param.uniform_pct / 100.0 else param.vertical_pct / 100.0",
             "copy": "param.copy",
+            "about_x": "param.about_x",
+            "about_y": "param.about_y",
             "scale_strokes": "param.scale_strokes",
             "scale_corners": "param.scale_corners",
             "wrap": "true",
@@ -6960,6 +6968,8 @@
                   "sx": "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.horizontal_pct / 100.0",
                   "sy": "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.vertical_pct / 100.0",
                   "copy": "false",
+                  "about_x": "dialog.about_x",
+                  "about_y": "dialog.about_y",
                   "scale_strokes": "dialog.scale_strokes",
                   "scale_corners": "dialog.scale_corners",
                   "wrap": "true"
@@ -6999,6 +7009,12 @@
         },
         "copy": {
           "type": "bool"
+        },
+        "about_x": {
+          "type": "number"
+        },
+        "about_y": {
+          "type": "number"
         }
       },
       "effects": [
@@ -7015,6 +7031,8 @@
           "doc.rotate.apply": {
             "angle": "param.angle",
             "copy": "param.copy",
+            "about_x": "param.about_x",
+            "about_y": "param.about_y",
             "journal": true
           }
         },
@@ -7040,7 +7058,9 @@
               {
                 "doc.rotate.apply": {
                   "angle": "dialog.angle",
-                  "copy": "false"
+                  "copy": "false",
+                  "about_x": "dialog.about_x",
+                  "about_y": "dialog.about_y"
                 }
               }
             ]
@@ -7078,6 +7098,12 @@
         },
         "copy": {
           "type": "bool"
+        },
+        "about_x": {
+          "type": "number"
+        },
+        "about_y": {
+          "type": "number"
         }
       },
       "effects": [
@@ -7098,6 +7124,8 @@
             "axis": "param.axis",
             "axis_angle": "param.axis_angle",
             "copy": "param.copy",
+            "about_x": "param.about_x",
+            "about_y": "param.about_y",
             "journal": true
           }
         },
@@ -7125,7 +7153,9 @@
                   "angle": "dialog.angle",
                   "axis": "dialog.axis",
                   "axis_angle": "dialog.axis_angle",
-                  "copy": "false"
+                  "copy": "false",
+                  "about_x": "dialog.about_x",
+                  "about_y": "dialog.about_y"
                 }
               }
             ]
@@ -27688,7 +27718,11 @@
                     "then": [
                       {
                         "open_dialog": {
-                          "id": "rotate_options"
+                          "id": "rotate_options",
+                          "params": {
+                            "about_x": "event.doc_x",
+                            "about_y": "event.doc_y"
+                          }
                         }
                       }
                     ]
@@ -28129,7 +28163,11 @@
                     "then": [
                       {
                         "open_dialog": {
-                          "id": "scale_options"
+                          "id": "scale_options",
+                          "params": {
+                            "about_x": "event.doc_x",
+                            "about_y": "event.doc_y"
+                          }
                         }
                       }
                     ]
@@ -28944,7 +28982,11 @@
                     "then": [
                       {
                         "open_dialog": {
-                          "id": "shear_options"
+                          "id": "shear_options",
+                          "params": {
+                            "about_x": "event.doc_x",
+                            "about_y": "event.doc_y"
+                          }
                         }
                       }
                     ]
@@ -39656,7 +39698,14 @@
       "description": "Modal dialog opened by double-clicking the Rotate icon in the toolbar OR by Alt-clicking on the canvas (which also sets the reference point at the click coordinate). Edits the per-document options that drive the Rotate tool's transformation:\n- Angle: rotation in degrees, applied around the current\n  reference point. Positive values rotate counter-clockwise.\n- Preview: when on, the canvas re-renders live with the dialog's current\n  angle applied (the operation is applied to the document itself and taken\n  back on Cancel; only OK makes the undo step).\n\nReset restores defaults without committing. Cancel discards edits and takes the preview back (the reference point set by an Alt-click is NOT reverted). OK writes values to state.rotate_* and runs doc.rotate.apply on the selection. Copy runs doc.rotate.apply with copy=true, applying the rotation to a duplicate of the selection (placed immediately above the original in z-order; selection moves to the duplicate). See ROTATE_TOOL.md.\n",
       "modal": true,
       "width": 360,
-      "params": {},
+      "params": {
+        "about_x": {
+          "type": "number"
+        },
+        "about_y": {
+          "type": "number"
+        }
+      },
       "doc_preview": true,
       "on_change": "rotate_options_preview",
       "state": {
@@ -39669,9 +39718,23 @@
           "type": "bool",
           "default": true,
           "description": "Live-update the canvas with dialog values applied"
+        },
+        "about_x": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "The point an Alt-click gave, or null: the middle of the selection"
+        },
+        "about_y": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "See about_x"
         }
       },
       "init": {
+        "about_x": "param.about_x",
+        "about_y": "param.about_y",
         "angle": "state.rotate_angle",
         "preview": "state.rotate_preview"
       },
@@ -39778,7 +39841,9 @@
                     "params": {
                       "angle": "dialog.angle",
                       "preview": "dialog.preview",
-                      "copy": true
+                      "copy": true,
+                      "about_x": "dialog.about_x",
+                      "about_y": "dialog.about_y"
                     }
                   },
                   {
@@ -39796,7 +39861,9 @@
                     "params": {
                       "angle": "dialog.angle",
                       "preview": "dialog.preview",
-                      "copy": false
+                      "copy": false,
+                      "about_x": "dialog.about_x",
+                      "about_y": "dialog.about_y"
                     }
                   }
                 ]
@@ -39936,7 +40003,14 @@
       "description": "Modal dialog opened by double-clicking the Scale icon in the toolbar OR by Alt-clicking on the canvas (which also sets the reference point at the click coordinate). Edits the per-document options that drive the Scale tool's transformation:\n- Scale mode: Uniform applies a single percentage to both axes;\n  Non-Uniform applies independent Horizontal and Vertical\n  percentages.\n- Scale Corners: when on, rounded_rect rx/ry scale by\n  |sx|/|sy| respectively. No-op on other element types.\n- Scale Strokes & Effects: when on, stroke widths multiply by\n  the geometric mean \u221a(|sx \u00b7 sy|). When off, stroke widths are\n  preserved.\n- Transform Objects / Transform Patterns: shown disabled to\n  mirror the canonical Scale dialog (objects always transform;\n  pattern fills are not yet supported).\n- Preview: when on, the canvas re-renders live with the dialog's current\n  values applied (the operation is applied to the document itself and taken\n  back on Cancel; only OK makes the undo step).\n\nReset restores defaults without committing. Cancel discards edits and takes the preview back (the reference point set by an Alt-click is NOT reverted). OK writes all values to state.scale_* and runs doc.scale.apply on the selection. Copy runs doc.scale.apply with copy=true, applying the transformation to a duplicate of the selection (placed immediately above the original in z-order; selection moves to the duplicate). See SCALE_TOOL.md.\n",
       "modal": true,
       "width": 460,
-      "params": {},
+      "params": {
+        "about_x": {
+          "type": "number"
+        },
+        "about_y": {
+          "type": "number"
+        }
+      },
       "doc_preview": true,
       "on_change": "scale_options_preview",
       "state": {
@@ -39984,9 +40058,23 @@
           "type": "bool",
           "default": true,
           "description": "Live-update the canvas with dialog values applied"
+        },
+        "about_x": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "The point an Alt-click gave, or null: the middle of the selection"
+        },
+        "about_y": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "See about_x"
         }
       },
       "init": {
+        "about_x": "param.about_x",
+        "about_y": "param.about_y",
         "uniform": "state.scale_uniform",
         "uniform_pct": "100",
         "horizontal_pct": "100",
@@ -40341,7 +40429,9 @@
                       "scale_strokes": "dialog.scale_strokes",
                       "scale_corners": "dialog.scale_corners",
                       "preview": "dialog.preview",
-                      "copy": true
+                      "copy": true,
+                      "about_x": "dialog.about_x",
+                      "about_y": "dialog.about_y"
                     }
                   },
                   {
@@ -40364,7 +40454,9 @@
                       "scale_strokes": "dialog.scale_strokes",
                       "scale_corners": "dialog.scale_corners",
                       "preview": "dialog.preview",
-                      "copy": false
+                      "copy": false,
+                      "about_x": "dialog.about_x",
+                      "about_y": "dialog.about_y"
                     }
                   }
                 ]
@@ -40379,7 +40471,14 @@
       "description": "Modal dialog opened by double-clicking the Shear icon in the toolbar OR by Alt-clicking on the canvas (which also sets the reference point at the click coordinate). Edits the per-document options that drive the Shear tool's transformation:\n- Shear Angle: slant angle in degrees. Positive values shear\n  in the +axis_perp direction.\n- Axis: direction along which points slide. Horizontal (x-axis\n  fixed), Vertical (y-axis fixed), or Custom (user-specified\n  angle in degrees from horizontal). Custom Angle is enabled\n  only when Custom is selected.\n- Preview: when on, the canvas re-renders live with the dialog's\n  current angle/axis applied (the operation is applied to the\n  document itself and taken back on Cancel; only OK makes the undo\n  step).\n\nReset restores defaults without committing. Cancel discards edits and takes the preview back (the reference point set by an Alt-click is NOT reverted). OK writes values to state.shear_* and runs doc.shear.apply on the selection. Copy runs doc.shear.apply with copy=true, applying the shear to a duplicate of the selection (placed immediately above the original in z-order; selection moves to the duplicate). See SHEAR_TOOL.md.\n",
       "modal": true,
       "width": 420,
-      "params": {},
+      "params": {
+        "about_x": {
+          "type": "number"
+        },
+        "about_y": {
+          "type": "number"
+        }
+      },
       "doc_preview": true,
       "on_change": "shear_options_preview",
       "state": {
@@ -40407,9 +40506,23 @@
           "type": "bool",
           "default": true,
           "description": "Live-update the canvas with dialog values applied"
+        },
+        "about_x": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "The point an Alt-click gave, or null: the middle of the selection"
+        },
+        "about_y": {
+          "type": "number",
+          "default": null,
+          "nullable": true,
+          "description": "See about_x"
         }
       },
       "init": {
+        "about_x": "param.about_x",
+        "about_y": "param.about_y",
         "angle": "state.shear_angle",
         "axis": "state.shear_axis",
         "axis_angle": "state.shear_axis_angle",
@@ -40630,7 +40743,9 @@
                       "axis": "dialog.axis",
                       "axis_angle": "dialog.axis_angle",
                       "preview": "dialog.preview",
-                      "copy": true
+                      "copy": true,
+                      "about_x": "dialog.about_x",
+                      "about_y": "dialog.about_y"
                     }
                   },
                   {
@@ -40650,7 +40765,9 @@
                       "axis": "dialog.axis",
                       "axis_angle": "dialog.axis_angle",
                       "preview": "dialog.preview",
-                      "copy": false
+                      "copy": false,
+                      "about_x": "dialog.about_x",
+                      "about_y": "dialog.about_y"
                     }
                   }
                 ]

@@ -31,7 +31,9 @@ scale_options:
     the duplicate). See SCALE_TOOL.md.
   modal: true
   width: 460
-  params: {}
+  params:
+    about_x: { type: number }
+    about_y: { type: number }
   # Live-preview wiring: opening the dialog captures a doc snapshot;
   # any change to dialog state fires scale_options_preview which
   # restores the snapshot and re-applies with the current dialog
@@ -80,7 +82,19 @@ scale_options:
       type: bool
       default: true
       description: "Live-update the canvas with dialog values applied"
+    about_x:
+      type: number
+      default: null
+      nullable: true
+      description: "The point an Alt-click gave, or null: the middle of the selection"
+    about_y:
+      type: number
+      default: null
+      nullable: true
+      description: "See about_x"
   init:
+    about_x: "param.about_x"
+    about_y: "param.about_y"
     uniform:        "state.scale_uniform"
     # Percentages reset to 100 each open (decision-6): Scale is a RELATIVE
     # "scale by" operation, so leaving the last value sticky compounds (a
@@ -279,6 +293,8 @@ scale_options:
                   scale_corners:  "dialog.scale_corners"
                   preview:        "dialog.preview"
                   copy:           true
+                  about_x: "dialog.about_x"
+                  about_y: "dialog.about_y"
               - { id: so_cancel, type: button, label: "Cancel", action: dismiss_dialog }
               - id: so_ok
                 type: button
@@ -294,3 +310,5 @@ scale_options:
                   scale_corners:  "dialog.scale_corners"
                   preview:        "dialog.preview"
                   copy:           false
+                  about_x: "dialog.about_x"
+                  about_y: "dialog.about_y"

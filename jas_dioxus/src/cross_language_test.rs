@@ -8282,6 +8282,46 @@ pub(crate) mod tests {
         }
     }
 
+    /// Bug 17: the three dialogs work about the point they were opened for, in
+    /// the preview as at OK, and about the middle of the selection (36, 36)
+    /// when they were given none, whatever the tool's own point is.
+    #[test]
+    fn transform_dialogs_work_about_the_point_they_are_given() {
+        use crate::interpreter::effects::run_effects;
+        use crate::interpreter::state_store::StateStore;
+        use serde_json::{json, Value};
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let values = [
+            ("scale", json!({"uniform": true, "uniform_pct": 200.0, "horizontal_pct": 100.0, "vertical_pct": 100.0,
+                             "scale_strokes": true, "scale_corners": false})),
+            ("rotate", json!({"angle": 30.0})),
+            ("shear", json!({"angle": 20.0, "axis": "horizontal", "axis_angle": 0.0})),
+        ];
+        for (tool, values) in values {
+            for (about, want) in [(json!([10.0, 20.0]), [10.0, 20.0]), (json!([null, null]), [36.0, 36.0])] {
+                let mut fields = values.as_object().unwrap().clone();
+                fields.extend([("preview".to_string(), json!(true)),
+                               ("about_x".to_string(), about[0].clone()), ("about_y".to_string(), about[1].clone())]);
+                let mut store = StateStore::new();
+                store.set("transform_reference_point", json!([1.0, 2.0]));
+
+                let mut shown = transform_production_model();
+                shown.capture_preview_snapshot();
+                store.init_dialog(&format!("{tool}_options"), fields.clone().into_iter().collect(), None);
+                run_effects(&bundle_action_effects(&format!("{tool}_options_preview")), &json!({}), &mut store,
+                            Some(&mut shown), Some(ws.actions()), Some(ws.dialogs()), None);
+
+                let mut done = transform_production_model();
+                fields.insert("copy".into(), json!(false));
+                run_effects(&bundle_action_effects(&format!("{tool}_options_confirm")), &json!({"param": Value::Object(fields)}),
+                            &mut store, Some(&mut done), Some(ws.actions()), Some(ws.dialogs()), None);
+                let p = &done.journal().last().expect("OK journals").ops[0].params;
+                assert_eq!([p["rx"].as_f64().unwrap(), p["ry"].as_f64().unwrap()], want, "{tool} about {about}");
+                assert_eq!(shown.document().layers, done.document().layers, "{tool}: the preview shows what OK does");
+            }
+        }
+    }
+
     /// Phase P7 — the PREVIEW path STAYS OUT-OF-BAND (OP_LOG.md §8). Drives the
     /// REAL preview actions (`scale_options_preview` etc., which the dialog's
     /// on_change hook fires) and asserts NO transform op is journaled — the

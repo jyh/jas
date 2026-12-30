@@ -306,6 +306,19 @@ def _doc_op_args(spec: dict, eval_ctx: dict) -> dict:
     return op
 
 
+def _named_reference_point(spec: dict, eval_ctx: dict):
+    """The point a transform apply names, or None for the middle of the
+    selection: ``about_x`` / ``about_y`` where the caller gives them (the options
+    dialog, which gives null when no point was clicked for it), else the tool's
+    ``state.transform_reference_point``. Rust ``named_reference_point``."""
+    from workspace_interpreter.expr_types import ValueType
+    if "about_x" in spec:
+        point = [evaluate("null" if spec.get(k) is None else str(spec[k]), eval_ctx) for k in ("about_x", "about_y")]
+        return [v.value for v in point] if all(v.type == ValueType.NUMBER for v in point) else None
+    held = evaluate("state.transform_reference_point", eval_ctx)
+    return held.value if held.type == ValueType.LIST else None
+
+
 def _eval_number(raw, eval_ctx: dict) -> float:
     """Evaluate a numeric effect argument as Rust's ``eval_number`` does:
     a number as itself; a string evaluated as an expression in ``eval_ctx``
@@ -877,8 +890,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             from workspace_interpreter.expr_types import ValueType
             from workspace_interpreter.transform_law import drag_to_scale_factors
             eval_ctx = store.eval_context(ctx)
-            ref_val = evaluate("state.transform_reference_point", eval_ctx)
-            ref_point = ref_val.value if ref_val.type == ValueType.LIST else None
+            ref_point = _named_reference_point(spec, eval_ctx)
             copy = _eval_bool(spec.get("copy"), eval_ctx)
             if "sx" in spec:
                 sx = _eval_number(spec.get("sx"), eval_ctx)
@@ -916,8 +928,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             from workspace_interpreter.expr_types import ValueType
             from workspace_interpreter.transform_law import drag_to_rotate_angle
             eval_ctx = store.eval_context(ctx)
-            ref_val = evaluate("state.transform_reference_point", eval_ctx)
-            ref_point = ref_val.value if ref_val.type == ValueType.LIST else None
+            ref_point = _named_reference_point(spec, eval_ctx)
             copy = _eval_bool(spec.get("copy"), eval_ctx)
             if "angle" in spec:
                 angle = _eval_number(spec.get("angle"), eval_ctx)
@@ -941,8 +952,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             from workspace_interpreter.expr_types import ValueType
             from workspace_interpreter.transform_law import drag_to_shear_params
             eval_ctx = store.eval_context(ctx)
-            ref_val = evaluate("state.transform_reference_point", eval_ctx)
-            ref_point = ref_val.value if ref_val.type == ValueType.LIST else None
+            ref_point = _named_reference_point(spec, eval_ctx)
             copy = _eval_bool(spec.get("copy"), eval_ctx)
             if "angle" in spec and "axis" in spec:
                 angle = _eval_number(spec.get("angle"), eval_ctx)

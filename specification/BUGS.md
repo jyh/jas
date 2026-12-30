@@ -13,7 +13,6 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
 | 9 | Open a file with a gradient on a text, an unused symbol, or a copy of something missing | They are changed or lost without a notice | The notice names them | yes; the gradient on a text not looked at | LEFT_OUT.md |
-| 17 | Scale, Rotate or Shear: Alt-click a point and fill in the dialog | It works about the middle of the selection | About the clicked point | not looked at | TOOLS.md |
 | 19 | Layer Options for a layer that lies in another layer, then OK | Nothing changes | The layer changes | yes | DIALOGS.md |
 | 20 | Select a text and press Linear or Radial in the Gradient panel | Nothing | The gradient controls are grey for a text | not looked at | PANELS.md |
 | 21 | Place Instance in the Symbols panel | The instance lies exactly on the original, also in a locked layer | Beside it, as Make Instance does, and never in a locked layer | yes; the locked layer not looked at | LIVE.md |
@@ -24,7 +23,6 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 26 | Draw in a layer that is itself turned or moved | The shape lands elsewhere | Under the pointer | not looked at | TOOLS_DRAWING.md, TYPING.md |
 | 27 | Tick Preview in Hyphenation or in Justification | Nothing before OK | The change is seen | not looked at | TEXT_PANELS.md |
 | 28 | Print with Fit to Page, the artboard larger than the paper | The PDF is the same as with Do Not Scale | It is shrunk to the paper | yes | EXPORT.md |
-| 29 | Double-click an artboard with the Artboard tool | The options open only after one more click | They open at once | not looked at | TOOLS.md |
 | 30 | Mark two layers and choose New Layer, or two shapes with others between them and choose New Group | The new one stands at the place of the lowest | At the place of the topmost | New Layer yes; New Group not looked at | LAYERS.md |
 | 31 | Hanging Punctuation on a justified text | A comma at the end of a line does not hang | It hangs, at both sides | yes | TEXT_LAYOUT.md |
 | 32 | Rename an artboard to nothing, to blanks, or to 300 letters | Taken as typed; an empty name cannot be clicked again | Refuse an empty name, cut off blanks, stop at 256 | not looked at | ARTBOARDS_PRINT.md |

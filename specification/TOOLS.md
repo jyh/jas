@@ -73,8 +73,6 @@ The functions that only a tool has:
 
 A handler's effects run in order, each seeing what the earlier ones did, as EFFECTS.md tells. `dispatch` runs an action of `actions.yaml`. **`open_dialog` takes its parameters in the tool's scope, and the dialog opens as soon as the event has been handled:** after the release of an Alt+click with a transform tool, after the double click of the Artboard tool.
 
-> **Not so yet (bug 29).** The dialog opens only when the next release (or Delete, Backspace) has been handled. After an Alt+click that is at once, but the double click of the Artboard tool opens its dialog only after one more click on the canvas.
-
 ## One gesture, one undo step
 
 A gesture runs from the press to the release. The rule for the person is in OP_LOG.md, *Gestures and live edits*. For the tool's effects it means:
@@ -280,8 +278,6 @@ A press notes the point and keeps the document; **until the release nothing chan
 - **Alt+click** does the same and opens the tool's options dialog, which then works about the clicked point. An Alt+drag is a plain drag.
 - The dialog opened from the toolbar works about the middle of the selection, also after a click with the tool.
 
-> **Not so yet (bug 17).** After an Alt+click, too, the dialog of all three tools works about the middle of the selection. The clicked point counts for drags only.
-
 Let p be the press, c the release, both in points of the document.
 
 **Scale.** sx = (c.x − r.x)/(p.x − r.x), and 1 when the divisor is smaller than 10⁻⁹; sy likewise. With Shift both become s = √|sx·sy|, negative when sx·sy < 0. The YAML of the tool sends `wrap`, so each element gets a transformed element around it, or the matrix of its own is changed (LIVE.md). **On the canvas strokes are always scaled and corners are not**, whatever the dialog says.
@@ -394,7 +390,7 @@ At the release the box becomes whole: width and height are rounded. A start (lef
 
 ### Keys and the double click
 
-Delete and Backspace delete the selected artboards in one step, never the elements on them. Nothing happens when as many ids are selected as there are artboards, or more. Without a selected id they run `delete_selection`. So Delete pressed twice deletes the artboards and then does nothing: the elements stay. During a drag they do nothing. A double click inside an artboard opens `artboard_options` for it at once (not so yet: *Effects and dialogs in a tool*), not on a handle and not on empty canvas.
+Delete and Backspace delete the selected artboards in one step, never the elements on them. Nothing happens when as many ids are selected as there are artboards, or more. Without a selected id they run `delete_selection`. So Delete pressed twice deletes the artboards and then does nothing: the elements stay. During a drag they do nothing. A double click inside an artboard opens `artboard_options` for it at once, not on a handle and not on empty canvas.
 
 ### The effects
 

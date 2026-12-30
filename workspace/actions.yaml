@@ -4798,6 +4798,8 @@ actions:
       scale_corners:  { type: bool }
       preview:        { type: bool }
       copy:           { type: bool }
+      about_x: { type: number }
+      about_y: { type: number }
     effects:
       - "doc.preview.restore": {}
       - set:
@@ -4812,6 +4814,8 @@ actions:
           sx:   "if param.uniform then param.uniform_pct / 100.0 else param.horizontal_pct / 100.0"
           sy:   "if param.uniform then param.uniform_pct / 100.0 else param.vertical_pct / 100.0"
           copy: "param.copy"
+          about_x: "param.about_x"
+          about_y: "param.about_y"
           # The flags are PASSED, never read back from state: the confirm's own
           # `set` above writes state.scale_strokes, but an action's evaluation
           # context carries its own `state` map, which shadows the store, so
@@ -4849,6 +4853,8 @@ actions:
                 sx:   "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.horizontal_pct / 100.0"
                 sy:   "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.vertical_pct / 100.0"
                 copy: "false"
+                about_x: "dialog.about_x"
+                about_y: "dialog.about_y"
                 scale_strokes: "dialog.scale_strokes"
                 scale_corners: "dialog.scale_corners"
                 # Route 4 slice 5 (ruled 2026-10-16): the scale is a live Transformed
@@ -4888,6 +4894,8 @@ actions:
       angle:   { type: number }
       preview: { type: bool }
       copy:    { type: bool }
+      about_x: { type: number }
+      about_y: { type: number }
     effects:
       - "doc.preview.restore": {}
       - set:
@@ -4896,6 +4904,8 @@ actions:
       - "doc.rotate.apply":
           angle: "param.angle"
           copy:  "param.copy"
+          about_x: "param.about_x"
+          about_y: "param.about_y"
           # OP_LOG.md §9 Phase P7: the CONFIRM apply journals one rotate_transform
           # op. The preview path below omits journal so it stays out-of-band.
           journal: true
@@ -4917,6 +4927,8 @@ actions:
             - "doc.rotate.apply":
                 angle: "dialog.angle"
                 copy:  "false"
+                about_x: "dialog.about_x"
+                about_y: "dialog.about_y"
 
   rotate_options_reset:
     description: >
@@ -4946,6 +4958,8 @@ actions:
       axis_angle: { type: number }
       preview:    { type: bool }
       copy:       { type: bool }
+      about_x: { type: number }
+      about_y: { type: number }
     effects:
       - "doc.preview.restore": {}
       - set:
@@ -4958,6 +4972,8 @@ actions:
           axis:       "param.axis"
           axis_angle: "param.axis_angle"
           copy:       "param.copy"
+          about_x: "param.about_x"
+          about_y: "param.about_y"
           # OP_LOG.md §9 Phase P7: the CONFIRM apply journals one shear_transform
           # op. The preview path below omits journal so it stays out-of-band.
           journal: true
@@ -4981,6 +4997,8 @@ actions:
                 axis:       "dialog.axis"
                 axis_angle: "dialog.axis_angle"
                 copy:       "false"
+                about_x: "dialog.about_x"
+                about_y: "dialog.about_y"
 
   shear_options_reset:
     description: >

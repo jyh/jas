@@ -163,15 +163,27 @@ def test_c_custom_axis_shear_drag_reads_perpendicular():
     assert axis_angle == pytest.approx(0.0)
 
 
-# (d) The pivot is state.transform_reference_point when set.
-def test_d_rotate_confirm_uses_transform_reference_point():
-    store = _store_with([_rect()], ref_point=[0.0, 0.0])
-    _dispatch(store, "rotate_options_confirm", {"angle": 90, "preview": False, "copy": False})
+# (d) The dialog's pivot is the point it was opened for, not the tool's own.
+def test_d_rotate_confirm_works_about_the_dialogs_point():
+    store = _store_with([_rect()], ref_point=[7.0, 9.0])
+    _dispatch(store, "rotate_options_confirm",
+              {"angle": 90, "preview": False, "copy": False, "about_x": 0, "about_y": 0})
     t = _first_child(store).transform
     assert t is not None
     x, y = t.apply_point(100.0, 20.0)
     assert x == pytest.approx(20.0)
     assert y == pytest.approx(-100.0)
+
+
+# (d2) Opened from the toolbar it has no point: the middle, whatever the tool's is.
+def test_d2_rotate_confirm_without_a_point_works_about_the_middle():
+    turned = []
+    for ref_point in (None, [0.0, 0.0]):
+        store = _store_with([_rect()], ref_point=ref_point)
+        _dispatch(store, "rotate_options_confirm",
+                  {"angle": 90, "preview": False, "copy": False, "about_x": None, "about_y": None})
+        turned.append(_first_child(store).transform.apply_point(100.0, 20.0))
+    assert turned[0] == pytest.approx(turned[1])
 
 
 # (e) A symbol instance turns about its resolved drawn bounds.

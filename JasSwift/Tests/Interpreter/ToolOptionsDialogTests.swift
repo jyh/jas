@@ -58,7 +58,9 @@ import Testing
         for id in Set(ids).sorted() {
             let old = try #require(openYamlDialog(dialogId: id, params: [:], liveState: ws.stateDefaults()))
             let new = try #require(DialogWidgetActions.openToolOptions(id, model: Model(document: Document())))
-            #expect(Set(new.state.keys) == Set(old.state.keys), "\(id): the same fields")
+            // The view's route may leave a null field out (a transform dialog's point).
+            let filled = { (state: [String: Any]) in Set(state.filter { !($0.value is NSNull) }.keys) }
+            #expect(filled(new.state) == filled(old.state), "\(id): the same fields")
             for (k, v) in old.state {
                 #expect("\(new.state[k] ?? "nil")" == "\(v)", "\(id).\(k): store \(new.state[k] ?? "nil"), view \(v)")
             }
