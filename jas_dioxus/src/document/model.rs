@@ -441,10 +441,11 @@ pub struct Model {
     /// `undo` decrements it, `redo` increments it. Kept in lock-step with the
     /// undo-stack depth (modulo the MAX_UNDO cap on the snapshot stack).
     journal_head: usize,
-    /// The `journal_head` captured at the last save; `is_modified` is exactly
-    /// `journal_head != saved_journal_head`, so undo back to the saved point
-    /// reads as not-modified (OP_LOG.md §5/§9).
-    saved_journal_head: usize,
+    /// The `journal_head` whose document the file holds, so that undo back to
+    /// the saved point reads as not-modified (OP_LOG.md §5/§9). `None` when no
+    /// state that undo or redo can reach is the file's: a new edit cut off the
+    /// saved step, or the document was never saved as it is ([`Model::mark_unsaved`]).
+    saved_journal_head: Option<usize>,
     /// See [`Model::edit_history`].
     session_history: Option<(bool, bool)>,
     /// The transaction being accumulated between `begin_txn` and `commit_txn`.
@@ -566,7 +567,7 @@ impl Default for Model {
             batch_action_name: None,
             op_journal: Vec::new(),
             journal_head: 0,
-            saved_journal_head: 0,
+            saved_journal_head: Some(0),
             session_history: None,
             pending_txn: None,
             gesture: None,
@@ -637,7 +638,7 @@ impl Model {
             batch_action_name: None,
             op_journal: Vec::new(),
             journal_head: 0,
-            saved_journal_head: 0,
+            saved_journal_head: Some(0),
             session_history: None,
             pending_txn: None,
             gesture: None,
@@ -1616,7 +1617,7 @@ impl Model {
     }
 
     /// True if the document has unsaved committed edits. The unified
-    /// OP_LOG.md §5/§9 semantics: `journal_head != saved_journal_head`, the
+    /// OP_LOG.md §5/§9 semantics: the cursor is not at the saved point, the
     /// journal **cursor** rather than a monotonic counter — so an undo back to
     /// the saved point reads as not-modified, and a non-undoable write
     /// (selection / preview / live-drag, via `set_document_unbracketed`) does
@@ -1624,7 +1625,7 @@ impl Model {
     /// a typing session has changed counts before it ends: closing the document
     /// then would lose it (row 531).
     pub fn is_modified(&self) -> bool {
-        self.journal_head != self.saved_journal_head || self.has_open_edits()
+        self.saved_journal_head != Some(self.journal_head) || self.has_open_edits()
     }
 
     /// `active_document.has_filename` (`runtime_contexts.yaml`): the document has
@@ -1642,7 +1643,14 @@ impl Model {
     /// that is committed first and the baseline is after it.
     pub fn mark_saved(&mut self) {
         self.settle();
-        self.saved_journal_head = self.journal_head;
+        self.saved_journal_head = Some(self.journal_head);
+    }
+
+    /// Say that no file holds this document: it is modified, whatever is undone
+    /// or redone, until the next [`Model::mark_saved`]. For a drawing that comes back
+    /// from the last session with its changes still unsaved.
+    pub fn mark_unsaved(&mut self) {
+        self.saved_journal_head = None;
     }
 
     /// The journal cursor — the number of transactions currently applied
@@ -2013,6 +2021,11 @@ impl Model {
             chk.remaps = p.remaps.clone();
         }
         self.redo_stack.clear();
+        // The saved state was among the undone ones: nothing leads back to it,
+        // though the count of steps will be the same again.
+        if self.saved_journal_head.is_some_and(|saved| saved > self.journal_head) {
+            self.saved_journal_head = None;
+        }
         self.op_journal.truncate(self.journal_head);
         let parent = self.op_journal.last().map(|t| t.txn_id.clone());
         let txn_actor = pending
@@ -2042,6 +2055,8 @@ impl Model {
     ///
     /// It folds only when ALL of these hold:
     ///  * the cursor is at the tip: after an undo the tail is about to be cut;
+    ///  * the tip is not what the file holds: the saved step stays as it was
+    ///    saved, so that one undo leads back to it;
     ///  * nothing else was selected since the tip was committed. The ops' own
     ///    targets cannot say so: they are ids, and most shapes have none, so two
     ///    shapes' moves both record an empty list (row 526);
@@ -2051,7 +2066,8 @@ impl Model {
     /// The tip keeps its own, earlier checkpoint. A run that comes back to it
     /// exactly is no edit: the tip and its step go too.
     fn continue_tip_move(&mut self, pending: Option<&PendingTxn>) -> bool {
-        if self.journal_head != self.op_journal.len() || self.selected_since_commit {
+        if self.journal_head != self.op_journal.len() || self.selected_since_commit
+            || self.saved_journal_head == Some(self.journal_head) {
             return false;
         }
         let Some(pending) = pending else { return false };
@@ -2438,6 +2454,66 @@ mod tests {
         assert!(model.is_modified());
         model.mark_saved();
         assert!(!model.is_modified());
+    }
+
+    fn add_layer(m: &mut Model, name: &str) {
+        m.with_txn(|m| {
+            let mut doc = m.document().clone();
+            doc.layers.push(crate::geometry::element::Element::Layer(crate::geometry::element::LayerElem {
+                children: vec![],
+                common: crate::geometry::element::CommonProps { name: Some(name.into()), ..Default::default() },
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            }));
+            m.set_document(doc);
+        });
+    }
+
+    /// Save, undo a step, make another edit: as many steps as when it was
+    /// saved, and another drawing. Until 2026-12-30 only the steps were
+    /// counted, so it read as saved and closed without a question.
+    #[test]
+    fn another_edit_after_undoing_the_saved_step_is_modified() {
+        let mut m = Model::new(Document::default(), None);
+        add_layer(&mut m, "a");
+        m.mark_saved();
+        m.undo();
+        assert!(m.is_modified(), "CONTROL: undone past the saved point");
+        add_layer(&mut m, "b");
+        assert!(m.is_modified(), "the file holds a, the drawing b");
+        m.undo();
+        assert!(m.is_modified(), "neither is what is left the file's");
+        m.redo();
+        assert!(m.is_modified());
+        m.mark_saved();
+        assert!(!m.is_modified(), "saved again");
+    }
+
+    /// An edit that changes nothing cuts nothing off: redo still leads back to
+    /// the saved drawing.
+    #[test]
+    fn an_empty_edit_after_undo_keeps_the_saved_point() {
+        let mut m = Model::new(Document::default(), None);
+        add_layer(&mut m, "a");
+        m.mark_saved();
+        m.undo();
+        m.with_txn(|_| {});
+        assert!(m.is_modified());
+        m.redo();
+        assert!(!m.is_modified(), "redone to the saved drawing");
+    }
+
+    #[test]
+    fn mark_unsaved_is_modified_until_saved() {
+        let mut m = Model::new(Document::default(), None);
+        m.mark_unsaved();
+        assert!(m.is_modified(), "with no edit at all");
+        add_layer(&mut m, "a");
+        m.undo();
+        assert!(m.is_modified(), "undo does not lead to a file");
+        m.mark_saved();
+        assert!(!m.is_modified());
     }
 
     #[test]

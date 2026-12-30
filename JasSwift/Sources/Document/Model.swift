@@ -928,10 +928,12 @@ public class Model: ObservableObject {
     /// (an uncapped count of undoable edits, unlike the MAX_UNDO-capped stack).
     /// Mirrors Rust's `journal_head`.
     private var journalHead: Int = 0
-    /// The `journalHead` captured at the last save; `isModified` is exactly
-    /// `journalHead != savedJournalHead`, so undo back to the saved point reads
-    /// as not-modified (OP_LOG.md §5/§9). Mirrors Rust's `saved_journal_head`.
-    private var savedJournalHead: Int = 0
+    /// The `journalHead` whose document the file holds, so that undo back to
+    /// the saved point reads as not-modified (OP_LOG.md §5/§9). `nil` when no
+    /// state that undo or redo can reach is the file's: a new edit cut off the
+    /// saved step, or the document was never saved as it is (``markUnsaved()``).
+    /// Mirrors Rust's `saved_journal_head`.
+    private var savedJournalHead: Int? = 0
     /// The ordered Transaction journal (OP_LOG.md §5). The legible / replayable /
     /// mergeable artifact. Mirrors Rust's `op_journal`.
     private var opJournal: [Transaction] = []
@@ -963,7 +965,7 @@ public class Model: ObservableObject {
     private var versionsStore: [Version] = []
 
     /// True if the document has unsaved committed edits. The unified OP_LOG.md
-    /// §5/§9 semantics: `journalHead != savedJournalHead`, the journal CURSOR
+    /// §5/§9 semantics: the cursor is not at the saved point, the journal CURSOR
     /// rather than a document-identity compare — so an undo back to the saved
     /// point reads as not-modified, and a non-undoable selection-only write that
     /// does not snapshot does not mark the document modified. What a drag or a
@@ -1054,6 +1056,22 @@ public class Model: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Say that no file holds this document: it is modified, whatever is undone
+    /// or redone, until the next ``markSaved()``. For a drawing that comes back
+    /// from the last session with its changes still unsaved. Mirrors Rust's
+    /// `mark_unsaved`.
+    public func markUnsaved() {
+        savedJournalHead = nil
+        objectWillChange.send()
+    }
+
+    /// Call before the undone steps are dropped. When the saved state was among
+    /// them nothing leads back to it, though the count of steps will be the
+    /// same again.
+    private func forgetSavedPointAhead() {
+        if let saved = savedJournalHead, saved > journalHead { savedJournalHead = nil }
+    }
+
     // The six View verbs (zoom in / out / actual size, fit active artboard /
     // all artboards / in window) used to live here as native methods with
     // Swift-side copies of zoom_step 1.2, min / max zoom 0.1 / 64.0 and fit
@@ -1079,6 +1097,7 @@ public class Model: ObservableObject {
             undoStack.removeFirst()
         }
         redoStack.removeAll()
+        forgetSavedPointAhead()
         // Advance the journal cursor: one undoable edit (OP_LOG.md §5). The
         // counter is uncapped, unlike the MAX_UNDO-capped stack, so isModified
         // stays correct past the cap. snapshot() is the production boundary —
@@ -1711,6 +1730,7 @@ public class Model: ObservableObject {
         // snapshot stack and truncate the journal's redo tail (the relocated
         // "new edit invalidates redo" semantics — OP_LOG.md §5).
         redoStack.removeAll()
+        forgetSavedPointAhead()
         if journalHead < opJournal.count {
             opJournal.removeLast(opJournal.count - journalHead)
         }
@@ -1735,6 +1755,8 @@ public class Model: ObservableObject {
     ///
     /// It folds only when ALL of these hold:
     ///  - the cursor is at the tip: after an undo the tail is about to be cut;
+    ///  - the tip is not what the file holds: the saved step stays as it was
+    ///    saved, so that one undo leads back to it;
     ///  - nothing else was selected since the tip was committed. The ops' own
     ///    targets cannot say so: they are ids, and most shapes have none, so two
     ///    shapes' moves both record an empty list (row 526);
@@ -1745,7 +1767,7 @@ public class Model: ObservableObject {
     /// exactly is no edit: the tip and its step go too. Mirrors Rust's
     /// `continue_tip_move`.
     private func continueTipMove(_ pending: PendingTxn?) -> Bool {
-        guard journalHead == opJournal.count, !selectedSinceCommit,
+        guard journalHead == opJournal.count, !selectedSinceCommit, savedJournalHead != journalHead,
               let pending, pending.ops.count == 1,
               let tip = opJournal.last, tip.name == pending.name, !tip.ops.isEmpty else { return false }
         let (t, o) = (opJournal.count - 1, tip.ops.count - 1)

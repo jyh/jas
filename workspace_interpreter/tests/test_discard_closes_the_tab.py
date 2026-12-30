@@ -80,6 +80,30 @@ def test_discard_closes_the_dialog_and_removes_that_tab():
     assert store.get("tab_count") == 2
 
 
+def _save_answer(modified_after):
+    """Answer Save, for a host whose save leaves the document `modified_after`."""
+    store, platform, removed = _edited_tab_asks(1)
+    button = _button("save_changes_tab", "Save")
+    ctx = {"active_document": {"is_modified": modified_after, "has_filename": True, "filename": "a.svg"}}
+    run_effects([{"dispatch": button["action"]}],
+                ctx, store, actions=ACTIONS, dialogs=DIALOGS, platform_effects=platform)
+    return store, removed
+
+
+def test_save_closes_the_dialog_and_removes_that_tab():
+    store, removed = _save_answer(modified_after=False)
+    assert store.get_dialog_id() is None, "the dialog closed"
+    assert [r[1] for r in removed] == [1], f"the tab the dialog asked about: {removed}"
+    assert store.get("tab_count") == 2
+
+
+def test_a_save_that_wrote_nothing_keeps_the_tab():
+    store, removed = _save_answer(modified_after=True)
+    assert store.get_dialog_id() is None
+    assert removed == []
+    assert store.get("tab_count") == 3
+
+
 def test_cancel_keeps_the_tab():
     store, platform, removed = _edited_tab_asks(1)
     _click(store, _button("save_changes_tab", "Cancel"), platform)

@@ -1451,14 +1451,29 @@ actions:
   save_and_close:
     description: >
       Save the active document and then close its tab. Called from the
-      save-changes dialog when the user clicks Save. Dispatches the save
-      action first (which may show Save As if untitled), then closes the
-      dialog and removes the tab.
+      save-changes dialogs when the user clicks Save; the tab they ask about
+      is the active one. Dispatches the save action first (which may show
+      Save As if untitled), closes the dialog, then closes the tab with
+      close_saved_tab, which leaves it open when the document was not saved
+      after all.
     category: dialog
     effects:
       - dispatch: save
       - close_dialog: null
-      - log: "save_and_close"
+      - dispatch: close_saved_tab
+  close_saved_tab:
+    description: >
+      Close the active document's tab if the document has no unsaved
+      changes, and leave it open if it has. The second half of
+      save_and_close: a save that was cancelled, or that wrote nothing,
+      must not cost the drawing. It takes no index, because the document
+      that was saved is always the active one.
+    category: tab
+    effects:
+      - if:
+          condition: "state.active_tab != null and not active_document.is_modified"
+          then:
+            - dispatch: { action: remove_tab, params: { index: "state.active_tab" } }
   save_all_and_close:
     description: >
       Save all modified documents and then close the application window.

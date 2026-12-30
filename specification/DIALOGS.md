@@ -179,7 +179,7 @@ They open by a double click on the slot of the tool in use (TOOLS.md). OK stores
 
 **Orphans.** Delete, Cut and deleting a master ask first when instances would lose their original; so do the boolean operations and Ungroup (for these two not so yet: LIVE.md, *What depends on what*). The text counts them: `{{param.count}} live instance(s)`. Nothing has happened yet when the question stands. The confirming button does the whole deed as one undo step, for Cut including the clipboard; Cancel leaves document and clipboard alone. The instances stay and show nothing.
 
-**Closing a tab with changes** (`save_changes_tab`): Save writes the file and closes the tab (not so yet: bug 3, in APP.md); Discard closes the tab whose `index` the dialog was opened with; Cancel keeps it.
+**Closing a tab with changes** (`save_changes_tab`): Save writes the file and closes the tab, which stays open if nothing was written; Discard closes the tab whose `index` the dialog was opened with; Cancel keeps it.
 
 **Quitting with changes in any document** (`save_changes_window`; not so yet in a browser: bug 12, in APP.md): Save All closes the dialog and asks the window to save every changed document and then to close; Don't Save asks it to close at once; Save does as in the dialog above; Cancel keeps all. A browser has no window of its own to close, so on the page these requests do nothing more.
 

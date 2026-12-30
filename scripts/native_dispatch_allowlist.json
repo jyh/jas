@@ -303,6 +303,13 @@
   },
   {
    "file": "jas_dioxus/src/interpreter/renderer.rs",
+   "action": "save",
+   "sites": 1,
+   "class": "J",
+   "reason": "writes the file, which the YAML leaves to the host"
+  },
+  {
+   "file": "jas_dioxus/src/interpreter/renderer.rs",
    "action": "toggle_panel",
    "sites": 1,
    "class": "J",

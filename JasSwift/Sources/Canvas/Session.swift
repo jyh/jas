@@ -14,9 +14,12 @@
 
 import Foundation
 
-private struct SessionTab: Codable {
+struct SessionTab: Codable {
     let filename: String
     let binFile: String
+    /// The drawing had changes that no file holds. `nil` in an index from
+    /// before 2026-12-30.
+    var modified: Bool? = nil
 }
 
 private struct SessionIndex: Codable {
@@ -73,7 +76,8 @@ public extension WorkspaceState {
             }
             tabs.append(SessionTab(
                 filename: entry.model.filename,
-                binFile: bin
+                binFile: bin,
+                modified: entry.model.isModified
             ))
         }
         let activeIdx: Int? = {
@@ -136,6 +140,16 @@ public extension WorkspaceState {
         }
     }
 
+    /// The model of a restored tab: one that was unsaved when the session was
+    /// stored still is. An index that does not say so is an old one, and its
+    /// tabs count as unsaved, because one question too many costs less than a
+    /// drawing. Mirrors Rust's `read_manifest`.
+    internal static func sessionModel(_ doc: Document, _ tab: SessionTab) -> Model {
+        let model = Model(document: doc, filename: tab.filename)
+        if tab.modified ?? true { model.markUnsaved() }
+        return model
+    }
+
     /// Reload the session saved by `persistSession`. Returns the
     /// number of tabs restored. Best-effort: any individual tab that
     /// fails to load is skipped (logged, and named in
@@ -170,7 +184,7 @@ public extension WorkspaceState {
                 skipped.append(tab.filename)
                 continue
             }
-            let model = Model(document: doc, filename: tab.filename)
+            let model = Self.sessionModel(doc, tab)
             // Center on the active artboard at restore time (default
             // viewport); Model.init leaves the identity view per the
             // cross-app convention, so the app layer centers here (mirrors

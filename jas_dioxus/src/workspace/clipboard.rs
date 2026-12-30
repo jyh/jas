@@ -709,36 +709,54 @@ async fn pick_save_target(suggested: &str, content: &str) -> Option<String> {
     Some(name)
 }
 
-/// Download a string as a file in the browser.
-pub(crate) fn download_file(filename: &str, content: &str) {
-    let window = match web_sys::window() {
-        Some(w) => w,
-        None => return,
-    };
-    let document = match window.document() {
-        Some(d) => d,
-        None => return,
-    };
+/// Download a string as a file in the browser. Returns whether the browser took
+/// it, which is all a page can know. Off wasm nothing is written, as in
+/// [`download_bytes`].
+pub(crate) fn download_file(filename: &str, content: &str) -> bool {
+    #[cfg(test)]
+    LAST_DOWNLOAD.with(|l| *l.borrow_mut() =
+        Some((filename.to_string(), "image/svg+xml".to_string(), content.as_bytes().to_vec())));
+    #[cfg(target_arch = "wasm32")]
+    return download_file_in_browser(filename, content).is_some();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (filename, content);
+        cfg!(test)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn download_file_in_browser(filename: &str, content: &str) -> Option<()> {
+    let document = web_sys::window()?.document()?;
     let parts = js_sys::Array::new();
     parts.push(&content.into());
     let opts = web_sys::BlobPropertyBag::new();
     opts.set_type("image/svg+xml");
-    let blob = match web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts) {
-        Ok(b) => b,
-        Err(_) => return,
-    };
-    let url = match web_sys::Url::create_object_url_with_blob(&blob) {
-        Ok(u) => u,
-        Err(_) => return,
-    };
-    let a: web_sys::HtmlAnchorElement = match document.create_element("a") {
-        Ok(el) => el.unchecked_into(),
-        Err(_) => return,
-    };
+    let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts).ok()?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).ok()?;
+    let a: web_sys::HtmlAnchorElement = document.create_element("a").ok()?.unchecked_into();
     a.set_href(&url);
     a.set_download(filename);
     a.click();
     let _ = web_sys::Url::revoke_object_url(&url);
+    Some(())
+}
+
+/// Save the active document: File > Save, Ctrl+S, and the Save of the question
+/// that closing a changed tab asks. The one place the web app does it, so that
+/// each leaves the same behind: the file, a clean document, and that file as
+/// the version Revert returns to. A document that no file took stays modified.
+pub(crate) fn save_active_document(st: &mut AppState) -> bool {
+    let Some(tab) = st.tab_mut() else { return false };
+    let svg = document_to_svg(tab.model.document());
+    let name = &tab.model.filename;
+    let file = if name.ends_with(".svg") { name.clone() } else { format!("{name}.svg") };
+    if !download_file(&file, &svg) {
+        return false;
+    }
+    tab.model.mark_saved();
+    tab.saved_svg = Some(svg);
+    true
 }
 
 #[cfg(test)]

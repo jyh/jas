@@ -346,6 +346,7 @@ Pressing an arrow key ten times should not cost ten Undos. So a step that consis
 2. The last operation of that step is the same verb, for `move_by_ids` with the same `ids`; or it is a copy (`copy_selection`, `copy_by_ids`). After a copy a move by either verb joins, whatever it moves, and the copy goes on being the last operation, so that any number of moves can follow.
 3. Both steps have the same name, or both none.
 4. No other selection was made in between, not even if the old one was then restored. Selecting again just what is selected does no harm.
+5. The document was not saved in between: the saved step stays as it was saved, and one Undo leads back to it.
 
 **Which operations count here.** All that the steps hold, selecting ones too and those that did nothing, such as a name set to the name it had: beside one of them a move is no longer alone, and after one of them it is not the last. Only these are as if they were not there: a refused one; a scale, rotation or shear that does nothing by the table above; `move_elements` with no paths or into a forbidden place; `wrap_in_group` and `wrap_in_layer` with no paths; `set_attr_on_selection` that changes nothing; a `paste` that pastes nothing; `move_artboards_up` and `move_artboards_down` that move nothing.
 
@@ -385,9 +386,7 @@ Drags on the canvas do not join: two drags of the same element are two steps.
 
 ## Saved and modified
 
-A document is **modified** whenever it is not as it was last saved, opened or made: when it stands at another step than then, when a nudge has joined that step since, or when an open drag or typing session has changed something.
-
-> **Not so yet (bug 1).** jas compares only the number of steps that are applied. After saving, one Undo and then another edit give the same number again, and the document counts as saved though it is not: no star, no question on closing. After a nudge, saving and another nudge it is the same: the second nudge joins the step at which the document was saved.
+A document is **modified** whenever it is not as it was last saved, opened or made: when it stands at another step than then, when that step was undone and a new one cut it off, or when an open drag or typing session has changed something.
 
 - Selecting, zooming and previews do not modify it.
 - Undo back to the step at which it was saved: not modified. Redo from there: modified.

@@ -12,13 +12,9 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
-| 1 | Save, undo one step, make another edit; or nudge a shape, save, nudge it again | The tab has no star, and closing it does not ask: the edit is gone | A star, and the question | yes | APP.md, OP_LOG.md |
-| 2 | Draw, do not save, reload the page, close the tab | The drawing comes back without a star, and closing it does not ask | Still marked as unsaved | yes | APP.md |
-| 3 | Close a changed tab and press Save in the question | The question goes, no file is written, the tab stays | Write the file and close the tab | no | APP.md |
 | 4 | In the Layers panel click a row, Shift-click one further down, press Delete | Wrong rows are deleted, and one of the marked ones is left | The marked rows go, no others | no | LAYERS.md |
 | 5 | Select a shape, click a row of the Artboards panel, press Delete | The shape is deleted | The artboard is deleted | yes | PANELS.md |
 | 6 | Lock a layer, then use an anchor tool, the Path Eraser or Partial Selection on a path in it | The path changes | Nothing: locked means locked | yes | TOOLS.md, TOOLS_DRAWING.md |
-| 7 | Save with Ctrl+S, edit, choose File ▸ Revert | The version from before that save comes back | The saved version comes back | no | APP.md |
 | 8 | Press Ctrl+S while typing a text | No file, no word | Save | no | TYPING.md |
 | 9 | Open a file with a gradient on a text, an unused symbol, or a copy of something missing | They are changed or lost without a notice | The notice names them | yes; the gradient on a text not looked at | LEFT_OUT.md |
 | 10 | Select a shape and click with the Eyedropper on one with a gradient | The fill is lost, or a plain colour comes | The gradient is taken over | yes | TOOLS.md |

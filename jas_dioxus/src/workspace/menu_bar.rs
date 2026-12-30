@@ -7,13 +7,12 @@ use dioxus::prelude::*;
 
 use super::app_state::{Act, AppHandle, AppState, TabState};
 use super::clipboard::{
-    clipboard_read_and_paste, clipboard_write, download_bytes, download_file,
+    clipboard_read_and_paste, clipboard_write, save_active_document,
     open_file_dialog, save_document_as, selection_to_svg,
 };
 // SaveAsDialog import removed — workspace save-as now uses YAML dialog system
 use super::theme::*;
 use crate::document::controller::Controller;
-use crate::geometry::svg::document_to_svg;
 use crate::panels::panel_menu_state::{MenuBarState, PanelMenuState};
 
 #[component]
@@ -54,19 +53,7 @@ pub(crate) fn MenuBarView(
                 }
                 "save" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        if let Some(tab) = st.tab_mut() {
-                            let svg = document_to_svg(tab.model.document());
-                            let filename = if tab.model.filename.ends_with(".svg") {
-                                tab.model.filename.clone()
-                            } else {
-                                format!("{}.svg", tab.model.filename)
-                            };
-                            download_file(&filename, &svg);
-                            tab.model.mark_saved();
-                            // What was just written becomes the version Revert
-                            // returns to (council O1.2).
-                            tab.saved_svg = Some(svg.clone());
-                        }
+                        save_active_document(st);
                     }));
                 }
                 "close" => {

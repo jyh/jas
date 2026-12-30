@@ -50,13 +50,9 @@ The × and Ctrl+W ask for the same thing. The menu has no Close.
 
 When a document is modified is told in OP_LOG.md, *Saved and modified*: whenever it is not as it was last saved. The star on the tab and the question go by that rule.
 
-> **Not so yet (bug 1).** jas compares only how many steps are applied. After Save, one Undo and another edit the number is the same again: the star is gone, and closing the tab asks nothing and loses the edit. After a nudge, Save and another nudge it is the same: the second nudge joins the step that was saved.
-
 After the tab in front has closed, the one to its left comes to the front, or, if it was the first, the new first one. If another tab was closed, the one in front stays. The last document can be closed too.
 
 The buttons: **Cancel** changes nothing. **Discard** removes the tab. **Save** saves the document as File ▸ Save does, and then removes the tab.
-
-> **Not so yet (bug 3).** Save only closes the dialog. No file is written, and the tab stays, modified as before; a person has to save first and then close.
 
 ### Quit and leaving the page
 
@@ -89,8 +85,6 @@ Save (menu, Ctrl+S, and on the page Ctrl+Shift+S too) never asks for a name, not
 - The document's own name does not change. An untitled one stays untitled.
 - The document counts as saved from here on, even if the browser or the person then stops the download. jas is not told.
 - The written text is the version for Revert from here on, whether Save came from the menu or from Ctrl+S.
-
-> **Not so yet (bug 7).** Ctrl+S does not renew the version for Revert. Revert then goes back to the version before that save, as it was opened or last saved from the menu.
 
 ### Save As
 
@@ -145,8 +139,6 @@ All is kept in the browser's local storage of the site. Nothing goes to a server
 - A document without an artboard gets one.
 
 **Kept** of a document: all that is in it, its selection, its name, and whether it is modified: what was not saved to a file comes back marked as unsaved. **Not kept:** the undo steps, the version for Revert, the view, a half-typed text's session. Not kept of the app: the tool, the fill and stroke in hand, the state of the panels, the clipboard. Libraries that a person changed or saved come back only by loading their file.
-
-> **Not so yet (bug 2).** The modified mark is not kept. Every document comes back unmodified, though it was never saved to a file; closing its tab then asks nothing, and the drawing is gone.
 
 ## The menu bar
 
