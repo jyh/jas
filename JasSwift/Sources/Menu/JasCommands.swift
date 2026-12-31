@@ -148,7 +148,7 @@ public struct JasCommands: Commands {
 
         // Object menu → its own CommandMenu (no fixed system slot).
         CommandMenu("Object") {
-            renderEntries(MenuActions.shown(entries(for: "&Object")))
+            renderEntries(entries(for: "&Object"))
         }
 
         // View menu → the `.toolbar` slot (zoom + fit items).

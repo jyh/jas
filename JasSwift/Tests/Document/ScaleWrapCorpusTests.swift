@@ -333,7 +333,7 @@ struct ScaleWrapCorpusTests {
                    wantNums.count == 4 {
                     if case .live(.reference(let copy))? = doc.tryGetElement(path) {
                         var visiting = VisitSet()
-                        let rings = copy.evaluateWith(precision: 0.1, resolver: resolver, visiting: &visiting)
+                        let rings = rings(copy.evaluateWith(resolver, &visiting))
                         let xs = rings.flatMap { $0.map { $0.0 } }
                         let ys = rings.flatMap { $0.map { $0.1 } }
                         if let minX = xs.min(), let minY = ys.min(), let maxX = xs.max(), let maxY = ys.max() {

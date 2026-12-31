@@ -15,33 +15,8 @@ enum MenuActions {
     /// the declared action through ``LayersPanel/dispatchYamlAction``, as the
     /// engine's door and the web menu do.
     static let yamlVerbs = ["unlock_all", "hide_selection", "show_all", "lock", "select_all",
-                            "group", "ungroup", "ungroup_all", "make_instance", "promote_to_concept",
+                            "group", "ungroup", "ungroup_all", "simplify", "make_instance", "promote_to_concept",
                             "undo", "redo"]
-
-    /// Items of the shared menu that this app does not show, because it cannot do
-    /// yet what they say. Simplify here would lose the beginning of a path that
-    /// starts with a curve (specification/BUGS.md, bug 57), so it is not offered.
-    static let notShown: Set<String> = ["simplify"]
-
-    /// A menu's entries as this app shows them: without ``notShown``, and without
-    /// a separator that would then stand beside another one or at an end.
-    static func shown(_ entries: [MenuEntry]) -> [MenuEntry] {
-        var out: [MenuEntry] = []
-        for entry in entries {
-            switch entry {
-            case .action(_, let action, _, _, _, _) where notShown.contains(action):
-                continue
-            case .separator:
-                if case .separator? = out.last { continue }
-                if out.isEmpty { continue }
-            default:
-                break
-            }
-            out.append(entry)
-        }
-        if case .separator? = out.last { out.removeLast() }
-        return out
-    }
 
     /// Row 532 (TYPE_TOOL.md, Edit commands while typing): run the Edit command
     /// `action` in the typing session open on `model`, as its key does. `false`,

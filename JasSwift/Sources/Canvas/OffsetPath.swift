@@ -111,7 +111,7 @@ private func smoothstep(_ t: Double) -> Double {
     return t * t * (3 - 2 * t)
 }
 
-private func evaluateWidthAt(_ points: [StrokeWidthPoint], _ t: Double) -> (Double, Double) {
+func evaluateWidthAt(_ points: [StrokeWidthPoint], _ t: Double) -> (Double, Double) {
     if points.isEmpty { return (0, 0) }
     if points.count == 1 { return (points[0].widthLeft, points[0].widthRight) }
     if t <= points[0].t { return (points[0].widthLeft, points[0].widthRight) }
