@@ -20482,6 +20482,7 @@ mod tests {
             (1, "a.svg", "<svg></svg>", None),
             (0, "b.svg", "<svg/>", None),
             (1, "aa.svg", "<svg/>", None),
+            (1, "a.svg.svg", "<svg/>", None),
         ] {
             st.show_tab(front);
             assert_eq!(st.show_open_file(name, text), shown.is_some(), "{name} {text}");

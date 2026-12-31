@@ -1127,7 +1127,7 @@ impl AppState {
     #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub(crate) fn show_open_file(&mut self, filename: &str, text: &str) -> bool {
         // Save puts the ending on a name that has none.
-        let is_named = |name: &str| filename.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest == ".svg");
+        let is_named = |name: &str| if name.ends_with(".svg") { filename == name } else { filename.strip_suffix(".svg").unwrap_or(filename) == name };
         let open = self.tabs.iter().position(|t| is_named(&t.model.filename) && t.saved_svg.as_deref() == Some(text));
         if let Some(index) = open { self.show_tab(index); }
         open.is_some()
