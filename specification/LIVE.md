@@ -166,6 +166,8 @@ With Scale Corners off, the radii of the rect, or of the rects in the group, are
 
 Every transformed element in the selection, also inside selected groups and layers, is replaced by its child, and the drawing stays as it was. The selection stays. When there is nothing to release there is no undo step.
 
+> **Not so yet (bug 69).** An instance of the child, or of something in it, does not stay as it was: from then on it shows the matrix too.
+
 **With `scale_strokes` true** the matrix is composed onto the child's transform. A child that is a transformed element itself stays one, under that transform.
 
 **With `scale_strokes` false** m = matrix · child's transform is worked into the child's numbers, and the child's transform goes. Strokes (width, dashes, dash offset, width points) are multiplied by k = √|det| of the child's transform only.

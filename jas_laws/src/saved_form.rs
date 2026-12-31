@@ -6,7 +6,7 @@
 //! else is forgiven. Whoever changes one of the tables changes this file.
 
 use crate::compare::as_value;
-use crate::drawing::{any, as_json, each_in, walk, without_selection};
+use crate::drawing::{any, as_json, each_but_masks, each_in, without_selection};
 use crate::make_drawing::{body, body_mut, without_arrows};
 use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::{Color, CommonProps, Element, PathCommand, Stroke};
@@ -77,18 +77,19 @@ fn is_rewritten(doc: &Document) -> bool {
 }
 
 /// What an id can find (DOCUMENT.md, *Ids*): what stands below a layer, the
-/// child of a transformed element, a master and what is in it. The first counts.
+/// child of a transformed element, an operand, a master and what is in it, but
+/// nothing in a mask. The first counts.
 pub fn findable(doc: &Document) -> HashMap<String, &Element> {
     let mut found = HashMap::new();
     for layer in &doc.layers {
-        walk(layer, &mut vec![0], &mut |e, path| {
-            if let (Some(id), true) = (&e.common().id, path.len() > 1) {
+        each_but_masks(layer, &mut |e| {
+            if let (Some(id), false) = (&e.common().id, std::ptr::eq(e, layer)) {
                 found.entry(id.clone()).or_insert(e);
             }
         });
     }
     for master in &doc.symbols {
-        walk(master, &mut vec![0], &mut |e, _| {
+        each_but_masks(master, &mut |e| {
             if let Some(id) = &e.common().id {
                 found.entry(id.clone()).or_insert(e);
             }
