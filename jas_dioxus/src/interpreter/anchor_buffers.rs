@@ -17,8 +17,11 @@
 //!   - effect `anchor.set_last_out:   { buffer, hx, hy }`  mirrors in-handle
 //!   - effect `anchor.pop:            { buffer }`
 //!   - effect `anchor.clear:          { buffer }`
+//!   - effect `anchor.take:           { buffer, x, y, radius }`  holds what is there
+//!   - effect `anchor.move_taken:     { buffer, x, y }`  it follows the pointer
 //!   - primitive `anchor_buffer_length("<name>") -> number`
 //!   - primitive `anchor_buffer_close_hit("<name>", x, y, radius) -> bool`
+//!   - primitive `anchor_buffer_hit("<name>", x, y, radius) -> bool`
 //!   - effect `doc.add_path_from_anchor_buffer: { buffer, closed }`
 //!   - overlay render type `pen_overlay`
 
@@ -57,8 +60,29 @@ impl Anchor {
     }
 }
 
+/// What of an anchor a press can take hold of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Part {
+    Anchor,
+    In,
+    Out,
+}
+
+/// What a press has taken: which part of which anchor, that anchor as it was
+/// then, and where the press was.
+#[derive(Debug, Clone, Copy)]
+struct Taken {
+    index: usize,
+    part: Part,
+    from: Anchor,
+    x: f64,
+    y: f64,
+}
+
 thread_local! {
     static BUFFERS: RefCell<HashMap<String, Vec<Anchor>>> =
+        RefCell::new(HashMap::new());
+    static TAKEN: RefCell<HashMap<String, Taken>> =
         RefCell::new(HashMap::new());
 }
 
@@ -83,6 +107,9 @@ pub fn clear(name: &str) {
     BUFFERS.with(|b| {
         b.borrow_mut().remove(name);
     });
+    TAKEN.with(|t| {
+        t.borrow_mut().remove(name);
+    });
 }
 
 pub fn length(name: &str) -> usize {
@@ -103,6 +130,70 @@ pub fn set_last_out_handle(name: &str, hx: f64, hy: f64) {
                 last.hy_in = 2.0 * last.y - hy;
                 last.smooth = true;
             }
+        }
+    });
+}
+
+/// The handle or the anchor nearest to `(x, y)`, at most `radius` away; of
+/// equally near ones a handle before an anchor, and the later placed first. A
+/// handle that lies on its anchor, within 0.01, is none.
+pub fn hit(name: &str, x: f64, y: f64, radius: f64) -> Option<(usize, Part)> {
+    with_anchors(name, |anchors| {
+        let handles = anchors.iter().enumerate().rev().flat_map(|(i, a)| {
+            [(Part::Out, a.hx_out, a.hy_out), (Part::In, a.hx_in, a.hy_in)]
+                .into_iter()
+                .filter(|h| (h.1 - a.x).hypot(h.2 - a.y) > 0.01)
+                .map(move |(part, hx, hy)| (i, part, hx, hy))
+        });
+        let points = anchors.iter().enumerate().rev().map(|(i, a)| (i, Part::Anchor, a.x, a.y));
+        let mut best: Option<(usize, Part, f64)> = None;
+        for (i, part, px, py) in handles.chain(points) {
+            let d = (x - px).hypot(y - py);
+            if d <= radius && best.is_none_or(|b| d < b.2) {
+                best = Some((i, part, d));
+            }
+        }
+        best.map(|(i, part, _)| (i, part))
+    })
+}
+
+/// Take hold of what [`hit`] finds; nothing there, nothing held.
+pub fn take(name: &str, x: f64, y: f64, radius: f64) {
+    let taken = hit(name, x, y, radius).map(|(index, part)| Taken {
+        index, part, from: with_anchors(name, |a| a[index]), x, y,
+    });
+    TAKEN.with(|t| match taken {
+        Some(taken) => { t.borrow_mut().insert(name.to_string(), taken); }
+        None => { t.borrow_mut().remove(name); }
+    });
+}
+
+/// Move what is held as far as the pointer, now at `(x, y)`, is from the press.
+/// An anchor takes its handles along. A handle turns the one opposite, which
+/// keeps its own length, as in a finished path.
+pub fn move_taken(name: &str, x: f64, y: f64) {
+    use crate::geometry::element::reflect_handle_keep_distance;
+    let Some(t) = TAKEN.with(|t| t.borrow().get(name).copied()) else { return };
+    let (dx, dy) = (x - t.x, y - t.y);
+    let mut a = t.from;
+    match t.part {
+        Part::Anchor => {
+            (a.x, a.y) = (a.x + dx, a.y + dy);
+            (a.hx_in, a.hy_in) = (a.hx_in + dx, a.hy_in + dy);
+            (a.hx_out, a.hy_out) = (a.hx_out + dx, a.hy_out + dy);
+        }
+        Part::Out => {
+            (a.hx_out, a.hy_out) = (a.hx_out + dx, a.hy_out + dy);
+            (a.hx_in, a.hy_in) = reflect_handle_keep_distance(a.x, a.y, a.hx_out, a.hy_out, a.hx_in, a.hy_in);
+        }
+        Part::In => {
+            (a.hx_in, a.hy_in) = (a.hx_in + dx, a.hy_in + dy);
+            (a.hx_out, a.hy_out) = reflect_handle_keep_distance(a.x, a.y, a.hx_in, a.hy_in, a.hx_out, a.hy_out);
+        }
+    }
+    BUFFERS.with(|b| {
+        if let Some(slot) = b.borrow_mut().get_mut(name).and_then(|v| v.get_mut(t.index)) {
+            *slot = a;
         }
     });
 }
@@ -170,6 +261,33 @@ mod tests {
         let kept = first("test_c").unwrap();
         assert_eq!((kept.x, kept.y), (1.0, 2.0));
         clear("test_c");
+    }
+
+    /// A handle that is taken again turns the opposite one and leaves its
+    /// length alone; an anchor takes both along. Swift:
+    /// `takenHandlesAndAnchorsFollowThePointer`.
+    #[test]
+    fn what_is_taken_follows_the_pointer() {
+        clear("test_t");
+        push("test_t", 0.0, 0.0);
+        set_last_out_handle("test_t", 20.0, 0.0);
+        push("test_t", 100.0, 0.0);
+        assert_eq!(hit("test_t", 23.0, 0.0, 8.0), Some((0, Part::Out)));
+        assert_eq!(hit("test_t", 103.0, 0.0, 8.0), Some((1, Part::Anchor)), "a corner has no handles");
+        assert_eq!(hit("test_t", 50.0, 0.0, 8.0), None);
+        take("test_t", 23.0, 0.0, 8.0);
+        move_taken("test_t", 3.0, 30.0);
+        let a = with_anchors("test_t", |a| a[0]);
+        assert_eq!((a.hx_out, a.hy_out), (0.0, 30.0), "by as much as the pointer went");
+        assert!((a.hx_in, a.hy_in + 20.0).0.abs() < 1e-9 && (a.hy_in + 20.0).abs() < 1e-9, "{a:?}");
+        take("test_t", 1.0, 0.0, 8.0);
+        move_taken("test_t", 11.0, 5.0);
+        let a = with_anchors("test_t", |a| a[0]);
+        assert_eq!((a.x, a.y, a.hx_out, a.hy_out), (10.0, 5.0, 10.0, 35.0));
+        take("test_t", 50.0, 50.0, 8.0);
+        move_taken("test_t", 60.0, 60.0);
+        assert_eq!(with_anchors("test_t", |b| b[0]), a, "nothing taken, nothing moved");
+        clear("test_t");
     }
 
     #[test]

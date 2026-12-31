@@ -23831,6 +23831,9 @@
         },
         "press_y": {
           "default": 0
+        },
+        "moved": {
+          "default": false
         }
       },
       "handlers": {
@@ -23839,12 +23842,33 @@
             "set": {
               "tool.anchor_point.mode": "'idle'"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
           }
         ],
         "on_leave": [
           {
+            "if": "tool.anchor_point.moved",
+            "then": [
+              {
+                "doc.preview.clear": {}
+              },
+              {
+                "doc.snapshot.restore": {}
+              }
+            ]
+          },
+          {
             "set": {
               "tool.anchor_point.mode": "'idle'"
+            }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
             }
           }
         ],
@@ -23865,12 +23889,64 @@
             "set": {
               "tool.anchor_point.press_y": "event.doc_y"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
+          }
+        ],
+        "on_mousemove": [
+          {
+            "if": "tool.anchor_point.mode != 'idle'",
+            "then": [
+              {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.restore": {}
+                  }
+                ],
+                "else": [
+                  {
+                    "doc.snapshot": {}
+                  },
+                  {
+                    "doc.preview.capture": {}
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.moved": "true"
+                    }
+                  }
+                ]
+              },
+              {
+                "doc.path.commit_anchor_edit": {
+                  "origin_x": "tool.anchor_point.press_x",
+                  "origin_y": "tool.anchor_point.press_y",
+                  "target_x": "event.doc_x",
+                  "target_y": "event.doc_y"
+                }
+              }
+            ]
           }
         ],
         "on_mouseup": [
           {
             "if": "tool.anchor_point.mode != 'idle'",
             "then": [
+              {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.restore": {}
+                  },
+                  {
+                    "doc.preview.clear": {}
+                  }
+                ]
+              },
               {
                 "doc.path.commit_anchor_edit": {
                   "origin_x": "tool.anchor_point.press_x",
@@ -23885,6 +23961,11 @@
             "set": {
               "tool.anchor_point.mode": "'idle'"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
           }
         ],
         "on_keydown": [
@@ -23892,13 +23973,35 @@
             "if": "event.key == 'Escape'",
             "then": [
               {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.clear": {}
+                  },
+                  {
+                    "doc.snapshot.restore": {}
+                  }
+                ]
+              },
+              {
                 "set": {
                   "tool.anchor_point.mode": "'idle'"
+                }
+              },
+              {
+                "set": {
+                  "tool.anchor_point.moved": "false"
                 }
               }
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.anchor_point.mode != 'idle'",
+        "render": {
+          "type": "anchor_point_handles"
+        }
       }
     },
     "artboard": {
@@ -24289,6 +24392,32 @@
         ],
         "on_keydown": [
           {
+            "if": "event.key == 'Alt'",
+            "then": [
+              {
+                "set": {
+                  "tool.artboard.alt_held": "true"
+                }
+              },
+              {
+                "if": "tool.artboard.mode == 'resizing' && tool.artboard.moved",
+                "then": [
+                  {
+                    "doc.artboard.resize_apply": {
+                      "handle_pos": "tool.artboard.hit_handle_pos",
+                      "press_x": "tool.artboard.doc_press_x",
+                      "press_y": "tool.artboard.doc_press_y",
+                      "cursor_x": "(tool.artboard.cursor_x - active_document.view_offset_x) / active_document.zoom_level",
+                      "cursor_y": "(tool.artboard.cursor_y - active_document.view_offset_y) / active_document.zoom_level",
+                      "shift_held": "tool.artboard.shift_held",
+                      "alt_held": "tool.artboard.alt_held"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
             "if": "event.key == 'Escape' && tool.artboard.mode != 'idle' && tool.artboard.moved",
             "then": [
               {
@@ -24323,6 +24452,34 @@
                   {
                     "dispatch": {
                       "action": "delete_selection"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "on_keyup": [
+          {
+            "if": "event.key == 'Alt'",
+            "then": [
+              {
+                "set": {
+                  "tool.artboard.alt_held": "false"
+                }
+              },
+              {
+                "if": "tool.artboard.mode == 'resizing' && tool.artboard.moved",
+                "then": [
+                  {
+                    "doc.artboard.resize_apply": {
+                      "handle_pos": "tool.artboard.hit_handle_pos",
+                      "press_x": "tool.artboard.doc_press_x",
+                      "press_y": "tool.artboard.doc_press_y",
+                      "cursor_x": "(tool.artboard.cursor_x - active_document.view_offset_x) / active_document.zoom_level",
+                      "cursor_y": "(tool.artboard.cursor_y - active_document.view_offset_y) / active_document.zoom_level",
+                      "shift_held": "tool.artboard.shift_held",
+                      "alt_held": "tool.artboard.alt_held"
                     }
                   }
                 ]
@@ -26124,6 +26281,11 @@
         ],
         "on_mousedown": [
           {
+            "set": {
+              "tool.paintbrush.alt_held": "event.modifiers.alt"
+            }
+          },
+          {
             "if": "not active_document.drawing_refused || (event.modifiers.alt && state.paintbrush_edit_selected_paths)",
             "then": [
               {
@@ -26268,6 +26430,16 @@
         ],
         "on_keydown": [
           {
+            "if": "event.key == 'Alt'",
+            "then": [
+              {
+                "set": {
+                  "tool.paintbrush.alt_held": "true"
+                }
+              }
+            ]
+          },
+          {
             "if": "event.key == 'Escape'",
             "then": [
               {
@@ -26278,6 +26450,18 @@
               {
                 "buffer.clear": {
                   "buffer": "paintbrush"
+                }
+              }
+            ]
+          }
+        ],
+        "on_keyup": [
+          {
+            "if": "event.key == 'Alt'",
+            "then": [
+              {
+                "set": {
+                  "tool.paintbrush.alt_held": "false"
                 }
               }
             ]
@@ -26815,6 +26999,9 @@
         },
         "last_y": {
           "default": 0
+        },
+        "has_hovered": {
+          "default": false
         }
       },
       "handlers": {
@@ -26891,6 +27078,11 @@
             "set": {
               "tool.path_eraser.last_y": "event.doc_y"
             }
+          },
+          {
+            "set": {
+              "tool.path_eraser.has_hovered": "true"
+            }
           }
         ],
         "on_mouseup": [
@@ -26920,6 +27112,17 @@
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.path_eraser.has_hovered",
+        "render": {
+          "type": "rect",
+          "x": "(tool.path_eraser.last_x - 2) * active_document.zoom_level + active_document.view_offset_x",
+          "y": "(tool.path_eraser.last_y - 2) * active_document.zoom_level + active_document.view_offset_y",
+          "width": "4 * active_document.zoom_level",
+          "height": "4 * active_document.zoom_level",
+          "style": "stroke: #666666; stroke-width: 1; fill: none;"
+        }
       }
     },
     "pen": {
@@ -26933,8 +27136,19 @@
           "enum": [
             "idle",
             "placing",
-            "dragging"
+            "dragging",
+            "taken",
+            "moving"
           ]
+        },
+        "press_x": {
+          "default": 0
+        },
+        "press_y": {
+          "default": 0
+        },
+        "placed": {
+          "default": false
         },
         "mouse_x": {
           "default": 0
@@ -27027,28 +27241,73 @@
                     "set": {
                       "tool.pen.mode": "'idle'"
                     }
+                  },
+                  {
+                    "set": {
+                      "tool.pen.placed": "false"
+                    }
                   }
                 ],
                 "else": [
                   {
-                    "if": "anchor_buffer_length('pen') == 0",
+                    "if": "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
                     "then": [
                       {
-                        "doc.snapshot": {}
+                        "anchor.take": {
+                          "buffer": "pen",
+                          "x": "event.doc_x",
+                          "y": "event.doc_y",
+                          "radius": "8 / active_document.zoom_level"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.mode": "'taken'"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_x": "event.x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_y": "event.y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.placed": "false"
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "if": "anchor_buffer_length('pen') == 0",
+                        "then": [
+                          {
+                            "doc.snapshot": {}
+                          }
+                        ]
+                      },
+                      {
+                        "anchor.push": {
+                          "buffer": "pen",
+                          "x": "event.doc_x",
+                          "y": "event.doc_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.mode": "'dragging'"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.placed": "true"
+                        }
                       }
                     ]
-                  },
-                  {
-                    "anchor.push": {
-                      "buffer": "pen",
-                      "x": "event.doc_x",
-                      "y": "event.doc_y"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.mode": "'dragging'"
-                    }
                   }
                 ]
               }
@@ -27084,11 +27343,33 @@
                 }
               }
             ]
+          },
+          {
+            "if": "tool.pen.mode == 'taken' and hypot(event.x - tool.pen.press_x, event.y - tool.pen.press_y) > 3",
+            "then": [
+              {
+                "set": {
+                  "tool.pen.mode": "'moving'"
+                }
+              }
+            ]
+          },
+          {
+            "if": "tool.pen.mode == 'moving'",
+            "then": [
+              {
+                "anchor.move_taken": {
+                  "buffer": "pen",
+                  "x": "event.doc_x",
+                  "y": "event.doc_y"
+                }
+              }
+            ]
           }
         ],
         "on_mouseup": [
           {
-            "if": "tool.pen.mode == 'dragging'",
+            "if": "tool.pen.mode != 'idle'",
             "then": [
               {
                 "set": {
@@ -27100,9 +27381,14 @@
         ],
         "on_dblclick": [
           {
-            "anchor.pop": {
-              "buffer": "pen"
-            }
+            "if": "tool.pen.placed",
+            "then": [
+              {
+                "anchor.pop": {
+                  "buffer": "pen"
+                }
+              }
+            ]
           },
           {
             "if": "anchor_buffer_length('pen') >= 2",
@@ -27183,6 +27469,7 @@
           "mouse_x": "tool.pen.mouse_x",
           "mouse_y": "tool.pen.mouse_y",
           "close_radius": "8",
+          "take_radius": "8",
           "placing": "tool.pen.mode == 'placing'",
           "path_color": "#0078FF",
           "preview_color": "#646464",
@@ -29238,6 +29525,15 @@
       "state": {
         "smoothing": {
           "default": false
+        },
+        "hover_x": {
+          "default": 0
+        },
+        "hover_y": {
+          "default": 0
+        },
+        "has_hovered": {
+          "default": false
         }
       },
       "handlers": {
@@ -29273,6 +29569,21 @@
         ],
         "on_mousemove": [
           {
+            "set": {
+              "tool.smooth.hover_x": "event.doc_x"
+            }
+          },
+          {
+            "set": {
+              "tool.smooth.hover_y": "event.doc_y"
+            }
+          },
+          {
+            "set": {
+              "tool.smooth.has_hovered": "true"
+            }
+          },
+          {
             "if": "tool.smooth.smoothing",
             "then": [
               {
@@ -29303,6 +29614,17 @@
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.smooth.has_hovered",
+        "render": {
+          "type": "ellipse",
+          "cx": "tool.smooth.hover_x * active_document.zoom_level + active_document.view_offset_x",
+          "cy": "tool.smooth.hover_y * active_document.zoom_level + active_document.view_offset_y",
+          "rx": "100 * active_document.zoom_level",
+          "ry": "100 * active_document.zoom_level",
+          "style": "stroke: #666666; stroke-width: 1; fill: none;"
+        }
       }
     },
     "star": {

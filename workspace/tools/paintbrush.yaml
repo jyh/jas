@@ -43,9 +43,9 @@ state:
   #                      over all the target's pieces)
   edit_target_path: { default: null }
   edit_entry_idx: { default: 0 }
-  # Latched Option/Alt state. Each mousemove writes event.modifiers.alt
-  # so the overlay render can draw the dashed close-at-release hint
-  # without needing per-frame access to the mouse-event scope.
+  # Latched Option/Alt state. The press, each mousemove and the key itself
+  # write it, so the overlay render can draw the dashed close-at-release hint
+  # as soon as the key goes down.
   alt_held: { default: false }
 
 handlers:
@@ -59,6 +59,7 @@ handlers:
     - "buffer.clear": { buffer: "paintbrush" }
 
   on_mousedown:
+    - set: { tool.paintbrush.alt_held: "event.modifiers.alt" }
     # A locked or a hidden active layer takes no new drawing: the press only
     # says so (specification/TOOLS_DRAWING.md).
     - if: "not active_document.drawing_refused || (event.modifiers.alt && state.paintbrush_edit_selected_paths)"
@@ -124,10 +125,18 @@ handlers:
     - "buffer.clear": { buffer: "paintbrush" }
 
   on_keydown:
+    - if: "event.key == 'Alt'"
+      then:
+        - set: { tool.paintbrush.alt_held: "true" }
     - if: "event.key == 'Escape'"
       then:
         - set: { tool.paintbrush.mode: "'idle'" }
         - "buffer.clear": { buffer: "paintbrush" }
+
+  on_keyup:
+    - if: "event.key == 'Alt'"
+      then:
+        - set: { tool.paintbrush.alt_held: "false" }
 
 # Thin polyline tracking the raw drag — the final committed path is
 # the smoothed fit_curve output, then outlined by the brush at render

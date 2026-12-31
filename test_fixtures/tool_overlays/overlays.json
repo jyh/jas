@@ -1,0 +1,826 @@
+{
+  "_doc": "What a tool draws over the drawing, after some events. The numbers are pixels of the canvas: [x, y, r] in `ink` means that something is drawn at most r away from x, y; in `clear`, that nothing is. The document's `events` are those of test_fixtures/gestures, and `modifier`: a bare Shift, Alt, Control or Meta that goes down or up.",
+  "cases": [
+    {
+      "_doc": "The handles of the first anchor are still seen when the second is placed, and the next curve goes to the pointer.",
+      "name": "pen_shows_the_handles_of_every_anchor",
+      "setup_svg": "empty_layer.svg",
+      "tool": "pen",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 100,
+          "y": 100
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 100,
+          "dragging": true
+        },
+        {
+          "kind": "release",
+          "x": 150,
+          "y": 100
+        },
+        {
+          "kind": "press",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "release",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "move",
+          "x": 300,
+          "y": 100
+        }
+      ],
+      "ink": [
+        [
+          150,
+          100,
+          1
+        ],
+        [
+          50,
+          100,
+          1
+        ],
+        [
+          125,
+          100,
+          1
+        ],
+        [
+          250,
+          150,
+          12
+        ]
+      ],
+      "clear": [
+        [
+          150,
+          150,
+          3
+        ]
+      ]
+    },
+    {
+      "_doc": "Over the handle at 150,100 no next curve is shown, but a ring of 7 pixels round the handle.",
+      "name": "pen_rings_what_a_press_would_take",
+      "setup_svg": "empty_layer.svg",
+      "tool": "pen",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 100,
+          "y": 100
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 100,
+          "dragging": true
+        },
+        {
+          "kind": "release",
+          "x": 150,
+          "y": 100
+        },
+        {
+          "kind": "press",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "release",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "move",
+          "x": 152,
+          "y": 101
+        }
+      ],
+      "ink": [
+        [
+          150,
+          93,
+          1
+        ],
+        [
+          150,
+          107,
+          1
+        ],
+        [
+          157,
+          100,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          176,
+          150,
+          3
+        ],
+        [
+          200,
+          190,
+          2
+        ]
+      ]
+    },
+    {
+      "_doc": "The handle is pulled from 150,100 to 150,150 and the other turns with it, at its own length: to 64.6,64.6.",
+      "name": "pen_shows_a_handle_as_it_is_pulled_again",
+      "setup_svg": "empty_layer.svg",
+      "tool": "pen",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 100,
+          "y": 100
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 100,
+          "dragging": true
+        },
+        {
+          "kind": "release",
+          "x": 150,
+          "y": 100
+        },
+        {
+          "kind": "press",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "release",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "press",
+          "x": 150,
+          "y": 100
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 150,
+          "dragging": true
+        }
+      ],
+      "ink": [
+        [
+          150,
+          150,
+          1
+        ],
+        [
+          64.6,
+          64.6,
+          1
+        ],
+        [
+          125,
+          125,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          50,
+          100,
+          3
+        ],
+        [
+          150,
+          107,
+          2
+        ]
+      ]
+    },
+    {
+      "_doc": "The second of three anchors is held 3 pixels beside its middle and pulled to the left.",
+      "name": "pen_shows_an_anchor_as_it_goes",
+      "setup_svg": "empty_layer.svg",
+      "tool": "pen",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 100,
+          "y": 100
+        },
+        {
+          "kind": "release",
+          "x": 100,
+          "y": 100
+        },
+        {
+          "kind": "press",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "release",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "press",
+          "x": 300,
+          "y": 100
+        },
+        {
+          "kind": "release",
+          "x": 300,
+          "y": 100
+        },
+        {
+          "kind": "press",
+          "x": 203,
+          "y": 200
+        },
+        {
+          "kind": "move",
+          "x": 163,
+          "y": 200,
+          "dragging": true
+        }
+      ],
+      "ink": [
+        [
+          160,
+          200,
+          1
+        ],
+        [
+          130,
+          150,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          200,
+          200,
+          8
+        ],
+        [
+          250,
+          150,
+          8
+        ]
+      ]
+    },
+    {
+      "_doc": "Near the first of three anchors: the ring says that the press closes the path.",
+      "name": "pen_rings_the_first_anchor_before_it_closes",
+      "setup_svg": "empty_layer.svg",
+      "tool": "pen",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 100,
+          "y": 100
+        },
+        {
+          "kind": "release",
+          "x": 100,
+          "y": 100
+        },
+        {
+          "kind": "press",
+          "x": 200,
+          "y": 100
+        },
+        {
+          "kind": "release",
+          "x": 200,
+          "y": 100
+        },
+        {
+          "kind": "press",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "release",
+          "x": 200,
+          "y": 200
+        },
+        {
+          "kind": "move",
+          "x": 103,
+          "y": 100
+        }
+      ],
+      "ink": [
+        [
+          100,
+          93,
+          1
+        ],
+        [
+          107,
+          100,
+          1
+        ],
+        [
+          150,
+          150,
+          12
+        ]
+      ],
+      "clear": [
+        [
+          150,
+          130,
+          6
+        ]
+      ]
+    },
+    {
+      "_doc": "The corner at 30,30 is pulled to 50,30. Both handles are there before the release.",
+      "name": "anchor_point_shows_the_handles_it_pulls",
+      "setup_svg": "corner_path.svg",
+      "tool": "anchor_point",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 30,
+          "y": 30
+        },
+        {
+          "kind": "move",
+          "x": 50,
+          "y": 30,
+          "dragging": true
+        }
+      ],
+      "ink": [
+        [
+          50,
+          30,
+          1
+        ],
+        [
+          10,
+          30,
+          1
+        ],
+        [
+          40,
+          30,
+          1
+        ],
+        [
+          20,
+          30,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          60,
+          30,
+          4
+        ],
+        [
+          30,
+          40,
+          6
+        ]
+      ]
+    },
+    {
+      "_doc": "In a scaled group, at 200 %: the corner is drawn at 120,120 of the page, and the handles 20 to its left and right.",
+      "name": "anchor_point_shows_them_where_they_are_drawn",
+      "setup_svg": "group_scaled_path.svg",
+      "tool": "anchor_point",
+      "view": {
+        "zoom_level": 2.0,
+        "view_offset_x": 10.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 250,
+          "y": 240
+        },
+        {
+          "kind": "move",
+          "x": 290,
+          "y": 240,
+          "dragging": true
+        }
+      ],
+      "ink": [
+        [
+          290,
+          240,
+          1
+        ],
+        [
+          210,
+          240,
+          1
+        ],
+        [
+          270,
+          240,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          250,
+          255,
+          6
+        ],
+        [
+          310,
+          240,
+          5
+        ]
+      ]
+    },
+    {
+      "_doc": "Over the corner, with no button down.",
+      "name": "anchor_point_without_a_press_shows_none",
+      "setup_svg": "corner_path.svg",
+      "tool": "anchor_point",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "move",
+          "x": 30,
+          "y": 30
+        }
+      ],
+      "ink": [],
+      "clear": [
+        [
+          50,
+          30,
+          2
+        ],
+        [
+          10,
+          30,
+          2
+        ],
+        [
+          30,
+          30,
+          5
+        ]
+      ]
+    },
+    {
+      "_doc": "At 800 % the box that reaches 2 points round the pointer is 32 pixels wide.",
+      "name": "path_eraser_shows_its_box",
+      "setup_svg": "corner_path.svg",
+      "tool": "path_eraser",
+      "view": {
+        "zoom_level": 8.0,
+        "view_offset_x": 20.0,
+        "view_offset_y": 30.0
+      },
+      "events": [
+        {
+          "kind": "move",
+          "x": 100,
+          "y": 60
+        }
+      ],
+      "ink": [
+        [
+          84,
+          44,
+          1
+        ],
+        [
+          116,
+          44,
+          1
+        ],
+        [
+          84,
+          76,
+          1
+        ],
+        [
+          116,
+          76,
+          1
+        ],
+        [
+          100,
+          44,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          100,
+          60,
+          14
+        ],
+        [
+          122,
+          60,
+          4
+        ]
+      ]
+    },
+    {
+      "_doc": "While the button is down too.",
+      "name": "path_eraser_box_follows_the_drag",
+      "setup_svg": "corner_path.svg",
+      "tool": "path_eraser",
+      "view": {
+        "zoom_level": 4.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 20,
+          "y": 200
+        },
+        {
+          "kind": "move",
+          "x": 60,
+          "y": 220,
+          "dragging": true
+        }
+      ],
+      "ink": [
+        [
+          52,
+          212,
+          1
+        ],
+        [
+          68,
+          228,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          20,
+          200,
+          20
+        ]
+      ]
+    },
+    {
+      "_doc": "At 50 % the 100 points are 50 pixels.",
+      "name": "smooth_shows_its_reach",
+      "setup_svg": "corner_path.svg",
+      "tool": "smooth",
+      "view": {
+        "zoom_level": 0.5,
+        "view_offset_x": 7.0,
+        "view_offset_y": 9.0
+      },
+      "events": [
+        {
+          "kind": "move",
+          "x": 100,
+          "y": 80
+        }
+      ],
+      "ink": [
+        [
+          150,
+          80,
+          1
+        ],
+        [
+          50,
+          80,
+          1
+        ],
+        [
+          100,
+          130,
+          1
+        ],
+        [
+          100,
+          30,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          100,
+          80,
+          44
+        ],
+        [
+          160,
+          80,
+          8
+        ]
+      ]
+    },
+    {
+      "_doc": "A stroke right and down, without Alt.",
+      "name": "paintbrush_without_alt_has_no_closing_line",
+      "setup_svg": "empty_layer.svg",
+      "tool": "paintbrush",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 50,
+          "y": 50
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 50,
+          "dragging": true
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 150,
+          "dragging": true
+        }
+      ],
+      "ink": [
+        [
+          100,
+          50,
+          1
+        ],
+        [
+          150,
+          100,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          100,
+          100,
+          10
+        ]
+      ]
+    },
+    {
+      "_doc": "Alt goes down and the pointer stands still: the line back to the start is there.",
+      "name": "paintbrush_alt_closes_the_picture_at_the_key",
+      "setup_svg": "empty_layer.svg",
+      "tool": "paintbrush",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 50,
+          "y": 50
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 50,
+          "dragging": true
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 150,
+          "dragging": true
+        },
+        {
+          "kind": "modifier",
+          "key": "Alt",
+          "down": true
+        }
+      ],
+      "ink": [
+        [
+          100,
+          50,
+          1
+        ],
+        [
+          100,
+          100,
+          6
+        ]
+      ],
+      "clear": []
+    },
+    {
+      "_doc": "Alt goes up again, and the line is gone.",
+      "name": "paintbrush_alt_up_opens_the_picture_at_the_key",
+      "setup_svg": "empty_layer.svg",
+      "tool": "paintbrush",
+      "view": {
+        "zoom_level": 1.0,
+        "view_offset_x": 0.0,
+        "view_offset_y": 0.0
+      },
+      "events": [
+        {
+          "kind": "press",
+          "x": 50,
+          "y": 50
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 50,
+          "dragging": true
+        },
+        {
+          "kind": "move",
+          "x": 150,
+          "y": 150,
+          "dragging": true,
+          "alt": true
+        },
+        {
+          "kind": "modifier",
+          "key": "Alt",
+          "down": false
+        }
+      ],
+      "ink": [
+        [
+          100,
+          50,
+          1
+        ]
+      ],
+      "clear": [
+        [
+          100,
+          100,
+          10
+        ]
+      ]
+    }
+  ]
+}

@@ -3683,7 +3683,7 @@ public func pathHandlePositions(_ d: [PathCommand], anchorIdx: Int)
 }
 
 /// Rotate the opposite handle to be collinear, preserving its distance from the anchor.
-private func reflectHandleKeepDistance(ax: Double, ay: Double,
+func reflectHandleKeepDistance(ax: Double, ay: Double,
                                        nhx: Double, nhy: Double,
                                        oppHx: Double, oppHy: Double) -> (Double, Double) {
     let dnx = nhx - ax, dny = nhy - ay

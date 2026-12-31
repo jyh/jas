@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 800 400" width="800" height="400">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <path id="circle" d="M200 100 C255.2285 100 300 144.7715 300 200 C300 255.2285 255.2285 300 200 300 C144.7715 300 100 255.2285 100 200 C100 144.7715 144.7715 100 200 100 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="square" d="M400 100 L500 100 L500 200 L400 200 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="open" d="M600 100 L700 100 L700 200 L600 200" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+  </g>
+</svg>

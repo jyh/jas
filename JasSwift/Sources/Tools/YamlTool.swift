@@ -580,6 +580,15 @@ final class YamlTool: CanvasTool {
         return true
     }
 
+    func onModifierKey(_ ctx: ToolContext, _ key: String, down: Bool, _ mods: KeyMods) {
+        if down {
+            _ = onKeyEvent(ctx, key, mods)
+        } else if !spec.handler("on_keyup").isEmpty {
+            dispatch("on_keyup", payload: ["type": "keyup", "key": key], model: ctx.model)
+            ctx.requestUpdate()
+        }
+    }
+
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
         if spec.overlay.isEmpty { return }
         // What the app holds NOW: the paint on top may have changed since the last event.
@@ -640,6 +649,8 @@ final class YamlTool: CanvasTool {
                                           model: ctx.model)
             case "gradient_handles":
                 drawGradientHandles(cgCtx, evalCtx, model: ctx.model)
+            case "anchor_point_handles":
+                drawAnchorPointHandles(cgCtx, evalCtx, model: ctx.model)
             case "gradient_line":
                 let at = { (k: String) in evalOverlayNumber(render[k], evalCtx) }
                 strokeCased(cgCtx, [CGPoint(x: at("x1"), y: at("y1")), CGPoint(x: at("x2"), y: at("y2"))])
@@ -1199,9 +1210,10 @@ private func drawBufferPolygonOverlay(
 }
 
 /// Render the Pen tool's in-progress path: the committed curve
-/// through placed anchors, handle markers on the last anchor, and
+/// through placed anchors, the handles of every smooth anchor, and
 /// a dashed preview curve from the last anchor to the current
-/// cursor (only when not actively dragging).
+/// cursor (only when not actively dragging). Twin of Rust
+/// `draw_pen_overlay`.
 private func drawPenOverlay(
     _ cgCtx: CGContext, _ spec: [String: Any], _ ctx: [String: Any],
     model: Model
@@ -1251,69 +1263,119 @@ private func drawPenOverlay(
         ?? CGColor(srgbRed: 1, green: 0.47, blue: 0, alpha: 1)
     let anchorMarker = (spec["anchor_marker"] as? String) ?? "dot"
 
-    cgCtx.setStrokeColor(pathColor)
-    cgCtx.setLineWidth(1)
+    let nearStart = placing && anchors.count >= 2
+        && hypot(mouseX - anchors[0].x, mouseY - anchors[0].y) <= closeR
+    // What a press here would take hold of.
+    let wouldTake = placing && !nearStart && z > 0
+        ? anchorBuffersHit(name, (mouseX - ox) / z, (mouseY - oy) / z,
+                           evalOverlayNumber(spec["take_radius"], ctx) / z)
+        : nil
+    func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x, y: y) }
+    func disc(_ x: Double, _ y: Double, _ r: Double) -> CGRect {
+        CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)
+    }
 
     // Committed curve: MoveTo(first) + CurveTo(...) through pairs.
+    cgCtx.setStrokeColor(pathColor)
+    cgCtx.setLineWidth(1)
     if anchors.count >= 2 {
-        cgCtx.move(to: CGPoint(x: anchors[0].x, y: anchors[0].y))
-        for i in 1..<anchors.count {
-            let prev = anchors[i - 1]
-            let curr = anchors[i]
-            cgCtx.addCurve(
-                to: CGPoint(x: curr.x, y: curr.y),
-                control1: CGPoint(x: prev.hxOut, y: prev.hyOut),
-                control2: CGPoint(x: curr.hxIn, y: curr.hyIn)
-            )
+        cgCtx.move(to: at(anchors[0].x, anchors[0].y))
+        for (prev, curr) in zip(anchors, anchors.dropFirst()) {
+            cgCtx.addCurve(to: at(curr.x, curr.y),
+                           control1: at(prev.hxOut, prev.hyOut),
+                           control2: at(curr.hxIn, curr.hyIn))
         }
         cgCtx.strokePath()
     }
 
-    // Anchor markers: "dot" → filled circle (radius 4) in anchor_color;
-    // "square" → filled square. Canonical is "dot".
-    cgCtx.setFillColor(anchorColor)
-    for a in anchors {
-        if anchorMarker == "square" {
-            cgCtx.fill(CGRect(x: a.x - 3, y: a.y - 3,
-                              width: 6, height: 6))
-        } else {
-            cgCtx.fillEllipse(in: CGRect(x: a.x - 4, y: a.y - 4,
-                                          width: 8, height: 8))
-        }
-    }
-
-    // Handle bar + handle dot for the last anchor (when smooth), in
-    // handle_color.
-    if let last = anchors.last, last.smooth {
-        cgCtx.setStrokeColor(handleColor)
-        cgCtx.setFillColor(handleColor)
-        cgCtx.move(to: CGPoint(x: last.hxIn, y: last.hyIn))
-        cgCtx.addLine(to: CGPoint(x: last.hxOut, y: last.hyOut))
-        cgCtx.strokePath()
-        cgCtx.fillEllipse(in: CGRect(x: last.hxOut - 2, y: last.hyOut - 2,
-                                      width: 4, height: 4))
-    }
-
-    // Preview curve: dashed segment from last anchor to cursor when
-    // placing the next anchor (not during an active handle drag).
-    if placing, let last = anchors.last {
+    // The curve that the next press would make, dashed: to the pointer, or to
+    // the first anchor when the press would close the path.
+    if placing && wouldTake == nil, let last = anchors.last {
         cgCtx.setStrokeColor(previewColor)
-        cgCtx.setLineDash(phase: 0, lengths: [3, 3])
-        cgCtx.move(to: CGPoint(x: last.x, y: last.y))
-        cgCtx.addLine(to: CGPoint(x: mouseX, y: mouseY))
+        cgCtx.setLineDash(phase: 0, lengths: [4, 4])
+        cgCtx.move(to: at(last.x, last.y))
+        if nearStart {
+            let first = anchors[0]
+            cgCtx.addCurve(to: at(first.x, first.y), control1: at(last.hxOut, last.hyOut),
+                           control2: at(first.hxIn, first.hyIn))
+        } else {
+            cgCtx.addCurve(to: at(mouseX, mouseY), control1: at(last.hxOut, last.hyOut),
+                           control2: at(mouseX, mouseY))
+        }
         cgCtx.strokePath()
         cgCtx.setLineDash(phase: 0, lengths: [])
     }
 
-    // Close-hit circle on the first anchor when within reach.
-    if anchors.count >= 2, placing, let first = anchors.first {
-        let dx = mouseX - first.x, dy = mouseY - first.y
-        if (dx * dx + dy * dy).squareRoot() < closeR {
-            cgCtx.setStrokeColor(closeHitColor)
-            cgCtx.strokeEllipse(in: CGRect(
-                x: first.x - closeR, y: first.y - closeR,
-                width: closeR * 2, height: closeR * 2))
+    // The handles of every smooth anchor, and the anchors: "dot" → a filled
+    // circle, "square" → a filled square.
+    for a in anchors {
+        if a.smooth {
+            cgCtx.setStrokeColor(handleColor)
+            cgCtx.move(to: at(a.hxIn, a.hyIn))
+            cgCtx.addLine(to: at(a.hxOut, a.hyOut))
+            cgCtx.strokePath()
+            cgCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            for h in [disc(a.hxIn, a.hyIn, 3), disc(a.hxOut, a.hyOut, 3)] {
+                cgCtx.fillEllipse(in: h)
+                cgCtx.strokeEllipse(in: h)
+            }
         }
+        cgCtx.setFillColor(anchorColor)
+        if anchorMarker == "square" {
+            cgCtx.fill(disc(a.x, a.y, 5))
+        } else {
+            cgCtx.fillEllipse(in: disc(a.x, a.y, 4))
+        }
+    }
+
+    // A ring round the first anchor when a press closes the path, and a
+    // thinner one round what a press would take hold of.
+    if nearStart {
+        cgCtx.setStrokeColor(closeHitColor)
+        cgCtx.setLineWidth(2)
+        cgCtx.strokeEllipse(in: disc(anchors[0].x, anchors[0].y, 7))
+        cgCtx.setLineWidth(1)
+    }
+    if let (i, part) = wouldTake {
+        let a = anchors[i]
+        cgCtx.setStrokeColor(anchorColor)
+        switch part {
+        case .anchor: cgCtx.strokeEllipse(in: disc(a.x, a.y, 7))
+        case .handleIn: cgCtx.strokeEllipse(in: disc(a.hxIn, a.hyIn, 7))
+        case .handleOut: cgCtx.strokeEllipse(in: disc(a.hxOut, a.hyOut, 7))
+        }
+    }
+}
+
+/// The handles of the anchor that the Anchor Point tool holds
+/// (`tool.anchor_point.hit_path`, `hit_anchor_idx`), where they are drawn: a
+/// line from the anchor to each and a white circle. Twin of Rust
+/// `draw_anchor_point_handles`.
+private func drawAnchorPointHandles(_ cgCtx: CGContext, _ ctx: [String: Any], model: Model) {
+    guard let state = (ctx["tool"] as? [String: Any])?["anchor_point"] as? [String: Any],
+          let path = decodePath(state["hit_path"]),
+          case .path(let pe) = model.document.getElement(path) else { return }
+    let index = jsonInt(state["hit_anchor_idx"]) ?? 0
+    let anchors = Element.path(pe).controlPointPositions
+    guard anchors.indices.contains(index) else { return }
+    let frame = accumulatedTransform(model.document, path, includeOwn: true)
+    func onScreen(_ p: (Double, Double)) -> CGPoint {
+        let q = frame.map { $0.applyPoint(p.0, p.1) } ?? p
+        return CGPoint(x: q.0 * model.zoomLevel + model.viewOffsetX,
+                       y: q.1 * model.zoomLevel + model.viewOffsetY)
+    }
+    let anchor = onScreen(anchors[index])
+    let (hIn, hOut) = pathHandlePositions(pe.d, anchorIdx: index)
+    cgCtx.setStrokeColor(CGColor(srgbRed: 0, green: 0.47, blue: 1, alpha: 1))
+    cgCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    cgCtx.setLineWidth(1)
+    for h in [hIn, hOut].compactMap({ $0 }).map(onScreen) {
+        cgCtx.move(to: anchor)
+        cgCtx.addLine(to: h)
+        cgCtx.strokePath()
+        let circle = CGRect(x: h.x - 3, y: h.y - 3, width: 6, height: 6)
+        cgCtx.fillEllipse(in: circle)
+        cgCtx.strokeEllipse(in: circle)
     }
 }
 

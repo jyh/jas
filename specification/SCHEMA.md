@@ -218,7 +218,7 @@ In all but the last two, something that is no list gives null; so does an `f` th
 | Function | Elsewhere |
 |---|---|
 | `hit_test(x, y)`, `hit_test(x, y, root)`, `hit_test_deep(x, y)`, `hit_test_deep(x, y, include_locked)` | null |
-| `is_group(p)`, `selection_contains(p)`, `anchor_buffer_close_hit(name, x, y, r)` | false |
+| `is_group(p)`, `selection_contains(p)`, `anchor_buffer_close_hit(name, x, y, r)`, `anchor_buffer_hit(name, x, y, r)` | false |
 | `selection_empty()` | true |
 | `buffer_length(name)`, `anchor_buffer_length(name)` | 0 |
 

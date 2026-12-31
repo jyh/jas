@@ -687,6 +687,7 @@ impl CanvasTool for YamlTool {
                 "gradient_handles" => {
                     draw_gradient_handles(ctx, &eval_ctx, model);
                 }
+                "anchor_point_handles" => draw_anchor_point_handles(ctx, &eval_ctx, model),
                 "gradient_line" => {
                     let at = |k: &str| eval_number_field(&eval_ctx, render.get(k));
                     draw_cased(ctx, &[(at("x1"), at("y1")), (at("x2"), at("y2"))], false, &[]);
@@ -1715,11 +1716,50 @@ fn draw_partial_selection_overlay(
     }
 }
 
+/// The handles of the anchor that the Anchor Point tool holds
+/// (`tool.anchor_point.hit_path`, `hit_anchor_idx`), where they are drawn: a
+/// line from the anchor to each and a white circle, as the Partial Selection
+/// tool has them.
+fn draw_anchor_point_handles(ctx: &mut OverlayCtx, eval_ctx: &serde_json::Value, model: &Model) {
+    use crate::geometry::element::{control_points, path_handle_positions, Element};
+    let Some(state) = eval_ctx.pointer("/tool/anchor_point") else { return };
+    let Some(path) = state.pointer("/hit_path/__path__").and_then(|v| v.as_array()).map(|a| {
+        a.iter().filter_map(|n| n.as_u64()).map(|n| n as usize).collect::<Vec<usize>>()
+    }) else { return };
+    let index = state.get("hit_anchor_idx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let doc = model.document();
+    let Some(elem @ Element::Path(pe)) = doc.get_element(&path) else { return };
+    let Some(&anchor) = control_points(elem).get(index) else { return };
+    let frame = crate::document::evaluated_bounds::accumulated_transform(doc, &path, true);
+    let on_screen = |p: (f64, f64)| {
+        let (x, y) = frame.map_or(p, |t| t.apply_point(p.0, p.1));
+        (x * model.zoom_level + model.view_offset_x, y * model.zoom_level + model.view_offset_y)
+    };
+    let (ax, ay) = on_screen(anchor);
+    let (h_in, h_out) = path_handle_positions(&pe.d, index);
+    ctx.set_stroke_style_str("rgb(0,120,255)");
+    ctx.set_fill_style_str("white");
+    ctx.set_line_width(1.0);
+    for h in [h_in, h_out].into_iter().flatten() {
+        let (hx, hy) = on_screen(h);
+        ctx.begin_path();
+        ctx.move_to(ax, ay);
+        ctx.line_to(hx, hy);
+        ctx.stroke();
+        ctx.begin_path();
+        ctx.arc(hx, hy, 3.0, 0.0, std::f64::consts::TAU);
+        ctx.fill();
+        ctx.stroke();
+    }
+}
+
 /// Draw the Pen tool's in-progress overlay. Fields:
 ///   buffer: <anchor-buffer name>
 ///   mouse_x, mouse_y: current cursor (for the preview curve)
 ///   close_radius: px within which the cursor shows the close
 ///                 indicator (also decides the close-hit test)
+///   take_radius: px within which a press takes hold of a handle or an
+///                anchor: that mark gets a ring, and no preview curve
 ///   placing: bool — true when not currently dragging a handle,
 ///            which is when the preview curve is drawn
 ///
@@ -1782,6 +1822,15 @@ fn draw_pen_overlay(
         Some(serde_json::Value::Bool(b)) => *b,
         _ => false,
     };
+    let near_start = placing && anchors.len() >= 2
+        && (mouse_x - anchors[0].x).hypot(mouse_y - anchors[0].y) <= close_radius;
+    // What a press here would take hold of.
+    let would_take = if placing && !near_start && z > 0.0 {
+        crate::interpreter::anchor_buffers::hit(
+            name, mouse_x_doc, mouse_y_doc, eval_number_field(eval_ctx, render.get("take_radius")) / z)
+    } else {
+        None
+    };
 
     // Overlay styling read from the bundle spec (pen.yaml overlay.render),
     // same string-param pattern as the `buffer` read above. Defensive
@@ -1832,11 +1881,9 @@ fn draw_pen_overlay(
     // 2. Preview curve from last anchor to mouse. Only when we're
     //    not dragging the last anchor's handle — during drag, the
     //    live-updating last anchor's handles already show the shape.
-    if placing {
+    if placing && would_take.is_none() {
         let last = anchors.last().unwrap();
         let first = &anchors[0];
-        let near_start = anchors.len() >= 2
-            && (mouse_x - first.x).hypot(mouse_y - first.y) <= close_radius;
 
         ctx.set_stroke_style_str(preview_color);
         ctx.set_line_width(1.0);
@@ -1916,18 +1963,32 @@ fn draw_pen_overlay(
 
     // 5. Close indicator: ring around the first anchor when the cursor
     //    is within close_radius of it (close_hit_color from the spec).
-    if anchors.len() >= 2 {
+    if near_start {
         let first = &anchors[0];
-        if (mouse_x - first.x).hypot(mouse_y - first.y) <= close_radius {
-            ctx.set_stroke_style_str(close_hit_color);
-            ctx.set_line_width(2.0);
-            ctx.begin_path();
-            ctx.arc(
-                first.x, first.y, anchor_half + 2.0,
-                0.0, std::f64::consts::TAU,
-            );
-            ctx.stroke();
-        }
+        ctx.set_stroke_style_str(close_hit_color);
+        ctx.set_line_width(2.0);
+        ctx.begin_path();
+        ctx.arc(
+            first.x, first.y, anchor_half + 2.0,
+            0.0, std::f64::consts::TAU,
+        );
+        ctx.stroke();
+    }
+    // 6. The same ring, thinner and in the marks' own color, round what a
+    //    press would take hold of.
+    if let Some((i, part)) = would_take {
+        use crate::interpreter::anchor_buffers::Part;
+        let a = &anchors[i];
+        let (x, y) = match part {
+            Part::Anchor => (a.x, a.y),
+            Part::In => (a.hx_in, a.hy_in),
+            Part::Out => (a.hx_out, a.hy_out),
+        };
+        ctx.set_stroke_style_str(anchor_color);
+        ctx.set_line_width(1.0);
+        ctx.begin_path();
+        ctx.arc(x, y, anchor_half + 2.0, 0.0, std::f64::consts::TAU);
+        ctx.stroke();
     }
 }
 

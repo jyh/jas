@@ -1289,6 +1289,25 @@ fn run_one<'h>(
         return;
     }
 
+    // anchor.take: { buffer: <name>, x: <expr>, y: <expr>, radius: <expr> }
+    //   Hold the handle or the anchor there (Pen).
+    // anchor.move_taken: { buffer: <name>, x: <expr>, y: <expr> }
+    //   What is held follows the pointer.
+    if let Some(serde_json::Value::Object(a)) = effect.get("anchor.take") {
+        if let Some(name) = a.get("buffer").and_then(|v| v.as_str()) {
+            let at = |k: &str| eval_number(a.get(k), store, ctx);
+            super::anchor_buffers::take(name, at("x"), at("y"), at("radius"));
+        }
+        return;
+    }
+    if let Some(serde_json::Value::Object(a)) = effect.get("anchor.move_taken") {
+        if let Some(name) = a.get("buffer").and_then(|v| v.as_str()) {
+            let at = |k: &str| eval_number(a.get(k), store, ctx);
+            super::anchor_buffers::move_taken(name, at("x"), at("y"));
+        }
+        return;
+    }
+
     // anchor.clear: { buffer: <name> }
     if let Some(serde_json::Value::Object(ac)) = effect.get("anchor.clear") {
         if let Some(name) = ac.get("buffer").and_then(|v| v.as_str()) {
@@ -6124,13 +6143,19 @@ fn path_paintbrush_edit_commit(
         return; // degenerate range
     }
 
+    // A closed piece has two ways round: the drag goes along one of them.
+    let over_start = piece.runs_over_start(lo, hi, &drag_points);
     // A drag that went against the path's flow is turned round, so the splice
     // matches it.
     let mut through = drag_points;
-    if exit_idx < entry_idx {
+    if (exit_idx < entry_idx) != over_start {
         through.reverse();
     }
-    pieces[k].cmds = piece.refit((lo, hi), through, fit_error, place, back);
+    pieces[k].cmds = if over_start {
+        piece.refit_over_start((lo, hi), through, fit_error, place, back)
+    } else {
+        piece.refit((lo, hi), through, fit_error, place, back)
+    };
     let new_cmds: Vec<PathCommand> = pieces.into_iter().flat_map(|piece| piece.cmds).collect();
 
     // Struct update, not a field list: only `d` changes (Ship of Theseus law,

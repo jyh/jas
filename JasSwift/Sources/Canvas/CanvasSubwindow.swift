@@ -4920,6 +4920,15 @@ class CanvasNSView: NSView {
 
     override func flagsChanged(with event: NSEvent) {
         super.flagsChanged(with: event)
+        let flags = event.modifierFlags
+        // The key itself, also in the middle of a drag, so that what it changes
+        // in the picture is seen before the pointer moves again.
+        if let ctx = toolContext, let (key, down) = modifierKeyChange(keyCode: event.keyCode, flags: flags) {
+            activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+            activeTool.onModifierKey(ctx, key, down: down, KeyMods(
+                shift: flags.contains(.shift), ctrl: flags.contains(.control),
+                alt: flags.contains(.option), cmd: flags.contains(.command)))
+        }
         guard let ctx = toolContext, !isPointerDragging,
               let pt = lastMouseLocationInView, bounds.contains(pt) else {
             refreshCursorIfNeeded()

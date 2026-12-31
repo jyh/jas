@@ -64,13 +64,8 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 50 | Shift keeps a polygon or a star upright; the arrow keys change its points while it is drawn | neither; five points each | POLYGON_TOOL.md, STAR_TOOL.md |
 | 51 | The radius of the rounded rectangle and the shape of the star can be set | they are fixed | RECT_TOOL.md, STAR_TOOL.md |
 | 52 | The line tool shows a dashed line while it is dragged | a solid one | LINE_TOOL.md |
-| 53 | **Pen:** a handle placed earlier can be dragged again while the path is drawn | not until it is done | PEN_TOOL.md |
-| 54 | **Anchor Point:** the handles are seen while they are pulled | at the release | ANCHOR_POINT_TOOLS.md |
 | 55 | **Paintbrush, Blob Brush:** the pressure, tilt and bearing of a stylus | these choices act like a fixed value | PAINTBRUSH_TOOL.md, BLOB_BRUSH_TOOL.md |
-| 56 | Redrawing across the start of a closed path replaces the shorter of the two ways round | the way that does not cross the start | PAINTBRUSH_TOOL.md |
-| 57 | Alt acts on the picture at once in the Paintbrush and the Artboard tool | at the next move of the pointer | PAINTBRUSH_TOOL.md, ARTBOARD_TOOL.md |
 | 58 | An eraser for elements of every kind | the Blob Brush erases only its own blobs, the Path Eraser cuts lines | BLOB_BRUSH_TOOL.md |
-| 59 | A circle that shows the reach of the Path Eraser and the Smooth tool | none | PATH_ERASER_TOOL.md, `TOOLS.md` at the root |
 | 60 | A **Width tool**, which pulls a stroke wider or narrower at a point | the profiles in the Stroke panel only | WIDTH_TOOL.md |
 | 61 | A **Touch Type tool**, which moves, scales and turns single letters | none | CHARACTER.md, `TOOLS.md` at the root |
 | 62 | A **Vertical Type tool** | none | CHARACTER.md |

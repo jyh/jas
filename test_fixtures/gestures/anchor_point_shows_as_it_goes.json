@@ -1,0 +1,123 @@
+[
+  {
+    "_doc": "A handle is pulled out of the corner at 30,30 and pushed back to where the press was. The path is as it was, and there is nothing to undo.",
+    "name": "anchor_point_corner_out_and_back",
+    "setup_svg": "corner_path.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 30
+      },
+      {
+        "kind": "move",
+        "x": 50,
+        "y": 30,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 30,
+        "y": 30,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 30,
+        "y": 30
+      }
+    ],
+    "expected_json": "anchor_point_corner_out_and_back_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "Escape after the handles have been seen: the path is as it was, and what the pointer does until the release changes nothing.",
+    "name": "anchor_point_escape_after_a_move",
+    "setup_svg": "corner_path.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 30
+      },
+      {
+        "kind": "move",
+        "x": 50,
+        "y": 30,
+        "dragging": true
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 60
+      }
+    ],
+    "expected_json": "anchor_point_escape_after_a_move_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "The same corner pulled by way of three other places to 50,30: only the release counts, and the drag is one step.",
+    "name": "anchor_point_many_moves_do_not_add_up",
+    "setup_svg": "corner_path.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 30
+      },
+      {
+        "kind": "move",
+        "x": 35,
+        "y": 10,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 70,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 55,
+        "y": 31,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 50,
+        "y": 30,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 50,
+        "y": 30
+      }
+    ],
+    "expected_json": "anchor_point_many_moves_do_not_add_up_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

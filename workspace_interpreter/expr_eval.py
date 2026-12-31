@@ -1031,6 +1031,15 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
             return Value.number(0)
         return Value.number(anchor_buffers.length(v.value))
 
+    if name == "anchor_buffer_hit":
+        if len(node.args) != 4:
+            return Value.bool_(False)
+        from workspace_interpreter import anchor_buffers
+        vn, *numbers = (eval_node(a, ctx) for a in node.args)
+        if vn.type != ValueType.STRING or any(v.type != ValueType.NUMBER for v in numbers):
+            return Value.bool_(False)
+        return Value.bool_(anchor_buffers.hit(vn.value, *(v.value for v in numbers)))
+
     if name == "anchor_buffer_close_hit":
         if len(node.args) != 4:
             return Value.bool_(False)

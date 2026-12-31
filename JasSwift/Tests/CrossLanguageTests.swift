@@ -5315,6 +5315,9 @@ private let gestureFixtures = [
     "anchor_point_drag_corner_to_smooth.json",
     "anchor_point_drag_corner_to_smooth_in_scaled_group.json",
     "anchor_point_press_smooth_collapses.json",
+    "anchor_point_shows_as_it_goes.json",
+    "pen_holds_what_was_placed.json",
+    "paintbrush_edit_over_the_start.json",
     "smooth_zigzag.json",
     "smooth_zigzag_in_scaled_group.json",
     // A path of several pieces, each refitted by itself (row 837).

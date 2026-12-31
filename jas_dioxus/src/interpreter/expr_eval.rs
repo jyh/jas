@@ -1432,6 +1432,21 @@ fn eval_func(
             Value::Number(super::anchor_buffers::length(&name) as f64)
         }
 
+        // anchor_buffer_hit("<name>", x, y, radius) -> bool
+        // Whether a handle or an anchor of the buffer lies within `radius`
+        // of (x, y): what a press of the Pen takes hold of.
+        "anchor_buffer_hit" => {
+            if args.len() != 4 {
+                return Value::Bool(false);
+            }
+            let mut v = args.iter().map(|a| eval_inner(a, ctx, scope, store_cb));
+            match (v.next(), v.next(), v.next(), v.next()) {
+                (Some(Value::Str(name)), Some(Value::Number(x)), Some(Value::Number(y)), Some(Value::Number(r))) =>
+                    Value::Bool(super::anchor_buffers::hit(&name, x, y, r).is_some()),
+                _ => Value::Bool(false),
+            }
+        }
+
         // anchor_buffer_close_hit("<name>", x, y, radius) -> bool
         // True when the buffer has >= 2 anchors and (x, y) lies
         // within `radius` pixels of the first anchor. Used by Pen's

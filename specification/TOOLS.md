@@ -67,7 +67,7 @@ The functions that only a tool has:
 | `is_group(p)` | true only for an element of type `group`; a layer is none |
 | `selection_contains(p)` | true when exactly this path has an entry, whole or partial; an entry of its group does not count |
 | `selection_empty()` | true when nothing is selected |
-| `buffer_length`, `anchor_buffer_length`, `anchor_buffer_close_hit` | TOOLS_DRAWING.md |
+| `buffer_length`, `anchor_buffer_length`, `anchor_buffer_close_hit`, `anchor_buffer_hit` | TOOLS_DRAWING.md |
 
 ### Effects and dialogs in a tool
 
@@ -169,7 +169,8 @@ On the page the browser shows for `open_hand` `grab`, for `arrow` `default`, for
 | `gradient_handles` | see *The Gradient tool* |
 | `gradient_line` | a line, white 3 px under blue 1 px |
 | `cursor_color_chip` | a square of 12 px whose corner lies 12 px right of and below the pointer, in the sampled fill; without a fill white with a red (`#ff0000`) diagonal of 1.5 px from the lower left to the upper right. Its outline of 1 px has the sampled stroke's colour, or `#888888` |
-| `pen_overlay` | for the anchors in `buffer`: the curves between them, 1 px in `path_color`; while `placing`, the next curve to the pointer, 1 px in `preview_color`, dashed 4 4 (to the first anchor when the pointer is within `close_radius` pixels of it); for each smooth anchor the line between its handles and white circles of radius 3 in `handle_color`; each anchor as a square of 10 px, or with `anchor_marker` `dot` a dot of radius 4, in `anchor_color`; and when the pointer is within `close_radius` of the first of two or more anchors, a ring of radius 7, 2 px, in `close_hit_color` |
+| `pen_overlay` | for the anchors in `buffer`: the curves between them, 1 px in `path_color`; while `placing`, the next curve to the pointer, 1 px in `preview_color`, dashed 4 4 (to the first anchor when the pointer is within `close_radius` pixels of it); for each smooth anchor the line between its handles and white circles of radius 3 in `handle_color`; each anchor as a square of 10 px, or with `anchor_marker` `dot` a dot of radius 4, in `anchor_color`; and when the pointer is within `close_radius` of the first of two or more anchors, a ring of radius 7, 2 px, in `close_hit_color`. With `take_radius`, while `placing` and not at that first anchor: the same ring round the handle or anchor within `take_radius` pixels that a press would take, in place of the next curve |
+| `anchor_point_handles` | for the anchor that the Anchor Point tool holds: a 1 px blue line from it to each handle that stands off it, and there a white circle of radius 3 with a 1 px blue outline |
 | `oval_cursor` | the brush's tip at the pointer: an oval with the radii `default_size`/2 and `default_size`·`default_roundness`/200, both times the zoom and with 1 as the least size and roundness, turned by `default_angle`; 1 px in `stroke_color`, dashed 4 4 when `dashed`; and a cross with arms of 3 px. With two or more points in `buffer` also the tip at each point: in `mode` `painting` filled with opacity 0.3, in `erasing` as an outline dashed 3 3 |
 
 ## Distances
@@ -373,6 +374,8 @@ No element changes. The old box is x, y, w, h; c is the pointer. Sides are at le
 | Alt | the middle stays; the half sides are \|c − middle\| in x and in y | the opposite side goes the other way; the half is \|c − middle\| on this axis, the other axis stays |
 | Shift | the opposite corner stays, w : h too. With ex, ey the distances of c from it, at least 1: when ex/w > ey/h the width is ex, else the height is ey | the size on this axis as with nothing; the other in the old ratio, about the middle of the cross axis |
 | both | as Shift, with the middle fixed and doubled distances | as Shift, with the middle fixed |
+
+Alt counts as soon as the key goes down or up, also while the pointer rests; Shift counts from the next move.
 
 At the release the box becomes whole: width and height are rounded. A start (left or top) that has not moved is rounded for itself. If the start moved and the end did not, the start is the rounded end less the size. If both moved, the start is rounded and the size is twice the distance from there to the middle, rounded. So **an axis that nobody touched is rounded as well.**
 

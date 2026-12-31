@@ -1,6 +1,7 @@
 # Anchor Point (Convert Anchor Point) tool.
 #
-# Three interactions, all committed on mouseup:
+# Three interactions. The path shows what a release here would give, and the
+# anchor's handles, while the button is down; the whole drag is one step:
 #   - Click on a smooth anchor → convert to corner (collapse handles).
 #   - Drag from a corner anchor, or from a smooth one → smooth, with
 #     handles at the release position.
@@ -8,11 +9,9 @@
 #     independently (cusp).
 #
 # on_mousedown latches what was hit into tool state via
-# doc.path.probe_anchor_hit. on_mouseup reads the latched mode
-# and commits the corresponding mutation. No live preview in the
-# port — native had a per-frame preview; the final document state
-# matches regardless, the user just doesn't see the handles while
-# dragging. Adding live preview is a follow-up if the UX warrants.
+# doc.path.probe_anchor_hit. Every move and the release begin again from
+# the document at the press and make the change the latched mode asks for
+# (doc.path.commit_anchor_edit).
 #
 # Hits are made where a path is DRAWN: the probe visits every unlocked,
 # visible Path (a hidden group or layer hides it too) at any Group depth and compares through the path's full frame
@@ -45,14 +44,23 @@ state:
   # (corner-to-smooth case uses press_x/y for origin comparison only).
   press_x: { default: 0 }
   press_y: { default: 0 }
+  # Whether the drag has kept the document of the press.
+  moved: { default: false }
 
 handlers:
 
   on_enter:
     - set: { tool.anchor_point.mode: "'idle'" }
+    - set: { tool.anchor_point.moved: "false" }
 
   on_leave:
+    # Another tool chosen during the drag cancels it, as Escape does.
+    - if: "tool.anchor_point.moved"
+      then:
+        - "doc.preview.clear": {}
+        - "doc.snapshot.restore": {}
     - set: { tool.anchor_point.mode: "'idle'" }
+    - set: { tool.anchor_point.moved: "false" }
 
   on_mousedown:
     - "doc.path.probe_anchor_hit":
@@ -61,22 +69,53 @@ handlers:
         hit_radius: "8 / active_document.zoom_level"
     - set: { tool.anchor_point.press_x: "event.doc_x" }
     - set: { tool.anchor_point.press_y: "event.doc_y" }
+    - set: { tool.anchor_point.moved: "false" }
 
-  # No on_mousemove: live-preview is a follow-up. The final result
-  # lands in on_mouseup using the release position as the target.
+  on_mousemove:
+    - if: "tool.anchor_point.mode != 'idle'"
+      then:
+        - if: "tool.anchor_point.moved"
+          then:
+            - "doc.preview.restore": {}
+          else:
+            - "doc.snapshot": {}
+            - "doc.preview.capture": {}
+            - set: { tool.anchor_point.moved: "true" }
+        - "doc.path.commit_anchor_edit":
+            origin_x: "tool.anchor_point.press_x"
+            origin_y: "tool.anchor_point.press_y"
+            target_x: "event.doc_x"
+            target_y: "event.doc_y"
 
   on_mouseup:
     - if: "tool.anchor_point.mode != 'idle'"
       then:
+        - if: "tool.anchor_point.moved"
+          then:
+            - "doc.preview.restore": {}
+            - "doc.preview.clear": {}
         - "doc.path.commit_anchor_edit":
             origin_x: "tool.anchor_point.press_x"
             origin_y: "tool.anchor_point.press_y"
             target_x: "event.doc_x"
             target_y: "event.doc_y"
     - set: { tool.anchor_point.mode: "'idle'" }
+    - set: { tool.anchor_point.moved: "false" }
 
   on_keydown:
-    # Escape cancels: the release that follows converts nothing.
+    # Escape cancels: the path is as it was at the press, and the release
+    # that follows converts nothing.
     - if: "event.key == 'Escape'"
       then:
+        - if: "tool.anchor_point.moved"
+          then:
+            - "doc.preview.clear": {}
+            - "doc.snapshot.restore": {}
         - set: { tool.anchor_point.mode: "'idle'" }
+        - set: { tool.anchor_point.moved: "false" }
+
+# The handles of the anchor that is held, as they are now.
+overlay:
+  if: "tool.anchor_point.mode != 'idle'"
+  render:
+    type: anchor_point_handles

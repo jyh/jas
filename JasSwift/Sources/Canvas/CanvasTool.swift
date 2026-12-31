@@ -51,6 +51,18 @@ public struct KeyMods {
     }
 }
 
+/// The modifier key that a `flagsChanged` event is about, by the name a tool
+/// knows it under, and whether it went down. Nil for Caps Lock, Fn and the rest.
+func modifierKeyChange(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> (key: String, down: Bool)? {
+    switch keyCode {
+    case 56, 60: return ("Shift", flags.contains(.shift))
+    case 58, 61: return ("Alt", flags.contains(.option))
+    case 59, 62: return ("Control", flags.contains(.control))
+    case 54, 55: return ("Meta", flags.contains(.command))
+    default: return nil
+    }
+}
+
 // MARK: - CanvasTool protocol
 
 /// Interface for canvas interaction tools.
@@ -61,6 +73,8 @@ protocol CanvasTool: AnyObject {
     func onDoubleClick(_ ctx: ToolContext, x: Double, y: Double)
     func onKey(_ ctx: ToolContext, keyCode: UInt16) -> Bool
     func onKeyUp(_ ctx: ToolContext, keyCode: UInt16) -> Bool
+    /// A bare Shift, Alt, Control or Meta, under that name, went down or up.
+    func onModifierKey(_ ctx: ToolContext, _ key: String, down: Bool, _ mods: KeyMods)
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext)
     func activate(_ ctx: ToolContext)
     func deactivate(_ ctx: ToolContext)
@@ -89,6 +103,7 @@ extension CanvasTool {
     func onDoubleClick(_ ctx: ToolContext, x: Double, y: Double) {}
     func onKey(_ ctx: ToolContext, keyCode: UInt16) -> Bool { false }
     func onKeyUp(_ ctx: ToolContext, keyCode: UInt16) -> Bool { false }
+    func onModifierKey(_ ctx: ToolContext, _ key: String, down: Bool, _ mods: KeyMods) {}
     func activate(_ ctx: ToolContext) {}
     func deactivate(_ ctx: ToolContext) {}
     func capturesKeyboard() -> Bool { false }

@@ -1424,6 +1424,23 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
+    // anchor.take: { buffer, x, y, radius } — hold the handle or the anchor
+    // there. anchor.move_taken: { buffer, x, y } — it follows the pointer.
+    effects["anchor.take"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any],
+              let name = args["buffer"] as? String else { return nil }
+        let at = { (k: String) in evalNumber(args[k], store: store, ctx: ctx) }
+        anchorBuffersTake(name, at("x"), at("y"), at("radius"))
+        return nil
+    }
+    effects["anchor.move_taken"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any],
+              let name = args["buffer"] as? String else { return nil }
+        let at = { (k: String) in evalNumber(args[k], store: store, ctx: ctx) }
+        anchorBuffersMoveTaken(name, at("x"), at("y"))
+        return nil
+    }
+
     // anchor.clear: { buffer }
     effects["anchor.clear"] = { spec, _, _ in
         guard let args = spec as? [String: Any],
@@ -2321,7 +2338,7 @@ private func encodePath(_ path: ElementPath) -> [String: Any] {
 }
 
 /// Decode a path from tool-scope state. Returns nil on malformed input.
-private func decodePath(_ v: Any?) -> ElementPath? {
+func decodePath(_ v: Any?) -> ElementPath? {
     guard let obj = v as? [String: Any], let arr = obj["__path__"] as? [Any] else {
         return nil
     }
@@ -2752,11 +2769,14 @@ private func paintbrushEditCommit(
     let lo = min(entryIdx, exitIdx), hi = max(entryIdx, exitIdx)
     if piece.of[lo] == piece.of[hi] { return }
 
+    // A closed piece has two ways round: the drag goes along one of them.
+    let overStart = piece.runsOverStart(lo, hi, drawn: dragPoints)
     // Reverse drag if user dragged back-to-front so splice matches
     // the path's flow.
-    pieces[k].cmds = piece.refit(
-        from: lo, to: hi, through: exitIdx < entryIdx ? dragPoints.reversed() : dragPoints,
-        error: fitError, place: place, back: back)
+    let through = (exitIdx < entryIdx) != overStart ? dragPoints.reversed() : dragPoints
+    pieces[k].cmds = overStart
+        ? piece.refitOverStart(lo: lo, hi: hi, through: through, error: fitError, place: place, back: back)
+        : piece.refit(from: lo, to: hi, through: through, error: fitError, place: place, back: back)
     let newCmds = pieces.flatMap(\.cmds)
 
     let newDoc = model.document.replaceElement(

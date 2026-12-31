@@ -1,4 +1,5 @@
 import Testing
+import AppKit
 import Foundation
 import CoreGraphics
 @testable import JasLib
@@ -358,4 +359,103 @@ private func loadTool(_ id: String) -> YamlTool? {
         tool.drawOverlay(ctx, bmp)
         #expect((inkPixelCount(bmp, 128) > 0) == !fillOnTop, "the \(fillOnTop ? "fill" : "stroke") is on top")
     }
+}
+
+/// What a tool draws over the drawing after some events
+/// (test_fixtures/tool_overlays/overlays.json): places with ink and places
+/// without. Rust reads the same file (`tool_overlay_corpus`).
+@Test func toolOverlayCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures")
+    let read = { (p: String) in try String(contentsOf: root.appendingPathComponent(p), encoding: .utf8) }
+    let corpus = try #require(JSONSerialization.jsonObject(with: Data(read("tool_overlays/overlays.json").utf8)) as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+    for c in cases {
+        let name = c["name"] as? String ?? "?"
+        let from = try svgToDocument(read("svg/\(try #require(c["setup_svg"] as? String))"))
+        let paths = c["selection"] as? [[Int]] ?? []
+        let model = Model(document: from.replacing(selection: paths.map { ElementSelection(path: $0) }))
+        let view = try #require(c["view"] as? [String: Double])
+        (model.zoomLevel, model.viewOffsetX, model.viewOffsetY) = (view["zoom_level"]!, view["view_offset_x"]!, view["view_offset_y"]!)
+        let id = try #require(c["tool"] as? String)
+        let tool = try #require(loadTool(id))
+        let ctx = makeCtxFor(model)
+        tool.activate(ctx)
+        for e in try #require(c["events"] as? [[String: Any]]) {
+            let flag = { (k: String) in e[k] as? Bool ?? false }
+            if e["kind"] as? String == "modifier" {
+                let key = try #require(e["key"] as? String), down = flag("down")
+                tool.onModifierKey(ctx, key, down: down, KeyMods(
+                    shift: down && key == "Shift", ctrl: false, alt: down && key == "Alt"))
+                continue
+            }
+            let x = try #require(e["x"] as? Double), y = try #require(e["y"] as? Double)
+            switch e["kind"] as? String {
+            case "press": tool.onPress(ctx, x: x, y: y, shift: flag("shift"), alt: flag("alt"))
+            case "move": tool.onMove(ctx, x: x, y: y, shift: flag("shift"), alt: flag("alt"), dragging: flag("dragging"))
+            case "release": tool.onRelease(ctx, x: x, y: y, shift: flag("shift"), alt: flag("alt"))
+            default: Issue.record("\(name): \(e)")
+            }
+        }
+        let scale = 2, side = 420 * scale
+        let bmp = makeBitmapContext(side)
+        bmp.translateBy(x: 0, y: CGFloat(side)); bmp.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+        tool.drawOverlay(ctx, bmp)
+        let px = try #require(bmp.data).bindMemory(to: UInt8.self, capacity: side * side * 4)
+        // Whether a pixel with its middle at most r from (x, y) is drawn. A
+        // smooth edge reaches half a pixel further than the shape itself.
+        func ink(_ at: [Double]) -> Bool {
+            let s = Double(scale), (x, y, r) = (at[0] * s, at[1] * s, at[2] * s)
+            for row in max(0, Int(y - r))...min(side - 1, Int(y + r)) {
+                for col in max(0, Int(x - r))...min(side - 1, Int(x + r))
+                where hypot(Double(col) + 0.5 - x, Double(row) + 0.5 - y) <= r && px[(row * side + col) * 4 + 3] > 0 {
+                    return true
+                }
+            }
+            return false
+        }
+        for (key, wanted) in [("ink", true), ("clear", false)] {
+            for at in try #require(c[key] as? [[Double]]) { #expect(ink(at) == wanted, "\(name): \(key) at \(at)") }
+        }
+        tool.deactivate(ctx)
+    }
+}
+
+/// Alt acts on a side that is being dragged as soon as the key goes down, and
+/// lets go of it as soon as it goes up: the pointer has not moved. Rust:
+/// `alt_resizes_an_artboard_by_its_middle_at_the_key`.
+@Test func altResizesAnArtboardByItsMiddleAtTheKey() throws {
+    let tool = try #require(loadTool("artboard"))
+    let model = Model(document: Document(
+        layers: [Layer(children: [])], selectedLayer: 0, selection: [],
+        artboards: [Artboard(id: "A", name: "A", x: 100, y: 100, width: 200, height: 200)],
+        artboardOptions: ArtboardOptions(fadeRegionOutsideArtboard: true, updateWhileDragging: true)))
+    (model.zoomLevel, model.viewOffsetX, model.viewOffsetY) = (2, -50, 30)
+    let ctx = makeCtxFor(model)
+    tool.activate(ctx)
+    tool.setDocumentFacts(["artboards_panel_selection_ids": ["A"]])
+    // The middle of the right side, 300, 200 on the page, pulled to 320.
+    tool.onPress(ctx, x: 550, y: 430, shift: false, alt: false)
+    tool.onMove(ctx, x: 590, y: 430, shift: false, alt: false, dragging: true)
+    func side() -> [Double] { [model.document.artboards[0].x, model.document.artboards[0].width] }
+    #expect(side() == [100, 220])
+    tool.onModifierKey(ctx, "Alt", down: true, KeyMods(shift: false, ctrl: false, alt: true))
+    #expect(side() == [80, 240], "the middle stays")
+    tool.onModifierKey(ctx, "Alt", down: false, KeyMods(shift: false, ctrl: false, alt: false))
+    #expect(side() == [100, 220], "the left side stays")
+    tool.onRelease(ctx, x: 590, y: 430, shift: false, alt: false)
+    #expect(side() == [100, 220])
+}
+
+/// Which key a `flagsChanged` event is about, and whether it went down.
+@Test func aModifierKeyIsKnownByItsCode() {
+    for (code, flags, key, down) in [
+        (58, [.option], "Alt", true), (61, [], "Alt", false), (56, [.shift, .option], "Shift", true),
+        (59, [.control], "Control", true), (55, [], "Meta", false),
+    ] as [(UInt16, NSEvent.ModifierFlags, String, Bool)] {
+        let change = modifierKeyChange(keyCode: code, flags: flags)
+        #expect(change?.key == key && change?.down == down, "\(code)")
+    }
+    #expect(modifierKeyChange(keyCode: 57, flags: [.capsLock]) == nil, "Caps Lock is none")
 }

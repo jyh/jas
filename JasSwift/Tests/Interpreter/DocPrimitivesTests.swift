@@ -289,3 +289,29 @@ private func docWithRect() -> Document {
     }
     anchorBuffersClear("test_pen")
 }
+
+/// A handle that is taken again turns the opposite one and leaves its length
+/// alone; an anchor takes both along. Rust: `what_is_taken_follows_the_pointer`.
+@Test func takenHandlesAndAnchorsFollowThePointer() {
+    let b = "test_t"
+    anchorBuffersClear(b)
+    anchorBuffersPush(b, 0, 0)
+    anchorBuffersSetLastOutHandle(b, 20, 0)
+    anchorBuffersPush(b, 100, 0)
+    #expect(anchorBuffersHit(b, 23, 0, 8)?.part == .handleOut)
+    #expect(anchorBuffersHit(b, 103, 0, 8)?.part == .anchor, "a corner has no handles")
+    #expect(anchorBuffersHit(b, 50, 0, 8) == nil)
+    anchorBuffersTake(b, 23, 0, 8)
+    anchorBuffersMoveTaken(b, 3, 30)
+    var a = anchorBuffersAnchors(b)[0]
+    #expect(a.hxOut == 0 && a.hyOut == 30, "by as much as the pointer went")
+    #expect(abs(a.hxIn) < 1e-9 && abs(a.hyIn + 20) < 1e-9)
+    anchorBuffersTake(b, 1, 0, 8)
+    anchorBuffersMoveTaken(b, 11, 5)
+    a = anchorBuffersAnchors(b)[0]
+    #expect([a.x, a.y, a.hxOut, a.hyOut] == [10, 5, 10, 35])
+    anchorBuffersTake(b, 50, 50, 8)
+    anchorBuffersMoveTaken(b, 60, 60)
+    #expect(anchorBuffersAnchors(b)[0] == a, "nothing taken, nothing moved")
+    anchorBuffersClear(b)
+}

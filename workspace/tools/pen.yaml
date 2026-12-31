@@ -4,6 +4,9 @@
 #   idle     → no anchors placed; mousedown pushes the first
 #   placing  → anchors exist, waiting for the next click
 #   dragging → currently dragging the most-recent anchor's out-handle
+#   taken    → the press took hold of a handle or an anchor placed earlier;
+#              it has not moved yet
+#   moving   → what was taken follows the pointer
 #
 # Interactions:
 #   click            places a corner anchor at the cursor
@@ -12,9 +15,12 @@
 #                    curve through the anchor
 #   click near first after the first two anchors, clicking within
 #                    close_radius=8px of the starting anchor closes the path
+#   press on a handle or an anchor placed earlier
+#                    takes hold of it; from 3 px on it follows the pointer
 #   Escape / Enter   commits the in-progress path (open) via on_keydown
-#   double-click     commits (pops the extra anchor the second mousedown
-#                    already placed, then finishes open)
+#   double-click     commits open. Its second press takes hold of the anchor
+#                    the first one placed, or, if it did place one, that one
+#                    is dropped
 #   tool deactivate  commits any in-progress path (on_leave handler)
 #
 # Anchor storage: the thread-local "pen" anchor buffer
@@ -32,7 +38,11 @@ shortcut: "P"
 state:
   mode:
     default: "idle"
-    enum: [idle, placing, dragging]
+    enum: [idle, placing, dragging, taken, moving]
+  # Where the last press was, in pixels, and whether it placed an anchor.
+  press_x: { default: 0 }
+  press_y: { default: 0 }
+  placed: { default: false }
   mouse_x: { default: 0 }
   mouse_y: { default: 0 }
 
@@ -78,18 +88,33 @@ handlers:
                 - open_dialog: { id: drawing_refused_notice }
             - "anchor.clear": { buffer: "pen" }
             - set: { tool.pen.mode: "'idle'" }
+            - set: { tool.pen.placed: "false" }
           else:
-            # Normal anchor placement. Snapshot once per drag-start —
-            # subsequent presses reuse the same undoable checkpoint
-            # because anchor state lives outside the document.
-            - if: "anchor_buffer_length('pen') == 0"
+            - if: "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)"
               then:
-                - "doc.snapshot": {}
-            - "anchor.push":
-                buffer: "pen"
-                x: "event.doc_x"
-                y: "event.doc_y"
-            - set: { tool.pen.mode: "'dragging'" }
+                # A handle or an anchor placed earlier: hold it.
+                - "anchor.take":
+                    buffer: "pen"
+                    x: "event.doc_x"
+                    y: "event.doc_y"
+                    radius: "8 / active_document.zoom_level"
+                - set: { tool.pen.mode: "'taken'" }
+                - set: { tool.pen.press_x: "event.x" }
+                - set: { tool.pen.press_y: "event.y" }
+                - set: { tool.pen.placed: "false" }
+              else:
+                # Normal anchor placement. Snapshot once per drag-start —
+                # subsequent presses reuse the same undoable checkpoint
+                # because anchor state lives outside the document.
+                - if: "anchor_buffer_length('pen') == 0"
+                  then:
+                    - "doc.snapshot": {}
+                - "anchor.push":
+                    buffer: "pen"
+                    x: "event.doc_x"
+                    y: "event.doc_y"
+                - set: { tool.pen.mode: "'dragging'" }
+                - set: { tool.pen.placed: "true" }
       else:
         - open_dialog: { id: drawing_refused_notice }
 
@@ -104,18 +129,31 @@ handlers:
             buffer: "pen"
             hx: "event.doc_x"
             hy: "event.doc_y"
+    # A press that only wavers, as the second of a double click does, moves
+    # nothing.
+    - if: "tool.pen.mode == 'taken' and hypot(event.x - tool.pen.press_x, event.y - tool.pen.press_y) > 3"
+      then:
+        - set: { tool.pen.mode: "'moving'" }
+    - if: "tool.pen.mode == 'moving'"
+      then:
+        - "anchor.move_taken":
+            buffer: "pen"
+            x: "event.doc_x"
+            y: "event.doc_y"
 
   on_mouseup:
     # End of click-drag; remain in "placing" so the next click adds
     # another anchor.
-    - if: "tool.pen.mode == 'dragging'"
+    - if: "tool.pen.mode != 'idle'"
       then:
         - set: { tool.pen.mode: "'placing'" }
 
   on_dblclick:
-    # Pop the extra anchor the second mousedown already placed,
-    # then commit open. Matches native PenTool::on_double_click.
-    - "anchor.pop": { buffer: "pen" }
+    # Commit open. The second press took hold of the anchor of the first;
+    # where it placed one of its own, that one goes.
+    - if: "tool.pen.placed"
+      then:
+        - "anchor.pop": { buffer: "pen" }
     - if: "anchor_buffer_length('pen') >= 2"
       then:
         - "doc.add_path_from_anchor_buffer":
@@ -150,6 +188,9 @@ overlay:
     mouse_x: "tool.pen.mouse_x"
     mouse_y: "tool.pen.mouse_y"
     close_radius: "8"
+    # A handle or an anchor this near is what a press would take: it gets a
+    # ring, and no next curve is shown.
+    take_radius: "8"
     # Preview curve from last anchor to cursor only renders when
     # placing (not actively dragging a handle).
     placing: "tool.pen.mode == 'placing'"
