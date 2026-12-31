@@ -1153,7 +1153,7 @@ impl AppState {
             let active = self.active_tool;
             if let Some(tool) = tab.tools.get_mut(&active) {
                 tool.deactivate(&mut tab.model);
-                self.left_tool_dialog = tool.take_opened_dialog();
+                self.left_tool_dialog = tool.take_opened_dialog().or(self.left_tool_dialog.take());
             }
         }
         self.active_tool = kind;
