@@ -1072,6 +1072,15 @@ pub fn active_document_view(
         in_order.sort();
         m.insert("layers_panel_selection_in_order".to_string(),
                  in_order.iter().map(|p| json!({"__path__": p})).collect());
+        // Sorted, a container stands right before all it holds.
+        let mut outermost: Vec<&Vec<usize>> = Vec::new();
+        for p in in_order {
+            if outermost.last().is_none_or(|last| !p.starts_with(last)) {
+                outermost.push(p);
+            }
+        }
+        m.insert("layers_panel_selection_outermost".to_string(),
+                 outermost.iter().map(|p| json!({"__path__": p})).collect());
         m.insert("layers_panel_selection_orphan_count".to_string(),
                  layers_panel_selection_orphan_count(doc, layers_sel).into());
         m.insert("symbol_usage".to_string(), symbol_usage(doc));

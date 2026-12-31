@@ -7653,6 +7653,69 @@ mod tests {
         assert!(tool.take_opened_dialog().is_none(), "and nothing asked");
     }
 
+    /// Bug 41: a press of a drawing tool on a locked or hidden layer says so.
+    #[test]
+    fn a_press_where_nothing_can_be_drawn_says_so() {
+        use crate::document::test_fixture::model_with;
+        use crate::geometry::element::Visibility;
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let ids = ["line", "rect", "ellipse", "polygon", "star", "rounded_rect", "pencil", "paintbrush", "blob_brush", "pen", "type", "type_on_path"];
+        for id in ids {
+            for (locked, visibility) in [(true, Visibility::Preview), (false, Visibility::Invisible), (false, Visibility::Preview)] {
+                let mut tool: Box<dyn CanvasTool> = match id {
+                    "type" => Box::new(crate::tools::type_tool::TypeTool::new()),
+                    "type_on_path" => Box::new(crate::tools::type_on_path_tool::TypeOnPathTool::new()),
+                    _ => Box::new(YamlTool::from_workspace_tool(&ws.data()["tools"][id]).expect(id)),
+                };
+                let mut model = model_with(vec![], &[]);
+                let mut doc = model.document().clone();
+                doc.layers[0].common_mut().locked = locked;
+                doc.layers[0].common_mut().visibility = visibility;
+                model.set_document_for_test(doc);
+                tool.activate(&mut model);
+                tool.on_press(&mut model, 60.0, 40.0, false, false);
+                let opened = tool.take_opened_dialog().map(|(id, _)| id);
+                let refused = locked || visibility == Visibility::Invisible;
+                assert_eq!(opened.as_deref(), refused.then_some("drawing_refused_notice"), "{id}, locked: {locked}, {visibility:?}");
+                assert!(tool.take_opened_dialog().is_none(), "{id}: handed over once");
+            }
+        }
+    }
+
+    /// The layer is locked while the pen has a path half made: the end of the
+    /// path, however it comes, says why there is none.
+    #[test]
+    fn the_pen_says_that_its_layer_took_no_path() {
+        use crate::document::test_fixture::model_with;
+        type End = fn(&mut YamlTool, &mut Model);
+        let ends: [(&str, End); 5] = [
+            ("Enter", |t, m| { t.on_key(m, "Enter"); }),
+            ("Escape", |t, m| { t.on_key(m, "Escape"); }),
+            ("another tool", |t, m| t.deactivate(m)),
+            ("closed", |t, m| t.on_press(m, 10.0, 10.0, false, false)),
+            ("double click", |t, m| t.on_double_click(m, 90.0, 90.0)),
+        ];
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        for (what, end) in ends {
+            for locked in [true, false] {
+                let mut tool = YamlTool::from_workspace_tool(&ws.data()["tools"]["pen"]).unwrap();
+                let mut model = model_with(vec![], &[]);
+                tool.activate(&mut model);
+                for (x, y) in [(10.0, 10.0), (90.0, 10.0), (90.0, 90.0)] {
+                    tool.on_press(&mut model, x, y, false, false);
+                    tool.on_release(&mut model, x, y, false, false);
+                }
+                let mut doc = model.document().clone();
+                doc.layers[0].common_mut().locked = locked;
+                model.set_document_for_test(doc);
+                end(&mut tool, &mut model);
+                let opened = tool.take_opened_dialog().map(|(id, _)| id);
+                assert_eq!(opened.as_deref(), locked.then_some("drawing_refused_notice"), "{what}, locked: {locked}");
+                assert_eq!(model.document().layers[0].children().unwrap().len(), usize::from(!locked), "{what}, locked: {locked}");
+            }
+        }
+    }
+
     /// Bug 17: an Alt+click hands the options dialog the clicked point, in the
     /// document's own coordinates at another zoom.
     #[test]

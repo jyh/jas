@@ -1784,8 +1784,29 @@ pub fn paste_fragment_into(
     // A payload stands on the page: what the layer it lands in wears is taken out.
     let moved = new_selection.iter().map(|es| (es.path.clone(), Vec::new())).collect();
     let mut new_doc = super::keep_place::keep_place(new_doc, &moved);
+    for es in &new_selection {
+        let layer = &mut new_doc.layers[es.path[0]];
+        let worn = layer.transform().copied();
+        let it = layer.children_mut().map(|kids| &mut kids[es.path[1]]);
+        if let Some(it) = it.filter(|it| it.transform().is_some_and(|t| is_a_rest_of_rounding(t, worn))) {
+            // A live copy whose original stays behind always gets one.
+            let is_copy = matches!(&**it, crate::geometry::element::Element::Live(crate::geometry::live::LiveVariant::Reference(_)));
+            std::rc::Rc::make_mut(it).common_mut().transform = is_copy.then_some(crate::geometry::element::Transform::IDENTITY);
+        }
+    }
     new_doc.selection = new_selection;
     Some(new_doc)
+}
+
+/// Whether `t` is only what is left when a place that the clipboard wrote with
+/// four decimals is taken out of the layer's exact one, `worn`: too little to
+/// see on the page, and what was cut had no transform.
+fn is_a_rest_of_rounding(t: &crate::geometry::element::Transform, worn: Option<crate::geometry::element::Transform>) -> bool {
+    let id = crate::geometry::element::Transform::IDENTITY;
+    let on = worn.unwrap_or(id);
+    let near = |x: f64, y: f64, by: f64| (x - y).abs() <= by;
+    *t != id && near(t.a, id.a, 1e-9) && near(t.b, id.b, 1e-9) && near(t.c, id.c, 1e-9) && near(t.d, id.d, 1e-9)
+        && near(on.a * t.e + on.c * t.f, 0.0, 1e-4) && near(on.b * t.e + on.d * t.f, 0.0, 1e-4)
 }
 
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────

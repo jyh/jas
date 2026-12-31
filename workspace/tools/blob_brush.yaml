@@ -46,8 +46,8 @@ handlers:
     - "buffer.clear": { buffer: "blob_brush" }
 
   on_mousedown:
-    # A locked or a hidden active layer takes no new drawing: the press does
-    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    # A locked or a hidden active layer takes no new drawing: the press only
+    # says so (specification/TOOLS_DRAWING.md).
     - if: "not active_document.drawing_refused || event.modifiers.alt"
       then:
         - "doc.snapshot": {}
@@ -60,6 +60,8 @@ handlers:
             - set: { tool.blob_brush.mode: "'erasing'" }
           else:
             - set: { tool.blob_brush.mode: "'painting'" }
+      else:
+        - open_dialog: { id: drawing_refused_notice }
 
   on_mousemove:
     - set: { tool.blob_brush.hover_x: "event.doc_x" }

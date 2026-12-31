@@ -2166,6 +2166,7 @@ pub(crate) fn build_active_document_view(
             // so no item is a container, none is a group, and none is groupable.
             m.insert("layers_panel_selection_showing".to_string(), serde_json::json!([]));
             m.insert("layers_panel_selection_in_order".to_string(), serde_json::json!([]));
+            m.insert("layers_panel_selection_outermost".to_string(), serde_json::json!([]));
             m.insert("layers_panel_selection_is_container".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_has_group".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_groupable".to_string(), serde_json::Value::Bool(false));
@@ -20463,6 +20464,30 @@ mod tests {
         assert!(dialog.is_none(), "the question is answered");
         assert_eq!(st.tabs.iter().map(|t| (t.model.is_modified(), t.saved_svg.is_some())).collect::<Vec<_>>(),
                    [(false, true), (false, false), (false, true)], "the changed ones, and only those");
+    }
+
+    /// Open of a file that is open already brings its tab forward, with what
+    /// was drawn in it since. Another file of that name gets a tab of its own.
+    #[test]
+    fn a_file_that_is_open_already_comes_forward() {
+        let mut st = three_tabs();
+        for (i, (name, saved)) in [("a.svg", Some("<svg/>")), ("b.svg", None), ("Untitled-1", Some("<svg></svg>"))].into_iter().enumerate() {
+            st.tabs[i].model.filename = name.into();
+            st.tabs[i].saved_svg = saved.map(String::from);
+        }
+        for (front, name, text, shown) in [
+            (1, "a.svg", "<svg/>", Some(0)),
+            (0, "a.svg", "<svg/>", Some(0)),
+            (0, "Untitled-1.svg", "<svg></svg>", Some(2)),
+            (1, "a.svg", "<svg></svg>", None),
+            (0, "b.svg", "<svg/>", None),
+            (1, "aa.svg", "<svg/>", None),
+            (1, "a.svg.svg", "<svg/>", None),
+        ] {
+            st.show_tab(front);
+            assert_eq!(st.show_open_file(name, text), shown.is_some(), "{name} {text}");
+            assert_eq!((st.active_tab, st.tabs.len()), (shown.unwrap_or(front), 3), "{name} {text}");
+        }
     }
 
     /// The tab goes only when it is saved: this is what keeps the drawing when

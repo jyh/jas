@@ -166,7 +166,7 @@ def test_broken_xml_corpus():
     with open(BROKEN_XML_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) == 149
+    assert len(cases) == 153
     notice = data["refused_notice"]
     for case in cases:
         name = case["name"]
@@ -182,7 +182,8 @@ def test_broken_xml_corpus():
             assert svg_mod.open_svg_or_refuse(svg, notice["filename"]) == (None, {"filename": notice["filename"]}), name
         else:
             assert got is not None, f"{name}: expected Document from try_svg_to_document"
-            assert svg_mod.open_svg_or_refuse(svg, notice["filename"]) == (got, None), name
+            want = (got, None) if case.get("opens", True) else (None, {"filename": notice["filename"]})
+            assert svg_mod.open_svg_or_refuse(svg, notice["filename"]) == want, name
             count = sum(len(l.children) for l in got.layers)
             assert count == case["expected_elements"], (
                 f"{name}: expected {case['expected_elements']} elements, got {count}"

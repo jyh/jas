@@ -600,6 +600,17 @@ public struct Document: Equatable {
         return drawnInto(element, frame)
     }
 
+    /// Where the mask of the element at `path` stands on the page: under what
+    /// the containers wear and, linked, under the element's own transform, else
+    /// under the one it had when it was unlinked (CANVAS.md, *Where the mask
+    /// lies*). Nil is no transform, or no mask. Mirrors Rust `mask_frame`.
+    func maskFrame(_ path: ElementPath) -> Transform? {
+        guard let masked = tryGetElement(path), let mask = masked.mask else { return nil }
+        let under = mask.linked ? masked.transform : mask.unlinkTransform
+        guard let above = accumulatedTransform(self, path, includeOwn: false) else { return under }
+        return under.map { above.multiply($0) } ?? above
+    }
+
     /// Whether the ACTIVE layer takes no new drawing: it is locked, or hidden,
     /// so that the drawing would seem to vanish (transcripts/LAYERS.md,
     /// "Drawing on a layer"). A paste asks for the lock alone

@@ -138,8 +138,6 @@ The order of the entries matters for Align's ties, for Copy and for the "first s
 
 **Covered entries fall out** whenever a command makes a selection, or changes where elements stand in the tree: an ancestor and something in it are never both chosen. A document that arrives as JSON (DATA.md) is taken as it stands, with its unsorted and covered entries, until such a command. Show All keeps to this too: of a hidden element inside another hidden one, only the outer is selected afterwards.
 
-> **Not so yet (ruled 2026-07-29).** Show All selects every element that it has shown again, so a hidden group and a hidden member of it are both selected.
-
 `selected_layer`, the active layer, does not change when elements are selected by these verbs.
 
 ## What each edit leaves selected
@@ -150,7 +148,7 @@ The order of the entries matters for Align's ties, for Copy and for the "first s
 | copy (Alt+drag, `copy_selection`) | the copies, whole, in the order of the document |
 | delete | nothing, but for instances that have lost their original (not so yet: LIVE.md, *What depends on what*) |
 | lock, hide | nothing |
-| show all | the elements that were shown again, without those inside another of them (not so yet: *The order and the tidying of the selection*, above); nothing when none was hidden |
+| show all | the elements that were shown again, without those inside another of them; nothing when none was hidden |
 | unlock all | the same as before |
 | group | the group |
 | ungroup | only the freed children, each whole. Selected elements that were no groups fall out. Without a selected group nothing changes |

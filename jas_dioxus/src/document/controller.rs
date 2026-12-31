@@ -149,7 +149,7 @@ impl Controller {
     /// a locked or a hidden active layer, which takes no new drawing. Its
     /// coordinates are the page's; a layer with a transform gets its own.
     pub fn draw_element(model: &mut Model, element: Element) {
-        if model.drawing_refused() || Self::add_to_edited_mask(model, &element) {
+        if model.drawing_refused() || Self::add_to_edited_mask(model, &element, true) {
             return;
         }
         let doc = model.document();
@@ -161,9 +161,10 @@ impl Controller {
     /// While a mask is edited, `element` at the end of its subtree. `false`
     /// when none is, or when its subtree is no container: the layer gets the
     /// element then.
-    pub fn add_to_edited_mask(model: &mut Model, element: &Element) -> bool {
+    /// One that was `drawn` stands on the page and is put where it is seen there.
+    pub fn add_to_edited_mask(model: &mut Model, element: &Element, drawn: bool) -> bool {
         let crate::document::model::EditingTarget::Mask(path) = model.editing_target.clone() else { return false };
-        Self::add_element_to_mask(model, element.clone(), &path)
+        Self::add_element_to_mask(model, element.clone(), &path, drawn)
     }
 
     /// Add an element to the current editing target and select the
@@ -178,7 +179,7 @@ impl Controller {
     pub fn add_element(model: &mut Model, element: Element) {
         // A mask subtree that is no container (e.g. a raw shape) takes no
         // child: fall through to the layer, so the user's stroke isn't lost.
-        if !Self::add_to_edited_mask(model, &element) {
+        if !Self::add_to_edited_mask(model, &element, false) {
             Self::add_to_active_layer(model, element);
         }
     }
@@ -566,16 +567,26 @@ impl Controller {
     /// ``false`` when the target element has no mask or the mask
     /// subtree root doesn't accept children — the caller then falls
     /// back to layer-append. OPACITY.md §Preview interactions.
-    fn add_element_to_mask(model: &mut Model, element: Element, path: &[usize]) -> bool {
+    fn add_element_to_mask(model: &mut Model, element: Element, path: &[usize], drawn: bool) -> bool {
         let doc = model.document().clone();
         let Some(target) = doc.get_element(&path.to_vec()) else { return false };
         if target.common().mask.is_none() {
             return false;
         }
         let mut new_target = target.clone();
+        let frame = if drawn { model.seen_mask_frame(path) } else { None };
         let child_idx = {
             let Some(mask_box) = new_target.common_mut().mask.as_mut() else {
                 return false;
+            };
+            // It is drawn on the page, and is to be seen there.
+            let frame = match (frame, mask_box.subtree.transform().filter(|_| drawn)) {
+                (Some(f), Some(own)) => Some(f.multiply(own)),
+                (f, own) => f.or(own.copied()),
+            };
+            let element = match frame {
+                Some(frame) => crate::geometry::transformed::drawn_into(element, &frame),
+                None => element,
             };
             // Mask.subtree is a ``Box<Element>``; only container
             // elements (Group / Layer / …) have [`children_mut`]. If
@@ -2585,6 +2596,7 @@ impl Controller {
             .into_iter()
             .map(ElementSelection::all)
             .collect();
+        crate::document::document::outermost(&mut new_doc.selection);
         // Suppress the unused `Visibility` warning when compiled in
         // configurations that optimise the helper away.
         let _ = Visibility::Preview;
@@ -6766,6 +6778,22 @@ mod tests {
         );
         // But their effective visibility is Invisible
         assert_eq!(doc.effective_visibility(&vec![0, 1, 0]), Visibility::Invisible);
+    }
+
+    /// Of a hidden element in a hidden group only the group is selected: it
+    /// stands for what is in it.
+    #[test]
+    fn show_all_selects_the_outermost_that_it_shows() {
+        use crate::document::test_fixture::{model_with, rect};
+        use crate::geometry::element::Visibility::Invisible;
+        let (mut inner, mut plain) = (rect(0.0, 0.0, 9.0, 9.0), rect(20.0, 0.0, 9.0, 9.0));
+        inner.common_mut().visibility = Invisible;
+        plain.common_mut().visibility = Invisible;
+        let mut group = Element::Group(crate::geometry::element::GroupElem { children: vec![Rc::new(inner)], ..Default::default() });
+        group.common_mut().visibility = Invisible;
+        let mut model = model_with(vec![group, plain], &[]);
+        Controller::show_all(&mut model);
+        assert_eq!(model.document().selection.iter().map(|s| s.path.clone()).collect::<Vec<_>>(), [vec![0, 0], vec![0, 1]]);
     }
 
     #[test]

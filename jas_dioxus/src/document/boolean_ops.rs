@@ -869,7 +869,10 @@ impl Work<'_> {
 
     /// The document with what each operand leaves in its place; None when that
     /// is each operand itself.
-    fn placed(&self, done: Done) -> Option<(Document, PathRemap)> {
+    fn placed(&self, mut done: Done) -> Option<(Document, PathRemap)> {
+        for slot in &mut done.at {
+            crate::geometry::element::keep_mask_ids_once(&mut slot.results);
+        }
         let is_as_it_was = |i: usize| {
             let was = self.entries[i].elem();
             done.at[i].results.is_empty() && done.at[i].stays.as_ref().is_some_and(|e| Rc::ptr_eq(e, was) || e == was)
