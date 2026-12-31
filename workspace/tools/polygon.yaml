@@ -17,6 +17,10 @@ cursor: crosshair
 menu_label: "Polygon Tool"
 shortcut: "Shift+G"
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -30,6 +34,19 @@ state:
   # polygon lands where the user drew it regardless of pan / zoom.
   doc_start_x: { default: 0 }
   doc_start_y: { default: 0 }
+  # The first side, in viewport pixels for the preview and in document points
+  # for the commit: from the press to the pointer, or with Alt, which makes the
+  # press the middle, from the corner at the pointer to the next one.
+  side_x1: { default: 0 }
+  side_y1: { default: 0 }
+  side_x2: { default: 0 }
+  side_y2: { default: 0 }
+  doc_side_x1: { default: 0 }
+  doc_side_y1: { default: 0 }
+  doc_side_x2: { default: 0 }
+  doc_side_y2: { default: 0 }
+  doc_cur_x: { default: 0 }
+  doc_cur_y: { default: 0 }
 
 handlers:
 
@@ -49,6 +66,10 @@ handlers:
         - set: { tool.polygon.start_y: "event.y" }
         - set: { tool.polygon.cur_x: "event.x" }
         - set: { tool.polygon.cur_y: "event.y" }
+        - set: { tool.polygon.side_x1: "event.x" }
+        - set: { tool.polygon.side_y1: "event.y" }
+        - set: { tool.polygon.side_x2: "event.x" }
+        - set: { tool.polygon.side_y2: "event.y" }
         - set: { tool.polygon.doc_start_x: "event.doc_x" }
         - set: { tool.polygon.doc_start_y: "event.doc_y" }
       else:
@@ -57,22 +78,77 @@ handlers:
   on_mousemove:
     - if: "tool.polygon.mode == 'drawing'"
       then:
-        - set: { tool.polygon.cur_x: "event.x" }
-        - set: { tool.polygon.cur_y: "event.y" }
+        # SHIFT holds the drag to steps of 45 degrees. ALT makes the press the
+        # middle and the pointer a corner; the next corner of the five lies 72
+        # degrees further round.
+        - set:
+            tool.polygon.cur_x: >-
+              if event.modifiers.shift
+              then tool.polygon.start_x + hold_45_x(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y)
+              else event.x
+        - set:
+            tool.polygon.cur_y: >-
+              if event.modifiers.shift
+              then tool.polygon.start_y + hold_45_y(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y)
+              else event.y
+        - set: { tool.polygon.side_x1: "if event.modifiers.alt then tool.polygon.cur_x else tool.polygon.start_x" }
+        - set: { tool.polygon.side_y1: "if event.modifiers.alt then tool.polygon.cur_y else tool.polygon.start_y" }
+        - set:
+            tool.polygon.side_x2: >-
+              if event.modifiers.alt
+              then tool.polygon.start_x + (tool.polygon.cur_x - tool.polygon.start_x) * cos(72) - (tool.polygon.cur_y - tool.polygon.start_y) * sin(72)
+              else tool.polygon.cur_x
+        - set:
+            tool.polygon.side_y2: >-
+              if event.modifiers.alt
+              then tool.polygon.start_y + (tool.polygon.cur_x - tool.polygon.start_x) * sin(72) + (tool.polygon.cur_y - tool.polygon.start_y) * cos(72)
+              else tool.polygon.cur_y
 
   on_mouseup:
     - if: "tool.polygon.mode == 'drawing'"
       then:
+        - set:
+            tool.polygon.cur_x: >-
+              if event.modifiers.shift
+              then tool.polygon.start_x + hold_45_x(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y)
+              else event.x
+        - set:
+            tool.polygon.cur_y: >-
+              if event.modifiers.shift
+              then tool.polygon.start_y + hold_45_y(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y)
+              else event.y
+        - set:
+            tool.polygon.doc_cur_x: >-
+              if event.modifiers.shift
+              then tool.polygon.doc_start_x + hold_45_x(event.doc_x - tool.polygon.doc_start_x, event.doc_y - tool.polygon.doc_start_y)
+              else event.doc_x
+        - set:
+            tool.polygon.doc_cur_y: >-
+              if event.modifiers.shift
+              then tool.polygon.doc_start_y + hold_45_y(event.doc_x - tool.polygon.doc_start_x, event.doc_y - tool.polygon.doc_start_y)
+              else event.doc_y
+        - set: { tool.polygon.doc_side_x1: "if event.modifiers.alt then tool.polygon.doc_cur_x else tool.polygon.doc_start_x" }
+        - set: { tool.polygon.doc_side_y1: "if event.modifiers.alt then tool.polygon.doc_cur_y else tool.polygon.doc_start_y" }
+        - set:
+            tool.polygon.doc_side_x2: >-
+              if event.modifiers.alt
+              then tool.polygon.doc_start_x + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * cos(72) - (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * sin(72)
+              else tool.polygon.doc_cur_x
+        - set:
+            tool.polygon.doc_side_y2: >-
+              if event.modifiers.alt
+              then tool.polygon.doc_start_y + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * sin(72) + (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * cos(72)
+              else tool.polygon.doc_cur_y
         - if: "hypot(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y) > 2"
           then:
             - "doc.snapshot": {}
             - "doc.add_element":
                 element:
                   type: polygon
-                  x1: "tool.polygon.doc_start_x"
-                  y1: "tool.polygon.doc_start_y"
-                  x2: "event.doc_x"
-                  y2: "event.doc_y"
+                  x1: "tool.polygon.doc_side_x1"
+                  y1: "tool.polygon.doc_side_y1"
+                  x2: "tool.polygon.doc_side_x2"
+                  y2: "tool.polygon.doc_side_y2"
                   sides: "5"
     - set: { tool.polygon.mode: "'idle'" }
 
@@ -85,9 +161,9 @@ overlay:
   if: "tool.polygon.mode == 'drawing'"
   render:
     type: polygon
-    x1: "tool.polygon.start_x"
-    y1: "tool.polygon.start_y"
-    x2: "tool.polygon.cur_x"
-    y2: "tool.polygon.cur_y"
+    x1: "tool.polygon.side_x1"
+    y1: "tool.polygon.side_y1"
+    x2: "tool.polygon.side_x2"
+    y2: "tool.polygon.side_y2"
     sides: "5"
     style: "stroke: rgb(100,100,100); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"

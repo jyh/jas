@@ -23,10 +23,9 @@
 # is not exact in floating point away from a dyadic zoom. See the state
 # block below.
 #
-# Alt to draw from the center is still unbuilt.
-# <!-- expires-when: {"port": "rust",
-#                     "file": "workspace/tools/rect.yaml",
-#                     "lacks": "event.modifiers.alt"} -->
+# ALT DRAWS FROM THE MIDDLE: the press is the middle of the box and the pointer
+# a corner of it, after Shift has done its work. With both, the side is twice
+# the furthest reach.
 #
 # Fill and stroke are intentionally omitted from the add_element
 # spec — doc.add_element falls through to model.default_fill and
@@ -39,6 +38,10 @@ id: rect
 cursor: crosshair
 menu_label: "Rectangle Tool"
 shortcut: "M"
+
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
 
 state:
   # States: idle | drawing
@@ -88,6 +91,10 @@ state:
   # a second carried value.
   doc_w: { default: 0 }
   doc_h: { default: 0 }
+  # The corner opposite to cur_*, in viewport pixels: the press, or with Alt,
+  # which draws from the middle, the point across it.
+  from_x: { default: 0 }
+  from_y: { default: 0 }
 
 handlers:
 
@@ -107,6 +114,8 @@ handlers:
         - set: { tool.rect.start_y: "event.y" }
         - set: { tool.rect.cur_x: "event.x" }
         - set: { tool.rect.cur_y: "event.y" }
+        - set: { tool.rect.from_x: "event.x" }
+        - set: { tool.rect.from_y: "event.y" }
         - set: { tool.rect.doc_start_x: "event.doc_x" }
         - set: { tool.rect.doc_start_y: "event.doc_y" }
       else:
@@ -133,6 +142,8 @@ handlers:
                    then max(abs(event.y - tool.rect.start_y), abs(event.x - tool.rect.start_x))
                    else 0 - max(abs(event.y - tool.rect.start_y), abs(event.x - tool.rect.start_x)))
               else event.y
+        - set: { tool.rect.from_x: "if event.modifiers.alt then 2 * tool.rect.start_x - tool.rect.cur_x else tool.rect.start_x" }
+        - set: { tool.rect.from_y: "if event.modifiers.alt then 2 * tool.rect.start_y - tool.rect.cur_y else tool.rect.start_y" }
 
   on_mouseup:
     - if: "tool.rect.mode == 'drawing'"
@@ -195,10 +206,10 @@ handlers:
             - "doc.add_element":
                 element:
                   type: rect
-                  x: "min(tool.rect.doc_start_x, tool.rect.doc_end_x)"
-                  y: "min(tool.rect.doc_start_y, tool.rect.doc_end_y)"
-                  width: "tool.rect.doc_w"
-                  height: "tool.rect.doc_h"
+                  x: "if event.modifiers.alt then tool.rect.doc_start_x - tool.rect.doc_w else min(tool.rect.doc_start_x, tool.rect.doc_end_x)"
+                  y: "if event.modifiers.alt then tool.rect.doc_start_y - tool.rect.doc_h else min(tool.rect.doc_start_y, tool.rect.doc_end_y)"
+                  width: "if event.modifiers.alt then 2 * tool.rect.doc_w else tool.rect.doc_w"
+                  height: "if event.modifiers.alt then 2 * tool.rect.doc_h else tool.rect.doc_h"
     - set: { tool.rect.mode: "'idle'" }
 
   on_keydown:
@@ -213,8 +224,8 @@ overlay:
   if: "tool.rect.mode == 'drawing'"
   render:
     type: rect
-    x: "min(tool.rect.start_x, tool.rect.cur_x)"
-    y: "min(tool.rect.start_y, tool.rect.cur_y)"
-    width: "abs(tool.rect.cur_x - tool.rect.start_x)"
-    height: "abs(tool.rect.cur_y - tool.rect.start_y)"
+    x: "min(tool.rect.from_x, tool.rect.cur_x)"
+    y: "min(tool.rect.from_y, tool.rect.cur_y)"
+    width: "abs(tool.rect.cur_x - tool.rect.from_x)"
+    height: "abs(tool.rect.cur_y - tool.rect.from_y)"
     style: "stroke: rgba(0,0,0,0.5); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"

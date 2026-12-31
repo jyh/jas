@@ -166,6 +166,7 @@ An argument that is not a number makes the result null.
 | `sqrt(x)` | null below 0 |
 | `mod(a, b)` | a − b·floor(a/b), so it has the sign of `b`: `mod(-7, 3)` is 2; null for b = 0 |
 | `hypot(x, y)` | the length of (x, y) |
+| `hold_45_x(dx, dy)`, `hold_45_y(dx, dy)` | the two parts of the way (dx, dy) held to steps of 45° (TOOLS.md, *Shift and Alt in a drag*) |
 | `sin(a)`, `cos(a)`, `tan(a)` | the angle in degrees |
 | `atan2(y, x)` | in degrees, from −180 to 180; `atan2(0, 0)` is 0 |
 | `pow(a, b)` | null when the result is no finite number |

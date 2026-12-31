@@ -50,6 +50,10 @@
       "uniqueItems": true,
       "description": "Named keys this tool's on_keydown takes BEFORE the app's shortcuts, because its handler owns their fall-through. The Artboard tool claims Delete and Backspace: with artboards selected in the Artboards panel it deletes them, else it dispatches delete_selection itself (ARTBOARD_TOOL.md §Delete behavior). A YAML tool reports every key handled, so a port cannot tell which keys it means without this list. Absent means none."
     },
+    "follows_modifiers": {
+      "type": "boolean",
+      "description": "True: when Shift or Alt goes down or up while the pointer rests, the host runs the tool's last move again with the keys as they are now, so the picture follows the key at once. Not for a tool whose move gathers points. Absent means false."
+    },
     "state": {
       "type": "object",
       "description": "Tool-local state slots. Namespaced as $tool.<id>.* in expressions.",
