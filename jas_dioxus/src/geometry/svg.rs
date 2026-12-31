@@ -21393,14 +21393,18 @@ mod tests {
         assert!(svg.contains("stroke-width=\"4\""), "drawn rect must keep unscaled stroke width: {svg}");
         assert!(svg.contains("data-jas-transformed-source=\"true\""), "source child must ride hidden beside drawn shape: {svg}");
         assert_eq!(svg.matches("id=\"c\"").count(), 1, "drawn shape must not duplicate child id: {svg}");
+        assert_eq!(svg_to_document(&svg).layers, doc.layers, "the operation whole, the child with its id: {svg}");
+        // A file from before the child kept its id says it for the wrapper.
+        let old = svg.replace(" data-jas-child-keeps-id=\"true\"", "");
+        assert_ne!(old, svg, "said where the child alone has an id: {svg}");
         let mut hoisted_child = child.clone();
         hoisted_child.common_mut().id = None;
-        let mut expected_w = TransformedElem::new(Rc::new(hoisted_child.clone()), Transform::scale(2.0, 3.0), false);
+        let mut expected_w = TransformedElem::new(Rc::new(hoisted_child), Transform::scale(2.0, 3.0), false);
         expected_w.common.id = Some("c".into());
         assert_eq!(
-            svg_to_document(&svg).layers,
+            svg_to_document(&old).layers,
             make_doc(vec![Element::Live(LiveVariant::Transformed(expected_w))]).layers,
-            "round-trip must hoist legacy child id and restore operation whole: {svg}"
+            "an old file opens as before: {old}"
         );
 
         // 2. With own transform W: outer <g> carries transform="W" (not W*M) and round-trips whole.
@@ -21419,13 +21423,7 @@ mod tests {
         let doc3 = make_doc(vec![Element::Live(LiveVariant::Transformed(sheared))]);
         let svg3 = document_to_svg(&doc3);
         assert!(svg3.contains("<path d=\""), "sheared OFF rect draws as path for foreign viewers: {svg3}");
-        let mut expected_sheared = TransformedElem::new(Rc::new(hoisted_child.clone()), Transform::shear(0.5, 0.0), false);
-        expected_sheared.common.id = Some("c".into());
-        assert_eq!(
-            svg_to_document(&svg3).layers,
-            make_doc(vec![Element::Live(LiveVariant::Transformed(expected_sheared))]).layers,
-            "sheared OFF round-trip: {svg3}"
-        );
+        assert_eq!(svg_to_document(&svg3).layers, doc3.layers, "sheared OFF round-trip: {svg3}");
 
         // 4. Nested OFF inside OFF draws once without nested source bloat and reopens nested whole.
         let inner = Element::Live(LiveVariant::Transformed(
@@ -21437,16 +21435,7 @@ mod tests {
         let doc4 = make_doc(vec![outer]);
         let svg4 = document_to_svg(&doc4);
         assert!(svg4.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "nested OFF drawn geometry: {svg4}");
-        let expected_inner = Element::Live(LiveVariant::Transformed(
-            TransformedElem::new(Rc::new(hoisted_child), Transform::scale(2.0, 1.0), false)
-        ));
-        let mut expected_outer = TransformedElem::new(Rc::new(expected_inner), Transform::scale(1.0, 3.0), false);
-        expected_outer.common.id = Some("c".into());
-        assert_eq!(
-            svg_to_document(&svg4).layers,
-            make_doc(vec![Element::Live(LiveVariant::Transformed(expected_outer))]).layers,
-            "nested OFF round-trip: {svg4}"
-        );
+        assert_eq!(svg_to_document(&svg4).layers, doc4.layers, "nested OFF round-trip: {svg4}");
 
         // 5. OFF wrapping a live copy (<use href="#o"/>) resolves and maps the original for foreign viewers.
         let master = Element::Rect(RectElem {

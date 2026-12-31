@@ -10328,6 +10328,22 @@ mod ungroup_all_preservation_tests {
             Model::new(doc, None)
         };
 
+        // 0) A stroke that only a piece without letters has: the edit gives the
+        // text one, and the same edit once more finds nothing to change.
+        for letters in ["", "A"] {
+            let mut m = make_model(None, vec![
+                Tspan { id: 0, content: letters.into(), ..Tspan::default_tspan() },
+                Tspan { id: 1, stroke: Some(TspanStroke::Paint(s_blue_4_butt)), ..Tspan::default_tspan() },
+            ]);
+            let edit = |s: Option<Stroke>| s.or(Some(s_red_4_round)).map(|mut s| { s.linecap = LineCap::Square; s });
+            Controller::map_selection_stroke(&mut m, edit);
+            let once = m.document().clone();
+            let Element::Text(t) = once.get_element(&vec![0, 0]).unwrap() else { panic!() };
+            assert_eq!(t.stroke.map(|s| s.linecap), Some(LineCap::Square), "{letters:?}");
+            Controller::map_selection_stroke(&mut m, edit);
+            assert_eq!(m.document().layers, once.layers, "{letters:?}: the second time changes nothing");
+        }
+
         // 1) Summary & property-by-property Stroke panel summary.
         let m = make_model(
             Some(s_red_4_round),

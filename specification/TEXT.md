@@ -98,6 +98,7 @@ A fill chosen for a range of letters in an editing session keeps each piece's op
 ### A setting for the whole text
 
 - **Fill or stroke** given to a whole text takes the pieces' own value of that paint away and joins them.
+- **One property of the stroke**, set in the Stroke panel (a cap, the dashes, a profile), goes to the text's stroke and to each piece's own. When neither the text nor a piece with letters has a stroke, the text gets one.
 - **Swapping** fill and stroke swaps what each piece wears. Paint that is then equal to the text's is taken off. A piece's stroke never has arrowheads.
 - What the Character panel does to a whole text is in TEXT_PANELS.md.
 - **Dragging a corner of the text's box** scales the text's `font_size` (DOCUMENT.md, *Moving chosen control points*), not the `font_size` of a piece.

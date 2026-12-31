@@ -717,6 +717,19 @@ struct ExtendSeamInvariantTests {
             return Model(document: doc)
         }
 
+        // A stroke that only a piece without letters has: the edit gives the
+        // text one, and the same edit once more finds nothing to change.
+        for letters in ["", "A"] {
+            let m0 = makeModel(nil, [Tspan(id: 0, content: letters), Tspan(id: 1, content: "", stroke: .paint(sBlue4Butt))])
+            func edit() { Controller(model: m0).mapSelectionStroke { ($0 ?? sRed4Round).withLinecap(.square) } }
+            edit()
+            let once = m0.document
+            guard case .text(let t0) = once.layers[0].children[0] else { Issue.record("expected Text"); return }
+            #expect(t0.stroke?.linecap == .square, "\(letters)")
+            edit()
+            #expect(m0.document.layers == once.layers, "\(letters): the second time changes nothing")
+        }
+
         let m1 = makeModel(sRed4Round, [
             Tspan(id: 0, content: "A"),
             Tspan(id: 1, content: "B", stroke: .paint(sBlue4Butt)),

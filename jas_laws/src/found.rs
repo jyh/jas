@@ -74,9 +74,6 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
             .iter()
             .any(|e| matches!(e, Element::Group(_)) && e.common().id.as_ref().is_some_and(|id| wanted.contains(id)))
     }),
-    ("a scaled element stands bare among the layers", |before, _| {
-        before.layers.iter().any(|e| matches!(e, Element::Live(LiveVariant::Transformed(_))))
-    }),
     ("an arc in a path", |_, after| {
         let has_arc = |d: &[PathCommand]| d.iter().any(|c| matches!(c, PathCommand::ArcTo { .. }));
         any_in(after, &|e| match e {
@@ -89,12 +86,6 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
         before.selection.iter().any(|s| {
             let holds_locked = |e: &Element| any(e, &|x| x.common().locked);
             is_locked(before, &s.path) || before.get_element(&s.path).is_some_and(holds_locked)
-        })
-    }),
-    ("a piece of a text without letters has a stroke", |before, _| {
-        any_in(before, &|e| match e {
-            Element::Text(t) => t.tspans.iter().any(|t| t.content.is_empty() && t.stroke.is_some()),
-            _ => false,
         })
     }),
     ("a generated element is made from what it stands in", |before, _| {

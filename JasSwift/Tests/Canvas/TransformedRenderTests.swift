@@ -324,9 +324,12 @@ private func measure(_ buf: [UInt8]) -> (vertical: [Double], horizontal: [Double
     #expect(svg.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "drawn rect must hold mapped geometry: \(svg)")
     #expect(svg.contains("data-jas-transformed-source=\"true\""), "source child must ride hidden: \(svg)")
     #expect(svg.components(separatedBy: "id=\"c\"").count - 1 == 1, "drawn shape must not duplicate child id: \(svg)")
-    let hoistedChild = child.withId(nil)
-    let expectedW = TransformedElem(child: hoistedChild, matrix: .scale(2, 3), scaleStrokes: false, id: "c")
-    #expect(svgToDocument(svg).layers[0].children == [.live(.transformed(expectedW))], "round-trip must hoist child id and restore operation whole: \(svg)")
+    #expect(svgToDocument(svg).layers[0].children == doc.layers[0].children, "the operation whole, the child with its id: \(svg)")
+    // A file from before the child kept its id says it for the wrapper.
+    let old = svg.replacingOccurrences(of: " data-jas-child-keeps-id=\"true\"", with: "")
+    #expect(old != svg, "said where the child alone has an id: \(svg)")
+    let expectedW = TransformedElem(child: child.withId(nil), matrix: .scale(2, 3), scaleStrokes: false, id: "c")
+    #expect(svgToDocument(old).layers[0].children == [.live(.transformed(expectedW))], "an old file opens as before: \(old)")
 
     let moved = TransformedElem(child: child, matrix: .scale(2, 3), scaleStrokes: false,
                                 id: "w", transform: .translate(6, 9))
@@ -342,8 +345,7 @@ private func measure(_ buf: [UInt8]) -> (vertical: [Double], horizontal: [Double
                         selectedLayer: 0, selection: [])
     let svg3 = documentToSvg(doc3)
     #expect(svg3.contains("<path d=\""), "sheared OFF rect draws as path: \(svg3)")
-    let expectedSheared = TransformedElem(child: hoistedChild, matrix: .shear(0.5, 0), scaleStrokes: false, id: "c")
-    #expect(svgToDocument(svg3).layers[0].children == [.live(.transformed(expectedSheared))])
+    #expect(svgToDocument(svg3).layers[0].children == doc3.layers[0].children)
 
     let master: Element = .rect(Rect(x: 3, y: 3, width: 12, height: 12,
                                      fill: Fill(color: Color(r: 1, g: 0, b: 0)),

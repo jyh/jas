@@ -3314,7 +3314,9 @@ public func mapElementStrokesOpt(
             }
             return (newParent, mergeTspans(mapped))
         }
-        let hasTspanPaint = tspans.contains { if case .paint = $0.stroke { return true }; return false }
+        // A piece without letters does not count: it goes in the merge below, and
+        // the same edit made once more must find what it finds now.
+        let hasTspanPaint = tspans.contains { if case .paint = $0.stroke { return !$0.content.isEmpty }; return false }
         if parent == nil && !hasTspanPaint {
             let newParent = f(nil)
             return (newParent, mergeTspans(tspans.map { var t = $0; t.stroke = nil; return t }))
