@@ -98,24 +98,6 @@
         "strokeGradient"
       ]
     },
-    "JasSwift/Sources/Document/Controller.swift::Path": {
-      "sites": 2,
-      "missing": [
-        "fillGradient",
-        "fillRule",
-        "strokeBrush",
-        "strokeBrushOverrides",
-        "strokeGradient",
-        "toolOrigin"
-      ]
-    },
-    "JasSwift/Sources/Document/Controller.swift::Polygon": {
-      "sites": 1,
-      "missing": [
-        "fillGradient",
-        "strokeGradient"
-      ]
-    },
     "JasSwift/Sources/Tools/TypeOnPathTool.swift::TextPath": {
       "sites": 1,
       "missing": [

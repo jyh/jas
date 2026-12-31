@@ -1043,26 +1043,25 @@ public class Controller {
         var newDoc = model.document
         var changed = false
         for es in model.document.selection {
-            let new: Path?
+            let new: Element?
             switch model.document.tryGetElement(es.path) {
             case .polygon(let p)?:
                 let d = simplifyPolyline(p.points, precision: precision, closed: true)
-                new = d.isEmpty ? nil : Path(
-                    d: d, fill: p.fill, stroke: p.stroke, opacity: p.opacity, transform: p.transform,
-                    locked: p.locked, visibility: p.visibility, blendMode: p.blendMode, mask: p.mask,
-                    fillGradient: p.fillGradient, strokeGradient: p.strokeGradient, name: p.name, id: p.id,
-                    fillRule: .nonzero)
+                var made = Path(d: d, fillRule: .nonzero)
+                (made.fill, made.fillGradient) = (p.fill, p.fillGradient)
+                (made.stroke, made.strokeGradient) = (p.stroke, p.strokeGradient)
+                new = d.isEmpty ? nil : CommonWorn(of: .polygon(p)).on(.path(made))
             case .path(var p)?:
                 if let d = simplifyPath(p.d, precision: precision) {
                     p.d = d
-                    new = p
+                    new = .path(p)
                 } else {
                     new = nil
                 }
             default: new = nil
             }
             if let new {
-                newDoc = newDoc.replaceElement(es.path, with: .path(new))
+                newDoc = newDoc.replaceElement(es.path, with: new)
                 changed = true
             }
         }

@@ -350,9 +350,10 @@ private func firstWithArea(_ elem: Element, _ over: Transform?, _ above: Double,
         let (over, above) = (composedFrames(over, elem.transform), above * elem.opacity)
         if case .live(.reference(let r)) = t.child {
             guard let drawn = r.drawn(resolver) else { return nil }
-            let around = Group(children: [drawn], opacity: r.opacity, transform: r.transform, locked: r.locked,
-                               visibility: r.visibility, blendMode: r.blendMode, mask: r.mask, name: r.name)
-            return firstWithArea(mapElementGeometry(.group(around), t.matrix), over, above,
+            var worn = CommonWorn(of: t.child)
+            worn.id = nil
+            let around = worn.on(.group(Group(children: [drawn])))
+            return firstWithArea(mapElementGeometry(around, t.matrix), over, above,
                                  Within(outside: resolver, original: r.target))
         }
         return (Paint(of: t.child, under: composedFrames(over, t.matrix)), above * t.child.opacity)
@@ -1115,9 +1116,9 @@ private func lineOf(_ line: LinePart, _ stretches: [(Int, Double, Double)], _ wi
         (p.d, p.widthPoints) = (d, share)
         return .path(p)
     }
-    let e = line.elem
-    return CommonWorn(of: e).on(.path(Path(d: d, stroke: e.stroke, widthPoints: share, strokeGradient: e.strokeGradient,
-                                          fillRule: .nonzero)))
+    var made = Path(d: d, fillRule: .nonzero)
+    (made.stroke, made.strokeGradient, made.widthPoints) = (line.elem.stroke, line.elem.strokeGradient, share)
+    return CommonWorn(of: line.elem).on(.path(made))
 }
 
 /// Where the places of a piece lie along it, as shares of its length.
