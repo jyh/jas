@@ -24,6 +24,10 @@ shortcut: "Shift+S"
 # No shortcut — Shear is the toolbar alternate of Scale.
 tool_options_dialog: "shear_options"
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -82,7 +86,7 @@ handlers:
                 cursor_x: "event.doc_x"
                 cursor_y: "event.doc_y"
                 shift:   "event.modifiers.shift"
-                copy:    "false"
+                copy:    "event.modifiers.alt"
                 # OP_LOG.md §9 Phase P7: the drag-release commit journals one
                 # shear_transform op (joining the doc.snapshot transaction).
                 journal: true

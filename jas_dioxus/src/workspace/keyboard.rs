@@ -514,6 +514,7 @@ pub(crate) fn make_keydown_handler(
                         && let Some(tool) = tab.tools.get_mut(&kind) {
                             tool.on_key_event(&mut tab.model, &key_str, km);
                         }
+                    crate::workspace::app::modifiers_in_tool(st, km.shift || key_str == "Shift", km.alt || key_str == "Alt");
                 }));
             }
             // Tab is the browser's: it walks focus (row 370). An arm here
@@ -951,12 +952,14 @@ pub(crate) fn make_keyup_handler(
                     Key::Meta    => "Meta".into(),
                     _            => String::new(),
                 };
+                let mods = evt.data().modifiers();
                 (act.borrow_mut())(Box::new(move |st: &mut AppState| {
                     let kind = st.active_tool;
                     if let Some(tab) = st.tab_mut()
                         && let Some(tool) = tab.tools.get_mut(&kind) {
                             tool.on_key_up(&mut tab.model, &key_str);
                         }
+                    crate::workspace::app::modifiers_in_tool(st, mods.shift() && key_str != "Shift", mods.alt() && key_str != "Alt");
                 }));
             }
             _ => {}

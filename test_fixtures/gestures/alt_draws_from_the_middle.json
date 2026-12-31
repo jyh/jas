@@ -1,0 +1,468 @@
+[
+  {
+    "_doc": "The press (100,80) is the middle, the pointer a corner: 60,60, 80 by 40.",
+    "name": "alt_rect_from_the_middle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 120,
+        "y": 90,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 100,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_rect_from_the_middle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same rect, dragged to its other corner.",
+    "name": "alt_rect_to_the_upper_left",
+    "setup_svg": "empty_layer.svg",
+    "tool": "rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 60,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_rect_to_the_upper_left_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A square about the press, half as wide as the farther way: 60,40, 80 by 80.",
+    "name": "alt_and_shift_rect",
+    "setup_svg": "empty_layer.svg",
+    "tool": "rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 90,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 90,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_and_shift_rect_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The press is a corner again: 100,80, 40 by 20.",
+    "name": "alt_let_go_before_the_release",
+    "setup_svg": "empty_layer.svg",
+    "tool": "rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 100
+      }
+    ],
+    "expected_json": "alt_let_go_before_the_release_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "60,60, 80 by 40.",
+    "name": "alt_only_at_the_release",
+    "setup_svg": "empty_layer.svg",
+    "tool": "rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 100,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_only_at_the_release_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A drag of 1 pixel is a click, though the rect would be 2 wide.",
+    "name": "alt_click_draws_nothing",
+    "setup_svg": "empty_layer.svg",
+    "tool": "rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 101,
+        "y": 81,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 101,
+        "y": 81,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_click_draws_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "60,60, 80 by 40, the corners 10.",
+    "name": "alt_rounded_rect_from_the_middle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "rounded_rect",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 100,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_rounded_rect_from_the_middle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The middle (100,80), the radii 40 and 20.",
+    "name": "alt_ellipse_from_the_middle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "ellipse",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 100,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_ellipse_from_the_middle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "At zoom 1.5 the press (30,50) lies at (20, 33.3333) and the pointer 60 to the right and 30 down: a circle of radius 60 about the press, to the last bit.",
+    "name": "alt_and_shift_circle_zoomed",
+    "setup_svg": "empty_layer.svg",
+    "tool": "ellipse",
+    "view": {
+      "zoom_level": 1.5,
+      "view_offset_x": 0.0,
+      "view_offset_y": 0.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 50
+      },
+      {
+        "kind": "move",
+        "x": 120,
+        "y": 95,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 120,
+        "y": 95,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_and_shift_circle_zoomed_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1,
+    "expected_exact": {
+      "path": [
+        0,
+        0
+      ],
+      "fields": {
+        "cx": 20,
+        "cy": 33.333333333333336,
+        "rx": 60,
+        "ry": 60
+      }
+    }
+  },
+  {
+    "_doc": "The press (100,80) is the middle, the pointer (100,40) the first corner: the pentagon stands upright.",
+    "name": "alt_polygon_about_the_press",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 100,
+        "y": 40,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 40,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_polygon_about_the_press_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The pointer (106,40) is held to (100,40): the same pentagon.",
+    "name": "alt_and_shift_polygon",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 106,
+        "y": 40,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 106,
+        "y": 40,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_and_shift_polygon_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The star fills the box 60,60, 80 by 40; its first point is (100,60).",
+    "name": "alt_star_from_the_middle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "star",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 100,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_star_from_the_middle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The press is the middle of the line: from (60,60) to (140,100).",
+    "name": "alt_line_from_the_middle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 100,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_line_from_the_middle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "From (55,80) to (145,80).",
+    "name": "alt_and_shift_line",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 145,
+        "y": 90,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 145,
+        "y": 90,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_and_shift_line_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The press (100,60) is the middle on the page, also in a layer that is turned and enlarged; the radii are 30 and 20 there, 15 and 10 in the layer.",
+    "name": "alt_ellipse_in_a_turned_layer",
+    "setup_svg": "layer_turned_and_enlarged.svg",
+    "tool": "ellipse",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 60
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 80,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 80,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_ellipse_in_a_turned_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

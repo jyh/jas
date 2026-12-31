@@ -2392,10 +2392,11 @@ private func drawnPoint(_ frame: Transform?, _ p: (Double, Double)) -> (Double, 
 }
 
 /// Find a path-handle hit, comparing each handle where it is DRAWN (see
-/// `findInEditablePaths`): (element path, anchor index, "in"|"out").
+/// `findInEditablePaths`): (element path, anchor index, "in"|"out", where the
+/// handle and its anchor are drawn).
 private func findPathHandleNear(
     _ doc: Document, isolated: [Int]?, x: Double, y: Double, radius: Double
-) -> (ElementPath, Int, String)? {
+) -> (ElementPath, Int, String, handle: (Double, Double), anchor: (Double, Double))? {
     findInEditablePaths(doc, isolated: isolated) { path, pe, frame in
         let anchors = Element.path(pe).controlPointPositions
         for ai in anchors.indices {
@@ -2403,7 +2404,9 @@ private func findPathHandleNear(
             for (h, kind) in [(hIn, "in"), (hOut, "out")] {
                 guard let h = h else { continue }
                 let d = drawnPoint(frame, h)
-                if hypot(x - d.0, y - d.1) < radius { return (path, ai, kind) }
+                if hypot(x - d.0, y - d.1) < radius {
+                    return (path, ai, kind, handle: d, anchor: drawnPoint(frame, anchors[ai]))
+                }
             }
         }
         return nil
@@ -2412,17 +2415,29 @@ private func findPathHandleNear(
 
 /// Find a path-anchor hit using the control-point enumeration, comparing each
 /// anchor where it is DRAWN (see `findInEditablePaths`). Returns (element
-/// path, anchor index within controlPointPositions).
+/// path, anchor index within controlPointPositions, where it is drawn).
 private func findPathAnchorByCp(
     _ doc: Document, isolated: [Int]?, x: Double, y: Double, radius: Double
-) -> (ElementPath, Int)? {
+) -> (ElementPath, Int, (Double, Double))? {
     findInEditablePaths(doc, isolated: isolated) { path, pe, frame in
         for (i, a) in Element.path(pe).controlPointPositions.enumerated() {
             let d = drawnPoint(frame, a)
-            if hypot(x - d.0, y - d.1) < radius { return (path, i) }
+            if hypot(x - d.0, y - d.1) < radius { return (path, i, d) }
         }
         return nil
     }
+}
+
+/// Tell a tool where the handle it has hit and the handle's anchor are drawn, in
+/// document space: what Shift needs to hold the handle to steps of 45 degrees
+/// about its anchor. Rust `set_tool_handle_and_anchor`.
+private func setToolHandleAndAnchor(
+    _ store: StateStore, _ tool: String, handle: (Double, Double), anchor: (Double, Double)
+) {
+    store.setTool(tool, "handle_x", handle.0)
+    store.setTool(tool, "handle_y", handle.1)
+    store.setTool(tool, "anchor_x", anchor.0)
+    store.setTool(tool, "anchor_y", anchor.1)
 }
 
 /// Implementation of doc.path.probe_anchor_hit. Writes state into the
@@ -2431,21 +2446,23 @@ private func pathProbeAnchorHit(
     model: Model, store: StateStore,
     x: Double, y: Double, radius: Double
 ) {
-    if let (path, anchorIdx, handleType) = findPathHandleNear(
+    if let (path, anchorIdx, handleType, handle, anchor) = findPathHandleNear(
         model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
     ) {
         store.setTool("anchor_point", "mode", "pressed_handle")
         store.setTool("anchor_point", "handle_type", handleType)
+        setToolHandleAndAnchor(store, "anchor_point", handle: handle, anchor: anchor)
         store.setTool("anchor_point", "hit_anchor_idx", anchorIdx)
         store.setTool("anchor_point", "hit_path", encodePath(path))
         return
     }
-    if let (path, anchorIdx) = findPathAnchorByCp(
+    if let (path, anchorIdx, anchor) = findPathAnchorByCp(
         model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
     ) {
         guard case .path(let pe) = model.document.getElement(path) else { return }
         let mode = isSmoothPoint(pe.d, anchorIdx: anchorIdx)
             ? "pressed_smooth" : "pressed_corner"
+        setToolHandleAndAnchor(store, "anchor_point", handle: anchor, anchor: anchor)
         store.setTool("anchor_point", "mode", mode)
         store.setTool("anchor_point", "hit_anchor_idx", anchorIdx)
         store.setTool("anchor_point", "hit_path", encodePath(path))
@@ -2535,6 +2552,8 @@ private func pathProbePartialHit(
                 return hypot(x - h.0, y - h.1) < radius
             }
             if matches(hIn) {
+                setToolHandleAndAnchor(store, "partial_selection",
+                                       handle: hIn!, anchor: drawnPoint(frame, anchors[ai]))
                 store.setTool("partial_selection", "mode", "handle")
                 store.setTool("partial_selection", "handle_anchor_idx", ai)
                 store.setTool("partial_selection", "handle_type", "in")
@@ -2542,6 +2561,8 @@ private func pathProbePartialHit(
                 return
             }
             if matches(hOut) {
+                setToolHandleAndAnchor(store, "partial_selection",
+                                       handle: hOut!, anchor: drawnPoint(frame, anchors[ai]))
                 store.setTool("partial_selection", "mode", "handle")
                 store.setTool("partial_selection", "handle_anchor_idx", ai)
                 store.setTool("partial_selection", "handle_type", "out")

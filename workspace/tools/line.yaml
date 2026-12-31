@@ -12,6 +12,10 @@ cursor: crosshair
 menu_label: "Line Tool"
 shortcut: "\\"
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -25,6 +29,12 @@ state:
   # line lands where the user drew it regardless of pan / zoom.
   doc_start_x: { default: 0 }
   doc_start_y: { default: 0 }
+  # The other end while Alt draws from the middle; else the press.
+  from_x: { default: 0 }
+  from_y: { default: 0 }
+  # The far end in document space, after Shift.
+  doc_end_x: { default: 0 }
+  doc_end_y: { default: 0 }
 
 handlers:
 
@@ -44,6 +54,8 @@ handlers:
         - set: { tool.line.start_y: "event.y" }
         - set: { tool.line.cur_x: "event.x" }
         - set: { tool.line.cur_y: "event.y" }
+        - set: { tool.line.from_x: "event.x" }
+        - set: { tool.line.from_y: "event.y" }
         - set: { tool.line.doc_start_x: "event.doc_x" }
         - set: { tool.line.doc_start_y: "event.doc_y" }
       else:
@@ -52,25 +64,60 @@ handlers:
   on_mousemove:
     - if: "tool.line.mode == 'drawing'"
       then:
-        - set: { tool.line.cur_x: "event.x" }
-        - set: { tool.line.cur_y: "event.y" }
+        # SHIFT holds the line to steps of 45 degrees, ALT makes the press its
+        # middle. Both are applied here, where the ends are written.
+        - set:
+            tool.line.cur_x: >-
+              if event.modifiers.shift
+              then tool.line.start_x + hold_45_x(event.x - tool.line.start_x, event.y - tool.line.start_y)
+              else event.x
+        - set:
+            tool.line.cur_y: >-
+              if event.modifiers.shift
+              then tool.line.start_y + hold_45_y(event.x - tool.line.start_x, event.y - tool.line.start_y)
+              else event.y
+        - set: { tool.line.from_x: "if event.modifiers.alt then 2 * tool.line.start_x - tool.line.cur_x else tool.line.start_x" }
+        - set: { tool.line.from_y: "if event.modifiers.alt then 2 * tool.line.start_y - tool.line.cur_y else tool.line.start_y" }
 
   on_mouseup:
     - if: "tool.line.mode == 'drawing'"
       then:
+        # As in the move, now also in document space for the commit.
+        - set:
+            tool.line.cur_x: >-
+              if event.modifiers.shift
+              then tool.line.start_x + hold_45_x(event.x - tool.line.start_x, event.y - tool.line.start_y)
+              else event.x
+        - set:
+            tool.line.cur_y: >-
+              if event.modifiers.shift
+              then tool.line.start_y + hold_45_y(event.x - tool.line.start_x, event.y - tool.line.start_y)
+              else event.y
+        - set: { tool.line.from_x: "if event.modifiers.alt then 2 * tool.line.start_x - tool.line.cur_x else tool.line.start_x" }
+        - set: { tool.line.from_y: "if event.modifiers.alt then 2 * tool.line.start_y - tool.line.cur_y else tool.line.start_y" }
+        - set:
+            tool.line.doc_end_x: >-
+              if event.modifiers.shift
+              then tool.line.doc_start_x + hold_45_x(event.doc_x - tool.line.doc_start_x, event.doc_y - tool.line.doc_start_y)
+              else event.doc_x
+        - set:
+            tool.line.doc_end_y: >-
+              if event.modifiers.shift
+              then tool.line.doc_start_y + hold_45_y(event.doc_x - tool.line.doc_start_x, event.doc_y - tool.line.doc_start_y)
+              else event.doc_y
         # hypot-based distance check: match native's
         # sqrt(dx*dx + dy*dy) > 2.0 guard so diagonal short drags
         # behave the same as axis-aligned ones. Screen-space pixels.
-        - if: "hypot(event.x - tool.line.start_x, event.y - tool.line.start_y) > 2"
+        - if: "hypot(tool.line.cur_x - tool.line.start_x, tool.line.cur_y - tool.line.start_y) > 2"
           then:
             - "doc.snapshot": {}
             - "doc.add_element":
                 element:
                   type: line
-                  x1: "tool.line.doc_start_x"
-                  y1: "tool.line.doc_start_y"
-                  x2: "event.doc_x"
-                  y2: "event.doc_y"
+                  x1: "if event.modifiers.alt then 2 * tool.line.doc_start_x - tool.line.doc_end_x else tool.line.doc_start_x"
+                  y1: "if event.modifiers.alt then 2 * tool.line.doc_start_y - tool.line.doc_end_y else tool.line.doc_start_y"
+                  x2: "tool.line.doc_end_x"
+                  y2: "tool.line.doc_end_y"
     - set: { tool.line.mode: "'idle'" }
 
   on_keydown:
@@ -83,8 +130,8 @@ overlay:
   if: "tool.line.mode == 'drawing'"
   render:
     type: line
-    x1: "tool.line.start_x"
-    y1: "tool.line.start_y"
+    x1: "tool.line.from_x"
+    y1: "tool.line.from_y"
     x2: "tool.line.cur_x"
     y2: "tool.line.cur_y"
     style: "stroke: rgba(0,0,0,0.5); stroke-width: 1;"

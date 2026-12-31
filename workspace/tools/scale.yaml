@@ -21,6 +21,10 @@ menu_label: "Scale Tool"
 shortcut: "S"
 tool_options_dialog: "scale_options"
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -86,7 +90,7 @@ handlers:
                 cursor_x: "event.doc_x"
                 cursor_y: "event.doc_y"
                 shift:   "event.modifiers.shift"
-                copy:    "false"
+                copy:    "event.modifiers.alt"
                 # Route 4 slice 5: a live Transformed wrapper, as the dialog emits.
                 wrap:    "true"
                 # OP_LOG.md §9 Phase P7: the drag-release commit is a CONFIRM —

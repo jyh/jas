@@ -255,6 +255,37 @@ fn open_tool_dialog(st: &AppState, opened: OpenedDialog, dialog: &mut Signal<Opt
     crate::interpreter::dialog_view::open_dialog_with_outer(dialog, &id, &params, &live_state, &outer);
 }
 
+/// One move of the pointer, handed to the tool in use.
+pub(crate) fn move_in_tool(st: &mut AppState, x: f64, y: f64, shift: bool, alt: bool, dragging: bool) {
+    let kind = st.active_tool;
+    let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
+    let facts = st.artboard_tool_facts();
+    let pending = if let Some(tab) = st.tab_mut()
+        && let Some(tool) = tab.tools.get_mut(&kind) {
+            crate::recorder::hooks::pointer_event(
+                "move", x, y, shift, alt, dragging, kind, &app_state, &tab.model,
+            );
+            tool.sync_global_state(&app_state);
+            tool.set_document_facts(&facts);
+            tool.on_move(&mut tab.model, x, y, shift, alt, dragging);
+            tool.drain_pending_panel_writes()
+        } else {
+            Vec::new()
+        };
+    apply_pending_panel_writes(st, pending);
+}
+
+/// Shift or Alt went down or up. Where the tool asks for it, its last move is
+/// run again with the keys as they are now, so that a line snaps to its step
+/// when Shift goes down and not when the hand next trembles.
+pub(crate) fn modifiers_in_tool(st: &mut AppState, shift: bool, alt: bool) {
+    let kind = st.active_tool;
+    let again = st.tab().and_then(|tab| tab.tools.get(&kind)).and_then(|tool| tool.move_to_repeat(shift, alt));
+    if let Some((x, y, dragging)) = again {
+        move_in_tool(st, x, y, shift, alt, dragging);
+    }
+}
+
 /// Drain a tool's pending panel-state writes and apply each to
 /// AppState. Routes by panel id to the matching apply_*_panel_field
 /// function. Currently the only panel that canvas tools write to is
@@ -810,22 +841,7 @@ pub fn App() -> Element {
             let alt = mods.alt();
             let dragging = evt.data().held_buttons().contains(dioxus::html::input_data::MouseButton::Primary);
             (act_canvas.borrow_mut())(Box::new(move |st: &mut AppState| {
-                let kind = st.active_tool;
-                let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
-                let facts = st.artboard_tool_facts();
-                let pending = if let Some(tab) = st.tab_mut()
-                    && let Some(tool) = tab.tools.get_mut(&kind) {
-                        crate::recorder::hooks::pointer_event(
-                            "move", cx, cy, shift, alt, dragging, kind, &app_state, &tab.model,
-                        );
-                        tool.sync_global_state(&app_state);
-                        tool.set_document_facts(&facts);
-                        tool.on_move(&mut tab.model, cx, cy, shift, alt, dragging);
-                        tool.drain_pending_panel_writes()
-                    } else {
-                        Vec::new()
-                    };
-                apply_pending_panel_writes(st, pending);
+                move_in_tool(st, cx, cy, shift, alt, dragging);
             }));
         }
     };
