@@ -176,10 +176,14 @@ struct PanelWidgetEvents {
         // OK's params resolve against, never heard a Size preset's width.
         let dialogStateBefore = dialogBefore != nil ? store.getDialogState() : [:]
         var heard = Set<String>()
+        // The dialog whose opening the view has heard of.
+        var told = dialogBefore
         let host = WidgetEvent.Host(scope: scope, writeBind: { scope, key, value, global in
             if scope != "panel" { heard.insert(key) }
             self.writeBind(scope: scope, key: key, value: value, global: global)
-        }, dispatch: dispatch)
+        }, dispatch: { action, params, ctx in
+            self.dispatch(action, params, ctx) { told = store.getDialogId() }
+        })
         let result = event(host, panel, ws)
         if let id = dialogBefore, store.getDialogId() == id, let onDialogWrite = onDialogWrite {
             for (key, value) in store.getDialogState() where !heard.contains(key)
@@ -194,6 +198,12 @@ struct PanelWidgetEvents {
         }
         if dialogBefore != nil, store.getDialogId() == nil {
             onDialogClosed?()
+        }
+        // An action run by a behaviour's `dispatch:` effect (the Boolean
+        // panel's buttons) does not come through `dispatch` below. The notice
+        // it opened stood in the store and nobody saw it.
+        if let now = store.getDialogId(), now != told {
+            onDialogOpened?()
         }
         return result
     }
@@ -253,11 +263,11 @@ struct PanelWidgetEvents {
                                mirror: global)
     }
 
-    private func dispatch(_ action: String, _ params: [String: Any], _ ctx: [String: Any]) {
+    private func dispatch(_ action: String, _ params: [String: Any], _ ctx: [String: Any], opened: @escaping () -> Void) {
         dispatchPanelAction(action, params: params,
                             actions: WorkspaceData.load()?.actions(), ctx: ctx,
                             store: model.stateStore, model: model,
-                            onDialogOpened: onDialogOpened)
+                            onDialogOpened: { opened(); self.onDialogOpened?() })
     }
 
     /// Swift hydrates a panel from its `state:` defaults and never runs its

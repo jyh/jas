@@ -249,6 +249,36 @@
       "verdict": "leaf_only",
       "reason": "A test: it looks at the one path it made.",
       "handled_at": "nowhere: what lies in a selected group stays as it is (EDITING.md, Simplify)"
+    },
+    "swift:JasSwift/Sources/Document/BooleanOps.swift::isLine": {
+      "verdict": "leaf_only",
+      "reason": "Whether one element is cut like a line. A group never is: BOOLEAN.md says a group is one operand, a shape when it holds one.",
+      "handled_at": "Document/BooleanOps.swift, where the operands are told apart (a group that holds only lines is left out and stays)"
+    },
+    "swift:JasSwift/Sources/Document/BooleanOps.swift::lineOf": {
+      "verdict": "leaf_only",
+      "reason": "Writes what is left of one line, for the line, polyline or path that isLine said yes to.",
+      "handled_at": "Document/BooleanOps.swift::isLine"
+    },
+    "swift:JasSwift/Sources/Document/BooleanOps.swift::piecesOf": {
+      "verdict": "leaf_only",
+      "reason": "The pieces of one line, for the line, polyline or path that isLine said yes to.",
+      "handled_at": "Document/BooleanOps.swift::isLine"
+    },
+    "swift:JasSwift/Sources/Geometry/BooleanResult.swift::bareLeaf": {
+      "verdict": "leaf_only",
+      "reason": "The numbers of a leaf that comes out as it went in. A container has none of its own; a result that is a whole group is that group.",
+      "handled_at": "Document/BooleanOps.swift, which keeps an unchanged group as it is"
+    },
+    "swift:JasSwift/Sources/Geometry/BooleanResult.swift::resultOfSeveral": {
+      "verdict": "leaf_only",
+      "reason": "Takes the idle anchors out of a polygon, a polyline or a path that a result has the type of. It matches on what `bareLeaf` gave, which is never a container: the leaves of a group are looked at one by one.",
+      "handled_at": "Geometry/LiveElement.swift::leaves, which reaches every shape in a group"
+    },
+    "swift:JasSwift/Sources/Geometry/LiveElement.swift::outlineOfLeaf": {
+      "verdict": "leaf_only",
+      "reason": "The outline of one element without members. The only caller is `leaves`, whose own arms take a group, a layer and the live kinds apart first.",
+      "handled_at": "Geometry/LiveElement.swift::leaves"
     }
   }
 }

@@ -962,6 +962,13 @@ private func replayJournal(_ svg: String, _ journal: [Transaction], _ head: Int)
     return documentToTestJson(model.document)
 }
 
+/// The file with what this app answers to a case. `expected_json_curves` is for
+/// an app whose booleans keep the curves (specification/BOOLEAN.md); the others
+/// still read `expected_json`. Mirrors Rust `own_expected_file`.
+private func ownExpectedFile(_ tc: [String: Any]) -> String {
+    (tc["expected_json_curves"] ?? tc["expected_json"]) as! String
+}
+
 private func runOperationFixture(_ fixture: String) throws {
     let json = readFixture("operations/\(fixture)")
     let data = json.data(using: .utf8)!
@@ -970,7 +977,7 @@ private func runOperationFixture(_ fixture: String) throws {
     for tc in tests {
         let name = tc["name"] as! String
         let setupSvg = tc["setup_svg"] as! String
-        let expectedFile = tc["expected_json"] as! String
+        let expectedFile = ownExpectedFile(tc)
 
         let svg = readFixture("svg/\(setupSvg)")
         let expected = readFixture("operations/\(expectedFile)").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2275,7 +2282,7 @@ private func preservationPinReport(
     }
     let resolver = OneResolver(id: "eye", el: editedEl)
     var visiting: VisitSet = []
-    let ps = recorded.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(resolver, &visiting))
     let actual = polygonSetToTestJson(ps)
     // The re-derived output tracks the edited source — the SAME golden the
     // selection-relative eye demo pins (the net offset is identical).
@@ -3083,8 +3090,7 @@ private func rederiveRecordedOutput(_ fixture: [String: Any], _ journal: [Transa
     }
     let resolver = OneResolver(id: editId, el: editedEl)
     var visiting: VisitSet = []
-    let ps = recorded.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(resolver, &visiting))
     return polygonSetToTestJson(ps)
 }
 
@@ -3409,7 +3415,7 @@ private func runWorkspaceOperationFixture(_ fixture: String) throws {
     for tc in tests {
         let name = tc["name"] as! String
         let setupName = tc["setup"] as! String
-        let expectedFile = tc["expected_json"] as! String
+        let expectedFile = ownExpectedFile(tc)
         let ops = tc["ops"] as! [[String: Any]]
 
         let setupJson = readFixture("expected/\(setupName)").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5094,14 +5100,14 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     }
     let ge = GeneratedElem(conceptId: "regular_polygon", params: ["sides": 4, "radius": 10], name: nil)
     var visiting = VisitSet()
-    let ps = ge.evaluateWith(precision: 1.0, resolver: OneConcept(), visiting: &visiting)
+    let ps = rings(ge.evaluateWith(OneConcept(), &visiting))
     #expect(ps.count == 1)
     #expect(ps.first?.count == 4)
     if let p0 = ps.first?.first {
         #expect(abs(p0.0 - 10.0) < 1e-9 && abs(p0.1) < 1e-9)
     }
     var v2 = VisitSet()
-    #expect(ge.evaluateWith(precision: 1.0, resolver: NullResolver(), visiting: &v2).isEmpty)
+    #expect(rings(ge.evaluateWith(NullResolver(), &v2)).isEmpty)
 }
 
 // MARK: - Concept render wiring (CONCEPTS.md 3b)
@@ -5119,7 +5125,7 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     let ge = GeneratedElem(conceptId: "regular_polygon",
                            params: ["sides": 4, "radius": 10], name: nil)
     var visiting = VisitSet()
-    let ps = ge.evaluateWith(precision: 1.0, resolver: resolver, visiting: &visiting)
+    let ps = rings(ge.evaluateWith(resolver, &visiting))
     #expect(ps.count == 1)
     #expect(ps.first?.count == 4)
 }
@@ -5637,7 +5643,7 @@ private func assertGestureExact(_ tc: [String: Any], _ doc: Document) {
 /// Mirrors Rust `assert_gesture_test`.
 private func assertGestureTest(_ tc: [String: Any]) {
     let name = tc["name"] as! String
-    let expectedFile = tc["expected_json"] as! String
+    let expectedFile = ownExpectedFile(tc)
     let expected = readFixture("gestures/\(expectedFile)")
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let model = runGestureModel(tc)
@@ -6161,7 +6167,7 @@ private func scriptUsesForms(_ script: [String: Any]) -> Bool {
                     continue
                 }
             }
-            let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
+            let expected = readFixture("input_scripts/\(ownExpectedFile(script))")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             // The open's artboard and minted ids, as the gesture branch below
             // and Rust's engine replay (`set_aside_the_opens_artboard`,
@@ -6212,7 +6218,7 @@ private func scriptUsesForms(_ script: [String: Any]) -> Bool {
         }
         let tc: [String: Any] = ["name": item, "setup_svg": script["setup_svg"]!, "tool": script["tool"]!,
                                  "app_state": script["app_state"] ?? [:], "paint": try freshPaint(), "events": events]
-        let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
+        let expected = readFixture("input_scripts/\(ownExpectedFile(script))")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let model = runGestureModel(tc, opening: true) { ev, model in
             let i = ev["index"] as! Int
@@ -7302,7 +7308,7 @@ private func assertActionPanelState(_ tc: [String: Any], _ model: Model) {
 /// Mirrors Rust `assert_action_test`.
 private func assertActionTest(_ tc: [String: Any]) {
     let name = tc["name"] as! String
-    let expectedFile = tc["expected_json"] as! String
+    let expectedFile = ownExpectedFile(tc)
     let expected = readFixture("actions/\(expectedFile)")
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let (model, layout) = runActionCase(tc)
@@ -7441,7 +7447,7 @@ func canUndoMessage(kind: String, name: String, got: Bool, want: Bool) -> String
 /// either alone hides the other: the key reds only with both removed (driven
 /// 11-23). Mirrors Rust's `assert_action_can_undo`.
 private func assertActionCanUndo(_ tc: [String: Any], _ model: Model, kind: String = "Action") {
-    guard let raw = tc["expected_can_undo"] else { return }
+    guard let raw = tc["expected_can_undo_curves"] ?? tc["expected_can_undo"] else { return }
     let name = tc["name"] as? String ?? "?"
     guard let want = corpusBool(raw) else {
         Issue.record("\(kind) test '\(name)': expected_can_undo is not a bool: \(raw)")
@@ -7671,7 +7677,7 @@ private let seedExempt: [String: String] = [
 /// rule to leaves only. The measured diff was exactly two fields, `fill` and
 /// `name`: the boolean seam read `Element.fill`/`Element.stroke` raw (`nil` for
 /// a container) and ran its unanimity over the WRAPPERS rather than over what
-/// spoke. See `booleanPaintSource` in Document/Controller.swift.
+/// spoke. See `Paint` in Document/BooleanOps.swift.
 ///
 /// THE THREE THAT STAY are artifacts of the seeding relation itself, verified
 /// rather than assumed: `make_compound_shape` RETAINS its operands, so the
