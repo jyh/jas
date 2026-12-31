@@ -236,6 +236,16 @@ impl KeyMods {
     }
 }
 
+/// What a tool's event opened: a dialog's id and its params, as values.
+pub type OpenedDialog = Option<(String, serde_json::Map<String, serde_json::Value>)>;
+
+/// The notice that the active layer takes no new drawing
+/// (`workspace/dialogs/drawing_refused_notice.yaml`, where the words are). The
+/// drawing tools open it from their YAML; the type tools give it here.
+pub fn drawing_refused_notice() -> OpenedDialog {
+    Some(("drawing_refused_notice".to_string(), serde_json::Map::new()))
+}
+
 /// Trait for canvas interaction tools.
 pub trait CanvasTool {
     fn on_press(&mut self, model: &mut Model, x: f64, y: f64, shift: bool, alt: bool);
@@ -271,7 +281,7 @@ pub trait CanvasTool {
     /// scope (`artboard.yaml` passes `tool.artboard.hit_artboard_id`). The
     /// host opens it in the app's store, where every dialog lives. `None`
     /// when the event opened none.
-    fn take_opened_dialog(&mut self) -> Option<(String, serde_json::Map<String, serde_json::Value>)> { None }
+    fn take_opened_dialog(&mut self) -> OpenedDialog { None }
     /// Optional cursor CSS override. When `Some`, the canvas displays this
     /// cursor instead of the static [`ToolKind::cursor_css`] value.
     fn cursor_css_override(&self) -> Option<String> { None }

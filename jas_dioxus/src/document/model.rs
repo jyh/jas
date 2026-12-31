@@ -988,6 +988,16 @@ impl Model {
         self.in_txn
     }
 
+    /// The frame in which the canvas shows the mask of the element at `path`:
+    /// that of the drawing, and none while the mask is isolated, which is
+    /// painted under its own transform alone (CANVAS.md, *A mask isolated*).
+    pub fn seen_mask_frame(&self, path: &[usize]) -> Option<crate::geometry::element::Transform> {
+        if self.mask_isolation_path.as_deref() == Some(path) {
+            return None;
+        }
+        self.document().mask_frame(path)
+    }
+
     /// Whether a drawing tool has nowhere to draw: the active layer refuses it,
     /// and no mask is being edited, which would take it instead (one whose
     /// subtree is no container takes nothing).

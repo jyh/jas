@@ -288,6 +288,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `new_layer_insert_index` | one more than the **greatest** top-level index in the row selection; with no layer selected there, the number of layers |
 | `layers_panel_selection_showing` | the rows of `panel.layers_panel_selection` that are showing, as paths, in the same order. The commands of the panel act on these |
 | `layers_panel_selection_in_order` | the same rows in document order: a container before what it holds, a lower element before a higher one. A command that changes the tree row by row walks this backwards |
+| `layers_panel_selection_outermost` | the same in document order, without the rows that stand in another of them. Duplicate acts on these |
 | `layers_panel_selection_count`, `layers_panel_selection_orphan_count` | of the row selection |
 | `layers_panel_selection_is_container` | exactly one row, and it is a group or a layer |
 | `layers_panel_selection_has_group` | one of the rows is a group |

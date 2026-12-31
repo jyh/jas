@@ -6,7 +6,7 @@ This page says in depth what the edits do to elements: moving, copying, hiding, 
 
 **An edit works on what is selected.** A selected element that is invisible is moved, painted, grouped and deleted like any other; one that is locked is not (not so yet: *Locked elements*, below). An empty selection does nothing. (`move_by_ids` and `copy_by_ids` name their elements by id and pass over what is locked: SELECTION.md, *The verbs that name an element*.)
 
-**Covered entries**, elements selected together with an ancestor, are never left by a command (not so yet: SELECTION.md, *The order and the tidying of the selection*). A document that arrives as JSON can hold them. Then:
+**Covered entries**, elements selected together with an ancestor, are never left by a command. A document that arrives as JSON can hold them. Then:
 
 - Moving, deleting, grouping, ungrouping and the edits of paint count them once, through their ancestor.
 - **Scale, rotate, shear, Lock, Hide and the edits of masks act on every entry**, so a covered element is scaled by itself and once more through its ancestor.
@@ -216,7 +216,7 @@ What a mask holds is in DOCUMENT.md, how it is painted in CANVAS.md, the panel i
 
 The Opacity panel shows a mask only when **every** selected element has one. Its Clip, Invert and Link show the first element's mask.
 
-**Editing a mask.** While a mask is being edited, new drawings go on top into the mask's subtree (when that is a group or layer) and not into the active layer; the masked element stays selected. (Not yet those of the Blob Brush: TOOLS_DRAWING.md, *What all making tools share*. A new text goes into the active layer.) Escape first ends the mask's isolated view, then the editing. If the element or its mask goes, editing ends.
+**Editing a mask.** While a mask is being edited, new drawings go on top into the mask's subtree (when that is a group or layer) and not into the active layer; the masked element stays selected. A new text goes into the active layer. Escape first ends the mask's isolated view, then the editing. If the element or its mask goes, editing ends.
 
 ## Symbols and references as edits
 

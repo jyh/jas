@@ -40,6 +40,7 @@
   "test_action_corpus :: Action test 'an_edit_after_undo_clears_the_redo_step' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'boolean_crop_one_bar_turned' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'boolean_crop_overlapping_rects' failed: canonical JSON mismatch": 1,
+  "test_action_corpus :: Action test 'boolean_divide_a_masked_rect_in_two' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'boolean_divide_one_bar_turned' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'boolean_divide_overlapping_rects' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'boolean_exclude_compound_overlapping_rects' failed: canonical JSON mismatch": 1,

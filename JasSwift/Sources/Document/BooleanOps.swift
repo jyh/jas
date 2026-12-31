@@ -784,6 +784,8 @@ private final class Work {
     /// The document with what each operand leaves in its place; nil when that
     /// is each operand itself.
     func placed(_ done: [Slot]) -> (Document, PathRemap)? {
+        var done = done
+        for i in done.indices { done[i].results = Element.keepingMaskIdsOnce(done[i].results) }
         func isAsItWas(_ i: Int) -> Bool {
             done[i].results.isEmpty && stood(i)
         }

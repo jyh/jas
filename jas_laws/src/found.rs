@@ -1,12 +1,12 @@
 //! What the laws have found, and how often each was asked.
 
 use crate::compare::Difference;
-use crate::drawing::{any, any_in, each, each_but_masks, has_a_curve_there_and_back, is_far_out, is_locked, targets};
+use crate::drawing::{any, any_in, has_a_curve_there_and_back, is_far_out, is_locked, targets};
 use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
 use jas_dioxus::geometry::live::LiveVariant;
 use jas_dioxus::geometry::tspan::Tspan;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// One break of a law.
 #[derive(Clone)]
@@ -75,18 +75,6 @@ type Holds = fn(&Document, &Document) -> bool;
 /// What an entry of `KNOWN.tsv` may ask for besides the words of the break, so
 /// that it covers its bug and nothing else.
 pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
-    ("an id stands twice in masks", |_, after| {
-        let mut in_masks: Vec<&str> = vec![];
-        for element in after.layers.iter().chain(&after.symbols) {
-            each_but_masks(element, &mut |e| {
-                if let Some(mask) = &e.common().mask {
-                    each(&mask.subtree, &mut |x| in_masks.extend(x.common().id.as_deref()));
-                }
-            });
-        }
-        let different: HashSet<&str> = in_masks.iter().copied().collect();
-        different.len() < in_masks.len()
-    }),
     ("an instance of a group among the layers", |_, after| {
         let wanted = targets(after);
         after

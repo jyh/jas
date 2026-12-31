@@ -188,6 +188,7 @@ They open by a double click on the slot of the tool in use (TOOLS.md). OK stores
   - the cutter cannot cut, and nothing was changed: "Nothing was changed: a text cannot cut." or "a line cannot cut.", "a locked element cannot be used up.", "an element that shows nothing cannot cut." (also for one without an area); for a group without a shape the sentence of its undermost member, for an empty one the last of these;
   - texts were left out: "A text cannot be joined or cut. It was left as it was."; with several "Texts cannot be joined or cut. They were left as they were.";
   - lines were left out of a compound shape: "A line cannot be part of a compound shape. It was left as it was."; with several "Lines cannot be part of a compound shape. They were left as they were."
+- **`drawing_refused_notice`** ("Nothing Was Added") opens when a drawing or type tool is pressed while the active layer is locked or hidden, and when the pen finishes a path that its layer takes no more: "Nothing was added: the active layer is locked or hidden. Unlock it or show it in the Layers panel, or choose another layer there."
 - **`open_refused_notice`** has two forms: for a file its name and "The file itself was not changed."; with `from_clipboard` "The clipboard" and "Nothing was pasted."
 
 ## Saving under a name

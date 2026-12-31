@@ -156,11 +156,12 @@ REFERENCE_UNKNOWN: set[tuple[str, str]] = {
 # otherwise). Two-sided check: any unlisted DIFFERS fails, and any listed pair
 # that becomes EQUAL, UNKNOWN, or nonexistent fails as stale.
 #
-# The five of boolean.json: by BOOLEAN.md the curves stay, a shape that Divide
+# The six of boolean.json: by BOOLEAN.md the curves stay, a shape that Divide
 # does not change stays the element it is, and the pieces stand in the order of
 # the shapes they came from. The reference's arm (boolean_law.py) makes corners
 # of curves, as the apps did until 2026-12.
 REFERENCE_DIFFERS: set[tuple[str, str]] = {
+    ("boolean.json", "boolean_divide_a_masked_rect_in_two"),
     ("boolean.json", "boolean_divide_inside_a_group_keeps_the_place_of_its_first_operand"),
     ("boolean.json", "boolean_divide_one_bar_turned"),
     ("boolean.json", "boolean_divide_overlapping_rects"),

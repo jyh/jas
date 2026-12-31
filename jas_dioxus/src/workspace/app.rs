@@ -229,8 +229,7 @@ fn install_vendor_stylesheet() {
 /// `test_fixtures/cursor_states/cursor_states.json`.
 use crate::tools::yaml_tool::yaml_cursor_to_css;
 
-/// What a tool's event opened: a dialog's id and its params, as values.
-type OpenedDialog = Option<(String, serde_json::Map<String, serde_json::Value>)>;
+use crate::tools::tool::OpenedDialog;
 
 /// Give the active tool a double click at (`x`, `y`) of the canvas; the dialog
 /// it opened, if any (the Artboard tool's options).
@@ -436,6 +435,11 @@ pub fn App() -> Element {
     // fires.
     let mut canvas_revision = use_signal(|| 0u64);
 
+    // The YAML dialog signal: the canvas, the keyboard handler and the effect
+    // below open dialogs in it. The context provider is registered further
+    // down, alongside the other menu-bar signals.
+    let mut yaml_dialog = use_signal(|| Option::<crate::interpreter::dialog_view::DialogState>::None);
+
     // Repaint after each render. Also push the canvas widget's
     // current pixel dimensions into the active tab's Model so
     // doc.zoom.fit_* effects can compute fit-to-viewport math.
@@ -449,6 +453,10 @@ pub fn App() -> Element {
             let _crev = canvas_revision();
             if let Ok(mut st) = app.try_borrow_mut() {
                 st.sync_viewport_dimensions();
+                // What a tool opened by the change, or as it was left: here and
+                // not in `act`, for the toolbar and the menus have ways of their own.
+                let said = st.take_tool_dialog();
+                open_tool_dialog(&st, said, &mut yaml_dialog);
             }
             if let Ok(st) = app.try_borrow() {
                 st.repaint();
@@ -713,14 +721,8 @@ pub fn App() -> Element {
 
     // --- Mouse events ---
 
-    // --- YAML dialog signal (created here so the keyboard handler can
-    // open the reference-aware delete confirm dialog, and the canvas's
-    // mouseup can open a dialog a TOOL opened; the context provider is
-    // registered below alongside the other menu-bar signals). ---
-    let yaml_dialog = use_signal(|| Option::<crate::interpreter::dialog_view::DialogState>::None);
     // Row 291: the level-2 hook's `dialog()` reads this signal, which exists
-    // only from here, after the hook itself was installed (a no-op without
-    // the hook's flag).
+    // after the hook itself was installed (a no-op without the hook's flag).
     use_hook(move || {
         #[cfg(target_arch = "wasm32")]
         {

@@ -2548,7 +2548,7 @@
       ]
     },
     "duplicate_layer_selection": {
-      "description": "Duplicate the panel-selected elements in place. Each duplicate is inserted immediately after its original in the same parent container. Iterates in reverse path order so each insert's indices stay valid for remaining iterations.\n",
+      "description": "Duplicate the panel-selected elements in place. Each duplicate is inserted immediately after its original in the same parent container, and is born without ids. A row inside another selected one is copied with it, and not once more. Iterates in reverse path order so each insert's indices stay valid for remaining iterations.\n",
       "category": "layers",
       "tier": 3,
       "enabled_when": "active_document.layers_panel_selection_count > 0",
@@ -2556,7 +2556,7 @@
         "snapshot",
         {
           "foreach": {
-            "source": "reverse(active_document.layers_panel_selection_in_order)",
+            "source": "reverse(active_document.layers_panel_selection_outermost)",
             "as": "p"
           },
           "do": [
@@ -10647,6 +10647,7 @@
         "layers_panel_selection_count": 0,
         "layers_panel_selection_showing": [],
         "layers_panel_selection_in_order": [],
+        "layers_panel_selection_outermost": [],
         "layers_panel_selection_is_container": false,
         "layers_panel_selection_has_group": false,
         "layers_panel_selection_groupable": false,
@@ -10736,6 +10737,10 @@
         "layers_panel_selection_in_order": {
           "type": "list",
           "description": "The same rows in document order, a container before what it holds and a lower element before a higher one, whatever the order in which they were selected. A command that changes the tree row by row walks this backwards, so that no row it still has to do has moved.\n"
+        },
+        "layers_panel_selection_outermost": {
+          "type": "list",
+          "description": "The same rows in document order, without those that stand in another of them: what a command acts on that takes a container with all it holds, so that nothing is done twice.\n"
         },
         "layers_panel_selection_is_container": {
           "type": "bool",
@@ -24460,6 +24465,13 @@
                   }
                 ]
               }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
+                }
+              }
             ]
           }
         ],
@@ -24698,6 +24710,13 @@
               {
                 "set": {
                   "tool.ellipse.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -25902,6 +25921,13 @@
                   "tool.line.doc_start_y": "event.doc_y"
                 }
               }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
+                }
+              }
             ]
           }
         ],
@@ -26142,10 +26168,22 @@
                         "set": {
                           "tool.paintbrush.mode": "'idle'"
                         }
+                      },
+                      {
+                        "open_dialog": {
+                          "id": "drawing_refused_notice"
+                        }
                       }
                     ]
                   }
                 ]
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
+                }
               }
             ]
           }
@@ -26930,6 +26968,16 @@
                   "buffer": "pen",
                   "closed": "false"
                 }
+              },
+              {
+                "if": "active_document.drawing_refused",
+                "then": [
+                  {
+                    "open_dialog": {
+                      "id": "drawing_refused_notice"
+                    }
+                  }
+                ]
               }
             ]
           },
@@ -26959,6 +27007,16 @@
                       "buffer": "pen",
                       "closed": "true"
                     }
+                  },
+                  {
+                    "if": "active_document.drawing_refused",
+                    "then": [
+                      {
+                        "open_dialog": {
+                          "id": "drawing_refused_notice"
+                        }
+                      }
+                    ]
                   },
                   {
                     "anchor.clear": {
@@ -26993,6 +27051,13 @@
                     }
                   }
                 ]
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
+                }
               }
             ]
           }
@@ -27047,6 +27112,16 @@
                   "buffer": "pen",
                   "closed": "false"
                 }
+              },
+              {
+                "if": "active_document.drawing_refused",
+                "then": [
+                  {
+                    "open_dialog": {
+                      "id": "drawing_refused_notice"
+                    }
+                  }
+                ]
               }
             ]
           },
@@ -27073,6 +27148,16 @@
                       "buffer": "pen",
                       "closed": "false"
                     }
+                  },
+                  {
+                    "if": "active_document.drawing_refused",
+                    "then": [
+                      {
+                        "open_dialog": {
+                          "id": "drawing_refused_notice"
+                        }
+                      }
+                    ]
                   }
                 ]
               },
@@ -27169,6 +27254,13 @@
               {
                 "set": {
                   "tool.pencil.mode": "'drawing'"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -27330,6 +27422,13 @@
               {
                 "set": {
                   "tool.polygon.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -27506,6 +27605,13 @@
               {
                 "set": {
                   "tool.rect.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -27946,6 +28052,13 @@
               {
                 "set": {
                   "tool.rounded_rect.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -29276,6 +29389,13 @@
               {
                 "set": {
                   "tool.star.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -34094,6 +34214,50 @@
         ]
       }
     },
+    "drawing_refused_notice": {
+      "summary": "Nothing Was Added",
+      "description": "Notice shown when a drawing tool or a type tool is pressed while the active layer takes no new drawing (`active_document.drawing_refused`), or when the pen finishes a path that its layer does not take any more. Nothing was changed, and the notice is no undo step. See specification/DIALOGS.md, Notices, and specification/TOOLS_DRAWING.md.\n",
+      "modal": true,
+      "width": 420,
+      "content": {
+        "type": "container",
+        "layout": "column",
+        "style": {
+          "gap": 12,
+          "padding": 16
+        },
+        "children": [
+          {
+            "id": "drawing_refused_notice_detail",
+            "type": "text",
+            "content": "Nothing was added: the active layer is locked or hidden. Unlock it or show it in the Layers panel, or choose another layer there."
+          },
+          {
+            "type": "container",
+            "layout": "row",
+            "style": {
+              "gap": 8,
+              "alignment": "center"
+            },
+            "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
+              {
+                "id": "drawing_refused_notice_ok_btn",
+                "type": "button",
+                "label": "OK",
+                "variant": "primary",
+                "action": "dismiss_dialog"
+              }
+            ]
+          }
+        ]
+      }
+    },
     "eyedropper_tool_options": {
       "summary": "Eyedropper Tool Options",
       "description": "Modal dialog opened by double-clicking the Eyedropper icon in the toolbar. Edits 25 per-document toggles that gate which attribute groups and sub-attributes the Eyedropper samples and applies.\nFive master groups (Fill, Stroke, Opacity, Character, Paragraph) each have a master toggle; Stroke / Opacity / Character / Paragraph also have sub-toggles for finer control. Master OFF skips the entire group regardless of sub-toggles. Master ON + sub OFF skips that sub-attribute. Both must be ON for an attribute to be copied.\nWhen the source element lacks an attribute (e.g. a Path being sampled has no character data) or the target can't receive it (e.g. applying character attrs to a Path), the corresponding sub-toggles are no-ops at apply time. No warning, no error.\nReset restores all toggles to their declared defaults (all true) without committing. Cancel discards edits. OK writes every working-copy value to the corresponding state.eyedropper_* key.\nSee transcripts/EYEDROPPER_TOOL.md.\n",
@@ -35175,7 +35339,7 @@
     },
     "open_refused_notice": {
       "summary": "The Drawing Could Not Be Read",
-      "description": "Notice shown when an SVG drawing is not well-formed XML: either on File > Open (a drawing that was cut short while it was copied, damaged or badly edited by hand, or not an SVG file at all; row 825), or on Paste when the clipboard holds text beginning as an SVG that is not well-formed XML (row 862).\nA refused file opens no canvas. An empty canvas under the file's own name would look like the drawing, and saving it where File > Save writes to the file would put an empty drawing in its place. The documents that were open stay as they are, and the file is not written to. A refused paste leaves the active document unchanged and records no undo step.\nThe title says what is true of both, a file and the clipboard. All visible words live here; File > Open passes only the file's name, and Paste passes `from_clipboard: true`. Not shown on Revert: there a saved version that does not open changes nothing.\n",
+      "description": "Notice shown on File > Open for a file that is not well-formed XML (a drawing that was cut short while it was copied, damaged or badly edited by hand, or not an SVG file at all; row 825) or that is an HTML page, and on Paste when the clipboard holds text beginning as an SVG that is not well-formed XML (row 862).\nA refused file opens no canvas. An empty canvas under the file's own name would look like the drawing, and saving it where File > Save writes to the file would put an empty drawing in its place. The documents that were open stay as they are, and the file is not written to. A refused paste leaves the active document unchanged and records no undo step.\nThe title says what is true of both, a file and the clipboard. All visible words live here; File > Open passes only the file's name, and Paste passes `from_clipboard: true`. Not shown on Revert: there a saved version that does not open changes nothing.\n",
       "modal": true,
       "width": 420,
       "params": {

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 320 240" width="320" height="240">
+  <defs>
+    <mask id="m1" maskUnits="userSpaceOnUse" x="0" y="0" width="320" height="240">
+      <g><rect id="hole-1" x="0" y="0" width="40" height="40" fill="rgb(255,255,255)" stroke="none"/></g>
+    </mask>
+    <mask id="m2" maskUnits="userSpaceOnUse" x="0" y="0" width="320" height="240">
+      <g><rect id="hole-2" x="80" y="0" width="160" height="40" fill="rgb(255,255,255)" stroke="none"/></g>
+    </mask>
+    <mask id="m3" maskUnits="userSpaceOnUse" x="0" y="0" width="320" height="240">
+      <g><rect id="hole-3" x="0" y="80" width="240" height="160" fill="rgb(255,255,255)" stroke="none"/></g>
+    </mask>
+  </defs>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1" id="layer-a">
+    <g id="group-a">
+      <rect id="rect-a" x="0" y="0" width="40" height="40" fill="rgb(255,0,0)" stroke="none" mask="url(#m1)"/>
+    </g>
+    <path id="line-a" d="M 80 20 L 240 20" fill="none" stroke="rgb(0,0,0)" stroke-width="4" mask="url(#m2)"/>
+    <rect id="rect-b" x="0" y="120" width="240" height="40" fill="rgb(0,255,0)" stroke="none"/>
+    <rect id="rect-c" x="80" y="80" width="80" height="120" fill="rgb(0,0,255)" stroke="none" mask="url(#m3)"/>
+  </g>
+</svg>

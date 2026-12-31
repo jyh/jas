@@ -369,6 +369,16 @@ def layers_selection_showing(rows: list[dict], selection: list, query: str, chec
     return [p for p in selection if _row_path(p) in keep]
 
 
+def _outermost_rows(showing) -> list:
+    """The rows in document order, without those inside another of them."""
+    out = []
+    for p in sorted((p for p in showing if _row_path(p) is not None), key=_row_path):
+        last = _row_path(out[-1]) if out else None
+        if last is None or _row_path(p)[:len(last)] != last:
+            out.append(p)
+    return out
+
+
 def _row_path(p) -> tuple | None:
     """A Layers row's path in any of the forms the panel holds it in: a
     ``Value.path``, a ``__path__`` marker or a plain list."""
@@ -1141,11 +1151,25 @@ class StateStore:
         return elem
 
     def clone_element_at(self, path: tuple[int, ...]):
-        """Deep-copy the element at path. Returns the clone, or None."""
+        """Deep-copy the element at path. Returns the clone, or None. A copy
+        is born without ids, in all it holds and its masks: its original stays,
+        and no id stands twice."""
         elem = self.get_element(path)
         if elem is None:
             return None
-        return copy.deepcopy(elem)
+        clone = copy.deepcopy(elem)
+
+        def clear(e):
+            if not isinstance(e, dict):
+                return
+            if e.get("id") is not None:
+                e["id"] = None
+            for part in (*(e.get("children") or ()), *(e.get("operands") or ()), e.get("child"),
+                         (e.get("mask") or {}).get("subtree")):
+                clear(part)
+
+        clear(clone)
+        return clone
 
     def insert_after(self, path: tuple[int, ...], element) -> bool:
         """Insert element at index path[-1]+1 under the parent of path, by the
@@ -2212,6 +2236,7 @@ class StateStore:
                 "layers_panel_selection_showing": showing,
                 "layers_panel_selection_in_order": sorted(
                     (p for p in showing if _row_path(p) is not None), key=_row_path),
+                "layers_panel_selection_outermost": _outermost_rows(showing),
                 # No document: nothing can be stranded (row 327).
                 "layers_panel_selection_orphan_count": 0,
                 # No document: no item is a container, none is a group, and none is groupable.
@@ -2310,6 +2335,7 @@ class StateStore:
             "layers_panel_selection_showing": showing,
             "layers_panel_selection_in_order": sorted(
                 (p for p in showing if _row_path(p) is not None), key=_row_path),
+            "layers_panel_selection_outermost": _outermost_rows(showing),
             "layers_panel_selection_is_container": layers_panel_selection_is_container,
             "layers_panel_selection_has_group": layers_panel_selection_has_group,
             "layers_panel_selection_groupable": layers_panel_selection_groupable,

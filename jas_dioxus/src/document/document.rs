@@ -490,6 +490,20 @@ impl Document {
         }
     }
 
+    /// Where the mask of the element at `path` stands on the page: under what
+    /// the containers wear and, linked, under the element's own transform, else
+    /// under the one it had when it was unlinked (CANVAS.md, *Where the mask
+    /// lies*). None is no transform, or no mask.
+    pub fn mask_frame(&self, path: &[usize]) -> Option<crate::geometry::element::Transform> {
+        let masked = self.get_element(&path.to_vec())?;
+        let mask = masked.common().mask.as_ref()?;
+        let under = if mask.linked { masked.transform().copied() } else { mask.unlink_transform };
+        match (super::evaluated_bounds::accumulated_transform(self, path, false), under) {
+            (Some(above), Some(under)) => Some(above.multiply(&under)),
+            (above, under) => above.or(under),
+        }
+    }
+
     /// Element-level behavior of the Layers tree LOCK button. Pure: takes a
     /// Document, returns a Document. The twin of [`Self::cycling_element_visibility`].
     /// It lived in the web-gated `interpreter::renderer` until LOCKINHERIT and

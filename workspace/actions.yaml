@@ -2203,15 +2203,16 @@ actions:
     description: >
       Duplicate the panel-selected elements in place. Each duplicate is
       inserted immediately after its original in the same parent
-      container. Iterates in reverse path order so each insert's indices
-      stay valid for remaining iterations.
+      container, and is born without ids. A row inside another selected one
+      is copied with it, and not once more. Iterates in reverse path order so
+      each insert's indices stay valid for remaining iterations.
     category: layers
     tier: 3
     enabled_when: "active_document.layers_panel_selection_count > 0"
     effects:
       - snapshot
       - foreach:
-          source: "reverse(active_document.layers_panel_selection_in_order)"
+          source: "reverse(active_document.layers_panel_selection_outermost)"
           as: p
         do:
           - doc.clone_at: p
