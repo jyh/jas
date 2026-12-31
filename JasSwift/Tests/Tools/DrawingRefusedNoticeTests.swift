@@ -28,6 +28,11 @@ private func model(locked: Bool, _ visibility: Visibility = .preview) -> Model {
     Model(document: Document(layers: [Layer(children: [], locked: locked, visibility: visibility)], selectedLayer: 0, selection: []))
 }
 
+/// The buffers of a tool belong to the thread, and the next test on it finds what this one leaves there.
+private func leftOnThisThread() -> [String] {
+    ["pen"].filter { anchorBuffersLength($0) > 0 } + ["pencil", "paintbrush", "blob_brush"].filter { pointBuffersLength($0) > 0 }
+}
+
 @Test func aPressWhereNothingCanBeDrawnSaysSo() throws {
     for id in ["line", "rect", "ellipse", "polygon", "star", "rounded_rect", "pencil", "paintbrush", "blob_brush", "pen",
                "type", "type_on_path"] {
@@ -39,6 +44,8 @@ private func model(locked: Bool, _ visibility: Visibility = .preview) -> Model {
             #expect(tool.takeOpenedDialog()?.id == (refused ? "drawing_refused_notice" : nil),
                     "\(id), locked: \(locked), \(visibility)")
             #expect(tool.takeOpenedDialog() == nil, "\(id): handed over once")
+            tool.deactivate(ctx)
+            #expect(leftOnThisThread() == [], "\(id), locked: \(locked), \(visibility)")
         }
     }
 }
@@ -63,6 +70,7 @@ private func model(locked: Bool, _ visibility: Visibility = .preview) -> Model {
             end(tool, ctx)
             #expect(tool.takeOpenedDialog()?.id == (locked ? "drawing_refused_notice" : nil), "\(what), locked: \(locked)")
             #expect(m.document.layers[0].children.count == (locked ? 0 : 1), "\(what), locked: \(locked)")
+            #expect(leftOnThisThread() == [], "\(what), locked: \(locked)")
         }
     }
 }
@@ -82,6 +90,7 @@ private func model(locked: Bool, _ visibility: Visibility = .preview) -> Model {
     m.setDocumentForTest(m.document.replacing(layers: [Layer(children: [], locked: true)]))
     view.currentTool = .selection
     #expect(m.stateStore.getDialogId() == "drawing_refused_notice")
+    #expect(leftOnThisThread() == [])
 }
 
 /// A stroke of width 0 paints no line, as on the web (Rust: `a_stroke_of_no_width_paints_no_line`).
