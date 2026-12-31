@@ -417,7 +417,7 @@ content:
                         gradient_dither, which applies the panel's gradient to the
                         selection.
                       effects:
-                        - set_panel_state: { key: dither, value: "event.value" }
+                        - set_panel_state: { panel: gradient, key: dither, value: "event.value" }
                         - set: { gradient_dither: "event.value" }
 
     # ── Row 5: Stops editor ──

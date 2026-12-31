@@ -601,6 +601,9 @@ fn live_panel_state(
             // Open Swatch Library's `checked_when` reads it, and its rows'
             // keyed `list_toggle` writes it (design 2026-10-28 §3.4).
             ("open_libraries", st.swatches_panel.open_libraries.clone()),
+            // The library verbs name it: with the declared default here they
+            // would change Web Colors whatever library the swatch is in.
+            ("selected_library", s(&st.swatches_panel.selected_library)),
             // `panel.selected_swatches.length > 0` gates Duplicate / Delete
             // Swatch — the rule `swatches_panel::is_enabled` restated natively
             // until the generic path read this slot.

@@ -87,6 +87,13 @@ pub fn on_artboard(doc: &Document, id: &str) -> BTreeSet<Vec<usize>> {
     }
 }
 
+/// What lies wholly on any of the artboards `ids`, each element once: one whose
+/// group is taken whole is in that group and is not named beside it.
+pub fn on_artboards(doc: &Document, ids: &[String]) -> BTreeSet<Vec<usize>> {
+    let all: BTreeSet<Vec<usize>> = ids.iter().flat_map(|id| on_artboard(doc, id)).collect();
+    all.iter().filter(|p| !(1..p.len()).any(|n| all.contains(&p[..n]))).cloned().collect()
+}
+
 /// The layers with a copy of each element at `paths`, moved by `(dx, dy)` on
 /// the page. The copies go to the end of the top-level layer they come from,
 /// in their order, and have no ids: a copy may not wear the identity that is

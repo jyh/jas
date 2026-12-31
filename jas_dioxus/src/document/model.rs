@@ -2009,6 +2009,10 @@ impl Model {
         // `PartialEq`, which DOES see those fields. A transaction is a no-op
         // only if BOTH the canonical JSON and the structural compare agree it
         // changed nothing; any canonically-invisible field edit keeps it.
+        //
+        // The JSON's six decimals hide a change of less than a millionth too, so
+        // the artboards, their options, the document setup and the print
+        // settings are compared as they are.
         let gen_at_open = pending
             .as_ref()
             .map(|p| p.gen_at_open)
@@ -2018,6 +2022,10 @@ impl Model {
                 document_to_test_json(&c.doc) == document_to_test_json(&self.document)
                     && c.doc.layers == self.document.layers
                     && c.doc.symbols == self.document.symbols
+                    && c.doc.artboards == self.document.artboards
+                    && c.doc.artboard_options == self.document.artboard_options
+                    && c.doc.document_setup == self.document.document_setup
+                    && c.doc.print_preferences == self.document.print_preferences
             });
         if no_net_change {
             // Drop the no-op checkpoint; leave redo and the journal untouched.
@@ -3374,6 +3382,24 @@ mod tests {
         assert_eq!(model.journal().len(), 0, "net-identical transaction is not journaled");
         assert!(!model.can_undo());
         assert!(!model.is_modified());
+    }
+
+    /// A change too small for the six decimals of the test JSON is a change all
+    /// the same: it is a step, and the document has to be saved.
+    #[test]
+    fn a_tiny_change_of_the_page_is_a_change() {
+        type Edit = fn(&mut Document);
+        let edits: [(&str, Edit); 4] = [
+            ("an artboard", |d| d.artboards[0].x += 1e-7),
+            ("the artboard options", |d| d.artboard_options.update_while_dragging = !d.artboard_options.update_while_dragging),
+            ("the document setup", |d| d.document_setup.bleed_top += 1e-7),
+            ("the print settings", |d| d.print_preferences.media_width += 1e-7),
+        ];
+        for (what, edit) in edits {
+            let mut model = Model::default();
+            model.with_txn(|m| { let mut d = m.document().clone(); edit(&mut d); m.set_document(d); });
+            assert!(model.can_undo() && model.is_modified(), "{what}");
+        }
     }
 
     #[test]

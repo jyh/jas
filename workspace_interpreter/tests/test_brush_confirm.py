@@ -102,6 +102,39 @@ def test_brush_options_confirm_corpus():
             )
 
 
+def _brush_store():
+    from workspace_interpreter.state_store import StateStore
+
+    store = StateStore({"stroke_brush": "lib/a", "stroke_brush_overrides": '{"size":9}'}, document={"layers": []})
+    store.set_data_path("brush_libraries", {"lib": {"name": "Lib", "brushes": [
+        {"slug": "a", "name": "A", "type": "calligraphic"}, {"slug": "b", "name": "B", "type": "calligraphic"}]}})
+    store.init_panel("brushes_panel_content", {"selected_library": "other", "selected_brushes": ["a"]})
+    return store
+
+
+def test_a_new_brush_is_the_selected_one():
+    from workspace_interpreter.effects import run_effects
+
+    store = _brush_store()
+    store.init_dialog("brush_options", {"brush_name": "Wide Nib", "brush_type": "calligraphic"},
+                      params={"mode": "create", "library": "lib"})
+    run_effects([{"brush.options_confirm": {}}], {}, store)
+    assert store.get_panel("brushes", "selected_brushes") == ["wide_nib"]
+    assert store.get_panel("brushes", "selected_library") == "lib"
+
+
+def test_a_deleted_brush_is_no_longer_the_brush_for_new_strokes():
+    from workspace_interpreter.effects import run_effects
+
+    def delete(slug):
+        store = _brush_store()
+        run_effects([{"brush.delete_selected": {"library": "'lib'", "slugs": f"['{slug}']"}}], {}, store)
+        return store.get("stroke_brush"), store.get("stroke_brush_overrides")
+
+    assert delete("a") == (None, None)
+    assert delete("b") == ("lib/a", '{"size":9}')
+
+
 if __name__ == "__main__":
     test_brush_options_confirm_corpus()
     print("PASS test_brush_options_confirm_corpus")

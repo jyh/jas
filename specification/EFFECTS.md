@@ -109,7 +109,7 @@ In a tool a key may have `tool.id.`, `panel.` (the panel in front), `dialog.` or
 
 `{key, value, panel}`. `panel` is the short name (`stroke`) or the full id (`stroke_panel_content`). In `value` the name `panel` means **the state of the panel that is written, as it is now**, not as it was when the action started; all other names are those of the action.
 
-Without `panel` the panel is the one in which the widget stands, or whose menu was used. (Not so yet: such a write goes to the Stroke panel, whatever its key is. One place is hurt by it: Dither in the Gradient panel, bug 51 in PANELS.md.) The keys marked "by name" below find their own panel in any case.
+A write names its panel. Without `panel` only two kinds of key may be written: the Stroke panel's, and the keys marked "by name" below, which find their own panel in any case.
 
 Most writes are simply kept: no type is checked, a key that is not declared is kept too, and null is a value. These keys do something else or are more careful:
 
@@ -190,7 +190,7 @@ The app holds three collections, `data.swatch_libraries`, `data.brush_libraries`
 | `swatch.select_unused: {library}` | selects all whose colour is no fill and no stroke in the document |
 | `swatch.add_used_colors: {library}` | each fill and stroke colour of the document, at any depth, that the library lacks is added at the end, in the order of the hex values, named like `R=255 G=128 B=0`, with `color_mode` `rgb` |
 | `brush.duplicate_selected: {library, slugs}` | as for swatches; the slug of a copy is the old one with `_copy`, or `_copy_2`, `_copy_3` … if that is taken |
-| `brush.delete_selected: {library, slugs}` | they are removed, and nothing is selected; if `state.stroke_brush` names one of them, it becomes null (not so yet: bug 39, in PANELS.md). For a stroke that used one see STROKES.md. With no `slugs` this effect and `brush.duplicate_selected` do nothing |
+| `brush.delete_selected: {library, slugs}` | they are removed, and nothing is selected; if `state.stroke_brush` names one of them, it becomes null, and `state.stroke_brush_overrides` with it. For a stroke that used one see STROKES.md. With no `slugs` this effect and `brush.duplicate_selected` do nothing |
 | `brush.sort_by_name: {library}` | as for swatches, but the selection stays, since it goes by slug |
 | `brush.select_unused: {library}` | selects all that no stroke of the document names |
 | `brush.options_confirm: {}` | see below |
@@ -198,7 +198,7 @@ The app holds three collections, `data.swatch_libraries`, `data.brush_libraries`
 
 **`brush.options_confirm`** reads the fields of the open dialog and goes by its parameter `mode`.
 
-- `create`, and also any other word, no word, or no open dialog: a new brush at the end of the library in the parameter `library`, or of the first library if there is none of that id. Its name is the field `brush_name`, empty if the person typed nothing, and `Brush` if the field is null. The slug is that name in small letters with each character that is no ASCII letter or digit turned into `_`, and `_2`, `_3` … after it if it is taken. A brush of the type `calligraphic` gets `angle`, `roundness`, `size` and for each of them a variation, `{mode}` with `min` and `max` where the dialog has them; the other types get name, slug and type only. The new brush becomes the selected one in the panel (not so yet: bug 38, in PANELS.md). A null type counts as `calligraphic`; an angle, roundness or size that is no number is stored as 0, 100 and 5, and a null variation as `fixed`.
+- `create`, and also any other word, no word, or no open dialog: a new brush at the end of the library in the parameter `library`, or of the first library if there is none of that id. Its name is the field `brush_name`, empty if the person typed nothing, and `Brush` if the field is null. The slug is that name in small letters with each character that is no ASCII letter or digit turned into `_`, and `_2`, `_3` … after it if it is taken. A brush of the type `calligraphic` gets `angle`, `roundness`, `size` and for each of them a variation, `{mode}` with `min` and `max` where the dialog has them; the other types get name, slug and type only. The new brush becomes the only selected one in the panel, and its library the selected library. A null type counts as `calligraphic`; an angle, roundness or size that is no number is stored as 0, 100 and 5, and a null variation as `fixed`.
 - `library_edit`: the brush with the slug `brush_slug` gets the same fields; its slug stays.
 - `instance_edit`: the library is not touched. The selected elements get the three numbers as the overrides of their brush, `{"angle":…,"roundness":…,"size":…}`.
 
@@ -207,7 +207,7 @@ The app holds three collections, `data.swatch_libraries`, `data.brush_libraries`
 - If that is the id of the library being saved, it is saved in place with its new name.
 - If another library has the id, `_2`, `_3` … is put after it.
 - Then a copy with the new name, exactly as typed, is added beside the old library, opened in its panel, and made the chosen one (`selected_library`; for gradients `active_library_id`).
-- In the Brushes panel, as long as nobody has folded, opened or closed a library there, saving under a new name leaves only the new library open.
+- The libraries that were open stay open.
 
 In every case a file `<id>.json`, the library as indented JSON, is handed to the person as a download. An empty name does nothing; a name of spaces alone does not count as empty.
 
@@ -226,7 +226,7 @@ In every case a file `<id>.json`, the library as indented JSON, is handed to the
 | `doc.paste: {text, offset, preserve_layers}`, `doc.copy_selection_to_clipboard` | see CLIPBOARD.md |
 | `doc.new_symbol`, `doc.make_instance: {offset}`, `doc.place_instance: {master, offset}`, `doc.delete_symbol: {master}`, `doc.place_concept_instance: {concept}`, `doc.set_concept_param: {name, value}`, `doc.apply_concept_operation: {op_id}`, `doc.promote_to_concept` | see LIVE.md |
 | `doc.set_editing_target: {mask}`, `doc.toggle_mask_isolation` | see PANELS.md; no undo step |
-| `doc.create_artboard`, `doc.duplicate_artboard`, `doc.delete_artboard_by_id`, `doc.set_artboard_field: {id, field, value}`, `doc.set_artboard_options_field: {field, value}`, `doc.move_artboards_up`, `doc.move_artboards_down` | see ARTBOARDS_PRINT.md |
+| `doc.create_artboard`, `doc.duplicate_artboard: {id, offset_x, offset_y, among}`, `doc.delete_artboard_by_id`, `doc.set_artboard_field: {id, field, value, max_length}`, `doc.set_artboard_options_field: {field, value}`, `doc.move_artboards_up`, `doc.move_artboards_down` | see ARTBOARDS_PRINT.md. `among` is the list of the artboards that are duplicated together: the artwork of all of them comes with the first, once. A text longer than `max_length` characters is cut there |
 | `doc.set_document_setup_field`, `doc.set_print_preferences_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_graphics_field`, `doc.set_color_management_field`, `doc.set_advanced_field`: `{field, value}`, and `doc.set_output_ink_field: {index, field, value}` | one field of the document's print settings; `field` is written plainly. An unknown field or a value of the wrong type does nothing (see ARTBOARDS_PRINT.md) |
 | `doc.preview.capture`, `doc.preview.restore`, `doc.preview.clear` | keep the document as it is now, put it back, forget it. Without a kept document, putting back does nothing |
 | `doc.paragraph_dialog.preview` | show what OK in the dialog it names, `paragraph_justification` or `paragraph_hyphenation`, would write, without an undo step |

@@ -1215,6 +1215,68 @@ def run_at_check(br, k):
         ctx.close()
 
 
+# ── --fields: what a panel's field shows after a commit. A document read
+# cannot see it: a refused word writes nothing, and the box went on showing it.
+# A rect with a stroke is selected, then each row is typed and ended with
+# Enter: (panel, widget, typed, shown), in this order. A number beyond its
+# limits is moved to the limit; what is no number gives the box its value back.
+FIELDS = [("gradient", "grad_angle_combo", "370", "180"),
+          ("gradient", "grad_angle_combo", "abc", "180"),
+          ("gradient", "grad_angle_combo", "", "180"),
+          ("gradient", "grad_angle_combo", "45", "45"),
+          ("gradient", "grad_aspect_combo", "0", "1"),
+          ("stroke", "stk_weight", "3", "3 pt"),
+          ("stroke", "stk_weight", "abc", "3 pt"),
+          ("opacity", "op_opacity", "500", "100"),
+          ("opacity", "op_opacity", "", "100")]
+
+
+def fields_line(rows):
+    """`FIELDS n/n` when every row showed what it should; a row is (its spec, shown)."""
+    bad = [f"{p}.{w} {t!r} shows {got!r}, not {want!r}" for (p, w, t, want), got in rows if got != want]
+    return f"FIELDS {len(rows) - len(bad)}/{len(FIELDS)}" + ("" if not bad else " -- " + "; ".join(bad))
+
+
+def run_fields(br):
+    ctx, page = br.page(True)
+    try:
+        page.wait_for_function("() => window.__jasTest !== undefined", timeout=HOOK_TIMEOUT_MS)
+        with open(os.path.join(SVGS, "rect_with_stroke.svg"), encoding="utf-8") as f:
+            if not page.evaluate("([s, n]) => window.__jasTest.open(s, n)", [f.read(), "fields.svg"]):
+                raise _plan.Refused("window.__jasTest.open returned false")
+        page.wait_for_timeout(300)
+        page.evaluate("() => window.__jasTest.view(1, 0, 0)")
+        page.wait_for_timeout(300)
+        box = page.locator("#jas-canvas").bounding_box()
+        page.mouse.click(box["x"] + 36, box["y"] + 18)
+        page.wait_for_timeout(300)
+        rows = []
+        for row in FIELDS:
+            panel, widget, typed, _ = row
+            pid = f"{panel}_panel_content"
+            if page.locator(f"#{pid}").count() == 0:
+                tab = page.locator(f"#{pid}_tab")
+                if tab.count() == 0:   # in no dock group: the Window menu opens it
+                    page.get_by_text("Window", exact=True).and_(page.locator(".jas-menu-title")).dispatch_event("mousedown")
+                    tab = page.locator(f"#menu_{panel}")
+                _act(f"show the {panel} panel", tab)
+                page.wait_for_timeout(300)
+            field = page.locator(f"#{pid} input#{widget}, #{pid} #{widget} input")
+            if field.count() != 1:
+                raise _plan.Refused(f"{field.count()} fields {widget!r} in {pid}")
+            _act(f"type into {widget}", field, how="fill", value=typed)
+            field.press("Enter")
+            page.wait_for_timeout(300)
+            rows.append((row, page.locator(f"#{pid} input#{widget}, #{pid} #{widget} input").input_value()))
+        return fields_line(rows)
+    except _plan.Refused as e:
+        return f"FIELDS REFUSED -- {e}"
+    except Exception as e:
+        return f"FIELDS REFUSED -- driver error: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+    finally:
+        ctx.close()
+
+
 def run_artboard_fill(br, case="fill"):
     ctx, page = br.page(True)
     try:
@@ -1233,7 +1295,7 @@ def run(args):
     paths = script_paths(args.only)
     br = Browser(args.url)
     lines = []
-    dock = dock_cases = fit = layers = abfill = at = proposed = menus = None
+    dock = dock_cases = fit = layers = abfill = at = proposed = menus = fields = None
     try:
         absent, present = br.hook_present(False), br.hook_present(True)
         lines.append(f"HOOK without-flag={'PRESENT' if absent else 'absent'} with-flag={'present' if present else 'ABSENT'}")
@@ -1265,6 +1327,8 @@ def run(args):
             fit = fit_line(run_fit(br)) if not not_run else "FIT NOT RUN (" + not_run + ")"
         if args.menus:
             menus = menus_line(run_menus(br)) if not not_run else "MENUS NOT RUN (" + not_run + ")"
+        if args.fields:
+            fields = run_fields(br) if not not_run else "FIELDS NOT RUN (" + not_run + ")"
         if args.layers:
             layer_cases = [] if not_run else [(c,) + run_layers_case(br, c) for c in _plan.LAYERS_CASES]
             for c, st, d in layer_cases:
@@ -1308,6 +1372,8 @@ def run(args):
         body.append(fit + " (the --fit check: row 66's live arm; the dock's tab bars and sideways scroll under overlay and classic 16-px scrollbars)")
     if menus is not None:
         body.append(menus + " (the --menus check: rows 296/298; the Brushes panel menu, its last item and its submenu inside the window, wide and short)")
+    if fields is not None:
+        body.append(fields + " (the --fields check: what a panel's field shows after a commit)")
     body += lines
     print("\n".join(body))
     if args.receipt:
@@ -1318,7 +1384,8 @@ def run(args):
     dock_ok = dock_cases is None or (bool(dock_cases) and all(c[2] == "PASS" for c in dock_cases))
     fit_ok = fit is None or fit == f"FIT {len(FIT_CONDITIONS)}/{len(FIT_CONDITIONS)}"
     menus_ok = menus is None or menus == f"MENUS {len(MENUS_SIZES)}/{len(MENUS_SIZES)}"
-    return 0 if " verdict=GREEN " in first and dock_ok and fit_ok and menus_ok else 1
+    fields_ok = fields is None or fields == f"FIELDS {len(FIELDS)}/{len(FIELDS)}"
+    return 0 if " verdict=GREEN " in first and dock_ok and fit_ok and menus_ok and fields_ok else 1
 
 
 # ---------------------------------------------------------------------------
@@ -1583,6 +1650,11 @@ def self_test():
     check(at_verdict([t, t], [t, t], 1)[0] == "FAIL", "--at: nothing turning white fails")
     check(at_verdict([t, w], [t, w], 1)[0] == "REFUSED", "--at: a subject already white is refused, never passed")
     check(at_verdict([t], [t, w], 1)[0] == "REFUSED", "--at: not two artboards is refused")
+    right = [(r, r[3]) for r in FIELDS]
+    check(fields_line(right) == f"FIELDS {len(FIELDS)}/{len(FIELDS)}"
+          and "'abc' shows 'abc', not '180'" in fields_line([right[0], (FIELDS[1], "abc")] + right[2:])
+          and not fields_line(right[1:]).startswith(f"FIELDS {len(FIELDS)}/"),
+          "fields: every row is judged by what the box shows, and a row that did not run is not a pass")
     check(at_line([(1, "PASS", ""), (0, "PASS", "")]).startswith("AT PASS")
           and at_line([(1, "PASS", ""), (0, "FAIL", "x")]).startswith("AT FAIL")
           and at_line([(1, "REFUSED", "y"), (0, "PASS", "")]).startswith("AT REFUSED"),
@@ -1860,6 +1932,8 @@ def main(argv):
                     help="also run the Layers tree cases R1 R4-R7 on the shared verdicts (row 266)")
     ap.add_argument("--menus", action="store_true",
                     help="also read the Brushes panel menu and its submenu against a wide and a short window (rows 296/298)")
+    ap.add_argument("--fields", action="store_true",
+                    help="also type numbers beyond their limits and words into panel fields, and read what they show")
     ap.add_argument("--advisory", action="store_true",
                     help="exit 0 once the receipt is written; the verdict rides in the receipt")
     args = ap.parse_args(argv)

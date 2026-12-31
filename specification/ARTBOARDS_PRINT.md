@@ -69,15 +69,11 @@ They read their parameters as OP_LOG.md says. The `id` of `create_artboard` and 
 
 That the last one cannot be deleted is held by the menu item and the button, which are greyed out. The keys of the panel are in PANELS.md, *The Artboards panel*, and APP.md, *Keys on the page*.
 
-**The artwork that is copied** with an artboard is what lies wholly on it: elements whose painted box on the page, strokes and transforms included, is inside, edges allowed. Groups and inner layers, masks, locked and hidden elements are taken as TOOLS.md tells for the drag of an artboard (*Dragging*), with one difference: an element that lies on another artboard too is copied all the same. What is on an artboard is judged on the document before the command, so of two artboards copied together neither takes the other's new copies. An element that lies on both is copied once.
-
-> **Not so yet (bug 37).** An element that lies on two artboards which are copied together is copied twice, and the two copies lie on each other.
+**The artwork that is copied** with an artboard is what lies wholly on it: elements whose painted box on the page, strokes and transforms included, is inside, edges allowed. Groups and inner layers, masks, locked and hidden elements are taken as TOOLS.md tells for the drag of an artboard (*Dragging*), with one difference: an element that lies on another artboard too is copied all the same. What is on an artboard is judged on the document before the command, so of two artboards copied together neither takes the other's new copies. An element that lies on both is copied once, with the first of them in the order in which they were selected.
 
 *Example.* An artboard from 0 to 150 both ways, and on it a rect at 15 without a stroke, a rect at 0 with a stroke of 3, and a group of two rects, one at 75 and one from 142.5 to 172.5. Copied are the first rect, to 35, and a group with the first of its two rects, to 95. The rect with the stroke stays behind, for its painted box begins at −1.5.
 
 **Renaming** takes away the blanks at both ends of the typed name and cuts what is left after 256 characters. When nothing is left the old name stays. Two artboards may have the same name. Confirming the old name makes no undo step; Escape leaves it.
-
-> **Not so yet (bug 32).** The name is stored as typed: `"  hi  "`, `""` and 300 letters too. An empty name cannot be clicked any more.
 
 **Deleting empty artboards.** An artboard is empty when no direct child of any layer overlaps it. The child's box is its geometric box, without the stroke, on the page, that is under its own transform and its layer's. Boxes that only touch do not overlap: with an artboard from 0 to 200, a rectangle that begins at 200 leaves it empty. If all are empty the first of the list stays. Afterwards the panel's selection is empty. When nothing can be deleted there is no undo step.
 
