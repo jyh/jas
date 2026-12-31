@@ -21,15 +21,13 @@
           1.2,
           0,
           0
-        ],
-        "sx": 1.5,
-        "sy": 1.2
+        ]
       }
     ],
     "expected_json": "transform_box_pulled_corner_expected.json"
   },
   {
-    "_doc": "One drawn shape and one matrix, turn · pull.",
+    "_doc": "The pull stands in the matrix, the turn in the transform of the same element: one drawn shape, and nothing round it twice.",
     "name": "pulled_then_turned",
     "setup_svg": "rect_with_id.svg",
     "ops": [
@@ -50,9 +48,7 @@
           1,
           0,
           0
-        ],
-        "sx": 1.5,
-        "sy": 1
+        ]
       },
       {
         "op": "transform_box",
@@ -61,17 +57,15 @@
           0.6,
           -0.6,
           0.8,
-          28.799999999999997,
-          -14.399999999999999
-        ],
-        "sx": 1.0,
-        "sy": 1.0
+          28.8,
+          -14.4
+        ]
       }
     ],
     "expected_json": "transform_box_pulled_then_turned_expected.json"
   },
   {
-    "_doc": "The Rotate tool turns the transformed element itself. The next pull takes that turn into the one matrix: there is no second element round it.",
+    "_doc": "The Rotate tool turns the transformed element itself, as the box does. The next pull goes inside that turn: there is no second element.",
     "name": "turned_by_the_rotate_tool_between",
     "setup_svg": "rect_with_id.svg",
     "ops": [
@@ -92,15 +86,13 @@
           1,
           0,
           0
-        ],
-        "sx": 2,
-        "sy": 1
+        ]
       },
       {
         "op": "rotate_transform",
-        "angle": 30.0,
-        "rx": 36.0,
-        "ry": 36.0
+        "angle": 90,
+        "rx": 0,
+        "ry": 0
       },
       {
         "op": "transform_box",
@@ -111,9 +103,7 @@
           1.5,
           0,
           0
-        ],
-        "sx": 1,
-        "sy": 1.5
+        ]
       }
     ],
     "expected_json": "transform_box_turned_by_the_rotate_tool_between_expected.json"
@@ -133,10 +123,10 @@
       },
       {
         "op": "scale_transform",
-        "sx": 2.0,
-        "sy": 2.0,
-        "rx": 0.0,
-        "ry": 0.0,
+        "sx": 2,
+        "sy": 2,
+        "rx": 0,
+        "ry": 0,
         "scale_strokes": true,
         "scale_corners": false,
         "wrap": true
@@ -150,9 +140,7 @@
           1,
           0,
           0
-        ],
-        "sx": 1.5,
-        "sy": 1
+        ]
       }
     ],
     "expected_json": "transform_box_over_a_scale_that_scaled_the_stroke_expected.json"
@@ -166,8 +154,8 @@
         "op": "select_rect",
         "x": 0,
         "y": 0,
-        "width": 400,
-        "height": 400,
+        "width": 600,
+        "height": 600,
         "extend": false
       },
       {
@@ -179,9 +167,7 @@
           2,
           -100,
           -50
-        ],
-        "sx": 2,
-        "sy": 2
+        ]
       }
     ],
     "expected_json": "transform_box_a_scaled_group_expected.json"
@@ -208,9 +194,7 @@
           2,
           -100,
           -50
-        ],
-        "sx": 2,
-        "sy": 2
+        ]
       }
     ],
     "expected_json": "transform_box_a_member_of_a_scaled_group_expected.json"
@@ -224,8 +208,8 @@
         "op": "select_rect",
         "x": 0,
         "y": 0,
-        "width": 400,
-        "height": 400,
+        "width": 600,
+        "height": 600,
         "extend": false
       },
       {
@@ -237,9 +221,7 @@
           1,
           0,
           0
-        ],
-        "sx": 2,
-        "sy": 1
+        ]
       }
     ],
     "expected_json": "transform_box_rounded_corners_keep_their_radius_expected.json"
@@ -266,11 +248,119 @@
           1,
           0,
           0
-        ],
-        "sx": 1.0,
-        "sy": 1.0
+        ]
       }
     ],
     "expected_json": "transform_box_a_matrix_that_does_nothing_expected.json"
+  },
+  {
+    "_doc": "The mirror goes into the outer transform and the size into the matrix: a gradient turns over with its shape.",
+    "name": "mirrored",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          -2,
+          0,
+          0,
+          1,
+          72,
+          0
+        ]
+      }
+    ],
+    "expected_json": "transform_box_mirrored_expected.json"
+  },
+  {
+    "_doc": "The rect has the transform {0.8,0.6,-0.6,0.8,240,24}. The element round it wears the turn and takes it out of the child, so that what is pulled is upright inside and the gradient lies as before.",
+    "name": "a_turned_rect_with_its_gradient",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          1
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1.32,
+          0.24,
+          0.24,
+          1.18,
+          -82.56,
+          -61.92
+        ]
+      }
+    ],
+    "expected_json": "transform_box_a_turned_rect_with_its_gradient_expected.json"
+  },
+  {
+    "_doc": "What is locked stays as it is.",
+    "name": "a_locked_one_beside_it",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          7
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          2,
+          0,
+          0
+        ]
+      }
+    ],
+    "expected_json": "transform_box_a_locked_one_beside_it_expected.json"
+  },
+  {
+    "_doc": "A selected layer: each of its children, without the locked one.",
+    "name": "a_layer",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          2,
+          0,
+          0
+        ]
+      }
+    ],
+    "expected_json": "transform_box_a_layer_expected.json"
   }
 ]

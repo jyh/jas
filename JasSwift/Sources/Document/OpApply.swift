@@ -2155,23 +2155,6 @@ func wrapScaleOverPathsWithRemap(
     _ doc: Document, _ paths: [ElementPath], _ matrix: Transform,
     scaleStrokes: Bool, corners: (Double, Double)?
 ) -> (Document, PathRemap?) {
-    wrapMatrixOverPaths(doc, paths, matrix, scaleStrokes: scaleStrokes, corners: corners, throughTurns: false)
-}
-
-/// Whether `t` keeps every length: a move, a turn, a mirror. Within 1e-9, which
-/// a turn stored to the last bit is. Twin of Rust `is_rigid`.
-private func isRigid(_ t: Transform) -> Bool {
-    abs(t.a * t.a + t.b * t.b - 1) < 1e-9 && abs(t.c * t.c + t.d * t.d - 1) < 1e-9 && abs(t.a * t.c + t.b * t.d) < 1e-9
-}
-
-/// `wrapScaleOverPathsWithRemap` with any matrix. With `throughTurns` a wrapper
-/// that was itself turned or mirrored takes the matrix in too: that scales no
-/// stroke, so one drawn shape keeps one matrix (specification/BOX.md). Twin of
-/// Rust `wrap_matrix_over_paths`.
-private func wrapMatrixOverPaths(
-    _ doc: Document, _ paths: [ElementPath], _ matrix: Transform,
-    scaleStrokes: Bool, corners: (Double, Double)?, throughTurns: Bool
-) -> (Document, PathRemap?) {
     var targets: [ElementPath] = []
     for path in paths {
         if path.count == 1 {
@@ -2190,7 +2173,7 @@ private func wrapMatrixOverPaths(
         if case .live(.transformed(var t)) = elem, t.scaleStrokes == scaleStrokes,
            // A linked mask scales with the element, so wrap outside both.
            !(t.mask?.linked ?? false),
-           t.transform.map({ $0.a == 1 && $0.b == 0 && $0.c == 0 && $0.d == 1 || throughTurns && isRigid($0) }) ?? true {
+           t.transform.map({ $0.a == 1 && $0.b == 0 && $0.c == 0 && $0.d == 1 }) ?? true {
             let w = t.transform ?? Transform()
             t.transform = nil
             t.matrix = matrix.multiply(w).multiply(t.matrix)
@@ -2312,22 +2295,6 @@ func applyScale(
     } else {
         model.setDocument(composeMatrixOverPaths(model.document, paths, matrix, strokeFactor: strokeFactor, corners: corners))
     }
-    return (true, targets)
-}
-
-/// What pulling or turning the box with handles does to the selection
-/// (specification/BOX.md): `matrix`, of the page, on a wrapper that keeps the
-/// strokes. `sx`, `sy` are the factors along the box, by which the corner radii
-/// are divided so that they keep their size. False for a matrix that changes
-/// nothing. Mirrors Rust `apply_box`.
-func applyBox(_ model: Model, matrix m: Transform, sx: Double, sy: Double) -> (Bool, [String]) {
-    func near(_ x: Double, _ y: Double) -> Bool { abs(x - y) < 1e-9 }
-    if near(m.a, 1), near(m.b, 0), near(m.c, 0), near(m.d, 1), near(m.e, 0), near(m.f, 0) { return (false, []) }
-    let targets = selectionToIds(model.document)
-    let (newDoc, remap) = wrapMatrixOverPaths(
-        model.document, selectionPaths(model.document), m, scaleStrokes: false,
-        corners: cornerCompensation(sx: sx, sy: sy, scaleCorners: false), throughTurns: true)
-    if let remap { model.editDocument(newDoc, remap: remap) } else { model.setDocument(newDoc) }
     return (true, targets)
 }
 
@@ -2999,15 +2966,6 @@ public func opApply(
             wrap: boolField(op, "wrap", false))
         if !changed {
             // Benign no-op: an identity transform succeeds by the S3 taxonomy.
-            return nil
-        }
-        targets = t
-    case "transform_box":
-        let (changed, t) = applyBox(
-            model, matrix: parseTransform(op["matrix"]),
-            sx: (op["sx"]).flatMap(jsonNumber) ?? 1, sy: (op["sy"]).flatMap(jsonNumber) ?? 1)
-        if !changed {
-            // Benign no-op: a matrix that changes nothing succeeds by the S3 taxonomy.
             return nil
         }
         targets = t

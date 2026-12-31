@@ -19,6 +19,11 @@ preferences:
     enabled: true
     snap_threshold_px: 8
 
+  # View > Show Bounding Box: the box with handles that the Selection tool draws
+  # round the selection (specification/BOX.md).
+  selection:
+    show_bounding_box: true
+
   grid:
     visible: false
     spacing_px: 10

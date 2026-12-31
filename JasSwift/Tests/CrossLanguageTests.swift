@@ -2166,6 +2166,8 @@ private func preservationPinReport(
 @Test func operationTransformScaleWrapped() throws { try runOperationFixture("transform_scale_wrapped.json") }
 /// Pulling and turning the box with handles (specification/BOX.md).
 @Test func operationTransformBox() throws { try runOperationFixture("transform_box.json") }
+/// The frame of a text, Restore Drawn Shape and Reset Bounding Box.
+@Test func operationBoxCommands() throws { try runOperationFixture("box_commands.json") }
 @Test func operationTransformRotate() throws { try runOperationFixture("transform_rotate.json") }
 @Test func operationTransformShear() throws { try runOperationFixture("transform_shear.json") }
 @Test func operationTransformCopy() throws { try runOperationFixture("transform_copy.json") }
@@ -5180,6 +5182,7 @@ private let gestureFixtures = [
     // What Shift and Alt do in a drag, tool by tool (specification/TOOLS.md).
     "shift_holds_to_45_degrees.json",
     "alt_draws_from_the_middle.json",
+    "box_with_handles.json",
     "alt_transforms_a_copy.json",
     "selection_click_and_escape.json",
     "draw_polygon.json",

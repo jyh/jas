@@ -2544,27 +2544,6 @@ pub fn wrap_scale_over_paths_with_remap(
     scale_strokes: bool,
     corners: Option<(f64, f64)>,
 ) -> (crate::document::document::Document, Option<PathRemap>) {
-    wrap_matrix_over_paths(doc, paths, matrix, scale_strokes, corners, false)
-}
-
-/// Whether `t` keeps every length: a move, a turn, a mirror. Within 1e-9, which
-/// a turn stored to the last bit is.
-fn is_rigid(t: &crate::geometry::element::Transform) -> bool {
-    (t.a * t.a + t.b * t.b - 1.0).abs() < 1e-9 && (t.c * t.c + t.d * t.d - 1.0).abs() < 1e-9 && (t.a * t.c + t.b * t.d).abs() < 1e-9
-}
-
-/// [`wrap_scale_over_paths_with_remap`] with any matrix. With `through_turns` a
-/// wrapper that was itself turned or mirrored takes the matrix in too: that
-/// scales no stroke, so one drawn shape keeps one matrix (specification/BOX.md).
-/// Twin: JasSwift `wrapMatrixOverPaths`.
-fn wrap_matrix_over_paths(
-    doc: &crate::document::document::Document,
-    paths: &[ElementPath],
-    matrix: &crate::geometry::element::Transform,
-    scale_strokes: bool,
-    corners: Option<(f64, f64)>,
-    through_turns: bool,
-) -> (crate::document::document::Document, Option<PathRemap>) {
     use crate::document::document::{ElementSelection, SelectionKind};
     use crate::geometry::element::Element;
     use crate::geometry::live::{LiveVariant, TransformedElem};
@@ -2587,8 +2566,7 @@ fn wrap_matrix_over_paths(
                 if t.scale_strokes == scale_strokes
                     // A linked mask scales with the element, so wrap outside both.
                     && t.common.mask.as_deref().is_none_or(|m| !m.linked)
-                    && t.common.transform.is_none_or(|w| w.a == 1.0 && w.b == 0.0 && w.c == 0.0 && w.d == 1.0
-                        || through_turns && is_rigid(&w)) =>
+                    && t.common.transform.is_none_or(|w| w.a == 1.0 && w.b == 0.0 && w.c == 0.0 && w.d == 1.0) =>
             {
                 let w = t.common.transform.take().unwrap_or_default();
                 t.matrix = matrix.multiply(&w).multiply(&t.matrix);
@@ -2695,7 +2673,7 @@ fn scale_elem_stroke_width(elem: &mut crate::geometry::element::Element, factor:
 
 /// Scale a rounded-rect's rx/ry in place (no-op on other element types). Corner
 /// radii are only modeled on the RectElem variant.
-fn scale_elem_corners(elem: &mut crate::geometry::element::Element, sx_abs: f64, sy_abs: f64) {
+pub(crate) fn scale_elem_corners(elem: &mut crate::geometry::element::Element, sx_abs: f64, sy_abs: f64) {
     use crate::geometry::element::Element;
     // A container's transform scales the rects under it, so the factor reaches
     // them, as the stroke factor does.
@@ -2757,27 +2735,6 @@ pub fn apply_scale(
     } else {
         let new_doc = compose_matrix_over_paths(model.document(), &paths, &matrix, stroke_factor, corners);
         model.edit_document(new_doc);
-    }
-    (true, targets)
-}
-
-/// What pulling or turning the box with handles does to the selection
-/// (specification/BOX.md): `matrix`, of the page, on a wrapper that keeps the
-/// strokes. `sx`, `sy` are the factors along the box, by which the corner radii
-/// are divided so that they keep their size. `false` for a matrix that changes
-/// nothing. Twin: JasSwift `applyBox`.
-pub fn apply_box(model: &mut Model, matrix: &crate::geometry::element::Transform, sx: f64, sy: f64) -> (bool, Vec<String>) {
-    let near = |x: f64, y: f64| (x - y).abs() < 1e-9;
-    let m = matrix;
-    if near(m.a, 1.0) && near(m.b, 0.0) && near(m.c, 0.0) && near(m.d, 1.0) && near(m.e, 0.0) && near(m.f, 0.0) {
-        return (false, Vec::new());
-    }
-    let targets = controller::selection_to_ids(model.document());
-    let paths = selection_paths(model.document());
-    let (new_doc, remap) = wrap_matrix_over_paths(model.document(), &paths, matrix, false, corner_compensation(sx, sy, false), true);
-    match remap {
-        Some(remap) => model.edit_document_with_remap(new_doc, remap),
-        None => model.edit_document(new_doc),
     }
     (true, targets)
 }
@@ -3928,12 +3885,30 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             targets = t;
         }
         "transform_box" => {
-            let factor = |key: &str| op.get(key).and_then(|v| v.as_f64()).unwrap_or(1.0);
-            let (changed, t) = apply_box(model, &parse_transform(op.get("matrix")), factor("sx"), factor("sy"));
-            if !changed {
+            let Some(t) = crate::document::box_tool::transform_box(model, &parse_transform(op.get("matrix"))) else {
                 // Benign no-op: a matrix that changes nothing is Ok by the S3 taxonomy.
                 return Ok(());
+            };
+            targets = t;
+        }
+        "set_text_frame" => {
+            let Some(path) = parse_path(op.get("path")) else {
+                return Err(req_err(op, "path"));
+            };
+            if model.document().get_element(&path).is_none() {
+                return Err(OpError::MissingTarget { id: format!("{path:?}") });
             }
+            let frame = (num_field(op, "x"), num_field(op, "y"), num_field(op, "width"), num_field(op, "height"));
+            if !(frame.2 > 0.0 && frame.3 > 0.0) || !crate::document::box_tool::set_text_frame(model, &path, frame) {
+                return Ok(());
+            }
+        }
+        "restore_drawn_shape" => {
+            let Some(t) = crate::document::box_tool::restore_drawn_shape(model) else { return Ok(()) };
+            targets = t;
+        }
+        "reset_box" => {
+            let Some(t) = crate::document::box_tool::reset_box(model) else { return Ok(()) };
             targets = t;
         }
         "rotate_transform" => {

@@ -1,0 +1,513 @@
+[
+  {
+    "_doc": "The frame of a text.",
+    "name": "frame_set",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          6
+        ]
+      },
+      {
+        "op": "set_text_frame",
+        "path": [
+          0,
+          6
+        ],
+        "x": 180,
+        "y": 300,
+        "width": 240,
+        "height": 30
+      }
+    ],
+    "expected_json": "box_frame_set_expected.json"
+  },
+  {
+    "_doc": "The text was turned: the frame is set in the text that the transformed element holds.",
+    "name": "frame_set_in_a_transformed_element",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          6
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          0,
+          1,
+          -1,
+          0,
+          570,
+          90
+        ]
+      },
+      {
+        "op": "set_text_frame",
+        "path": [
+          0,
+          6
+        ],
+        "x": 180,
+        "y": 300,
+        "width": 240,
+        "height": 30
+      }
+    ],
+    "expected_json": "box_frame_set_in_a_transformed_element_expected.json"
+  },
+  {
+    "_doc": "A rect has no frame: nothing happens.",
+    "name": "frame_of_a_shape",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "set_text_frame",
+        "path": [
+          0,
+          0
+        ],
+        "x": 0,
+        "y": 0,
+        "width": 10,
+        "height": 10
+      }
+    ],
+    "expected_json": "box_frame_of_a_shape_expected.json"
+  },
+  {
+    "_doc": "A frame of no width: nothing happens.",
+    "name": "frame_without_size",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          6
+        ]
+      },
+      {
+        "op": "set_text_frame",
+        "path": [
+          0,
+          6
+        ],
+        "x": 180,
+        "y": 300,
+        "width": 0,
+        "height": 30
+      }
+    ],
+    "expected_json": "box_frame_without_size_expected.json"
+  },
+  {
+    "_doc": "Pulled, turned, moved by 30,60, pulled again: the drawn rect comes back, 96 by 48, upright, with its middle where the shape stood.",
+    "name": "restored_after_pulls_and_a_turn",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1.5,
+          0,
+          0,
+          1,
+          -12.0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          0.8,
+          0.6,
+          -0.6,
+          0.8,
+          48.0,
+          -48.0
+        ]
+      },
+      {
+        "op": "move_selection",
+        "dx": 30,
+        "dy": 60
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1.32,
+          0.24,
+          0.24,
+          1.18,
+          -56.0,
+          -42.0
+        ]
+      },
+      {
+        "op": "restore_drawn_shape"
+      }
+    ],
+    "expected_json": "box_restored_after_pulls_and_a_turn_expected.json"
+  },
+  {
+    "_doc": "A turn that stood in the shape's own transform before the first pull stays.",
+    "name": "restored_keeps_what_was_before",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          1
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          2,
+          -240,
+          -24
+        ]
+      },
+      {
+        "op": "restore_drawn_shape"
+      }
+    ],
+    "expected_json": "box_restored_keeps_what_was_before_expected.json"
+  },
+  {
+    "_doc": "The radius that is seen, 6, is the radius again.",
+    "name": "restored_round_corners",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          2
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          3,
+          -24,
+          -360
+        ]
+      },
+      {
+        "op": "restore_drawn_shape"
+      }
+    ],
+    "expected_json": "box_restored_round_corners_expected.json"
+  },
+  {
+    "_doc": "A member was pulled; the group is selected.",
+    "name": "restored_in_a_group",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          5,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          2,
+          -300,
+          -180
+        ]
+      },
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          5
+        ]
+      },
+      {
+        "op": "restore_drawn_shape"
+      }
+    ],
+    "expected_json": "box_restored_in_a_group_expected.json"
+  },
+  {
+    "_doc": "Also what the Scale tool did, with strokes scaled or not, one in the other.",
+    "name": "restored_after_the_scale_tool",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "scale_transform",
+        "sx": 2,
+        "sy": 2,
+        "rx": 24,
+        "ry": 24,
+        "scale_strokes": true,
+        "scale_corners": false,
+        "wrap": true
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1,
+          0,
+          0,
+          2,
+          0,
+          -24
+        ]
+      },
+      {
+        "op": "restore_drawn_shape"
+      }
+    ],
+    "expected_json": "box_restored_after_the_scale_tool_expected.json"
+  },
+  {
+    "_doc": "Nothing to take away: nothing happens.",
+    "name": "restored_where_nothing_was_done",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "restore_drawn_shape"
+      }
+    ],
+    "expected_json": "box_restored_where_nothing_was_done_expected.json"
+  },
+  {
+    "_doc": "The rect becomes the path that it is seen as, its stroke as wide as before.",
+    "name": "reset_a_pulled_and_turned_rect",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1.5,
+          0,
+          0,
+          1,
+          -12.0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          0.8,
+          0.6,
+          -0.6,
+          0.8,
+          48.0,
+          -48.0
+        ]
+      },
+      {
+        "op": "reset_box"
+      }
+    ],
+    "expected_json": "box_reset_a_pulled_and_turned_rect_expected.json"
+  },
+  {
+    "_doc": "The gradient lies as before: its angle and its stops are told anew for the new box.",
+    "name": "reset_a_turn_in_the_own_transform",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          1
+        ]
+      },
+      {
+        "op": "reset_box"
+      }
+    ],
+    "expected_json": "box_reset_a_turn_in_the_own_transform_expected.json"
+  },
+  {
+    "_doc": "An ellipse holds its turn in a transform, so it becomes a path of two arcs.",
+    "name": "reset_an_ellipse",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          4
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          0.8,
+          0.6,
+          -0.6,
+          0.8,
+          165.6,
+          -76.8
+        ]
+      },
+      {
+        "op": "reset_box"
+      }
+    ],
+    "expected_json": "box_reset_an_ellipse_expected.json"
+  },
+  {
+    "_doc": "A line takes the turn into its ends.",
+    "name": "reset_a_line",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          3
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          0.8,
+          0.6,
+          -0.6,
+          0.8,
+          194.4,
+          16.8
+        ]
+      },
+      {
+        "op": "reset_box"
+      }
+    ],
+    "expected_json": "box_reset_a_line_expected.json"
+  },
+  {
+    "_doc": "A group and a text keep their turn, and the rect beside them does not.",
+    "name": "reset_what_can_not_hold_it",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          5
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          6
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          0.8,
+          0.6,
+          -0.6,
+          0.8,
+          160.0,
+          -80.0
+        ]
+      },
+      {
+        "op": "reset_box"
+      }
+    ],
+    "expected_json": "box_reset_what_can_not_hold_it_expected.json"
+  },
+  {
+    "_doc": "Pulled only: its box is upright, and it stays a rect in a transformed element.",
+    "name": "reset_an_upright_one",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          1,
+          -24,
+          0
+        ]
+      },
+      {
+        "op": "reset_box"
+      }
+    ],
+    "expected_json": "box_reset_an_upright_one_expected.json"
+  }
+]
