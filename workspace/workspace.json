@@ -858,6 +858,16 @@
         }
       ]
     },
+    "pick_color_from_screen": {
+      "description": "Let the person pick the color of any place on the screen, also outside the window, with the picker that the system or the browser lends. What is picked is chosen as set_active_color chooses a color; a pick that is broken off changes nothing. Where none is lent (host.picks_screen_color is false) the menu row is disabled.\n",
+      "category": "fill_stroke",
+      "native": "the system's or the browser's own color picker for the screen; what it gives runs set_active_color",
+      "effects": [
+        {
+          "log": "pick_color_from_screen: show the system's screen color picker"
+        }
+      ]
+    },
     "set_active_color_none": {
       "description": "Set the active attribute (fill or stroke, determined by fill_on_top) to none (null). Equivalent to set_fill_none when fill_on_top is true and set_stroke_none when false. The active attribute's swatch shows the none indicator (white square with red diagonal slash). Sliders and hex field in the Color Panel become disabled.\n",
       "category": "fill_stroke",
@@ -10876,6 +10886,18 @@
         }
       }
     },
+    "host": {
+      "description": "What the system or the browser that the app runs in lends it.\n",
+      "defaults": {
+        "picks_screen_color": false
+      },
+      "properties": {
+        "picks_screen_color": {
+          "type": "bool",
+          "description": "It lends a picker for the color of any place on the screen. True on the Mac; in a browser when it has the EyeDropper interface.\n"
+        }
+      }
+    },
     "workspace": {
       "description": "Properties of the workspace layout system, managed by the layout save/load engine.\n",
       "defaults": {
@@ -15694,6 +15716,11 @@
           "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null"
         },
         "separator",
+        {
+          "label": "Pick from Screen...",
+          "action": "pick_color_from_screen",
+          "enabled_when": "host.picks_screen_color"
+        },
         {
           "label": "Create New Swatch...",
           "enabled_when": "false",

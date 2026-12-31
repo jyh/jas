@@ -440,6 +440,8 @@ It works on the press; one press is one undo step.
 
 **Alt+click gives the sample** to what a plain click would take there, a whole group for instance (`doc.eyedropper.apply_loaded: {target}`). The selection does not matter and does not change. Where nothing, or something locked, is hit, nothing happens. With no sample yet, Alt+click takes one.
 
+**Shift+click takes a colour:** the one that the drawing shows at the point, whatever makes it: a place in a gradient, a letter, two shapes with an opacity over each other, the paper of an artboard. It becomes the fill or the stroke, whichever is on top, just as a colour chosen in the Color panel does (PANELS.md, *Choosing a colour*); the sample stays as it was. The drawing is the artboards and the elements, as they are drawn in the view of now; the handles, the borders, the names and the dimming beside the artboards are not. What lies off every artboard and lets something through is seen on white. Where nothing is drawn, nothing happens. With Alt, Shift counts for nothing. For a colour outside the drawing there is Pick from Screen in the menu of the Color panel.
+
 **Escape** forgets the sample.
 
 Everything goes to every leaf in the target: groups and layers are entered. A leaf that is locked, itself or by what it stands in, is passed over (for one that is locked only from above not so yet: EDITING.md, *Locked elements*). Hidden leaves get it too.

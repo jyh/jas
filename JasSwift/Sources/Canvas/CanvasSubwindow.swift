@@ -3964,6 +3964,120 @@ class CanvasNSView: NSView {
         ))
     }
 
+    /// The resolver that a paint of the document reads references through.
+    private func installCanvasRefResolver() {
+        if let model = controller?.model {
+            setCanvasRefResolver(IdIndexResolver(
+                index: model.idIndex,
+                identity: recomputeIdentity(owner: model.recomputeIdentity,
+                                            generation: model.generation)))
+            // Phase 4c: epoch the reference-geometry recompute cache off the
+            // Model's generation (cleared on any edit / undo / redo), so
+            // no-edit repaints reuse the cached target geometry. Per-app perf
+            // cache; no behavior change (gated by a per-hit assert that
+            // cached == fresh in LiveElement.swift).
+            setRecomputeCacheEpoch(owner: model.recomputeIdentity, generation: model.generation)
+        } else {
+            setCanvasRefResolver(RebuildResolver(document: document))
+        }
+    }
+
+    /// Layers 2 and 3: the picture itself, the artboards' fills and the elements.
+    private func drawDrawing(_ ctx: CGContext, cullDirtyDoc: CGRect?, docToDevice: CGAffineTransform) {
+        // Layer 2: artboard fills (list order, later wins overlaps).
+        drawArtboardFills(ctx, document)
+        // Layer 3: document element tree. In mask-isolation mode
+        // (OPACITY.md §Preview interactions), render only the mask
+        // subtree of the isolated element — everything else on the
+        // canvas is hidden until the user exits isolation.
+        // Culling is active only across this pass.
+        withCanvasCull(dirtyDoc: cullDirtyDoc, docToDevice: docToDevice) {
+            let isolationPath = controller?.model.maskIsolationPath
+            if let path = isolationPath,
+               let mask = document.getElement(path).mask {
+                drawElement(ctx, mask.subtreeElement)
+            } else {
+                // Row 192 B1 (OPACITY.md §Page-level items; the Rust walks'
+                // `emit_layers` / `draw_page_layers`): an isolated page draws its
+                // layers in ONE transparency layer, which composites onto the
+                // artboard fills once, so a blended layer never blends with them.
+                // Row 209 (AMENDMENT A7): a knockout page draws each top-level
+                // layer as one child of a knockout group (`drawKnockoutLayers`),
+                // inside the isolated layer when both are set.
+                let isolatedPage = document.documentSetup.pageIsolatedBlending
+                if isolatedPage { beginLayer(ctx) }
+                if document.documentSetup.pageKnockoutGroup {
+                    // B0 is what the target holds when the group opens: the
+                    // pasteboard and the artboard fills, re-emitted (CoreGraphics
+                    // cannot read the window's pixels back); transparent inside
+                    // the isolated layer.
+                    let view = CGAffineTransform(translationX: CGFloat(controller?.model.viewOffsetX ?? 0),
+                                                 y: CGFloat(controller?.model.viewOffsetY ?? 0))
+                        .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
+                                  y: CGFloat(controller?.model.zoomLevel ?? 1))
+                    let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
+                        c.saveGState()
+                        c.concatenate(view.inverted())
+                        c.setFillColor(canvasBackgroundColor)
+                        c.fill(bounds)
+                        c.restoreGState()
+                        drawArtboardFills(c, document)
+                    }
+                    drawKnockoutLayers(ctx, document.layers, backdrop: backdrop)
+                } else {
+                    for layer in document.layers {
+                        drawElement(ctx, .layer(layer))
+                    }
+                }
+                if isolatedPage { ctx.endTransparencyLayer() }
+            }
+        }
+    }
+
+    /// The colour of the drawing at a point of the canvas: what the artboards and
+    /// the elements show there on white paper, without the handles, borders and
+    /// names around them. Nil where nothing is drawn. Twin of Rust's
+    /// `AppState::drawn_color_at`.
+    func drawnColor(at pt: NSPoint) -> Color? {
+        guard let model = controller?.model, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        let drawn = px.withUnsafeMutableBytes { bytes -> Bool in
+            guard let ctx = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                      bytesPerRow: 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            // The canvas counts downwards, and this one pixel of it is ours.
+            ctx.translateBy(x: 0, y: 1)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.translateBy(x: -floor(pt.x), y: -floor(pt.y))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            installCanvasBrushRegistry(from: model)
+            let prior = _currentRefResolver
+            defer { setCanvasRefResolver(prior) }
+            installCanvasRefResolver()
+            ctx.translateBy(x: CGFloat(model.viewOffsetX), y: CGFloat(model.viewOffsetY))
+            ctx.scaleBy(x: CGFloat(model.zoomLevel), y: CGFloat(model.zoomLevel))
+            drawDrawing(ctx, cullDirtyDoc: nil, docToDevice: ctx.ctm)
+            return true
+        }
+        guard drawn, px[3] > 0 else { return nil }
+        let part = { (c: UInt8) in min(1, (Double(c) + 255 - Double(px[3])) / 255) }
+        return Color.rgb(r: part(px[0]), g: part(px[1]), b: part(px[2]), a: 1)
+    }
+
+    /// The Eyedropper's click with Shift and without Option: the colour of the
+    /// drawing at the point becomes the fill or the stroke, whichever is on top.
+    /// True when the press was that and no one else may have it.
+    private func pickDrawnColor(at pt: NSPoint, shift: Bool, alt: Bool) -> Bool {
+        guard currentTool == .eyedropper, shift, !alt, let model = controller?.model else { return false }
+        if let color = drawnColor(at: pt) {
+            ColorPanel.setActiveColor(color, model: model)
+            model.panelStateVersion &+= 1
+        }
+        return true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         // Brush registry for THIS paint, mirroring Rust's render(). Without
@@ -4070,68 +4184,8 @@ class CanvasNSView: NSView {
         // `do { }` and re-indenting them, and the visual result of this function
         // has no test. A latent hazard is not worth a blind edit to untested
         // paint code; it IS worth the next reader not having to re-derive this.
-        if let model = controller?.model {
-            setCanvasRefResolver(IdIndexResolver(
-                index: model.idIndex,
-                identity: recomputeIdentity(owner: model.recomputeIdentity,
-                                            generation: model.generation)))
-            // Phase 4c: epoch the reference-geometry recompute cache off the
-            // Model's generation (cleared on any edit / undo / redo), so
-            // no-edit repaints reuse the cached target geometry. Per-app perf
-            // cache; no behavior change (gated by a per-hit assert that
-            // cached == fresh in LiveElement.swift).
-            setRecomputeCacheEpoch(owner: model.recomputeIdentity, generation: model.generation)
-        } else {
-            setCanvasRefResolver(RebuildResolver(document: document))
-        }
-        // Layer 2: artboard fills (list order, later wins overlaps).
-        drawArtboardFills(ctx, document)
-        // Layer 3: document element tree. In mask-isolation mode
-        // (OPACITY.md §Preview interactions), render only the mask
-        // subtree of the isolated element — everything else on the
-        // canvas is hidden until the user exits isolation.
-        // Culling is active only across this pass.
-        withCanvasCull(dirtyDoc: cullDirtyDoc, docToDevice: docToDevice) {
-            let isolationPath = controller?.model.maskIsolationPath
-            if let path = isolationPath,
-               let mask = document.getElement(path).mask {
-                drawElement(ctx, mask.subtreeElement)
-            } else {
-                // Row 192 B1 (OPACITY.md §Page-level items; the Rust walks'
-                // `emit_layers` / `draw_page_layers`): an isolated page draws its
-                // layers in ONE transparency layer, which composites onto the
-                // artboard fills once, so a blended layer never blends with them.
-                // Row 209 (AMENDMENT A7): a knockout page draws each top-level
-                // layer as one child of a knockout group (`drawKnockoutLayers`),
-                // inside the isolated layer when both are set.
-                let isolatedPage = document.documentSetup.pageIsolatedBlending
-                if isolatedPage { beginLayer(ctx) }
-                if document.documentSetup.pageKnockoutGroup {
-                    // B0 is what the target holds when the group opens: the
-                    // pasteboard and the artboard fills, re-emitted (CoreGraphics
-                    // cannot read the window's pixels back); transparent inside
-                    // the isolated layer.
-                    let view = CGAffineTransform(translationX: CGFloat(controller?.model.viewOffsetX ?? 0),
-                                                 y: CGFloat(controller?.model.viewOffsetY ?? 0))
-                        .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
-                                  y: CGFloat(controller?.model.zoomLevel ?? 1))
-                    let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
-                        c.saveGState()
-                        c.concatenate(view.inverted())
-                        c.setFillColor(canvasBackgroundColor)
-                        c.fill(bounds)
-                        c.restoreGState()
-                        drawArtboardFills(c, document)
-                    }
-                    drawKnockoutLayers(ctx, document.layers, backdrop: backdrop)
-                } else {
-                    for layer in document.layers {
-                        drawElement(ctx, .layer(layer))
-                    }
-                }
-                if isolatedPage { ctx.endTransparencyLayer() }
-            }
-        }
+        installCanvasRefResolver()
+        drawDrawing(ctx, cullDirtyDoc: cullDirtyDoc, docToDevice: docToDevice)
         // Layer 4: fade overlay (dims regions outside any artboard).
         drawFadeOverlay(ctx, document, bounds: bounds)
         // Layer 5: artboard borders.
@@ -4629,6 +4683,7 @@ class CanvasNSView: NSView {
             ensureBlinkTimer()
             return
         }
+        if pickDrawnColor(at: pt, shift: shift, alt: alt) { return }
         if alignKeyObjectPressIntercept(model: ctx.model, store: ctx.model.stateStore,
                                         docX: docX, docY: docY, shift: shift, alt: alt) {
             ensureBlinkTimer()

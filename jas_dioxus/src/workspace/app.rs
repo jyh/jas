@@ -827,6 +827,9 @@ pub fn App() -> Element {
                 if st.try_pick_gradient_stop(cx, cy) {
                     return;
                 }
+                if st.try_pick_drawn_color(cx, cy, shift, alt) {
+                    return;
+                }
                 if !shift && !alt && st.try_designate_align_key_object(cx, cy) {
                     return;
                 }

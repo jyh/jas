@@ -1,5 +1,6 @@
 /// Color panel menu definition.
 
+import AppKit
 import Foundation
 
 public enum ColorPanel {
@@ -12,6 +13,8 @@ public enum ColorPanel {
     public static func menuItems() -> [PanelMenuItem] {
         menuItemsFromYaml("color_panel_content")
     }
+
+    private static let screenSampler = NSColorSampler()
 
     public static func dispatch(_ cmd: String, addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {
         // Mode changes
@@ -64,6 +67,17 @@ public enum ColorPanel {
             let edit = cmd == "invert_active_color" ? "invert" : "complement"
             if editFillInEditSession(model: model, edit: edit) { return }
             LayersPanel.dispatchYamlAction(cmd, model: model)
+        // The system's own picker for any place on the screen; it answers
+        // later, or with nothing when it is broken off.
+        case "pick_color_from_screen":
+            guard let model = model else { return }
+            screenSampler.show { [weak model] picked in
+                guard let model, let c = picked?.usingColorSpace(.sRGB) else { return }
+                let part = { (v: CGFloat) in (min(max(Double(v), 0), 1) * 255).rounded() / 255 }
+                setActiveColor(Color.rgb(r: part(c.redComponent), g: part(c.greenComponent),
+                                         b: part(c.blueComponent), a: 1), model: model)
+                model.panelStateVersion &+= 1
+            }
         default:
             break
         }

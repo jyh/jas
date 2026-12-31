@@ -478,6 +478,9 @@
           "fill_on_top": true,
           "fill_color": "#112233",
           "stroke_color": null
+        },
+        "host": {
+          "picks_screen_color": true
         }
       }
     },
@@ -557,6 +560,16 @@
           0,
           9
         ],
+        "action": "pick_color_from_screen",
+        "label": "Pick from Screen...",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          10
+        ],
         "action": "",
         "label": "Create New Swatch...",
         "enabled": false,
@@ -565,7 +578,7 @@
       {
         "path": [
           0,
-          11
+          12
         ],
         "action": "close_panel",
         "label": "Close Color",
@@ -2514,6 +2527,9 @@
           "fill_on_top": true,
           "fill_color": null,
           "stroke_color": "#000000"
+        },
+        "host": {
+          "picks_screen_color": false
         }
       }
     },
@@ -2593,6 +2609,16 @@
           0,
           9
         ],
+        "action": "pick_color_from_screen",
+        "label": "Pick from Screen...",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          10
+        ],
         "action": "",
         "label": "Create New Swatch...",
         "enabled": false,
@@ -2601,7 +2627,7 @@
       {
         "path": [
           0,
-          11
+          12
         ],
         "action": "close_panel",
         "label": "Close Color",
@@ -2623,6 +2649,9 @@
           "fill_on_top": false,
           "fill_color": null,
           "stroke_color": "#000000"
+        },
+        "host": {
+          "picks_screen_color": false
         }
       }
     },
@@ -2702,6 +2731,16 @@
           0,
           9
         ],
+        "action": "pick_color_from_screen",
+        "label": "Pick from Screen...",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          10
+        ],
         "action": "",
         "label": "Create New Swatch...",
         "enabled": false,
@@ -2710,7 +2749,7 @@
       {
         "path": [
           0,
-          11
+          12
         ],
         "action": "close_panel",
         "label": "Close Color",

@@ -982,6 +982,17 @@ actions:
             - set: { stroke_color: "param.color" }
       - list_push: { target: "active_document.recent_colors", value: "param.color", unique: true, max_length: 10 }
 
+  pick_color_from_screen:
+    description: >
+      Let the person pick the color of any place on the screen, also outside
+      the window, with the picker that the system or the browser lends. What
+      is picked is chosen as set_active_color chooses a color; a pick that is
+      broken off changes nothing. Where none is lent (host.picks_screen_color
+      is false) the menu row is disabled.
+    category: fill_stroke
+    native: "the system's or the browser's own color picker for the screen; what it gives runs set_active_color"
+    effects:
+      - log: "pick_color_from_screen: show the system's screen color picker"
   set_active_color_none:
     description: >
       Set the active attribute (fill or stroke, determined by fill_on_top)

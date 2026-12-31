@@ -1881,6 +1881,7 @@ impl AppState {
             tab.model.generation(),
             // The anchor squares are a fixed screen size (finding 9).
             tab.model.zoom_level,
+            false,
         );
         drop(ctx_guard);
 
@@ -1904,6 +1905,37 @@ impl AppState {
             tool.draw_overlay(&tab.model, &mut octx);
             octx.finish();
         }
+    }
+
+    /// The colour of the drawing at a point of the canvas, in its pixels: what
+    /// the artboards and the elements show there, without the handles, borders
+    /// and names around them. None where nothing is drawn.
+    pub(crate) fn drawn_color_at(&self, x: f64, y: f64) -> Option<Color> {
+        let document = web_sys::window()?.document()?;
+        let shown: HtmlCanvasElement = document.get_element_by_id("jas-canvas")?.unchecked_into();
+        let canvas: HtmlCanvasElement = document.create_element("canvas").ok()?.unchecked_into();
+        canvas.set_width(shown.width());
+        canvas.set_height(shown.height());
+        let ctx: CanvasRenderingContext2d = canvas.get_context("2d").ok()??.unchecked_into();
+        let tab = self.tab()?;
+        ctx.translate(tab.model.view_offset_x, tab.model.view_offset_y).ok()?;
+        ctx.scale(tab.model.zoom_level, tab.model.zoom_level).ok()?;
+        render::render(
+            &ctx,
+            canvas.width() as f64,
+            canvas.height() as f64,
+            tab.model.document(),
+            &[],
+            tab.model.mask_isolation_path.as_deref(),
+            None,
+            &self.brush_libraries,
+            tab.model.id_index(),
+            tab.model.generation(),
+            tab.model.zoom_level,
+            true,
+        );
+        let d = ctx.get_image_data(x.floor(), y.floor(), 1.0, 1.0).ok()?.data();
+        super::screen_color::on_white([d[0], d[1], d[2], d[3]])
     }
 
     /// Whether the first selected Text / TextPath has an empty

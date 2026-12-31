@@ -162,6 +162,13 @@
    "reason": "a key router returning .selectTool, not a run of the action"
   },
   {
+   "file": "JasSwift/Sources/Panels/ColorPanel.swift",
+   "action": "pick_color_from_screen",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML is a log stub; the picker is the system's or the browser's, and its answer comes later"
+  },
+  {
    "file": "JasSwift/Sources/Panels/LayersPanel.swift",
    "action": "concepts_panel_select",
    "sites": 1,
@@ -384,6 +391,13 @@
    "sites": 1,
    "class": "Y",
    "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/panel_menu_view.rs",
+   "action": "pick_color_from_screen",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML is a log stub; the picker is the system's or the browser's, and its answer comes later"
   },
   {
    "file": "jas_dioxus/src/panels/paragraph_panel.rs",

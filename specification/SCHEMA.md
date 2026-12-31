@@ -244,7 +244,7 @@ For the effect `foreach`, which is different, see EFFECTS.md, *Binding, choosing
 | the effects of an action, as they were when it started (EFFECTS.md) | `state`, `panel`, `param` (only if there are any), `active_document`, `preferences`, `data`; `dialog` when a dialog is open |
 | the body of a panel | `state` (a few keys), `panel`, `active_document`, `theme`, `icons` (empty), `data`, the five mask names, and the names of the rows |
 | the effects of a widget | the same with all of `state`; and `event.value`, what was given over |
-| the menu of a panel | `state`, `panel`, `active_document`, `preferences`, `data`, the five mask names |
+| the menu of a panel | `state`, `panel`, `active_document`, `preferences`, `data`, `host`, the five mask names |
 | the menu bar | `state.tab_count`, `active_document` (seven fields, below), `workspace.has_saved_layout`, `panels`, `panes` |
 | the parameters given to a dialog | those of the action or widget that opens it |
 | `init` of a dialog | `state`, `panel`, `param`, `active_document`, `workspace`, `data` |
@@ -257,6 +257,8 @@ What is not named for a place is null there.
 **`state`** is the global state (EFFECTS.md, *The four stores*). `state.fill_color` and `state.stroke_color` follow the selection: if every selected leaf (those inside a selected group too) has the same colour it is that colour, null for no paint; if they differ, the plain value of `state.yaml`; with nothing selected, the paint the next new element gets. In the body of a panel `state` has only `fill_color`, `stroke_color` and `fill_on_top`, in the Stroke panel only `stroke_width`, `stroke_color`, `stroke_dashed`, `stroke_link_arrowhead_scale` and `stroke_profile_flipped`; a panel that shows more keeps it in its own state.
 
 **`panel`** is the state of the panel in question: the one whose body or menu it is, or for an action the one it was pressed in. In an action the keys `layers_panel_selection`, `collapsed_paths`, `renaming_element`, `isolation_stack`, `solo_path` and `solo_saved` (Layers), `selected_symbol` (Symbols) and `selected_concept` (Concepts) are there whichever panel it came from, and if it came from none, only they. So `toggle_dashed_line`, which reads `panel.dashed`, turns the dashes on and never off when it is called from no panel. In a dialog `panel` has `reference_point` and `artboards_panel_selection`, both of the Artboards panel, and nothing else.
+
+**`host`** says what the system or the browser lends: `host.picks_screen_color`, a picker for the colour of any place on the screen (PANELS.md, *The Color panel*).
 
 **`param`** holds the parameters of the action, the dialog or the template. **`dialog`** holds the fields of the open dialog, those with a `get` worked out afresh, **`tool`** the state of the tools, `tool.pen.mode`.
 
