@@ -193,11 +193,14 @@ class ModelTest(absltest.TestCase):
     def test_a_tiny_change_of_the_page_is_a_change(self):
         """A change too small for the six decimals of the test JSON is a step all
         the same. Rust ``a_tiny_change_of_the_page_is_a_change``."""
-        for what in ("artboards", "document_setup", "print_preferences"):
-            model = Model()
-            d = model.document
+        from document.artboard import Artboard
+        d = Document(artboards=(Artboard(id="a", x=5.0),))
+        for what in ("artboards", "artboard_options", "document_setup", "print_preferences"):
+            model = Model(document=d)
             if what == "artboards":
                 new = (replace(d.artboards[0], x=d.artboards[0].x + 1e-7),) + tuple(d.artboards[1:])
+            elif what == "artboard_options":
+                new = replace(d.artboard_options, update_while_dragging=not d.artboard_options.update_while_dragging)
             elif what == "document_setup":
                 new = replace(d.document_setup, bleed_top=1e-7)
             else:
