@@ -83,9 +83,7 @@ pub fn cases(folder: &str) -> Vec<PathBuf> {
 /// program is told like any other.
 fn breaks_of(path: &Path) -> Result<Vec<Break>, String> {
     let case = read_case(path)?;
-    // A case that is known not to end need not be waited for so long.
-    let seconds = if case["waits"] == true { 3 } else { ENDLESS };
-    if let Some(end) = end_of_child(&["case", &path.to_string_lossy(), "--endless", &seconds.to_string()]) {
+    if let Some(end) = end_of_child(&["case", &path.to_string_lossy(), "--endless", &ENDLESS.to_string()]) {
         let circumstances = before_the_end(path);
         return Ok(vec![Break { law: "no crash", what: end.into(), detail: String::new(), circumstances }]);
     }

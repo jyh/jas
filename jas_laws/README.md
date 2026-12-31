@@ -40,8 +40,6 @@ Changing the maker changes all drawings behind the fixed seed, and so can bring 
 
 Every run asks each case first, and is red when one no longer breaks. So a line can not outlive its bug. The circumstance (`CIRCUMSTANCES` in `src/found.rs`) keeps a line from covering more than its bug: "the selected thing is changed" is excused only when something locked was selected.
 
-Two of the known bugs stop the program: boolean operations that do not end. A hunt that met them again and again would find nothing else, so `Run::step` passes such steps over (`ENDLESS_BOOLEANS` in `src/found.rs`). Only their own cases do them, with `"waits": true`. When one is mended, its line there goes too.
-
 ## The laws
 
 `src/laws/mod.rs` has the list. Each says in its file what it allows and which page says so.

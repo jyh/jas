@@ -3670,34 +3670,31 @@ private func dragToRotateAngle(
 
 /// Convert drag inputs to (angle_deg, axis, axis_angle_deg) per
 /// SHEAR_TOOL.md §Gestures.
-private func dragToShearParams(
+func dragToShearParams(
     px: Double, py: Double, cx: Double, cy: Double,
     rx: Double, ry: Double, shift: Bool
 ) -> (Double, String, Double) {
-    let dx = cx - px
-    let dy = cy - py
-    if shift {
-        if abs(dx) >= abs(dy) {
-            let dyRef = py - ry
-            let denom = dyRef < 0 ? -max(-dyRef, 1e-9) : max(dyRef, 1e-9)
-            let k = -dx / denom
-            return (atan(k) * (180 / Double.pi), "horizontal", 0)
-        } else {
-            let dxRef = px - rx
-            let denom = dxRef < 0 ? -max(-dxRef, 1e-9) : max(dxRef, 1e-9)
-            let k = -dy / denom
-            return (atan(k) * (180 / Double.pi), "vertical", 0)
-        }
+    // What lies level with the reference point does not slide at all, so a
+    // press there can lead nothing. The nearer to it, the steeper: no steeper
+    // than the options dialog takes.
+    func angle(_ slid: Double, _ arm: Double) -> Double {
+        if abs(arm) < 1e-9 { return 0 }
+        return min(max(atan(-slid / arm) * (180 / Double.pi), -89.9), 89.9)
     }
-    let ax = px - rx
-    let ay = py - ry
-    let axisLen = max(sqrt(ax * ax + ay * ay), 1e-9)
-    let perpX = -ay / axisLen
-    let perpY = ax / axisLen
-    let perpDist = (cx - px) * perpX + (cy - py) * perpY
-    let k = -perpDist / axisLen
-    let axisAngleDeg = atan2(-ay, ax) * (180 / Double.pi)
-    return (atan(k) * (180 / Double.pi), "custom", axisAngleDeg)
+    let dx = cx - px, dy = cy - py
+    let ax = px - rx, ay = py - ry
+    if shift {
+        // Along the axis nearer to the motion. The sign of (press - ref) stays,
+        // so the pressed point follows the cursor on both sides of it.
+        return abs(dx) >= abs(dy)
+            ? (angle(dx, ay), "horizontal", 0)
+            : (angle(dy, ax), "vertical", 0)
+    }
+    // Along the line from ref to press; across it (rotated +90°) is (-y, x).
+    let len = sqrt(ax * ax + ay * ay)
+    let unit = max(len, 1e-9)
+    let slid = dx * (-ay / unit) + dy * (ax / unit)
+    return (angle(slid, len), "custom", atan2(-ay, ax) * (180 / Double.pi))
 }
 
 /// Resolve state.scale_strokes (default true) and state.scale_corners

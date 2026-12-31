@@ -215,6 +215,8 @@ pub fn with_net<T>(operands: &[Vec<Outline>], f: impl Fn(&Net) -> Option<T>) -> 
 
 /// [`with_net`] for operands that all wear one transform: `home` is its
 /// inverse, and rings of straight sides are chained in their own coordinates.
+///
+/// A leaf out of [`REACH`] counts as one without a ring.
 pub fn with_net_at<T>(home: Option<Transform>, operands: &[Vec<Outline>], f: impl Fn(&Net) -> Option<T>) -> Option<T> {
     const TRIES: [Look; 13] = [
         Look { touch: TOUCH, cut: 0.4871, all: false, mend: false },
@@ -231,6 +233,11 @@ pub fn with_net_at<T>(home: Option<Transform>, operands: &[Vec<Outline>], f: imp
         Look { touch: TOUCH, cut: 0.4871, all: false, mend: true },
         Look { touch: 1e-6, cut: 0.4871, all: true, mend: true },
     ];
+    if operands.iter().flatten().any(|l| !l.is_in_reach()) {
+        let near = |l: &Outline| if l.is_in_reach() { l.clone() } else { Outline { rings: Vec::new(), rule: l.rule } };
+        let operands: Vec<Vec<Outline>> = operands.iter().map(|o| o.iter().map(near).collect()).collect();
+        return with_net_at(home, &operands, f);
+    }
     TRIES.iter().find_map(|look| {
         let got = Net::new(operands, *look).and_then(|net| f(&Net { home, ..net }));
         #[cfg(test)]
@@ -262,9 +269,10 @@ pub fn region(operands: &[Vec<Outline>], keep: impl Fn(&[bool]) -> bool, whose: 
     with_net(operands, |net| net.region(&keep, whose)).unwrap_or_default()
 }
 
-/// Whether an outline has an area at all, however thin.
+/// Whether an outline has an area at all, however thin. One out of [`REACH`]
+/// has none that could be worked with.
 pub fn has_area(leaves: &[Outline]) -> bool {
-    if leaves.iter().any(|l| !l.is_finite()) {
+    if leaves.iter().any(|l| !l.is_in_reach()) {
         return false;
     }
     let mut rings = leaves.iter().flat_map(|l| &l.rings);
@@ -340,6 +348,27 @@ fn meeting(boxes: &[Bx]) -> Vec<(usize, usize)> {
     }
     out.sort_unstable();
     out
+}
+
+/// Spans of numbers, for the question which of them meet a given one.
+struct Spans {
+    /// Lower end, upper end and number, in the order of the lower ends.
+    all: Vec<(f64, f64, usize)>,
+    /// The highest upper end up to each.
+    top: Vec<f64>,
+}
+
+impl Spans {
+    fn new(spans: impl Iterator<Item = (f64, f64)>) -> Self {
+        let mut all: Vec<(f64, f64, usize)> = spans.enumerate().map(|(i, (a, b))| (a, b, i)).collect();
+        all.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let top = all.iter().scan(f64::NEG_INFINITY, |t, s| { *t = t.max(s.1); Some(*t) }).collect();
+        Spans { all, top }
+    }
+    fn meeting(&self, a: f64, b: f64) -> impl Iterator<Item = usize> + '_ {
+        let n = self.all.partition_point(|s| s.0 <= b);
+        (0..n).rev().take_while(move |i| self.top[*i] >= a).filter(move |i| self.all[*i].1 >= a).map(|i| self.all[i].2)
+    }
 }
 
 /// Whether every point of `s` is nearer than `r` to `u`.
@@ -734,21 +763,22 @@ impl Net {
                     _ => kept.push(c),
                 }
             }
-            // Where the sides as given cross, with the places on `s`. Two that
+            // Where the sides as given cross, in the order along `s`. Two that
             // lie on each other cross a thousand times by the rounding of their
             // numbers, so this is worked out once for the pair.
-            let as_given = if kept.is_empty() { Vec::new() } else { self.as_given(&runs[i], &runs[j], cut) };
-            let as_given: Vec<((f64, f64), Pt)> = as_given.into_iter().map(|d| (d, s.at(d.0))).collect();
+            let mut as_given = if kept.is_empty() { Vec::new() } else { self.as_given(&runs[i], &runs[j], cut) };
+            as_given.sort_by(|x, y| x.0.total_cmp(&y.0));
             for c in kept {
                 // Where the two are nearly in line the sides as given can
-                // cross far from here. The nearest of them is asked first.
+                // cross far from here. The nearest that is thin from here is
+                // meant: past a few that are not, none is.
+                const FEW: usize = 4;
                 let p = s.at(c.0);
-                let mut left: Vec<(f64, (f64, f64))> = as_given.iter().map(|(d, q)| (dist(p, *q), *d)).collect();
-                let real = std::iter::from_fn(|| {
-                    let k = (0..left.len()).min_by(|x, y| left[*x].0.total_cmp(&left[*y].0))?;
-                    Some(left.remove(k).1)
-                })
-                .find(|d| thin(c, *d));
+                let far = |d: &(f64, f64)| dist(p, s.at(d.0));
+                let at = as_given.partition_point(|d| d.0 < c.0);
+                let before = as_given[..at].iter().rev().take(FEW).find(|d| thin(c, **d));
+                let after = as_given[at..].iter().take(FEW).find(|d| thin(c, **d));
+                let real = before.into_iter().chain(after).copied().min_by(|x, y| far(x).total_cmp(&far(y)));
                 let n = out.len();
                 for (a, va) in [(0.0, runs[i].v[0]), (1.0, runs[i].v[1])] {
                     for (b, vb) in [(0.0, runs[j].v[0]), (1.0, runs[j].v[1])] {
@@ -972,18 +1002,20 @@ impl Net {
     /// For each edge, which operands cover its left and its right side.
     fn ask_both_sides(&mut self, operands: usize) {
         let hulls: Vec<Bx> = self.edges.iter().map(|e| e.side.hull()).collect();
-        // Sorted by where they end to the right and below, for the rays.
+        let across = Spans::new(hulls.iter().map(|b| (b.0, b.2)));
+        let along = Spans::new(hulls.iter().map(|b| (b.1, b.3)));
         let answers: Vec<(Vec<bool>, Vec<bool>, f64)> = (0..self.edges.len())
             .map(|i| {
                 let e = &self.edges[i];
-                let (t, room) = self.clearest(i, &hulls);
+                let (t, room) = self.clearest(i, &hulls, &across);
                 let (p, way) = (e.side.at(t), e.side.speed(t));
                 let down = way.1.abs() < way.0.abs();
                 let mut around = vec![0i32; self.leaves.len()];
-                for (j, o) in self.edges.iter().enumerate() {
-                    let b = &hulls[j];
-                    let hit = if down { b.3 >= p.1 && b.0 <= p.0 && b.2 >= p.0 } else { b.2 >= p.0 && b.1 <= p.1 && b.3 >= p.1 };
-                    if !hit || o.ways.is_empty() {
+                let on_ray: Vec<usize> = if down { across.meeting(p.0, p.0).collect() } else { along.meeting(p.1, p.1).collect() };
+                for j in on_ray {
+                    let (o, b) = (&self.edges[j], &hulls[j]);
+                    let beyond = if down { b.3 >= p.1 } else { b.2 >= p.0 };
+                    if !beyond || o.ways.is_empty() {
                         continue;
                     }
                     let n = if i == j { own_ray(&o.side, t, p, down) } else { ray(&o.side, p, down) };
@@ -1018,14 +1050,14 @@ impl Net {
 
     /// A place on the edge that no other edge comes near to, or the one that
     /// has the most room.
-    fn clearest(&self, i: usize, hulls: &[Bx]) -> (f64, f64) {
+    fn clearest(&self, i: usize, hulls: &[Bx], across: &Spans) -> (f64, f64) {
         const TRY: [f64; 15] = [
             0.5, 0.3, 0.7, 0.15, 0.85, 0.4, 0.6, 0.05, 0.95, 0.22, 0.78, 0.01, 0.99, 0.35, 0.65,
         ];
         let side = &self.edges[i].side;
         let r = 1.5 * self.touch;
         let near = |p: Pt| -> Vec<usize> {
-            (0..hulls.len()).filter(|&j| j != i && hulls[j].from(p) < r).collect()
+            across.meeting(p.0 - r, p.0 + r).filter(|&j| j != i && hulls[j].from(p) < r).collect()
         };
         let mut best = (TRY[0], -1.0);
         let long = side.hull().size();
@@ -1120,29 +1152,34 @@ impl Net {
                 (e.room < sure || size < sure).then_some(size * e.room.min(sure) + 1e-12)
             })
             .collect();
+        let mut at: Vec<Vec<usize>> = vec![Vec::new(); over.len()];
+        for (i, e) in self.edges.iter().enumerate().filter(|(i, _)| cost[*i].is_some()) {
+            e.v.iter().for_each(|v| at[*v].push(i));
+        }
         while let Some(from) = over.iter().position(|n| *n < 0) {
-            // The cheapest way from here to a place that more steps leave.
+            // The cheapest way from here to a place that more steps leave. No
+            // cost is below 0 or no number, so its bits stand in its own order.
             let mut best: Vec<(f64, Option<Step>)> = vec![(f64::INFINITY, None); over.len()];
             best[from].0 = 0.0;
-            loop {
-                let mut better = false;
-                for (edge, cost) in cost.iter().enumerate() {
-                    let Some(cost) = cost else { continue };
-                    for along in [true, false] {
-                        let s = Step { edge, along };
-                        let (a, b) = self.ends(s);
-                        let free = way[edge] != if along { 1 } else { -1 };
-                        if free && best[a].0 + cost < best[b].0 {
-                            best[b] = (best[a].0 + cost, Some(s));
-                            better = true;
-                        }
+            let mut next = std::collections::BinaryHeap::from([std::cmp::Reverse((0u64, from))]);
+            let to = loop {
+                let std::cmp::Reverse((bits, a)) = next.pop()?;
+                if bits != best[a].0.to_bits() {
+                    continue;
+                }
+                if over[a] > 0 {
+                    break a;
+                }
+                for &edge in &at[a] {
+                    let along = self.edges[edge].v[0] == a;
+                    let (_, b) = self.ends(Step { edge, along });
+                    let cost = best[a].0 + cost[edge].unwrap_or(f64::INFINITY);
+                    if way[edge] != if along { 1 } else { -1 } && cost < best[b].0 {
+                        best[b] = (cost, Some(Step { edge, along }));
+                        next.push(std::cmp::Reverse((cost.to_bits(), b)));
                     }
                 }
-                if !better {
-                    break;
-                }
-            }
-            let to = (0..over.len()).filter(|v| over[*v] > 0 && best[*v].0.is_finite()).min_by(|a, b| best[*a].0.total_cmp(&best[*b].0))?;
+            };
             let mut at = to;
             while let Some(s) = best[at].1 {
                 way[s.edge] += if s.along { 1 } else { -1 };

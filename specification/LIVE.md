@@ -39,7 +39,7 @@ The operands are the `children`, the undermost first. Each gives its outline, pu
 | `union`, `intersection`, `exclude` | what the operation of that name makes of them all at once (BOOLEAN.md) |
 | `subtract_front` | the union of the others, less the topmost operand. The anchors of all of them, the topmost too, stay as in a result of several operands |
 
-One operand gives itself; none gives nothing. An operand that gives nothing takes part as an empty area. **Inside a compound shape there are no lines:** an open path or polyline without a fill counts as closed by a straight side, and a `line` or a `text` gives nothing. A text on a path gives the outline of its path. (The panel puts none of these in by themselves: BOOLEAN.md, *Compound shapes from the panel*.)
+One operand gives itself; none gives nothing. An operand that gives nothing takes part as an empty area, and so does one that reaches too far for a boolean operation (BOOLEAN.md, *Which elements take part*). **Inside a compound shape there are no lines:** an open path or polyline without a fill counts as closed by a straight side, and a `line` or a `text` gives nothing. A text on a path gives the outline of its path. (The panel puts none of these in by themselves: BOOLEAN.md, *Compound shapes from the panel*.)
 
 **A drawing made by an older jas** has the compound shape as it was stored, so it is worked out by these rules as soon as it is opened: curves are true curves, and round corners are there. Nothing is asked and nothing in the file changes.
 

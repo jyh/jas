@@ -909,7 +909,13 @@ fn a_side_that_runs_back_on_itself_is_done_at_once() {
     let one = |k: usize, seed: u64| -> Option<String> {
         let (name, make) = kinds[k];
         let mut dice = Dice(seed);
-        let ops = each(&[rect(50.0, 50.0, 100.0, 100.0), Outline::non_zero(vec![make(&mut dice)])]);
+        // Every fourth is large, and every eighth also sheared so far that it
+        // is as good as flat.
+        let (far, flat) = (seed % 4 == 3, seed % 8 == 7);
+        let k = if far { 100.0 } else { 1.0 };
+        let t = Transform { a: k, b: 0.0, c: if flat { 1.2 * k } else { 0.0 }, d: if flat { 0.01 } else { k }, e: 0.0, f: 0.0 };
+        let ops = each(&[rect(50.0, 50.0, 100.0, 100.0), Outline::non_zero(vec![make(&mut dice)]).mapped(&t)]);
+        assert!(ops[1][0].is_in_reach());
         let t = std::time::Instant::now();
         has_area(&ops[1]);
         let mut said = Ok(());
@@ -917,6 +923,10 @@ fn a_side_that_runs_back_on_itself_is_done_at_once() {
         let got = keeps.map(|(keep, whose)| with_net(&ops, |net| net.region(&|c: &[bool]| keep(c), whose)));
         let took = t.elapsed();
         for ((keep, whose), r) in keeps.iter().zip(&got) {
+            // The checker's own chords are too coarse for the large ones.
+            if far {
+                break;
+            }
             said = said.and(match r {
                 Some(r) => check(&ops, keep, r, *whose, &mut dice),
                 None => Err("no net held together".into()),

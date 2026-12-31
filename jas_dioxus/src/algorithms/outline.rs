@@ -14,6 +14,12 @@ pub type Pt = (f64, f64);
 /// Nearer than this two points are one in every number that jas writes.
 const HAIR: f64 = 1e-7;
 
+/// What reaches farther than this from the origin takes no part in a boolean
+/// operation. It is 350 metres. The operations tell places apart by hundredths
+/// and ten thousandths of a point, whatever the size; for two curves many
+/// millions of points long that is less than their numbers can hold together.
+pub const REACH: f64 = 1e6;
+
 /// One side of a ring: from `a` to `b`, straight, or by the cubic curve with
 /// the two handles `h`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,6 +187,13 @@ impl Side {
 
     pub fn is_finite(&self) -> bool {
         let f = |p: Pt| p.0.is_finite() && p.1.is_finite();
+        f(self.a) && f(self.b) && self.h.is_none_or(|(h, k)| f(h) && f(k))
+    }
+
+    /// Whether the side lies where the arithmetic holds ([`REACH`]). What is no
+    /// number does not.
+    pub fn is_in_reach(&self) -> bool {
+        let f = |p: Pt| p.0.abs() <= REACH && p.1.abs() <= REACH;
         f(self.a) && f(self.b) && self.h.is_none_or(|(h, k)| f(h) && f(k))
     }
 
@@ -697,6 +710,9 @@ impl Outline {
     }
     pub fn is_finite(&self) -> bool {
         self.sides().all(Side::is_finite)
+    }
+    pub fn is_in_reach(&self) -> bool {
+        self.sides().all(Side::is_in_reach)
     }
     pub fn is_straight(&self) -> bool {
         self.sides().all(Side::is_straight)

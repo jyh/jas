@@ -49,6 +49,8 @@ enum Why {
     Text,
     Line,
     Locked,
+    /// It reaches farther than the operations can tell places apart.
+    Far,
     Nothing,
 }
 
@@ -165,11 +167,13 @@ struct Entry {
     shapes: Vec<Shape>,
     lines: Vec<Line>,
     texts: usize,
+    /// What reaches too far.
+    far: usize,
 }
 
 impl Entry {
     fn read(path: ElementPath, elem: Rc<Element>, resolver: &dyn ElementResolver) -> Entry {
-        let mut e = Entry { path, node: Node::Rest(elem.clone(), Why::Nothing), shapes: Vec::new(), lines: Vec::new(), texts: 0 };
+        let mut e = Entry { path, node: Node::Rest(elem.clone(), Why::Nothing), shapes: Vec::new(), lines: Vec::new(), texts: 0, far: 0 };
         e.node = e.collect(elem, Around { over: None, opacity: 1.0, transformed: false }, resolver);
         e
     }
@@ -232,8 +236,12 @@ impl Entry {
                 let (own, painted) = pieces_of(&elem, frame);
                 let pieces: Vec<Piece> = own.iter().map(|p| Piece { sides: placed(&p.sides, frame), closed: p.closed }).collect();
                 let sides = || pieces.iter().flat_map(|p| &p.sides);
-                if sides().next().is_none() || !sides().all(Side::is_finite) {
+                if sides().next().is_none() {
                     return Node::Rest(was, Why::Line);
+                }
+                if !sides().all(Side::is_in_reach) {
+                    self.far += 1;
+                    return Node::Rest(was, Why::Far);
                 }
                 self.lines.push(Line { elem, frame, own, pieces, painted });
                 Node::Line(self.lines.len() - 1, was)
@@ -258,6 +266,10 @@ impl Entry {
                 let id = elem.common().id.clone();
                 self.shapes.push(Shape { leaf, opacity, transformed: around.transformed, paint: shown_paint(&elem, around.over, resolver), id });
                 Node::Shape(self.shapes.len() - 1, was)
+            }
+            Some(leaf) if !leaf.outline.is_in_reach() => {
+                self.far += 1;
+                Node::Rest(was, Why::Far)
             }
             _ => Node::Rest(was, Why::Nothing),
         }
@@ -428,7 +440,7 @@ fn selected(doc: &Document, depth: usize) -> Option<Vec<Entry>> {
     if within_locked {
         for e in &mut out {
             let was = e.elem().clone();
-            *e = Entry { path: e.path.clone(), node: Node::Rest(was.clone(), Why::Locked), shapes: Vec::new(), lines: Vec::new(), texts: 0 };
+            *e = Entry { path: e.path.clone(), node: Node::Rest(was.clone(), Why::Locked), shapes: Vec::new(), lines: Vec::new(), texts: 0, far: 0 };
             e.node = e.locked(was.clone(), &was, None);
         }
     }
@@ -454,9 +466,11 @@ fn reason(node: &Node) -> Why {
 /// YAML, one for each of these.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Told {
-    /// The cutter cannot cut: "text", "line", "locked", "nothing".
+    /// The cutter cannot cut: "text", "line", "locked", "far", "nothing".
     CannotCut(&'static str),
     Texts(usize),
+    /// So many reach too far.
+    Far(usize),
     Lines(usize),
 }
 
@@ -466,6 +480,7 @@ impl Told {
         let (what, many) = match self {
             Told::CannotCut(who) => (format!("cutter_{who}"), false),
             Told::Texts(n) => ("texts".into(), n > 1),
+            Told::Far(n) => ("far".into(), n > 1),
             Told::Lines(n) => ("lines".into(), n > 1),
         };
         [("what".to_string(), what.into()), ("many".to_string(), many.into())].into_iter().collect()
@@ -477,12 +492,15 @@ fn cannot_cut(node: &Node) -> Told {
         Why::Text => "text",
         Why::Line => "line",
         Why::Locked => "locked",
+        Why::Far => "far",
         Why::Nothing => "nothing",
     })
 }
 
-fn texts_left(n: usize) -> Option<Told> {
-    (n > 0).then_some(Told::Texts(n))
+/// The texts of what takes no part, else what reaches too far.
+fn texts_or_far<'a>(left: impl Iterator<Item = &'a Entry>) -> Option<Told> {
+    let (texts, far) = left.fold((0, 0), |n, e| (n.0 + e.texts, n.1 + e.far));
+    if texts > 0 { Some(Told::Texts(texts)) } else { (far > 0).then_some(Told::Far(far)) }
 }
 
 fn lines_left(n: usize) -> Option<Told> {
@@ -516,7 +534,7 @@ pub fn operate(doc: &Document, op: &str, options: &BooleanOptions, mint: &mut dy
     if let Some(c) = cutter.filter(|c| entries[*c].shapes.is_empty()) {
         return Outcome { edit: None, told: Some(cannot_cut(&entries[c].node)) };
     }
-    let told = texts_left(entries.iter().map(|e| e.texts).sum());
+    let told = texts_or_far(entries.iter());
     // In Union every line takes no part.
     let takes_part = |e: &Entry| !e.shapes.is_empty() || op != "union" && !e.lines.is_empty();
     let operands: Vec<usize> = (0..entries.len()).filter(|i| takes_part(&entries[*i])).collect();
@@ -1402,7 +1420,7 @@ pub fn make_compound(doc: &Document, operation: CompoundOperation) -> Outcome {
         return Outcome { edit: None, told: Some(cannot_cut(&last.node)) };
     }
     let left = || entries.iter().filter(|e| !goes_in(e));
-    let told = texts_left(left().map(|e| e.texts).sum()).or_else(|| {
+    let told = texts_or_far(left()).or_else(|| {
         let lines = |node: &Node| lines_in(node);
         if operation == CompoundOperation::Union { None } else { lines_left(left().map(|e| lines(&e.node)).sum()) }
     });
