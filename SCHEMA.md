@@ -1879,6 +1879,7 @@ type/arity mismatch or a non-finite result):
 | `sqrt(x)`         | Square root (`null` if `x < 0`).                  |
 | `pow(base, exp)`  | `base` raised to `exp`.                           |
 | `hypot(x, y)`     | Euclidean distance `√(x² + y²)`.                  |
+| `hold_45_x(dx, dy)`, `hold_45_y(dx, dy)` | The two parts of the way (dx, dy) held to steps of 45°: the point nearest to it on the nearest of the eight directions. What Shift does to a line, a move and a handle. |
 | `atan2(y, x)`     | Inverse tangent of `y / x` in the correct quadrant, **in degrees** (the dual of `sin` / `cos`). Note the argument order, `y` first. `null` unless both are numbers. |
 | `sin(deg)`        | Sine. **Argument is in degrees.**                 |
 | `cos(deg)`        | Cosine. **Argument is in degrees.**               |

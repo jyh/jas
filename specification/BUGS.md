@@ -61,6 +61,5 @@ jas does what the pages say here. A person who draws may still wonder.
 | 2026-07-27 | What Ungroup, Flatten Artwork and Release cannot hand on exactly is lost, and jas says so | It is lost without a word | EDITING.md |
 | 2026-07-27 | The boolean operations and Ungroup ask first when they take away an original that has instances | Only Delete, Cut and deleting a master ask | LIVE.md |
 | 2026-07-27 | A drag of the path eraser or the blob brush that takes an original away gives one notice at its end | Nothing is said; the instances show nothing | LIVE.md |
-| 2026-07-27 | Instances that have lost their original are selected, and marked in the Layers panel | They are neither selected nor marked | LIVE.md |
+| 2026-07-27 | Instances that have lost their original are selected | They are not selected | LIVE.md |
 | 2026-07-27 | When a path is cut, each part keeps its own share of the width profile | Every part gets the whole profile anew | STROKES.md |
-| 2026-07-27 | A person can take the blob brush's mark off a path | No menu, panel or tool does it | TOOLS_DRAWING.md |

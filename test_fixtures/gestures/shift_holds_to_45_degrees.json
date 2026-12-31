@@ -1,0 +1,1143 @@
+[
+  {
+    "_doc": "30 to the side for 100 is under 22.5 degrees: the line is level and ends under the pointer's x, at (110,20).",
+    "name": "shift_line_is_level",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 40,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 50,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 110,
+        "y": 50,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_line_is_level_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "50 to the side for 100 is over 22.5 degrees: both ways are their mean, 75. The line ends at (85,95), the point of the slanting line nearest to the pointer.",
+    "name": "shift_line_slants",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 70,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 110,
+        "y": 70,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_line_slants_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Each way keeps its sign: from (100,100) to (30,60) both are 55, the end (45,45).",
+    "name": "shift_line_up_and_left",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 30,
+        "y": 60,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 30,
+        "y": 60,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_line_up_and_left_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The keys as they are at the release count: the line is free, to (110,70).",
+    "name": "shift_line_let_go_before_the_release",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 70,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 110,
+        "y": 70
+      }
+    ],
+    "expected_json": "shift_line_let_go_before_the_release_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same the other way round: held, to (85,95).",
+    "name": "shift_line_only_at_the_release",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 70,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 110,
+        "y": 70,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_line_only_at_the_release_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "At zoom 2, offset (-100,-50), the press lies at (60,50) and the pointer at (110,65): level, to (110,50).",
+    "name": "shift_line_zoomed",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": -100.0,
+      "view_offset_y": -50.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 20,
+        "y": 50
+      },
+      {
+        "kind": "move",
+        "x": 120,
+        "y": 80,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 120,
+        "y": 80,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_line_zoomed_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The steps are those of the page. The layer is turned by about 53 degrees; the line is upright on the page, from (150,40) to (150,90).",
+    "name": "shift_line_in_a_turned_layer",
+    "setup_svg": "layer_turned_and_enlarged.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 150,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 90,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 90,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_line_in_a_turned_layer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The drag is the first side of the polygon: with Shift it is level, from (20,20) to (60,20).",
+    "name": "shift_polygon_first_side",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 20,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 28,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 28,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_polygon_first_side_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The rect at (0,0) goes by (60,0).",
+    "name": "shift_moves_level",
+    "setup_svg": "three_rects.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5
+      },
+      {
+        "kind": "move",
+        "x": 30,
+        "y": 10,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 65,
+        "y": 15,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 65,
+        "y": 15,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_moves_level_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A way of (40,60) becomes (50,50).",
+    "name": "shift_moves_slanting",
+    "setup_svg": "three_rects.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5
+      },
+      {
+        "kind": "move",
+        "x": 45,
+        "y": 65,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 45,
+        "y": 65,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_moves_slanting_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The way counts from the press, not from where Shift went down: (60,10) becomes (60,0), though the rect stood at (40,8) before.",
+    "name": "shift_pressed_in_the_middle_of_a_move",
+    "setup_svg": "three_rects.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5
+      },
+      {
+        "kind": "move",
+        "x": 45,
+        "y": 13,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 65,
+        "y": 15,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 65,
+        "y": 15,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_pressed_in_the_middle_of_a_move_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The rect goes back to the pointer: by (60,10).",
+    "name": "shift_let_go_in_the_middle_of_a_move",
+    "setup_svg": "three_rects.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5
+      },
+      {
+        "kind": "move",
+        "x": 45,
+        "y": 13,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 65,
+        "y": 15,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 65,
+        "y": 15
+      }
+    ],
+    "expected_json": "shift_let_go_in_the_middle_of_a_move_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Alt at the press copies, Shift holds: the copy lies at (60,0), the rect stays.",
+    "name": "shift_and_alt_copy_on_a_held_way",
+    "setup_svg": "three_rects.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 30,
+        "y": 10,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 65,
+        "y": 15,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 65,
+        "y": 15,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "shift_and_alt_copy_on_a_held_way_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Both pressed on the way: the rect goes back to its place, the copy lies at (50,50).",
+    "name": "shift_and_alt_pressed_on_the_way",
+    "setup_svg": "three_rects.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5
+      },
+      {
+        "kind": "move",
+        "x": 30,
+        "y": 10,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 45,
+        "y": 65,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 45,
+        "y": 65,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "shift_and_alt_pressed_on_the_way_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same with both seen for the first time at the release: the copy at (50,50).",
+    "name": "shift_and_alt_only_at_the_release",
+    "setup_svg": "three_rects.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5
+      },
+      {
+        "kind": "move",
+        "x": 45,
+        "y": 65,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 45,
+        "y": 65,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "shift_and_alt_only_at_the_release_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Shift+press adds the blue rect to the selection, and the drag moves both by (0,30).",
+    "name": "shift_at_the_press_adds_and_holds",
+    "setup_svg": "three_rects.svg",
+    "tool": "selection",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 80,
+        "y": 60,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 85,
+        "y": 90,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 85,
+        "y": 90,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_at_the_press_adds_and_holds_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "In a group enlarged twice the held way is the page's: (60,0), 30 in the group.",
+    "name": "shift_moves_with_interior_selection",
+    "setup_svg": "group_scaled_rect.svg",
+    "tool": "interior_selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 70,
+        "y": 40
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 45,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 50,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 50,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_moves_with_interior_selection_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The corner (30,30) of the red rect goes by (20,0): the rect becomes a polygon.",
+    "name": "shift_moves_a_corner",
+    "setup_svg": "three_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 30
+      },
+      {
+        "kind": "move",
+        "x": 42,
+        "y": 33,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 50,
+        "y": 36,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 50,
+        "y": 36,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_moves_a_corner_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The corner is dragged with Alt from the press on: the whole rect is copied, by (40,0).",
+    "name": "shift_and_alt_copy_with_partial_selection",
+    "setup_svg": "three_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 0,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 50,
+        "y": 4,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 70,
+        "y": 8,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 70,
+        "y": 8,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "shift_and_alt_copy_with_partial_selection_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The handle at (45,15), about its anchor (30,15): the pointer is (30,6) from the anchor, the handle goes to (60,15).",
+    "name": "shift_holds_a_handle_level",
+    "setup_svg": "a_curve_and_a_turned_curve.svg",
+    "tool": "partial_selection",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 45,
+        "y": 15
+      },
+      {
+        "kind": "move",
+        "x": 52,
+        "y": 18,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 21,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 21,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_holds_a_handle_level_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "(25,23) from the anchor becomes (24,24): the handle goes to (54,39). It is pressed 1 beside its middle, which counts for nothing. The other handle turns with it.",
+    "name": "shift_holds_a_handle_slanting",
+    "setup_svg": "a_curve_and_a_turned_curve.svg",
+    "tool": "partial_selection",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 46,
+        "y": 16
+      },
+      {
+        "kind": "move",
+        "x": 56,
+        "y": 39,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 56,
+        "y": 39,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_holds_a_handle_slanting_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The steps are those of the page. The group is turned by 90 degrees: the anchor is drawn at (225,30), the handle at (225,45). It goes to (225,70) on the page, (70,15) in the group.",
+    "name": "shift_holds_a_handle_in_a_turned_group",
+    "setup_svg": "a_curve_and_a_turned_curve.svg",
+    "tool": "partial_selection",
+    "selection": [
+      [
+        0,
+        1,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 225,
+        "y": 45
+      },
+      {
+        "kind": "move",
+        "x": 230,
+        "y": 70,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 230,
+        "y": 70,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_holds_a_handle_in_a_turned_group_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The Anchor Point tool: pressed 2 beside the anchor (30,30), released at (70,36). The handle lies level with the anchor at (70,30), the other at (-10,30).",
+    "name": "shift_pulls_handles_out_of_a_corner",
+    "setup_svg": "corner_path.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 32,
+        "y": 30
+      },
+      {
+        "kind": "move",
+        "x": 70,
+        "y": 36,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 70,
+        "y": 36,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_pulls_handles_out_of_a_corner_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The Anchor Point tool moves one handle: from (45,15) by (5,18), (20,18) from the anchor, held to (19,19): it lies at (49,34) and the other handle stays.",
+    "name": "shift_makes_a_cusp_on_a_step",
+    "setup_svg": "a_curve_and_a_turned_curve.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 45,
+        "y": 15
+      },
+      {
+        "kind": "move",
+        "x": 50,
+        "y": 33,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 50,
+        "y": 33,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_makes_a_cusp_on_a_step_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Each anchor lies on a step from the one before: the pointer at (90,20) gives (90,10), at (96,60) then (90,60). The last press is 3.6 from the first anchor and closes the path there, off every step.",
+    "name": "shift_pen_segments",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 10
+      },
+      {
+        "kind": "release",
+        "x": 10,
+        "y": 10
+      },
+      {
+        "kind": "press",
+        "x": 90,
+        "y": 20,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 90,
+        "y": 20,
+        "shift": true
+      },
+      {
+        "kind": "press",
+        "x": 96,
+        "y": 60,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 96,
+        "y": 60,
+        "shift": true
+      },
+      {
+        "kind": "press",
+        "x": 12,
+        "y": 13,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 12,
+        "y": 13,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_pen_segments_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The pointer at (22,10) is 12 from the first anchor (10,10). From the anchor (10,60) it is held to (10,10), and there the path closes.",
+    "name": "shift_pen_closes_where_the_held_place_is_near",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 10
+      },
+      {
+        "kind": "release",
+        "x": 10,
+        "y": 10
+      },
+      {
+        "kind": "press",
+        "x": 60,
+        "y": 10
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 10
+      },
+      {
+        "kind": "press",
+        "x": 60,
+        "y": 60
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 60
+      },
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 60
+      },
+      {
+        "kind": "release",
+        "x": 10,
+        "y": 60
+      },
+      {
+        "kind": "press",
+        "x": 22,
+        "y": 10,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 22,
+        "y": 10,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_pen_closes_where_the_held_place_is_near_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Pressed with Shift at (90,20), the anchor lies at (90,10). The handle is as far from the anchor as the pointer from the press: (30,4) is held to (30,0), the handles are at (120,10) and (60,10).",
+    "name": "shift_pen_pulls_a_handle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 10
+      },
+      {
+        "kind": "release",
+        "x": 10,
+        "y": 10
+      },
+      {
+        "kind": "press",
+        "x": 90,
+        "y": 20,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 22,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 120,
+        "y": 24,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 120,
+        "y": 24,
+        "shift": true
+      },
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "expected_json": "shift_pen_pulls_a_handle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Shift only at the press: the anchor stays at (90,10) and the handle goes free, by (30,4) to (120,14).",
+    "name": "shift_let_go_while_the_pen_pulls",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 10
+      },
+      {
+        "kind": "release",
+        "x": 10,
+        "y": 10
+      },
+      {
+        "kind": "press",
+        "x": 90,
+        "y": 20,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 120,
+        "y": 24,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 120,
+        "y": 24
+      },
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "expected_json": "shift_let_go_while_the_pen_pulls_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The Anchor Point tool: a click (5,2) beside the corner (30,30). The held place is 2 from the pointer, but the pointer has not moved: no handles, no step.",
+    "name": "shift_click_beside_a_corner_pulls_nothing",
+    "setup_svg": "corner_path.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 35,
+        "y": 32,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 35,
+        "y": 32,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_click_beside_a_corner_pulls_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "The Anchor Point tool: a click (7.35,3.04) beside the smooth anchor (30,15), more than 3 from the held place. Still a click: the handles go.",
+    "name": "shift_click_beside_a_smooth_anchor_makes_a_corner",
+    "setup_svg": "a_curve_and_a_turned_curve.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 37.35,
+        "y": 18.04,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 37.35,
+        "y": 18.04,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_click_beside_a_smooth_anchor_makes_a_corner_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The Anchor Point tool: the handle (91.6667,20) of the anchor (100,50) stands on no step. A click with Shift leaves it there.",
+    "name": "shift_click_on_a_handle_moves_nothing",
+    "setup_svg": "path_all_commands.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 91.6667,
+        "y": 20,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 91.6667,
+        "y": 20,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_click_on_a_handle_moves_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "How far the drag goes is asked of the pointer: by (1.95,0.8) it is 2.11 long, so a line of 1.95 is made, though the held way is shorter than 2.",
+    "name": "shift_line_just_long_enough",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 11.95,
+        "y": 20.8,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 11.95,
+        "y": 20.8,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_line_just_long_enough_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "How far the drag goes is asked of the pointer: by (1.95,0.8) it is 2.11 long, so a polygon with a first side of 1.95 is made, though the held way is shorter than 2.",
+    "name": "shift_polygon_just_long_enough",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 11.95,
+        "y": 20.8,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 11.95,
+        "y": 20.8,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_polygon_just_long_enough_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

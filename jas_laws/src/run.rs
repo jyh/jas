@@ -6,7 +6,7 @@ use crate::deed;
 use crate::drawing::{Path, as_json, has_a_row, ids, paths};
 use crate::found::{ENDLESS_BOOLEANS, Found};
 use crate::laws::history::{Before, Deed, History};
-use crate::laws::{booleans, locked, order, others, place};
+use crate::laws::{booleans, keys, locked, order, others, place};
 use crate::make_drawing::body;
 use crate::make_steps::Sight;
 use jas_dioxus::app_driver::AppDriver;
@@ -236,6 +236,7 @@ impl Run {
         count_deed(found, &name, Some(!same(&before.doc, &after)));
         order::check(&name, &before.doc, &after, found);
         locked::check_tool(kind, &before.doc, &after, found);
+        keys::check(kind, &step["events"], &before.doc, &after, found);
         let allow = |d: &mut Deed| {
             d.may_only_select = true;
             d.selects_first = kind.ends_with("selection");

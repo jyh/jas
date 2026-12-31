@@ -540,6 +540,24 @@ fn color_arg(val: &Value) -> String {
     }
 }
 
+/// (dx, dy) held to steps of 45 degrees: the point nearest to it on the nearest
+/// of the eight directions. A level way keeps its dx and an upright one its dy
+/// to the last bit, and the two parts of a slanting one are equal but for their
+/// signs, so nothing is lost to a sine. Exactly between two steps the level or
+/// the upright one wins. Swift `hold45`, the reference's `_hold_45`.
+fn hold_45(dx: f64, dy: f64) -> (f64, f64) {
+    let (a, b) = (dx.abs(), dy.abs());
+    let half_step = std::f64::consts::SQRT_2 - 1.0; // the tangent of 22.5 degrees
+    if b <= a * half_step {
+        (dx, 0.0)
+    } else if a <= b * half_step {
+        (0.0, dy)
+    } else {
+        let m = (a + b) / 2.0;
+        (m.copysign(dx), m.copysign(dy))
+    }
+}
+
 fn eval_func(
     name: &str,
     args: &[Expr],
@@ -1140,6 +1158,20 @@ fn eval_func(
                 _ => return Value::Null,
             };
             Value::Number(dx.hypot(dy))
+        }
+
+        // A way (dx, dy) held to steps of 45 degrees: what Shift does to every
+        // line and every move. Each of the two answers one coordinate.
+        "hold_45_x" | "hold_45_y" => {
+            if args.len() != 2 {
+                return Value::Null;
+            }
+            let (dx, dy) = match (eval_inner(&args[0], ctx, scope, store_cb), eval_inner(&args[1], ctx, scope, store_cb)) {
+                (Value::Number(dx), Value::Number(dy)) => (dx, dy),
+                _ => return Value::Null,
+            };
+            let (hx, hy) = hold_45(dx, dy);
+            Value::Number(if name == "hold_45_x" { hx } else { hy })
         }
 
         // ── Geometry generators (trig in DEGREES, pow, range, fold) ──

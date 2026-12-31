@@ -21,6 +21,10 @@ shortcut: "Shift+M"
 # tool group (M), not a top-level keyed tool. (The former bare-"E" hint was
 # erroneous and collided with path_eraser; path_eraser owns Shift+E.)
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -39,6 +43,10 @@ state:
   doc_end_y: { default: 0 }
   doc_w: { default: 0 }
   doc_h: { default: 0 }
+  # The corner opposite to cur_*, in viewport pixels: the press, or with Alt,
+  # which draws from the middle, the point across it.
+  from_x: { default: 0 }
+  from_y: { default: 0 }
 
 handlers:
 
@@ -58,6 +66,8 @@ handlers:
         - set: { tool.rounded_rect.start_y: "event.y" }
         - set: { tool.rounded_rect.cur_x: "event.x" }
         - set: { tool.rounded_rect.cur_y: "event.y" }
+        - set: { tool.rounded_rect.from_x: "event.x" }
+        - set: { tool.rounded_rect.from_y: "event.y" }
         - set: { tool.rounded_rect.doc_start_x: "event.doc_x" }
         - set: { tool.rounded_rect.doc_start_y: "event.doc_y" }
       else:
@@ -83,6 +93,8 @@ handlers:
                    then max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x))
                    else 0 - max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x)))
               else event.y
+        - set: { tool.rounded_rect.from_x: "if event.modifiers.alt then 2 * tool.rounded_rect.start_x - tool.rounded_rect.cur_x else tool.rounded_rect.start_x" }
+        - set: { tool.rounded_rect.from_y: "if event.modifiers.alt then 2 * tool.rounded_rect.start_y - tool.rounded_rect.cur_y else tool.rounded_rect.start_y" }
 
   on_mouseup:
     - if: "tool.rounded_rect.mode == 'drawing'"
@@ -131,10 +143,10 @@ handlers:
             - "doc.add_element":
                 element:
                   type: rect
-                  x: "min(tool.rounded_rect.doc_start_x, tool.rounded_rect.doc_end_x)"
-                  y: "min(tool.rounded_rect.doc_start_y, tool.rounded_rect.doc_end_y)"
-                  width: "tool.rounded_rect.doc_w"
-                  height: "tool.rounded_rect.doc_h"
+                  x: "if event.modifiers.alt then tool.rounded_rect.doc_start_x - tool.rounded_rect.doc_w else min(tool.rounded_rect.doc_start_x, tool.rounded_rect.doc_end_x)"
+                  y: "if event.modifiers.alt then tool.rounded_rect.doc_start_y - tool.rounded_rect.doc_h else min(tool.rounded_rect.doc_start_y, tool.rounded_rect.doc_end_y)"
+                  width: "if event.modifiers.alt then 2 * tool.rounded_rect.doc_w else tool.rounded_rect.doc_w"
+                  height: "if event.modifiers.alt then 2 * tool.rounded_rect.doc_h else tool.rounded_rect.doc_h"
                   rx: "10"
                   ry: "10"
     - set: { tool.rounded_rect.mode: "'idle'" }
@@ -148,10 +160,10 @@ overlay:
   if: "tool.rounded_rect.mode == 'drawing'"
   render:
     type: rect
-    x: "min(tool.rounded_rect.start_x, tool.rounded_rect.cur_x)"
-    y: "min(tool.rounded_rect.start_y, tool.rounded_rect.cur_y)"
-    width: "abs(tool.rounded_rect.cur_x - tool.rounded_rect.start_x)"
-    height: "abs(tool.rounded_rect.cur_y - tool.rounded_rect.start_y)"
+    x: "min(tool.rounded_rect.from_x, tool.rounded_rect.cur_x)"
+    y: "min(tool.rounded_rect.from_y, tool.rounded_rect.cur_y)"
+    width: "abs(tool.rounded_rect.cur_x - tool.rounded_rect.from_x)"
+    height: "abs(tool.rounded_rect.cur_y - tool.rounded_rect.from_y)"
     rx: "10"
     ry: "10"
     style: "stroke: rgba(0,0,0,0.5); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
