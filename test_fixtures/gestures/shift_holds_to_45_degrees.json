@@ -1081,5 +1081,63 @@
     "expected_json": "shift_click_on_a_handle_moves_nothing_expected.json",
     "expected_can_undo": false,
     "expected_undo_steps": 0
+  },
+  {
+    "_doc": "How far the drag goes is asked of the pointer: by (1.95,0.8) it is 2.11 long, so a line of 1.95 is made, though the held way is shorter than 2.",
+    "name": "shift_line_just_long_enough",
+    "setup_svg": "empty_layer.svg",
+    "tool": "line",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 11.95,
+        "y": 20.8,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 11.95,
+        "y": 20.8,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_line_just_long_enough_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "How far the drag goes is asked of the pointer: by (1.95,0.8) it is 2.11 long, so a polygon with a first side of 1.95 is made, though the held way is shorter than 2.",
+    "name": "shift_polygon_just_long_enough",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 10,
+        "y": 20
+      },
+      {
+        "kind": "move",
+        "x": 11.95,
+        "y": 20.8,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 11.95,
+        "y": 20.8,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_polygon_just_long_enough_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
   }
 ]

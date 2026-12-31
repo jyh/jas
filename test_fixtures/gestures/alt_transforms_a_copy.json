@@ -174,7 +174,7 @@
     "expected_undo_steps": 1
   },
   {
-    "_doc": "Shift scales both ways alike, here by the root of 2 times 1.5; Alt makes a copy of it.",
+    "_doc": "Shift scales both ways alike, here 2 across and 1.5 down, so both by √(2 · 1.5) = 1.732; Alt makes a copy of it.",
     "name": "alt_and_shift_scale",
     "setup_svg": "rect_basic.svg",
     "tool": "scale",

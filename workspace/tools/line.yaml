@@ -108,7 +108,7 @@ handlers:
         # hypot-based distance check: match native's
         # sqrt(dx*dx + dy*dy) > 2.0 guard so diagonal short drags
         # behave the same as axis-aligned ones. Screen-space pixels.
-        - if: "hypot(tool.line.cur_x - tool.line.start_x, tool.line.cur_y - tool.line.start_y) > 2"
+        - if: "hypot(event.x - tool.line.start_x, event.y - tool.line.start_y) > 2"
           then:
             - "doc.snapshot": {}
             - "doc.add_element":

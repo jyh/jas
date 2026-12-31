@@ -26147,7 +26147,7 @@
                 }
               },
               {
-                "if": "hypot(tool.line.cur_x - tool.line.start_x, tool.line.cur_y - tool.line.start_y) > 2",
+                "if": "hypot(event.x - tool.line.start_x, event.y - tool.line.start_y) > 2",
                 "then": [
                   {
                     "doc.snapshot": {}
@@ -27869,7 +27869,7 @@
                 }
               },
               {
-                "if": "hypot(tool.polygon.cur_x - tool.polygon.start_x, tool.polygon.cur_y - tool.polygon.start_y) > 2",
+                "if": "hypot(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y) > 2",
                 "then": [
                   {
                     "doc.snapshot": {}

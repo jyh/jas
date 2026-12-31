@@ -139,7 +139,7 @@ handlers:
               if event.modifiers.alt
               then tool.polygon.doc_start_y + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * sin(72) + (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * cos(72)
               else tool.polygon.doc_cur_y
-        - if: "hypot(tool.polygon.cur_x - tool.polygon.start_x, tool.polygon.cur_y - tool.polygon.start_y) > 2"
+        - if: "hypot(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y) > 2"
           then:
             - "doc.snapshot": {}
             - "doc.add_element":
