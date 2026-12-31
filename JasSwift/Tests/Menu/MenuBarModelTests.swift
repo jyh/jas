@@ -56,27 +56,9 @@ private func menu(_ model: [MenuModel], _ label: String) -> MenuModel? {
         return
     }
     let actions = actionNames(object)
+    #expect(actions.contains("simplify"))
     #expect(actions.contains("make_instance"))
     #expect(actions.contains("promote_to_concept"))
-}
-
-/// The shared Object menu has Simplify; this app cannot do it by the page yet
-/// (BUGS.md, bug 57) and does not show it, nor two separators in a row.
-@Test func objectMenuIsShownWithoutSimplify() {
-    guard let object = menu(menuBarModel(), "&Object") else {
-        Issue.record("Object menu present")
-        return
-    }
-    #expect(actionNames(object).contains("simplify"))
-    let shown = MenuActions.shown(object.entries)
-    let words: [String] = shown.map { entry in
-        if case .action(_, let action, _, _, _, _) = entry { return action }
-        return "|"
-    }
-    #expect(!words.contains("simplify"))
-    #expect(words.filter { $0 != "|" } == actionNames(object).filter { $0 != "simplify" })
-    #expect(!zip(words, words.dropFirst()).contains { $0 == "|" && $1 == "|" })
-    #expect(words.first != "|" && words.last != "|")
 }
 
 @Test func modelWindowMenuHasDynamicSubmenus() {

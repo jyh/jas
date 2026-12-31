@@ -22,6 +22,20 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-30 — Boolean operations and live shapes keep their curves on the Mac too (Mac app)
+
+**Old drawings look different where they hold a live compound shape** made of circles, rounded rectangles or curves, as they already do in the browser: as soon as such a drawing is opened, the shape is drawn with true curves, and a rounded rectangle in it has its round corners. Nothing is asked and nothing in the file changes. Drawings without live shapes look as they did.
+
+**Affects:** those drawings; all nine operations of the Boolean panel; Expand; Boolean Options; Simplify.
+
+**Before:** a curve became many small corners, a line among the selected shapes was deleted, a gradient was stretched over the new outline, a locked shape took part, and Simplify was not in the menu.
+
+**Now:** the Mac app answers as the browser app does (the entry of the same date about the browser and Windows apps tells how). It says when it left something as it was (*Left As It Was*), and Simplify is an item of the Object menu.
+
+**Not changed:** the Blob Brush, the eraser, and drawings without live shapes.
+
+**Pinned by** `JasSwift/Tests/Algorithms/OutlineBooleanTests.swift` and `JasSwift/Tests/Document/BooleanOpsTests.swift`, twins of the Rust tests, `LivePaintTests.swift` for the canvas, and `test_fixtures/actions/boolean.json`.
+
 ## 2026-12-30 — Boolean operations and live shapes keep their curves (browser and Windows apps)
 
 **Old drawings look different where they hold a live compound shape** made of circles, rounded rectangles or curves: as soon as such a drawing is opened, the shape is drawn with true curves instead of small corners, and a rounded rectangle in it has its round corners, which were left out before. That is so on the canvas and in the PDF. Nothing is asked and nothing in the file changes: it holds the parts of the shape and not their outline. Drawings without live shapes look as they did.

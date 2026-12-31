@@ -18,7 +18,7 @@ const HAIR: f64 = 1e-7;
 /// operation. It is 350 metres. The operations tell places apart by hundredths
 /// and ten thousandths of a point, whatever the size; for two curves many
 /// millions of points long that is less than their numbers can hold together.
-pub const REACH: f64 = 1e6;
+pub(super) const REACH: f64 = 1e6;
 
 /// One side of a ring: from `a` to `b`, straight, or by the cubic curve with
 /// the two handles `h`.

@@ -537,8 +537,7 @@ private func appendToLayer0(_ doc: Document, _ elem: Element) -> Document {
     let resolver = IdIndexResolver(index: model.idIndex)
     let reference = ReferenceElem(target: ElementRef("r1"), name: nil)
     var visiting = VisitSet()
-    let ps = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(reference.evaluateWith(resolver, &visiting))
     #expect(ps.count == 1, "reference to r1 resolves to its single ring")
 
     // Redo edit 2: index again carries r2 and matches rebuild.
