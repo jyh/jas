@@ -33,7 +33,14 @@ private func leftOnThisThread() -> [String] {
     ["pen"].filter { anchorBuffersLength($0) > 0 } + ["pencil", "paintbrush", "blob_brush"].filter { pointBuffersLength($0) > 0 }
 }
 
+/// The buffers empty, whatever the test before on this thread has left in them.
+private func emptyThisThread() {
+    anchorBuffersClear("pen")
+    for name in ["pencil", "paintbrush", "blob_brush"] { pointBuffersClear(name) }
+}
+
 @Test func aPressWhereNothingCanBeDrawnSaysSo() throws {
+    emptyThisThread()
     for id in ["line", "rect", "ellipse", "polygon", "star", "rounded_rect", "pencil", "paintbrush", "blob_brush", "pen",
                "type", "type_on_path"] {
         for (locked, visibility) in [(true, Visibility.preview), (false, .invisible), (false, .preview)] {
@@ -51,6 +58,7 @@ private func leftOnThisThread() -> [String] {
 }
 
 @Test func thePenSaysThatItsLayerTookNoPath() throws {
+    emptyThisThread()
     let ends: [(String, (CanvasTool, ToolContext) -> Void)] = [
         ("Enter", { _ = $0.onKeyEvent($1, "Enter", KeyMods()) }),
         ("Escape", { _ = $0.onKeyEvent($1, "Escape", KeyMods()) }),
@@ -77,6 +85,7 @@ private func leftOnThisThread() -> [String] {
 
 /// The canvas, given another tool, shows what the pen says as it ends.
 @Test @MainActor func theCanvasShowsWhatALeftToolSays() throws {
+    emptyThisThread()
     let m = model(locked: false)
     let view = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
     view.controller = Controller(model: m)
