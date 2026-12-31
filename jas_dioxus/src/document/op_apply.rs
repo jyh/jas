@@ -1784,8 +1784,24 @@ pub fn paste_fragment_into(
     // A payload stands on the page: what the layer it lands in wears is taken out.
     let moved = new_selection.iter().map(|es| (es.path.clone(), Vec::new())).collect();
     let mut new_doc = super::keep_place::keep_place(new_doc, &moved);
+    for es in &new_selection {
+        let layer = new_doc.layers[es.path[0]].children_mut().map(|kids| &mut kids[es.path[1]]);
+        if let Some(it) = layer.filter(|it| it.transform().is_some_and(is_a_rest_of_rounding)) {
+            std::rc::Rc::make_mut(it).common_mut().transform = None;
+        }
+    }
     new_doc.selection = new_selection;
     Some(new_doc)
+}
+
+/// Whether `t` is only what is left when a place that the clipboard wrote with
+/// four decimals is taken out of the layer's exact one: too little to see, and
+/// what was cut had no transform.
+fn is_a_rest_of_rounding(t: &crate::geometry::element::Transform) -> bool {
+    let id = crate::geometry::element::Transform::IDENTITY;
+    let near = |x: f64, y: f64, by: f64| (x - y).abs() <= by;
+    *t != id && near(t.a, id.a, 1e-9) && near(t.b, id.b, 1e-9) && near(t.c, id.c, 1e-9) && near(t.d, id.d, 1e-9)
+        && near(t.e, id.e, 1e-4) && near(t.f, id.f, 1e-4)
 }
 
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────

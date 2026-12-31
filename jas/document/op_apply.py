@@ -2079,7 +2079,23 @@ def paste_fragment_into(doc, fragment, offset: float, preserve_layers: bool):
     # A payload stands on the page: what the layer it lands in wears is taken out.
     from document.keep_place import keep_place
     new_doc = keep_place(new_doc, {es.path: [] for es in new_selection})
-    return dataclasses.replace(new_doc, selection=frozenset(new_selection))
+    layers = list(new_doc.layers)
+    for (at, i) in (es.path for es in new_selection):
+        kids = list(layers[at].children)
+        if _is_a_rest_of_rounding(kids[i].transform):
+            kids[i] = dataclasses.replace(kids[i], transform=None)
+            layers[at] = dataclasses.replace(layers[at], children=tuple(kids))
+    return dataclasses.replace(new_doc, layers=tuple(layers), selection=frozenset(new_selection))
+
+
+def _is_a_rest_of_rounding(t) -> bool:
+    """Whether ``t`` is only what is left when a place that the clipboard wrote
+    with four decimals is taken out of the layer's exact one: too little to see,
+    and what was cut had no transform. Mirrors Rust ``is_a_rest_of_rounding``."""
+    if t is None or (t.a, t.b, t.c, t.d, t.e, t.f) == (1, 0, 0, 1, 0, 0):
+        return False
+    return (max(abs(t.a - 1), abs(t.b), abs(t.c), abs(t.d - 1)) <= 1e-9
+            and max(abs(t.e), abs(t.f)) <= 1e-4)
 
 
 def _paste_run_offset(doc, payload: str, base: float) -> float:

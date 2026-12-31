@@ -1566,7 +1566,25 @@ public func pasteFragmentInto(
     // A payload stands on the page: what the layer it lands in wears is taken out.
     var moved: [ElementPath: [Transform]] = [:]
     for es in newSelection { moved[es.path] = [] }
-    return KeepPlace.keepPlace(doc.replacing(layers: layers, selection: newSelection), moved: moved)
+    let kept = KeepPlace.keepPlace(doc.replacing(layers: layers, selection: newSelection), moved: moved)
+    layers = kept.layers
+    for path in moved.keys {
+        let it = layers[path[0]].children[path[1]]
+        if let t = it.transform, isARestOfRounding(t) {
+            layers[path[0]].children[path[1]] = it.withTransformOpt(nil)
+        }
+    }
+    return kept.replacing(layers: layers)
+}
+
+/// Whether `t` is only what is left when a place that the clipboard wrote with
+/// four decimals is taken out of the layer's exact one: too little to see, and
+/// what was cut had no transform. Mirrors Rust `is_a_rest_of_rounding`.
+private func isARestOfRounding(_ t: Transform) -> Bool {
+    let id = Transform.identity
+    func near(_ x: Double, _ y: Double, _ by: Double) -> Bool { abs(x - y) <= by }
+    return t != id && near(t.a, id.a, 1e-9) && near(t.b, id.b, 1e-9) && near(t.c, id.c, 1e-9) && near(t.d, id.d, 1e-9)
+        && near(t.e, id.e, 1e-4) && near(t.f, id.f, 1e-4)
 }
 
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────

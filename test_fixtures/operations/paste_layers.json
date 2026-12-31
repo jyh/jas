@@ -322,5 +322,47 @@
       }
     ],
     "expected_json": "paste_preserving_a_scaled_layer_keeps_its_scale_expected.json"
+  },
+  {
+    "_doc": [
+      "What was cut from a moved layer had no transform there. The clipboard writes",
+      "its place on the page with four decimals, the layer has more: what is left,",
+      "under 0.0001 pt, is dropped."
+    ],
+    "name": "paste_in_place_in_a_moved_layer_leaves_no_rest",
+    "setup_svg": "a_moved_layer.svg",
+    "txns": [
+      {
+        "name": "paste_in_place",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\"><rect x=\"40\" y=\"40\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" transform=\"matrix(1.0,0.0,0.0,1.0,10.1333,4.2)\"/></g></svg>",
+            "offset": 0.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_in_place_in_a_moved_layer_leaves_no_rest_expected.json"
+  },
+  {
+    "_doc": [
+      "The control: a thousandth of a pixel is no rounding, and stays."
+    ],
+    "name": "paste_in_place_in_a_moved_layer_keeps_a_small_move",
+    "setup_svg": "a_moved_layer.svg",
+    "txns": [
+      {
+        "name": "paste_in_place",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\"><rect x=\"40\" y=\"40\" width=\"16\" height=\"16\" fill=\"rgb(0,0,255)\" stroke=\"none\" transform=\"matrix(1.0,0.0,0.0,1.0,10.1343,4.2)\"/></g></svg>",
+            "offset": 0.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_in_place_in_a_moved_layer_keeps_a_small_move_expected.json"
   }
 ]
