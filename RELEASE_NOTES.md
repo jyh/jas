@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-31 — Instances of hidden shapes and the underline of a text come back from a saved file
+
+**Drawings saved from now on.** Files saved before open and look as they did.
+
+**Before:** an instance of a hidden shape in a compound shape, or of something inside a hidden scaled shape, was hidden too when the file was opened again. A text whose pieces all have a line of their own, or say that they have none, was no longer underlined itself, which is seen when a piece gives up its own.
+
+**Now:** the instance is still seen, and the text stays underlined. A shape inside a scaled shape keeps its own id in the file (`data-jas-child-keeps-id`), and such a text says its line as `jas:text-decoration`, which only jas reads.
+
+**Pinned by** `test_fixtures/svg_save/what_comes_back.json`, which the browser and Windows app's core and the Mac app both open and save again.
+
 ## 2026-12-30 — Boolean operations and live shapes keep their curves on the Mac too (Mac app)
 
 **Old drawings look different where they hold a live compound shape** made of circles, rounded rectangles or curves, as they already do in the browser: as soon as such a drawing is opened, the shape is drawn with true curves, and a rounded rectangle in it has its round corners. Nothing is asked and nothing in the file changes. Drawings without live shapes look as they did.
@@ -52,7 +62,7 @@ here.*
 
 **Not changed:** the Blob Brush, the eraser, and drawings without live shapes.
 
-**Pinned by** `algorithms/outline_boolean_tests.rs` and `document/boolean_ops_tests.rs` in `jas_dioxus/src/`, `the_live_arm_paints_curves` for the canvas, and the cases with an `expected_json_curves` in `test_fixtures/actions/boolean.json`.
+**Pinned by** `algorithms/outline_boolean_tests.rs` and `document/boolean_ops_tests.rs` in `jas_dioxus/src/`, `the_live_arm_paints_curves` for the canvas, and the cases of Divide, Trim and Merge in `test_fixtures/actions/boolean.json`.
 
 ## 2026-12-30 — A copy keeps showing an original that was joined into a compound shape (every app)
 

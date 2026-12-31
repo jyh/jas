@@ -155,7 +155,19 @@ REFERENCE_UNKNOWN: set[tuple[str, str]] = {
 # POLICY.md section 3 makes the reference the golden unless the spec says
 # otherwise). Two-sided check: any unlisted DIFFERS fails, and any listed pair
 # that becomes EQUAL, UNKNOWN, or nonexistent fails as stale.
-REFERENCE_DIFFERS: set[tuple[str, str]] = set()
+#
+# The six of boolean.json: by BOOLEAN.md the curves stay, a shape that Divide
+# does not change stays the element it is, and the pieces stand in the order of
+# the shapes they came from. The reference's arm (boolean_law.py) makes corners
+# of curves, as the apps did until 2026-12.
+REFERENCE_DIFFERS: set[tuple[str, str]] = {
+    ("boolean.json", "boolean_divide_a_masked_rect_in_two"),
+    ("boolean.json", "boolean_divide_inside_a_group_keeps_the_place_of_its_first_operand"),
+    ("boolean.json", "boolean_divide_one_bar_turned"),
+    ("boolean.json", "boolean_divide_overlapping_rects"),
+    ("boolean.json", "boolean_merge_leaves_a_circle_in_front_as_it_is"),
+    ("boolean.json", "boolean_trim_leaves_a_circle_in_front_as_it_is"),
+}
 
 # Known non-document oracle divergences on EQUAL cases, keyed by
 # (fixture_name, case_name, oracle_key) where oracle_key is one of

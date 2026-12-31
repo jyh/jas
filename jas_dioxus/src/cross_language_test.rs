@@ -1501,17 +1501,9 @@ pub(crate) mod tests {
         <DocumentOps as OpWorld>::to_test_json(&model)
     }
 
-    /// The file with what this app answers to a case. `expected_json_curves` is
-    /// for an app whose booleans keep the curves (specification/BOOLEAN.md); the
-    /// others still read `expected_json`. The generators ask here too: written
-    /// into `expected_json`, this app's answer would become the others' goal.
-    fn own_expected_file(tc: &serde_json::Value) -> &str {
-        tc.get("expected_json_curves").unwrap_or(&tc["expected_json"]).as_str().unwrap()
-    }
-
     fn assert_operation_test(tc: &serde_json::Value) {
         let name = tc["name"].as_str().unwrap();
-        let expected_file = own_expected_file(tc);
+        let expected_file = tc["expected_json"].as_str().unwrap();
         let expected = read_fixture(&format!("operations/{}", expected_file));
         let expected = expected.trim();
         let model = run_operation_model(tc);
@@ -1850,7 +1842,7 @@ pub(crate) mod tests {
 
             for tc in tests.as_array().unwrap() {
                 let name = tc["name"].as_str().unwrap();
-                let expected_file = own_expected_file(tc);
+                let expected_file = tc["expected_json"].as_str().unwrap();
                 let actual = run_operation_test(tc);
                 let path = format!("{}/operations/{}", FIXTURES, expected_file);
                 std::fs::write(&path, &actual)
@@ -4196,7 +4188,7 @@ pub(crate) mod tests {
     /// `expected_panel_state` and `expected_view` blocks.
     fn assert_action_test(tc: &serde_json::Value) {
         let name = tc["name"].as_str().unwrap();
-        let expected_file = own_expected_file(tc);
+        let expected_file = tc["expected_json"].as_str().unwrap();
         let expected = read_fixture(&format!("actions/{}", expected_file));
         let expected = expected.trim();
         let (mut st, deferred) = run_action_model_deferred(tc);
@@ -4232,7 +4224,7 @@ pub(crate) mod tests {
     fn assert_action_can_undo(
         tc: &serde_json::Value, st: &crate::workspace::app_state::AppState,
     ) {
-        let Some(want) = tc.get("expected_can_undo_curves").or(tc.get("expected_can_undo")) else { return };
+        let Some(want) = tc.get("expected_can_undo") else { return };
         let name = tc["name"].as_str().unwrap();
         let want = want.as_bool().unwrap_or_else(|| {
             panic!("Action test '{name}': expected_can_undo is not a bool: {want}")
@@ -4453,7 +4445,7 @@ pub(crate) mod tests {
             let tests: serde_json::Value = serde_json::from_str(&json_str).unwrap();
             for tc in tests.as_array().unwrap() {
                 let name = tc["name"].as_str().unwrap();
-                let expected_file = own_expected_file(tc);
+                let expected_file = tc["expected_json"].as_str().unwrap();
                 let actual = run_action_test(tc);
                 let path = format!("{}/actions/{}", FIXTURES, expected_file);
                 std::fs::write(&path, &actual)

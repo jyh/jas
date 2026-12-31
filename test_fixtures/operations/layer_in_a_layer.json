@@ -65,7 +65,7 @@
   "expected_json": "layer_in_a_layer_member_selected_expected.json"
  },
  {
-  "_doc": "The second is laid on the first, so the product is one square (two apart are a path of two pieces in the apps, two polygons in the reference). Unite puts its product where the first operand stood, in their own layer. On the Mac the two were taken away and nothing was put there.",
+  "_doc": "The second is laid on the first, so the product is one square (two apart are a path of two pieces in the apps, two polygons in the reference). Unite puts its product where the first operand stood, in their own layer. On the Mac the two were taken away and nothing was put there. By BOOLEAN.md, The type of a result, two equal rects united are the undermost one's rect.",
   "name": "a_unite_of_the_members_stays_in_the_inner_layer",
   "setup_svg": "layer_in_a_layer.svg",
   "txns": [
@@ -76,9 +76,7 @@
     {"op": "boolean_union"}
    ]}
   ],
-  "_doc_curves": "By BOOLEAN.md, The type of a result, two equal rects united are the undermost one's rect. An app that still makes a polygon of them reads expected_json.",
-  "expected_json": "layer_in_a_layer_unite_expected.json",
-  "expected_json_curves": "layer_in_a_layer_unite_curves_expected.json"
+  "expected_json": "layer_in_a_layer_unite_expected.json"
  },
  {
   "_doc": "Ungroup All goes into every layer: the group made in the inner one is dissolved with the other.",
