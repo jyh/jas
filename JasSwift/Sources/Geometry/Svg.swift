@@ -1223,9 +1223,7 @@ private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
         let b = v.bounds
         return (b.x, b.y, b.width, b.height)
     case .live(.compoundShape(let cs)):
-        let ps = cs.evaluate(precision: DEFAULT_PRECISION)
-        guard ps.contains(where: { !$0.isEmpty }) else { return nil }
-        let b = boundsOfPolygonSet(ps)
+        guard let b = outlineBBox(cs.evaluate()) else { return nil }
         return (b.x, b.y, b.width, b.height)
     case .group, .layer, .live:
         return nil

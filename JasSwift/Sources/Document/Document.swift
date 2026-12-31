@@ -625,8 +625,14 @@ public struct Document: Equatable {
     /// `elems` in a row among the children of `path`'s parent, the first of them
     /// at `path`. The parent is rebuilt only to reach its children, so every
     /// field of its own stays (EDIT_SEMANTICS_FREEZE.md, the bystander clause).
+    /// Among the layers each stands as a layer.
     public func insertElements(_ elems: [Element], at path: ElementPath) -> Document {
-        guard let at = path.last, path.count >= 2 else { fatalError("Path must name a child") }
+        guard let at = path.last else { return self }
+        if path.count == 1 {
+            var newLayers = layers
+            newLayers.insert(contentsOf: elems.map(asLayer), at: min(at, layers.count))
+            return Document(layers: newLayers, symbols: symbols, selectedLayer: selectedLayer, selection: selection, artboards: artboards, artboardOptions: artboardOptions, documentSetup: documentSetup, printPreferences: printPreferences)
+        }
         let parent = Array(path.dropLast())
         guard let holder = tryGetElement(parent), let members = holder.members else { return self }
         return replaceElement(parent, with: withChildren(holder, Array(members[..<at]) + elems + members[at...]))

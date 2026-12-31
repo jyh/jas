@@ -3715,7 +3715,7 @@ function Read-SbInputScript([string]$Json) {
     # hid every form of the proposed scripts). `delivered` is what the code
     # below reads; `later` is what docs/TESTING.md section 6 defines and this
     # driver does not deliver yet.
-    $topDelivered = @('item', 'spec', 'setup_svg', 'tool', 'app_state', 'steps', 'expected_json', 'expected_json_curves', 'proposed', 'expected_dialog')
+    $topDelivered = @('item', 'spec', 'setup_svg', 'tool', 'app_state', 'steps', 'expected_json', 'proposed', 'expected_dialog')
     $topLater = @('expected_state_json')
     foreach ($k in @($s.PSObject.Properties | ForEach-Object { $_.Name })) {
         if ($topDelivered -ccontains $k) { continue }
@@ -3769,10 +3769,6 @@ function Read-SbInputScript([string]$Json) {
     if ([string]::IsNullOrWhiteSpace("$($s.expected_json)")) {
         return (& $no 'the script names no expected_json')
     }
-    # This shell runs the Rust engine, whose booleans keep the curves: where a
-    # script has an answer of its own for that, it is the one (the Rust replay,
-    # ffi_script_replay.rs, reads the same).
-    $expected = if ([string]::IsNullOrWhiteSpace("$($s.expected_json_curves)")) { "$($s.expected_json)" } else { "$($s.expected_json_curves)" }
     # ROW 284 (jas 1027 item 2, ruled 1029): app_state in its RULED form only,
     # `panels.<content id>.<key>` (what Rust's replay and the Mac's
     # ScriptPanelSeeds apply), carried WHOLE to the shell as SB_PANEL_SEED,
@@ -4063,7 +4059,7 @@ function Read-SbInputScript([string]$Json) {
         if ($panels.Count -eq 0 -and $keys.Count -eq 0) { return (& $no 'the script has no pointer step and no act: it would read the setup only') }
         return [pscustomobject]@{
             Refusal = $null; Item = "$($s.item)"; Svg = "$($s.setup_svg)"; Tool = "$($s.tool)"
-            DocX = 0.0; DocY = 0.0; Dx = 0.0; Dy = 0.0; Moves = 0; Read = 'document'; Expected = $expected
+            DocX = 0.0; DocY = 0.0; Dx = 0.0; Dy = 0.0; Moves = 0; Read = 'document'; Expected = "$($s.expected_json)"
             Shift = 'none'; Alt = 'none'; Double = 'none'; NoGesture = $true; AppState = $appState
             Keys = $keys.Count; KeyText = ($keys -join ';')
             Panels = @($panels | Where-Object { $_.panel }).Count; Menus = @($panels | Where-Object { $_.menu }).Count
@@ -4104,7 +4100,7 @@ function Read-SbInputScript([string]$Json) {
         }
         return [pscustomobject]@{
             Refusal = $null; Item = "$($s.item)"; Svg = "$($s.setup_svg)"; Tool = "$($s.tool)"
-            DocX = $cx; DocY = $cy; Dx = 0.0; Dy = 0.0; Moves = 0; Read = 'document'; Expected = $expected
+            DocX = $cx; DocY = $cy; Dx = 0.0; Dy = 0.0; Moves = 0; Read = 'document'; Expected = "$($s.expected_json)"
             Shift = 'none'; Alt = 'none'
             Double = $(if ($acts.Count -eq 7) { 'then-click' } else { 'double' })
             Keys = $keys.Count; KeyText = ($keys -join ';')
@@ -4135,7 +4131,7 @@ function Read-SbInputScript([string]$Json) {
         }
         return [pscustomobject]@{
             Refusal = $null; Item = "$($s.item)"; Svg = "$($s.setup_svg)"; Tool = "$($s.tool)"
-            DocX = $cx; DocY = $cy; Dx = 0.0; Dy = 0.0; Moves = 0; Read = 'document'; Expected = $expected
+            DocX = $cx; DocY = $cy; Dx = 0.0; Dy = 0.0; Moves = 0; Read = 'document'; Expected = "$($s.expected_json)"
             Shift = $clickHeld['shift']; Alt = $clickHeld['alt']
             Keys = $keys.Count; KeyText = ($keys -join ';')
             Panels = @($panels | Where-Object { $_.panel }).Count; Menus = @($panels | Where-Object { $_.menu }).Count
@@ -4170,7 +4166,7 @@ function Read-SbInputScript([string]$Json) {
     }
     [pscustomobject]@{
         Refusal = $null; Item = "$($s.item)"; Svg = "$($s.setup_svg)"; Tool = "$($s.tool)"
-        DocX = $px; DocY = $py; Dx = $dx; Dy = $dy; Moves = $k; Read = 'document'; Expected = $expected
+        DocX = $px; DocY = $py; Dx = $dx; Dy = $dy; Moves = $k; Read = 'document'; Expected = "$($s.expected_json)"
         Shift = $shift; Alt = $held['alt']
         Keys = $keys.Count; KeyText = ($keys -join ';')
         Panels = @($panels | Where-Object { $_.panel }).Count; Menus = @($panels | Where-Object { $_.menu }).Count

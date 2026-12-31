@@ -6,6 +6,11 @@ import Foundation
 /// The rings of an outline as corners; of straight sides their ends.
 func rings(_ o: Outline) -> BoolPolygonSet { o.corners(1e-3) }
 
+/// The area an element shows, asked with a resolver, as corners.
+func elementRings(_ e: Element, _ resolver: ElementResolver, _ visiting: inout VisitSet) -> BoolPolygonSet {
+    rings(unitedLeaves(leaves(e, nil, resolver, &visiting)))
+}
+
 func sameRings(_ a: BoolPolygonSet, _ b: BoolPolygonSet) -> Bool {
     a.count == b.count && zip(a, b).allSatisfy { x, y in
         x.count == y.count && zip(x, y).allSatisfy { $0 == $1 }

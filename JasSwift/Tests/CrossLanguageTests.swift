@@ -2275,7 +2275,7 @@ private func preservationPinReport(
     }
     let resolver = OneResolver(id: "eye", el: editedEl)
     var visiting: VisitSet = []
-    let ps = recorded.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(resolver, &visiting))
     let actual = polygonSetToTestJson(ps)
     // The re-derived output tracks the edited source — the SAME golden the
     // selection-relative eye demo pins (the net offset is identical).
@@ -3083,8 +3083,7 @@ private func rederiveRecordedOutput(_ fixture: [String: Any], _ journal: [Transa
     }
     let resolver = OneResolver(id: editId, el: editedEl)
     var visiting: VisitSet = []
-    let ps = recorded.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(resolver, &visiting))
     return polygonSetToTestJson(ps)
 }
 
@@ -5094,14 +5093,14 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     }
     let ge = GeneratedElem(conceptId: "regular_polygon", params: ["sides": 4, "radius": 10], name: nil)
     var visiting = VisitSet()
-    let ps = ge.evaluateWith(precision: 1.0, resolver: OneConcept(), visiting: &visiting)
+    let ps = rings(ge.evaluateWith(OneConcept(), &visiting))
     #expect(ps.count == 1)
     #expect(ps.first?.count == 4)
     if let p0 = ps.first?.first {
         #expect(abs(p0.0 - 10.0) < 1e-9 && abs(p0.1) < 1e-9)
     }
     var v2 = VisitSet()
-    #expect(ge.evaluateWith(precision: 1.0, resolver: NullResolver(), visiting: &v2).isEmpty)
+    #expect(rings(ge.evaluateWith(NullResolver(), &v2)).isEmpty)
 }
 
 // MARK: - Concept render wiring (CONCEPTS.md 3b)
@@ -5119,7 +5118,7 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     let ge = GeneratedElem(conceptId: "regular_polygon",
                            params: ["sides": 4, "radius": 10], name: nil)
     var visiting = VisitSet()
-    let ps = ge.evaluateWith(precision: 1.0, resolver: resolver, visiting: &visiting)
+    let ps = rings(ge.evaluateWith(resolver, &visiting))
     #expect(ps.count == 1)
     #expect(ps.first?.count == 4)
 }
@@ -7672,7 +7671,7 @@ private let seedExempt: [String: String] = [
 /// rule to leaves only. The measured diff was exactly two fields, `fill` and
 /// `name`: the boolean seam read `Element.fill`/`Element.stroke` raw (`nil` for
 /// a container) and ran its unanimity over the WRAPPERS rather than over what
-/// spoke. See `booleanPaintSource` in Document/Controller.swift.
+/// spoke. See `Paint` in Document/BooleanOps.swift.
 ///
 /// THE THREE THAT STAY are artifacts of the seeding relation itself, verified
 /// rather than assumed: `make_compound_shape` RETAINS its operands, so the
