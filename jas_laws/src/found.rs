@@ -155,10 +155,11 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
             None => false,
         })
     }),
-    ("an instance of what stands in a scaled element", |before, _| {
+    ("an instance of what stands in a selected scaled element", |before, _| {
         let wanted = targets(before);
         let is_wanted = |x: &Element| x.common().id.as_ref().is_some_and(|id| wanted.contains(id));
-        any_in(before, &|e| matches!(e, Element::Live(LiveVariant::Transformed(t)) if any(&t.child, &is_wanted)))
+        let holds = |e: &Element| matches!(e, Element::Live(LiveVariant::Transformed(t)) if any(&t.child, &is_wanted));
+        before.selection.iter().filter_map(|s| before.get_element(&s.path)).any(|e| any(e, &holds))
     }),
     ("an instance of a hidden shape in a compound shape", |_, after| {
         let wanted = targets(after);
