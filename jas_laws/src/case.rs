@@ -94,17 +94,22 @@ pub fn ask(case: &Value, found: &mut Found) {
     });
 }
 
-/// What is special in a case before its last step, the one that did not come back.
-pub fn circumstances_before_the_end(case: &Value) -> Vec<&'static str> {
-    let Some(doc) = build(&case["drawing"]) else { return vec![] };
+/// Tells `say` what is special in a case before its last step, the one that did
+/// not come back; and what is special after it, should it come back here: then
+/// it was a law's question that did not, about the drawing that the step made.
+pub fn circumstances_at_the_end(case: &Value, say: &mut dyn FnMut(Vec<&'static str>)) {
+    let Some(doc) = build(&case["drawing"]) else { return };
     restart_ids();
     let mut run = Run::new(doc, case["app"] == json!(true));
     let steps = case["steps"].as_array().map(|s| s.as_slice()).unwrap_or_default();
-    for step in &steps[..steps.len().saturating_sub(1)] {
-        run.step(step, &mut Found::default());
+    let (others, last) = steps.split_at(steps.len().saturating_sub(1));
+    for steps in [others, last] {
+        for step in steps {
+            run.step(step, &mut Found::default());
+        }
+        let doc = run.document();
+        say(circumstances(&doc, &doc));
     }
-    let last = run.document();
-    circumstances(&last, &last)
 }
 
 thread_local!(static PANIC: RefCell<String> = const { RefCell::new(String::new()) });

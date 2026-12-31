@@ -14,6 +14,9 @@ the active layer when layers are grouped	order	group_selection: the active layer
 the active layer when layers are grouped	order	_compound: the active layer is not there	-	active-layer-after-compound.json
 the active layer when layers are grouped	order	make_compound_shape: the active layer is not there	-	active-layer-after-make-compound-shape.json
 53	save	reference is gone	an instance of a group among the layers	instance-of-a-bare-group-is-gone.json
+53	save	transformed is gone	an instance of a group among the layers	scaled-instance-of-a-bare-group-is-gone.json
+53	save	reference.target	an instance of a group among the layers	instance-of-a-bare-group-shows-another.json
+53	save	reference.common.locked	an instance of a group among the layers	instance-of-a-bare-group-is-locked.json
 53	save	 is new	an instance of a group among the layers	instance-of-a-bare-group-is-a-group.json
 53	save	fewer of them	an instance of a group among the layers	instance-of-a-bare-group-is-not-there.json
 56	save twice	the second file: <path>	an arc in a path	sliver-with-an-arc.json
@@ -27,6 +30,7 @@ several transformed shapes one inside the other	save twice	the second file	an in
 63	save	.text_decoration	every piece of an underlined text says its own line	underline-that-no-piece-shares.json
 63	there and back	.text_decoration	every piece of an underlined text says its own line	underline-that-no-piece-shares-pasted.json
 61	no crash	it does not end	something is stretched ten million times	boolean-on-a-shape-stretched-too-far.json
+61	no crash	it does not end	something is stretched ten million times	generated-from-a-shape-stretched-too-far.json
 64	no crash	it does not end	a curve runs back along itself	boolean-on-a-curve-there-and-back.json
 64	no crash	it does not end	a curve runs back along itself	boolean-on-a-pencil-line-there-and-back.json
 65	save	jas says that it left out text_places	a piece of a text is moved along its line	moved-piece-in-a-text-of-two-lines.json

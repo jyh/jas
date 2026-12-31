@@ -262,8 +262,9 @@ fn smaller(arguments: &Arguments) -> Result<bool, String> {
 
 fn before(file: &Path) -> Result<bool, String> {
     let case = known::read_case(file)?;
-    let special = hunt::in_time(hunt::ENDLESS, || case::circumstances_before_the_end(&case));
-    special.iter().for_each(|name| println!("{name}"));
+    // Said at once: the last step may not come back.
+    let mut say = |special: Vec<&str>| special.iter().for_each(|name| println!("{name}"));
+    hunt::in_time(hunt::ENDLESS, || case::circumstances_at_the_end(&case, &mut say));
     Ok(true)
 }
 

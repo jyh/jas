@@ -216,9 +216,9 @@ pub fn end_of_child(arguments: &[&str]) -> Option<&'static str> {
     }
 }
 
-/// What was special in a case before the step that did not come back. A child
-/// says it, for the other steps may be no better.
-pub fn before_the_end(file: &Path) -> Vec<&'static str> {
+/// What was special in a case that did not come back, before its last step and
+/// after it. A child says it, for the steps may not come back there either.
+pub fn at_the_end(file: &Path) -> Vec<&'static str> {
     let program = std::env::current_exe().expect("this program");
     let said = Command::new(program).arg("before").arg(file).stderr(Stdio::null()).output();
     let said = said.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
@@ -271,7 +271,7 @@ pub fn deadly(seed: u64, known: &[Entry], folder: &Path) -> Option<Kind> {
     let kind = end.zip(case).map(|(end, case)| {
         let case = small_and_deadly(&case, end, &file, if end == DOES_NOT_END { 40 } else { 600 });
         let _ = std::fs::write(&file, case.to_string());
-        let circumstances = before_the_end(&file);
+        let circumstances = at_the_end(&file);
         let the_break = Break { law: "no crash", what: end.into(), detail: String::new(), circumstances };
         let bug = known.iter().find(|e| e.covers(&the_break)).map(|e| e.bug.clone());
         let circumstances = the_break.circumstances.iter().map(|c| c.to_string()).collect();

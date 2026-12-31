@@ -1,0 +1,249 @@
+{
+  "app": true,
+  "choice": 1798742602225478,
+  "drawing": {
+    "artboards": [
+      {
+        "fill": "#ff0000",
+        "height": 200.5,
+        "id": "board000",
+        "name": "Page",
+        "show_center_mark": false,
+        "show_cross_hairs": false,
+        "show_video_safe_areas": false,
+        "video_ruler_pixel_aspect_ratio": 1.0,
+        "width": 120.0,
+        "x": 99999.99999,
+        "y": 0.3333333333333333
+      }
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Ellipse": {
+                "common": {
+                  "id": "i1",
+                  "locked": false,
+                  "mask": null,
+                  "mode": "normal",
+                  "opacity": 0.333,
+                  "transform": {
+                    "a": 1.0,
+                    "b": 0.0,
+                    "c": -0.36397,
+                    "d": 1.0,
+                    "e": 0.0,
+                    "f": 0.0
+                  },
+                  "visibility": "Preview"
+                },
+                "cx": 19.0,
+                "cy": -35.0,
+                "fill": {
+                  "color": {
+                    "Rgb": {
+                      "a": 1.0,
+                      "b": 0.0,
+                      "g": 0.7843137254901961,
+                      "r": 0.00392156862745098
+                    }
+                  },
+                  "opacity": 1.0
+                },
+                "rx": 57.0,
+                "ry": 57.0,
+                "stroke_gradient": {
+                  "angle": 0.0,
+                  "aspect_ratio": 100.0,
+                  "focus_x": 0.75,
+                  "focus_y": 1.0,
+                  "nodes": [],
+                  "stops": [
+                    {
+                      "color": {
+                        "Rgb": {
+                          "a": 1.0,
+                          "b": 0.2,
+                          "g": 0.0,
+                          "r": 0.0
+                        }
+                      },
+                      "location": 2.0,
+                      "midpoint_to_next": 50.0,
+                      "opacity": 100.0
+                    }
+                  ],
+                  "type": "linear"
+                }
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "mask": {
+              "clip": false,
+              "disabled": false,
+              "invert": false,
+              "linked": true,
+              "subtree": {
+                "Live": {
+                  "common": {
+                    "locked": true,
+                    "mask": null,
+                    "mode": "normal",
+                    "name": "a",
+                    "opacity": 1.0,
+                    "transform": null,
+                    "visibility": "Preview"
+                  },
+                  "fill": {
+                    "color": {
+                      "Rgb": {
+                        "a": 1.0,
+                        "b": 0.00392156862745098,
+                        "g": 0.5019607843137255,
+                        "r": 0.5019607843137255
+                      }
+                    },
+                    "opacity": 1.0
+                  },
+                  "inputs": [
+                    "i1"
+                  ],
+                  "kind": "recorded",
+                  "ops": [
+                    {
+                      "op": "copy",
+                      "params": {
+                        "dx": 5.0,
+                        "dy": 0.0,
+                        "from": [
+                          "i1"
+                        ]
+                      },
+                      "targets": []
+                    }
+                  ]
+                }
+              },
+              "unlink_transform": null
+            },
+            "mode": "normal",
+            "name": "Group",
+            "opacity": 1.0,
+            "transform": null,
+            "visibility": "Preview"
+          },
+          "isolated_blending": false,
+          "knockout_group": false
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "index": 0,
+          "op": "move_elements",
+          "parent": [
+            0
+          ],
+          "paths": [
+            [
+              0
+            ],
+            [
+              0
+            ],
+            [
+              0,
+              0,
+              9
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "dx": 19.0,
+          "dy": -54.0,
+          "op": "copy_selection"
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": true,
+          "x": 31.738950000000003,
+          "y": -35.0
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": true,
+          "x": 35.73895,
+          "y": -45.0
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": true,
+          "x": 20.738950000000003,
+          "y": -54.0
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": true,
+          "x": 12.738950000000003,
+          "y": -37.0
+        },
+        {
+          "alt": false,
+          "kind": "release",
+          "shift": true,
+          "x": 12.738950000000003,
+          "y": -37.0
+        }
+      ],
+      "k": "tool",
+      "tool": "shear"
+    }
+  ],
+  "waits": true
+}
