@@ -2297,7 +2297,7 @@ mod a7_knockout_bracket_tests {
             (fx::B0[0] * 255.0).round(), (fx::B0[1] * 255.0).round(), (fx::B0[2] * 255.0).round()));
         ctx.fill_rect(0.0, 0.0, fx::W as f64, fx::H as f64);
         let mut p = Canvas2dPainter::new(&ctx);
-        crate::document::paint::emit_document(&mut p, doc, crate::geometry::live::DEFAULT_PRECISION);
+        crate::document::paint::emit_document(&mut p, doc);
         xs.iter().map(|&x| {
             let (r, g, b, _) = rgba_at(&ctx, x as f64, fx::Y as f64);
             [r as i32, g as i32, b as i32]
@@ -2317,8 +2317,7 @@ mod a7_knockout_bracket_tests {
         ctx.set_fill_style_str("rgba(204,204,51,0.5)");
         ctx.fill_rect(0.0, 0.0, fx::W as f64, fx::H as f64);
         let mut p = Canvas2dPainter::new(&ctx);
-        crate::document::paint::emit_document(&mut p, &fx::document(false, true),
-                                              crate::geometry::live::DEFAULT_PRECISION);
+        crate::document::paint::emit_document(&mut p, &fx::document(false, true));
     }
 
     #[wasm_bindgen_test]

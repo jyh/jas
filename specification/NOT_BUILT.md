@@ -32,7 +32,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 22 | A global swatch: change it, and all that wears it changes; spot colours | both boxes are grey | SWATCHES.md |
 | 23 | **Boolean:** the four menu items about compound shapes grey when they cannot act | always live | BOOLEAN.md |
 | 24 | A Defaults button in Boolean Options | none | BOOLEAN.md |
-| 25 | A word on what an operation passed over or deleted (a text or a line among the shapes) | nothing is said | BOOLEAN.md |
 | 26 | **Brushes:** "No brushes match current filter" in an empty panel | an empty panel | BRUSHES.md |
 | 27 | Shift and Command clicks only pick brushes | every click paints the selection too | BRUSHES.md |
 | 28 | The dialog's title names the brush or its type; a new brush has a name to begin with | "Brush Options"; no name, so OK is grey | BRUSH_OPTIONS_DIALOG.md |

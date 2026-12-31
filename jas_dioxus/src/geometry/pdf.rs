@@ -352,7 +352,7 @@ fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page) -> (String, Strin
     p.push_state(Transform { a: sx, b: 0.0, c: 0.0, d: -sy,
         e: page.trim_x_off + px - sx * page.src_x, f: page.trim_y_off + page.src_h - py + sy * page.src_y });
     crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
-        crate::document::paint::emit_document(&mut p, doc, crate::geometry::live::DEFAULT_PRECISION);
+        crate::document::paint::emit_document(&mut p, doc);
     });
     p.pop_state();
     p.pop_state();

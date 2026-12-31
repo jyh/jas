@@ -59,19 +59,15 @@ pub use crate::document::id_index::{
     install_paint_context, InstalledResolver as RenderResolver, PaintContextGuard as RefIndexGuard,
 };
 
-/// Install an already-built `index` for this render at `precision`, returning a
+/// Install an already-built `index` for this render, returning a
 /// guard that restores the prior context on drop (so nested renders nest
 /// safely). This is the Phase-4b paint entry: the caller passes the Model's
 /// persistent index (an O(1) rpds clone) — no per-paint rebuild.
-///
-/// `precision` is part of the install: a live shape is evaluated at it where it
-/// is drawn.
-pub fn install_ref_index(index: IdIndex, precision: f64) -> RefIndexGuard {
-    install_paint_context(index, precision)
+pub fn install_ref_index(index: IdIndex) -> RefIndexGuard {
+    install_paint_context(index)
 }
 
-/// Build the index from `doc` and install it for this render at
-/// [`DEFAULT_PRECISION`](crate::geometry::live::DEFAULT_PRECISION), returning a
+/// Build the index from `doc` and install it for this render, returning a
 /// restore guard. Retained for tests that don't have a precomputed index
 /// (the resolver/symbols fixtures); the hot paint path uses
 /// [`install_ref_index`] with the Model's persistent index instead.
@@ -80,7 +76,7 @@ pub fn install_ref_index(index: IdIndex, precision: f64) -> RefIndexGuard {
 // build-and-install used by those tests.
 #[allow(dead_code)]
 pub fn register_ref_index(doc: &Document) -> RefIndexGuard {
-    install_ref_index(rebuild_id_index(doc), crate::geometry::live::DEFAULT_PRECISION)
+    install_ref_index(rebuild_id_index(doc))
 }
 
 // ---------------------------------------------------------------------------
@@ -1778,26 +1774,7 @@ fn trace_element_path(ctx: &CanvasRenderingContext2d, elem: &Element) {
         }
         Element::Live(v) => {
             let mut visiting = crate::geometry::live::VisitSet::new();
-            let ps = match v {
-                crate::geometry::live::LiveVariant::CompoundShape(cs) => cs.evaluate_with(
-                    crate::geometry::live::DEFAULT_PRECISION, &RenderResolver, &mut visiting),
-                crate::geometry::live::LiveVariant::Reference(r) => r.evaluate_with(
-                    crate::geometry::live::DEFAULT_PRECISION, &RenderResolver, &mut visiting),
-                crate::geometry::live::LiveVariant::Recorded(rec) => rec.evaluate_with(
-                    crate::geometry::live::DEFAULT_PRECISION, &RenderResolver, &mut visiting),
-                crate::geometry::live::LiveVariant::Generated(ge) => ge.evaluate_with(
-                    crate::geometry::live::DEFAULT_PRECISION, &RenderResolver, &mut visiting),
-                crate::geometry::live::LiveVariant::Transformed(t) => t.evaluate_with(
-                    crate::geometry::live::DEFAULT_PRECISION, &RenderResolver, &mut visiting),
-            };
-            for ring in &ps {
-                if ring.len() < 2 { continue; }
-                ctx.move_to(ring[0].0, ring[0].1);
-                for &(x, y) in &ring[1..] {
-                    ctx.line_to(x, y);
-                }
-                ctx.close_path();
-            }
+            build_path(ctx, &v.outline_with(&RenderResolver, &mut visiting).to_path());
         }
     }
 }
@@ -2186,8 +2163,7 @@ fn draw_artboard_display_marks(ctx: &CanvasRenderingContext2d, doc: &Document) {
 
 /// Render the entire document to the canvas.
 ///
-/// `precision` is the Boolean-panel Precision value used when
-/// evaluating compound shapes. `panel_selected_artboards` is the
+/// `panel_selected_artboards` is the
 /// ordered list of artboard ids currently panel-selected (used for
 /// the accent border at Z-layer 6); pass `&[]` when the Artboards
 /// panel isn't wired (e.g., Rust Phase C not yet landed). `generation`
@@ -2198,7 +2174,6 @@ pub fn render(
     width: f64,
     height: f64,
     doc: &Document,
-    precision: f64,
     panel_selected_artboards: &[String],
     mask_isolation_path: Option<&[usize]>,
     layers_isolation_path: Option<&[usize]>,
@@ -2214,11 +2189,7 @@ pub fn render(
     // references resolve and display (REFERENCE_GRAPH.md §2.4 Phase 4b). The
     // clone is O(1) (rpds structure sharing); paint never rebuilds it. The
     // gate in the Model guarantees this equals rebuild_id_index(doc).
-    // ⚖️ AND THE PRECISION RIDES WITH IT (row CV): the same ambient evaluation
-    // context the NATIVE walk reads, installed once here rather than existing
-    // only as this walk's `precision` parameter — which `emit_element` has no
-    // way to be handed.
-    let _ref_index_guard = install_ref_index(id_index.clone(), precision);
+    let _ref_index_guard = install_ref_index(id_index.clone());
     // Phase 4c: generation-epoch the reference-geometry recompute cache. The
     // model generation is bumped on every mutation / undo / redo, so this
     // drops the cache on any edit while preserving it across no-edit repaints
@@ -2324,7 +2295,7 @@ mod tests {
             crate::geometry::element::CommonProps::default(),
         );
         let mut visiting = crate::geometry::live::VisitSet::new();
-        let ps = ge.evaluate_with(1.0, &RenderResolver, &mut visiting);
+        let ps = ge.evaluate_with(&RenderResolver, &mut visiting).anchors();
         assert_eq!(ps.len(), 1, "one ring");
         assert_eq!(ps[0].len(), 4, "a square has 4 vertices");
     }
@@ -2371,7 +2342,7 @@ mod tests {
         // The persistent map equals itself rebuilt (the gate's equality used by
         // the Model) — and a fresh install resolves identically.
         assert!(index == rebuild_id_index(&doc), "rebuild is deterministic");
-        let _guard = install_ref_index(index, crate::geometry::live::DEFAULT_PRECISION);
+        let _guard = install_ref_index(index);
         use crate::geometry::live::ElementRef;
         assert!(RenderResolver.resolve(&ElementRef("r1".into())).is_some());
         assert!(RenderResolver.resolve(&ElementRef("m1".into())).is_some());
@@ -2518,7 +2489,7 @@ mod tests {
         // document; RenderResolver reads it, so a reference resolves and
         // evaluates to its target's geometry (Phase 1b render wiring).
         use crate::geometry::element::{RectElem, CommonProps};
-        use crate::geometry::live::{ReferenceElem, ElementRef, VisitSet, DEFAULT_PRECISION};
+        use crate::geometry::live::{ReferenceElem, ElementRef, VisitSet};
         let mut rect = RectElem {
             x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
             fill: None, stroke: None, common: CommonProps::default(),
@@ -2535,7 +2506,7 @@ mod tests {
         );
         let reference = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
         let mut visiting = VisitSet::new();
-        let ps = reference.evaluate_with(DEFAULT_PRECISION, &RenderResolver, &mut visiting);
+        let ps = reference.evaluate_with(&RenderResolver, &mut visiting).anchors();
         assert_eq!(ps.len(), 1, "reference resolves to the rect's single ring");
         assert!(
             RenderResolver.resolve(&ElementRef("missing".into())).is_none(),
@@ -2550,7 +2521,7 @@ mod tests {
         // The master is NOT in layers, so render never paints it — verified by
         // asserting the layer is empty while the master still resolves.
         use crate::geometry::element::{RectElem, CommonProps};
-        use crate::geometry::live::{ReferenceElem, ElementRef, VisitSet, DEFAULT_PRECISION};
+        use crate::geometry::live::{ReferenceElem, ElementRef, VisitSet};
         let master = Element::Rect(RectElem {
             x: 9.0, y: 18.0, width: 27.0, height: 36.0, rx: 0.0, ry: 0.0,
             fill: None, stroke: None,
@@ -2576,7 +2547,7 @@ mod tests {
         // The instance evaluates to the master's geometry (a single ring).
         let instance = ReferenceElem::new(ElementRef("m1".into()), CommonProps::default());
         let mut visiting = VisitSet::new();
-        let ps = instance.evaluate_with(DEFAULT_PRECISION, &RenderResolver, &mut visiting);
+        let ps = instance.evaluate_with(&RenderResolver, &mut visiting).anchors();
         assert_eq!(ps.len(), 1, "instance resolves to the master rect's single ring");
 
         // Masters are never painted: the master appears only in doc.symbols,
@@ -3938,7 +3909,7 @@ mod fill_rule_pixel_tests {
     fn legacy(elem: &Element) -> (u8, u8) {
         let (s, ctx) = surface(SIZE, SIZE);
         let _pc = crate::document::id_index::install_paint_context(
-            crate::document::id_index::IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+            crate::document::id_index::IdIndex::new());
         draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview);
         (alpha_at(&s, HOLE.0, HOLE.1), alpha_at(&s, RING.0, RING.1))
     }
@@ -3951,7 +3922,6 @@ mod fill_rule_pixel_tests {
         let (s, ctx) = surface(SIZE, SIZE);
         let _pc = crate::document::id_index::install_paint_context(
             crate::document::id_index::IdIndex::new(),
-            crate::geometry::live::DEFAULT_PRECISION,
         );
         {
             let mut p = crate::painter::canvas2d::Canvas2dPainter::new(&ctx);
@@ -4256,7 +4226,7 @@ mod laid_out_runs_pixel_tests {
             let doc = crate::geometry::svg::svg_to_document(&format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{}</g></svg>",
                 c["svg"].as_str().unwrap()));
-            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc), 0.5);
+            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc));
             let s = WebSurface::offscreen(320, 320).expect("a DOM is present in the browser lane");
             let ctx = s.ctx().clone();
             draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview);
@@ -4274,7 +4244,7 @@ mod laid_out_runs_pixel_tests {
     fn a_thing_is_blended_once_as_a_whole() {
         let mut wrong = vec![];
         for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
-            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc), 0.5);
+            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc));
             let s = WebSurface::offscreen(100, 100).expect("a DOM is present in the browser lane");
             draw_page_layers(s.ctx(), TargetSize::of(&s), &doc);
             let px = s.read_rgba(0, 0, 100, 100).expect("in bounds");
@@ -4293,7 +4263,7 @@ mod laid_out_runs_pixel_tests {
     fn stroked_text_looks_as_chrome_draws_it() {
         let mut wrong = vec![];
         for (name, doc, at) in crate::document::paint::stroked_text_corpus::cases() {
-            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc), 0.5);
+            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc));
             let s = WebSurface::offscreen(200, 200).expect("a DOM is present in the browser lane");
             draw_page_layers(s.ctx(), TargetSize::of(&s), &doc);
             let px = s.read_rgba(0, 0, 200, 200).expect("in bounds");
@@ -4453,7 +4423,7 @@ mod laid_out_runs_pixel_tests {
             let s_masked = WebSurface::offscreen(160, 160).expect("DOM");
             let mut m_elem = elem.clone();
             m_elem.common_mut().mask = Some(Box::new(white_mask.clone()));
-            let _ids = install_paint_context(crate::document::id_index::IdIndex::new(), 0.5);
+            let _ids = install_paint_context(crate::document::id_index::IdIndex::new());
             draw_element(s_plain.ctx(), TargetSize::of(&s_plain), &elem, Visibility::Preview);
             draw_element(s_masked.ctx(), TargetSize::of(&s_masked), &m_elem, Visibility::Preview);
             let p1 = s_plain.read_rgba(0, 0, 160, 160).unwrap();
@@ -4509,7 +4479,7 @@ mod laid_out_runs_pixel_tests {
                     doc = model.document().clone();
                 }
                 let _copies = crate::document::id_index::install_paint_context(
-                    crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
+                    crate::document::id_index::rebuild_id_index(&doc));
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
                 let ctx = s.ctx().clone();
                 draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview);
@@ -4542,7 +4512,7 @@ mod laid_out_runs_pixel_tests {
                     c["defs"].as_str().unwrap_or_default()));
                 if let Some(artwork) = c["mask"].as_str() { doc = masked_by(doc, artwork); }
                 let _copies = crate::document::id_index::install_paint_context(
-                    crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
+                    crate::document::id_index::rebuild_id_index(&doc));
                 if let (Some(inside), Some(same)) = (c["child_mask"].as_str(), c["same_mask"].as_str()) {
                     let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
                     elem = match &mut elem {
@@ -4694,7 +4664,7 @@ mod laid_out_runs_pixel_tests {
                 let doc = crate::geometry::svg::svg_to_document(&format!(
                     "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{defs}</defs><g>{body}</g></svg>"));
                 let _ids = crate::document::id_index::install_paint_context(
-                    crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
+                    crate::document::id_index::rebuild_id_index(&doc));
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
                 for e in doc.layers[0].children().unwrap() { draw_element(s.ctx(), TargetSize::of(&s), e, Visibility::Preview); }
                 // As they are seen: the colour of a pixel that is hardly there is noise.
@@ -5151,7 +5121,7 @@ mod a7_knockout_pixel_tests {
             let ctx = s.ctx().clone();
             let idx = rebuild_id_index(&doc);
             render(
-                &ctx, 64.0, 64.0, &doc, 1.0, &[], None, None,
+                &ctx, 64.0, 64.0, &doc, &[], None, None,
                 &serde_json::json!({}), &idx, 1, 1.0,
             );
             if expect_hit {

@@ -11,5 +11,6 @@
     {"panel": "boolean_panel_content", "widget": "boolean_divide_button", "event": "click"},
     {"read": "document"}
   ],
-  "expected_json": "boolean.divide.expected.json"
+  "expected_json": "boolean.divide.expected.json",
+  "expected_json_curves": "boolean.divide.curves.expected.json"
 }

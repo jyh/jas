@@ -261,7 +261,7 @@ pub fn draw_kept(t: &TransformedElem, paint: impl FnOnce(&Element)) {
         Element::Live(v @ (LiveVariant::Recorded(_) | LiveVariant::Generated(_))) => {
             let (rings, fill, stroke) = crate::painter::element_render::live_paint(v);
             paint(&map_with(&Element::Path(PathElem {
-                d: crate::painter::element_render::live_rings_path(&rings),
+                d: rings.to_path(),
                 fill, stroke,
                 width_points: Vec::new(),
                 common: v.common().clone(),
@@ -282,7 +282,6 @@ pub fn draw_kept(t: &TransformedElem, paint: impl FnOnce(&Element)) {
 /// `f`. Mirrors Swift `drawnKept`.
 pub fn drawn_kept_with<R>(
     t: &TransformedElem,
-    precision: f64,
     resolver: &dyn crate::geometry::live::ElementResolver,
     f: impl FnOnce(&Element, &dyn crate::geometry::live::ElementResolver) -> R,
 ) -> Option<R> {
@@ -300,9 +299,9 @@ pub fn drawn_kept_with<R>(
             Some(f(&mapped, &Within { outside: resolver, original: &copy.target }))
         }
         Element::Live(LiveVariant::Recorded(r)) => {
-            let rings = r.evaluate_with(precision, resolver, &mut VisitSet::new());
+            let rings = r.evaluate_with(resolver, &mut VisitSet::new());
             let shape = Element::Path(PathElem {
-                d: crate::painter::element_render::live_rings_path(&rings),
+                d: rings.to_path(),
                 fill: r.fill,
                 stroke: r.stroke,
                 width_points: Vec::new(),
@@ -317,9 +316,9 @@ pub fn drawn_kept_with<R>(
             Some(f(&mapped, resolver))
         }
         Element::Live(LiveVariant::Generated(g)) => {
-            let rings = g.evaluate_with(precision, resolver, &mut VisitSet::new());
+            let rings = g.evaluate_with(resolver, &mut VisitSet::new());
             let shape = Element::Path(PathElem {
-                d: crate::painter::element_render::live_rings_path(&rings),
+                d: rings.to_path(),
                 fill: g.fill,
                 stroke: g.stroke,
                 width_points: Vec::new(),

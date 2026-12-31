@@ -1203,10 +1203,7 @@ fn leaf_object_bbox(elem: &Element) -> Option<(f64, f64, f64, f64)> {
             }
         }
         Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs)) => {
-            let ps = cs.evaluate(crate::geometry::live::DEFAULT_PRECISION);
-            ps.iter()
-                .any(|r| !r.is_empty())
-                .then(|| crate::geometry::live::bounds_of_polygon_set(&ps))
+            crate::geometry::live::outline_box(&cs.evaluate())
         }
         Element::Group(_) | Element::Layer(_) | Element::Live(_) => None,
     }
@@ -24603,7 +24600,7 @@ mod damaged_path_data_tests {
 
                 // Draw through Painter seam
                 let mut rec = crate::painter::recording::RecordingPainter::new();
-                crate::document::paint::emit_document(&mut rec, &doc, 0.25);
+                crate::document::paint::emit_document(&mut rec, &doc);
                 assert!(!rec.commands().is_empty(), "10k draw emitted no commands");
 
                 // Print / export PDF
@@ -24674,7 +24671,7 @@ mod damaged_path_data_tests {
                     let c_rects: usize = walk_doc_with_ctm(&c_doc).iter().filter(|(e, _)| matches!(e, Element::Rect(_))).count();
                     assert_eq!(c_rects, 1, "10k <{tag}> rect count");
                     let mut rec = crate::painter::recording::RecordingPainter::new();
-                    crate::document::paint::emit_document(&mut rec, &c_doc, 0.25);
+                    crate::document::paint::emit_document(&mut rec, &c_doc);
                     assert!(!rec.commands().is_empty(), "10k <{tag}> draw emitted no commands");
                     let pdf = crate::geometry::pdf::document_to_pdf(&c_doc);
                     assert!(pdf.starts_with(b"%PDF-"), "10k <{tag}> PDF export failed");
@@ -24741,7 +24738,7 @@ mod damaged_path_data_tests {
                     let doc = open_svg_document(svg);
                     assert!(max_container_depth(&doc) <= 64, "{label}: depth > 64");
                     let mut rec = crate::painter::recording::RecordingPainter::new();
-                    crate::document::paint::emit_document(&mut rec, &doc, 0.25);
+                    crate::document::paint::emit_document(&mut rec, &doc);
                     assert!(!rec.commands().is_empty(), "{label}: paint emitted no commands");
                     let pdf = crate::geometry::pdf::document_to_pdf(&doc);
                     assert!(pdf.starts_with(b"%PDF-"), "{label}: PDF failed");

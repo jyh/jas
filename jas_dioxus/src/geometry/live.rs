@@ -16,18 +16,13 @@
 
 use std::rc::Rc;
 
-use crate::algorithms::boolean::{
-    self, canonicalize, PolygonSet, RuledPolygonSet,
-};
+use crate::algorithms::boolean::{PolyFillRule, PolygonSet};
+use crate::algorithms::outline::{Outline, Side};
+use crate::algorithms::outline_boolean::{has_area, region, with_net, Region, Whose};
 
 use super::element::{translate_element, Bounds, CommonProps, Element, Fill, Stroke, Transform};
 // RECORDED_ELEMENTS.md: the recipe is a normalized op-segment from the journal.
 use crate::document::op_log::PrimitiveOp;
-
-/// Default geometric tolerance in points. Matches the `Precision`
-/// default in the Boolean Options dialog (BOOLEAN.md § Boolean
-/// Options dialog). Equals 0.01 mm.
-pub(crate) const DEFAULT_PRECISION: f64 = 0.0283;
 
 // ---------------------------------------------------------------------------
 // Reference resolution seam (REFERENCE_GRAPH.md §2.1)
@@ -51,42 +46,30 @@ pub struct ConceptDef {
     pub closed: bool,
 }
 
-/// The evaluated rings of any live kind (`Reference` / `Recorded` / `Generated`
-/// / `Transformed` / `CompoundShape`, since a compound shape's operands may
-/// hold a live copy), or `None` for non-live elements.
+/// The outline of any live kind as it is shown, in its own coordinates, or
+/// `None` for the other elements.
 ///
-/// `Some(empty)` and `None` mean DIFFERENT things and callers must not conflate
-/// them: `None` is "this kind carries its own coordinates, ask it"; `Some([])`
-/// is "this kind's geometry is resolved, and it resolved to nothing" — a
-/// dangling target, an unknown concept, or a cycle, each of which evaluates to
-/// empty rather than trapping (REFERENCE_GRAPH.md §3).
+/// An empty outline and `None` mean DIFFERENT things and callers must not
+/// conflate them: `None` is "this kind carries its own coordinates, ask it"; an
+/// empty one is "this kind's geometry is resolved, and it resolved to nothing",
+/// a dangling target, an unknown concept, or a cycle, each of which evaluates
+/// to empty rather than trapping (REFERENCE_GRAPH.md §3).
 ///
 /// THE ONE definition, shared by hit-testing and bounds. Both need the same
 /// answer to "where is this instance", and a second copy is how they would come
 /// to disagree.
-pub fn resolved_rings(
-    elem: &Element,
-    resolver: &dyn ElementResolver,
-) -> Option<crate::algorithms::boolean::PolygonSet> {
+pub fn resolved_outline(elem: &Element, resolver: &dyn ElementResolver) -> Option<Outline> {
     let Element::Live(v) = elem else { return None };
-    let mut visiting = VisitSet::new();
-    match v {
-        LiveVariant::Reference(r) => {
-            Some(r.evaluate_with(DEFAULT_PRECISION, resolver, &mut visiting))
-        }
-        LiveVariant::Recorded(rec) => {
-            Some(rec.evaluate_with(DEFAULT_PRECISION, resolver, &mut visiting))
-        }
-        LiveVariant::Generated(g) => {
-            Some(g.evaluate_with(DEFAULT_PRECISION, resolver, &mut visiting))
-        }
-        LiveVariant::Transformed(t) => {
-            Some(t.evaluate_with(DEFAULT_PRECISION, resolver, &mut visiting))
-        }
-        LiveVariant::CompoundShape(cs) => {
-            Some(cs.evaluate_with(DEFAULT_PRECISION, resolver, &mut visiting))
-        }
-    }
+    Some(v.outline_with(resolver, &mut VisitSet::new()))
+}
+
+/// How far the corners that a hit test asks may lie from the curve.
+const HIT_CORNERS: f64 = 1e-3;
+
+/// [`resolved_outline`] as rings of corners close by the curves: for hit
+/// tests, never for a picture or a result.
+pub fn resolved_rings(elem: &Element, resolver: &dyn ElementResolver) -> Option<PolygonSet> {
+    resolved_outline(elem, resolver).map(|o| o.corners(HIT_CORNERS))
 }
 
 /// The resolver inside an original: everything `outside` resolves, but for the
@@ -105,20 +88,9 @@ impl ElementResolver for Within<'_> {
     }
 }
 
-/// Axis-aligned bounding box of a ring set, or `None` when it holds no points.
-pub fn rings_bbox(
-    rings: &crate::algorithms::boolean::PolygonSet,
-) -> Option<(f64, f64, f64, f64)> {
-    let mut pts = rings.iter().flatten();
-    let &(x0, y0) = pts.next()?;
-    let (mut minx, mut miny, mut maxx, mut maxy) = (x0, y0, x0, y0);
-    for &(x, y) in pts {
-        minx = minx.min(x);
-        miny = miny.min(y);
-        maxx = maxx.max(x);
-        maxy = maxy.max(y);
-    }
-    Some((minx, miny, maxx - minx, maxy - miny))
+/// The box x, y, width, height of an outline, `None` when it holds nothing.
+pub fn outline_box(o: &Outline) -> Option<Bounds> {
+    o.bounds().map(|b| (b.0, b.1, b.2 - b.0, b.3 - b.1))
 }
 
 /// Look up a concept pack in the bundled workspace registry (CONCEPTS.md 3b).
@@ -177,12 +149,11 @@ pub(crate) type VisitSet = std::collections::BTreeSet<ElementRef>;
 // in `model.rs`.
 // ---------------------------------------------------------------------------
 //
-// What is cached: the RESOLVED TARGET's UNTRANSFORMED geometry —
-// `element_to_polygon_set_with(resolved_target, precision, ..)`. This is shared
+// What is cached: the RESOLVED TARGET's geometry,
+// its leaves' outlines where the target's own parent sees them. This is shared
 // across every reference that points at the same target, so the key is the
-// TARGET (its id + the precision it was tessellated at), never the reference.
-// The per-reference instance `transform` is applied AFTER the cached geometry,
-// in `ReferenceElem::evaluate_with`, so it is not part of the cached value.
+// TARGET's id, never the reference. The per-reference instance `transform` is
+// applied AFTER the cached geometry, so it is not part of the cached value.
 //
 // Why pure-geometry-only (the crux): a target T that is a Group containing a
 // Reference to X has geometry that changes when X is edited even though T's
@@ -194,13 +165,6 @@ pub(crate) type VisitSet = std::collections::BTreeSet<ElementRef>;
 // structurally excluded. Ref-containing targets fall through to today's exact
 // uncached eval (recorded as `HasRefs` so a repeat lookup skips the purity walk
 // but never serves cached geometry).
-//
-// Precision in the key: render makes two passes that may use different
-// precision (the fill pass uses the Boolean-panel precision; the
-// selection-trace pass uses `DEFAULT_PRECISION`). A coarse vs. fine
-// tessellation are DIFFERENT geometry, so precision is part of the key
-// (bit-encoded via `f64::to_bits`) — a coarse entry never serves a fine
-// request and vice versa.
 //
 // Lifetime + invalidation: the cache is a thread-local that PERSISTS across
 // paints, so repaints between edits (pan / zoom / hover, plus render's two
@@ -214,8 +178,8 @@ pub(crate) type VisitSet = std::collections::BTreeSet<ElementRef>;
 // keeps the simpler thread-local-persistent form, relying on the per-hit gate
 // for correctness.)
 
-/// One cache slot keyed by `(target_id, precision_bits)`. `Pure` holds the
-/// target's untransformed geometry, valid while `target` is still the same
+/// One cache slot keyed by the target's id. `Pure` holds the target's
+/// geometry, valid while `target` is still the same
 /// allocation the geometry was computed from (a pure-geometry target's geometry
 /// is a pure function of its `Rc`). `HasRefs` records that the target's subtree
 /// contains a nested reference, so its geometry is NOT cacheable; the entry
@@ -237,7 +201,7 @@ pub(crate) type VisitSet = std::collections::BTreeSet<ElementRef>;
 /// bounded and already paid — the whole map is cleared on every generation
 /// change, which is every edit, undo and redo.
 enum CacheEntry {
-    Pure { target: Rc<Element>, geom: PolygonSet },
+    Pure { target: Rc<Element>, geom: Vec<Leaf> },
     HasRefs { target: Rc<Element> },
 }
 
@@ -245,7 +209,7 @@ enum CacheEntry {
 /// cleared whenever `generation` changes (any edit / undo / redo).
 struct RecomputeCache {
     generation: u64,
-    entries: std::collections::HashMap<(String, u64), CacheEntry>,
+    entries: std::collections::HashMap<String, CacheEntry>,
 }
 
 thread_local! {
@@ -271,7 +235,7 @@ pub fn set_recompute_cache_generation(generation: u64) {
     });
 }
 
-/// Observable cache state for a `(target_id, precision)` slot, for tests only:
+/// Observable cache state for a target's slot, for tests only:
 /// `Pure` (geometry cached), `HasRefs` (recorded uncacheable), or absent (no
 /// entry). Lets the focused Phase-4c tests assert WHAT was cached, beyond just
 /// the eval result.
@@ -279,11 +243,11 @@ pub fn set_recompute_cache_generation(generation: u64) {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CacheState { Pure, HasRefs }
 
-/// Test-only: report the cache state for `(target_id, precision)`.
+/// Test-only: report the cache state for a target.
 #[cfg(test)]
-pub(crate) fn recompute_cache_state_for_test(target_id: &str, precision: f64) -> Option<CacheState> {
+pub(crate) fn recompute_cache_state_for_test(target_id: &str) -> Option<CacheState> {
     RECOMPUTE_CACHE.with(|c| {
-        c.borrow().entries.get(&(target_id.to_string(), precision.to_bits())).map(|e| match e {
+        c.borrow().entries.get(target_id).map(|e| match e {
             CacheEntry::Pure { .. } => CacheState::Pure,
             CacheEntry::HasRefs { .. } => CacheState::HasRefs,
         })
@@ -304,7 +268,7 @@ pub(crate) fn clear_recompute_cache_for_test() {
 /// True iff `elem`'s OWNED subtree contains a `Reference` anywhere — the purity
 /// test that decides whether a target's geometry may be cached. A cheap walk:
 /// recurse Group / Layer children and CompoundShape operands (every
-/// containment edge `element_to_polygon_set_with` itself descends), and report
+/// containment edge [`leaves`] itself descends), and report
 /// a hit on any `Element::Live(LiveVariant::Reference(..))`. A reference reached
 /// by-id is NOT part of the owned subtree (it is a `dependencies()` edge), so it
 /// is the very thing this detects at its own node, not something it follows.
@@ -322,8 +286,7 @@ fn subtree_has_reference(elem: &Rc<Element>) -> bool {
     }
 }
 
-/// Obtain the resolved target's UNTRANSFORMED geometry, via the recompute
-/// cache. Caches only pure-geometry targets (no nested reference); ref-containing
+/// Obtain the resolved target's geometry, via the recompute cache. Caches only pure-geometry targets (no nested reference); ref-containing
 /// targets are evaluated fresh every time (recorded as `HasRefs`). The
 /// per-reference instance transform is applied by the caller AFTER this returns.
 ///
@@ -338,13 +301,14 @@ fn subtree_has_reference(elem: &Rc<Element>) -> bool {
 /// entry can hold thousands of points, and a message nobody reads to the end is
 /// the tally mark this replaces.
 #[cfg(debug_assertions)]
-fn polygon_set_digest(ps: &PolygonSet) -> String {
+fn leaves_digest(leaves: &[Leaf]) -> String {
+    let ps: PolygonSet = leaves.iter().flat_map(|l| l.outline.anchors()).collect();
     if ps.is_empty() {
         return "empty (0 rings)".to_string();
     }
     let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
     let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for ring in ps {
+    for ring in &ps {
         for (x, y) in ring {
             min_x = min_x.min(*x);
             min_y = min_y.min(*y);
@@ -366,17 +330,15 @@ fn polygon_set_digest(ps: &PolygonSet) -> String {
 fn cached_target_geometry(
     target_id: &str,
     target: &Rc<Element>,
-    precision: f64,
     resolver: &dyn ElementResolver,
     visiting: &mut VisitSet,
-) -> PolygonSet {
-    let key = (target_id.to_string(), precision.to_bits());
+) -> Vec<Leaf> {
 
     // Fast path: a live entry whose ptr still matches.
-    enum Hit { Reuse(PolygonSet), FreshUncached, Miss }
+    enum Hit { Reuse(Vec<Leaf>), FreshUncached, Miss }
     let hit = RECOMPUTE_CACHE.with(|c| {
         let cache = c.borrow();
-        match cache.entries.get(&key) {
+        match cache.entries.get(target_id) {
             Some(CacheEntry::Pure { target: t, geom }) if Rc::ptr_eq(t, target) => {
                 Hit::Reuse(geom.clone())
             }
@@ -398,12 +360,11 @@ fn cached_target_geometry(
             #[cfg(debug_assertions)]
             {
                 let mut fresh_visit = VisitSet::new();
-                let fresh = element_to_polygon_set_with(
-                    target, precision, resolver, &mut fresh_visit);
+                let fresh = leaves(target, None, resolver, &mut fresh_visit);
                 assert!(
                     geom == fresh,
                     "reference geometry recompute cache diverged from fresh eval\n  \
-                     target_id = {target_id:?}\n  precision = {precision}\n  \
+                     target_id = {target_id:?}\n  \
                      generation = {}\n  entries = {} in this thread's cache\n  \
                      cached = {}\n  fresh  = {}\n\
                      The entry's `target` Rc is the SAME allocation as the one \
@@ -412,25 +373,25 @@ fn cached_target_geometry(
                      address-reuse (ABA) hazard the entry's owned Rc closes.",
                     RECOMPUTE_CACHE.with(|c| c.borrow().generation),
                     RECOMPUTE_CACHE.with(|c| c.borrow().entries.len()),
-                    polygon_set_digest(&geom),
-                    polygon_set_digest(&fresh),
+                    leaves_digest(&geom),
+                    leaves_digest(&fresh),
                 );
             }
             geom
         }
         Hit::FreshUncached => {
             // Target contains nested references — never cache its geometry.
-            element_to_polygon_set_with(target, precision, resolver, visiting)
+            leaves(target, None, resolver, visiting)
         }
         Hit::Miss => {
             // Cache miss or stale ptr: evaluate fresh, then record by purity.
-            let fresh = element_to_polygon_set_with(target, precision, resolver, visiting);
+            let fresh = leaves(target, None, resolver, visiting);
             let entry = if subtree_has_reference(target) {
                 CacheEntry::HasRefs { target: Rc::clone(target) }
             } else {
                 CacheEntry::Pure { target: Rc::clone(target), geom: fresh.clone() }
             };
-            RECOMPUTE_CACHE.with(|c| { c.borrow_mut().entries.insert(key, entry); });
+            RECOMPUTE_CACHE.with(|c| { c.borrow_mut().entries.insert(target_id.to_string(), entry); });
             fresh
         }
     }
@@ -485,8 +446,8 @@ pub trait LiveElement {
     /// Flatten to one-or-more static elements. The evaluated geometry
     /// becomes concrete Path / Polygon elements that no longer depend
     /// on the source tree. See BOOLEAN.md § Expand and Release
-    /// semantics. `precision` governs any Bézier refit.
-    fn expand(&self, precision: f64) -> Vec<Rc<Element>>;
+    /// semantics. What stands elsewhere is asked of `resolver`.
+    fn expand(&self, resolver: &dyn ElementResolver) -> Vec<Rc<Element>>;
 
     /// Restore the source elements as independent children. Each
     /// returned element retains its original paint; the LiveElement
@@ -511,7 +472,7 @@ pub enum CompoundOperation {
 }
 
 /// A live, non-destructive boolean element: stores the operation and
-/// its operand tree; evaluates to a polygon set on demand.
+/// its operand tree; evaluates to an outline on demand.
 ///
 /// See `transcripts/BOOLEAN.md` § Compound shape data model.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -524,34 +485,35 @@ pub struct CompoundShape {
 }
 
 impl CompoundShape {
-    /// Evaluate the compound shape: flatten every operand into a
-    /// polygon set, then apply the boolean operation across them.
-    ///
-    /// Pure function — no cache today. A cache lives in a future
-    /// phase once render performance demands it.
-    ///
-    /// Convenience wrapper that resolves no references (a compound's operands
-    /// are owned, not referenced); see `evaluate_with` for the resolver-aware
-    /// form used when an operand subtree may contain by-id references.
-    pub fn evaluate(&self, precision: f64) -> PolygonSet {
-        let mut visiting = VisitSet::new();
-        self.evaluate_with(precision, &NullResolver, &mut visiting)
+    /// What the compound shape shows, resolving no references (LIVE.md,
+    /// *Compound shapes*); see `evaluate_with` for the form used when an
+    /// operand may contain by-id references.
+    pub fn evaluate(&self) -> Outline {
+        self.evaluate_with(&NullResolver, &mut VisitSet::new())
     }
 
-    /// Resolver-aware evaluation: flattens each operand where the compound
-    /// sees it, through the operand's own transform (threading the resolver +
-    /// cycle-guard set so a referenced operand resolves through `resolver`),
-    /// then applies the boolean operation.
-    pub fn evaluate_with(
-        &self,
-        precision: f64,
-        resolver: &dyn ElementResolver,
-        visiting: &mut VisitSet,
-    ) -> PolygonSet {
-        let operands: Vec<PolygonSet> = self.operands.iter()
-            .map(|e| element_to_placed_polygon_set_with(e, precision, resolver, visiting))
-            .collect();
-        apply_operation(self.operation, &operands)
+    /// Each operand gives its outline, put under its own transform; then the
+    /// operation is made of them all at once.
+    pub fn evaluate_with(&self, resolver: &dyn ElementResolver, visiting: &mut VisitSet) -> Outline {
+        apply_operation(self.operation, &self.operand_leaves(resolver, visiting)).1
+    }
+
+    /// The shape under the cutter, where Subtract Front takes nothing of it and
+    /// the cutter has no anchor on its outline: it stays as it is, also when it
+    /// crosses itself. `shown` is what the compound shows.
+    fn whole_leaf<'a>(&self, operands: &'a [Vec<Leaf>], shown: &Region) -> Option<&'a Leaf> {
+        let (CompoundOperation::SubtractFront, [below, cutter]) = (self.operation, operands) else { return None };
+        let [leaf] = &below[..] else { return None };
+        let outlines: Vec<Vec<Outline>> = [below, cutter].map(|o| o.iter().map(|l| l.outline.clone()).collect()).to_vec();
+        let lost = with_net(&outlines, |net| net.region(&|c: &[bool]| c[0] && c[1], Whose::All))?;
+        let alone = with_net(&outlines[..1], |net| net.region(&|c: &[bool]| c[0], Whose::All))?;
+        let anchors = |r: &Region| r.outline().sides().count();
+        (lost.is_empty() && !shown.is_empty() && anchors(&alone) == anchors(shown)).then_some(leaf)
+    }
+
+    /// The leaves of each operand, the undermost first.
+    pub(crate) fn operand_leaves(&self, resolver: &dyn ElementResolver, visiting: &mut VisitSet) -> Vec<Vec<Leaf>> {
+        self.operands.iter().map(|e| leaves(e, None, resolver, visiting)).collect()
     }
 }
 
@@ -566,46 +528,23 @@ impl LiveElement for CompoundShape {
     fn children_mut(&mut self) -> Option<&mut Vec<Rc<Element>>> { Some(&mut self.operands) }
 
     fn bounds(&self) -> Bounds {
-        bounds_of_polygon_set(&self.evaluate(DEFAULT_PRECISION))
+        outline_box(&self.evaluate()).unwrap_or((0.0, 0.0, 0.0, 0.0))
     }
 
-    /// Expand a compound shape to ONE static element that draws what the live
-    /// shape drew, as the destructive operation writes its result: a `Polygon`
-    /// for one ring, else one `Path` with every ring as a subpath, declaring
-    /// [`RESULT_FILL_RULE`](crate::algorithms::boolean::RESULT_FILL_RULE), so
-    /// a hole stays a hole. (Until 2026-12-29 each ring became a polygon of
-    /// its own, and a hole was painted over.) Empty geometry gives nothing.
-    ///
-    /// It is 1 -> 1, so the compound's own fill, stroke and whole `common`,
-    /// the id included, go to it; the operand tree is dropped
-    /// (transcripts/EDIT_SEMANTICS_FREEZE.md §3.6, "Compound Shape EXPAND").
-    fn expand(&self, precision: f64) -> Vec<Rc<Element>> {
-        let mut rings: Vec<_> = self
-            .evaluate(precision)
-            .into_iter()
-            .filter(|ring| ring.len() >= 3)
-            .collect();
-        let (fill, stroke, common) = (self.fill, self.stroke, self.common.clone());
-        let (fill_gradient, stroke_gradient) = (None, None);
-        let drawn = match rings.len() {
-            0 => return Vec::new(),
-            1 => Element::Polygon(super::element::PolygonElem {
-                points: rings.remove(0), fill, stroke, common, fill_gradient, stroke_gradient,
-            }),
-            _ => Element::Path(super::element::PathElem {
-                d: crate::painter::element_render::live_rings_path(&rings),
-                fill,
-                stroke,
-                common,
-                fill_gradient,
-                stroke_gradient,
-                width_points: Vec::new(),
-                stroke_brush: None,
-                stroke_brush_overrides: None,
-                fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE.into(),
-            }),
-        };
-        vec![Rc::new(drawn)]
+    /// ONE element that looks the same (LIVE.md, *Expand*): what the operation
+    /// itself would have made of the operands, of the type that
+    /// [`crate::geometry::boolean_result`] tells. It is 1 -> 1, so the
+    /// compound's own fill, stroke and whole `common`, the id included, go to
+    /// it. An empty result gives nothing.
+    fn expand(&self, resolver: &dyn ElementResolver) -> Vec<Rc<Element>> {
+        let operands = self.operand_leaves(resolver, &mut VisitSet::new());
+        let (region, _) = apply_operation(self.operation, &operands);
+        let whole = self.whole_leaf(&operands, &region).and_then(super::boolean_result::of_leaf);
+        whole.or_else(|| super::boolean_result::of_several(&region, &operands, None, false)).map_or(Vec::new(), |mut e| {
+            *e.common_mut() = self.common.clone();
+            let e = super::element::with_stroke(&super::element::with_fill(&e, self.fill), self.stroke);
+            vec![Rc::new(e)]
+        })
     }
 
     /// Each operand where the compound showed it: the compound's own transform
@@ -740,50 +679,28 @@ impl ReferenceElem {
         Some(plain)
     }
 
-    /// Resolver-aware evaluation: resolve the target and return its geometry.
-    /// A cycle (target already being visited) or a dangling reference
-    /// (unresolved) yields an empty set — never a panic (REFERENCE_GRAPH.md §3).
-    pub fn evaluate_with(
-        &self,
-        precision: f64,
-        resolver: &dyn ElementResolver,
-        visiting: &mut VisitSet,
-    ) -> PolygonSet {
+    /// What the copy shows, in its own coordinates: the original's leaves,
+    /// the original under its own transform and that under the copy's
+    /// instance transform (distinct from `common.transform`, which is the
+    /// caller's). A cycle (target already being visited) or a dangling
+    /// reference yields nothing, never a panic (REFERENCE_GRAPH.md §3).
+    pub(crate) fn leaves(&self, resolver: &dyn ElementResolver, visiting: &mut VisitSet) -> Vec<Leaf> {
         if visiting.contains(&self.target) {
-            return PolygonSet::new(); // cycle: break at the re-entry edge
+            return Vec::new(); // cycle: break at the re-entry edge
         }
-        match resolver.resolve(&self.target) {
-            Some(target) => {
-                visiting.insert(self.target.clone());
-                // Phase 4c: obtain the resolved target's UNTRANSFORMED geometry
-                // through the recompute cache (shared across all references to
-                // this target; cached only for pure-geometry targets). The
-                // per-reference instance transform is applied AFTER, below.
-                let mut ps = cached_target_geometry(
-                    &self.target.0, &target, precision, resolver, visiting);
-                visiting.remove(&self.target);
-                // The original stands as it stands where it is drawn.
-                if let Some(own) = target.common().transform {
-                    ps = map_polygon_set(ps, &own);
-                }
-                // Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance `transform`
-                // field (distinct from common.transform, which renders as the
-                // CTM) is applied to the resolved geometry here, so an instance
-                // can be mirrored/scaled relative to its master. This single
-                // seam covers every consumer of the resolved set — both render
-                // sites, polygon-set, and compound-operand use. None ⇒ return
-                // the geometry unchanged (no transform, no double-apply).
-                match self.transform {
-                    Some(t) => ps.into_iter()
-                        .map(|ring| ring.into_iter()
-                            .map(|(x, y)| t.apply_point(x, y))
-                            .collect())
-                        .collect(),
-                    None => ps,
-                }
-            }
-            None => PolygonSet::new(), // dangling: target not found
+        let Some(target) = resolver.resolve(&self.target) else { return Vec::new() };
+        visiting.insert(self.target.clone());
+        let found = cached_target_geometry(&self.target.0, &target, resolver, visiting);
+        visiting.remove(&self.target);
+        match self.transform {
+            Some(t) => found.into_iter().map(|l| l.under(&t)).collect(),
+            None => found,
         }
+    }
+
+    /// The outline of what the copy shows, in its own coordinates.
+    pub fn evaluate_with(&self, resolver: &dyn ElementResolver, visiting: &mut VisitSet) -> Outline {
+        united(self.leaves(resolver, visiting))
     }
 }
 
@@ -804,7 +721,7 @@ impl LiveElement for ReferenceElem {
 
     /// A reference owns no source to expand or release; both are no-ops until
     /// the resolver-aware expand path lands.
-    fn expand(&self, _precision: f64) -> Vec<Rc<Element>> { Vec::new() }
+    fn expand(&self, _resolver: &dyn ElementResolver) -> Vec<Rc<Element>> { Vec::new() }
     fn release(&self) -> Vec<Rc<Element>> { Vec::new() }
 }
 
@@ -847,23 +764,22 @@ impl RecordedElem {
     /// Replay is a pure, deterministic function of the inputs (OP_LOG.md §7).
     pub fn evaluate_with(
         &self,
-        precision: f64,
         resolver: &dyn ElementResolver,
         visiting: &mut VisitSet,
-    ) -> PolygonSet {
+    ) -> Outline {
         // Resolve inputs into a working set keyed by stable id. A cycle breaks
         // to empty at the re-entry edge; a dangling input yields empty.
         let mut working: std::collections::HashMap<String, Element> =
             std::collections::HashMap::new();
         for input in &self.inputs {
             if visiting.contains(input) {
-                return PolygonSet::new();
+                return nothing();
             }
             match resolver.resolve(input) {
                 Some(el) => {
                     working.insert(input.0.clone(), (*el).clone());
                 }
-                None => return PolygonSet::new(),
+                None => return nothing(),
             }
         }
         // Replay. Derived (produced) elements are keyed by a capture-stable
@@ -907,17 +823,13 @@ impl RecordedElem {
             }
         }
         // Output = the UNION of the derived elements' regions, each where it is
-        // seen (row 349, row 346's sibling; row 512). Concatenating their rings, as this did, cancelled
-        // any overlap between two outputs under the bare even-odd reading, so
-        // the live element drew a hole its expanded elements do not have.
-        // The fold starts from the first output's own set, so one output is
-        // exactly its rings, as before.
-        let mut sets = output_ids
+        // seen (rows 349 and 512): two outputs that overlap cut no hole.
+        let copies: Vec<Vec<Leaf>> = output_ids
             .iter()
             .filter_map(|id| working.get(id))
-            .map(|el| element_to_placed_polygon_set(el, precision));
-        let Some(first) = sets.next() else { return PolygonSet::new() };
-        sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
+            .map(|el| leaves(&Rc::new(el.clone()), None, &NullResolver, &mut VisitSet::new()))
+            .collect();
+        apply_operation(CompoundOperation::Union, &copies).1
     }
 }
 
@@ -938,7 +850,7 @@ impl LiveElement for RecordedElem {
     fn bounds(&self) -> Bounds { (0.0, 0.0, 0.0, 0.0) }
     /// Expand/release are no-ops until the resolver-aware expand path lands
     /// (mirrors ReferenceElem — a recorded element owns no static source tree).
-    fn expand(&self, _precision: f64) -> Vec<Rc<Element>> { Vec::new() }
+    fn expand(&self, _resolver: &dyn ElementResolver) -> Vec<Rc<Element>> { Vec::new() }
     fn release(&self) -> Vec<Rc<Element>> { Vec::new() }
 }
 
@@ -972,18 +884,17 @@ impl GeneratedElem {
     /// list, yields an empty set — never a panic. Pure and deterministic.
     pub fn evaluate_with(
         &self,
-        _precision: f64,
         resolver: &dyn ElementResolver,
         _visiting: &mut VisitSet,
-    ) -> PolygonSet {
+    ) -> Outline {
         let def = match resolver.resolve_concept(&self.concept_id) {
             Some(d) => d,
-            None => return PolygonSet::new(),
+            None => return nothing(),
         };
         let ctx = serde_json::json!({ "param": self.params.clone() });
         let items = match crate::interpreter::expr::eval(&def.generator, &ctx) {
             crate::interpreter::expr_types::Value::List(items) => items,
-            _ => return PolygonSet::new(),
+            _ => return nothing(),
         };
         let ring: Vec<(f64, f64)> = items
             .iter()
@@ -995,11 +906,7 @@ impl GeneratedElem {
                 Some((a[0].as_f64()?, a[1].as_f64()?))
             })
             .collect();
-        if ring.len() < 2 {
-            PolygonSet::new()
-        } else {
-            vec![ring]
-        }
+        Outline::from_points(&ring, PolyFillRule::EvenOdd)
     }
 }
 
@@ -1020,7 +927,7 @@ impl LiveElement for GeneratedElem {
     fn bounds(&self) -> Bounds { (0.0, 0.0, 0.0, 0.0) }
     /// Expand/release are no-ops until the resolver-aware expand path lands
     /// (mirrors ReferenceElem / RecordedElem — no static source tree).
-    fn expand(&self, _precision: f64) -> Vec<Rc<Element>> { Vec::new() }
+    fn expand(&self, _resolver: &dyn ElementResolver) -> Vec<Rc<Element>> { Vec::new() }
     fn release(&self) -> Vec<Rc<Element>> { Vec::new() }
 }
 
@@ -1225,14 +1132,8 @@ impl TransformedElem {
     /// The child's region, mapped into the wrapper's coordinates. Geometry
     /// only: Scale Strokes is a property of how the stroke is DRAWN, and a
     /// region has no stroke.
-    pub fn evaluate_with(
-        &self,
-        precision: f64,
-        resolver: &dyn ElementResolver,
-        visiting: &mut VisitSet,
-    ) -> PolygonSet {
-        let local = element_to_polygon_set_with(&self.child, precision, resolver, visiting);
-        crate::geometry::path_ops::transform_polygon_set(&local, &self.child_to_wrapper())
+    pub fn evaluate_with(&self, resolver: &dyn ElementResolver, visiting: &mut VisitSet) -> Outline {
+        united(leaves(&self.child, Some(self.matrix), resolver, visiting))
     }
 }
 
@@ -1258,7 +1159,7 @@ impl LiveElement for TransformedElem {
     /// transform: the Scale Strokes choice is the renderer's, so an expand that
     /// must preserve the drawn stroke under OFF needs a mapped-geometry child,
     /// which no slice has built yet. Empty, like the other kinds, until then.
-    fn expand(&self, _precision: f64) -> Vec<Rc<Element>> { Vec::new() }
+    fn expand(&self, _resolver: &dyn ElementResolver) -> Vec<Rc<Element>> { Vec::new() }
     /// Releasing the operation returns the child unchanged.
     fn release(&self) -> Vec<Rc<Element>> { vec![self.child.clone()] }
 }
@@ -1281,6 +1182,17 @@ pub enum LiveVariant {
 }
 
 impl LiveVariant {
+    /// The outline of what the element shows, in its own coordinates.
+    pub fn outline_with(&self, resolver: &dyn ElementResolver, visiting: &mut VisitSet) -> Outline {
+        match self {
+            LiveVariant::CompoundShape(cs) => cs.evaluate_with(resolver, visiting),
+            LiveVariant::Reference(r) => r.evaluate_with(resolver, visiting),
+            LiveVariant::Recorded(rec) => rec.evaluate_with(resolver, visiting),
+            LiveVariant::Generated(ge) => ge.evaluate_with(resolver, visiting),
+            LiveVariant::Transformed(t) => t.evaluate_with(resolver, visiting),
+        }
+    }
+
     /// The paint this element holds itself, which is what the codecs store. A
     /// Transformed wrapper holds none: `fill()` and `stroke()` answer with its
     /// child's.
@@ -1392,13 +1304,13 @@ impl LiveElement for LiveVariant {
             LiveVariant::Transformed(t) => t.invalidate(),
         }
     }
-    fn expand(&self, precision: f64) -> Vec<Rc<Element>> {
+    fn expand(&self, resolver: &dyn ElementResolver) -> Vec<Rc<Element>> {
         match self {
-            LiveVariant::CompoundShape(cs) => cs.expand(precision),
-            LiveVariant::Reference(r) => r.expand(precision),
-            LiveVariant::Recorded(rec) => rec.expand(precision),
-            LiveVariant::Generated(ge) => ge.expand(precision),
-            LiveVariant::Transformed(t) => t.expand(precision),
+            LiveVariant::CompoundShape(cs) => cs.expand(resolver),
+            LiveVariant::Reference(r) => r.expand(resolver),
+            LiveVariant::Recorded(rec) => rec.expand(resolver),
+            LiveVariant::Generated(ge) => ge.expand(resolver),
+            LiveVariant::Transformed(t) => t.expand(resolver),
         }
     }
     fn release(&self) -> Vec<Rc<Element>> {
@@ -1412,146 +1324,147 @@ impl LiveElement for LiveVariant {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Evaluation helpers — Element → PolygonSet, boolean dispatch, bounds
-// ---------------------------------------------------------------------------
-
-/// Flatten a document element into a polygon set suitable for the
-/// boolean algorithm. Per BOOLEAN.md § Geometry and precision:
-///
-/// - Rect / Polygon / Polyline / Circle / Ellipse → direct conversion.
-///   Polyline is implicitly closed.
-/// - Group / Layer → the UNION of the children's regions, each through its own
-///   transform, at every depth (rows 346 and 512; see [`union_of_members`]).
-/// - Live → recursively evaluate.
-/// - Path / Text / TextPath / Line → empty for now. Path flattening
-///   (Bézier → polyline) lands in a follow-up phase; Text glyph
-///   flattening is deferred; Line has zero area.
-pub(crate) fn element_to_polygon_set(elem: &Element, precision: f64) -> PolygonSet {
-    let mut visiting = VisitSet::new();
-    element_to_polygon_set_with(elem, precision, &NullResolver, &mut visiting)
+/// The area of an element where it is seen, as rings of corners that are read
+/// even-odd: for tests that ask which points it holds.
+#[cfg(test)]
+pub(crate) fn element_to_polygon_set(e: &Element) -> PolygonSet {
+    let o = united(leaves(&Rc::new(e.clone()), None, &NullResolver, &mut VisitSet::new()));
+    region(&[vec![o]], |c| c[0], Whose::All).outline().corners(1e-3)
 }
 
-/// Resolver-aware flattening. Identical to [`element_to_polygon_set`] except
-/// that by-id references (added in a follow-up) resolve through `resolver`,
-/// with `visiting` breaking cycles. The 2-arg wrapper above passes a
-/// [`NullResolver`], so existing call sites are behavior-identical.
-pub(crate) fn element_to_polygon_set_with(
-    elem: &Element,
-    precision: f64,
+// ---------------------------------------------------------------------------
+// From an element to its outline (LIVE.md, the section of that name)
+// ---------------------------------------------------------------------------
+
+/// One shape without members, and its outline where the asker sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Leaf {
+    pub elem: Rc<Element>,
+    /// Everything between the leaf's own numbers and the asker's. None when
+    /// neither the leaf nor anything around it has a transform.
+    pub frame: Option<Transform>,
+    pub outline: Outline,
+}
+
+impl Leaf {
+    fn under(self, t: &Transform) -> Leaf {
+        Leaf { outline: self.outline.mapped(t), frame: composed(Some(*t), self.frame), elem: self.elem }
+    }
+}
+
+/// `outer` around `inner`; None is no transform at all.
+pub(crate) fn composed(outer: Option<Transform>, inner: Option<Transform>) -> Option<Transform> {
+    match (outer, inner) {
+        (Some(o), Some(i)) => Some(o.multiply(&i)),
+        (o, i) => o.or(i),
+    }
+}
+
+fn nothing() -> Outline {
+    Outline::even_odd(Vec::new())
+}
+
+/// The leaves of an element that have an outline, in their order, each under
+/// its own transform and those around it, and under `over`.
+pub(crate) fn leaves(
+    elem: &Rc<Element>,
+    over: Option<Transform>,
     resolver: &dyn ElementResolver,
     visiting: &mut VisitSet,
-) -> PolygonSet {
-    match elem {
-        Element::Rect(r) => vec![vec![
-            (r.x, r.y),
-            (r.x + r.width, r.y),
-            (r.x + r.width, r.y + r.height),
-            (r.x, r.y + r.height),
-        ]],
-        Element::Polygon(p) => {
-            if p.points.is_empty() { PolygonSet::new() } else { vec![p.points.clone()] }
-        }
-        Element::Polyline(p) => {
-            if p.points.is_empty() { PolygonSet::new() } else { vec![p.points.clone()] }
-        }
-        Element::Ellipse(e) => vec![ellipse_to_ring(e.cx, e.cy, e.rx, e.ry, precision)],
-        Element::Group(g) => union_of_members(&g.children, precision, resolver, visiting),
-        Element::Layer(l) => union_of_members(&l.children, precision, resolver, visiting),
-        Element::Live(v) => match v {
-            LiveVariant::CompoundShape(cs) => cs.evaluate_with(precision, resolver, visiting),
-            LiveVariant::Reference(r) => r.evaluate_with(precision, resolver, visiting),
-            LiveVariant::Recorded(rec) => rec.evaluate_with(precision, resolver, visiting),
-            LiveVariant::Generated(ge) => ge.evaluate_with(precision, resolver, visiting),
-            LiveVariant::Transformed(t) => t.evaluate_with(precision, resolver, visiting),
-        },
-        // THE CARRIED RULE CROSSES HERE (transcripts/BOOLEAN.md,
-        // "Fill rule: the polygon set carries it"). A path's subpaths
-        // are only a region once a fill rule reads them, and the
-        // element says which — so hand the declared rule to the
-        // algorithm layer and let `canonicalize` spend it. Dropping it
-        // and letting the sweep's bare even-odd convention take over
-        // would make this boundary LIE: a document declaring
-        // `fill-rule="nonzero"` would come back from a boolean op with
-        // a hole cut into it that the artist never drew.
-        //
-        // Cost: canonicalization is the same O(E^2) scan the boolean
-        // pipeline already pays on every operand, so this is a
-        // constant-factor addition, and it is idempotent — its output
-        // is canonical, so the downstream pass is a pure pass-through.
-        Element::Path(p) => canonicalize(&RuledPolygonSet::new(
-            super::element::flatten_path_to_rings(&p.d),
-            p.fill_rule.into(),
-        )),
-        Element::TextPath(tp) => {
-            // Treat text-on-path's underlying path as a ring; the
-            // glyph layout itself is not a polygon-set concept. There
-            // is no fill rule to carry: TextPath's `d` is a baseline,
-            // not a filled region, so the bare even-odd reading of the
-            // ring list is all this can mean.
-            super::element::flatten_path_to_rings(&tp.d)
-        }
-        // Line has zero area; Text glyph flattening is deferred until
-        // we have a font-outline pipeline.
-        Element::Line(_) | Element::Text(_) => PolygonSet::new(),
-    }
-}
-
-/// Whether the elements' own points can be compared as they stand: every leaf
-/// wears the same transform, and no container adds one of its own.
-///
-/// Then an operation may work on the points as stored ([`leaves_polygon_set`])
-/// and its product wears that one transform. JasSwift and the reference carry
-/// the same two functions.
-pub(crate) fn wear_one_frame(elems: &[Rc<Element>]) -> bool {
-    fn agrees(e: &Element, worn: &mut Option<Option<Transform>>) -> bool {
-        let t = e.common().transform;
-        let children = match e {
-            Element::Group(g) => &g.children,
-            Element::Layer(l) => &l.children,
-            _ => return *worn.get_or_insert(t) == t,
-        };
-        t.is_none() && children.iter().all(|c| agrees(c, worn))
-    }
-    let mut worn = None;
-    elems.iter().all(|e| agrees(e, &mut worn))
-}
-
-/// The region of an element's leaves in the one frame they all wear
-/// ([`wear_one_frame`]): no transform is applied at any depth.
-pub(crate) fn leaves_polygon_set(elem: &Element, precision: f64) -> PolygonSet {
-    let children = match elem {
-        Element::Group(g) => &g.children,
-        Element::Layer(l) => &l.children,
-        _ => return element_to_polygon_set(elem, precision),
+) -> Vec<Leaf> {
+    let frame = composed(over, elem.common().transform);
+    let members = |children: &[Rc<Element>], visiting: &mut VisitSet| {
+        children.iter().flat_map(|c| leaves(c, frame, resolver, visiting)).collect()
     };
-    let mut sets = children.iter().map(|c| leaves_polygon_set(c, precision));
-    let Some(first) = sets.next() else { return PolygonSet::new() };
-    sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
-}
-
-/// [`element_to_placed_polygon_set_with`], resolving no references.
-pub(crate) fn element_to_placed_polygon_set(elem: &Element, precision: f64) -> PolygonSet {
-    let mut visiting = VisitSet::new();
-    element_to_placed_polygon_set_with(elem, precision, &NullResolver, &mut visiting)
-}
-
-/// The element's region where its PARENT sees it: its own region carried
-/// through its transform.
-///
-/// [`element_to_polygon_set`] answers in the element's own coordinates, where
-/// two elements wearing different transforms cannot be compared.
-pub(crate) fn element_to_placed_polygon_set_with(
-    elem: &Element,
-    precision: f64,
-    resolver: &dyn ElementResolver,
-    visiting: &mut VisitSet,
-) -> PolygonSet {
-    let rings = element_to_polygon_set_with(elem, precision, resolver, visiting);
-    match elem.common().transform {
-        Some(t) => map_polygon_set(rings, &t),
-        None => rings,
+    match &**elem {
+        Element::Group(g) => members(&g.children, visiting),
+        Element::Layer(l) => members(&l.children, visiting),
+        Element::Live(LiveVariant::Reference(r)) => {
+            let found = r.leaves(resolver, visiting);
+            match frame {
+                Some(t) => found.into_iter().map(|l| l.under(&t)).collect(),
+                None => found,
+            }
+        }
+        Element::Live(LiveVariant::Transformed(t)) => leaves(&t.child, composed(frame, Some(t.matrix)), resolver, visiting),
+        _ => {
+            let own = outline_of_leaf(elem, resolver, visiting);
+            let outline = frame.map_or_else(|| own.clone(), |t| own.mapped(&t));
+            // What holds a number that is not finite has no area.
+            if outline.is_empty() || !outline.is_finite() {
+                return Vec::new();
+            }
+            vec![Leaf { elem: Rc::clone(elem), frame, outline }]
+        }
     }
+}
+
+/// The outline of an element without members, in its own coordinates.
+fn outline_of_leaf(elem: &Element, resolver: &dyn ElementResolver, visiting: &mut VisitSet) -> Outline {
+    match elem {
+        // With one of the radii 0 the corners are square, and are anchors.
+        Element::Rect(r) if !(r.rx > 0.0 && r.ry > 0.0) => {
+            Outline::from_points(&[(r.x, r.y), (r.x + r.width, r.y), (r.x + r.width, r.y + r.height), (r.x, r.y + r.height)], PolyFillRule::NonZero)
+        }
+        Element::Rect(r) => Outline::from_path(&crate::painter::element_render::rect_geometry_path(r), PolyFillRule::NonZero),
+        Element::Polygon(p) => Outline::from_points(&p.points, PolyFillRule::NonZero),
+        Element::Polyline(p) => Outline::from_points(&p.points, PolyFillRule::NonZero),
+        Element::Ellipse(e) => ellipse_outline(e.cx, e.cy, e.rx, e.ry),
+        Element::Path(p) => Outline::from_path(&p.d, p.fill_rule.into()),
+        // The letters are no outline; the line under them is, for a compound.
+        Element::TextPath(tp) => Outline::from_path(&tp.d, PolyFillRule::EvenOdd),
+        Element::Live(v) => v.outline_with(resolver, visiting),
+        Element::Line(_) | Element::Text(_) | Element::Group(_) | Element::Layer(_) => nothing(),
+    }
+}
+
+/// Four curves between the top, right, bottom and left of an ellipse.
+fn ellipse_outline(cx: f64, cy: f64, rx: f64, ry: f64) -> Outline {
+    if !(rx > 0.0 && ry > 0.0) {
+        return nothing();
+    }
+    let (kx, ky) = (rx * crate::painter::element_render::ELLIPSE_KAPPA, ry * crate::painter::element_render::ELLIPSE_KAPPA);
+    let (top, right, bottom, left) = ((cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy));
+    Outline::non_zero(vec![vec![
+        Side::curve(top, (cx + kx, top.1), (right.0, cy - ky), right),
+        Side::curve(right, (right.0, cy + ky), (cx + kx, bottom.1), bottom),
+        Side::curve(bottom, (cx - kx, bottom.1), (left.0, cy + ky), left),
+        Side::curve(left, (left.0, cy - ky), (cx - kx, top.1), top),
+    ]])
+}
+
+/// Leaves as one area: one alone keeps its outline and its rule.
+pub(crate) fn united(mut leaves: Vec<Leaf>) -> Outline {
+    match leaves.len() {
+        0 => nothing(),
+        1 => leaves.remove(0).outline,
+        _ => {
+            let each: Vec<Vec<Outline>> = leaves.into_iter().map(|l| vec![l.outline]).collect();
+            region(&each, |c| c.contains(&true), Whose::All).outline()
+        }
+    }
+}
+
+/// What a compound shape makes of its operands, all at once (LIVE.md, the
+/// table of *Compound shapes*), and the same as an outline that is read
+/// even-odd. One operand gives itself; none gives nothing.
+pub(crate) fn apply_operation(op: CompoundOperation, operands: &[Vec<Leaf>]) -> (Region, Outline) {
+    let outlines: Vec<Vec<Outline>> = operands.iter().map(|o| o.iter().map(|l| l.outline.clone()).collect()).collect();
+    let any = |c: &[bool]| c.contains(&true);
+    let region = match op {
+        CompoundOperation::Union => region(&outlines, any, Whose::All),
+        CompoundOperation::Intersection => region(&outlines, |c| !c.contains(&false), Whose::All),
+        CompoundOperation::Exclude => region(&outlines, |c| c.iter().filter(|c| **c).count() % 2 == 1, Whose::All),
+        CompoundOperation::SubtractFront if operands.len() < 2 => region(&outlines, any, Whose::All),
+        CompoundOperation::SubtractFront => region(&outlines, |c| any(&c[..c.len() - 1]) && !c[c.len() - 1], Whose::All),
+    };
+    // One that is there alone stays as it was drawn, from its first point.
+    let mut there = outlines.iter().enumerate().flat_map(|(i, o)| o.iter().enumerate().map(move |(k, l)| (i, k, l)));
+    let outline = match (there.next(), there.next()) {
+        (Some((i, k, l)), None) if region.is_leaf(i, k, l) => Outline::even_odd(l.rings.clone()),
+        _ => region.outline(),
+    };
+    (region, outline)
 }
 
 /// What a compound shape's saved form means. 1: MAKE could copy its operands'
@@ -1580,148 +1493,6 @@ pub(crate) fn without_carried_transform(
         Some(back) if operands_worn.iter().all(|t| *t == Some(*front)) => Some(w.multiply(&back)),
         _ => worn,
     }
-}
-
-/// Every point of every ring through `t`.
-pub(crate) fn map_polygon_set(rings: PolygonSet, t: &Transform) -> PolygonSet {
-    rings
-        .into_iter()
-        .map(|ring| ring.into_iter().map(|(x, y)| t.apply_point(x, y)).collect())
-        .collect()
-}
-
-/// A container's region: the UNION of its members' regions, each through the
-/// member's own transform (spec's S4 §1; BOOLEAN.md "Groups"; rows 346 and
-/// 512). This used to CONCATENATE the members'
-/// rings, and a bare polygon set is read even-odd, so two overlapping members
-/// CANCELLED: a group {[0,100], [50,150]} read with [50,100] uncovered, and
-/// every boolean, compound shape, reference or transform over it inherited
-/// the hole. Folding `boolean_union` reads each member even-odd (the bare-set
-/// convention) and returns canonical rings.
-///
-/// The fold starts from the FIRST member's own set, so an empty container is
-/// empty and a one-member container is exactly its member's rings, unchanged
-/// (the container-seeded relation wraps one leaf and compares results).
-fn union_of_members(
-    children: &[Rc<Element>],
-    precision: f64,
-    resolver: &dyn ElementResolver,
-    visiting: &mut VisitSet,
-) -> PolygonSet {
-    let mut sets = children
-        .iter()
-        .map(|child| element_to_placed_polygon_set_with(child, precision, resolver, visiting));
-    let Some(first) = sets.next() else { return PolygonSet::new() };
-    sets.fold(first, |acc, s| boolean::boolean_union(&acc, &s))
-}
-
-/// Sample a circle at enough points that the max perpendicular
-/// distance between the polyline and the true arc is ≤ `precision`.
-///
-/// Error per segment on a circle of radius r is ≈ r·(1 − cos(π/n)),
-/// which for large n is ≈ r·(π/n)²/2. Solving for n:
-///
-/// ```text
-/// n ≥ π · √(r / (2 · precision))
-/// ```
-fn circle_to_ring(cx: f64, cy: f64, r: f64, precision: f64) -> Vec<(f64, f64)> {
-    let n = segments_for_arc(r, precision);
-    (0..n)
-        .map(|i| {
-            let theta = (i as f64) / (n as f64) * std::f64::consts::TAU;
-            (cx + r * theta.cos(), cy + r * theta.sin())
-        })
-        .collect()
-}
-
-/// Same formula as `circle_to_ring`, using the larger radius to pick
-/// the segment count conservatively.
-fn ellipse_to_ring(cx: f64, cy: f64, rx: f64, ry: f64, precision: f64) -> Vec<(f64, f64)> {
-    let n = segments_for_arc(rx.max(ry), precision);
-    (0..n)
-        .map(|i| {
-            let theta = (i as f64) / (n as f64) * std::f64::consts::TAU;
-            (cx + rx * theta.cos(), cy + ry * theta.sin())
-        })
-        .collect()
-}
-
-/// Segment count for sampling a circular / elliptical ring.
-///
-/// The finiteness tests are part of the guard, not decoration: `radius <= 0.0`
-/// is FALSE for NaN, so a NaN radius used to fall through to
-/// `nan.ceil().max(8.0) as usize` = 8 here while JasSwift's `radius > 0` guard
-/// is also false for NaN and returned 32 — a display-list divergence with no
-/// crash on either side. An infinite radius was worse: usize::MAX segments here
-/// and a precondition failure there. A non-finite radius is not a circle, so
-/// both ports now take the same fallback they take for a non-positive one.
-/// Risk R9, transcripts/CORPUS_CENSUS.md §7.
-fn segments_for_arc(radius: f64, precision: f64) -> usize {
-    if !(radius > 0.0) || !radius.is_finite() || !(precision > 0.0) || !precision.is_finite() {
-        return 32;
-    }
-    let approx = std::f64::consts::PI * (radius / (2.0 * precision)).sqrt();
-    approx.ceil().max(8.0) as usize
-}
-
-/// Dispatch a boolean operation across an arbitrary number of operands.
-/// Binary ops are folded left-to-right; SubtractFront consumes the
-/// last operand as the cutter and unions the remaining survivors
-/// after each one has the cutter removed, matching the semantics in
-/// BOOLEAN.md § Operand and paint rules.
-pub(crate) fn apply_operation(op: CompoundOperation, operands: &[PolygonSet]) -> PolygonSet {
-    if operands.is_empty() {
-        return PolygonSet::new();
-    }
-    match op {
-        CompoundOperation::Union => {
-            operands[1..]
-                .iter()
-                .fold(operands[0].clone(), |acc, b| boolean::boolean_union(&acc, b))
-        }
-        CompoundOperation::Intersection => {
-            operands[1..]
-                .iter()
-                .fold(operands[0].clone(), |acc, b| boolean::boolean_intersect(&acc, b))
-        }
-        CompoundOperation::SubtractFront => {
-            if operands.len() < 2 {
-                return operands[0].clone();
-            }
-            let (survivors, cutter_slice) = operands.split_at(operands.len() - 1);
-            let cutter = &cutter_slice[0];
-            survivors
-                .iter()
-                .map(|s| boolean::boolean_subtract(s, cutter))
-                .fold(PolygonSet::new(), |acc, s| boolean::boolean_union(&acc, &s))
-        }
-        CompoundOperation::Exclude => {
-            operands[1..]
-                .iter()
-                .fold(operands[0].clone(), |acc, b| boolean::boolean_exclude(&acc, b))
-        }
-    }
-}
-
-/// Tight bounding box of a polygon set. Returns `(0, 0, 0, 0)` for
-/// empty input.
-pub(crate) fn bounds_of_polygon_set(ps: &PolygonSet) -> Bounds {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for ring in ps {
-        for &(x, y) in ring {
-            if x < min_x { min_x = x; }
-            if y < min_y { min_y = y; }
-            if x > max_x { max_x = x; }
-            if y > max_y { max_y = y; }
-        }
-    }
-    if !min_x.is_finite() {
-        return (0.0, 0.0, 0.0, 0.0);
-    }
-    (min_x, min_y, max_x - min_x, max_y - min_y)
 }
 
 // ---------------------------------------------------------------------------
@@ -1834,22 +1605,24 @@ mod tests {
         }
     }
 
-    /// Risk R9 (transcripts/CORPUS_CENSUS.md §7): the two ports' guards here
-    /// were not mirror images. `radius <= 0.0` is FALSE for NaN, so a NaN radius
-    /// fell through to `nan.ceil().max(8.0) as usize` = 8 while JasSwift's
-    /// `radius > 0` guard (also false for NaN) returned 32 — a display-list
-    /// divergence with no crash on either side, which no cast fix would catch.
-    /// Twin: `R9NaNLeaksThroughGuardTests.segmentsForArcRejectsNonFiniteRadius`.
-    #[test]
-    fn segments_for_arc_rejects_non_finite_radius() {
-        assert_eq!(segments_for_arc(f64::NAN, 1.0), 32);
-        assert_eq!(segments_for_arc(f64::INFINITY, 1.0), 32);
-        assert_eq!(segments_for_arc(10.0, f64::NAN), 32);
-        assert_eq!(segments_for_arc(0.0, 1.0), 32);
-        assert_eq!(segments_for_arc(-1.0, 1.0), 32);
-        // A real radius is untouched.
-        assert_eq!(segments_for_arc(10.0, 1.0), 8);
-        assert_eq!(segments_for_arc(100.0, 0.1), 71);
+    /// The rings of an outline as corners; of straight sides their ends.
+    fn rings(o: &Outline) -> PolygonSet {
+        o.corners(1e-3)
+    }
+
+    fn rings_of(e: &Element) -> PolygonSet {
+        element_to_polygon_set(e)
+    }
+
+    fn polygon_set_box(ps: &PolygonSet) -> Bounds {
+        {
+            let (mut a, mut b) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+            for &(x, y) in ps.iter().flatten() {
+                a = (a.0.min(x), a.1.min(y));
+                b = (b.0.max(x), b.1.max(y));
+            }
+            (a.0, a.1, b.0 - a.0, b.1 - a.1)
+        }
     }
 
     /// Shoelace signed area of one ring.
@@ -1938,7 +1711,7 @@ mod tests {
             operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
             fill: None, stroke: None, common: CommonProps::default(),
         };
-        let polygons = cs.evaluate(DEFAULT_PRECISION);
+        let polygons = rings(&cs.evaluate());
         assert_eq!(polygons.len(), 1, "union of overlapping rects = 1 ring");
         let (min_x, min_y, max_x, max_y) = bbox_of_ring(&polygons[0]);
         assert!((min_x - 0.0).abs() < 1e-6, "min_x = {min_x}");
@@ -1954,7 +1727,7 @@ mod tests {
             operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
             fill: None, stroke: None, common: CommonProps::default(),
         };
-        let polygons = cs.evaluate(DEFAULT_PRECISION);
+        let polygons = rings(&cs.evaluate());
         assert_eq!(polygons.len(), 1);
         let (min_x, min_y, max_x, max_y) = bbox_of_ring(&polygons[0]);
         assert!((min_x - 5.0).abs() < 1e-6, "min_x = {min_x}");
@@ -1972,7 +1745,7 @@ mod tests {
             operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
             fill: None, stroke: None, common: CommonProps::default(),
         };
-        let polygons = cs.evaluate(DEFAULT_PRECISION);
+        let polygons = rings(&cs.evaluate());
         assert_eq!(polygons.len(), 1);
         let (min_x, _, max_x, _) = bbox_of_ring(&polygons[0]);
         assert!((min_x - 0.0).abs() < 1e-6);
@@ -1987,7 +1760,7 @@ mod tests {
             operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
             fill: None, stroke: None, common: CommonProps::default(),
         };
-        let polygons = cs.evaluate(DEFAULT_PRECISION);
+        let polygons = rings(&cs.evaluate());
         // Two non-overlapping strips.
         assert_eq!(polygons.len(), 2, "xor of partially overlapping rects = 2 rings");
     }
@@ -2020,7 +1793,7 @@ mod tests {
                     fill_gradient: None,
             stroke_gradient: None,
         });
-        let ps = element_to_polygon_set(&rect, DEFAULT_PRECISION);
+        let ps = rings_of(&rect);
         assert_eq!(ps.len(), 1);
         assert_eq!(ps[0], vec![(1.0, 2.0), (4.0, 2.0), (4.0, 6.0), (1.0, 6.0)]);
     }
@@ -2066,10 +1839,8 @@ mod tests {
         // Even-odd: a ray from inside the inner subpath crosses two
         // edges, so the middle is a HOLE. Both rings survive; net
         // filled area 400 - 100 = 300.
-        let eo = element_to_polygon_set(
-            &nested_subpath_path(FillRule::EvenOdd),
-            DEFAULT_PRECISION,
-        );
+        let eo = rings_of(
+            &nested_subpath_path(FillRule::EvenOdd));
         assert_eq!(eo.len(), 2, "even-odd keeps the hole: {:?}", eo);
         assert!((ring_area(&eo[0]).abs() - 400.0).abs() < 1e-9);
         assert!((ring_area(&eo[1]).abs() - 100.0).abs() < 1e-9);
@@ -2079,10 +1850,8 @@ mod tests {
         // so the middle is FILLED and the operand is a solid square of
         // 400. Before the carried-rule ruling this document was
         // silently reinterpreted as the donut above.
-        let nz = element_to_polygon_set(
-            &nested_subpath_path(FillRule::NonZero),
-            DEFAULT_PRECISION,
-        );
+        let nz = rings_of(
+            &nested_subpath_path(FillRule::NonZero));
         assert_eq!(nz.len(), 1, "non-zero fills the middle: {:?}", nz);
         assert!((ring_area(&nz[0]).abs() - 400.0).abs() < 1e-9);
     }
@@ -2144,7 +1913,7 @@ mod tests {
             // sits below the hole (which starts at y=5 px) and inside
             // the outer subpath.
             let operand =
-                element_to_polygon_set(elem.as_ref(), DEFAULT_PRECISION);
+                rings_of(elem.as_ref());
             let strip = vec![vec![
                 (0.0, 0.0),
                 (20.0 * S, 0.0),
@@ -2208,7 +1977,7 @@ mod tests {
             stroke: None,
             common: CommonProps::default(),
         };
-        let expanded = cs.expand(DEFAULT_PRECISION);
+        let expanded = cs.expand(&NullResolver);
         assert_eq!(expanded.len(), 1);
         let Element::Path(p) = expanded[0].as_ref() else { panic!("expected Path, got {:?}", expanded[0]) };
         assert_eq!((p.fill, p.fill_rule), (Some(red), FillRule::EvenOdd));
@@ -2217,13 +1986,13 @@ mod tests {
             let b = bbox_of_ring(r);
             (b.2 - b.0) * (b.3 - b.1)
         }).collect::<Vec<_>>();
-        assert_eq!(area(&element_to_polygon_set(&expanded[0], DEFAULT_PRECISION)), area(&cs.evaluate(DEFAULT_PRECISION)));
-        assert_eq!(area(&cs.evaluate(DEFAULT_PRECISION)), [900.0, 100.0]);
+        assert_eq!(area(&rings_of(&expanded[0])), area(&rings(&cs.evaluate())));
+        assert_eq!(area(&rings(&cs.evaluate())), [900.0, 100.0]);
     }
 
     #[test]
     fn expand_of_an_empty_compound_gives_nothing() {
-        assert!(empty_compound(CompoundOperation::Union).expand(DEFAULT_PRECISION).is_empty());
+        assert!(empty_compound(CompoundOperation::Union).expand(&NullResolver).is_empty());
     }
 
     // ── THE PRESERVATION LAW at `CompoundShape::expand` ───────────────────
@@ -2285,10 +2054,10 @@ mod tests {
             common: rich_common("cs-1"),
         };
         assert_common_is_rich(&cs.common);
-        let expanded = cs.expand(DEFAULT_PRECISION);
+        let expanded = cs.expand(&NullResolver);
         assert_eq!(expanded.len(), 1);
         // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars.
-        let mut bars: Vec<(f64, f64)> = element_to_polygon_set(&expanded[0], DEFAULT_PRECISION)
+        let mut bars: Vec<(f64, f64)> = rings_of(&expanded[0])
             .iter().map(|r| { let b = bbox_of_ring(r); (b.0, b.2) }).collect();
         bars.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(bars, [(0.0, 5.0), (10.0, 15.0)]);
@@ -2305,7 +2074,7 @@ mod tests {
             stroke: None,
             common: rich_common("cs-1"),
         };
-        let expanded = cs.expand(DEFAULT_PRECISION);
+        let expanded = cs.expand(&NullResolver);
         assert_eq!(expanded.len(), 1, "union of two overlapping rects -> 1 ring");
         // MANDATORY GEOMETRY PAIRING: the ring is the merged bar [0..15].
         match expanded[0].as_ref() {
@@ -2374,7 +2143,7 @@ mod tests {
             stroke_brush_overrides: None,
             fill_rule: crate::geometry::element::FillRule::NonZero,
         }));
-        let ps = element_to_polygon_set(&sq, DEFAULT_PRECISION);
+        let ps = rings_of(&sq);
         assert_eq!(ps.len(), 1, "closed square path → 1 ring");
         let (min_x, min_y, max_x, max_y) = bbox_of_ring(&ps[0]);
         assert!((min_x - 0.0).abs() < 1e-6);
@@ -2407,7 +2176,7 @@ mod tests {
             operands: vec![sq(0.0), sq(5.0)],
             fill: None, stroke: None, common: CommonProps::default(),
         };
-        let ps = cs.evaluate(DEFAULT_PRECISION);
+        let ps = rings(&cs.evaluate());
         // Union of two overlapping path-rects → 1 ring spanning
         // x ∈ [0, 15], y ∈ [0, 10].
         assert_eq!(ps.len(), 1);
@@ -2443,7 +2212,7 @@ mod tests {
             stroke_brush_overrides: None,
             fill_rule: crate::geometry::element::FillRule::NonZero,
         }));
-        let ps = element_to_polygon_set(&p, DEFAULT_PRECISION);
+        let ps = rings_of(&p);
         assert_eq!(ps.len(), 2, "two disjoint subpaths → 2 rings");
     }
 
@@ -2474,7 +2243,7 @@ mod tests {
             ("layer", &layer, &[25.0, 75.0, 125.0][..], &[175.0, -5.0][..]),
             ("nested group", &nested, &[25.0, 75.0, 125.0, 200.0][..], &[255.0, -5.0][..]),
         ] {
-            let ps = element_to_polygon_set(elem, DEFAULT_PRECISION);
+            let ps = rings_of(elem);
             for &x in covered {
                 assert!(point_in_polygon_set(&ps, (x, 50.0)),
                         "{label}: x = {x} is inside a member and must be covered; rings = {ps:?}");
@@ -2493,7 +2262,7 @@ mod tests {
             operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
             fill: None, stroke: None, common: CommonProps::default(),
         })));
-        let ps = element_to_polygon_set(&inner, DEFAULT_PRECISION);
+        let ps = rings_of(&inner);
         assert_eq!(ps.len(), 1, "nested compound shape evaluates to one ring");
         let (min_x, _, max_x, _) = bbox_of_ring(&ps[0]);
         assert!((min_x - 0.0).abs() < 1e-6);
@@ -2517,7 +2286,7 @@ mod tests {
         let resolver = MapResolver(map);
         let reference = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
         let mut visiting = VisitSet::new();
-        let ps = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut visiting);
+        let ps = rings(&reference.evaluate_with(&resolver, &mut visiting));
         assert_eq!(ps.len(), 1, "reference resolves to the target rect's ring");
         let (min_x, _, max_x, _) = bbox_of_ring(&ps[0]);
         assert!((min_x - 0.0).abs() < 1e-6);
@@ -2530,7 +2299,7 @@ mod tests {
     fn dangling_reference_evaluates_empty() {
         let reference = ReferenceElem::new(ElementRef("missing".into()), CommonProps::default());
         let mut visiting = VisitSet::new();
-        let ps = reference.evaluate_with(DEFAULT_PRECISION, &NullResolver, &mut visiting);
+        let ps = rings(&reference.evaluate_with(&NullResolver, &mut visiting));
         assert!(ps.is_empty(), "dangling reference evaluates to empty, never panics");
     }
 
@@ -2557,7 +2326,7 @@ mod tests {
         let mut map = std::collections::HashMap::new();
         map.insert("eye".to_string(), rc_rect(0.0, 0.0, 10.0, 10.0));
         let mut visiting = VisitSet::new();
-        let ps = recorded.evaluate_with(DEFAULT_PRECISION, &MapResolver(map), &mut visiting);
+        let ps = rings(&recorded.evaluate_with(&MapResolver(map), &mut visiting));
         assert_eq!(ps.len(), 1, "one derived output element");
         let (min_x, _, max_x, _) = bbox_of_ring(&ps[0]);
         assert!((min_x - 50.0).abs() < 1e-6 && (max_x - 60.0).abs() < 1e-6);
@@ -2566,7 +2335,7 @@ mod tests {
         let mut map2 = std::collections::HashMap::new();
         map2.insert("eye".to_string(), rc_rect(100.0, 0.0, 10.0, 10.0));
         let mut visiting2 = VisitSet::new();
-        let ps2 = recorded.evaluate_with(DEFAULT_PRECISION, &MapResolver(map2), &mut visiting2);
+        let ps2 = rings(&recorded.evaluate_with(&MapResolver(map2), &mut visiting2));
         let (min_x2, _, max_x2, _) = bbox_of_ring(&ps2[0]);
         assert!((min_x2 - 150.0).abs() < 1e-6 && (max_x2 - 160.0).abs() < 1e-6,
             "derived copy re-derived against the edited source");
@@ -2590,7 +2359,7 @@ mod tests {
         let mut map = std::collections::HashMap::new();
         map.insert("eye".to_string(), rc_rect(0.0, 0.0, 10.0, 10.0));
         let mut visiting = VisitSet::new();
-        let ps = recorded.evaluate_with(DEFAULT_PRECISION, &MapResolver(map), &mut visiting);
+        let ps = rings(&recorded.evaluate_with(&MapResolver(map), &mut visiting));
         for x in [2.5, 7.5, 12.5] {
             assert!(point_in_polygon_set(&ps, (x, 5.0)),
                     "x = {x} is inside a derived copy and must be covered; rings = {ps:?}");
@@ -2603,7 +2372,7 @@ mod tests {
         let recipe = vec![recorded_op("copy", serde_json::json!({"from": ["x"], "dx": 0.0, "dy": 0.0}))];
         let recorded = RecordedElem::new(recipe, vec![ElementRef("x".into())], CommonProps::default());
         let mut visiting = VisitSet::new();
-        let ps = recorded.evaluate_with(DEFAULT_PRECISION, &NullResolver, &mut visiting);
+        let ps = rings(&recorded.evaluate_with(&NullResolver, &mut visiting));
         assert!(ps.is_empty(), "dangling input evaluates empty, never panics");
     }
 
@@ -2717,7 +2486,7 @@ mod tests {
             CommonProps::default(),
         );
         let mut visiting = VisitSet::new();
-        let ps = ge.evaluate_with(1.0, &OneConcept, &mut visiting);
+        let ps = rings(&ge.evaluate_with(&OneConcept, &mut visiting));
         assert_eq!(ps.len(), 1, "one ring");
         assert_eq!(ps[0].len(), 4, "a square has 4 vertices");
         assert!((ps[0][0].0 - 10.0).abs() < 1e-9 && ps[0][0].1.abs() < 1e-9,
@@ -2725,7 +2494,7 @@ mod tests {
 
         // Unknown concept (NullResolver) → empty, no panic.
         let mut v2 = VisitSet::new();
-        assert!(ge.evaluate_with(1.0, &NullResolver, &mut v2).is_empty());
+        assert!(ge.evaluate_with(&NullResolver, &mut v2).is_empty());
     }
 
     #[test]
@@ -2757,7 +2526,7 @@ mod tests {
         let mut map = std::collections::HashMap::new();
         map.insert("eye".to_string(), rc_rect(0.0, 0.0, 10.0, 10.0));
         let mut visiting = VisitSet::new();
-        let ps = recorded.evaluate_with(DEFAULT_PRECISION, &MapResolver(map), &mut visiting);
+        let ps = rings(&recorded.evaluate_with(&MapResolver(map), &mut visiting));
         assert_eq!(ps.len(), 1);
         let (min_x, _, max_x, _) = bbox_of_ring(&ps[0]);
         assert!((min_x - 50.0).abs() < 1e-6 && (max_x - 60.0).abs() < 1e-6,
@@ -2798,7 +2567,7 @@ mod tests {
         let mut map = std::collections::HashMap::new();
         map.insert("eye".to_string(), rc_rect(0.0, 0.0, 10.0, 10.0));
         let mut visiting = VisitSet::new();
-        let ps = recorded.evaluate_with(DEFAULT_PRECISION, &MapResolver(map), &mut visiting);
+        let ps = rings(&recorded.evaluate_with(&MapResolver(map), &mut visiting));
         assert_eq!(ps.len(), 1);
         let (min_x, _, max_x, _) = bbox_of_ring(&ps[0]);
         assert!((min_x - 50.0).abs() < 1e-6 && (max_x - 60.0).abs() < 1e-6,
@@ -2840,7 +2609,7 @@ mod tests {
         }
         let reference = ReferenceElem::new(ElementRef("a".into()), CommonProps::default());
         let mut visiting = VisitSet::new();
-        let ps = reference.evaluate_with(DEFAULT_PRECISION, &CycleResolver, &mut visiting);
+        let ps = rings(&reference.evaluate_with(&CycleResolver, &mut visiting));
         assert!(ps.is_empty(), "reference cycle breaks to empty, no infinite recursion");
         assert!(visiting.is_empty(), "cycle-guard set is restored after evaluation");
     }
@@ -2867,7 +2636,7 @@ mod tests {
         let mut reference = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
         reference.transform = Some(Transform::scale(2.0, 2.0));
         let mut visiting = VisitSet::new();
-        let scaled = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut visiting);
+        let scaled = rings(&reference.evaluate_with(&resolver, &mut visiting));
 
         // Unscaled reference for comparison.
         let plain = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
@@ -2875,7 +2644,7 @@ mod tests {
         let mut map2 = std::collections::HashMap::new();
         map2.insert("r1".to_string(), rc_rect(0.0, 0.0, 10.0, 10.0));
         let resolver2 = MapResolver(map2);
-        let unscaled = plain.evaluate_with(DEFAULT_PRECISION, &resolver2, &mut visiting2);
+        let unscaled = rings(&plain.evaluate_with(&resolver2, &mut visiting2));
 
         assert_eq!(scaled.len(), unscaled.len(), "same ring count, just scaled");
         let (sminx, sminy, smaxx, smaxy) = bbox_of_ring(&scaled[0]);
@@ -2900,15 +2669,14 @@ mod tests {
         let reference = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
         assert!(reference.transform.is_none(), "instance transform defaults to None");
         let mut visiting = VisitSet::new();
-        let via_ref = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut visiting);
+        let via_ref = rings(&reference.evaluate_with(&resolver, &mut visiting));
         // Equal to evaluating the target rect directly.
-        let direct = element_to_polygon_set(
+        let direct = rings_of(
             &Element::Rect(crate::geometry::element::RectElem {
                 x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
                 fill: None, stroke: None, common: CommonProps::default(),
                 fill_gradient: None, stroke_gradient: None,
-            }),
-            DEFAULT_PRECISION);
+            }));
         assert_eq!(via_ref, direct,
             "None instance transform leaves the resolved geometry unchanged");
     }
@@ -2956,13 +2724,12 @@ mod tests {
         // Pull the instance out of the layer and evaluate it.
         let instance = doc.layers[0].children().unwrap().last().unwrap().clone();
         let mut visiting = VisitSet::new();
-        let resolved = element_to_polygon_set_with(
-            &instance, DEFAULT_PRECISION, &resolver, &mut visiting);
+        let resolved = rings(&united(leaves(&instance, None, &resolver, &mut visiting)));
 
         // Non-empty, and equal to evaluating the master rect directly.
         assert!(!resolved.is_empty(), "instance must resolve to the master geometry");
-        let master_ps = element_to_polygon_set(
-            &Element::Rect(master_rect), DEFAULT_PRECISION);
+        let master_ps = rings_of(
+            &Element::Rect(master_rect));
         assert_eq!(resolved, master_ps,
             "resolved instance geometry must equal the master rect's polygon set");
         assert!(visiting.is_empty(), "cycle-guard set restored after resolve");
@@ -2971,7 +2738,7 @@ mod tests {
     // --- Phase 4c: reference-geometry recompute cache ------------------------
     //
     // RUST-ONLY perf cache. No behavior change: every assertion below pins
-    // eval RESULTS against a fresh `element_to_polygon_set_with`, while
+    // eval RESULTS against a fresh reading of the target, while
     // additionally checking the cache STATE (Pure / HasRefs / absent) so the
     // caching itself is observable. The debug-assert gate inside the lookup
     // (`cached == fresh`) also fires on every Pure hit in these tests.
@@ -2995,11 +2762,8 @@ mod tests {
 
     /// Evaluate the target the cache would obtain, threading a fresh visit set
     /// so the comparison oracle is independent of cache state.
-    fn fresh_target_geom(target: &Rc<Element>, precision: f64, resolver: &dyn ElementResolver)
-        -> PolygonSet
-    {
-        let mut v = VisitSet::new();
-        element_to_polygon_set_with(target, precision, resolver, &mut v)
+    fn fresh_target_geom(target: &Rc<Element>, resolver: &dyn ElementResolver) -> PolygonSet {
+        rings(&united(leaves(target, None, resolver, &mut VisitSet::new())))
     }
 
     #[test]
@@ -3055,25 +2819,25 @@ mod tests {
         let reference = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
 
         // Before any eval: no entry.
-        assert!(recompute_cache_state_for_test("r1", DEFAULT_PRECISION).is_none());
+        assert!(recompute_cache_state_for_test("r1").is_none());
 
         let mut v1 = VisitSet::new();
-        let first = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut v1);
+        let first = rings(&reference.evaluate_with(&resolver, &mut v1));
 
         // After first eval: a Pure entry exists.
-        assert_eq!(recompute_cache_state_for_test("r1", DEFAULT_PRECISION),
+        assert_eq!(recompute_cache_state_for_test("r1"),
                    Some(CacheState::Pure));
 
         // Result equals a fresh eval of the resolved target.
         let target = resolver.resolve(&ElementRef("r1".into())).unwrap();
-        assert_eq!(first, fresh_target_geom(&target, DEFAULT_PRECISION, &resolver));
+        assert_eq!(first, fresh_target_geom(&target, &resolver));
 
         // Second eval hits the cache (gate fires: cached == fresh) and the
         // result is identical.
         let mut v2 = VisitSet::new();
-        let second = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut v2);
+        let second = rings(&reference.evaluate_with(&resolver, &mut v2));
         assert_eq!(first, second, "second eval reuses cached geometry, same result");
-        assert_eq!(recompute_cache_state_for_test("r1", DEFAULT_PRECISION),
+        assert_eq!(recompute_cache_state_for_test("r1"),
                    Some(CacheState::Pure));
     }
 
@@ -3090,10 +2854,10 @@ mod tests {
         let reference = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
 
         let mut v1 = VisitSet::new();
-        let before = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut v1);
+        let before = rings(&reference.evaluate_with(&resolver, &mut v1));
         let (_, _, bmaxx, _) = bbox_of_ring(&before[0]);
         assert!((bmaxx - 10.0).abs() < 1e-6);
-        assert_eq!(recompute_cache_state_for_test("r1", DEFAULT_PRECISION),
+        assert_eq!(recompute_cache_state_for_test("r1"),
                    Some(CacheState::Pure));
 
         // Edit: replace the target with a larger rect (a fresh Rc → new ptr)
@@ -3101,15 +2865,15 @@ mod tests {
         resolver.set("r1", rc_rect(0.0, 0.0, 40.0, 40.0));
         set_recompute_cache_generation(2);
         // The epoch bump cleared the cache.
-        assert!(recompute_cache_state_for_test("r1", DEFAULT_PRECISION).is_none());
+        assert!(recompute_cache_state_for_test("r1").is_none());
 
         let mut v2 = VisitSet::new();
-        let after = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut v2);
+        let after = rings(&reference.evaluate_with(&resolver, &mut v2));
         let (_, _, amaxx, _) = bbox_of_ring(&after[0]);
         assert!((amaxx - 40.0).abs() < 1e-6, "re-evaluated against the EDITED target");
         // And it equals a fresh eval of the new target (no stale).
         let target = resolver.resolve(&ElementRef("r1".into())).unwrap();
-        assert_eq!(after, fresh_target_geom(&target, DEFAULT_PRECISION, &resolver));
+        assert_eq!(after, fresh_target_geom(&target, &resolver));
     }
 
     #[test]
@@ -3140,9 +2904,9 @@ mod tests {
         let outer_ref = ReferenceElem::new(ElementRef("g".into()), CommonProps::default());
 
         let mut v1 = VisitSet::new();
-        let first = outer_ref.evaluate_with(DEFAULT_PRECISION, &resolver, &mut v1);
+        let first = rings(&outer_ref.evaluate_with(&resolver, &mut v1));
         // The outer target was recorded as HasRefs (NOT cached as Pure).
-        assert_eq!(recompute_cache_state_for_test("g", DEFAULT_PRECISION),
+        assert_eq!(recompute_cache_state_for_test("g"),
                    Some(CacheState::HasRefs));
         let (_, _, fmaxx, _) = bbox_of_ring(&first[0]);
         assert!((fmaxx - 10.0).abs() < 1e-6);
@@ -3153,16 +2917,16 @@ mod tests {
         resolver.set("x", rc_rect(0.0, 0.0, 30.0, 30.0));
 
         let mut v2 = VisitSet::new();
-        let second = outer_ref.evaluate_with(DEFAULT_PRECISION, &resolver, &mut v2);
+        let second = rings(&outer_ref.evaluate_with(&resolver, &mut v2));
         let (_, _, smaxx, _) = bbox_of_ring(&second[0]);
         assert!((smaxx - 30.0).abs() < 1e-6,
             "ref-containing target re-resolves: nested edit is reflected, not stale");
         // Still HasRefs, never promoted to Pure.
-        assert_eq!(recompute_cache_state_for_test("g", DEFAULT_PRECISION),
+        assert_eq!(recompute_cache_state_for_test("g"),
                    Some(CacheState::HasRefs));
         // Equals a fresh eval of the (unchanged-ptr) outer target.
         let target = resolver.resolve(&ElementRef("g".into())).unwrap();
-        assert_eq!(second, fresh_target_geom(&target, DEFAULT_PRECISION, &resolver));
+        assert_eq!(second, fresh_target_geom(&target, &resolver));
     }
 
     #[test]
@@ -3180,8 +2944,8 @@ mod tests {
         // Plain instance populates the Pure cache with UNTRANSFORMED geometry.
         let plain = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
         let mut v1 = VisitSet::new();
-        let plain_ps = plain.evaluate_with(DEFAULT_PRECISION, &resolver, &mut v1);
-        assert_eq!(recompute_cache_state_for_test("r1", DEFAULT_PRECISION),
+        let plain_ps = rings(&plain.evaluate_with(&resolver, &mut v1));
+        assert_eq!(recompute_cache_state_for_test("r1"),
                    Some(CacheState::Pure));
         let (_, _, pmaxx, pmaxy) = bbox_of_ring(&plain_ps[0]);
         assert!((pmaxx - 10.0).abs() < 1e-6 && (pmaxy - 10.0).abs() < 1e-6);
@@ -3191,18 +2955,18 @@ mod tests {
         let mut scaled = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
         scaled.transform = Some(crate::geometry::element::Transform::scale(2.0, 2.0));
         let mut v2 = VisitSet::new();
-        let scaled_ps = scaled.evaluate_with(DEFAULT_PRECISION, &resolver, &mut v2);
+        let scaled_ps = rings(&scaled.evaluate_with(&resolver, &mut v2));
         let (sminx, sminy, smaxx, smaxy) = bbox_of_ring(&scaled_ps[0]);
         assert!((sminx - 0.0).abs() < 1e-6 && (sminy - 0.0).abs() < 1e-6);
         assert!((smaxx - 20.0).abs() < 1e-6 && (smaxy - 20.0).abs() < 1e-6,
             "instance transform composes on top of the cached target geometry");
 
         // The cache still holds the UNTRANSFORMED geometry (Pure), shared.
-        assert_eq!(recompute_cache_state_for_test("r1", DEFAULT_PRECISION),
+        assert_eq!(recompute_cache_state_for_test("r1"),
                    Some(CacheState::Pure));
         // And the scaled result equals applying the transform to a fresh eval.
         let target = resolver.resolve(&ElementRef("r1".into())).unwrap();
-        let fresh = fresh_target_geom(&target, DEFAULT_PRECISION, &resolver);
+        let fresh = fresh_target_geom(&target, &resolver);
         let t = crate::geometry::element::Transform::scale(2.0, 2.0);
         let fresh_scaled: PolygonSet = fresh.into_iter()
             .map(|ring| ring.into_iter().map(|(x, y)| t.apply_point(x, y)).collect())
@@ -3211,11 +2975,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_keys_on_precision_so_two_render_passes_dont_collide() {
-        // The two render passes use different precision (fill precision vs
-        // DEFAULT_PRECISION). The cache key includes precision, so a circle
-        // target tessellated at one precision never serves a request at
-        // another precision (which would be a wrong-detail result).
+    fn a_curved_target_is_kept_as_curves_and_read_the_same_again() {
         clear_recompute_cache_for_test();
         set_recompute_cache_generation(3);
 
@@ -3226,28 +2986,14 @@ mod tests {
             fill_gradient: None, stroke_gradient: None,
         })));
         let reference = ReferenceElem::new(ElementRef("c1".into()), CommonProps::default());
-
-        let coarse = 1.0;
-        let fine = 0.01;
-
-        let mut v1 = VisitSet::new();
-        let ps_coarse = reference.evaluate_with(coarse, &resolver, &mut v1);
-        let mut v2 = VisitSet::new();
-        let ps_fine = reference.evaluate_with(fine, &resolver, &mut v2);
-
-        // Distinct precisions tessellate to distinct ring lengths — they must
-        // not have served each other from one cache slot.
-        assert_ne!(ps_coarse[0].len(), ps_fine[0].len(),
-            "different precision must produce different tessellation");
-        // Both keys are live in the cache simultaneously.
-        assert_eq!(recompute_cache_state_for_test("c1", coarse), Some(CacheState::Pure));
-        assert_eq!(recompute_cache_state_for_test("c1", fine), Some(CacheState::Pure));
-
-        // Each equals its own fresh eval.
-        let target = resolver.resolve(&ElementRef("c1".into())).unwrap();
-        assert_eq!(ps_coarse, fresh_target_geom(&target, coarse, &resolver));
-        assert_eq!(ps_fine, fresh_target_geom(&target, fine, &resolver));
+        let first = reference.evaluate_with(&resolver, &mut VisitSet::new());
+        assert_eq!(recompute_cache_state_for_test("c1"), Some(CacheState::Pure));
+        let again = reference.evaluate_with(&resolver, &mut VisitSet::new());
+        assert_eq!(first, again);
+        assert_eq!(first.sides().count(), 4, "a circle is four curves, not corners");
+        assert!(first.sides().all(|s| !s.is_straight()));
     }
+
     /// THE ABA HAZARD, MADE FALSIFIABLE.
     ///
     /// The cache validates a `Pure` entry by comparing `Rc::as_ptr(target)`
@@ -3279,9 +3025,9 @@ mod tests {
         let reference =
             ReferenceElem::new(ElementRef("m1".into()), CommonProps::default());
         let mut visiting = VisitSet::new();
-        let _ = reference.evaluate_with(DEFAULT_PRECISION, &resolver, &mut visiting);
+        let _ = rings(&reference.evaluate_with(&resolver, &mut visiting));
         assert_eq!(
-            recompute_cache_state_for_test("m1", DEFAULT_PRECISION),
+            recompute_cache_state_for_test("m1"),
             Some(CacheState::Pure),
             "the seeding evaluation must populate the entry, or this test \
              proves nothing"
@@ -3327,7 +3073,7 @@ mod tests {
     }
 
     fn corners(ps: &PolygonSet) -> (f64, f64, f64, f64) {
-        let (x, y, w, h) = bounds_of_polygon_set(ps);
+        let (x, y, w, h) = polygon_set_box(ps);
         (x, y, x + w, y + h)
     }
 
@@ -3338,7 +3084,7 @@ mod tests {
             operands: vec![rc_rect(35.0, -5.0, 10.0, 10.0), turned_rect()],
             fill: None, stroke: None, common: CommonProps::default(),
         };
-        assert_eq!(corners(&cs.evaluate(DEFAULT_PRECISION)), (35.0, 0.0, 45.0, 5.0));
+        assert_eq!(corners(&rings(&cs.evaluate())), (35.0, 0.0, 45.0, 5.0));
     }
 
     #[test]
@@ -3347,8 +3093,10 @@ mod tests {
             children: vec![turned_rect()], isolated_blending: false, knockout_group: false,
             common: CommonProps { transform: Some(quarter_turn()), ..CommonProps::default() },
         });
-        assert_eq!(corners(&element_to_polygon_set(&group, DEFAULT_PRECISION)), (30.0, 0.0, 50.0, 10.0));
-        assert_eq!(corners(&element_to_placed_polygon_set(&group, DEFAULT_PRECISION)), (40.0, 30.0, 50.0, 50.0));
+        let mut own = group.clone();
+        own.common_mut().transform = None;
+        assert_eq!(corners(&rings_of(&own)), (30.0, 0.0, 50.0, 10.0));
+        assert_eq!(corners(&rings_of(&group)), (40.0, 30.0, 50.0, 50.0));
     }
 
     #[test]
@@ -3359,7 +3107,7 @@ mod tests {
         ];
         let rec = RecordedElem::new(recipe, vec![ElementRef("eye".into())], CommonProps::default());
         let resolver = MapResolver([("eye".to_string(), turned_rect())].into());
-        let ps = rec.evaluate_with(DEFAULT_PRECISION, &resolver, &mut VisitSet::new());
+        let ps = rings(&rec.evaluate_with(&resolver, &mut VisitSet::new()));
         assert_eq!(corners(&ps), (130.0, 7.0, 150.0, 17.0));
     }
 

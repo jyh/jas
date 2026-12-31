@@ -1811,7 +1811,7 @@ mod tests {
                 r: fx::B0[0] as f32, g: fx::B0[1] as f32, b: fx::B0[2] as f32, a: 1.0,
             }));
             let mut p = Direct2DPainter::new(t.target());
-            crate::document::paint::emit_document(&mut p, doc, crate::geometry::live::DEFAULT_PRECISION);
+            crate::document::paint::emit_document(&mut p, doc);
             t.target().EndDraw(None, None).expect("EndDraw");
         }
         let buf = t.read_bgra().expect("readback");
@@ -1836,8 +1836,7 @@ mod tests {
             t.target().BeginDraw();
             t.target().Clear(Some(&D2D1_COLOR_F { r: 0.8, g: 0.8, b: 0.2, a: 0.5 }));
             let mut p = Direct2DPainter::new(t.target());
-            crate::document::paint::emit_document(&mut p, &fx::document(false, true),
-                                                  crate::geometry::live::DEFAULT_PRECISION);
+            crate::document::paint::emit_document(&mut p, &fx::document(false, true));
             let _ = t.target().EndDraw(None, None);
         }
     }

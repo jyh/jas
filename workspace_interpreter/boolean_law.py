@@ -1,6 +1,12 @@
-"""The destructive Boolean apply law — the reference interpreter's executable meaning.
+"""The destructive Boolean apply law of the reference interpreter, on polygons.
 
-Mirrors Rust's ``jas_dioxus/src/interpreter/boolean_host.rs`` (the
+The web app has kept its curves since 2026-12-30 (specification/BOOLEAN.md);
+this law still makes corners of them, as the Mac app does (BUGS.md, bug 57).
+``workspace/state.yaml`` declares two of the five options below. The precision
+and the two Simplify settings went; here they stand at their defaults unless a
+caller sets them.
+
+Written after Rust's ``jas_dioxus/src/interpreter/boolean_host.rs`` (the
 ``Destructive`` arm) and ``Controller::apply_destructive_boolean`` /
 ``apply_destructive_boolean_minting`` in
 ``jas_dioxus/src/document/controller.rs``.
@@ -23,14 +29,10 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable
 
-#: Default geometric tolerance in points (0.01 mm), matching
-#: ``workspace/state.yaml`` (``boolean_precision``) and Rust's
-#: ``BooleanOptions::default()``.
+#: Default geometric tolerance in points (0.01 mm), the Mac app's too.
 DEFAULT_PRECISION: float = 0.0283
 
-#: Default Schneider curve-fit tolerance in points, matching
-#: ``workspace/state.yaml`` (``boolean_simplify_precision``) and Rust's
-#: ``BooleanOptions::default()``.
+#: Default Schneider curve-fit tolerance in points, that of Object > Simplify.
 DEFAULT_SIMPLIFY_PRECISION: float = 0.5
 
 #: The nine destructive Boolean effect keys, mirroring Rust's

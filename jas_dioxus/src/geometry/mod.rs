@@ -1,5 +1,6 @@
 pub mod binary;
 pub mod element;
+pub mod boolean_result;
 pub mod live;
 pub mod measure;
 pub mod normalize;

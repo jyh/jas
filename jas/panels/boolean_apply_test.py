@@ -357,8 +357,12 @@ class BooleanOptionsTest(absltest.TestCase):
         with open(state_yaml) as f:
             declared = yaml.safe_load(f)["state"]
         options = BooleanOptions()
+        # The precision is no option of the shared state any more (the web app
+        # keeps its curves, 2026-12-30). This implementation still makes
+        # corners of them, with the 0.01 mm that was declared until then.
+        self.assertNotIn("boolean_precision", declared)
+        self.assertEqual(options.precision, 0.0283)
         for key, field in (
-                ("boolean_precision", "precision"),
                 ("boolean_remove_redundant_points", "remove_redundant_points"),
                 ("boolean_divide_remove_unpainted", "divide_remove_unpainted")):
             with self.subTest(key=key):

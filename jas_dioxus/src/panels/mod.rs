@@ -515,11 +515,11 @@ mod tests {
             let fx = panel_dispatch(kind, cmd, addr, &mut state);
             assert_eq!(opened(&fx), [id], "{cmd}: {fx:?}");
         }
-        state.boolean_panel.precision = 0.125;
         state.boolean_panel.remove_redundant_points = false;
+        state.boolean_panel.divide_remove_unpainted = true;
         let fx = panel_dispatch(PanelKind::Boolean, "open_boolean_options", addr, &mut state);
         let p = &fx[0]["open_dialog"]["params"];
-        assert_eq!((p["precision"].as_f64(), p["remove_redundant_points"].as_bool()), (Some(0.125), Some(false)),
+        assert_eq!((p["remove_redundant_points"].as_bool(), p["divide_remove_unpainted"].as_bool()), (Some(false), Some(true)),
                    "the params are the panel's options: {p}");
     }
 

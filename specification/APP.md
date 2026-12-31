@@ -123,7 +123,7 @@ All is kept in the browser's local storage of the site. Nothing goes to a server
 |---|---|
 | `jas_session` | `{"version": 1, "active_tab": n, "tabs": [{"filename", "key"}]}` |
 | `jas_doc:0`, `jas_doc:1` … | each document in its stored form (EXPORT.md), as base64 text |
-| `jas_app_config`, `jas_layout:…` | the arrangement of the window, with the appearance and the five Boolean options (WORKSPACE.md) |
+| `jas_app_config`, `jas_layout:…` | the arrangement of the window, with the appearance and the two Boolean options (WORKSPACE.md) |
 | `jas_preference_overrides` | preferences that differ from the YAML's (EFFECTS.md) |
 
 **When the documents are stored:** every 30 seconds, and when the page is left. All open documents are written each time, modified or not. With none open the session is taken away. A browser that crashes thus costs at most 30 seconds.
@@ -176,6 +176,7 @@ With no document the facts of `active_document` are false and 0. An item without
 - **While a text is typed,** Undo, Redo, Cut, Copy, Paste and Select All go to the text, as their keys would. Any other item works on the document (OP_LOG.md, *Gestures and live edits*).
 - **Cut** asks first when instances would lose their original (DIALOGS.md, *Questions before something is lost*).
 - **A panel of the Window menu** that is brought up is also scrolled into view in its dock.
+- **Simplify** (`menu_simplify`, the action `simplify`) stands in the Object menu between Show All and Make Instance, with a separator on each side. It can be chosen while something is selected. It opens no dialog: it works at once, with a precision of 0.5 pt (EDITING.md, *Simplify*).
 - **Tile** ends a maximised canvas and counts 36 px for a collapsed dock (WORKSPACE.md).
 
 ### Submenus of the Window menu

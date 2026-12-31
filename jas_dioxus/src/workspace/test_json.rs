@@ -7,7 +7,7 @@
 //! equivalence check.
 //!
 //! SIX decimals, not four, since 2026-08-05. `WorkspaceLayout` carries tool
-//! TOLERANCES (`boolean_options.precision`, default 0.0283pt = 0.01mm) beside
+//! TOLERANCES (`boolean_options.precision` until 2026-12-30, default 0.0283pt = 0.01mm) beside
 //! its pixel geometry, and at a 4-decimal grid this oracle could not tell a
 //! 3e-5pt tolerance from exactly zero. The workspace save path is serde and
 //! therefore lossless, so the oracle was the only lossy step in the round trip
@@ -735,7 +735,8 @@ mod tests {
     /// The workspace oracle must be able to tell apart values that a tool
     /// tolerance can actually hold.
     ///
-    /// `WorkspaceLayout` carries `boolean_options.precision`, a GEOMETRIC
+    /// `WorkspaceLayout` carried `boolean_options.precision` until the options
+    /// lost it (2026-12-30), a GEOMETRIC
     /// TOLERANCE in points whose default is 0.0283pt (0.01mm) — not a pixel
     /// coordinate. At the old 4-decimal grid this oracle could not distinguish
     /// a tolerance of 3e-5pt from a tolerance of EXACTLY ZERO, and those are

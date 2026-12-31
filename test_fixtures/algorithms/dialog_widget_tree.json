@@ -2375,6 +2375,89 @@
     ]
   },
   {
+    "name": "boolean_left_out_notice",
+    "function": "widget_tree",
+    "args": {
+      "dialog": "boolean_left_out_notice",
+      "ctx": {}
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "text",
+        "id": "boolean_left_out_notice_detail",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "type": "button",
+        "id": "boolean_left_out_notice_ok_btn",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      }
+    ]
+  },
+  {
     "name": "boolean_options",
     "function": "widget_tree",
     "args": {
@@ -2417,112 +2500,6 @@
         "type": "col",
         "id": "",
         "kind": "col",
-        "col": 4,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          0,
-          0,
-          0
-        ],
-        "type": "text",
-        "id": "",
-        "kind": "text",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "font_size"
-        ]
-      },
-      {
-        "path": [
-          0,
-          1
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 5,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          0,
-          1,
-          0
-        ],
-        "type": "number_input",
-        "id": "bo_precision_input",
-        "kind": "number_input",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [
-          "value"
-        ],
-        "style": []
-      },
-      {
-        "path": [
-          0,
-          2
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 3,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          0,
-          2,
-          0
-        ],
-        "type": "text",
-        "id": "",
-        "kind": "text",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "font_size"
-        ]
-      },
-      {
-        "path": [
-          1
-        ],
-        "type": "row",
-        "id": "",
-        "kind": "row",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          1,
-          0
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
         "col": 12,
         "visible": true,
         "dyn_visible": false,
@@ -2531,7 +2508,7 @@
       },
       {
         "path": [
-          1,
+          0,
           0,
           0
         ],
@@ -2548,7 +2525,7 @@
       },
       {
         "path": [
-          2
+          1
         ],
         "type": "row",
         "id": "",
@@ -2561,7 +2538,7 @@
       },
       {
         "path": [
-          2,
+          1,
           0
         ],
         "type": "col",
@@ -2575,7 +2552,7 @@
       },
       {
         "path": [
-          2,
+          1,
           0,
           0
         ],
@@ -2592,157 +2569,7 @@
       },
       {
         "path": [
-          3
-        ],
-        "type": "row",
-        "id": "",
-        "kind": "row",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          3,
-          0
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 12,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          3,
-          0,
-          0
-        ],
-        "type": "toggle",
-        "id": "bo_apply_simplify_after_op",
-        "kind": "toggle",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [
-          "checked"
-        ],
-        "style": []
-      },
-      {
-        "path": [
-          4
-        ],
-        "type": "row",
-        "id": "",
-        "kind": "row",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          4,
-          0
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 4,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          4,
-          0,
-          0
-        ],
-        "type": "text",
-        "id": "",
-        "kind": "text",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "font_size"
-        ]
-      },
-      {
-        "path": [
-          4,
-          1
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 5,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          4,
-          1,
-          0
-        ],
-        "type": "number_input",
-        "id": "bo_simplify_precision_input",
-        "kind": "number_input",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [
-          "value"
-        ],
-        "style": []
-      },
-      {
-        "path": [
-          4,
           2
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 3,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          4,
-          2,
-          0
-        ],
-        "type": "text",
-        "id": "",
-        "kind": "text",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "font_size"
-        ]
-      },
-      {
-        "path": [
-          5
         ],
         "type": "container",
         "id": "",
@@ -2758,7 +2585,7 @@
       },
       {
         "path": [
-          5,
+          2,
           0
         ],
         "type": "spacer",
@@ -2774,7 +2601,7 @@
       },
       {
         "path": [
-          5,
+          2,
           1
         ],
         "type": "button",
@@ -2788,7 +2615,7 @@
       },
       {
         "path": [
-          5,
+          2,
           2
         ],
         "type": "button",

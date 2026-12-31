@@ -266,7 +266,7 @@ Inside a container each child's box is mapped and boxed on its own way up, as in
 
 - **reference:** the original's geometric box through the original's own transform, then `instance_transform`;
 - **transformed:** the child's through its own transform, then `matrix`;
-- **compound, recorded, generated:** the box of the result's rings.
+- **compound, recorded, generated:** the box of the result's outline (LIVE.md), its curves as in *The box of a path*.
 
 Here a child that shows nothing (an empty group, a reference without a target) does **not** count. An element that itself shows nothing has the box 0, 0, 0, 0 before its transforms, so it lies as a point where its transforms put the origin.
 
@@ -309,7 +309,7 @@ A gradient stands beside the solid paint, not in its place: `fill_gradient` is p
 
 Stops have `location`, `opacity` and `midpoint_to_next` 0–100; the midpoint is a part of the way to the next stop, 50 being the middle.
 
-**Where a radial gradient lies.** On a box x, y, w, h of the element, which is the geometric box for rect, ellipse, polyline and polygon and the painted box for path and line: the centre is (x + w·`center_x`, y + h·`center_y`). The focus uses `focus_x`, `focus_y` in the same way, and is the centre when they are missing. The first half axis is max(w, h)/2 · `radius`/100, turned by `angle` degrees **counter-clockwise** on the screen; the second is the first times `aspect_ratio`/100. Both factors are at least 0.0001. How gradients are painted is in CANVAS.md.
+**Where a radial gradient lies.** On a box x, y, w, h of the element, which is the geometric box for rect, ellipse, polyline and polygon and the painted box for path and line: the centre is (x + w·`center_x`, y + h·`center_y`). The focus uses `focus_x`, `focus_y` in the same way; for each of the two that is missing, `center_x` or `center_y` takes its place, the other still counts. The first half axis is max(w, h)/2 · `radius`/100, turned by `angle` degrees **counter-clockwise** on the screen; the second is the first times `aspect_ratio`/100. Both factors are at least 0.0001. How gradients are painted is in CANVAS.md.
 
 **An older form.** A radial gradient whose `aspect_ratio` is not 100 and which has no `radius` means: `radius` = that `aspect_ratio`, `aspect_ratio` 100, `angle` 0.
 

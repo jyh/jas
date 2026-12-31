@@ -2,16 +2,15 @@
 //!
 //! Before this module the web handled these keys in `renderer.rs`, through
 //! three `AppState` functions, so the engine refused every Boolean button
-//! with `UnknownEffect`. The functions read nothing but the model and five
+//! with `UnknownEffect`. The functions read nothing but the model and the
 //! option fields, which the engine store already holds as `state.boolean_*`.
 //! So they are EXTRACTED here. The web's `AppState` functions call [`run`]
 //! with the options of its own panel mirror, and the engine's `EngineHost`
 //! calls it with [`options_from_store`].
 //!
 //! ⛔ S7: [`run`] NEVER BRACKETS. Its `Controller` callees self-bracket when
-//! no transaction is open and JOIN one that is. So the web keeps its own
-//! `with_txn` (one undo step for the op plus its optional simplify), and on
-//! the engine path the batch's `snapshot` owns the step.
+//! no transaction is open and JOIN one that is, so on the engine path the
+//! batch's `snapshot` owns the step.
 //!
 //! Not here: the panel MENU's four keys (make, release, repeat, reset) and
 //! `open_boolean_options`, which no button reaches (census 2b-iii §3a). The
@@ -22,6 +21,7 @@
 use serde_json::Value;
 
 use crate::document::controller::{BooleanOptions, Controller};
+pub use crate::document::boolean_ops::Told;
 use crate::document::model::Model;
 use crate::geometry::live::CompoundOperation;
 
@@ -69,42 +69,49 @@ impl BooleanKey {
     }
 }
 
-/// The five Boolean Options, as the engine store holds them (`state.boolean_*`,
+/// The two Boolean Options, as the engine store holds them (`state.boolean_*`,
 /// seeded from the bundle). An absent or mistyped key takes the default, which
 /// is the bundle's default.
 pub fn options_from_store(store: &StateStore) -> BooleanOptions {
-    let d = BooleanOptions::default();
-    let num = |k: &str, dv: f64| store.get(k).as_f64().unwrap_or(dv);
-    let flag = |k: &str, dv: bool| match store.get(k) {
-        Value::Bool(b) => *b,
-        _ => dv,
-    };
+    let flag = |k: &str| matches!(store.get(k), Value::Bool(true));
     BooleanOptions {
-        precision: num("boolean_precision", d.precision),
-        remove_redundant_points: flag("boolean_remove_redundant_points", d.remove_redundant_points),
-        divide_remove_unpainted: flag("boolean_divide_remove_unpainted", d.divide_remove_unpainted),
-        apply_simplify_after_op: flag("boolean_apply_simplify_after_op", d.apply_simplify_after_op),
-        simplify_precision: num("boolean_simplify_precision", d.simplify_precision),
+        remove_redundant_points: flag("boolean_remove_redundant_points"),
+        divide_remove_unpainted: flag("boolean_divide_remove_unpainted"),
     }
 }
 
 /// Run `key` on the model's selection. Returns false for a key this module
 /// does not host. Never opens or closes a transaction (S7).
 pub fn run(model: &mut Model, key: &str, options: &BooleanOptions) -> bool {
-    match BooleanKey::from_key(key) {
-        Some(BooleanKey::Destructive(op)) => {
-            Controller::apply_destructive_boolean(model, op, options);
-            // Post-op auto-simplify: the same path as Object > Simplify, on
-            // the op's output, which the op leaves selected.
-            if options.apply_simplify_after_op {
-                Controller::simplify_selection(model, options.simplify_precision);
-            }
-        }
+    run_and_tell(model, key, options).0
+}
+
+/// [`run`], and what the artist is told about it (DIALOGS.md, *Notices*).
+pub fn run_and_tell(model: &mut Model, key: &str, options: &BooleanOptions) -> (bool, Option<Told>) {
+    let told = match BooleanKey::from_key(key) {
+        Some(BooleanKey::Destructive(op)) => Controller::apply_destructive_boolean(model, op, options),
         Some(BooleanKey::Compound(op)) => Controller::make_compound_shape_with_op(model, op),
-        Some(BooleanKey::Expand) => Controller::expand_compound_shape(model),
-        None => return false,
+        Some(BooleanKey::Expand) => {
+            Controller::expand_compound_shape(model);
+            None
+        }
+        None => return (false, None),
+    };
+    (true, told)
+}
+
+/// The dialog that tells it: `workspace/dialogs/boolean_left_out_notice.yaml`,
+/// where the words are.
+pub const NOTICE: &str = "boolean_left_out_notice";
+
+/// Open the notice in the engine's store.
+pub fn tell(store: &mut StateStore, model: &mut Model, told: Option<Told>) {
+    let Some(told) = told else { return };
+    let Some(ws) = super::workspace::Workspace::load() else { return };
+    if let Some(dialog) = ws.dialog(NOTICE) {
+        let params = told.params().into_iter().collect();
+        super::effects::open_dialog_in(NOTICE, dialog, Some(params), None, &Value::Null, store, Some(model));
     }
-    true
 }
 
 /// Expand's predicate, `active_document.selection_has_compound_shape`: is any
@@ -187,39 +194,39 @@ mod tests {
     }
 
     #[test]
-    fn options_come_from_the_stores_five_keys_and_fall_back_to_the_defaults() {
+    fn options_come_from_the_stores_two_keys_and_fall_back_to_the_defaults() {
         assert_eq!(options_from_store(&StateStore::new()), BooleanOptions::default());
         let mut s = StateStore::new();
-        s.set("boolean_precision", json!(0.5));
-        s.set("boolean_remove_redundant_points", json!(true));
+        s.set("boolean_remove_redundant_points", json!(false));
         s.set("boolean_divide_remove_unpainted", json!(true));
+        assert_eq!(options_from_store(&s),
+                   BooleanOptions { remove_redundant_points: false, divide_remove_unpainted: true });
+    }
+
+    /// The three keys that went change nothing, whatever an old store holds.
+    #[test]
+    fn the_keys_that_went_are_not_read() {
+        let mut s = StateStore::new();
+        s.set("boolean_precision", json!(5.0));
         s.set("boolean_apply_simplify_after_op", json!(true));
-        s.set("boolean_simplify_precision", json!(2));
-        let o = options_from_store(&s);
-        assert_eq!(o, BooleanOptions { precision: 0.5, remove_redundant_points: true,
-                                       divide_remove_unpainted: true,
-                                       apply_simplify_after_op: true, simplify_precision: 2.0 });
+        s.set("boolean_simplify_precision", json!(5.0));
+        assert_eq!(options_from_store(&s), BooleanOptions::default());
     }
 
     /// THE ORACLE: the web's own path, `Controller::apply_destructive_boolean`
-    /// on a clone, then `simplify_selection` when the flag is set. Ids blanked.
+    /// on a clone. Ids blanked.
     #[test]
-    fn a_destructive_key_equals_the_controller_path_with_and_without_simplify() {
-        for simplify in [false, true] {
-            let opts = BooleanOptions { apply_simplify_after_op: simplify, ..Default::default() };
-            for op in ["union", "intersection", "divide"] {
-                let mut m = overlapping();
-                let mut oracle = overlapping();
-                assert!(run(&mut m, &format!("boolean_{op}"), &opts));
-                oracle.with_txn(|o| {
-                    Controller::apply_destructive_boolean(o, op, &opts);
-                    if simplify {
-                        Controller::simplify_selection(o, opts.simplify_precision);
-                    }
-                });
-                assert_eq!(shape(&m), shape(&oracle), "{op} simplify={simplify}");
-                assert_ne!(shape(&m), shape(&overlapping()), "{op}: nothing happened");
-            }
+    fn a_destructive_key_equals_the_controller_path() {
+        let opts = BooleanOptions::default();
+        for op in ["union", "intersection", "divide"] {
+            let mut m = overlapping();
+            let mut oracle = overlapping();
+            assert!(run(&mut m, &format!("boolean_{op}"), &opts));
+            oracle.with_txn(|o| {
+                Controller::apply_destructive_boolean(o, op, &opts);
+            });
+            assert_eq!(shape(&m), shape(&oracle), "{op}");
+            assert_ne!(shape(&m), shape(&overlapping()), "{op}: nothing happened");
         }
     }
 
@@ -284,5 +291,30 @@ mod tests {
         let before = shape(&m);
         assert!(!run(&mut m, "boolean_nope", &BooleanOptions::default()));
         assert_eq!(shape(&m), before);
+    }
+
+    /// Every sentence of DIALOGS.md, *Notices*, as the YAML makes it of what
+    /// the operation tells.
+    #[test]
+    fn the_notice_says_what_the_page_says() {
+        for (told, sentence) in [
+            (Told::CannotCut("text"), "Nothing was changed: a text cannot cut."),
+            (Told::CannotCut("line"), "Nothing was changed: a line cannot cut."),
+            (Told::CannotCut("locked"), "Nothing was changed: a locked element cannot be used up."),
+            (Told::CannotCut("nothing"), "Nothing was changed: an element that shows nothing cannot cut."),
+            (Told::Texts(1), "A text cannot be joined or cut. It was left as it was."),
+            (Told::Texts(3), "Texts cannot be joined or cut. They were left as they were."),
+            (Told::Lines(1), "A line cannot be part of a compound shape. It was left as it was."),
+            (Told::Lines(2), "Lines cannot be part of a compound shape. They were left as they were."),
+        ] {
+            let (mut store, mut m) = (StateStore::new(), overlapping());
+            tell(&mut store, &mut m, Some(told));
+            assert_eq!(store.dialog_id(), Some(NOTICE));
+            assert_eq!(store.get_dialog("detail"), &json!(sentence));
+            assert!(!m.can_undo(), "the notice is no undo step");
+        }
+        let (mut store, mut m) = (StateStore::new(), overlapping());
+        tell(&mut store, &mut m, None);
+        assert_eq!(store.dialog_id(), None);
     }
 }

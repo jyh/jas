@@ -2362,10 +2362,10 @@ pub fn resolved_bounds_with(
         return resolved_bounds_with(&t.child, resolver, leaf)
             .map(|own| aabb_through(own, &t.child_to_wrapper()));
     }
-    if let Some(rings) = super::live::resolved_rings(elem, resolver) {
-        // A resolver-backed kind: its box is its resolved rings', and nothing
-        // at all when those rings are empty.
-        return super::live::rings_bbox(&rings);
+    if let Some(outline) = super::live::resolved_outline(elem, resolver) {
+        // A resolver-backed kind: its box is its outline's, and nothing at all
+        // when that is empty.
+        return super::live::outline_box(&outline);
     }
     match elem {
         Element::Group(g) => resolved_children_bounds(&g.children, resolver, leaf),
@@ -3995,15 +3995,10 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
         }
         Element::Live(LiveVariant::CompoundShape(cs)) => {
             let mut visiting = super::live::VisitSet::new();
-            let rings = cs.evaluate_with(
-                crate::document::id_index::installed_precision(),
-                &crate::document::id_index::InstalledResolver,
-                &mut visiting,
-            );
-            if rings.is_empty() {
-                NOTHING
-            } else {
-                round(super::live::bounds_of_polygon_set(&rings), stroke_reach(cs.stroke.as_ref(), 0.0))
+            let outline = cs.evaluate_with(&crate::document::id_index::InstalledResolver, &mut visiting);
+            match super::live::outline_box(&outline) {
+                Some(b) => round(b, stroke_reach(cs.stroke.as_ref(), 0.0)),
+                None => NOTHING,
             }
         }
         Element::Live(_) => return None,

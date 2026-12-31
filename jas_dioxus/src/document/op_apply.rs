@@ -5289,7 +5289,7 @@ mod scale_wrap_corpus_tests {
                         .map(|n| n.as_f64().expect("bbox num"))
                         .collect();
                     if let Some(Element::Live(LiveVariant::Reference(copy))) = doc.get_element(&p) {
-                        let rings = copy.evaluate_with(0.1, &resolver, &mut VisitSet::new());
+                        let rings = copy.evaluate_with(&resolver, &mut VisitSet::new()).anchors();
                         let mut min_x = f64::INFINITY;
                         let mut min_y = f64::INFINITY;
                         let mut max_x = f64::NEG_INFINITY;

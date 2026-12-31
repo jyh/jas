@@ -139,36 +139,29 @@ fn trace_element_path(ctx: &mut OverlayCtx, elem: &Element) {
         Element::Polyline(e) => poly(ctx, &e.points, false),
         Element::Polygon(e) => poly(ctx, &e.points, true),
         Element::Path(e) => {
-            for cmd in &e.d {
-                match *cmd {
-                    PathCommand::MoveTo { x, y } => ctx.move_to(x, y),
-                    PathCommand::LineTo { x, y } => ctx.line_to(x, y),
-                    PathCommand::CurveTo { x1, y1, x2, y2, x, y } =>
-                        ctx.bezier_curve_to(x1, y1, x2, y2, x, y),
-                    PathCommand::QuadTo { x1, y1, x, y } => ctx.quadratic_curve_to(x1, y1, x, y),
-                    PathCommand::ClosePath => ctx.close_path(),
-                    PathCommand::SmoothCurveTo { x, y, .. }
-                    | PathCommand::SmoothQuadTo { x, y }
-                    | PathCommand::ArcTo { x, y, .. } => ctx.line_to(x, y),
-                }
-            }
+            path(ctx, &e.d);
         }
         Element::Text(_) | Element::TextPath(_) | Element::Group(_) | Element::Layer(_) => {}
         Element::Live(v) => {
-            use crate::geometry::live::{LiveVariant, VisitSet, DEFAULT_PRECISION};
-            let r = crate::document::id_index::InstalledResolver;
-            let mut visiting = VisitSet::new();
-            let ps = match v {
-                LiveVariant::CompoundShape(cs) => cs.evaluate_with(DEFAULT_PRECISION, &r, &mut visiting),
-                LiveVariant::Reference(x) => x.evaluate_with(DEFAULT_PRECISION, &r, &mut visiting),
-                LiveVariant::Recorded(x) => x.evaluate_with(DEFAULT_PRECISION, &r, &mut visiting),
-                LiveVariant::Generated(x) => x.evaluate_with(DEFAULT_PRECISION, &r, &mut visiting),
-                LiveVariant::Transformed(x) => x.evaluate_with(DEFAULT_PRECISION, &r, &mut visiting),
-            };
-            for ring in &ps {
-                if ring.len() < 2 { continue; }
-                poly(ctx, ring, true);
-            }
+            let mut visiting = crate::geometry::live::VisitSet::new();
+            let outline = v.outline_with(&crate::document::id_index::InstalledResolver, &mut visiting);
+            path(ctx, &outline.to_path());
+        }
+    }
+}
+
+fn path(ctx: &mut OverlayCtx, d: &[PathCommand]) {
+    for cmd in d {
+        match *cmd {
+            PathCommand::MoveTo { x, y } => ctx.move_to(x, y),
+            PathCommand::LineTo { x, y } => ctx.line_to(x, y),
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } =>
+                ctx.bezier_curve_to(x1, y1, x2, y2, x, y),
+            PathCommand::QuadTo { x1, y1, x, y } => ctx.quadratic_curve_to(x1, y1, x, y),
+            PathCommand::ClosePath => ctx.close_path(),
+            PathCommand::SmoothCurveTo { x, y, .. }
+            | PathCommand::SmoothQuadTo { x, y }
+            | PathCommand::ArcTo { x, y, .. } => ctx.line_to(x, y),
         }
     }
 }

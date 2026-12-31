@@ -21,9 +21,9 @@ An entry whose element is gone is passed over, except where told below.
 
 **A locked element is not changed.** The maintainer ruled on 2026-07-28 that locked means immutable: no operation changes an element that is locked, itself or by what it stands in, even when it has come into the selection. The ruling names deleting; moving, by drag and by the arrow keys too; grouping and ungrouping; the boolean operations; giving a fill, a stroke or a brush; dragging an anchor; and Align.
 
-> **Not so yet (ruled 2026-07-28).** Clicks, marquees and Select All pass over what is locked, but most edits do not ask for the lock. A locked element that is chosen by its square in the Layers panel is painted and deleted like any other, also in a locked layer.
+> **Not so yet (ruled 2026-07-28).** Clicks, marquees and Select All pass over what is locked, but most edits do not ask for the lock. A locked element that is chosen by its square in the Layers panel is painted and deleted like any other, also in a locked layer. The boolean operations do ask (BOOLEAN.md).
 
-**What the ruling leaves open.** It does not say where the lock is asked: in each edit by itself, or once, at the place through which every change of the document goes. It does not say what an edit does when only some of the selected elements are locked, nor what becomes of a locked member of a group that is itself free. And it does not name taking a lock off, showing and hiding, renaming, choosing in the Layers panel, or dragging and duplicating rows there. These work on locked elements too, as LAYERS.md tells. An artboard that is dragged takes the locked elements on it along (TOOLS.md, *Dragging*).
+**What the ruling leaves open.** It does not say where the lock is asked: in each edit by itself, or once, at the place through which every change of the document goes. It does not say what an edit does when only some of the selected elements are locked (the boolean operations go on without them), nor what becomes of a locked member of a group that is itself free. And it does not name taking a lock off, showing and hiding, renaming, choosing in the Layers panel, or dragging and duplicating rows there. These work on locked elements too, as LAYERS.md tells. An artboard that is dragged takes the locked elements on it along (TOOLS.md, *Dragging*).
 
 ## Moving
 
@@ -161,26 +161,34 @@ Paint reaches every leaf under a selected element through groups and layers (DOC
 
 ## Simplify
 
-Simplify redraws straight pieces as few cubic curves. It works on **selected polygons and paths themselves**; what lies in a selected group, polylines and all else stay. `precision` is a length in the element's own coordinates.
+Simplify redraws straight pieces as few cubic curves, which turns an outline of many small corners into a smooth one. **It is the item Simplify of the Object menu** (APP.md) and works with a precision of 0.5 pt; the operation `simplify` takes any (OP_LOG.md). It is one undo step, and none when nothing changes. No other command simplifies by itself.
 
-**A polygon** becomes a path of one closed run, with `fill_rule` `nonzero`, its paint, gradients and common fields. **A path** keeps its `fill_rule`, gradients, width points and brush and is read command by command:
+> **Not so yet (bug 57).** The Mac app does not show the item. The operation it has loses the beginning of a path that starts with a curve.
 
-- `M` starts a new run of points, `L` adds one, `Z` closes the run.
-- Any other command first ends the run as an open one, then is copied unchanged.
-- **A run of fewer than two points is dropped.** So an `M` directly before a curve is lost, and the first `L` after a curve or a `Z` begins a new piece at its own end.
+It works on **selected polygons and paths themselves**; what lies in a selected group, polylines and all else stay. `precision` is measured in the element's own coordinates, as *Fitting cubics to a stretch* tells.
 
-*Example.* `M0,0 L10,0.1 L20,0 C30,0 40,10 40,20 L40,30 L40,50`: the result, whatever the first part is fitted to, ends `… C30,0 40,10 40,20 M40,30 L40,50`; the piece from 40,20 to 40,30 is gone.
+**A polygon** becomes a path of one closed run, with `fill_rule` `nonzero`, its paint, gradients and common fields.
 
-When nothing is left the element is unchanged.
+**A path** keeps its `fill_rule`, gradients, width points and brush, and **every curve in it stays as it is.** Only its straight stretches are redrawn:
+
+- **A piece is closed here when it has a `Z`,** and only then, also when its last side comes back to the `M`.
+- **A closed piece of straight sides only** is one closed run. When its last `L` comes back to the `M`, that point counts once.
+- **In every other piece** the `M` stays where it is, a `Z` stays, and each stretch of straight sides between two curves, or between a curve and an end of the piece, is an open run. Its points are the anchor where it begins (the `M` or the end of a curve) and the ends of its `L`. In a closed piece the straight side from the last anchor back to the `M` belongs to the last run; a run never goes on over the `M`. When in a closed piece the last `L` comes back to the `M` already, that point counts once.
+- Each run is fitted as below, and what comes out takes its place. A run of one side stays as it is. **A piece in which no run gives a curve keeps its commands as they are**; when that is so with all of them, nothing has changed.
+- Whether a straight side back to the `M` is drawn by the `Z` alone or by an `L` before it is free.
+- `C`, `Q`, `S`, `T` and `A` are copied as they are.
+- An `M` with nothing after it, or only a `Z`, stays.
+
+*Examples.* `M0,0 C10,0 20,10 20,20 L20,40 L0,40 Z` stays as it is: the points of its run, 20,20 20,40 0,40 0,0, are all ends or corners. Of `M0,0 L10,0.1 L20,0 C30,0 40,10 40,20 L40,30 L40,50` the first two sides become `C`, all else stays: `M0,0 C… 20,0 C30,0 40,10 40,20 C40,30 40,40 40,50`. (The two sides from 40,20 lie in one line and become one curve that is straight.)
 
 ### Fitting one run
 
 1. Two points: `M`, `L`, and `Z` if it is closed.
 2. **Corners** are the points where the direction turns by more than 30° (the dot product of the unit directions in and out is below cos 30°). **A point whose neighbour lies nearer than 10⁻¹² is no corner**, whatever the direction does there. The ends of an open run are no corners.
 3. The run is cut at its corners. An open run goes from its first point through the corners to its last; a closed one from its first corner round to that corner again; a closed one without corners from its first point round to it again.
-4. Each stretch of two points becomes an `L`; a longer one is fitted with cubics as below. A closed run ends with `Z`, after it has come back to its first point.
+4. Each stretch of two points becomes an `L`; a longer one is fitted with cubics as below. A closed run ends with `Z`, after it has come back to its first point. An open run is written without its first point where a curve or the `M` has brought the piece there already.
 
-*Examples.* The square 0,0 10,0 10,10 0,10 becomes `M0,0 L10,0 L10,10 L0,10 L0,0 Z`. With one more point 5,0 in the first side, that side becomes `C3.333333,0 6.666667,0 10,0`. **The same square as a path that repeats its first point**, `M0,0 L10,0 L10,10 L0,10 L0,0 Z`, has no corner at 0,0, begins at its first corner and is bent there: `M10,0 L10,10 L0,10 C0,−3.333333 −3.333333,0 10,0 Z`.
+*Examples.* The square 0,0 10,0 10,10 0,10 becomes `M0,0 L10,0 L10,10 L0,10 L0,0 Z`. With one more point 5,0 in the first side, that side becomes `C3.333333,0 6.666667,0 10,0`. The same square as a path that repeats its first point, `M0,0 L10,0 L10,10 L0,10 L0,0 Z`, stays as it is, so a second Simplify does nothing.
 
 ### Fitting cubics to a stretch
 
@@ -188,8 +196,8 @@ Points d₀ … dₙ. The end tangents are t₁ = unit(d₁ − d₀) and t₂ =
 
 1. **Two points:** one cubic with handles d₀ + t₁·s/3 and dₙ + t₂·s/3, s being the distance.
 2. **Parameters:** uᵢ = length along the points up to dᵢ, divided by the whole length. If all points lie on one another, the stretch is one cubic with all its points there.
-3. **Handles:** with B₀ = (1−u)³, B₁ = 3u(1−u)², B₂ = 3u²(1−u), B₃ = u³ for each point, A₁ = t₁B₁, A₂ = t₂B₂ and r = d − d₀(B₀+B₁) − dₙ(B₂+B₃), sum over all points c₀₀ = A₁·A₁, c₀₁ = A₁·A₂, c₁₁ = A₂·A₂, x₀ = A₁·r, x₁ = A₂·r. Then det = c₀₀c₁₁ − c₀₁², α₁ = (x₀c₁₁ − x₁c₀₁)/det, α₂ = (c₀₀x₁ − c₀₁x₀)/det; both 0 when det is 0. If either is below 10⁻⁶·s, with s the distance from d₀ to dₙ, both are s/3. The handles are d₀ + t₁α₁ and dₙ + t₂α₂.
-4. **Error:** the greatest **squared** distance between an inner point dᵢ and the curve at uᵢ. Of equal ones the last counts.
+3. **Handles:** with B₀ = (1−u)³, B₁ = 3u(1−u)², B₂ = 3u²(1−u), B₃ = u³ for each point, A₁ = t₁B₁, A₂ = t₂B₂ and r = d − d₀(B₀+B₁) − dₙ(B₂+B₃), sum over all points c₀₀ = A₁·A₁, c₀₁ = A₁·A₂, c₁₁ = A₂·A₂, x₀ = A₁·r, x₁ = A₂·r. Then det = c₀₀c₁₁ − c₀₁², α₁ = (x₀c₁₁ − x₁c₀₁)/det, α₂ = (c₀₀x₁ − c₀₁x₀)/det; both 0 when |det| is not above 10⁻¹²·c₀₀c₁₁. (For three points in one line it would be 0 but for the last digits, and dividing by them can throw a handle far beyond the end. The drawing tools keep their own rule: TOOLS_DRAWING.md, *Curve fitting*.) If either is below 10⁻⁶·s, with s the distance from d₀ to dₙ, both are s/3. The handles are d₀ + t₁α₁ and dₙ + t₂α₂.
+4. **Error:** the greatest **squared** distance between an inner point dᵢ and the curve at uᵢ. Of equal ones the last counts; where two differ by less than a billionth of the greater, either may be taken.
 5. Error below `precision` (not squared): the cubic is taken.
 6. Else, if the error is below `precision`²: up to four times, improve each u by u − ((q−d)·q′)/(q′·q′ + (q−d)·q″), where q is the curve at u; do steps 3 and 4 again; take the cubic as soon as the error is below `precision`.
 7. Else cut at the worst point dₘ. The tangent there is t = unit((dₘ₋₁ − dₘ) + (dₘ − dₘ₊₁)). The left part is fitted with t₁ and t, the right part with −t and t₂.

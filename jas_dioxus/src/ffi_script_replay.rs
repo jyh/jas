@@ -434,7 +434,9 @@ fn every_input_script_replays_through_the_engine_to_its_expected_read_back() {
     let mut wrong = vec![];
     for f in &files {
         let script: Value = serde_json::from_str(&read(&format!("input_scripts/{f}"))).unwrap();
-        let expected = read(&format!("input_scripts/{}", script["expected_json"].as_str().unwrap()));
+        // What an app answers whose booleans keep the anchors as they were given.
+        let expected = script.get("expected_json_curves").unwrap_or(&script["expected_json"]);
+        let expected = read(&format!("input_scripts/{}", expected.as_str().unwrap()));
         match corpus_read_back(&script)
             .and_then(|got| set_aside_the_opens_artboard(&got, expected.trim()))
             .and_then(|got| accept_minted_ids(&got, expected.trim())) {

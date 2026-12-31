@@ -3,9 +3,8 @@
 //!
 //! ⭐ WHY THIS EXISTS, AND IT IS NOT "TIDINESS". `canvas::render::render()` is
 //! the web walk's document entry, and its very first act is to install the
-//! render-scoped paint context (`install_ref_index(id_index.clone(),
-//! precision)`) so that every by-id reference underneath it resolves. The
-//! native walk's document entry — `ffi_paint::paint_document_into`, the Windows
+//! render-scoped paint context (`install_ref_index(id_index.clone())`) so
+//! that every by-id reference underneath it resolves. The native walk's document entry — `ffi_paint::paint_document_into`, the Windows
 //! app's ONLY renderer — installed nothing and looped `emit_element` over the
 //! layers directly.
 //!
@@ -42,12 +41,6 @@ use crate::painter::Painter;
 /// Paint every layer of `doc` through [`emit_element`], with this document's
 /// paint context installed for the duration.
 ///
-/// `precision` is the tessellation tolerance live geometry evaluates at — the
-/// same ambient input `canvas::render` threads from the Boolean panel. It is a
-/// PARAMETER rather than a constant chosen here so that a host which acquires a
-/// precision control later passes it, and so that a host which has none names
-/// the default at its own call site instead of inheriting it silently.
-///
 /// ⚠️ THE INDEX IS REBUILT, NOT BORROWED, and that is a deliberate difference
 /// from the web walk. `render()` receives the `Model`'s persistent index (an
 /// O(1) rpds clone, never rebuilt per paint); the native seam is handed a bare
@@ -61,8 +54,8 @@ use crate::painter::Painter;
 /// enclosing group, each carrying its own opacity. A page with
 /// `page_isolated_blending` set wraps them in one isolated layer
 /// ([`emit_layers`]).
-pub fn emit_document(p: &mut dyn Painter, doc: &Document, precision: f64) {
-    let _paint_context = install_paint_context(rebuild_id_index(doc), precision);
+pub fn emit_document(p: &mut dyn Painter, doc: &Document) {
+    let _paint_context = install_paint_context(rebuild_id_index(doc));
     emit_layers(p, doc);
 }
 
@@ -123,10 +116,9 @@ fn emit_layers(p: &mut dyn Painter, doc: &Document) {
 pub fn emit_document_isolated(
     p: &mut dyn Painter,
     doc: &Document,
-    precision: f64,
     mask_isolation_path: Option<&[usize]>,
 ) {
-    emit_document_with_index(p, doc, rebuild_id_index(doc), precision, mask_isolation_path)
+    emit_document_with_index(p, doc, rebuild_id_index(doc), mask_isolation_path)
 }
 
 /// [`emit_document_isolated`] with the document's index BORROWED rather than
@@ -141,12 +133,11 @@ pub fn emit_document_with_index(
     p: &mut dyn Painter,
     doc: &Document,
     index: crate::document::id_index::IdIndex,
-    precision: f64,
     mask_isolation_path: Option<&[usize]>,
 ) {
     debug_assert!(index == rebuild_id_index(doc),
         "emit_document_with_index: the index is not this document's own");
-    let _paint_context = install_paint_context(index, precision);
+    let _paint_context = install_paint_context(index);
     match mask_isolation_path {
         None => emit_layers(p, doc),
         Some(path) => {
@@ -508,7 +499,7 @@ pub(crate) mod a7_fixture {
 mod tests {
     use super::*;
     use crate::geometry::element::{Color, CommonProps, Element, Fill, RectElem};
-    use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem, DEFAULT_PRECISION};
+    use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
     use crate::painter::recording::{Command, RecordingPainter};
     use std::rc::Rc;
 
@@ -549,16 +540,15 @@ mod tests {
         doc.layers[0].children_mut().unwrap().push(Rc::new(ided_rect("m1")));
         doc.layers[0].children_mut().unwrap().push(Rc::new(reference_to("m1")));
         let mut rebuilt = RecordingPainter::new();
-        emit_document(&mut rebuilt, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rebuilt, &doc);
         let mut borrowed = RecordingPainter::new();
-        emit_document_with_index(&mut borrowed, &doc, rebuild_id_index(&doc), DEFAULT_PRECISION, None);
+        emit_document_with_index(&mut borrowed, &doc, rebuild_id_index(&doc), None);
         assert_eq!(fills(rebuilt.commands()), 2, "CONTROL: the rect and the reference paint");
         assert_eq!(format!("{:?}", borrowed.commands()), format!("{:?}", rebuilt.commands()));
         if cfg!(debug_assertions) {
             let foreign = std::panic::catch_unwind(|| {
                 let mut p = RecordingPainter::new();
-                emit_document_with_index(&mut p, &doc, crate::document::id_index::IdIndex::new(),
-                                         DEFAULT_PRECISION, None);
+                emit_document_with_index(&mut p, &doc, crate::document::id_index::IdIndex::new(), None);
             });
             assert!(foreign.is_err(), "a foreign (empty) index is loud in a debug build");
         }
@@ -576,7 +566,7 @@ mod tests {
             kids.push(Rc::new(reference_to("m1")));
         }
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc);
         assert_eq!(
             fills(rec.commands()), 2,
             "the rect AND its reference must both paint; one fill means the \
@@ -594,7 +584,7 @@ mod tests {
         let mut doc = Document::default();
         doc.layers[0].children_mut().unwrap().push(Rc::new(ided_rect("m1")));
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc);
 
         // Outside the walk nothing is installed again (row 202: painting a
         // live element uninstalled now asserts, so the claim is read
@@ -602,7 +592,7 @@ mod tests {
         assert!(!crate::document::id_index::paint_context_installed(),
                 "the document walk's context escaped its own call");
         let _empty = crate::document::id_index::install_paint_context(
-            crate::document::id_index::IdIndex::new(), DEFAULT_PRECISION);
+            crate::document::id_index::IdIndex::new());
         let mut after = RecordingPainter::new();
         emit_element(&mut after, &reference_to("m1"), 1.0);
         assert_eq!(
@@ -647,7 +637,7 @@ mod tests {
         use crate::painter::BlendMode as B;
         let doc = doc_with(vec![with_mode(rect_at(0.0, Color::rgb(1.0, 0.0, 0.0)), B::Multiply)], B::Normal);
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc);
         assert_eq!(groups(rec.commands()), vec!["push(1,Multiply)".to_string(), "pop".into()],
                    "a Multiply rect must be bracketed by push_group(1.0, Multiply): {:?}", rec.commands());
         assert_eq!(fills(rec.commands()), 1, "the rect still paints once");
@@ -658,7 +648,7 @@ mod tests {
         use crate::painter::BlendMode as B;
         let doc = doc_with(vec![rect_at(0.0, Color::rgb(1.0, 0.0, 0.0))], B::Normal);
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc);
         assert!(groups(rec.commands()).is_empty(), "Normal is today's command list, unchanged: {:?}", rec.commands());
     }
 
@@ -668,7 +658,7 @@ mod tests {
         let doc = doc_with(vec![rect_at(0.0, Color::rgb(1.0, 0.0, 0.0)),
                                 with_mode(rect_at(20.0, Color::rgb(0.0, 0.0, 1.0)), B::Screen)], B::Multiply);
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc);
         assert_eq!(groups(rec.commands()), ["layer(1,Multiply)", "push(1,Screen)", "pop", "flatten"],
                    "{:?}", rec.commands());
     }
@@ -686,7 +676,7 @@ mod tests {
         let mut doc = doc_with(vec![faint], B::Normal);
         doc.layers[0].common_mut().opacity = 0.5;
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc);
         assert_eq!(groups(rec.commands()), ["layer(0.5,Normal)", "layer(0.5,Multiply)", "flatten", "flatten"], "{:?}", rec.commands());
         let alphas: Vec<f64> = rec.commands().iter().filter_map(|c| match c {
             Command::FillRect { paint_alpha, .. } | Command::StrokeRect { paint_alpha, .. } => Some(*paint_alpha),
@@ -708,12 +698,12 @@ mod tests {
             subtree: Box::new(rect_at(0.0, Color::WHITE)), clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
         }));
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc_with(vec![one, masked], B::Normal), DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc_with(vec![one, masked], B::Normal));
         assert_eq!(groups(rec.commands()), ["layer(1,Normal)", "flatten"], "{:?}", rec.commands());
         let mut doc = doc_with(vec![rect_at(0.0, Color::BLACK)], B::Screen);
         doc.layers[0].common_mut().visibility = Visibility::Outline;
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc);
         assert!(groups(rec.commands()).is_empty(), "{:?}", rec.commands());
     }
 
@@ -756,7 +746,7 @@ mod tests {
         assert_eq!(fills(want.commands()), 1, "the control: the subtree alone is one fill");
 
         let mut rec = RecordingPainter::new();
-        emit_document_isolated(&mut rec, &doc, DEFAULT_PRECISION, Some(&[0, 0]));
+        emit_document_isolated(&mut rec, &doc, Some(&[0, 0]));
         assert_eq!(rec.commands(), want.commands(), "isolation draws the mask subtree and nothing else");
     }
 
@@ -765,9 +755,9 @@ mod tests {
     fn no_isolation_is_the_whole_document() {
         let (doc, _) = masked_document();
         let mut whole = RecordingPainter::new();
-        emit_document(&mut whole, &doc, DEFAULT_PRECISION);
+        emit_document(&mut whole, &doc);
         let mut rec = RecordingPainter::new();
-        emit_document_isolated(&mut rec, &doc, DEFAULT_PRECISION, None);
+        emit_document_isolated(&mut rec, &doc, None);
         assert_eq!(rec.commands(), whole.commands());
         assert!(fills(whole.commands()) >= 2, "the control: the whole document draws both rects");
     }
@@ -779,7 +769,7 @@ mod tests {
         let (doc, _) = masked_document();
         for path in [&[0usize, 1][..], &[0, 9][..], &[3][..]] {
             let mut rec = RecordingPainter::new();
-            emit_document_isolated(&mut rec, &doc, DEFAULT_PRECISION, Some(path));
+            emit_document_isolated(&mut rec, &doc, Some(path));
             assert!(rec.commands().is_empty(), "{path:?}: {:?}", rec.commands());
         }
     }
@@ -812,8 +802,8 @@ mod tests {
             let doc = page_doc(true, false);
             let mut rec = RecordingPainter::new();
             match walk {
-                "rebuild" => emit_document(&mut rec, &doc, DEFAULT_PRECISION),
-                _ => emit_document_with_index(&mut rec, &doc, rebuild_id_index(&doc), DEFAULT_PRECISION, None),
+                "rebuild" => emit_document(&mut rec, &doc),
+                _ => emit_document_with_index(&mut rec, &doc, rebuild_id_index(&doc), None),
             }
             let c = rec.commands();
             assert_eq!(isolated(c), vec!["push_isolated(1,Normal)".to_string(), "pop_isolated".into()],
@@ -831,7 +821,7 @@ mod tests {
         for (iso, ko) in [(false, false), (false, true)] {
             let doc = page_doc(iso, ko);
             let mut rec = RecordingPainter::new();
-            emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+            emit_document(&mut rec, &doc);
             assert!(isolated(rec.commands()).is_empty(),
                     "isolated={iso} knockout={ko}: {:?}", rec.commands());
         }
@@ -844,7 +834,7 @@ mod tests {
         let (mut doc, _) = masked_document();
         doc.document_setup.page_isolated_blending = true;
         let mut rec = RecordingPainter::new();
-        emit_document_isolated(&mut rec, &doc, DEFAULT_PRECISION, Some(&[0, 0]));
+        emit_document_isolated(&mut rec, &doc, Some(&[0, 0]));
         assert_eq!(fills(rec.commands()), 1, "the mask subtree drew: {:?}", rec.commands());
         assert!(isolated(rec.commands()).is_empty(), "{:?}", rec.commands());
     }
@@ -854,7 +844,7 @@ mod tests {
     #[test]
     fn an_empty_document_emits_no_ops() {
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &Document::default(), DEFAULT_PRECISION);
+        emit_document(&mut rec, &Document::default());
         assert!(rec.commands().is_empty(), "{:?}", rec.commands());
     }
 
@@ -956,7 +946,7 @@ mod tests {
             .chain(child).chain(child).chain(std::iter::once("pop_knockout")).collect();
         for (name, iso, knock) in a7_fixture::REGIMES {
             let mut rec = RecordingPainter::new();
-            emit_document(&mut rec, &a7_fixture::document(iso, knock), DEFAULT_PRECISION);
+            emit_document(&mut rec, &a7_fixture::document(iso, knock));
             let mut want: Vec<&str> = Vec::new();
             if iso { want.push("push_isolated"); }
             if knock { want.extend(ko.iter().copied()); }
@@ -977,7 +967,7 @@ mod tests {
     #[test]
     fn each_knockout_shape_is_its_bodys_geometry_forced_opaque() {
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &a7_fixture::document(false, true), DEFAULT_PRECISION);
+        emit_document(&mut rec, &a7_fixture::document(false, true));
         let (shapes, bodies) = spans(rec.commands());
         assert_eq!((shapes.len(), bodies.len()), (2, 2), "{:?}", rec.commands());
         for (i, (sh, body)) in shapes.iter().zip(&bodies).enumerate() {
@@ -1007,7 +997,7 @@ mod tests {
         let (mut doc, _) = masked_document();
         doc.document_setup.page_knockout_group = true;
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        emit_document(&mut rec, &doc);
         let (shapes, bodies) = spans(rec.commands());
         let masks = |v: &[Command]| v.iter().filter(|c| matches!(c, Command::PushMaskLayer { .. })).count();
         assert_eq!(masks(&bodies[0]), 1, "CONTROL: the body keeps its mask: {:?}", bodies[0]);
@@ -1024,7 +1014,7 @@ mod tests {
     #[test]
     fn the_a7_corpus_scene_is_the_page_knockout_walk() {
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &a7_fixture::document(false, true), DEFAULT_PRECISION);
+        emit_document(&mut rec, &a7_fixture::document(false, true));
         assert_eq!(rec.to_canonical_json().trim(), A7_KNOCKOUT.trim());
     }
 
@@ -1032,7 +1022,7 @@ mod tests {
     #[ignore = "regeneration tool, not a gate"]
     fn regenerate_a7_corpus_scene() {
         let mut rec = RecordingPainter::new();
-        emit_document(&mut rec, &a7_fixture::document(false, true), DEFAULT_PRECISION);
+        emit_document(&mut rec, &a7_fixture::document(false, true));
         let mut json = rec.to_canonical_json();
         json.push('\n');
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/painter/testdata/a7_knockout.json"), json)

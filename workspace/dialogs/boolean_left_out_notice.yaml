@@ -1,0 +1,41 @@
+boolean_left_out_notice:
+  summary: "Left As It Was"
+  description: >
+    Notice shown after a boolean operation, or a try to make a compound
+    shape, that left something out: the cutter cannot cut, and nothing was
+    changed; texts were left as they were; or lines were left out of a
+    compound shape. The operation is done already, or does not take place,
+    and the notice is no undo step. See specification/DIALOGS.md, Notices.
+
+    All visible words live here. The app passes `what` was left out
+    (cutter_text, cutter_line, cutter_locked, cutter_nothing, texts or
+    lines) and whether there were `many`.
+  modal: true
+  width: 420
+  params:
+    what: { type: string, default: "" }
+    many: { type: bool, default: false }
+  state:
+    detail: { type: string, default: "" }
+  init:
+    detail: >-
+      if param.what == 'cutter_text' then 'Nothing was changed: a text cannot cut.'
+      else if param.what == 'cutter_line' then 'Nothing was changed: a line cannot cut.'
+      else if param.what == 'cutter_locked' then 'Nothing was changed: a locked element cannot be used up.'
+      else if param.what == 'cutter_nothing' then 'Nothing was changed: an element that shows nothing cannot cut.'
+      else if param.what == 'texts' then (if param.many then 'Texts cannot be joined or cut. They were left as they were.' else 'A text cannot be joined or cut. It was left as it was.')
+      else (if param.many then 'Lines cannot be part of a compound shape. They were left as they were.' else 'A line cannot be part of a compound shape. It was left as it was.')
+  content:
+    type: container
+    layout: column
+    style: { gap: 12, padding: 16 }
+    children:
+      - id: boolean_left_out_notice_detail
+        type: text
+        content: "{{dialog.detail}}"
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
+        children:
+          - { type: spacer, style: { flex: 1 } }
+          - { id: boolean_left_out_notice_ok_btn, type: button, label: "OK", variant: primary, action: dismiss_dialog }

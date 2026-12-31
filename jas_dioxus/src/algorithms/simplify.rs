@@ -16,12 +16,12 @@
 //! 3. Re-stitches the run outputs into a single PathCommand sequence,
 //!    closing with ClosePath when the input was a closed ring.
 //!
-//! See `transcripts/BOOLEAN.md` Simplify section for the integration
-//! contract and `transcripts/SIMPLIFY.md` (TODO) for the standalone
-//! Object menu command.
+//! [`simplify_path`] does this to the straight stretches of a path and leaves
+//! its curves as they are: the command Object > Simplify
+//! (specification/EDITING.md, *Simplify*).
 
-use crate::geometry::element::PathCommand;
-use super::fit_curve::fit_curve;
+use crate::geometry::element::{path_pieces, PathCommand};
+use super::fit_curve::fit_curve_steady;
 
 /// Default corner angle threshold: 30 degrees (in radians).
 pub const DEFAULT_CORNER_ANGLE: f64 = std::f64::consts::PI / 6.0;
@@ -77,7 +77,7 @@ pub fn simplify_polyline_with_angle(
             out.push(PathCommand::LineTo { x: run[1].0, y: run[1].1 });
         } else {
             // Bezier fit on the run.
-            let segs = fit_curve(run, precision);
+            let segs = fit_curve_steady(run, precision);
             if segs.is_empty() {
                 // Defensive: fit failed (too few points after filtering);
                 // fall back to a straight line to the last vertex.
@@ -97,6 +97,90 @@ pub fn simplify_polyline_with_angle(
         out.push(PathCommand::ClosePath);
     }
     out
+}
+
+/// A path with its straight stretches redrawn as few cubics, every curve as it
+/// is (EDITING.md, *Simplify*). None when nothing changes.
+pub fn simplify_path(d: &[PathCommand], precision: f64) -> Option<Vec<PathCommand>> {
+    let mut changed = false;
+    let mut out = Vec::with_capacity(d.len());
+    for piece in path_pieces(d) {
+        match simplify_piece(&piece, precision) {
+            Some(new) => {
+                changed = true;
+                out.extend(new);
+            }
+            None => out.extend(piece),
+        }
+    }
+    changed.then_some(out)
+}
+
+fn simplify_piece(piece: &[PathCommand], precision: f64) -> Option<Vec<PathCommand>> {
+    let [first @ PathCommand::MoveTo { x, y }, rest @ ..] = piece else { return None };
+    let start = (*x, *y);
+    let closed = matches!(rest.last(), Some(PathCommand::ClosePath));
+    let sides = &rest[..rest.len() - usize::from(closed)];
+    let curved = |cs: &[PathCommand]| cs.iter().any(|c| matches!(c, PathCommand::CurveTo { .. }));
+    if closed && sides.iter().all(|c| matches!(c, PathCommand::LineTo { .. })) {
+        let mut points = vec![start];
+        points.extend(sides.iter().filter_map(end_of));
+        if points.len() > 1 && points.last() == Some(&start) {
+            points.pop();
+        }
+        let new = simplify_polyline(&points, precision, true);
+        // Without a curve it is the same corners once more.
+        return curved(&new).then_some(new);
+    }
+    let mut out = vec![*first];
+    let mut changed = false;
+    let mut run = vec![start];
+    let mut was: Vec<PathCommand> = Vec::new();
+    let mut flush = |run: &mut Vec<(f64, f64)>, was: &mut Vec<PathCommand>, out: &mut Vec<PathCommand>| {
+        let new = if run.len() > 2 { simplify_polyline(run, precision, false) } else { Vec::new() };
+        if curved(&new) {
+            changed = true;
+            out.extend_from_slice(&new[1..]);
+        } else {
+            out.append(was);
+        }
+        run.clear();
+        was.clear();
+    };
+    for c in sides {
+        let Some(end) = end_of(c) else { continue };
+        if matches!(c, PathCommand::LineTo { .. }) {
+            run.push(end);
+            was.push(*c);
+        } else {
+            flush(&mut run, &mut was, &mut out);
+            out.push(*c);
+            run.push(end);
+        }
+    }
+    // The side from the last anchor back to the beginning belongs to the last run.
+    if closed && run.last() != Some(&start) {
+        run.push(start);
+    }
+    flush(&mut run, &mut was, &mut out);
+    if closed {
+        out.push(PathCommand::ClosePath);
+    }
+    changed.then_some(out)
+}
+
+/// Where a command ends; None for a `Z`.
+fn end_of(c: &PathCommand) -> Option<(f64, f64)> {
+    match *c {
+        PathCommand::MoveTo { x, y }
+        | PathCommand::LineTo { x, y }
+        | PathCommand::CurveTo { x, y, .. }
+        | PathCommand::SmoothCurveTo { x, y, .. }
+        | PathCommand::QuadTo { x, y, .. }
+        | PathCommand::SmoothQuadTo { x, y }
+        | PathCommand::ArcTo { x, y, .. } => Some((x, y)),
+        PathCommand::ClosePath => None,
+    }
 }
 
 /// Return indices of corner vertices. A corner is a vertex where the
@@ -359,5 +443,66 @@ mod tests {
         // Sanity check on the approx_eq helper itself.
         assert!(approx_eq(1.0, 1.0001, 0.01));
         assert!(!approx_eq(1.0, 1.1, 0.01));
+    }
+
+    /// The examples of EDITING.md, *Simplify*.
+    #[test]
+    fn simplify_redraws_the_straight_stretches_of_a_path_and_no_curve() {
+        use PathCommand::{ClosePath as Z, CurveTo, LineTo, MoveTo};
+        let (m, l) = (|x: f64, y: f64| MoveTo { x, y }, |x: f64, y: f64| LineTo { x, y });
+        let c = |x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64| CurveTo { x1, y1, x2, y2, x, y };
+        // All points of the run are ends or corners.
+        let d = [m(0.0, 0.0), c(10.0, 0.0, 20.0, 10.0, 20.0, 20.0), l(20.0, 40.0), l(0.0, 40.0), Z];
+        assert_eq!(simplify_path(&d, 0.5), None);
+
+        let first = c(30.0, 0.0, 40.0, 10.0, 40.0, 20.0);
+        let d = [m(0.0, 0.0), l(10.0, 0.1), l(20.0, 0.0), first, l(40.0, 30.0), l(40.0, 50.0)];
+        let new = simplify_path(&d, 0.5).expect("it changes");
+        assert_eq!(new.len(), 4, "{new:?}");
+        assert!(new[0] == d[0] && new[2] == first, "{new:?}");
+        assert!(matches!(new[1], CurveTo { x, y, .. } if (x, y) == (20.0, 0.0)), "{new:?}");
+        let CurveTo { x1, y1, x2, y2, x, y } = new[3] else { panic!("{new:?}") };
+        for (got, want) in [(x1, 40.0), (y1, 30.0), (x2, 40.0), (y2, 40.0), (x, 40.0), (y, 50.0)] {
+            assert!((got - want).abs() < 1e-6, "{new:?}");
+        }
+
+        // The square with one more point in its first side, then once more.
+        let d = [m(0.0, 0.0), l(5.0, 0.0), l(10.0, 0.0), l(10.0, 10.0), l(0.0, 10.0), Z];
+        let new = simplify_path(&d, 0.5).expect("it changes");
+        assert!(new[..2].iter().any(|c| matches!(c, CurveTo { .. })) && new.last() == Some(&Z), "{new:?}");
+        assert_eq!(simplify_path(&new, 0.5), None, "a second Simplify does nothing");
+        // The square that repeats its first point stays as it is.
+        let d = [m(0.0, 0.0), l(10.0, 0.0), l(10.0, 10.0), l(0.0, 10.0), l(0.0, 0.0), Z];
+        assert_eq!(simplify_path(&d, 0.5), None);
+    }
+
+    #[test]
+    fn three_points_in_one_line_make_no_spike() {
+        let d = [PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 5.0, y: 18.5 }, PathCommand::LineTo { x: 5.5, y: 20.35 }];
+        let new = simplify_path(&d, 0.5).expect("a curve");
+        let [_, PathCommand::CurveTo { x1, y1, x2, y2, .. }] = new[..] else { panic!("{new:?}") };
+        let want = [5.5 / 3.0, 20.35 / 3.0, 11.0 / 3.0, 40.7 / 3.0];
+        assert!([x1, y1, x2, y2].iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{new:?}");
+    }
+
+    #[test]
+    fn simplify_keeps_every_piece_and_a_z_between_them() {
+        use PathCommand::{ClosePath as Z, CurveTo, LineTo, MoveTo};
+        let square = [MoveTo { x: 50.0, y: 0.0 }, LineTo { x: 60.0, y: 0.0 }, LineTo { x: 60.0, y: 10.0 }, Z];
+        let round: Vec<PathCommand> = (0..32)
+            .map(|i| (i as f64 / 32.0 * 2.0 * PI).sin_cos())
+            .enumerate()
+            .map(|(i, (y, x))| if i == 0 { MoveTo { x: 20.0 * x, y: 20.0 * y } } else { LineTo { x: 20.0 * x, y: 20.0 * y } })
+            .chain([Z])
+            .collect();
+        // A lone `M`, the round one, one more `M` with only a `Z`, the square.
+        let lone = [MoveTo { x: 7.0, y: 7.0 }];
+        let empty = [MoveTo { x: 8.0, y: 8.0 }, Z];
+        let d = [&lone[..], &round, &empty, &square].concat();
+        let new = simplify_path(&d, 0.5).expect("it changes");
+        assert_eq!(new[0], lone[0]);
+        assert!(new.ends_with(&[&empty[..], &square].concat()), "{new:?}");
+        let curves = new.iter().filter(|c| matches!(c, CurveTo { .. })).count();
+        assert!((2..=8).contains(&curves), "{new:?}");
     }
 }

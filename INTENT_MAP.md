@@ -7,7 +7,7 @@
 ## Scope -- read this first
 
 **This map covers the ACTION seam (`dispatch_action`) ONLY**: the
-272 actions in the workspace bundle's `actions` map, plus the
+273 actions in the workspace bundle's `actions` map, plus the
 bundle's declared `native_intercepts`. It is the machine enumeration
 of which actions journal through `op_apply` (the enumeration
 OP_LOG.md's actions.yaml<->op_apply unification prose refers to).
@@ -38,18 +38,18 @@ verb list is in `intent_map.json` under
 | class | actions |
 |---|---|
 | `doc-direct` | 5 |
-| `journaling` | 70 |
+| `journaling` | 71 |
 | `native-intercept` | 1 |
 | `preview` | 5 |
 | `tool-lifecycle` | 1 |
 | `ui-state` | 185 |
 | `view` | 6 |
-| **total** | **273** |
+| **total** | **274** |
 
-(The bundle's `actions` map has 272 entries; `native-intercept` entries
+(The bundle's `actions` map has 273 entries; `native-intercept` entries
 come additively from `native_intercepts`.)
 
-## Journaling actions (70)
+## Journaling actions (71)
 
 | action | doc.* verbs reached |
 |---|---|
@@ -113,6 +113,7 @@ come additively from `native_intercepts`.)
 | `set_fill_type_solid` | `doc.demote_to_solid` |
 | `shear_options_confirm` | `doc.preview.clear`, `doc.preview.restore`, `doc.shear.apply` (`doc.shear.apply` journal:true) |
 | `show_all` | `doc.op` |
+| `simplify` | `doc.op` |
 | `solo_element_visibility` | `doc.op` |
 | `swap_arrowheads` | `doc.op` |
 | `swap_fill_stroke` | `doc.op` |

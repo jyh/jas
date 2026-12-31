@@ -219,6 +219,9 @@ LEDGER: dict[str, dict[str, str]] = {
 # Files whose bounds calls are all inside `mod tests`, or which are test-only
 # harnesses. Listed rather than skipped silently.
 TEST_ONLY = {
+    "algorithms/outline_boolean_tests.rs": "test module; the box of a side",
+    "algorithms/outline.rs": "the box of one side of an outline, not of an "
+                             "element: nothing here to resolve",
     "algorithms/align.rs": "assertions in `mod tests`; the production readers "
                            "take a BoundsFn the caller supplies (RESOLVEDALIGN)",
     "algorithms/hit_test.rs": "`resolved_bounds`'s own fallback arm plus test "

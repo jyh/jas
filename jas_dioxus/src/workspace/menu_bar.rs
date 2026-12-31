@@ -12,7 +12,6 @@ use super::clipboard::{
 };
 // SaveAsDialog import removed — workspace save-as now uses YAML dialog system
 use super::theme::*;
-use crate::document::controller::Controller;
 use crate::panels::panel_menu_state::{MenuBarState, PanelMenuState};
 
 #[component]
@@ -168,18 +167,10 @@ pub(crate) fn MenuBarView(
                 // The menu's model verbs, as the web keyboard runs them
                 // ([`run_model_verb`]): each runs its declared action.
                 "select_all" | "unlock_all" | "hide" | "show_all" | "lock"
-                | "group" | "ungroup" | "ungroup_all" | "make_instance" => {
+                | "group" | "ungroup" | "ungroup_all" | "simplify" | "make_instance" => {
                     let action = cmd.to_string();
                     (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
                         run_model_verb(&action, st);
-                    }));
-                }
-                "simplify" => {
-                    (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        let precision = st.boolean_panel.simplify_precision;
-                        if let Some(tab) = st.tab_mut() {
-                            Controller::simplify_selection(&mut tab.model, precision);
-                        }
                     }));
                 }
                 "tile_panes" => {
@@ -938,7 +929,7 @@ fn filename_stem(filename: &str) -> String {
 pub(crate) fn run_model_verb(cmd: &str, st: &mut AppState) -> bool {
     match cmd {
         "select_all" | "unlock_all" | "hide" | "show_all" | "lock" | "group" | "ungroup"
-        | "ungroup_all" | "make_instance" => {
+        | "ungroup_all" | "simplify" | "make_instance" => {
             let action = if cmd == "hide" { "hide_selection" } else { cmd };
             let _ = crate::interpreter::renderer::dispatch_action(
                 action, &serde_json::Map::new(), st);
@@ -1098,6 +1089,55 @@ mod tests {
             .map(|e| match &**e { crate::geometry::element::Element::Rect(r) => r.x, o => panic!("{o:?}") })
             .collect();
         assert_eq!(xs, vec![24.0, 0.0, 48.0]);
+    }
+
+    /// Simplify is an item of the Object menu, works at once with 0.5 pt, and is
+    /// one undo step; none when there is nothing to redraw (EDITING.md).
+    #[test]
+    fn simplify_in_the_object_menu_is_one_step() {
+        use crate::geometry::element::Element;
+        let round: Vec<String> = (0..40).map(|i| {
+            let (y, x) = (i as f64 * std::f64::consts::PI / 20.0).sin_cos();
+            format!("{},{}", 100.0 + 50.0 * x, 100.0 + 50.0 * y)
+        }).collect();
+        let svg = |points: &str| format!(r##"<svg xmlns="http://www.w3.org/2000/svg"><polygon points="{points}" fill="#ff0000"/><rect x="0" y="0" width="9" height="9"/></svg>"##);
+        let mut st = state_on(&svg(&round.join(" ")));
+        assert!(run_model_verb("select_all", &mut st));
+        assert!(run_model_verb("simplify", &mut st));
+        let model = &mut st.tabs[st.active_tab].model;
+        let kids = model.document().layers[0].children().unwrap().to_vec();
+        let Element::Path(p) = &*kids[0] else { panic!("{:?}", kids[0]) };
+        assert!(p.d.len() < 12, "{:?}", p.d);
+        assert!(matches!(&*kids[1], Element::Rect(_)), "all else stays");
+        model.undo();
+        assert!(matches!(&*model.document().layers[0].children().unwrap()[0], Element::Polygon(_)) && !model.can_undo());
+        // Nothing to redraw: no step.
+        let mut st = state_on(&svg("").replace(r##"<polygon points="" fill="#ff0000"/>"##, ""));
+        assert!(run_model_verb("select_all", &mut st));
+        assert!(run_model_verb("simplify", &mut st));
+        assert!(!st.tabs[st.active_tab].model.can_undo());
+    }
+
+    /// A text among the operands is left as it is and the notice says so; the
+    /// operation is done all the same. A text on top cannot cut.
+    #[test]
+    fn a_boolean_that_leaves_a_text_opens_the_notice() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="10" height="10"/><rect x="5" y="0" width="10" height="10"/><text x="0" y="40">hello</text></svg>"##;
+        for (action, left, detail) in [
+            ("boolean_union", 2, "A text cannot be joined or cut. It was left as it was."),
+            ("boolean_subtract_front", 3, "Nothing was changed: a text cannot cut."),
+        ] {
+            let mut st = state_on(svg);
+            assert!(run_model_verb("select_all", &mut st));
+            let deferred = crate::interpreter::renderer::dispatch_action(action, &serde_json::Map::new(), &mut st);
+            let kids = st.tabs[st.active_tab].model.document().layers[0].children().unwrap().len();
+            assert_eq!(kids, left, "{action}");
+            let mut dlg = None;
+            assert!(crate::interpreter::renderer::apply_deferred_dialog_effects_to(&deferred, &st, &mut dlg), "{action}: {deferred:?}");
+            let ds = dlg.expect("the notice opened");
+            assert_eq!(ds.id, "boolean_left_out_notice", "{action}");
+            assert_eq!(ds.state.get("detail").and_then(|v| v.as_str()), Some(detail), "{action}");
+        }
     }
 
     /// Row 862: the web's paste route returns a deferred `open_refused_notice`

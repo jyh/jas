@@ -1359,19 +1359,17 @@ class TestBooleanOptionsDialog:
         assert dialog, "boolean_options dialog spec missing from workspace"
         assert dialog.get("summary") == "Boolean Options"
 
-    def test_dialog_has_three_state_fields(self, dialog):
+    def test_dialog_has_two_state_fields_both_off(self, dialog):
+        # No precision and no Simplify settings: specification/BOOLEAN.md, The options.
         state_fields = dialog.get("state", {})
-        assert "precision" in state_fields
-        assert "remove_redundant_points" in state_fields
-        assert "divide_remove_unpainted" in state_fields
-
-    def test_dialog_precision_default(self, dialog):
-        precision = dialog.get("state", {}).get("precision", {})
-        assert precision.get("default") == 0.0283
+        assert {k: v.get("default") for k, v in state_fields.items()} == {
+            "remove_redundant_points": False,
+            "divide_remove_unpainted": False,
+        }
 
     def test_dialog_has_init_bindings(self, dialog):
         init = dialog.get("init", {})
-        assert init.get("precision") == "param.precision"
+        assert set(init) == {"remove_redundant_points", "divide_remove_unpainted"}
         assert init.get("remove_redundant_points") == "param.remove_redundant_points"
         assert init.get("divide_remove_unpainted") == "param.divide_remove_unpainted"
 

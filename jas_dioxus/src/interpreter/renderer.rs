@@ -1193,13 +1193,6 @@ fn set_app_state_field(
         }
         // Boolean panel fields — mirrors of BooleanPanelState per
         // BOOLEAN.md §Boolean Options dialog.
-        "boolean_precision" => {
-            if let Some(n) = val.as_f64() {
-                st.boolean_panel.precision = n;
-                st.workspace_layout.boolean_options.precision = n;
-                st.workspace_layout.bump();
-            }
-        }
         "boolean_remove_redundant_points" => {
             if let Some(b) = val.as_bool() {
                 st.boolean_panel.remove_redundant_points = b;
@@ -1211,20 +1204,6 @@ fn set_app_state_field(
             if let Some(b) = val.as_bool() {
                 st.boolean_panel.divide_remove_unpainted = b;
                 st.workspace_layout.boolean_options.divide_remove_unpainted = b;
-                st.workspace_layout.bump();
-            }
-        }
-        "boolean_apply_simplify_after_op" => {
-            if let Some(b) = val.as_bool() {
-                st.boolean_panel.apply_simplify_after_op = b;
-                st.workspace_layout.boolean_options.apply_simplify_after_op = b;
-                st.workspace_layout.bump();
-            }
-        }
-        "boolean_simplify_precision" => {
-            if let Some(n) = val.as_f64() {
-                st.boolean_panel.simplify_precision = n;
-                st.workspace_layout.boolean_options.simplify_precision = n;
                 st.workspace_layout.bump();
             }
         }
@@ -1349,11 +1328,8 @@ pub(crate) fn apply_set_panel_state_with_ctx(
                     .unwrap_or(serde_json::Value::Null),
                 "align_distribute_spacing": ap.distribute_spacing,
                 "align_use_preview_bounds": ap.use_preview_bounds,
-                "boolean_precision": bp.precision,
                 "boolean_remove_redundant_points": bp.remove_redundant_points,
                 "boolean_divide_remove_unpainted": bp.divide_remove_unpainted,
-                "boolean_apply_simplify_after_op": bp.apply_simplify_after_op,
-                "boolean_simplify_precision": bp.simplify_precision,
                 "last_boolean_op": bp.last_op.as_ref()
                     .map(|s| serde_json::Value::String(s.clone()))
                     .unwrap_or(serde_json::Value::Null),
@@ -1923,17 +1899,14 @@ fn sync_dialog_into_ctx(
     }
 }
 
-/// The Boolean panel's five options as `state.boolean_*`, from their typed home,
+/// The Boolean panel's two options as `state.boolean_*`, from their typed home,
 /// for the two maps an expression reads them from (an action's scope, and
 /// `dock_panel::build_live_state_map`).
-pub(crate) fn boolean_state(st: &crate::workspace::app_state::AppState) -> [(String, serde_json::Value); 5] {
+pub(crate) fn boolean_state(st: &crate::workspace::app_state::AppState) -> [(String, serde_json::Value); 2] {
     let bp = &st.boolean_panel;
     [
-        ("boolean_precision".into(), serde_json::json!(bp.precision)),
         ("boolean_remove_redundant_points".into(), serde_json::json!(bp.remove_redundant_points)),
         ("boolean_divide_remove_unpainted".into(), serde_json::json!(bp.divide_remove_unpainted)),
-        ("boolean_apply_simplify_after_op".into(), serde_json::json!(bp.apply_simplify_after_op)),
-        ("boolean_simplify_precision".into(), serde_json::json!(bp.simplify_precision)),
     ]
 }
 
@@ -2904,10 +2877,13 @@ fn run_yaml_effect(
     }
 
     // Boolean panel — compound-shape menu actions. See BOOLEAN.md
-    // §Panel actions.
+    // §Panel actions. What was left out is told in a notice (DIALOGS.md,
+    // *Notices*), which opens when the edit is done.
+    let notice = |told: Option<super::boolean_host::Told>| -> Vec<serde_json::Value> {
+        told.map(|t| serde_json::json!({"open_dialog": {"id": super::boolean_host::NOTICE, "params": t.params()}})).into_iter().collect()
+    };
     if eff.get("make_compound_shape").is_some() {
-        st.apply_make_compound_shape();
-        return deferred;
+        return notice(st.apply_make_compound_shape());
     }
     if eff.get("release_compound_shape").is_some() {
         st.apply_release_compound_shape();
@@ -2929,8 +2905,7 @@ fn run_yaml_effect(
     ] {
         let key = format!("boolean_{op}");
         if eff.get(&key).is_some() {
-            st.apply_boolean_operation(op);
-            return deferred;
+            return notice(st.apply_boolean_operation(op));
         }
     }
 
@@ -2939,8 +2914,7 @@ fn run_yaml_effect(
     for &op in &["union", "subtract_front", "intersection", "exclude"] {
         let key = format!("boolean_{op}_compound");
         if eff.get(&key).is_some() {
-            st.apply_compound_creation(op);
-            return deferred;
+            return notice(st.apply_compound_creation(op));
         }
     }
 
@@ -2949,8 +2923,7 @@ fn run_yaml_effect(
     // compound-creating action) and re-dispatches. No-op when
     // last_op is None.
     if eff.get("repeat_boolean_operation").is_some() {
-        st.apply_repeat_boolean_operation();
-        return deferred;
+        return notice(st.apply_repeat_boolean_operation());
     }
 
     // Boolean panel — Reset Panel. Clears last_op (makes Repeat a

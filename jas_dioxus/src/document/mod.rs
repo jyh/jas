@@ -1,5 +1,6 @@
 pub mod artboard;
 pub mod artboard_artwork;
+pub mod boolean_ops;
 pub mod controller;
 pub mod dependency_index;
 pub mod document;

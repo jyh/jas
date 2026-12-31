@@ -17,7 +17,7 @@
 use super::{element_svg, escape_xml, fill_attrs, matrix_value, parse_fill, parse_matrix_attr, parse_stroke, strip_ns, stroke_attrs, XmlNode};
 use crate::document::id_index::{rebuild_id_index, IdIndex};
 use crate::geometry::element::*;
-use crate::geometry::live::{ConceptDef, ElementRef, ElementResolver, GeneratedElem, LiveVariant, RecordedElem, ReferenceElem, TransformedElem, VisitSet, DEFAULT_PRECISION};
+use crate::geometry::live::{ConceptDef, ElementRef, ElementResolver, GeneratedElem, LiveVariant, RecordedElem, ReferenceElem, TransformedElem, VisitSet};
 use crate::geometry::test_json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -200,8 +200,8 @@ fn drawn_for_transformed_off(t: &TransformedElem) -> Option<Element> {
             map_element_geometry(&Element::Group(there), &t.matrix)
         }
         Element::Live(LiveVariant::Recorded(rec)) => {
-            let rings = rec.evaluate_with(DEFAULT_PRECISION, &Lookup, &mut VisitSet::new());
-            let d = crate::painter::element_render::live_rings_path(&rings);
+            let rings = rec.evaluate_with(&Lookup, &mut VisitSet::new());
+            let d = rings.to_path();
             if d.is_empty() || (rec.fill.is_none() && rec.stroke.is_none()) {
                 return None;
             }
@@ -220,8 +220,8 @@ fn drawn_for_transformed_off(t: &TransformedElem) -> Option<Element> {
             map_element_geometry(&path, &t.matrix)
         }
         Element::Live(LiveVariant::Generated(ge)) => {
-            let rings = ge.evaluate_with(DEFAULT_PRECISION, &Lookup, &mut VisitSet::new());
-            let d = crate::painter::element_render::live_rings_path(&rings);
+            let rings = ge.evaluate_with(&Lookup, &mut VisitSet::new());
+            let d = rings.to_path();
             if d.is_empty() || (ge.fill.is_none() && ge.stroke.is_none()) {
                 return None;
             }
@@ -439,14 +439,14 @@ pub(super) fn recorded(rec: &RecordedElem, common: &str, indent: &str) -> String
     let inputs = rec.inputs.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(",");
     let said = format!("recorded\" data-jas-inputs=\"{}\" data-jas-ops=\"{}\"{}", escape_xml(&inputs),
         escape_xml(&test_json::ops_json(&rec.ops)), own_paint(&rec.fill, &rec.stroke));
-    let rings = rec.evaluate_with(DEFAULT_PRECISION, &Lookup, &mut VisitSet::new());
+    let rings = rec.evaluate_with(&Lookup, &mut VisitSet::new());
     group(&said, common, rings_svg(&rings, &rec.fill, &rec.stroke, indent), indent)
 }
 
 pub(super) fn generated(ge: &GeneratedElem, common: &str, indent: &str) -> String {
     let said = format!("generated\" data-jas-concept=\"{}\" data-jas-params=\"{}\"{}", escape_xml(&ge.concept_id),
         escape_xml(&test_json::canonical_json_value(&ge.params)), own_paint(&ge.fill, &ge.stroke));
-    let rings = ge.evaluate_with(DEFAULT_PRECISION, &Lookup, &mut VisitSet::new());
+    let rings = ge.evaluate_with(&Lookup, &mut VisitSet::new());
     group(&said, common, rings_svg(&rings, &ge.fill, &ge.stroke, indent), indent)
 }
 
@@ -467,8 +467,8 @@ fn own_paint(fill: &Option<Fill>, stroke: &Option<Stroke>) -> String {
 
 /// The evaluated rings as the one path the painter draws. Nothing when there
 /// is nothing to see.
-fn rings_svg(rings: &crate::algorithms::boolean::PolygonSet, fill: &Option<Fill>, stroke: &Option<Stroke>, indent: &str) -> Option<String> {
-    let d = crate::painter::element_render::live_rings_path(rings);
+fn rings_svg(rings: &crate::algorithms::outline::Outline, fill: &Option<Fill>, stroke: &Option<Stroke>, indent: &str) -> Option<String> {
+    let d = rings.to_path();
     if d.is_empty() || (fill.is_none() && stroke.is_none()) { return None; }
     Some(element_svg(&Element::Path(PathElem {
         d, fill: *fill, stroke: *stroke, width_points: Vec::new(), common: CommonProps::default(),
