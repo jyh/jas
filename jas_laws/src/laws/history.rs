@@ -67,6 +67,9 @@ impl History {
             self.after_new_step(deed, before, model, found);
         } else if steps == before.steps {
             let joined = deed.joins_moves && before.can_undo;
+            if changed && joined {
+                self.redo.clear();
+            }
             let only_selected = deed.may_only_select && same_drawing(&before.doc, after);
             if changed && !joined && !only_selected {
                 let first = documents(&before.doc, after, Tolerance::Exact).into_iter().next();
@@ -76,8 +79,9 @@ impl History {
             if !changed && (model.can_undo() != before.can_undo || model.can_redo() != before.can_redo) {
                 found.add("nothing", format!("{name}: nothing changed, but Undo or Redo did"), "");
             }
-        } else if steps + 1 == before.steps {
+        } else if steps + 1 == before.steps && deed.joins_moves && !self.undo.is_empty() {
             // A row of joined moves that came back to where it began is no step any more.
+            self.redo.clear();
             if let Some(first) = self.undo.pop()
                 && !same_drawing(&first, after)
             {

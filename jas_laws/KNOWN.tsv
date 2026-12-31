@@ -35,5 +35,7 @@ several transformed shapes one inside the other	save twice	the second file	an in
 56	save twice	the second file: <filter>	an arc in a path	shadow-of-an-arc.json
 52	order	action boolean_divide: an id twice	an id stands twice in masks	divide-from-the-menu-and-a-mask-with-an-id.json
 65	save	jas says that it left out text_places	a piece of a text is moved along its line	moved-piece-in-a-text-of-two-lines.json
-66	undo	_stroke_profile: 2 steps for one deed	a text without letters has a piece with a stroke	flip-a-profile-with-an-empty-text.json
+66	undo	_stroke_profile: 2 steps for one deed	a piece of a text without letters has a stroke	flip-a-profile-with-an-empty-text.json
 67	save	reference.common.visibility	an instance of a hidden shape in a compound shape	instance-of-a-hidden-shape-in-a-compound-shape.json
+62	others	expand_compound: 	what stands in a scaled element was selected	expand-a-compound-shape-beside-a-layer.json
+68	no crash	reference geometry recompute cache diverged	a generated element is made from what it stands in	generated-from-what-it-stands-in.json

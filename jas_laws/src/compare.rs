@@ -98,7 +98,8 @@ fn near(a: f64, b: f64, tolerance: Tolerance, place: &str) -> bool {
         Tolerance::Move => apart <= 1e-7 * size.max(1.0),
         Tolerance::Stored => {
             let on_page = [".artboards", ".setup", ".print"].iter().any(|p| place.starts_with(p));
-            (in_gradient || on_page) && apart < 6e-7
+            // A number so large that it has no six decimals is off by its last digit.
+            (in_gradient || on_page) && apart < 6e-7 + 4e-16 * size
         }
         Tolerance::File | Tolerance::Clipboard => {
             let linear = ["a", "b", "c", "d"]

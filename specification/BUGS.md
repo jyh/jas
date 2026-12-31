@@ -29,8 +29,9 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 63 | Underline a text in which every piece has a line of its own, or says that it has none; save and open | The text is no longer underlined itself, which is seen when a piece gives up its own | It stays underlined | not looked at | TEXT.md |
 | 64 | With the Pen click a point, a second one, and the first again; select the line with another shape and choose Union, or any other boolean operation | For many pairs of points jas stands still, for 10 to 80 seconds in three that were timed | It is done at once | not looked at | BOOLEAN.md |
 | 65 | Open a drawing in which a piece of a text is moved along its line (`dx`), give the text a second line or a box or put it on a path, save it and open it again | The notice says that custom letter positions were left out, though everything came back | No notice: jas reads what it wrote | not looked at | LEFT_OUT.md |
-| 66 | Select a text without letters whose piece has a stroke of its own, and choose Flip or Reset for the profile in the Stroke panel | Two undo steps | One | not looked at | EFFECTS.md |
+| 66 | Select a text in which a piece without letters has a stroke of its own, and choose Flip or Reset for the profile in the Stroke panel | Two undo steps | One | not looked at | EFFECTS.md |
 | 67 | Hide a shape that has an instance, and make a compound shape of the group in which both stand and another; save and open | The instance is hidden too, and no longer counts in the compound shape | It is still seen | not looked at | SVG_WRITING.md |
+| 68 | Only in a file made for it: a compound shape holds a generated shape of kind `recorded` that is made from the compound shape itself, which has an instance | The outline of the instance depends on which of the two is worked out first; a build with debug checks stops | The same outline every time | not looked at | LIVE.md |
 
 Three rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
 

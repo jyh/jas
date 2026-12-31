@@ -130,17 +130,21 @@ type NextSteps<'a> = dyn FnMut(&mut Run, &mut Value, &mut Found) -> bool + 'a;
 fn ask_with(case: &mut Value, found: &mut Found, next: &mut NextSteps) {
     let Some(doc) = build(&case["drawing"]) else { return };
     restart_ids();
+    let mut last_seen = doc.clone();
     let caught = catch_unwind(AssertUnwindSafe(|| {
         saving::check(&doc, found);
         let mut run = Run::new(doc.clone(), case["app"] == json!(true));
         run.waits = case["waits"] == json!(true);
-        while next(&mut run, case, found) {}
+        while next(&mut run, case, found) {
+            last_seen = run.document();
+        }
         run.end(&doc, found);
         let last = run.document();
         ask_at_the_end(&doc, &last, case, found);
     }));
     if caught.is_err() {
         found.add("no crash", PANIC.with(|p| p.borrow().clone()), "");
+        found.note_circumstances(found.breaks.len() - 1, &last_seen, &last_seen);
     }
 }
 

@@ -6,8 +6,8 @@
 //! the seeds. When it dies, the parent asks the seeds that were being tried one
 //! by one, in a child each, and then the portion again without the deadly ones.
 
-use crate::case::{Plan, ask, circumstances_before_the_end};
-use crate::found::{Break, Found};
+use crate::case::{Plan, ask};
+use crate::found::{Break, CIRCUMSTANCES, Found};
 use crate::known::Entry;
 use crate::shrink::{shrink, weight};
 use serde_json::{Value, json};
@@ -85,7 +85,7 @@ impl Hunt {
             for thread in 0..self.threads {
                 let (next, all) = (&next, &all);
                 let work = move || {
-                    let at = Marker::new(self.folder.join(format!("thread-{thread}")), ENDLESS);
+                    let at = Marker::new(Some(self.folder.join(format!("thread-{thread}"))), ENDLESS);
                     loop {
                         let seed = next.fetch_add(1, Ordering::Relaxed);
                         if seed >= self.first + self.count || start.elapsed() >= self.time {
@@ -154,12 +154,13 @@ fn collect(seed: u64, case: Value, found: Found, known: &[Entry], all: &mut Sum)
 
 /// Tells the parent and the watch what a thread is at.
 struct Marker {
-    file: PathBuf,
+    /// Where the parent reads the seed, if one does.
+    file: Option<PathBuf>,
     began: std::sync::Arc<Mutex<Option<Instant>>>,
 }
 
 impl Marker {
-    fn new(file: PathBuf, seconds: u64) -> Self {
+    fn new(file: Option<PathBuf>, seconds: u64) -> Self {
         let began: std::sync::Arc<Mutex<Option<Instant>>> = Default::default();
         let watched = std::sync::Arc::downgrade(&began);
         std::thread::spawn(move || {
@@ -174,11 +175,11 @@ impl Marker {
         Marker { file, began }
     }
     fn begin(&self, seed: u64) {
-        let _ = std::fs::write(&self.file, seed.to_string());
+        let _ = self.file.as_ref().map(|file| std::fs::write(file, seed.to_string()));
         *self.began.lock().unwrap() = Some(Instant::now());
     }
     fn end(&self) {
-        let _ = std::fs::remove_file(&self.file);
+        let _ = self.file.as_ref().map(std::fs::remove_file);
         *self.began.lock().unwrap() = None;
     }
 }
@@ -215,16 +216,23 @@ pub fn end_of_child(arguments: &[&str]) -> Option<&'static str> {
     }
 }
 
+/// What was special in a case before the step that did not come back. A child
+/// says it, for the other steps may be no better.
+pub fn before_the_end(file: &Path) -> Vec<&'static str> {
+    let program = std::env::current_exe().expect("this program");
+    let said = Command::new(program).arg("before").arg(file).stderr(Stdio::null()).output();
+    let said = said.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    CIRCUMSTANCES.iter().map(|(name, _)| *name).filter(|name| said.lines().any(|l| l == *name)).collect()
+}
+
 /// Runs `work` and leaves the process when it takes too long.
 pub fn in_time<T>(seconds: u64, work: impl FnOnce() -> T + Send) -> T
 where
     T: Send,
 {
-    let file = std::env::temp_dir().join(format!("jas-laws-{}", std::process::id()));
-    let marked = file.clone();
-    let result = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         let work = move || {
-            let marker = Marker::new(marked, seconds);
+            let marker = Marker::new(None, seconds);
             marker.begin(0);
             let result = work();
             marker.end();
@@ -232,9 +240,7 @@ where
         };
         let hand = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work).expect("a thread");
         hand.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
-    });
-    let _ = std::fs::remove_file(file);
-    result
+    })
 }
 
 /// A smaller case that brings its process to the same end. Each question costs
@@ -264,7 +270,8 @@ pub fn deadly(seed: u64, known: &[Entry], folder: &Path) -> Option<Kind> {
     let case = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
     let kind = end.zip(case).map(|(end, case)| {
         let case = small_and_deadly(&case, end, &file, if end == DOES_NOT_END { 40 } else { 600 });
-        let circumstances = circumstances_before_the_end(&case);
+        let _ = std::fs::write(&file, case.to_string());
+        let circumstances = before_the_end(&file);
         let the_break = Break { law: "no crash", what: end.into(), detail: String::new(), circumstances };
         let bug = known.iter().find(|e| e.covers(&the_break)).map(|e| e.bug.clone());
         let circumstances = the_break.circumstances.iter().map(|c| c.to_string()).collect();
@@ -306,7 +313,7 @@ pub fn make_small(
         for thread in 0..threads {
             let (open, all) = (&open, &all);
             let work = move || {
-                let at = Marker::new(folder.join(format!("thread-{thread}")), ENDLESS);
+                let at = Marker::new(Some(folder.join(format!("thread-{thread}"))), ENDLESS);
                 loop {
                     let Some(i) = open.lock().unwrap().pop() else { break };
                     let mut kind = all.lock().unwrap()[i].clone();

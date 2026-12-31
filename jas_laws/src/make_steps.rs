@@ -505,10 +505,10 @@ impl Maker {
             }
         }
         if tool == "blob_brush" {
-            within_reach(&mut gesture);
             if self.random.chance(5) {
                 self.lengthen_stroke(&mut gesture);
             }
+            within_reach(&mut gesture);
         }
         steps.push(gesture);
         steps

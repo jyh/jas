@@ -204,6 +204,8 @@ A recorded element has `inputs`, a list of ids, and `ops`, a recipe. jas takes t
 
 Any other operation is skipped. The result is the union of all copies, each under its transform, with their curves; the inputs themselves are not in it. It is painted with the recorded element's own `fill` and `stroke`, under its own transform. When one input is missing, or the element depends on itself, it shows nothing. A reference inside an input counts as nothing.
 
+> **Not so yet (bug 68).** When the element stands inside its own input, and an instance shows that input, the outline depends on which of the two is worked out first.
+
 *Example.* The input `m` is the rect 5, 6, 7 by 8 with the transform {2,0,0,2,0,0}. The recipe: `copy` from `m` by (20, 0), `translate` `$0` by (0, 5), `copy` from `$0` by (10, 0). The evaluated box is 30, 17, 24, 16.
 
 ## What depends on what

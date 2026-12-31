@@ -40,9 +40,7 @@ struct Leaf<'a> {
 
 impl Leaf<'_> {
     fn holds(&self, p: Point) -> bool {
-        // A ray to the right and one downward: a touch on the way fools only one.
-        let right = inside(self.outline.rule, winding(&self.outline.rings, p, false));
-        right && inside(self.outline.rule, winding(&self.outline.rings, p, true))
+        lies_in(&self.outline, p)
     }
 
     fn colour(&self, p: Point) -> Colour {
@@ -62,6 +60,12 @@ impl Leaf<'_> {
             other => other,
         }
     }
+}
+
+/// A ray to the right and one downward must both say so.
+fn lies_in(outline: &Outline, p: Point) -> bool {
+    let by = |down: bool| inside(outline.rule, winding(&outline.rings, p, down));
+    by(false) && by(true)
 }
 
 /// A child of the common parent.
@@ -275,7 +279,10 @@ fn agrees(want: &Pile, have: &Pile, in_order: bool) -> bool {
     if in_order {
         return want.len() == have.len() && want.iter().zip(have).all(|(a, b)| fits(a, b));
     }
-    want.len() == have.len() && want.iter().all(|a| have.iter().any(|b| fits(a, b)))
+    // Each one of them for one of the others.
+    let mut left: Vec<&Vec<Colour>> = have.iter().collect();
+    let mut take = |a: &Vec<Colour>| left.iter().position(|b| fits(a, b)).map(|i| left.swap_remove(i));
+    want.len() == have.len() && want.iter().all(|a| take(a).is_some())
 }
 
 /// The law for one of the nine operations.
@@ -373,7 +380,7 @@ pub fn check_expand(before: &Document, after: &Document, found: &mut Found) {
         let shown = Leaf { element, matrix, outline, opacity: compound.common.opacity };
         let Some(points) = points(&[Child { leaves: vec![shown], operand: true }]) else { return };
         let Some(expanded) = after.get_element(&entry.path) else {
-            if points.iter().any(|p| inside(was.rule, winding(&was.rings, *p, false))) {
+            if points.iter().any(|p| lies_in(&was, *p)) {
                 found.add(LAW, "expand: nothing is there any more", format!("{:?}", entry.path));
             }
             return;
@@ -389,7 +396,7 @@ pub fn check_expand(before: &Document, after: &Document, found: &mut Found) {
         found.asked(format!("{LAW}: expand"));
         let is = Child { leaves, operand: false };
         for p in points {
-            let there = inside(was.rule, winding(&was.rings, p, false));
+            let there = lies_in(&was, p);
             if there != is.holds(p) {
                 found.add(LAW, "expand: another area", format!("at {p:?}"));
                 return;
@@ -425,7 +432,7 @@ pub fn check_make(operation: &str, before: &Document, after: &Document, found: &
     let operands: Vec<Child> = was.into_iter().filter(|c| c.operand).collect();
     for p in points {
         let want = !expected_pile(operation, &operands, p).is_empty();
-        if want != inside(shown.rule, winding(&shown.rings, p, false)) {
+        if want != lies_in(&shown, p) {
             found.add(LAW, format!("compound {operation}: another area"), format!("at {p:?}"));
             return;
         }

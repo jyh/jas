@@ -74,10 +74,11 @@ impl Run {
                 let after = self.document();
                 self.history.after_travel(false, &before.doc, &after, found);
             }
-            "copy" => self.copy(&before.doc),
-            "cut" => {
+            "copy" => {
                 self.copy(&before.doc);
-                if self.clipboard.is_some() {
+            }
+            "cut" => {
+                if self.copy(&before.doc) {
                     deed::step(self.model(), &json!({"op": "delete_selection"}));
                 }
                 self.one_deed("cut", &before, |_| {}, found);
@@ -91,10 +92,12 @@ impl Run {
         found.note_circumstances(first, &before.doc, &after);
     }
 
-    fn copy(&mut self, doc: &Document) {
-        if let Some(svg) = selection_clipboard_svg(doc) {
-            self.clipboard = Some(svg);
-        }
+    /// Whether there was something to copy.
+    fn copy(&mut self, doc: &Document) -> bool {
+        let copied = selection_clipboard_svg(doc);
+        let is_some = copied.is_some();
+        self.clipboard = copied.or(self.clipboard.take());
+        is_some
     }
 
     fn select(&mut self, op: &Value, before: &Before, found: &mut Found) {
@@ -120,7 +123,7 @@ impl Run {
     fn operations(&mut self, step: &Value, before: &Before, found: &mut Found) {
         let ops = step["ops"].as_array().cloned().unwrap_or_default();
         let clipboard = self.clipboard.clone();
-        let mut names = vec![];
+        let (mut names, mut changing) = (vec![], vec![]);
         let model = self.model();
         model.begin_txn();
         for op in &ops {
@@ -128,7 +131,11 @@ impl Run {
             let was = model.document().clone();
             let done = deed::apply(model, op, clipboard.as_deref());
             let is = model.document().clone();
-            count_deed(found, &name, Some(!same(&was, &is)));
+            let changed = !same(&was, &is);
+            count_deed(found, &name, Some(changed));
+            if changed {
+                changing.push(name.clone());
+            }
             match done {
                 Err(refusal) => {
                     found.asked("nothing");
@@ -151,7 +158,7 @@ impl Run {
             names.push(name);
         }
         model.commit_txn();
-        let joins_moves = names.iter().any(|n| n == "move_selection" || n == "move_by_ids");
+        let joins_moves = !changing.is_empty() && changing.iter().all(|n| n == "move_selection" || n == "move_by_ids");
         self.one_deed(&names.join("+"), before, |d| d.joins_moves = joins_moves, found);
     }
 
@@ -210,9 +217,7 @@ impl Run {
             }
         }
         tool.deactivate(model);
-        if model.in_txn() {
-            model.commit_txn();
-        }
+        self.close_step(&name, found);
         // Alt and a click with one of these opens a dialog, beside which nobody can work.
         if let Host::App(app) = &mut self.host
             && matches!(kind, "scale" | "rotate" | "shear")

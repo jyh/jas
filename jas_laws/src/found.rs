@@ -1,7 +1,7 @@
 //! What the laws have found, and how often each was asked.
 
 use crate::compare::{Difference, same_drawing};
-use crate::drawing::{any, any_in, each, each_in, has_a_curve_there_and_back, is_far_out, is_locked, targets};
+use crate::drawing::{any, any_in, each, each_but_masks, has_a_curve_there_and_back, is_far_out, is_locked, targets};
 use jas_dioxus::document::artboard::Artboard;
 use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
@@ -77,16 +77,15 @@ type Holds = fn(&Document, &Document) -> bool;
 /// that it covers its bug and nothing else.
 pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
     ("an id stands twice in masks", |_, after| {
-        // By its address, for what is in a mask in a mask is met twice.
-        let mut in_masks: BTreeMap<*const Element, &str> = BTreeMap::new();
-        each_in(after, &mut |e| {
-            if let Some(mask) = &e.common().mask {
-                each(&mask.subtree, &mut |x| {
-                    in_masks.extend(x.common().id.as_deref().map(|id| (x as *const Element, id)));
-                });
-            }
-        });
-        let different: HashSet<&str> = in_masks.values().copied().collect();
+        let mut in_masks: Vec<&str> = vec![];
+        for element in after.layers.iter().chain(&after.symbols) {
+            each_but_masks(element, &mut |e| {
+                if let Some(mask) = &e.common().mask {
+                    each(&mask.subtree, &mut |x| in_masks.extend(x.common().id.as_deref()));
+                }
+            });
+        }
+        let different: HashSet<&str> = in_masks.iter().copied().collect();
         different.len() < in_masks.len()
     }),
     ("an instance of a group among the layers", |_, after| {
@@ -152,12 +151,19 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
             _ => false,
         })
     }),
-    ("a text without letters has a piece with a stroke", |before, _| {
+    ("a piece of a text without letters has a stroke", |before, _| {
         any_in(before, &|e| match e {
-            Element::Text(t) => {
-                t.tspans.iter().all(|t| t.content.is_empty()) && t.tspans.iter().any(|t| t.stroke.is_some())
-            }
+            Element::Text(t) => t.tspans.iter().any(|t| t.content.is_empty() && t.stroke.is_some()),
             _ => false,
+        })
+    }),
+    ("a generated element is made from what it stands in", |before, _| {
+        any_in(before, &|e| match &e.common().id {
+            Some(id) => any(e, &|x| match x {
+                Element::Live(LiveVariant::Recorded(r)) => r.inputs.iter().any(|input| input.0 == *id),
+                _ => false,
+            }),
+            None => false,
         })
     }),
     ("an instance of a hidden shape in a compound shape", |_, after| {

@@ -6,9 +6,9 @@
 //! it no longer does, the bug is mended and the line has to go: so the list can
 //! only get shorter without somebody saying so.
 
-use crate::case::{ask, circumstances_before_the_end};
+use crate::case::ask;
 use crate::found::{Break, CIRCUMSTANCES, Found};
-use crate::hunt::{ENDLESS, end_of_child};
+use crate::hunt::{ENDLESS, before_the_end, end_of_child};
 use crate::laws::LAWS;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -86,7 +86,7 @@ fn breaks_of(path: &Path) -> Result<Vec<Break>, String> {
     // A case that is known not to end need not be waited for so long.
     let seconds = if case["waits"] == true { 3 } else { ENDLESS };
     if let Some(end) = end_of_child(&["case", &path.to_string_lossy(), "--endless", &seconds.to_string()]) {
-        let circumstances = circumstances_before_the_end(&case);
+        let circumstances = before_the_end(path);
         return Ok(vec![Break { law: "no crash", what: end.into(), detail: String::new(), circumstances }]);
     }
     let mut found = Found::default();

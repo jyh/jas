@@ -81,6 +81,7 @@ fn main() -> ExitCode {
         "child" => child(&arguments),
         "smaller" => smaller(&arguments),
         "remake" => remake(&arguments),
+        "before" => arguments.at(1).and_then(|f| before(Path::new(f))),
         _ => Err(USAGE.to_string()),
     };
     match done {
@@ -256,6 +257,13 @@ fn smaller(arguments: &Arguments) -> Result<bool, String> {
     let time = Duration::from_secs(arguments.number("--seconds", 60)?);
     let folder = file.parent().unwrap();
     hunt::make_small(&mut kinds, &known::list()?, arguments.number("--threads", 4)? as usize, time, folder, &write);
+    Ok(true)
+}
+
+fn before(file: &Path) -> Result<bool, String> {
+    let case = known::read_case(file)?;
+    let special = hunt::in_time(hunt::ENDLESS, || case::circumstances_before_the_end(&case));
+    special.iter().for_each(|name| println!("{name}"));
     Ok(true)
 }
 
