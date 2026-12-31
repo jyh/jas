@@ -735,7 +735,7 @@ public class Controller {
         let newSubtree: Element
         // It is drawn on the page, and is to be seen there.
         let own = mask.subtreeElement.transform
-        let frame = !drawn ? nil : doc.maskFrame(path).map { f in own.map { f.multiply($0) } ?? f } ?? own
+        let frame = !drawn ? nil : model.seenMaskFrame(path).map { f in own.map { f.multiply($0) } ?? f } ?? own
         let element = frame.map { drawnInto(element, $0) } ?? element
         // T4: the mask's subtree root is a bystander this append rebuilds to
         // reach its children. The nine-argument literal this replaced looked

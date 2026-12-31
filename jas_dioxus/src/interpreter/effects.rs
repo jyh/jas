@@ -6755,7 +6755,7 @@ fn blob_brush_commit_erasing(
         && let Some(masked) = doc.get_element(at)
         && let Some(mask) = masked.common().mask.as_ref().filter(|m| m.subtree.children().is_some())
     {
-        let swept = match doc.mask_frame(at).map(|t| t.inverse()) {
+        let swept = match model.seen_mask_frame(at).map(|t| t.inverse()) {
             None => swept,
             Some(Some(inv)) => transform_polygon_set(&swept, &inv),
             Some(None) => return,

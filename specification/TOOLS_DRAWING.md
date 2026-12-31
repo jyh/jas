@@ -16,7 +16,7 @@ This holds for the rectangle, rounded rectangle, ellipse, polygon, star, line, p
 
 *Example.* The layer is enlarged twice and moved 75 to the right. A rectangle from 95, 40 to 135, 80 gets x 10, y 20 and is 20 by 20.
 
-**While a mask is being edited** the element goes to the end of the mask's subtree, if that is a container, and the masked element is selected in place of the new one. It is seen where it was drawn, also when the masked element or a group round it has a transform. If the subtree is no container, the layer gets it as usual. This holds for the blob brush too, but not for the type tools: their text goes into the drawing (TYPING.md).
+**While a mask is being edited** the element goes to the end of the mask's subtree, if that is a container, and the masked element is selected in place of the new one. It is seen where it was drawn, also when the masked element or a group round it has a transform. That holds for the mask's isolated view as well, which leaves these transforms out (CANVAS.md, *A mask isolated*). If the subtree is no container, the layer gets it as usual. This holds for the blob brush too, but not for the type tools: their text goes into the drawing (TYPING.md).
 
 **What it looks like.** Fill and stroke are the document's paint for new elements, the stroke with all its settings: dashes, arrowheads, caps, `align`. At first that is a white fill and a black stroke of 1 pt. A line has no fill. The pencil and the paintbrush differ, see there. The profile of the Stroke panel is *not* taken: a new element has no width points. Nor has it an id, a name or a gradient, and a transform only where the layer's makes it necessary (above). Its opacity is 1, its mode normal.
 

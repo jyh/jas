@@ -574,7 +574,7 @@ impl Controller {
             return false;
         }
         let mut new_target = target.clone();
-        let frame = if drawn { doc.mask_frame(path) } else { None };
+        let frame = if drawn { model.seen_mask_frame(path) } else { None };
         let child_idx = {
             let Some(mask_box) = new_target.common_mut().mask.as_mut() else {
                 return false;

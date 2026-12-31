@@ -3473,7 +3473,7 @@ private func blobBrushCommitErasing(
     if case .mask(let at) = model.editingTarget, let masked = doc.tryGetElement(at), let mask = masked.mask,
        takesChildren(mask.subtreeElement) {
         var sweptThere = swept
-        if let frame = doc.maskFrame(at) {
+        if let frame = model.seenMaskFrame(at) {
             guard let inv = frame.inverse() else { return }
             sweptThere = transformPolygonSet(swept, inv)
         }
