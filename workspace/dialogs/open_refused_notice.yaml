@@ -1,9 +1,9 @@
 open_refused_notice:
   summary: "The Drawing Could Not Be Read"
   description: >
-    Notice shown when an SVG drawing is not well-formed XML: either on
-    File > Open (a drawing that was cut short while it was copied, damaged
-    or badly edited by hand, or not an SVG file at all; row 825), or on
+    Notice shown on File > Open for a file that is not well-formed XML (a
+    drawing that was cut short while it was copied, damaged or badly edited
+    by hand, or not an SVG file at all; row 825) or that is an HTML page, and on
     Paste when the clipboard holds text beginning as an SVG that is not
     well-formed XML (row 862).
 

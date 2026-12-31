@@ -1721,6 +1721,34 @@ fn an_outline_element_strokes_a_black_hairline_and_does_not_fill() {
     assert_eq!(alpha, 1.0, "outline carries no stroke opacity of its own");
 }
 
+/// A stroke of width 0 paints no line (CANVAS.md). The browser takes no 0 for
+/// a line's width, so a stroke that was sent with it showed 1 pt wide (bug 36).
+#[test]
+fn a_stroke_of_no_width_paints_no_line() {
+    let red = fill(Color::rgb(1.0, 0.0, 0.0));
+    let strokes = |cmds: &[Command]| cmds.iter()
+        .filter(|c| matches!(c, Command::StrokePath { .. } | Command::StrokeRect { .. } | Command::StrokeEllipseArc { .. })).count();
+    for width in [0.0, 2.0] {
+        for align in [StrokeAlign::Center, StrokeAlign::Inside, StrokeAlign::Outside] {
+            for dashed in [false, true] {
+                let mut s = Stroke::new(Color::BLACK, width);
+                s.align = align;
+                s.end_arrow = Arrowhead::from_str("open_arrow");
+                if dashed { (s.dash_pattern[0], s.dash_pattern[1], s.dash_len) = (4.0, 2.0, 2); }
+                let line = vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 90.0, y: 40.0 }];
+                let path = PathElem { d: line, stroke: Some(s), fill: red, ..Default::default() };
+                let ellipse = EllipseElem { cx: 9.0, cy: 9.0, rx: 9.0, ry: 5.0, stroke: Some(s), fill: red,
+                                            common: common(), fill_gradient: None, stroke_gradient: None };
+                for e in [rect(0.0, 0.0, 9.0, 9.0, red, Some(s)), Element::Ellipse(ellipse), Element::Path(path)] {
+                    let mut rec = RecordingPainter::new();
+                    emit_element(&mut rec, &e, 1.0);
+                    assert_eq!(strokes(rec.commands()) > 0, width > 0.0, "{width} {align:?} {dashed} {e:?}");
+                }
+            }
+        }
+    }
+}
+
 /// ⭐ THE INHERITED HALF, AND IT IS THE REASON THIS NEEDED A NEW ENTRY POINT.
 /// `render.rs` takes `min(ancestor_vis, own)`, so a group in outline mode drags
 /// every descendant into it — including children whose own visibility is

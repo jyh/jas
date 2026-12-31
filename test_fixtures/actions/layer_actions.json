@@ -205,5 +205,49 @@
   {"_doc": "Of the two selected rows one is showing, and that one is grouped alone.", "name": "new_group_takes_the_row_that_is_showing", "setup_svg": "layers_drop.svg", "panel_state": {"layers_panel_content": {"search_query": "inner"}}, "layers_panel_selection": [[0, 0], [0, 2]], "actions": [{"action": "new_group", "params": {}}], "expected_json": "new_group_search_expected.json", "expected_can_undo": true, "expected_can_redo": false},
   {"_doc": "Two rows of one layer, the upper one clicked first, as a Shift click down the panel leaves them: the wall and Inner go, the pair stays. Until 2026-12-30 the rows went in the order of the clicks, and a row that had moved up was missed.", "name": "delete_layer_selection_whatever_the_order_of_the_clicks", "setup_svg": "layers_drop.svg", "layers_panel_selection": [[0, 2], [0, 0]], "actions": [{"action": "delete_layer_selection", "params": {}}], "expected_json": "delete_layer_selection_whatever_the_order_of_the_clicks_expected.json", "expected_panel_scope": {"layers_panel_content": {"layers_panel_selection": []}}, "expected_can_undo": true, "expected_can_redo": false},
   {"_doc": "Two groups, the upper one clicked first: each copy lies right above its own original.", "name": "duplicate_layer_selection_whatever_the_order_of_the_clicks", "setup_svg": "compounds_in_two_groups.svg", "layers_panel_selection": [[0, 2], [0, 1]], "actions": [{"action": "duplicate_layer_selection", "params": {}}], "expected_json": "duplicate_layer_selection_whatever_the_order_of_the_clicks_expected.json", "expected_can_undo": true, "expected_can_redo": false},
-  {"_doc": "Two groups, the upper one clicked first: both are dissolved.", "name": "flatten_artwork_whatever_the_order_of_the_clicks", "setup_svg": "compounds_in_two_groups.svg", "layers_panel_selection": [[0, 2], [0, 1]], "actions": [{"action": "flatten_artwork", "params": {}}], "expected_json": "flatten_artwork_whatever_the_order_of_the_clicks_expected.json", "expected_panel_scope": {"layers_panel_content": {"layers_panel_selection": []}}, "expected_can_undo": true, "expected_can_redo": false}
+  {"_doc": "Two groups, the upper one clicked first: both are dissolved.", "name": "flatten_artwork_whatever_the_order_of_the_clicks", "setup_svg": "compounds_in_two_groups.svg", "layers_panel_selection": [[0, 2], [0, 1]], "actions": [{"action": "flatten_artwork", "params": {}}], "expected_json": "flatten_artwork_whatever_the_order_of_the_clicks_expected.json", "expected_panel_scope": {"layers_panel_content": {"layers_panel_selection": []}}, "expected_can_undo": true, "expected_can_redo": false},
+  {
+    "name": "duplicate_layer_selection_of_a_group_and_what_is_in_it",
+    "_doc": "The group and the rect in it are both marked: one copy of the group, with one rect. No id is in the copy, in its mask neither.",
+    "setup_svg": "named_things_with_named_masks.svg",
+    "layers_panel_selection": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "duplicate_layer_selection",
+        "params": {}
+      }
+    ],
+    "expected_json": "duplicate_layer_selection_of_a_group_and_what_is_in_it_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "duplicate_layer_selection_of_a_layer_has_no_ids",
+    "_doc": "A copied layer has no ids, whatever it holds.",
+    "setup_svg": "named_things_with_named_masks.svg",
+    "layers_panel_selection": [
+      [
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "duplicate_layer_selection",
+        "params": {}
+      }
+    ],
+    "expected_json": "duplicate_layer_selection_of_a_layer_has_no_ids_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  }
 ]

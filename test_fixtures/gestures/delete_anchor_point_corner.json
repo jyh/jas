@@ -18,5 +18,30 @@
   ],
   "expected_json": "delete_anchor_point_corner_expected.json",
   "expected_can_undo": true
+ },
+ {
+  "_doc": "The path's layer is selected: it stands for the path too, so the click selects nothing beside it.",
+  "name": "delete_anchor_point_with_its_layer_selected",
+  "setup_svg": "path_all_commands.svg",
+  "tool": "delete_anchor_point",
+  "selection": [
+   [
+    0
+   ]
+  ],
+  "events": [
+   {
+    "kind": "press",
+    "x": 50,
+    "y": 50
+   },
+   {
+    "kind": "release",
+    "x": 50,
+    "y": 50
+   }
+  ],
+  "expected_json": "delete_anchor_point_with_its_layer_selected_expected.json",
+  "expected_can_undo": true
  }
 ]

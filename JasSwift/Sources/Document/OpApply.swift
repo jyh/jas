@@ -1566,7 +1566,29 @@ public func pasteFragmentInto(
     // A payload stands on the page: what the layer it lands in wears is taken out.
     var moved: [ElementPath: [Transform]] = [:]
     for es in newSelection { moved[es.path] = [] }
-    return KeepPlace.keepPlace(doc.replacing(layers: layers, selection: newSelection), moved: moved)
+    let kept = KeepPlace.keepPlace(doc.replacing(layers: layers, selection: newSelection), moved: moved)
+    layers = kept.layers
+    for path in moved.keys {
+        let it = layers[path[0]].children[path[1]]
+        if let t = it.transform, isARestOfRounding(t, worn: layers[path[0]].transform) {
+            // A live copy whose original stays behind always gets one.
+            var isCopy = false
+            if case .live(.reference) = it { isCopy = true }
+            layers[path[0]].children[path[1]] = it.withTransformOpt(isCopy ? .identity : nil)
+        }
+    }
+    return kept.replacing(layers: layers)
+}
+
+/// Whether `t` is only what is left when a place that the clipboard wrote with
+/// four decimals is taken out of the layer's exact one, `worn`: too little to
+/// see on the page, and what was cut had no transform. Mirrors Rust
+/// `is_a_rest_of_rounding`.
+private func isARestOfRounding(_ t: Transform, worn: Transform?) -> Bool {
+    let id = Transform.identity, on = worn ?? id
+    func near(_ x: Double, _ y: Double, _ by: Double) -> Bool { abs(x - y) <= by }
+    return t != id && near(t.a, id.a, 1e-9) && near(t.b, id.b, 1e-9) && near(t.c, id.c, 1e-9) && near(t.d, id.d, 1e-9)
+        && near(on.a * t.e + on.c * t.f, 0, 1e-4) && near(on.b * t.e + on.d * t.f, 0, 1e-4)
 }
 
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────

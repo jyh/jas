@@ -2726,7 +2726,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 149)
+    #expect(cases.count == 153)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
@@ -2781,7 +2781,11 @@ private func everyFieldTspan() -> Tspan {
             let count = doc.layers.reduce(0) { $0 + $1.children.count }
             let want = try #require(c["expected_elements"] as? Int)
             #expect(count == want, "\(name): expected \(want) elements, got \(count)")
-            if case .refused = openSvgOrRefuse(svg, filename: filename) { Issue.record("\(name): refused") }
+            let opens = (c["opens"] as? Bool) ?? true
+            switch openSvgOrRefuse(svg, filename: filename) {
+            case .document: #expect(opens, "\(name): opened")
+            case .refused(let params): #expect(!opens && said(params) == lines, "\(name): refused")
+            }
             #expect(pasteRefusedNoticeParams(svg) == nil, "\(name): well-formed SVG must not show paste refused notice")
         }
     }
