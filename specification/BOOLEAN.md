@@ -4,9 +4,7 @@ This page says what the nine operations of the Boolean panel make of the selecte
 
 **The curves stay.** jas cuts the outlines where they cross, keeps the pieces that the operation wants, and joins them. No curve is made into corners, and none is drawn anew.
 
-> **Not so yet (bug 61).** On a curve stretched to a hundred million points or more an operation can go on without end.
-
-> **Not so yet (bug 64).** On a path that goes along a curve and back along the same curve, as the Pen makes with three clicks, an operation can take a minute and more.
+> **Not so yet (bug 70).** Where a curve that crosses itself comes back along itself within a thousandth of a point, but not exactly, its small loop is filled in about one of 200 such shapes, or a thin strip beside it is wrong.
 
 ## The words of this page
 
@@ -44,13 +42,14 @@ An element selected only by some points takes part whole. Visibility is not look
 - a text;
 - an element that is locked, itself or by what it stands in;
 - a shape that has no area, such as a rect of width 0 or a generated element of two points, and a live element that shows nothing, for example an instance whose original is missing;
+- a shape or a line that somewhere reaches farther than a million points from the origin, to the side or up or down, the handles of its curves included: 350 metres. The numbers below, such as the 0.01 of touching, mean nothing on a curve of that size;
 - in Union every line.
 
 **When there is too little left, nothing happens.** Union, Intersection and Exclude need two shapes. Divide, Trim and Merge need two operands, one of them a shape. Subtract Front, Subtract Back and Crop need the cutter and one other operand.
 
-**When the cutter cannot cut, nothing happens:** when it is a text, a line, locked, or shows nothing or has no area. The next element does not take its place.
+**When the cutter cannot cut, nothing happens:** when it is a text, a line, locked, shows nothing, has no area or reaches too far. The next element does not take its place.
 
-**jas says it** when a text was left out, one in a group too, also when nothing happened because too little was left; and when the cutter cannot cut: DIALOGS.md, *Notices*. A line left alone by Union is not told. For the notice a locked text counts as a text and a locked line as a line; a locked group is a locked element, and jas does not look into it.
+**jas says it** when a text was left out, one in a group too, also when nothing happened because too little was left; when, without a text among them, something was left out that reaches too far; and when the cutter cannot cut: DIALOGS.md, *Notices*. A line left alone by Union is not told, however far it reaches. For the notice a locked text counts as a text and a locked line as a line; a locked group is a locked element, and jas does not look into it.
 
 **When an operation takes an original away** whose instances stay, jas asks first, as Delete does (not so yet: LIVE.md, *What depends on what*).
 
@@ -62,7 +61,7 @@ A group counts as one operand.
 
 - **Its shapes** are one shape: the union of their areas, at any depth.
 - **Its lines** are each cut by themselves, as operands that stand where the group stands. The shapes of their own group do not cut them and do not count for them: where a table says what all shapes cover, or how many, the other shapes are meant.
-- **Its texts, its locked members and what has no area or shows nothing** take no part.
+- **Its texts, its locked members, what has no area or shows nothing and what reaches too far** take no part.
 - A group that holds no shape cannot cut. One that is empty, or holds only things that take no part, takes no part itself.
 - When the cutter is a group, its shapes cut and are gone. Its lines stay whole in it.
 
@@ -327,7 +326,7 @@ An operand that the operation does not change keeps all its points. The type of 
 Alt+click on one of the four shape modes makes a compound shape with that operation; Make Compound Shape makes one with `union`. LIVE.md says what it holds and shows, and how Release and Expand take it apart. For the panel:
 
 - The selected elements must have the same parent, as above. **Layers at the top of the document are allowed here** and become operands.
-- **Only shapes go in.** Lines, texts, locked elements and what has no area or shows nothing stay where they are, by the rules above, and jas says so of texts, and of lines when the operation is not `union`. A group goes in whole when it holds a shape, with everything in it; of a text that goes in with its group jas says nothing. At least two must go in, else nothing happens. Afterwards the compound shape is selected, and what was selected and did not go in. When the topmost selected element cannot go in, `subtract_front` does nothing.
+- **Only shapes go in.** Lines, texts, locked elements, what has no area or shows nothing and what reaches too far stay where they are, by the rules above, and jas says so of texts, of what reaches too far, and of lines when the operation is not `union`. A group goes in whole when it holds a shape, with everything in it; of a text that goes in with its group jas says nothing. At least two must go in, else nothing happens. Afterwards the compound shape is selected, and what was selected and did not go in. When the topmost selected element cannot go in, `subtract_front` does nothing.
 - Paint, opacity and mode come from the topmost operand, but no gradient, for a compound shape has none. **The compound stands where the undermost stood**; the YAML speaks of the frontmost one's place.
 - The operands go in as they are, with their gradients, ids, names and transforms.
 - **Expand makes what the operation itself would have made** of the same shapes: the same outline, the same anchors, and the type by *The type of a result*. It differs from the operation in this: with `subtract_front` the anchors of all operands stay on a common line (LIVE.md, *Compound shapes*), where Subtract Front keeps only the shape's own. *Example.* The rect 0,0 10 by 10 less the rect 10,2 10 by 6 expands to a polygon of six anchors; Subtract Front leaves the rect as it is, with four. Expand takes no idle anchors out, whatever the option says. A group that went in whole can make a difference too: in it all counts that has an outline by LIVE.md, so open pieces without a fill, which are closed there, texts on a path and locked members too. With `subtract_front` and several shapes under the topmost it makes one element, their union less the topmost. The name, the id and all else come from the compound. The Expand button works on compound shapes only.

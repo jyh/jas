@@ -1,6 +1,6 @@
 {
   "app": true,
-  "choice": 0,
+  "choice": 1798689198296624,
   "drawing": {
     "artboards": [
       null
@@ -14,22 +14,30 @@
                 "common": {
                   "locked": false,
                   "opacity": 1.0,
+                  "transform": null,
                   "visibility": "Preview"
                 },
-                "x": 0.0,
-                "y": 0.0,
-                "width": 100.0,
-                "height": 100.0,
+                "fill": null,
+                "height": 10.0,
                 "rx": 0.0,
-                "ry": 0.0
+                "ry": 0.0,
+                "stroke": null,
+                "width": 10.0,
+                "x": 0.0,
+                "y": 0.0
               }
             }
           ],
           "common": {
             "locked": false,
+            "mode": "normal",
+            "name": "Box",
             "opacity": 1.0,
+            "transform": null,
             "visibility": "Preview"
-          }
+          },
+          "isolated_blending": false,
+          "knockout_group": false
         }
       }
     ],
@@ -40,52 +48,38 @@
   },
   "steps": [
     {
-      "k": "tool",
-      "tool": "pen",
       "events": [
         {
+          "alt": false,
           "kind": "press",
-          "x": 15.0,
-          "y": 137.0,
           "shift": false,
-          "alt": false
+          "x": 80.0,
+          "y": 36.2
         },
         {
+          "alt": false,
+          "kind": "move",
+          "shift": false,
+          "x": 71.0,
+          "y": 60.2
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": false,
+          "x": 80.0,
+          "y": 36.2
+        },
+        {
+          "alt": false,
           "kind": "release",
-          "x": 15.0,
-          "y": 137.0,
           "shift": false,
-          "alt": false
-        },
-        {
-          "kind": "press",
-          "x": 242.0,
-          "y": 198.0,
-          "shift": false,
-          "alt": false
-        },
-        {
-          "kind": "release",
-          "x": 242.0,
-          "y": 198.0,
-          "shift": false,
-          "alt": false
-        },
-        {
-          "kind": "press",
-          "x": 15.0,
-          "y": 137.0,
-          "shift": false,
-          "alt": false
-        },
-        {
-          "kind": "release",
-          "x": 15.0,
-          "y": 137.0,
-          "shift": false,
-          "alt": false
+          "x": 80.0,
+          "y": 36.2
         }
-      ]
+      ],
+      "k": "tool",
+      "tool": "pencil"
     },
     {
       "k": "sel",
@@ -94,20 +88,27 @@
         "paths": [
           [
             0,
+            1
+          ],
+          [
+            0,
             0
           ],
           [
             0,
-            1
+            0
+          ],
+          [
+            0,
+            0
           ]
         ]
       }
     },
     {
+      "action": "boolean_trim",
       "k": "act",
-      "action": "boolean_union",
       "params": {}
     }
-  ],
-  "waits": true
+  ]
 }

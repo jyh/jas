@@ -850,3 +850,109 @@ fn a_sharp_tip_has_no_anchor_beside_it() {
     let near: Vec<Pt> = anchors(&r).concat().into_iter().filter(|p| dist(*p, (40.0, 90.0)) < 1.0).collect();
     assert!(near.iter().all(|p| *p == (40.0, 90.0)) && !near.is_empty(), "{near:?}");
 }
+
+/// Rings whose sides lie on each other: what goes out comes back the same way,
+/// or beside it by less than touching. Such sides cross a thousand times by the
+/// rounding of their numbers, and each took jas a search of its own.
+#[test]
+fn a_side_that_runs_back_on_itself_is_done_at_once() {
+    fn pt(d: &mut Dice) -> Pt {
+        (d.within(0.0, 300.0).round(), d.within(0.0, 300.0).round())
+    }
+    fn curve(d: &mut Dice) -> Side {
+        Side::curve(pt(d), pt(d), pt(d), pt(d))
+    }
+    /// A side as a click of the Pen makes it.
+    fn pen(a: Pt, b: Pt) -> Side {
+        Side::curve(a, a, b, b)
+    }
+    /// A side and its way back from a point up to `r` beside its end.
+    fn beside(d: &mut Dice, c: Side, r: f64) -> Vec<Side> {
+        let b = (c.b.0 + d.within(-r, r), c.b.1 + d.within(-r, r));
+        vec![c, Side::line(c.b, b), Side { a: b, ..c.reversed() }]
+    }
+    /// Out past the end by `r`, and back.
+    fn past(d: &mut Dice, r: f64) -> Vec<Side> {
+        let (a, b) = (pt(d), pt(d));
+        vec![Side::curve(a, a, lerp(a, b, 1.0 + r / dist(a, b)), b), pen(b, a)]
+    }
+    /// A curve, and back with its handles up to `r` elsewhere.
+    fn moved(d: &mut Dice, r: f64) -> Vec<Side> {
+        let c = curve(d);
+        let mut near = |p: Pt| (p.0 + d.within(-r, r), p.1 + d.within(-r, r));
+        let back = c.reversed().h.map(|(h, k)| (near(h), near(k)));
+        vec![c, Side { h: back, ..c.reversed() }]
+    }
+    type Make = fn(&mut Dice) -> Vec<Side>;
+    let kinds: [(&str, Make); 20] = [
+        ("the Pen there and back", |d| { let (a, b) = (pt(d), pt(d)); vec![pen(a, b), pen(b, a)] }),
+        ("over three points", |d| { let (a, b, c) = (pt(d), pt(d), pt(d)); vec![pen(a, b), pen(b, c), pen(c, b), pen(b, a)] }),
+        ("back over a point between", |d| { let (a, b) = (pt(d), pt(d)); let m = lerp(a, b, 0.4); vec![pen(a, b), pen(b, m), pen(m, a)] }),
+        ("handles on the line", |d| { let (a, b) = (pt(d), pt(d)); let (t, u) = (d.within(-1.0, 2.0), d.within(-1.0, 2.0)); vec![Side::curve(a, lerp(a, b, t), lerp(a, b, u), b), Side::line(b, a)] }),
+        ("out and back in one", |d| { let (a, b) = (pt(d), pt(d)); vec![Side::curve(a, b, lerp(a, b, d.within(0.0, 1.5)), a)] }),
+        ("the Pencil", |d| { let (a, b) = (pt(d), pt(d)); let m = lerp(a, b, d.unit()); vec![Side::curve(a, m, m, b), Side::curve(b, m, m, a)] }),
+        ("a curve", |d| { let c = curve(d); vec![c, c.reversed()] }),
+        ("a curve, back in two", |d| { let c = curve(d); let (u, v) = c.reversed().split(d.unit()); vec![c, u, v] }),
+        ("a curve, a part back", |d| { let c = curve(d); let t = d.unit(); vec![c, c.part(1.0, t), Side::line(c.at(t), c.a)] }),
+        ("a curve beside 1e-12", |d| { let c = curve(d); beside(d, c, 1e-12) }),
+        ("a curve beside 1e-6", |d| { let c = curve(d); beside(d, c, 1e-6) }),
+        ("a curve beside 1e-3", |d| { let c = curve(d); beside(d, c, 1e-3) }),
+        ("the Pen beside 1e-12", |d| { let c = pen(pt(d), pt(d)); beside(d, c, 1e-12) }),
+        ("the Pen beside 1e-3", |d| { let c = pen(pt(d), pt(d)); beside(d, c, 1e-3) }),
+        ("handles moved 1e-4", |d| moved(d, 1e-4)),
+        ("handles moved 0.02", |d| moved(d, 0.02)),
+        ("past the end 1e-9", |d| past(d, 1e-9)),
+        ("past the end 1e-6", |d| past(d, 1e-6)),
+        ("past the end 1e-3", |d| past(d, 1e-3)),
+        ("past the end 0.1", |d| past(d, 0.1)),
+    ];
+    let one = |k: usize, seed: u64| -> Option<String> {
+        let (name, make) = kinds[k];
+        let mut dice = Dice(seed);
+        // Every fourth is large, and every eighth also sheared so far that it
+        // is as good as flat.
+        let (far, flat) = (seed % 4 == 3, seed % 8 == 7);
+        let k = if far { 100.0 } else { 1.0 };
+        let t = Transform { a: k, b: 0.0, c: if flat { 1.2 * k } else { 0.0 }, d: if flat { 0.01 } else { k }, e: 0.0, f: 0.0 };
+        let ops = each(&[rect(50.0, 50.0, 100.0, 100.0), Outline::non_zero(vec![make(&mut dice)]).mapped(&t)]);
+        assert!(ops[1][0].is_in_reach());
+        let t = std::time::Instant::now();
+        has_area(&ops[1]);
+        let mut said = Ok(());
+        let keeps: [(&dyn Fn(&[bool]) -> bool, Whose); 3] = [(&any, Whose::All), (&less, Whose::One(0)), (&odd, Whose::All)];
+        let got = keeps.map(|(keep, whose)| with_net(&ops, |net| net.region(&|c: &[bool]| keep(c), whose)));
+        let took = t.elapsed();
+        for ((keep, whose), r) in keeps.iter().zip(&got) {
+            said = said.and(match r {
+                // The checker's own chords are too coarse for the large ones.
+                Some(_) if far => Ok(()),
+                Some(r) => check(&ops, keep, r, *whose, &mut dice),
+                None => Err("no net held together".into()),
+            });
+        }
+        // A release needs less than a tenth of a second. The limits leave room
+        // for a busy machine; what they guard against took ten times as long.
+        if took.as_millis() > if cfg!(debug_assertions) { 10_000 } else { 1_000 } {
+            said = Err(format!("it took {took:?}"));
+        }
+        said.err().map(|e| format!("{name}, seed {seed}: {e}"))
+    };
+    let seeds: u64 = std::env::var("JAS_BACK").ok().and_then(|n| n.parse().ok()).unwrap_or(16);
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let one = &one;
+        let hands: Vec<_> = (0..10)
+            .map(|i| s.spawn(move || (0..kinds.len() * seeds as usize).skip(i).step_by(10).filter_map(|n| one(n % kinds.len(), (n / kinds.len()) as u64)).collect::<Vec<_>>()))
+            .collect();
+        hands.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{} wrong: {bad:#?}", bad.len());
+}
+
+/// Of several outlines only the one that reaches too far counts as empty.
+#[test]
+fn an_outline_out_of_reach_takes_no_area_from_the_others() {
+    let (near, far) = (rect(0.0, 0.0, 10.0, 10.0), rect(0.0, 0.0, 2e6, 10.0));
+    assert!(has_area(&[far.clone(), near.clone()]) && !has_area(&[far.clone()]));
+    let r = with_net(&[vec![far, near]], |net| net.region(&any, Whose::All)).expect("a net");
+    assert_eq!(anchors(&r).concat().len(), 4);
+}

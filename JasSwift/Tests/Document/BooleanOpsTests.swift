@@ -209,6 +209,39 @@ private let shapeOps = ["union", "intersection", "exclude", "subtract_front", "s
     #expect(!a.changed && a.told == .texts(2))
 }
 
+/// A million points is as far as an operation goes. What reaches farther stays
+/// as it is, and jas says so.
+@Test func whatReachesTooFarTakesNoPartAndIsTold() {
+    let a = rect(0, 0, 10, 10), b = rect(5, 0, 10, 10)
+    func sheared(_ k: Double) -> Element {
+        with(disc(0, 0, 5)) { $0.transform = Transform(a: 1, b: 0, c: k, d: 1, e: 0, f: 0) }
+    }
+    for far in [sheared(1e9), rect(0, 0, 2e6, 5), rect(1e17, 0, 5e16, 5), rect(0, 0, 1e300, 1e300)] {
+        for op in ["union", "intersection", "exclude", "divide", "trim", "merge"] {
+            let r = run(op, [a, b, far])
+            #expect(r.changed && r.told == .far(1), "\(op)")
+            #expect(kids(r.doc).contains(far), "\(op)")
+        }
+        var r = run("union", [a, far])
+        #expect(!r.changed && r.told == .far(1))
+        r = run("subtract_front", [a, far])
+        #expect(!r.changed && r.told == .cannotCut("far"))
+    }
+    // A line is a line first: Union never speaks of one, and it cannot cut.
+    let farLine = line(0, 5, 2e6, 5)
+    for (op, told) in [("divide", BooleanTold.far(1)), ("union", nil)] {
+        let r = run(op, [a, b, farLine])
+        #expect(r.changed && r.told == told, "\(op)")
+    }
+    let r = run("subtract_front", [a, farLine])
+    #expect(!r.changed && r.told == .cannotCut("line"))
+    // Up to there it is like any other.
+    for near in [sheared(1e5), rect(0, 0, 9e5, 5)] {
+        let r = run("union", [a, near])
+        #expect(r.changed && r.told == nil)
+    }
+}
+
 @Test func aLineThatUnionLeavesAloneIsNotTold() {
     let a = run("union", [rect(0, 0, 10, 10), line(0, 5, 90, 5), rect(5, 0, 10, 10)])
     #expect(a.told == nil)
@@ -897,6 +930,21 @@ private func row(_ g: Gradient?) -> String {
     #expect(within([rect(0, 0, 9, 9), line(0, 5, 90, 5)], "crop") == .cannotCut("line"))
     #expect(within([rect(0, 0, 9, 9), group([text()])], "union") == nil)
     #expect(within([rect(0, 0, 9, 9), text()], "union") == .texts(1))
+}
+
+/// What reaches too far has its sentences too.
+@Test func aBooleanThatLeavesWhatReachesTooFarOpensTheNotice() {
+    let far = rect(0, 0, 2e6, 5), near = [rect(0, 0, 10, 10), rect(5, 0, 10, 10)]
+    let left = "What reaches farther than a million points cannot be joined or cut. "
+    for (action, shapes, detail) in [
+        ("boolean_union", near + [far], left + "One element was left as it was."),
+        ("boolean_union", near + [far, far], left + "Several elements were left as they were."),
+        ("boolean_subtract_front", near + [far], "Nothing was changed: an element that reaches farther than a million points cannot cut."),
+    ] {
+        let model = Model(document: doc(shapes, Array(shapes.indices)))
+        LayersPanel.dispatchYamlAction(action, model: model)
+        #expect(yamlDialogStateFromStore(model.stateStore)?.state["detail"] as? String == detail, "\(action)")
+    }
 }
 
 /// A text among the operands is left as it is and the notice says so; the

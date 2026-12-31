@@ -1,7 +1,7 @@
 //! What the laws have found, and how often each was asked.
 
 use crate::compare::Difference;
-use crate::drawing::{any, any_in, has_a_curve_there_and_back, is_far_out, is_locked, targets};
+use crate::drawing::{any, any_in, is_locked, targets};
 use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
 use jas_dioxus::geometry::live::LiveVariant;
@@ -62,14 +62,6 @@ pub fn circumstances(before: &Document, after: &Document) -> Vec<&'static str> {
     CIRCUMSTANCES.iter().filter(|(_, holds)| holds(before, after)).map(|(name, _)| *name).collect()
 }
 
-/// With these a boolean operation or a compound shape does not end. A hunt that
-/// waits for them finds nothing else, so `Run::step` passes them over, except in
-/// a case that says `"waits": true`: that of the line in `KNOWN.tsv`.
-pub const ENDLESS_BOOLEANS: &[(&str, Holds)] = &[
-    ("a curve runs back along itself", |before, _| has_a_curve_there_and_back(before)),
-    ("something is stretched ten million times", |before, _| is_far_out(before)),
-];
-
 type Holds = fn(&Document, &Document) -> bool;
 
 /// What an entry of `KNOWN.tsv` may ask for besides the words of the break, so
@@ -101,8 +93,6 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
             None => false,
         })
     }),
-    ENDLESS_BOOLEANS[0],
-    ENDLESS_BOOLEANS[1],
     ("an arc in a path", |_, after| {
         let has_arc = |d: &[PathCommand]| d.iter().any(|c| matches!(c, PathCommand::ArcTo { .. }));
         any_in(after, &|e| match e {

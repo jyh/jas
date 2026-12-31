@@ -3,7 +3,7 @@
 use jas_dioxus::document::document::{Document, ElementSelection};
 use jas_dioxus::document::model::Model;
 use jas_dioxus::document::op_apply::op_apply;
-use jas_dioxus::geometry::element::{Element, PathCommand, Transform, Visibility};
+use jas_dioxus::geometry::element::{Element, Transform, Visibility};
 use jas_dioxus::geometry::live::LiveVariant;
 use jas_dioxus::geometry::test_json::read_pages_json;
 use serde_json::{Value, json};
@@ -184,65 +184,8 @@ fn all_transforms(element: &Element, holds: fn(&Transform) -> bool) -> bool {
 pub fn has_tame_transforms(element: &Element) -> bool {
     all_transforms(element, is_tame)
 }
-/// Something is moved, or stretched, by ten million points or more.
-pub fn is_far_out(doc: &Document) -> bool {
-    !doc.layers.iter().chain(&doc.symbols).all(|e| all_transforms(e, is_in_reach))
-}
 pub fn all_transforms_are_tame(doc: &Document) -> bool {
     doc.layers.iter().chain(&doc.symbols).all(has_tame_transforms)
-}
-
-/// Two sides of a path join the same points and lie on each other, and one of
-/// them is a curve: drawn there and back, as by three clicks of the pen.
-pub fn has_a_curve_there_and_back(doc: &Document) -> bool {
-    type Point = (f64, f64);
-    let near = |a: Point, b: Point| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
-    let there_and_back = |d: &[PathCommand]| {
-        // Each side by its ends, its middle, and whether it is a curve.
-        let mut sides: Vec<(Point, Point, Point, bool)> = vec![];
-        let (mut start, mut at) = ((0.0, 0.0), (0.0, 0.0));
-        for command in d {
-            let mix = |points: &[(Point, f64)]| {
-                points.iter().fold((0.0, 0.0), |sum, (p, part)| (sum.0 + p.0 * part, sum.1 + p.1 * part))
-            };
-            let straight = |to: Point| (to, mix(&[(at, 0.5), (to, 0.5)]), false);
-            let (to, middle, curved) = match *command {
-                PathCommand::MoveTo { x, y } => {
-                    (start, at) = ((x, y), (x, y));
-                    continue;
-                }
-                PathCommand::LineTo { x, y } => straight((x, y)),
-                PathCommand::ClosePath => straight(start),
-                PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
-                    ((x, y), mix(&[(at, 0.125), ((x1, y1), 0.375), ((x2, y2), 0.375), ((x, y), 0.125)]), true)
-                }
-                PathCommand::QuadTo { x1, y1, x, y } => {
-                    ((x, y), mix(&[(at, 0.25), ((x1, y1), 0.5), ((x, y), 0.25)]), true)
-                }
-                // Such a side is rare and seldom comes back; what follows it is looked at.
-                PathCommand::SmoothCurveTo { x, y, .. }
-                | PathCommand::SmoothQuadTo { x, y }
-                | PathCommand::ArcTo { x, y, .. } => {
-                    at = (x, y);
-                    continue;
-                }
-            };
-            if !near(at, to) {
-                sides.push((at, to, middle, curved));
-            }
-            at = to;
-        }
-        sides.iter().enumerate().any(|(i, s)| {
-            sides[..i].iter().any(|t| {
-                let same_ends = near(s.0, t.1) && near(s.1, t.0) || near(s.0, t.0) && near(s.1, t.1);
-                same_ends && near(s.2, t.2) && (s.3 || t.3)
-            })
-        })
-    };
-    any_in(doc, &|e| match e {
-        Element::Path(p) => there_and_back(&p.d),
-        _ => false,
-    })
 }
 
 // ---- the same drawing without something -------------------------------------------------
