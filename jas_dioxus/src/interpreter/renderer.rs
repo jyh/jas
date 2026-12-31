@@ -3501,10 +3501,13 @@ fn run_in_brushes_store(
     const BRUSHES: &str = "brushes_panel_content";
     let mut store = super::state_store::StateStore::new();
     store.set_data_path("brush_libraries", st.brush_libraries.clone());
-    let scope: std::collections::HashMap<String, serde_json::Value> = st.panel_state
-        .get(BRUSHES).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-        .unwrap_or_default();
-    store.init_panel(BRUSHES, scope);
+    // The panel as it is shown: a key that nobody has written yet has its start
+    // value, so that a library that is saved joins the open ones.
+    let scope: std::collections::HashMap<String, serde_json::Value> =
+        crate::panels::panel_menu::panel_menu_ctx(BRUSHES, st)["panel"].as_object()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+    store.init_panel(BRUSHES, scope.clone());
     // The shared `select` writes the ACTIVE panel.
     store.set_active_panel(Some(BRUSHES));
     if let Some(ds) = dialog {
@@ -3517,7 +3520,8 @@ fn run_in_brushes_store(
     }
     let model = st.tabs.get_mut(st.active_tab).map(|t| &mut t.model);
     super::effects::run_effects(std::slice::from_ref(eff), eval_ctx, &mut store, model, None, None, None);
-    st.brush_libraries = store.get_data_path("brush_libraries");
+    let before = std::mem::replace(&mut st.brush_libraries, store.get_data_path("brush_libraries"));
+    forget_deleted_brushes(&before, st);
     // The host queues the run filled: a save's file write, and a menu the
     // button asked the host to pop up. Appended / latest-wins, as the store's.
     st.pending_writes.append(&mut store.pending_writes);
@@ -3526,8 +3530,24 @@ fn run_in_brushes_store(
     }
     if let Some(out) = store.panel_scope(BRUSHES) {
         let entry = st.panel_state.entry(BRUSHES.to_string()).or_default();
-        for (k, v) in out {
+        for (k, v) in out.iter().filter(|(k, v)| scope.get(*k) != Some(*v)) {
             entry.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+/// The brush for new strokes is each document's own (`state.stroke_brush`), and
+/// the libraries are the app's: where it was in `before` and is gone now, new
+/// strokes have no brush.
+fn forget_deleted_brushes(before: &serde_json::Value, st: &mut crate::workspace::app_state::AppState) {
+    let has = |libs: &serde_json::Value, brush: &str| brush.split_once('/').is_some_and(|(lib, slug)|
+        libs[lib]["brushes"].as_array().is_some_and(|b| b.iter().any(|b| b["slug"] == slug)));
+    for tab in &mut st.tabs {
+        let gone = tab.state.get("stroke_brush").and_then(|b| b.as_str())
+            .is_some_and(|b| has(before, b) && !has(&st.brush_libraries, b));
+        if gone {
+            tab.state.insert("stroke_brush".into(), serde_json::Value::Null);
+            tab.state.insert("stroke_brush_overrides".into(), serde_json::Value::Null);
         }
     }
 }
@@ -11597,9 +11617,12 @@ mod tests {
     /// a field's word goes through `parse_commit` and [`commit_in_dialog`], a
     /// press through [`dialog_press`] or [`click_dialog_action_button`]. Until
     /// this ran, three widgets of Artboard Options did nothing on the web while
-    /// both other runners were green. A case that needs a panel (its menu, a
-    /// widget or a state of its own) or a saved file is not driven here; those
-    /// are counted, and every form this runner does not know is a failure.
+    /// both other runners were green. A row of a panel's menu goes through
+    /// `panel_dispatch`, as the menu's view has it, with the panel's state seeded
+    /// where this app keeps it (bugs 47 and 49: five rows of the Swatches menu did
+    /// nothing, and Brush Options… opened empty). A case that needs a widget of a
+    /// panel or a saved file is not driven here; those are counted, and every form
+    /// this runner does not know is a failure.
     #[test]
     fn the_dialog_corpus_runs_on_the_webs_route() {
         use crate::cross_language_test::tests::json_value_eq;
@@ -11653,6 +11676,25 @@ mod tests {
             }
             Ok(())
         }
+        /// The menu row's command, as the menu's view sends it.
+        fn menu_command(ws: &crate::interpreter::workspace::Workspace, pid: &str, address: &Value) -> Option<String> {
+            let menu = ws.panel_menu(pid);
+            let mut rows = menu.iter().enumerate().filter(|(_, r)| address.as_object().unwrap().iter().all(|(k, v)| r.get(k) == Some(v)));
+            let (at, _) = rows.next()?;
+            if rows.next().is_some() { return None; }
+            match &crate::panels::panel_menu::menu_items_from_yaml(pid)[at] {
+                crate::panels::panel_menu::PanelMenuItem::Action { command, .. }
+                | crate::panels::panel_menu::PanelMenuItem::Toggle { command, .. }
+                | crate::panels::panel_menu::PanelMenuItem::Radio { command, .. } => Some(command.to_string()),
+                _ => None,
+            }
+        }
+        fn at_path<'a>(v: &'a Value, path: &str) -> &'a Value {
+            path.split('.').fold(v, |v, k| match (v, k.parse::<i64>()) {
+                (Value::Array(a), Ok(i)) => a.get(if i < 0 { a.len() as i64 + i } else { i } as usize).unwrap_or(&Value::Null),
+                _ => &v[k],
+            })
+        }
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures");
         let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
         let mut files: Vec<_> = std::fs::read_dir(format!("{dir}/dialog_actions")).unwrap()
@@ -11665,8 +11707,8 @@ mod tests {
             for tc in cases.as_array().unwrap() {
                 let name = tc["name"].as_str().unwrap();
                 let steps = tc["actions"].as_array().unwrap();
-                if ["panel_state", "state", "host_saved_svg"].iter().any(|k| tc.get(k).is_some())
-                    || steps.iter().any(|s| ["panel_menu", "panel_event", "panel"].iter().any(|k| s.get(k).is_some())) {
+                if tc.get("host_saved_svg").is_some()
+                    || steps.iter().any(|s| ["panel_event", "panel"].iter().any(|k| s.get(k).is_some())) {
                     left += 1;
                     continue;
                 }
@@ -11675,6 +11717,27 @@ mod tests {
                 let svg = std::fs::read_to_string(format!("{dir}/svg/{}", tc["setup_svg"].as_str().unwrap())).unwrap();
                 let (mut st, _) = crate::recorder::replay::run_action_case_deferred(&json!({"name": name, "actions": []}), &svg);
                 let doc = |st: &crate::workspace::app_state::AppState| document_to_test_json(st.tabs[st.active_tab].model.document());
+                for (k, v) in tc.get("state").and_then(|s| s.as_object()).into_iter().flatten() {
+                    if k == "last_boolean_op" { st.boolean_panel.last_op = v.as_str().map(str::to_string); }
+                    st.tabs[0].state.insert(k.clone(), v.clone());
+                }
+                for (pid, keys) in tc.get("panel_state").and_then(|s| s.as_object()).into_iter().flatten() {
+                    for (k, v) in keys.as_object().unwrap() {
+                        match (pid.as_str(), k.as_str()) {
+                            ("swatches_panel_content", "selected_library") => st.swatches_panel.selected_library = v.as_str().unwrap().into(),
+                            // The web keeps the isolation with the document's tab.
+                            ("layers_panel_content", "isolation_stack") =>
+                                *st.isolation_stack_mut().unwrap() = serde_json::from_value(v.clone()).unwrap(),
+                            ("swatches_panel_content", "selected_swatches") =>
+                                st.swatches_panel.selected_swatches = v.as_array().unwrap().iter().filter_map(|i| i.as_i64()).collect(),
+                            _ => {
+                                let value = if v.is_string() { json!(v.to_string()) } else { v.clone() };
+                                let write = json!({"panel": pid, "key": k, "value": value});
+                                apply_set_panel_state_with_ctx(write.as_object().unwrap(), &mut st, None);
+                            }
+                        }
+                    }
+                }
                 let mut dialog: Dialog = None;
                 let mut opened: Option<String> = None;
                 for step in steps {
@@ -11685,6 +11748,22 @@ mod tests {
                     } else if let Some(action) = step.get("action").and_then(|a| a.as_str()) {
                         let params = step.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default();
                         let deferred = dispatch_action(action, &params, &mut st);
+                        apply_deferred_dialog_effects_to(&deferred, &st, &mut dialog);
+                    } else if let Some(row) = step.get("panel_menu") {
+                        let pid = row["panel"].as_str().unwrap();
+                        let Some(cmd) = menu_command(&ws, pid, &row["address"]) else {
+                            fail(format!("{} is not one row of the menu", row["address"]));
+                            break;
+                        };
+                        use crate::workspace::workspace::PanelKind;
+                        let kind = PanelKind::ALL.iter().copied().chain([PanelKind::Brushes, PanelKind::Gradient, PanelKind::Concepts])
+                            .find(|k| crate::interpreter::workspace::panel_kind_to_content_id(*k) == pid).expect("a panel kind");
+                        let addr = crate::workspace::layout_apply::find_panel(&st.workspace_layout, kind)
+                            .unwrap_or(crate::workspace::workspace::PanelAddr {
+                                group: crate::workspace::workspace::GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
+                                panel_idx: 0,
+                            });
+                        let deferred = crate::panels::panel_dispatch(kind, &cmd, addr, &mut st);
                         apply_deferred_dialog_effects_to(&deferred, &st, &mut dialog);
                     } else if let Some(ev) = step.get("dialog_event") {
                         events += 1;
@@ -11713,6 +11792,18 @@ mod tests {
                 let live = crate::workspace::dock_panel::build_live_state_map(&st);
                 for (k, v) in tc.get("expected_state").and_then(|s| s.as_object()).into_iter().flatten() {
                     if !live.get(k).is_some_and(|h| json_value_eq(h, v)) { fail(format!("state.{k} is {:?}, the corpus pins {v}", live.get(k))); }
+                }
+                for (path, v) in tc.get("expected_data").and_then(|s| s.as_object()).into_iter().flatten() {
+                    let ctx = crate::panels::panel_menu::panel_menu_ctx("brushes_panel_content", &st);
+                    let have = at_path(&ctx["data"], path);
+                    if !json_value_eq(have, v) { fail(format!("data.{path} is {have}, the corpus pins {v}")); }
+                }
+                for (pid, keys) in tc.get("expected_panel").and_then(|s| s.as_object()).into_iter().flatten() {
+                    let mut ctx = crate::panels::panel_menu::panel_menu_ctx(pid, &st);
+                    if pid == "layers_panel_content" { ctx["panel"]["isolation_stack"] = json!(st.isolation_stack()); }
+                    for (k, v) in keys.as_object().unwrap() {
+                        if !json_value_eq(&ctx["panel"][k], v) { fail(format!("{pid}.{k} is {}, the corpus pins {v}", ctx["panel"][k])); }
+                    }
                 }
                 let after = doc(&st);
                 match tc.get("expected_document").and_then(|v| v.as_str()) {
@@ -18623,6 +18714,45 @@ mod tests {
     // The engine and Swift routes are pinned by the dialog-action corpus;
     // these drive the web runner, which hands library edits to the shared
     // runner by key and must carry its host queues back out.
+
+    /// The libraries are the app's, the brush for new strokes is each document's.
+    #[test]
+    fn a_brush_deleted_in_one_document_is_no_longer_the_brush_of_another() {
+        use serde_json::json;
+        let mut st = AppState::new();
+        while st.tabs.len() < 3 { st.tabs.push(crate::workspace::app_state::TabState::new()); }
+        st.brush_libraries = brush_lib(&["a", "b"]);
+        for (tab, brush) in ["lib/a", "lib/a", "lib/b"].iter().enumerate() {
+            st.tabs[tab].state.insert("stroke_brush".into(), json!(brush));
+        }
+        super::run_yaml_effects(&[json!({"brush.delete_selected": {"library": "\"lib\"", "slugs": "[\"a\"]"}})], &json!({}), &mut st);
+        let have: Vec<_> = st.tabs.iter().map(|t| t.state["stroke_brush"].clone()).collect();
+        assert_eq!(have[..3], [json!(null), json!(null), json!("lib/b")]);
+    }
+
+    /// Dither with nothing selected is remembered in the Gradient panel (it was
+    /// written to the Stroke panel, which has no such key: bug 51).
+    #[test]
+    fn the_dither_box_ticks_with_nothing_selected() {
+        use serde_json::json;
+        fn find<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            if v.get("id").is_some_and(|i| i == id) { return Some(v); }
+            match v {
+                serde_json::Value::Array(a) => a.iter().find_map(|c| find(c, id)),
+                serde_json::Value::Object(m) => m.values().find_map(|c| find(c, id)),
+                _ => None,
+            }
+        }
+        const GRADIENT: &str = "gradient_panel_content";
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let effects = find(ws.panel(GRADIENT).unwrap(), "grad_dither_checkbox").unwrap()["behavior"][0]["effects"].as_array().unwrap();
+        let mut st = AppState::new();
+        if st.tabs.is_empty() { st.tabs.push(crate::workspace::app_state::TabState::new()); }
+        for on in [true, false] {
+            super::run_yaml_effects(effects, &json!({"event": {"value": on}}), &mut st);
+            assert_eq!(crate::panels::panel_menu::panel_menu_ctx(GRADIENT, &st)["panel"]["dither"], json!(on));
+        }
+    }
 
     #[test]
     fn save_brush_library_runs_in_the_web_app_and_queues_one_write() {

@@ -154,8 +154,6 @@ A double click opens Swatch Options for that tile. As the first click of the two
 | Swatch Options… | for the **first member** of the list, which need not be the lowest: with 2, 1 selected it is swatch 2 |
 | Save Swatch Library | the dialog opens with the library's name |
 
-> **Not so yet (bug 47).** Duplicate, Delete, Select All Unused, Add Used Colors and Sort by Name do nothing when they are picked from the menu: the library and the selection stay as they were. New Swatch, Swatch Options… and Save Swatch Library work.
-
 Editing a swatch does not change elements that wear its colour.
 
 ## The Gradient panel
@@ -181,8 +179,6 @@ Stop 0 is selected at first and no midpoint (−1). A selected stop that the gra
 | 2 | **every leaf gets the proposal of the first**, with the one field changed. A red and a green rectangle both go from red to white |
 | 3 | each leaf keeps its own gradient, or gets the proposal of its *own* colour, and only the one field is changed; an edit of the stops gives all leaves the same stops |
 | 4 | no document change. Angle, aspect, method and dither are remembered in the panel; the type buttons only set `state.gradient_type`, and the panel goes on showing its old type; the fields of the stops do nothing |
-
-> **Not so yet (bug 51).** In case 4 a click on Dither does not tick it, and nothing is remembered.
 
 The colour under a gradient stays as it was. Lines have no fill, and texts take no gradient; they are passed over. While nothing but texts is selected, alone or in groups, the type buttons, the fields and the tiles are grey and cannot be used.
 
@@ -230,17 +226,11 @@ A double click opens Brush Options for the brush in the library.
 | Remove Brush Stroke | a selected path has a brush; one inside a selected group does not count | takes brush and overrides from the selection and from new strokes. The stroke stays |
 | Brush Options for Selection | exactly one element is selected, a path with a brush | the dialog edits its own angle, roundness and size |
 | New Brush | something is selected | Brush Options opens empty. **The selection is not used** as the artwork. After OK the new brush is the one that is selected in the panel |
-| Duplicate, Delete, Brush Options… | brushes are selected in the panel | on the selected library; Options for the first of them (not so yet: bug 49, below). If the brush for new strokes is deleted, new strokes have no brush |
+| Duplicate, Delete, Brush Options… | brushes are selected in the panel | on the selected library; Options for the first of them. If the brush for new strokes is deleted, new strokes have no brush, in every open document |
 | Select All Unused | always | all brushes of the selected library that no stroke names |
 | Sort by Name | a library is selected | the selection stays |
 | Show … Brushes | always | switches a type on or off |
 | Make Persistent | always | the library is opened when the program starts |
-
-> **Not so yet (bug 49).** Brush Options… of the menu opens the dialog empty, whatever is selected. A double click on a brush shows it.
-
-> **Not so yet (bug 38).** A new brush is not selected. The panel keeps the selection that it had.
-
-> **Not so yet (bug 39).** After the brush for new strokes has been deleted, the Paintbrush goes on writing its name into every new stroke.
 
 ## The Stroke panel
 

@@ -47,22 +47,14 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) -> Vec<serde_j
             &mut state.workspace_layout,
             &crate::workspace::layout_apply::op_close_panel(addr),
         ),
-        // The five library verbs are `swatch.*` effects in actions.yaml (the
-        // reference is workspace_interpreter/effects.py), run through the
-        // shared dispatcher like every other YAML action.
-        "sort_swatches_by_name"
-        | "select_all_unused_swatches"
-        | "add_used_colors"
-        | "delete_swatch"
-        | "duplicate_swatch" => {
-            let params = serde_json::Map::new();
-            return crate::interpreter::renderer::dispatch_action(cmd, &params, state);
-        }
-        // New Swatch and Swatch Options open the Swatch Options dialog from
-        // their YAML; the action evaluates with this panel's scope (Swatch
-        // Options reads the panel's selected swatch), and its deferred
-        // `open_dialog` goes back to the menu view, which opens it.
-        "new_swatch" | "open_swatch_options" | "save_swatch_library" => {
+        // Every other row runs its action of actions.yaml with this panel's
+        // scope: the five library verbs name `panel.selected_library` and
+        // `panel.selected_swatches`, and Swatch Options reads the selected
+        // swatch. A deferred `open_dialog` goes back to the menu view, which
+        // opens it.
+        "sort_swatches_by_name" | "select_all_unused_swatches" | "add_used_colors"
+        | "delete_swatch" | "duplicate_swatch"
+        | "new_swatch" | "open_swatch_options" | "save_swatch_library" => {
             return super::panel_menu::dispatch_yaml_menu("swatches_panel_content", cmd, addr, state);
         }
         _ => {}

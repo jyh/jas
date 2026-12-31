@@ -6608,7 +6608,7 @@
       "effects": []
     },
     "open_brush_options": {
-      "description": "Open the Brush Options dialog. Mode is one of create, library_edit, instance_edit (see BRUSH_OPTIONS_DIALOG.md \u00a7Modes). Library + brush_slug parameters select the master brush; in instance_edit, when library or brush_slug is omitted (null), it falls back to active_document.selection_brush_library and active_document.selection_brush_slug (the sole selected brushed stroke's stroke_brush split at its first `/`) so Brush Options for Selection opens seeded from that stroke's brush.\n",
+      "description": "Open the Brush Options dialog. Mode is one of create, library_edit, instance_edit (see BRUSH_OPTIONS_DIALOG.md \u00a7Modes). Library + brush_slug parameters select the master brush; in instance_edit, when library or brush_slug is omitted (null), it falls back to active_document.selection_brush_library and active_document.selection_brush_slug (the sole selected brushed stroke's stroke_brush split at its first `/`) so Brush Options for Selection opens seeded from that stroke's brush. In the other modes a library left out is panel.selected_library, and in library_edit a brush_slug left out is the first of panel.selected_brushes: the panel menu passes only the mode.\n",
       "category": "brushes",
       "params": {
         "mode": {
@@ -6629,8 +6629,8 @@
             "id": "brush_options",
             "params": {
               "mode": "param.mode",
-              "library": "if param.mode == 'instance_edit' and param.library == null then active_document.selection_brush_library else param.library",
-              "brush_slug": "if param.mode == 'instance_edit' and param.brush_slug == null then active_document.selection_brush_slug else param.brush_slug"
+              "library": "if param.library != null then param.library else if param.mode == 'instance_edit' then active_document.selection_brush_library else panel.selected_library",
+              "brush_slug": "if param.brush_slug != null then param.brush_slug else if param.mode == 'instance_edit' then active_document.selection_brush_slug else if param.mode == 'library_edit' then panel.selected_brushes.0 else null"
             }
           }
         }
@@ -18166,6 +18166,7 @@
                             "effects": [
                               {
                                 "set_panel_state": {
+                                  "panel": "gradient",
                                   "key": "dither",
                                   "value": "event.value"
                                 }

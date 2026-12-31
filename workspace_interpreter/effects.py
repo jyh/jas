@@ -476,6 +476,8 @@ def _brush_options_confirm(store) -> None:
         brushes = list(cur) if isinstance(cur, list) else []
         brushes.append(brush)
         store.set_data_path(path, brushes)
+        store.set_panel("brushes", "selected_library", lib_key)
+        store.set_panel("brushes", "selected_brushes", [slug])
 
     elif mode == "library_edit" and brush_slug:
         path = f"brush_libraries.{lib_key}.brushes"
@@ -1599,6 +1601,10 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                 store.set_data_path(path, [b for b in brushes
                                            if not (isinstance(b, dict) and b.get("slug") in wanted)])
                 store.set_panel("brushes", "selected_brushes", [])
+                # A brush for new strokes that is deleted is one no longer.
+                if store.get("stroke_brush") in {f"{lib}/{s}" for s in wanted}:
+                    store.set("stroke_brush", None)
+                    store.set("stroke_brush_overrides", None)
                 return None
             taken = {b.get("slug") for b in brushes if isinstance(b, dict)}
             out, copies = [], []

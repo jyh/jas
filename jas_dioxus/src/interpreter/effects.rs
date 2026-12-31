@@ -1545,7 +1545,8 @@ fn run_brush_effect(
         }
         "brush.delete_selected" => {
             // Spec: { library, slugs } — filter library.brushes
-            // against the selected slug list, clear panel selection.
+            // against the selected slug list, clear panel selection. A
+            // brush for new strokes that is deleted is one no longer.
             // After mutation, sync the canvas brush registry.
             if let serde_json::Value::Object(args) = spec {
                 let lib_id = eval_string(args.get("library"), store, ctx);
@@ -1554,6 +1555,10 @@ fn run_brush_effect(
                     brush_filter_library_by_slug(store, &lib_id, &slugs, /*keep_unmatched*/ true);
                     store.set_panel("brushes", "selected_brushes",
                                     serde_json::Value::Array(vec![]));
+                    if names_a_brush(store.get("stroke_brush"), &lib_id, &slugs) {
+                        store.set("stroke_brush", serde_json::Value::Null);
+                        store.set("stroke_brush_overrides", serde_json::Value::Null);
+                    }
                     sync_canvas_brushes(store);
                 }
             }
@@ -1667,6 +1672,12 @@ fn run_brush_effect(
         }
         _ => report.unhandled.push(Unhandled::UnknownEffect(name.to_string())),
     }
+}
+
+/// Whether `state.stroke_brush` (`<library>/<slug>`) names one of these brushes.
+pub(crate) fn names_a_brush(brush: &serde_json::Value, lib_id: &str, slugs: &[String]) -> bool {
+    brush.as_str().and_then(|b| b.split_once('/'))
+        .is_some_and(|(lib, slug)| lib == lib_id && slugs.iter().any(|s| s == slug))
 }
 
 /// Save library `lib_id` of `data.<kind>_libraries` under `lib_name`: the
@@ -3917,7 +3928,10 @@ fn brush_options_confirm_dispatch(store: &mut StateStore, model: &mut Model) {
                 brush.insert("roundness_variation".to_string(), roundness_var);
                 brush.insert("size_variation".to_string(), size_var);
             }
+            let slug = brush["slug"].clone();
             brush_append_to_library(store, &lib_key, serde_json::Value::Object(brush));
+            store.set_panel("brushes", "selected_library", serde_json::Value::String(lib_key));
+            store.set_panel("brushes", "selected_brushes", serde_json::Value::Array(vec![slug]));
             sync_canvas_brushes(store);
         }
         "library_edit" if !brush_slug.is_empty() => {

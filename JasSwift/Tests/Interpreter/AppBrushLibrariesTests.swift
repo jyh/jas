@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JasLib
 
@@ -65,4 +66,19 @@ private func blankModel() -> Model { Model(document: Document.newEmptyDocument()
     workspace.addCanvas(b)
     a.stateStore.setDataPath("zz_row59_other", "a")
     #expect(b.stateStore.getDataPath("zz_row59_other") == nil)
+}
+
+@Test func aBrushDeletedInOneCanvasIsNoLongerTheBrushOfAnother() {
+    let workspace = WorkspaceState()
+    let a = blankModel(), b = blankModel(), other = blankModel()
+    for m in [a, b, other] {
+        workspace.addCanvas(m)
+        m.stateStore.set("stroke_brush", "default_brushes/basic")
+    }
+    other.stateStore.set("stroke_brush", "default_brushes/round_3pt")
+    runEffects([["brush.delete_selected": ["library": "'default_brushes'", "slugs": "['basic']"]]],
+               ctx: [:], store: a.stateStore, platformEffects: buildYamlToolEffects(model: a))
+    #expect(a.stateStore.get("stroke_brush") is NSNull? && b.stateStore.get("stroke_brush") is NSNull?,
+            "the brush is gone for new strokes in both")
+    #expect(other.stateStore.get("stroke_brush") as? String == "default_brushes/round_3pt", "another brush stays")
 }
