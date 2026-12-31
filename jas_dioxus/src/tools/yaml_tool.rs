@@ -2685,7 +2685,9 @@ mod tests {
     /// the button as it was, once for each change of the keys.
     #[test]
     fn a_tool_that_follows_the_keys_gets_its_last_move_again() {
-        let mut tool = crate::recorder::replay::build_gesture_tool("line");
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let tool_of = |id: &str| YamlTool::from_workspace_tool(&ws.data()["tools"][id]).unwrap();
+        let mut tool = tool_of("line");
         let mut model = Model::default();
         tool.activate(&mut model);
         assert_eq!(tool.move_to_repeat(true, false), None, "no pointer yet");
@@ -2703,7 +2705,7 @@ mod tests {
         tool.activate(&mut model);
         assert_eq!(tool.move_to_repeat(true, false), None, "taken anew");
         // The Artboard tool does not ask for it.
-        let mut other = crate::recorder::replay::build_gesture_tool("artboard");
+        let mut other = tool_of("artboard");
         other.on_move(&mut model, 5.0, 6.0, false, false, false);
         assert_eq!(other.move_to_repeat(true, true), None);
     }
