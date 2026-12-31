@@ -63,7 +63,9 @@ A commit is a text: what was typed or picked. The kinds that are not in this tab
 | `color_hue_bar` | one number | held in 0 to 1 |
 | `color_bar`, `color_gradient` | `u,v`: two numbers, a comma, no space | `[u, v]`, each held in 0 to 1 |
 
-**Options.** An option is an object with `value` and `label`, or a bare value that is its own label. The bare item `separator` is a dividing line and never a value; an object without `value` is not offered. True and false have the texts `True` and `False`. Where `options` is an expression every text is accepted. The options of a combo box are only proposals.
+**Options.** An option is an object with `value` and `label`, or a bare value that is its own label. The bare item `separator` is a dividing line and never a value; an object without `value` is not offered. True and false have the texts `True` and `False`. Where `options` is an expression every text is accepted. The options of a combo box are only proposals, and so are those of a `number_input` or a `length_input`, which may have a list of common values: a pick is the option's value committed as if it had been typed, so an option with an empty value empties a `nullable` length.
+
+**An automatic value.** Where `bind.automatic` counts as true, a `length_input` or a `combo_box` shows its text in parentheses, `(14.4 pt)`; a blank field stays blank. On a widget that has `bind.automatic`, whatever it says, a text in one pair of parentheses is committed as the text between them.
 
 ## What a commit does, step by step
 
@@ -156,7 +158,7 @@ A name that has no value is null for every expression, so a widget may be disabl
 | `text_input` | a string, a colour or a number as text; else blank | `placeholder` in grey |
 | `select` | the option whose value is the bound string | dividers are greyed lines, and an option with `disabled: true` is grey and cannot be picked; if it is the bound one, it is shown. An empty text for which there is no option shows a blank, which cannot be picked: "the selected elements differ" |
 | `icon_select` | a transparent `<select>` over the `icon`, or over the option's `glyph`, else the first word of its label, else `—` | |
-| `combo_box` | a text field with a list of proposals; shows a string or a number, else a blank | the list leaves dividers out |
+| `combo_box` | a text field with a list of proposals; shows a string or a number, else a blank | the list is a second control at the field's right end, `▾`, a `<select>` of its own with the field's name; a `number_input` or `length_input` with `options` has the same. It always offers all its entries, dividers as greyed lines, and shows none as picked |
 | `reference_point_widget` | nine cells of 8 px, 2 px apart, the bound one filled with `accent`; `center` when the value is no string | roles as for `icon_button_group` |
 | `dropdown` | a button of 20 px with the picture `icon`; a press opens the list of `items` under it, each with ☑ or ☐ before it | the list stays open after a pick; a press beside it closes it |
 | `color_swatch` | see below | |
@@ -226,7 +228,6 @@ The YAML gives `gap`, `padding`, `style` sizes and `col`; the rest is this. A pa
 ## Where the YAML says something else
 
 - `enabled_when` on a widget (three buttons of `gradient.yaml`) has no effect.
-- The descriptions speak of an `Auto` that can be typed for Kerning; the field takes numbers only, `Auto` is `BadValue`.
 - `status: pending_stylus` on options is a remark; the options can be picked.
 - The unit in `unit:` of a `number_input` is not shown and not read.
 - `nullable` counts only for `length_input`.
