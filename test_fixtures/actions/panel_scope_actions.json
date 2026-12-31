@@ -316,6 +316,45 @@
   "expected_can_redo": false
  },
  {
+  "_doc": "Blanks around the name typed for an artboard are taken off, inside it they stay.",
+  "name": "confirm_artboard_rename_trims_the_name",
+  "setup_svg": "two_artboards.svg",
+  "actions": [
+   {"action": "rename_artboard", "params": {"artboard_id": "ab2"}},
+   {"action": "confirm_artboard_rename", "params": {"artboard_id": "ab2", "new_name": "  A  poster "}}
+  ],
+  "expected_json": "confirm_artboard_rename_trims_the_name_expected.json",
+  "expected_panel_scope": {"artboards_panel_content": {"renaming_artboard": null}},
+  "expected_can_undo": true,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "A name of blanks only is no name: the artboard keeps the one it has, and there is no undo step.",
+  "name": "confirm_artboard_rename_without_a_name_keeps_the_old_one",
+  "setup_svg": "two_artboards.svg",
+  "actions": [
+   {"action": "rename_artboard", "params": {"artboard_id": "ab2"}},
+   {"action": "confirm_artboard_rename", "params": {"artboard_id": "ab2", "new_name": "   "}}
+  ],
+  "expected_json": "confirm_artboard_rename_without_a_name_keeps_the_old_one_expected.json",
+  "expected_panel_scope": {"artboards_panel_content": {"renaming_artboard": null}},
+  "expected_can_undo": false,
+  "expected_can_redo": false
+ },
+ {
+  "_doc": "A name is cut after 256 characters (code points, not bytes or pairs of them).",
+  "name": "confirm_artboard_rename_cuts_a_long_name",
+  "setup_svg": "two_artboards.svg",
+  "actions": [
+   {"action": "rename_artboard", "params": {"artboard_id": "ab2"}},
+   {"action": "confirm_artboard_rename", "params": {"artboard_id": "ab2", "new_name": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀"}}
+  ],
+  "expected_json": "confirm_artboard_rename_cuts_a_long_name_expected.json",
+  "expected_panel_scope": {"artboards_panel_content": {"renaming_artboard": null}},
+  "expected_can_undo": true,
+  "expected_can_redo": false
+ },
+ {
   "_doc": "A click on a symbol's tile selects it in the Symbols panel (panel-local state). The verb records the id it is given; the document does not change.",
   "name": "symbols_panel_select_records_the_symbol",
   "setup_svg": "rect_basic.svg",

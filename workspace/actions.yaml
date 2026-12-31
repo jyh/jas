@@ -3675,7 +3675,8 @@ actions:
       fresh id, the next unused "Artboard N" name, and is offset
       (20,20) pt from its source's top-left. The artwork that lies
       wholly on the source is copied with it, by the same offset, to
-      the end of its layer and without ids.
+      the end of its layer and without ids. What lies on several of
+      the artboards is copied once.
     category: artboards
     enabled_when: "active_document.artboards_panel_selection_ids.length > 0"
     effects:
@@ -3684,7 +3685,9 @@ actions:
           source: "active_document.artboards_panel_selection_ids"
           as: ab_id
         do:
-          - doc.duplicate_artboard: ab_id
+          - doc.duplicate_artboard:
+              id: ab_id
+              among: "active_document.artboards_panel_selection_ids"
       - set_panel_state:
           panel: artboards
           key: rearrange_dirty
@@ -3826,11 +3829,15 @@ actions:
       artboard_id: { type: string }
       new_name: { type: string }
     effects:
-      - snapshot
-      - doc.set_artboard_field:
-          id: "param.artboard_id"
-          field: "name"
-          value: "param.new_name"
+      - if:
+          condition: "trim(param.new_name) != ''"
+          then:
+            - snapshot
+            - doc.set_artboard_field:
+                id: "param.artboard_id"
+                field: "name"
+                value: "trim(param.new_name)"
+                max_length: 256
       - set_panel_state:
           panel: artboards
           key: renaming_artboard

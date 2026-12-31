@@ -4416,7 +4416,7 @@
       ]
     },
     "duplicate_artboards": {
-      "description": "Deep-copy each panel-selected artboard. Each duplicate gets a fresh id, the next unused \"Artboard N\" name, and is offset (20,20) pt from its source's top-left. The artwork that lies wholly on the source is copied with it, by the same offset, to the end of its layer and without ids.\n",
+      "description": "Deep-copy each panel-selected artboard. Each duplicate gets a fresh id, the next unused \"Artboard N\" name, and is offset (20,20) pt from its source's top-left. The artwork that lies wholly on the source is copied with it, by the same offset, to the end of its layer and without ids. What lies on several of the artboards is copied once.\n",
       "category": "artboards",
       "enabled_when": "active_document.artboards_panel_selection_ids.length > 0",
       "effects": [
@@ -4428,7 +4428,10 @@
           },
           "do": [
             {
-              "doc.duplicate_artboard": "ab_id"
+              "doc.duplicate_artboard": {
+                "id": "ab_id",
+                "among": "active_document.artboards_panel_selection_ids"
+              }
             }
           ]
         },
@@ -4612,12 +4615,20 @@
         }
       },
       "effects": [
-        "snapshot",
         {
-          "doc.set_artboard_field": {
-            "id": "param.artboard_id",
-            "field": "name",
-            "value": "param.new_name"
+          "if": {
+            "condition": "trim(param.new_name) != ''",
+            "then": [
+              "snapshot",
+              {
+                "doc.set_artboard_field": {
+                  "id": "param.artboard_id",
+                  "field": "name",
+                  "value": "trim(param.new_name)",
+                  "max_length": 256
+                }
+              }
+            ]
           }
         },
         {

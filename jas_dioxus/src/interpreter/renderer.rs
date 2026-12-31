@@ -5676,10 +5676,13 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         let app = app.clone();
         let revision = revision;
         let panel_ctx = panel_for_color.clone();
+        let shown = number_input_text(value);
         Some(EventHandler::new(move |evt: Event<FormData>| {
+            let typed = evt.value();
+            show_bound_value(&evt, &shown);
             // Text the reference would refuse for a number-typed field writes
             // NOTHING, rather than the 0.0 an `unwrap_or` used to commit.
-            let Some(new_val) = number_input_commit(&evt.value(), min_clamp, max_clamp) else {
+            let Some(new_val) = number_input_commit(&typed, min_clamp, max_clamp) else {
                 return;
             };
             let f = f.clone();
@@ -5730,6 +5733,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     // WIDGET_EVENTS.md §Showing a number (row 183): the text shown is
     // `fmt_num`'s; the remount key keeps the raw value.
     let shown = number_input_text(value);
+    let shown_for_commit = shown.clone();
     let value = value.map_or_else(|| "blank".to_string(), |v| v.to_string());
     if panel_handler.is_some() {
         rsx! {
@@ -5792,7 +5796,9 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 // Enter, or leaving the box: the declared `commit` (row 725: the
                 // chain links of Artboard Options and Document Setup).
                 onchange: move |evt: Event<FormData>| {
-                    let Some(new_val) = number_input_commit(&evt.value(), min_clamp, max_clamp) else { return };
+                    let committed = number_input_commit(&evt.value(), min_clamp, max_clamp);
+                    show_bound_value(&evt, &committed.map_or_else(|| shown_for_commit.clone(), |v| number_input_text(Some(v))));
+                    let Some(new_val) = committed else { return };
                     if let BindTarget::Dialog(ref field) = bind_target_for_commit {
                         commit_dialog_widget(&el_for_commit, Some(field), &serde_json::json!(new_val),
                                              &ctx_for_commit, dialog_signal, &app_for_commit, revision);
@@ -5871,8 +5877,10 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         let app = app.clone();
         let unit = unit.clone();
         let mut revision = revision;
+        let shown = display_value.clone();
         Some(EventHandler::new(move |evt: Event<FormData>| {
             let entered = evt.value();
+            show_bound_value(&evt, &shown);
             // Empty / whitespace path.
             let trimmed = entered.trim();
             if trimmed.is_empty() {
@@ -6790,7 +6798,8 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     // commit behavior.
     let ctx_snapshot = ctx.clone();
     let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
-    let el_for_parse = if matches!(bind_target, BindTarget::Dialog(_)) { el.clone() } else { serde_json::Value::Null };
+    let el_for_parse = el.clone();
+    let shown = current_value.clone();
 
     rsx! {
         span {
@@ -6812,18 +6821,23 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                 disabled: disabled,
                 style: "color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);font-size:11px;padding:2px 4px;width:100%",
                 onchange: move |evt: Event<FormData>| {
-                    let new_val = evt.value();
+                    // The one rule of a combo box (WIDGET_EVENTS.md, "What each kind takes
+                    // in a commit"): a number is held in the declared limits, blanks are
+                    // refused, and every other text is itself (kerning Auto / Optical /
+                    // Metrics).
+                    let committed = super::widget_commit::parse_commit_with_ctx(
+                        &el_for_parse, &evt.value(), Some(&*ctx_snapshot));
+                    show_bound_value(&evt, &shown);
+                    let Some(committed) = committed else { return };
                     match &bind_target {
                         BindTarget::Dialog(field) => {
-                            if let Some(committed) = super::widget_commit::parse_commit(&el_for_parse, &new_val) {
-                                commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
-                                                     dialog_signal, &app, revision);
-                            }
+                            commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
+                                                 dialog_signal, &app, revision);
                             revision += 1;
                         }
                         BindTarget::Panel(field) => {
                             let f = field.clone();
-                            let v = new_val.clone();
+                            let json_val = committed;
                             let app = app.clone();
                             let ctx_snapshot = ctx_snapshot.clone();
                             let el_for_commit = el_for_commit.clone();
@@ -6831,16 +6845,6 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                             spawn(async move {
                                 {
                                     let mut st = app.borrow_mut();
-                                    // Parse as number when possible (for
-                                    // scale percentages, stroke-arrowhead
-                                    // preset selections). Named values
-                                    // stay as strings (kerning Auto /
-                                    // Optical / Metrics).
-                                    let json_val = if let Ok(n) = v.parse::<f64>() {
-                                        serde_json::json!(n)
-                                    } else {
-                                        serde_json::json!(v)
-                                    };
                                     commit_panel_field(&mut st, panel_kind, &f, &json_val);
                                     // Generic: run the widget's declared
                                     // `event: commit` behavior after the
@@ -6868,7 +6872,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                         BindTarget::None => {
                             // A computed bind: no write-back, but the declared
                             // behavior runs (row 268; the one door, row 276).
-                            computed_bind_door(&el_for_commit, serde_json::json!(new_val), &ctx_snapshot,
+                            computed_bind_door(&el_for_commit, committed, &ctx_snapshot,
                                                dialog_signal, &app, revision);
                         }
                     }
@@ -22475,7 +22479,14 @@ mod brush_options_confirm_web_tests {
         ] {
             assert_eq!(body(name).matches("commit_dialog_widget(").count(), 1,
                        "{name} must commit dialog values through commit_dialog_widget");
-            assert_eq!(body(name).matches("parse_commit(").count(), 1, "{name} must parse them by the shared contract");
+            // A combo box parses once for the dialogs, the panels and the
+            // computed binds, so all three hold a number in its limits.
+            let parse = if name == "render_combo_box" { "parse_commit_with_ctx(" } else { "parse_commit(" };
+            assert_eq!(body(name).matches(parse).count(), 1, "{name} must parse them by the shared contract");
+        }
+        // A refused text goes away, and the old value is shown again.
+        for (name, n) in [("render_number_input", 2), ("render_length_input", 1), ("render_combo_box", 1)] {
+            assert_eq!(body(name).matches("show_bound_value(").count(), n, "{name} puts the value back into its box");
         }
         assert_eq!(body("render_number_input").matches("commit_dialog_widget(").count(), 2, "typing, and the commit");
         assert_eq!(body("render_slider").matches("commit_dialog_input(").count(), 1);

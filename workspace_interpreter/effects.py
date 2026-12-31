@@ -734,7 +734,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         deleted = store.delete_artboard_by_id(val.value)
         return None, deleted
 
-    # doc.duplicate_artboard: { id, offset_x?, offset_y? }
+    # doc.duplicate_artboard: { id, offset_x?, offset_y?, among? }
     # — ARTBOARDS.md §Menu — Duplicate Artboards
     # Deep-copies the artboard with the given id and appends it with
     # a fresh id, next-unused name, offset position. Returns the new
@@ -760,7 +760,12 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             v = evaluate(str(spec["offset_y"]), eval_ctx)
             if v.type == ValueType.NUMBER:
                 oy = v.value
-        dup = store.duplicate_artboard(id_val.value, ox, oy)
+        among = []
+        if "among" in spec:
+            v = evaluate(str(spec["among"]), eval_ctx)
+            if v.type == ValueType.LIST:
+                among = v.value
+        dup = store.duplicate_artboard(id_val.value, ox, oy, among)
         return None, dup
 
     # doc.move_artboards_up: ids_expr — ARTBOARDS.md §Reordering
@@ -823,7 +828,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.set_artboard_options_field(field, value)
         return None
 
-    # doc.set_artboard_field: { id, field, value }
+    # doc.set_artboard_field: { id, field, value, max_length? }
     # — ARTBOARDS.md §Rename, §Artboard Options Dialogue
     # Writes value to the named field on the artboard with the given id.
     if "doc.set_artboard_field" in effect:
@@ -844,6 +849,9 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             value = value_result.value if value_result.type != ValueType.CLOSURE else None
         else:
             value = value_expr
+        # A text is cut after so many characters.
+        if isinstance(value, str) and isinstance(spec.get("max_length"), int):
+            value = value[:spec["max_length"]]
         store.set_artboard_field(id_val.value, field, value)
         return None
 

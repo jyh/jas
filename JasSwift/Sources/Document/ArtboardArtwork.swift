@@ -72,6 +72,13 @@ func artworkOnArtboard(_ doc: Document, id: String) -> Set<[Int]> {
     return carried(doc) { contains(artboard, $0) }
 }
 
+/// What lies wholly on any of the artboards `ids`, each element once: one whose
+/// group is taken whole is in that group and is not named beside it.
+func artworkOnArtboards(_ doc: Document, ids: [String]) -> Set<[Int]> {
+    let all = ids.reduce(into: Set<[Int]>()) { $0.formUnion(artworkOnArtboard(doc, id: $1)) }
+    return all.filter { p in !p.indices.dropFirst().contains { all.contains(Array(p[..<$0])) } }
+}
+
 /// The layers with a copy of each element at `paths`, moved by `(dx, dy)` on
 /// the page. The copies go to the end of the top-level layer they come from,
 /// in their order, and have no ids: a copy may not wear the identity that is
