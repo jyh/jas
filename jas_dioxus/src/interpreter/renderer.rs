@@ -18763,6 +18763,9 @@ mod tests {
         assert_eq!(st.brush_libraries["my_set"]["name"], serde_json::json!("My Set"), "a new library");
         assert_eq!(st.brush_libraries["lib"]["name"], serde_json::json!("Lib"), "the source untouched");
         assert_eq!(brushes_panel_key(&st, "selected_library"), serde_json::json!("my_set"));
+        // Nobody has touched the panel: what it shows open from the start stays (bug 40).
+        assert_eq!(brushes_panel_key(&st, "open_libraries"),
+                   serde_json::json!([{"id": "default_brushes", "collapsed": false}, {"id": "my_set", "collapsed": false}]));
         assert_eq!(st.pending_writes.len(), 1, "one host write: {:?}", st.pending_writes);
         assert_eq!(st.pending_writes[0]["slug"], serde_json::json!("my_set"));
         assert_eq!(st.pending_writes[0]["manifest"]["name"], serde_json::json!("My Set"));
