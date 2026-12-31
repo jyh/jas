@@ -18,6 +18,10 @@ import Foundation
 // 3. Re-stitches the run outputs into a single PathCommand sequence,
 //    closing with ClosePath when the input was a closed ring.
 //
+// `simplifyPath` does this to the straight stretches of a path and leaves its
+// curves as they are: the command Object > Simplify (specification/EDITING.md,
+// *Simplify*).
+//
 // This is a faithful port of jas_dioxus/src/algorithms/simplify.rs.
 // Every numeric detail (the 1e-12 zero-length guard, the cos(threshold)
 // comparison, the closed-ring seam handling) is preserved for
@@ -79,7 +83,7 @@ public func simplifyPolyline(
             out.append(.lineTo(run[1].0, run[1].1))
         } else {
             // Bezier fit on the run.
-            let segs = fitCurve(points: run, error: precision)
+            let segs = fitCurveSteady(points: run, error: precision)
             if segs.isEmpty {
                 // Defensive: fit failed (too few points after filtering);
                 // fall back to a straight line to the last vertex.
@@ -98,6 +102,80 @@ public func simplifyPolyline(
         out.append(.closePath)
     }
     return out
+}
+
+/// A path with its straight stretches redrawn as few cubics, every curve as it
+/// is (EDITING.md, *Simplify*). Nil when nothing changes.
+func simplifyPath(_ d: [PathCommand], precision: Double) -> [PathCommand]? {
+    var changed = false
+    var out: [PathCommand] = []
+    out.reserveCapacity(d.count)
+    for piece in pathPieces(d) {
+        if let new = simplifyPiece(piece, precision) {
+            changed = true
+            out.append(contentsOf: new)
+        } else {
+            out.append(contentsOf: piece)
+        }
+    }
+    return changed ? out : nil
+}
+
+private func simplifyPiece(_ piece: [PathCommand], _ precision: Double) -> [PathCommand]? {
+    guard let first = piece.first, case .moveTo(let x, let y) = first else { return nil }
+    let start = (x, y)
+    let closed = piece.count > 1 && piece.last == .closePath
+    let sides = piece.dropFirst().dropLast(closed ? 1 : 0)
+    func curved(_ cs: [PathCommand]) -> Bool {
+        cs.contains { if case .curveTo = $0 { return true } else { return false } }
+    }
+    func isLine(_ c: PathCommand) -> Bool {
+        if case .lineTo = c { return true } else { return false }
+    }
+    if closed && sides.allSatisfy(isLine) {
+        var points = [start] + sides.compactMap(\.endpoint)
+        if points.count > 1 && points[points.count - 1] == start {
+            points.removeLast()
+        }
+        let new = simplifyPolyline(points, precision: precision, closed: true)
+        // Without a curve it is the same corners once more.
+        return curved(new) ? new : nil
+    }
+    var out = [first]
+    var changed = false
+    var run = [start]
+    var was: [PathCommand] = []
+    func flush() {
+        let new = run.count > 2 ? simplifyPolyline(run, precision: precision, closed: false) : []
+        if curved(new) {
+            changed = true
+            out.append(contentsOf: new.dropFirst())
+        } else {
+            out.append(contentsOf: was)
+        }
+        run = []
+        was = []
+    }
+    for c in sides {
+        guard let end = c.endpoint else { continue }
+        if isLine(c) {
+            run.append(end)
+            was.append(c)
+        } else {
+            flush()
+            out.append(c)
+            run.append(end)
+        }
+    }
+    // The side from the last anchor back to the beginning belongs to the last run.
+    if closed, let last = run.last, last != start {
+        run.append(start)
+    }
+    flush()
+    if closed {
+        out.append(.closePath)
+    }
+    return changed ? out : nil
 }
 
 /// Return indices of corner vertices. A corner is a vertex where the

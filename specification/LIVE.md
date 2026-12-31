@@ -28,8 +28,6 @@ Sides without length do not count. Whatever is worked out is cut and joined as B
 
 *Example.* A compound of one ellipse with radii 50 and 20 about 0, 0 has four curves and the box −50, −20, 100, 40.
 
-> **Not so yet (bug 57).** The Mac app makes corners of the curves and leaves out round corners.
-
 ## Compound shapes
 
 The operands are the `children`, the undermost first. Each gives its outline, put under its own transform; then:

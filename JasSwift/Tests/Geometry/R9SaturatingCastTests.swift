@@ -328,24 +328,6 @@ struct R9NaNLeaksThroughGuardTests {
         _ = patternAlongPath(cmds, brush)
     }
 
-    /// `segmentsForArc`'s two guards were NOT mirror images: `radius > 0` is
-    /// FALSE for NaN so this port fell back to 32, while Rust's
-    /// `radius <= 0.0` is also false for NaN so it fell THROUGH and landed on
-    /// 8 — a silent display-list divergence with no crash on either side, which
-    /// no cast fix would have caught. An infinite radius was worse: a trap here
-    /// and a usize::MAX-length point vector there. Both ports now reject a
-    /// non-finite radius the same way they reject a non-positive one.
-    @Test func segmentsForArcRejectsNonFiniteRadius() {
-        #expect(segmentsForArc(radius: .nan, precision: 1.0) == 32)
-        #expect(segmentsForArc(radius: .infinity, precision: 1.0) == 32)
-        #expect(segmentsForArc(radius: 10.0, precision: .nan) == 32)
-        #expect(segmentsForArc(radius: 0.0, precision: 1.0) == 32)
-        #expect(segmentsForArc(radius: -1.0, precision: 1.0) == 32)
-        // A real radius is untouched: pi * sqrt(10 / 2) = 7.02 → ceil 8 → 8.
-        #expect(segmentsForArc(radius: 10.0, precision: 1.0) == 8)
-        #expect(segmentsForArc(radius: 100.0, precision: 0.1) == 71)
-    }
-
     /// The `inline-size` line count kept `lines` as an Int via `Int(x) + 1`
     /// where Rust keeps it an f64 via `.ceil().max(1.0)` and converts nothing.
     /// Two defects in one expression: a non-finite `font-size` (Swift's

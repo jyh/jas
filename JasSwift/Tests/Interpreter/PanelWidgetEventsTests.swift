@@ -724,3 +724,30 @@ private func firstMask(_ model: Model) -> (clip: Bool, invert: Bool, linked: Boo
     #expect(abs(model.document.getElement([0, 0]).opacity - 0.4) < 1e-9,
             "the slider's commit writes the selection's opacity")
 }
+
+// MARK: - A dialog that an action opens is shown once
+
+/// The Boolean panel's buttons run their action by a `dispatch:` effect, others
+/// by `action:`. Either way the view hears once of a dialog that it opened: of
+/// the notice after an operation that left a text as it was, as well.
+@Test func theViewHearsOnceOfADialogThatAButtonOpened() {
+    func square(_ x: Double) -> Element { .rect(Rect(x: x, y: 0, width: 10, height: 10)) }
+    func opened(_ children: [Element], _ widget: [String: Any], alt: Bool = false) -> [String?] {
+        let model = Model(document: Document(layers: [Layer(name: "L", children: children)],
+                                             selection: Selection(children.indices.map { ElementSelection.all([0, $0]) })))
+        var heard: [String?] = []
+        var route = PanelWidgetEvents(model: model, panelId: "boolean_panel_content")
+        route.onDialogOpened = { heard.append(model.stateStore.getDialogId()) }
+        route.click(widget, modifiers: ["alt": alt])
+        return heard
+    }
+    let text = Element.text(Text(x: 0, y: 0, content: "a"))
+    for op in ["union", "subtract_front", "intersection", "exclude"] {
+        let button = shipped("boolean_panel_content", "boolean_\(op)_button")
+        for alt in [false, true] {
+            #expect(opened([text, square(0), square(5)], button, alt: alt) == ["boolean_left_out_notice"], "\(op), alt \(alt)")
+            #expect(opened([square(0), square(5)], button, alt: alt) == [], "\(op), alt \(alt): nothing was left out")
+        }
+    }
+    #expect(opened([square(0)], ["type": "button", "action": "open_boolean_options"]) == ["boolean_options"])
+}

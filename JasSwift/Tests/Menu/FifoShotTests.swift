@@ -152,8 +152,7 @@ private func pixel(_ path: String, x: Double, yFromTop: Double, viewWidth: Doubl
 
 // ── `repaints <path>`: how many times the canvas's repaint gate fired ──
 // `shot` draws on demand, so it cannot tell whether the window was ever
-// invalidated (row 207: the mutant with the precision field missing from the
-// signature shot the same image). The gate's own count can: a harness reads
+// invalidated. The gate's own count can: a harness reads
 // it, changes state through the app, and reads it again.
 
 @Test @MainActor func theRepaintCountStepsOnlyWhenTheGateFires() {
@@ -166,8 +165,8 @@ private func pixel(_ path: String, x: Double, yFromTop: Double, viewWidth: Doubl
     #expect(FifoLive.canvasRepaints == start + 1)
     #expect(!view.repaintIfRenderStateChanged(), "nothing changed")
     #expect(FifoLive.canvasRepaints == start + 1, "an unchanged signature does not count")
-    model.stateStore.set("boolean_precision", 5.0)
-    #expect(view.repaintIfRenderStateChanged(), "row 207: precision is in the signature")
+    model.editDocument(Document(layers: [Layer(children: [.rect(Rect(x: 0, y: 0, width: 9, height: 9))])]))
+    #expect(view.repaintIfRenderStateChanged(), "another drawing")
     #expect(FifoLive.canvasRepaints == start + 2)
 }
 
@@ -193,9 +192,9 @@ private func pixel(_ path: String, x: Double, yFromTop: Double, viewWidth: Doubl
     FifoLive.dialogAction = { acted.append(($0, $1)) }
     #expect(FifoDialogDrive.open("boolean_options"))
     #expect(opened == ["boolean_options"])
-    #expect(FifoDialogDrive.act("boolean_options_confirm", params: ["precision": 5]))
+    #expect(FifoDialogDrive.act("boolean_options_confirm", params: ["remove_redundant_points": true]))
     #expect(acted.count == 1 && acted[0].0 == "boolean_options_confirm")
-    #expect((acted.first?.1["precision"] as? Int) == 5)
+    #expect((acted.first?.1["remove_redundant_points"] as? Bool) == true)
     // ONE test, not two: both halves write the global FifoLive, and
     // swift-testing runs separate tests in parallel (measured: split, the
     // refusal half read the other test's published closure).

@@ -335,7 +335,7 @@ func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode
             )
         }
         guard hitLawBlocksHit(t.child, vis, includeLocked: includeLocked) != nil,
-              let (drawn, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else {
+              let (drawn, within) = drawnKept(t, resolver) else {
             return false
         }
         return hitLawPaintedHit(drawn, px, py, vis, within, toDoc: leafToDoc, includeLocked: includeLocked)
