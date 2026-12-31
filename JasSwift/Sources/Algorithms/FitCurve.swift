@@ -9,14 +9,26 @@ public struct FitSegment {
 }
 
 /// Fit a cubic Bezier spline to a sequence of 2D points using the
-/// Schneider algorithm (Graphics Gems I, 1990).
+/// Schneider algorithm (Graphics Gems I, 1990), as the drawing tools do.
 public func fitCurve(points: [(Double, Double)], error: Double) -> [FitSegment] {
+    fit(points, error, 0.0)
+}
+
+/// The same for Simplify (EDITING.md, *Fitting cubics to a stretch*), where a
+/// determinant that is 0 but for its last digits is 0: three points in one line
+/// have one, and dividing by it can throw a handle far beyond the end.
+func fitCurveSteady(points: [(Double, Double)], error: Double) -> [FitSegment] {
+    fit(points, error, 1e-12)
+}
+
+/// `least` is the part of c₀₀c₁₁ up to which the determinant counts as 0.
+private func fit(_ points: [(Double, Double)], _ error: Double, _ least: Double) -> [FitSegment] {
     guard points.count >= 2 else { return [] }
     let d = points
     let tHat1 = leftTangent(d, 0)
     let tHat2 = rightTangent(d, d.count - 1)
     var result: [FitSegment] = []
-    fitCubic(d, 0, d.count - 1, tHat1, tHat2, error, &result)
+    fitCubic(d, 0, d.count - 1, tHat1, tHat2, error, least, &result)
     return result
 }
 
@@ -25,7 +37,7 @@ private let maxIterations = 4
 private func fitCubic(
     _ d: [(Double, Double)], _ first: Int, _ last: Int,
     _ tHat1: (Double, Double), _ tHat2: (Double, Double),
-    _ error: Double, _ result: inout [FitSegment]
+    _ error: Double, _ least: Double, _ result: inout [FitSegment]
 ) {
     let nPts = last - first + 1
 
@@ -41,7 +53,7 @@ private func fitCubic(
     }
 
     var u = chordLengthParameterize(d, first, last)
-    var bezCurve = generateBezier(d, first, last, u, tHat1, tHat2)
+    var bezCurve = generateBezier(d, first, last, u, tHat1, tHat2, least)
     var (maxError, splitPoint) = computeMaxError(d, first, last, bezCurve, u)
 
     if maxError < error {
@@ -53,7 +65,7 @@ private func fitCubic(
     if maxError < iterationError {
         for _ in 0..<maxIterations {
             let uPrime = reparameterize(d, first, last, u, bezCurve)
-            bezCurve = generateBezier(d, first, last, uPrime, tHat1, tHat2)
+            bezCurve = generateBezier(d, first, last, uPrime, tHat1, tHat2, least)
             (maxError, splitPoint) = computeMaxError(d, first, last, bezCurve, uPrime)
             if maxError < error {
                 result.append(bezCurve)
@@ -64,14 +76,14 @@ private func fitCubic(
     }
 
     let tHatCenter = centerTangent(d, splitPoint)
-    fitCubic(d, first, splitPoint, tHat1, tHatCenter, error, &result)
-    fitCubic(d, splitPoint, last, (-tHatCenter.0, -tHatCenter.1), tHat2, error, &result)
+    fitCubic(d, first, splitPoint, tHat1, tHatCenter, error, least, &result)
+    fitCubic(d, splitPoint, last, (-tHatCenter.0, -tHatCenter.1), tHat2, error, least, &result)
 }
 
 private func generateBezier(
     _ d: [(Double, Double)], _ first: Int, _ last: Int,
     _ uPrime: [Double],
-    _ tHat1: (Double, Double), _ tHat2: (Double, Double)
+    _ tHat1: (Double, Double), _ tHat2: (Double, Double), _ least: Double
 ) -> FitSegment {
     let nPts = last - first + 1
 
@@ -102,8 +114,9 @@ private func generateBezier(
     let det_C0_X = C[0][0] * X[1] - C[1][0] * X[0]
     let det_X_C1 = X[0] * C[1][1] - X[1] * C[0][1]
 
-    let alpha_l = det_C0_C1 == 0 ? 0.0 : det_X_C1 / det_C0_C1
-    let alpha_r = det_C0_C1 == 0 ? 0.0 : det_C0_X / det_C0_C1
+    let flat = abs(det_C0_C1) <= least * C[0][0] * C[1][1]
+    let alpha_l = flat ? 0.0 : det_X_C1 / det_C0_C1
+    let alpha_r = flat ? 0.0 : det_C0_X / det_C0_C1
 
     let segLength = vdist(d[first], d[last])
     let epsilon = 1.0e-6 * segLength

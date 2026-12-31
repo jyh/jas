@@ -358,7 +358,7 @@ private func barSpans(_ d: [PathCommand]) -> [[Double]] {
 @Test func expandOfATwoRingCompoundKeepsEverythingItWore() {
     let cs = richCompound(.exclude)
     assertCompoundFixtureIsRich(cs)
-    let expanded = cs.expand(precision: DEFAULT_PRECISION)
+    let expanded = cs.expand(NullResolver())
     guard expanded.count == 1, case .path(let p) = expanded[0] else {
         Issue.record("expected one path, got \(expanded)"); return
     }
@@ -386,7 +386,7 @@ private func barSpans(_ d: [PathCommand]) -> [[Double]] {
 @Test func expandOfASingleRingCompoundKeepsItsIdentity() {
     let cs = richCompound(.union)
     assertCompoundFixtureIsRich(cs)
-    let expanded = cs.expand(precision: DEFAULT_PRECISION)
+    let expanded = cs.expand(NullResolver())
     #expect(expanded.count == 1, "union of two overlapping rects -> 1 ring")
     guard case .polygon(let p) = expanded.first else {
         Issue.record("expected one polygon"); return
@@ -404,7 +404,8 @@ private func barSpans(_ d: [PathCommand]) -> [[Double]] {
 /// compound becomes one element in its place, and it keeps its id.
 @Test func expandCompoundShapeAtTheDocumentIsOneElementThatKeepsItsIdentity() {
     for op in [CompoundOperation.union, CompoundOperation.exclude] {
-        let cs = Element.live(.compoundShape(richCompound(op)))
+        // Unlocked: a locked one is not expanded.
+        let cs = Element.live(.compoundShape(richCompound(op))).withLocked(false)
         let layer = Layer(name: "L0", children: [cs])
         let doc = Document(layers: [layer], selection: [ElementSelection.all([0, 0])])
         let ctrl = Controller(model: Model(document: doc))

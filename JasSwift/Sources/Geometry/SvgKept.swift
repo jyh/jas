@@ -216,10 +216,8 @@ private func drawnForTransformedOff(_ t: TransformedElem, _ names: SvgOriginals)
                 .withName(copy.name),
             mask: copy.mask)
     }
-    func outline(_ rings: BoolPolygonSet, _ fill: Fill?, _ stroke: Stroke?) -> Element? {
-        let d: [PathCommand] = rings.filter { $0.count >= 2 }.flatMap { ring in
-            [.moveTo(ring[0].0, ring[0].1)] + ring.dropFirst().map { .lineTo($0.0, $0.1) } + [.closePath]
-        }
+    func outline(_ shown: Outline, _ fill: Fill?, _ stroke: Stroke?) -> Element? {
+        let d = shown.toPath()
         if d.isEmpty || (fill == nil && stroke == nil) { return nil }
         return standing(.path(Path(d: d, fill: fill, stroke: stroke, fillRule: FillRule(boolResultFillRule))))
     }
@@ -229,9 +227,9 @@ private func drawnForTransformedOff(_ t: TransformedElem, _ names: SvgOriginals)
     case .live(.reference(let copy)):
         shown = copy.drawn(names).map { standing(.group(Group(children: [$0]))) }
     case .live(.recorded(let rec)):
-        shown = outline(rec.evaluateWith(precision: DEFAULT_PRECISION, resolver: names, visiting: &visiting), rec.fill, rec.stroke)
+        shown = outline(rec.evaluateWith(names, &visiting), rec.fill, rec.stroke)
     case .live(.generated(let gen)):
-        shown = outline(gen.evaluateWith(precision: DEFAULT_PRECISION, resolver: names, visiting: &visiting), gen.fill, gen.stroke)
+        shown = outline(gen.evaluateWith(names, &visiting), gen.fill, gen.stroke)
     default:
         shown = t.child
     }
@@ -299,7 +297,7 @@ func recordedSvg(_ rec: RecordedElem, common: String, indent: String) -> String 
     let said = "recorded\" data-jas-inputs=\"\(escapeXml(rec.inputs.map { $0.id }.joined(separator: ",")))\""
         + " data-jas-ops=\"\(escapeXml(recordedOpsCanonical(rec.ops)))\"" + ownPaint(rec.fill, rec.stroke)
     var visiting = VisitSet()
-    let rings = rec.evaluateWith(precision: DEFAULT_PRECISION, resolver: SvgOriginals.current ?? SvgOriginals(nil), visiting: &visiting)
+    let rings = rec.evaluateWith(SvgOriginals.current ?? SvgOriginals(nil), &visiting)
     return liveGroup(said, common, ringsSvg(rings, rec.fill, rec.stroke, indent), indent)
 }
 
@@ -307,7 +305,7 @@ func generatedSvg(_ gen: GeneratedElem, common: String, indent: String) -> Strin
     let said = "generated\" data-jas-concept=\"\(escapeXml(gen.conceptId))\""
         + " data-jas-params=\"\(escapeXml(canonicalRecordedValue(gen.params)))\"" + ownPaint(gen.fill, gen.stroke)
     var visiting = VisitSet()
-    let rings = gen.evaluateWith(precision: DEFAULT_PRECISION, resolver: SvgOriginals.current ?? SvgOriginals(nil), visiting: &visiting)
+    let rings = gen.evaluateWith(SvgOriginals.current ?? SvgOriginals(nil), &visiting)
     return liveGroup(said, common, ringsSvg(rings, gen.fill, gen.stroke, indent), indent)
 }
 
@@ -321,15 +319,10 @@ private func ownPaint(_ fill: Fill?, _ stroke: Stroke?) -> String {
     (fill == nil ? "" : fillAttrs(fill)) + (stroke == nil ? "" : strokeAttrs(stroke))
 }
 
-/// The evaluated rings as the one path the canvas draws. Nothing when there is
-/// nothing to see.
-private func ringsSvg(_ rings: BoolPolygonSet, _ fill: Fill?, _ stroke: Stroke?, _ indent: String) -> String? {
-    var d: [PathCommand] = []
-    for ring in rings where ring.count >= 2 {
-        d.append(.moveTo(ring[0].0, ring[0].1))
-        d += ring.dropFirst().map { .lineTo($0.0, $0.1) }
-        d.append(.closePath)
-    }
+/// The outline as the one path the canvas draws. Nothing when there is nothing
+/// to see.
+private func ringsSvg(_ shown: Outline, _ fill: Fill?, _ stroke: Stroke?, _ indent: String) -> String? {
+    let d = shown.toPath()
     if d.isEmpty || (fill == nil && stroke == nil) { return nil }
     return elementSvg(.path(Path(d: d, fill: fill, stroke: stroke, fillRule: FillRule(boolResultFillRule))), indent: indent + "  ")
 }
