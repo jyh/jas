@@ -1,7 +1,7 @@
 """The destructive Boolean apply law of the reference interpreter, on polygons.
 
-The web app has kept its curves since 2026-12-30 (specification/BOOLEAN.md);
-this law still makes corners of them, as the Mac app does (BUGS.md, bug 57).
+The apps have kept their curves since 2026-12-30 (specification/BOOLEAN.md);
+this law still makes corners of them.
 ``workspace/state.yaml`` declares two of the five options below. The precision
 and the two Simplify settings went; here they stand at their defaults unless a
 caller sets them.
@@ -29,7 +29,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable
 
-#: Default geometric tolerance in points (0.01 mm), the Mac app's too.
+#: Default geometric tolerance in points (0.01 mm).
 DEFAULT_PRECISION: float = 0.0283
 
 #: Default Schneider curve-fit tolerance in points, that of Object > Simplify.

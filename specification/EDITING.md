@@ -163,8 +163,6 @@ Paint reaches every leaf under a selected element through groups and layers (DOC
 
 Simplify redraws straight pieces as few cubic curves, which turns an outline of many small corners into a smooth one. **It is the item Simplify of the Object menu** (APP.md) and works with a precision of 0.5 pt; the operation `simplify` takes any (OP_LOG.md). It is one undo step, and none when nothing changes. No other command simplifies by itself.
 
-> **Not so yet (bug 57).** The Mac app does not show the item. The operation it has loses the beginning of a path that starts with a curve.
-
 It works on **selected polygons and paths themselves**; what lies in a selected group, polylines and all else stay. `precision` is measured in the element's own coordinates, as *Fitting cubics to a stretch* tells.
 
 **A polygon** becomes a path of one closed run, with `fill_rule` `nonzero`, its paint, gradients and common fields.
