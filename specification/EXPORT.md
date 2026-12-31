@@ -69,7 +69,7 @@ The elements are drawn as on the canvas, from the bottom up, with fills, gradien
 - **Hidden layers.** With `print_layers` `all` hidden layers, also nested ones, are printed. Any other hidden element stays away, and a hidden group in a layer too. `visible` and `visible_printable` do the same as each other: what is hidden is not printed.
 - **Outline** visibility counts as preview: the elements are printed with their real paint.
 - **Never printed:** the marks of the selection, handles, artboards' names, borders and centre marks, cross hairs and safe areas, the fade outside the artboards, the bleed's line, the dimming around an isolated layer, an isolated view of a mask, a dialog's preview, a caret.
-- **A stroke of width 0** prints nothing. (The canvas should show nothing either, but does: CANVAS.md, bug 36.)
+- **A stroke of width 0** prints nothing. Nor does the canvas show it (CANVAS.md).
 - A `letter_spacing`, `kerning`, `horizontal_scale`, `vertical_scale`, `rotate` or `baseline_shift` of a text that says nothing readable counts as not given.
 
 A document that is exported while a text is being typed has the drawing as it is at that moment.

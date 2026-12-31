@@ -76,26 +76,17 @@ pub fn paths(doc: &Document) -> Vec<Path> {
 
 /// Calls `f` for the element and every part of it, operands and masks too.
 pub fn each<'a>(element: &'a Element, f: &mut dyn FnMut(&'a Element)) {
-    walk_down(element, true, f);
-}
-
-/// The same without what stands in masks.
-pub fn each_but_masks<'a>(element: &'a Element, f: &mut dyn FnMut(&'a Element)) {
-    walk_down(element, false, f);
-}
-
-fn walk_down<'a>(element: &'a Element, masks: bool, f: &mut dyn FnMut(&'a Element)) {
     f(element);
     for child in below(element) {
-        walk_down(child, masks, f);
+        each(child, f);
     }
     if let Element::Live(LiveVariant::CompoundShape(c)) = element {
         for operand in &c.operands {
-            walk_down(operand, masks, f);
+            each(operand, f);
         }
     }
-    if let Some(mask) = element.common().mask.as_ref().filter(|_| masks) {
-        walk_down(&mask.subtree, masks, f);
+    if let Some(mask) = element.common().mask.as_ref() {
+        each(&mask.subtree, f);
     }
 }
 

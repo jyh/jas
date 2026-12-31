@@ -54,7 +54,7 @@ public class Controller {
     /// locked or a hidden active layer, which takes no new drawing. Its
     /// coordinates are the page's; a layer with a transform gets its own.
     public func drawElement(_ element: Element) {
-        if !model.drawingRefused && !addToEditedMask(element) { drawIntoActiveLayer(element) }
+        if !model.drawingRefused && !addToEditedMask(element, drawn: true) { drawIntoActiveLayer(element) }
     }
 
     /// `element`, drawn on the page, topmost in the active layer and alone
@@ -67,9 +67,10 @@ public class Controller {
     /// While a mask is edited, `element` at the end of its subtree. `false`
     /// when none is, or when its subtree is no container: the layer gets the
     /// element then.
-    func addToEditedMask(_ element: Element) -> Bool {
+    /// One that was `drawn` stands on the page and is put where it is seen there.
+    func addToEditedMask(_ element: Element, drawn: Bool) -> Bool {
         guard case .mask(let path) = model.editingTarget else { return false }
-        return addElementToMask(element, at: path)
+        return addElementToMask(element, at: path, drawn: drawn)
     }
 
     /// Add an element to the current editing target and select the
@@ -84,7 +85,7 @@ public class Controller {
     public func addElement(_ element: Element) {
         // A mask subtree that is no container takes no child: fall through to
         // the layer, so the user's stroke isn't lost.
-        if !addToEditedMask(element) { addToActiveLayer(element) }
+        if !addToEditedMask(element, drawn: false) { addToActiveLayer(element) }
     }
 
     /// `element` topmost in the active layer, and alone selected.
@@ -403,13 +404,17 @@ public class Controller {
     /// subtree root isn't a ``group`` element — the caller then
     /// falls back to layer-append. OPACITY.md §Preview
     /// interactions.
-    private func addElementToMask(_ element: Element, at path: [Int]) -> Bool {
+    private func addElementToMask(_ element: Element, at path: [Int], drawn: Bool) -> Bool {
         let doc = model.document
         guard let target = doc.tryGetElement(path) else { return false }
         guard let mask = target.mask else { return false }
         // Only Group / Layer accept new children; on any other root
         // the caller falls back to layer-append.
         let newSubtree: Element
+        // It is drawn on the page, and is to be seen there.
+        let own = mask.subtreeElement.transform
+        let frame = !drawn ? nil : model.seenMaskFrame(path).map { f in own.map { f.multiply($0) } ?? f } ?? own
+        let element = frame.map { drawnInto(element, $0) } ?? element
         // T4: the mask's subtree root is a bystander this append rebuilds to
         // reach its children. The nine-argument literal this replaced looked
         // exhaustive and still dropped the two fields it never named — the
@@ -1226,7 +1231,7 @@ public class Controller {
         for path in shownPaths {
             newSelection.append(ElementSelection.all(path))
         }
-        model.editDocument(doc.replacing(layers: newLayers, selection: newSelection))
+        model.editDocument(doc.replacing(layers: newLayers, selection: outermost(newSelection)))
     }
 
     /// Recursively flatten every unlocked group across all layers (locked

@@ -64,12 +64,11 @@ When a person closes the browser's tab, jas does not warn: it stores the session
 
 Open (menu, Ctrl+O) shows the browser's own file chooser, which offers `.svg` files. **One file is opened at a time**; of several only the first. Breaking off does nothing.
 
-1. A text that is not well-formed XML gives no tab. The notice `open_refused_notice` names the file. A well-formed file that is no drawing opens as an empty one.
-2. Else a new tab opens at the end, in front, with the file's name. It is not modified, and has nothing to undo. If the file had no page, it gets one (ARTBOARDS_PRINT.md).
-3. The file's text is kept as the version for Revert.
-4. If something in the file could not be kept, `open_unread_notice` opens once over the new document, naming the parts (LEFT_OUT.md). It does not say anything about saving over the file, since a page cannot do that.
-
-A file that is open already is opened a second time in a tab of its own, under the same name, though the YAML speaks of going to the first.
+1. A file that is open already comes forward in its tab, with what was drawn in it since, and nothing below happens. A page is not told in which folder a file lies; so it is the same file when a tab has its name and was opened from the same text, or last saved as it. After a reload no tab knows its text (*Revert*), and the file opens again in a tab of its own. The Mac version goes by the file's path.
+2. A text that is not well-formed XML gives no tab, and neither does an HTML page. The notice `open_refused_notice` names the file. Any other well-formed file that is no drawing opens as an empty one.
+3. Else a new tab opens at the end, in front, with the file's name. It is not modified, and has nothing to undo. If the file had no page, it gets one (ARTBOARDS_PRINT.md).
+4. The file's text is kept as the version for Revert.
+5. If something in the file could not be kept, `open_unread_notice` opens once over the new document, naming the parts (LEFT_OUT.md). It does not say anything about saving over the file, since a page cannot do that.
 
 ## Save, Save As, Revert
 
@@ -322,7 +321,6 @@ jas has no passing messages yet. Where one is called for, the pages say so: EDIT
 | the YAML | jas on the page |
 |---|---|
 | Save asks for a name when there is none | downloads under the name `Untitled-N.svg` |
-| Open goes to the tab in which the file is open already | opens it again |
 | Ctrl+Shift+S is Save As | Save |
 | Save As… under Appearance | is not shown |
 | `enabled_when` of a panel menu's item that can be checked | is not asked |

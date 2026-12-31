@@ -584,6 +584,12 @@ public struct Mask: Equatable {
         self.unlinkTransform = unlinkTransform
     }
 
+    /// This mask with another root element, and all else as it is.
+    func withSubtree(_ element: Element) -> Mask {
+        Mask(subtreeElement: element, clip: clip, invert: invert, disabled: disabled,
+             linked: linked, unlinkTransform: unlinkTransform)
+    }
+
     /// The mask's single root element. Traps if the subtree invariant is violated.
     public var subtreeElement: Element {
         precondition(subtree.count == 1, "Mask.subtree must hold exactly one element")
@@ -2200,6 +2206,20 @@ public enum Element: Equatable {
     /// ``Controller/detach(_:)``. NOT the clipboard: a paste keeps an id that
     /// is free where it lands and numbers one that is taken (`settleNames`).
     public func clearingIds() -> Element { mapPartsIncludingMasks { $0.withId(nil) } }
+
+    /// The parts of one element that was cut each wear its mask, and no id
+    /// stands twice: the first part keeps those in its mask, as it would when
+    /// the drawing is opened again, and the masks of the others have none.
+    /// Mirrors Rust `keep_mask_ids_once`.
+    static func keepingMaskIdsOnce(_ parts: [Element]) -> [Element] {
+        var seen: Set<String> = []
+        return parts.map { part in
+            var ids: Set<String> = []
+            part.mask?.subtreeElement.forEachPartIncludingMasks { if let id = $0.id { ids.insert(id) } }
+            guard let mask = part.mask, !ids.isDisjoint(with: seen) else { seen.formUnion(ids); return part }
+            return withMask(part, mask: mask.withSubtree(mask.subtreeElement.clearingIds()))
+        }
+    }
 
     /// Call `f` on this element and on every element it is made of, each before
     /// its own parts: a container's children, a compound shape's operands, a

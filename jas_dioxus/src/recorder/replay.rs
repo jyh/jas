@@ -143,8 +143,10 @@ pub fn run_gesture_case_on(tc: &Value, doc: crate::document::document::Document)
     seed_case_selection(&mut model, tc);
     // Optional: the element whose mask is being edited.
     if let Some(path) = tc.get("editing_mask").and_then(|v| v.as_array()) {
-        model.editing_target = crate::document::model::EditingTarget::Mask(
-            path.iter().map(|i| i.as_u64().expect("path indices are integers") as usize).collect());
+        let path: Vec<usize> = path.iter().map(|i| i.as_u64().expect("path indices are integers") as usize).collect();
+        // ... and whether it is isolated.
+        model.mask_isolation_path = tc["mask_isolated"].as_bool().unwrap_or(false).then(|| path.clone());
+        model.editing_target = crate::document::model::EditingTarget::Mask(path);
     }
 
     let tool_id = tc["tool"].as_str().unwrap();

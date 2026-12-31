@@ -5440,7 +5440,10 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
     seedCasePaint(model, tc)
     seedCaseSelection(model, tc)
     // Optional: the element whose mask is being edited.
-    if let path = tc["editing_mask"] as? [NSNumber] { model.editingTarget = .mask(path.map(\.intValue)) }
+    if let path = tc["editing_mask"] as? [NSNumber] {
+        model.editingTarget = .mask(path.map(\.intValue))
+        if tc["mask_isolated"] as? Bool == true { model.maskIsolationPath = path.map(\.intValue) }
+    }
 
     let ctx = gestureToolContext(model)
     tool.activate(ctx)

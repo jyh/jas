@@ -406,6 +406,10 @@ pub(crate) struct AppState {
     /// `list_toggle` whose target is `panel.<key>` writes this panel, as the
     /// reference and the engine write their ACTIVE panel.
     pub(crate) menu_panel: Option<String>,
+
+    /// What the tool that was left last opened as it ended (the pen: its layer
+    /// takes no drawing), for [`Self::take_tool_dialog`].
+    pub(crate) left_tool_dialog: crate::tools::tool::OpenedDialog,
 }
 
 // The two recolour rules live web-free in `interpreter::colour_host`, where the
@@ -764,6 +768,7 @@ impl AppState {
             concepts_selected: None,
             panel_state: std::collections::HashMap::new(),
             menu_panel: None,
+            left_tool_dialog: None,
         };
         // The restored document in front takes the paint in hand, as any does.
         st.show_tab(active_tab);
@@ -1114,6 +1119,20 @@ impl AppState {
         self.show_tab(self.tabs.len() - 1);
     }
 
+    /// Bring the tab forward in which this file is open already, and say
+    /// whether there is one. A page is told a file's name but not its folder, so
+    /// it is the same file when its text is also the version that the tab was
+    /// opened from or last saved as; another file of that name gets its own tab.
+    /// Twin: JasSwift `WorkspaceState.addCanvas`, which knows the path.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub(crate) fn show_open_file(&mut self, filename: &str, text: &str) -> bool {
+        // Save puts the ending on a name that has none.
+        let is_named = |name: &str| if name.ends_with(".svg") { filename == name } else { filename.strip_suffix(".svg").unwrap_or(filename) == name };
+        let open = self.tabs.iter().position(|t| is_named(&t.model.filename) && t.saved_svg.as_deref() == Some(text));
+        if let Some(index) = open { self.show_tab(index); }
+        open.is_some()
+    }
+
     /// Bring the document at `index` to the front (File > New and Open, a click
     /// on a tab, a close that leaves another in front). The document in front
     /// holds the paint in hand (COLOR.md, "Where the DEFAULT colours live"): the
@@ -1148,9 +1167,18 @@ impl AppState {
             let active = self.active_tool;
             if let Some(tool) = tab.tools.get_mut(&active) {
                 tool.deactivate(&mut tab.model);
+                self.left_tool_dialog = tool.take_opened_dialog().or(self.left_tool_dialog.take());
             }
         }
         self.active_tool = kind;
+    }
+
+    /// The dialog that the tool in hand has opened, or else the one that was
+    /// left opened as it ended: for the app to show.
+    pub(crate) fn take_tool_dialog(&mut self) -> crate::tools::tool::OpenedDialog {
+        let left = self.left_tool_dialog.take();
+        let active = self.active_tool;
+        self.tab_mut().and_then(|tab| tab.tools.get_mut(&active)).and_then(|tool| tool.take_opened_dialog()).or(left)
     }
 
     /// Space is down: it lends the Hand tool until [`Self::give_back_space_tool`]

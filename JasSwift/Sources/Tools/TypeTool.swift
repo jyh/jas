@@ -51,6 +51,13 @@ class TypeTool: CanvasTool {
     /// The clipboard this session copies to and pastes from; a test gives its own.
     var pasteboard: NSPasteboard = .general
     private var hoverText = false
+    /// The press was refused: the active layer takes no new drawing.
+    private var refused = false
+
+    func takeOpenedDialog() -> (id: String, params: [String: Any])? {
+        defer { refused = false }
+        return refused ? drawingRefusedNotice : nil
+    }
 
     /// Public test accessor.
     var currentSession: TextEditSession? { session }
@@ -147,6 +154,8 @@ class TypeTool: CanvasTool {
         } else if !ctx.document.activeLayerRefusesDrawing {
             // The layer is asked while a mask is edited too: the text goes there.
             state = .dragging(startX: x, startY: y, curX: x, curY: y)
+        } else {
+            refused = true
         }
     }
 

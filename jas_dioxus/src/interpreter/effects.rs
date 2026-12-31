@@ -5911,6 +5911,7 @@ fn erase_one_path(
         }
         out.push(Rc::new(Element::Path(frag)));
     }
+    crate::geometry::element::keep_mask_ids_once(&mut out);
     Ok(Some(out))
 }
 
@@ -6400,7 +6401,7 @@ fn blob_brush_commit_painting(
     let marked = CommonProps { tool_origin: Some("blob_brush".to_string()), ..CommonProps::default() };
     // While a mask is edited the blob goes into it, as any drawn element, and
     // joins no blob of the drawing.
-    if crate::document::controller::Controller::add_to_edited_mask(model, &blob(&swept, marked.clone())) {
+    if crate::document::controller::Controller::add_to_edited_mask(model, &blob(&swept, marked.clone()), true) {
         return;
     }
 
@@ -6732,10 +6733,7 @@ fn blob_brush_commit_erasing(
     model: &mut Model, store: &StateStore, ctx: &serde_json::Value,
     buffer_name: &str,
 ) {
-    use crate::algorithms::boolean::{boolean_intersect, boolean_subtract};
-    use crate::geometry::element::{Element, PathElem};
-    use crate::geometry::path_ops::{
-        path_to_polygon_set, polygon_set_to_path, transform_polygon_set};
+    use crate::geometry::path_ops::transform_polygon_set;
 
     let points: Vec<(f64, f64)> = super::point_buffers::with_points(
         buffer_name, |p| p.to_vec());
@@ -6749,8 +6747,52 @@ fn blob_brush_commit_erasing(
         return;
     }
 
-    // Per-element subtract; collect updates / deletions.
     let doc = model.document().clone();
+    // While a mask is edited the eraser is at work in it, as the brush is, and
+    // no blob of the drawing is touched. A mask that is no container takes no
+    // drawing, so there it erases in the drawing too.
+    if let crate::document::model::EditingTarget::Mask(at) = &model.editing_target
+        && let Some(masked) = doc.get_element(at)
+        && let Some(mask) = masked.common().mask.as_ref().filter(|m| m.subtree.children().is_some())
+    {
+        let swept = match model.seen_mask_frame(at).map(|t| t.inverse()) {
+            None => swept,
+            Some(Some(inv)) => transform_polygon_set(&swept, &inv),
+            Some(None) => return,
+        };
+        let inside = crate::document::document::Document { layers: vec![(*mask.subtree).clone()], ..Default::default() };
+        let (mut left, _) = blobs_without(&inside, &swept);
+        if left.layers != inside.layers {
+            let mut masked = masked.clone();
+            if let Some(m) = masked.common_mut().mask.as_mut() {
+                *m.subtree = left.layers.remove(0);
+            }
+            let at = at.clone();
+            model.edit_document(doc.replace_element(&at, masked));
+        }
+        return;
+    }
+
+    let (new_doc, deleted) = blobs_without(&doc, &swept);
+    if !deleted.is_empty() {
+        let remap = crate::document::op_apply::PathRemap::DeleteMany { deleted_paths: deleted };
+        let (remapped, remap) =
+            crate::document::op_apply::remap_selection_and_layer(&doc, new_doc, remap);
+        model.edit_document_with_remap(remapped, remap);
+    } else {
+        model.edit_document(new_doc);
+    }
+}
+
+/// `doc` with the area `swept` of the page taken out of its blobs, and the
+/// paths of those of which nothing is left, the last first.
+fn blobs_without(
+    doc: &crate::document::document::Document, swept: &crate::algorithms::boolean::PolygonSet,
+) -> (crate::document::document::Document, Vec<Vec<usize>>) {
+    use crate::geometry::element::{Element, PathElem};
+    use crate::algorithms::boolean::{boolean_intersect, boolean_subtract};
+    use crate::geometry::path_ops::{path_to_polygon_set, polygon_set_to_path, transform_polygon_set};
+    // Per-element subtract; collect updates / deletions.
     let mut new_doc = doc.clone();
     let mut deleted: Vec<Vec<usize>> = Vec::new();
     // Iterate in reverse order so deletions don't invalidate earlier
@@ -6778,11 +6820,11 @@ fn blob_brush_commit_erasing(
         // frame with no inverse draws nothing there is to erase.
         let local_sweep;
         let swept = match crate::document::evaluated_bounds::accumulated_transform(
-            &doc, &path, true) {
-            None => &swept,
+            doc, &path, true) {
+            None => swept,
             Some(t) => {
                 let Some(inv) = t.inverse() else { continue };
-                local_sweep = transform_polygon_set(&swept, &inv);
+                local_sweep = transform_polygon_set(swept, &inv);
                 &local_sweep
             }
         };
@@ -6813,14 +6855,7 @@ fn blob_brush_commit_erasing(
             new_doc = new_doc.replace_element(&path, new_elem);
         }
     }
-    if !deleted.is_empty() {
-        let remap = crate::document::op_apply::PathRemap::DeleteMany { deleted_paths: deleted };
-        let (remapped, remap) =
-            crate::document::op_apply::remap_selection_and_layer(&doc, new_doc, remap);
-        model.edit_document_with_remap(remapped, remap);
-    } else {
-        model.edit_document(new_doc);
-    }
+    (new_doc, deleted)
 }
 
 // ── Magic Wand effect ─────────────────────────────────────
@@ -7433,6 +7468,7 @@ fn path_delete_anchor_near(model: &mut Model, x: f64, y: f64, radius: f64) {
             doc.selection.push(
                 crate::document::document::ElementSelection::all(path.clone()),
             );
+            crate::document::document::outermost(&mut doc.selection);
             model.edit_document(doc);
         }
         None => {

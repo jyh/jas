@@ -806,6 +806,14 @@ public class Model: ObservableObject {
     /// MASK_PREVIEW. OPACITY.md §Preview interactions.
     @Published public var editingTarget: EditingTarget = .content
 
+    /// The frame in which the canvas shows the mask of the element at `path`:
+    /// that of the drawing, and none while the mask is isolated, which is
+    /// painted under its own transform alone (CANVAS.md, *A mask isolated*).
+    /// Mirrors Rust `seen_mask_frame`.
+    func seenMaskFrame(_ path: ElementPath) -> Transform? {
+        maskIsolationPath == path ? nil : document.maskFrame(path)
+    }
+
     /// Whether a drawing tool has nowhere to draw: the active layer refuses it,
     /// and no mask is being edited, which would take it instead (one whose
     /// subtree is no container takes nothing).

@@ -31,14 +31,16 @@ handlers:
     - "buffer.clear": { buffer: "pencil" }
 
   on_mousedown:
-    # A locked or a hidden active layer takes no new drawing: the press does
-    # nothing (transcripts/LAYERS.md, "Drawing on a layer").
+    # A locked or a hidden active layer takes no new drawing: the press only
+    # says so (specification/TOOLS_DRAWING.md).
     - if: "not active_document.drawing_refused"
       then:
         - "doc.snapshot": {}
         - "buffer.clear": { buffer: "pencil" }
         - "buffer.push": { buffer: "pencil", x: "event.doc_x", y: "event.doc_y" }
         - set: { tool.pencil.mode: "'drawing'" }
+      else:
+        - open_dialog: { id: drawing_refused_notice }
 
   on_mousemove:
     - if: "tool.pencil.mode == 'drawing'"

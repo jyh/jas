@@ -310,5 +310,26 @@
   "expected_json": "path_eraser_does_not_count_a_move_alone_expected.json",
   "expected_can_undo": true,
   "expected_undo_steps": 1
- }
+ },
+  {
+    "_doc": "The line is cut in two. Both parts have its mask; what is in the mask of the first part keeps its id, the second has none.",
+    "name": "path_eraser_cuts_a_masked_line",
+    "setup_svg": "named_things_with_named_masks.svg",
+    "tool": "path_eraser",
+    "events": [
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 15
+      },
+      {
+        "kind": "release",
+        "x": 120,
+        "y": 15
+      }
+    ],
+    "expected_json": "path_eraser_cuts_a_masked_line_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
 ]
