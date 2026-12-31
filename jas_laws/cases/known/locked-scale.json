@@ -1,0 +1,79 @@
+{
+  "app": true,
+  "choice": 1069805,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Ellipse": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "cx": 1.0,
+                "cy": 0.0,
+                "rx": 0.0,
+                "ry": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": true,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": false,
+          "x": 0.0,
+          "y": 10.0
+        },
+        {
+          "alt": false,
+          "kind": null,
+          "shift": false,
+          "x": 1.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "scale"
+    }
+  ]
+}

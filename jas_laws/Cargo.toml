@@ -1,0 +1,21 @@
+[package]
+name = "jas_laws"
+version = "0.1.0"
+edition = "2024"
+description = "Random drawings and random edits, held against the laws of jas (README.md)"
+publish = false
+
+[dependencies]
+jas_dioxus = { path = "../jas_dioxus" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+# A workspace of its own: the hunt is no part of the app's build.
+[workspace]
+
+# Every build of the hunt is optimised: a debug build tries a tenth as many
+# drawings in the same time. Overflow checks and assertions stay on, for a
+# broken assertion in jas is a break too.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"
+incremental = false

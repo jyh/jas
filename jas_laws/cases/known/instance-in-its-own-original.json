@@ -1,0 +1,58 @@
+{
+  "app": true,
+  "choice": 111253,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Live": {
+                "child": {
+                  "Live": {
+                    "common": {
+                      "id": "i3",
+                      "locked": false,
+                      "opacity": 1.0,
+                      "visibility": "Invisible"
+                    },
+                    "kind": "reference",
+                    "target": "i3"
+                  }
+                },
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "kind": "transformed",
+                "matrix": {
+                  "a": 0.0,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 0.0,
+                  "e": 0.0,
+                  "f": 0.0
+                },
+                "scale_strokes": false
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": []
+}

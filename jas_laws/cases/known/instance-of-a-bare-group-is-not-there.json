@@ -1,0 +1,61 @@
+{
+  "app": false,
+  "choice": 1798681305074419,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "element": {
+            "Group": {
+              "children": [],
+              "common": {
+                "locked": false,
+                "mask": null,
+                "mode": "normal",
+                "opacity": 1.0,
+                "transform": null,
+                "visibility": "Preview"
+              },
+              "isolated_blending": false,
+              "knockout_group": false
+            }
+          },
+          "op": "insert_after",
+          "path": [
+            0
+          ]
+        },
+        {
+          "op": "create_reference",
+          "ref_id": "i8r",
+          "target_id": "i7t",
+          "target_path": [
+            1
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -15,6 +15,7 @@
 # change the engine with no commit here. JasSwift/Package.resolved was already
 # tracked for the same reason.
 !jas_dioxus/Cargo.lock
+!jas_laws/Cargo.lock
 bazel*
 [xyz]
 

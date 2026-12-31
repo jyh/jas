@@ -85,6 +85,10 @@ pub mod geometry;
 // painter::element_render); everything else stays on the legacy raw-ctx path.
 // See src/painter/SPIKE_FINDINGS.md.
 pub mod painter;
+// The app without a window, for the random runs of `jas_laws/`. It stands on
+// `AppState`, which is part of the web build.
+#[cfg(feature = "web")]
+pub mod app_driver;
 #[cfg(feature = "web")]
 pub mod panels;
 // NOT gated as a whole. recorder/replay.rs is the SHARED corpus replay path --

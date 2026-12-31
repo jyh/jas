@@ -1,0 +1,113 @@
+{
+  "app": true,
+  "choice": 1798681305045330,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "height": 0.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "width": 0.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            {
+              "Ellipse": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "transform": {
+                    "a": 0.5000000000000001,
+                    "b": -0.8660254037844386,
+                    "c": 0.8660254037844386,
+                    "d": 0.5000000000000001,
+                    "e": 89.0,
+                    "f": 0.0
+                  },
+                  "visibility": "Preview"
+                },
+                "cx": 0.0,
+                "cy": 100000.0,
+                "rx": 74.0,
+                "ry": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "action": "toggle_element_lock",
+      "k": "act",
+      "panel": null,
+      "params": {
+        "path": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": true,
+          "x": 86729.0,
+          "y": 49936.0
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": true,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": false,
+          "kind": "release",
+          "shift": true,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "partial_selection"
+    }
+  ]
+}

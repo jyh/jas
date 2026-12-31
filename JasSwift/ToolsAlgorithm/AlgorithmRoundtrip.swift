@@ -332,7 +332,9 @@ func cmdToJSON(_ cmd: PathCommand) -> [String: Any] {
 // LINEAR gradient stop remap onto a split fragment (S-2). Colours travel as
 // 8-bit hex in BOTH directions, because a GradientStop's colour IS a hex string
 // here while Rust's is a Color with f64 channels -- hex is the widest value the
-// two stop models share, so the corpus compares it exactly.
+// two stop models share, so the corpus compares it exactly. The corpus writes
+// it without the `#` that a stored colour has here: it is put on going in and
+// has to be there coming out, so a stop stored without it is a difference.
 
 func runGradientRemap(_ vectors: [[String: Any]]) -> [[String: Any]] {
     func bbox(_ v: Any?) -> GradientBBox {
@@ -344,7 +346,7 @@ func runGradientRemap(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let name = tc["name"] as? String ?? ""
         let stops: [GradientStop] = (tc["stops"] as? [[String: Any]] ?? []).map { s in
             GradientStop(
-                color: s["hex"] as? String ?? "000000",
+                color: "#" + (s["hex"] as? String ?? "000000"),
                 opacity: (s["opacity"] as? NSNumber)?.doubleValue ?? 100.0,
                 location: (s["location"] as? NSNumber)?.doubleValue ?? 0.0,
                 midpointToNext: (s["midpoint"] as? NSNumber)?.doubleValue ?? 50.0)
@@ -355,7 +357,7 @@ func runGradientRemap(_ vectors: [[String: Any]]) -> [[String: Any]] {
             parent: bbox(tc["parent"]),
             fragment: bbox(tc["fragment"]))
         let result: [[String: Any]] = out.map { s in
-            ["hex": s.color, "opacity": s.opacity,
+            ["hex": s.color.hasPrefix("#") ? String(s.color.dropFirst()) : "stored without #: \(s.color)", "opacity": s.opacity,
              "location": s.location, "midpoint": s.midpointToNext]
         }
         return ["name": name, "result": result]
