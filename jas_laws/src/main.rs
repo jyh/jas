@@ -165,6 +165,7 @@ fn supervised(first: u64, count: u64, time: Duration, threads: u64, folder: &Pat
     let start = Instant::now();
     let (mut all, mut skip) = (Hunted::default(), vec![]);
     let (mut next, end) = (first, first + count);
+    let known = known::list()?;
     let mut deaths = 0;
     while next < end {
         let left = time.saturating_sub(start.elapsed()).as_secs();
@@ -191,7 +192,7 @@ fn supervised(first: u64, count: u64, time: Duration, threads: u64, folder: &Pat
         }
         let seeds = hunt::left_behind(folder);
         println!("the hunt died ({status}) at the seeds {seeds:?}; they are asked one by one");
-        let deadly: Vec<_> = seeds.iter().filter_map(|s| hunt::deadly(*s, folder)).collect();
+        let deadly: Vec<_> = seeds.iter().filter_map(|s| hunt::deadly(*s, &known, folder)).collect();
         if deadly.is_empty() {
             println!("none of them does it again; the machine was busy, or it takes several at once");
         }
@@ -217,7 +218,7 @@ fn own_child(command: &str, folder: &Path) -> Result<Command, String> {
 }
 
 /// Also in a child, for a smaller case can kill the program where the first did
-/// not. Then the cases stay as they are.
+/// not. Then those that were not done stay as they are.
 fn make_small(result: &mut Hunted, threads: u64, time: Duration, folder: &Path) -> Result<(), String> {
     if result.kinds.iter().all(|k| k.bug.is_some()) {
         return Ok(());
@@ -230,9 +231,12 @@ fn make_small(result: &mut Hunted, threads: u64, time: Duration, folder: &Path) 
         .map_err(|e| e.to_string())?;
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let _ = std::fs::remove_file(&file);
-    match serde_json::from_str(&text).ok().as_ref().and_then(Hunted::from_json) {
-        Some(small) if status.success() => *result = small,
-        _ => println!("the cases could not be made smaller ({status})"),
+    hunt::left_behind(folder);
+    if !status.success() {
+        println!("not all cases could be made smaller ({status})");
+    }
+    if let Some(small) = serde_json::from_str(&text).ok().as_ref().and_then(Hunted::from_json) {
+        *result = small;
     }
     Ok(())
 }
@@ -241,10 +245,17 @@ fn smaller(arguments: &Arguments) -> Result<bool, String> {
     let file = PathBuf::from(arguments.text("--out").unwrap_or("found")).join("kinds.json");
     let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
     let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let mut result = Hunted::from_json(&value).ok_or("no kinds to make smaller")?;
+    let result = Hunted::from_json(&value).ok_or("no kinds to make smaller")?;
+    let mut kinds = result.kinds.clone();
+    // First beside it, so that a process that ends just then leaves a whole file.
+    let write = |kinds: &[hunt::Kind]| {
+        let part = file.with_extension("part");
+        let _ = std::fs::write(&part, result.with_kinds(kinds).to_string());
+        let _ = std::fs::rename(&part, &file);
+    };
     let time = Duration::from_secs(arguments.number("--seconds", 60)?);
-    hunt::make_small(&mut result.kinds, &known::list()?, arguments.number("--threads", 4)? as usize, time);
-    std::fs::write(&file, result.to_json().to_string()).map_err(|e| e.to_string())?;
+    let folder = file.parent().unwrap();
+    hunt::make_small(&mut kinds, &known::list()?, arguments.number("--threads", 4)? as usize, time, folder, &write);
     Ok(true)
 }
 

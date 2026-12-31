@@ -219,8 +219,13 @@ pub fn has_a_curve_there_and_back(doc: &Document) -> bool {
                 PathCommand::QuadTo { x1, y1, x, y } => {
                     ((x, y), mix(&[(at, 0.25), ((x1, y1), 0.5), ((x, y), 0.25)]), true)
                 }
-                // The others are rare and seldom come back.
-                _ => return false,
+                // Such a side is rare and seldom comes back; what follows it is looked at.
+                PathCommand::SmoothCurveTo { x, y, .. }
+                | PathCommand::SmoothQuadTo { x, y }
+                | PathCommand::ArcTo { x, y, .. } => {
+                    at = (x, y);
+                    continue;
+                }
             };
             if !near(at, to) {
                 sides.push((at, to, middle, curved));

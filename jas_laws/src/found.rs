@@ -1,7 +1,7 @@
 //! What the laws have found, and how often each was asked.
 
 use crate::compare::{Difference, same_drawing};
-use crate::drawing::{any, any_in, each_in, has_a_curve_there_and_back, is_far_out, is_locked, targets};
+use crate::drawing::{any, any_in, each, each_in, has_a_curve_there_and_back, is_far_out, is_locked, targets};
 use jas_dioxus::document::artboard::Artboard;
 use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
@@ -77,25 +77,24 @@ type Holds = fn(&Document, &Document) -> bool;
 /// that it covers its bug and nothing else.
 pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
     ("an id stands twice in masks", |_, after| {
-        let mut seen = HashSet::new();
-        let mut twice = HashSet::new();
+        // By its address, for what is in a mask in a mask is met twice.
+        let mut in_masks: BTreeMap<*const Element, &str> = BTreeMap::new();
         each_in(after, &mut |e| {
             if let Some(mask) = &e.common().mask {
-                crate::drawing::each(&mask.subtree, &mut |x| {
-                    twice.extend(x.common().id.clone().filter(|id| !seen.insert(id.clone())));
+                each(&mask.subtree, &mut |x| {
+                    in_masks.extend(x.common().id.as_deref().map(|id| (x as *const Element, id)));
                 });
             }
         });
-        !twice.is_empty()
+        let different: HashSet<&str> = in_masks.values().copied().collect();
+        different.len() < in_masks.len()
     }),
-    ("an instance of a group among the layers that holds a layer", |_, after| {
+    ("an instance of a group among the layers", |_, after| {
         let wanted = targets(after);
-        after.layers.iter().any(|e| {
-            let holds_layer = any(e, &|x| matches!(x, Element::Layer(_)));
-            matches!(e, Element::Group(_))
-                && holds_layer
-                && e.common().id.as_ref().is_some_and(|id| wanted.contains(id))
-        })
+        after
+            .layers
+            .iter()
+            .any(|e| matches!(e, Element::Group(_)) && e.common().id.as_ref().is_some_and(|id| wanted.contains(id)))
     }),
     ("a scaled element stands bare among the layers", |before, _| {
         before.layers.iter().any(|e| matches!(e, Element::Live(LiveVariant::Transformed(_))))
@@ -119,8 +118,10 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
     ENDLESS_BOOLEANS[0],
     ENDLESS_BOOLEANS[1],
     ("an arc in a path", |_, after| {
+        let has_arc = |d: &[PathCommand]| d.iter().any(|c| matches!(c, PathCommand::ArcTo { .. }));
         any_in(after, &|e| match e {
-            Element::Path(p) => p.d.iter().any(|c| matches!(c, PathCommand::ArcTo { .. })),
+            Element::Path(p) => has_arc(&p.d),
+            Element::TextPath(p) => has_arc(&p.d),
             _ => false,
         })
     }),
@@ -143,6 +144,30 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
         };
         any_in(before, &holds) || any_in(after, &holds)
     }),
+    ("a piece of a text is moved along its line", |_, after| {
+        let is_moved = |pieces: &[Tspan]| pieces.iter().any(|t| t.dx.is_some_and(|dx| dx != 0.0));
+        any_in(after, &|e| match e {
+            Element::Text(t) => is_moved(&t.tspans),
+            Element::TextPath(t) => is_moved(&t.tspans),
+            _ => false,
+        })
+    }),
+    ("a text without letters has a piece with a stroke", |before, _| {
+        any_in(before, &|e| match e {
+            Element::Text(t) => {
+                t.tspans.iter().all(|t| t.content.is_empty()) && t.tspans.iter().any(|t| t.stroke.is_some())
+            }
+            _ => false,
+        })
+    }),
+    ("an instance of a hidden shape in a compound shape", |_, after| {
+        let wanted = targets(after);
+        let is_hidden = |x: &Element| {
+            x.common().visibility == Visibility::Invisible
+                && x.common().id.as_ref().is_some_and(|id| wanted.contains(id))
+        };
+        any_in(after, &|e| matches!(e, Element::Live(LiveVariant::CompoundShape(_))) && any(e, &is_hidden))
+    }),
     ("what stands in a scaled element was selected", |before, _| {
         before.selection.iter().any(|s| {
             (1..s.path.len()).any(|n| {
@@ -154,7 +179,9 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
         let mut other = after.clone();
         other.artboards = before.artboards.clone();
         let near = |a: &Artboard, b: &Artboard| {
-            [(a.x, b.x), (a.y, b.y), (a.width, b.width), (a.height, b.height)].iter().all(|(p, q)| (p - q).abs() < 1e-6)
+            let in_place = Artboard { x: a.x, y: a.y, width: a.width, height: a.height, ..b.clone() };
+            let sides = [(a.x, b.x), (a.y, b.y), (a.width, b.width), (a.height, b.height)];
+            in_place == *a && sides.iter().all(|(p, q)| (p - q).abs() < 1e-6)
         };
         before.artboards != after.artboards
             && before.artboards.len() == after.artboards.len()

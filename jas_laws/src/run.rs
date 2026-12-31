@@ -219,6 +219,9 @@ impl Run {
             && step["events"][0]["alt"] == json!(true)
         {
             app.act("dismiss_dialog", &Default::default(), None);
+            // The window does this when a dialog closes.
+            app.model().restore_preview_snapshot();
+            app.model().clear_preview_snapshot();
         }
         let after = self.document();
         count_deed(found, &name, Some(!same(&before.doc, &after)));
@@ -260,8 +263,6 @@ impl Run {
     }
 }
 
-/// How often a deed was tried, and how often it changed something. What is
-/// tried often and never does anything tests nothing.
 /// The step holds a boolean operation that is known not to end on this drawing.
 pub fn does_not_end(step: &Value, doc: &Document) -> bool {
     let is_boolean = |name: &Value| name.as_str().is_some_and(|n| n.contains("boolean") || n.contains("compound"));
@@ -270,6 +271,8 @@ pub fn does_not_end(step: &Value, doc: &Document) -> bool {
     is_one && ENDLESS_BOOLEANS.iter().any(|(_, holds)| holds(doc, doc))
 }
 
+/// How often a deed was tried, and how often it changed something. What is
+/// tried often and never does anything tests nothing.
 fn count_deed(found: &mut Found, name: &str, changed: Option<bool>) {
     found.asked(format!("deed {name}: tried"));
     if changed == Some(true) {

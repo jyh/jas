@@ -30,6 +30,8 @@ An action is found by its name in `actions.yaml`. A name that is not there does 
 
 The third rule matters. `flip_stroke_profile` first writes `not panel.profile_flipped` to the panel and then `not state.stroke_profile_flipped` to the state. The two names stand for the same value, and yet the second does not turn it back, because it still reads the old one. An action called by `dispatch` takes a new scope and sees everything done so far. The one other exception is the name `panel` in `set_panel_state`, see there.
 
+> **Not so yet (bug 66).** When a text without letters is selected whose piece has a stroke of its own, `flip_stroke_profile` and `reset_stroke_profile` make two undo steps.
+
 An effect is an object whose key is the effect's name, or, when it needs nothing, the bare name: `snapshot`, `close_dialog`. **An effect that is not known does nothing**; the app writes a line to the console and goes on with the next. The same holds for an effect that is refused, whose path leads nowhere or whose value has the wrong type: nothing that comes after it is held back, and nothing is taken back.
 
 **Values.** A string in an effect is an expression. Anything else (a number, `true`, `null`, a list) is the value itself. So `value: "'round'"` is the text round, and `value: round` is what the name `round` holds, which is null. Where an effect takes a string plainly, this page says so.

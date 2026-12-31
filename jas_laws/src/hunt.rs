@@ -201,6 +201,7 @@ pub fn left_behind(folder: &Path) -> Vec<u64> {
 // ---- cases that take the program with them ------------------------------------------------
 
 const DOES_NOT_END: &str = "it does not end";
+const IS_GONE: &str = "the program is gone: out of stack, or stopped by the system";
 
 /// How a child that asked one case came to its end, if not well.
 pub fn end_of_child(arguments: &[&str]) -> Option<&'static str> {
@@ -210,7 +211,7 @@ pub fn end_of_child(arguments: &[&str]) -> Option<&'static str> {
     match command.status() {
         Ok(status) if status.code() == Some(ENDLESS_CODE) => Some(DOES_NOT_END),
         Ok(status) if status.code().is_some_and(|c| c < 100) => None,
-        _ => Some("the program is gone: out of stack, or stopped by the system"),
+        _ => Some(IS_GONE),
     }
 }
 
@@ -220,9 +221,10 @@ where
     T: Send,
 {
     let file = std::env::temp_dir().join(format!("jas-laws-{}", std::process::id()));
-    std::thread::scope(|scope| {
+    let marked = file.clone();
+    let result = std::thread::scope(|scope| {
         let work = move || {
-            let marker = Marker::new(file, seconds);
+            let marker = Marker::new(marked, seconds);
             marker.begin(0);
             let result = work();
             marker.end();
@@ -230,7 +232,9 @@ where
         };
         let hand = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work).expect("a thread");
         hand.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
-    })
+    });
+    let _ = std::fs::remove_file(file);
+    result
 }
 
 /// A smaller case that brings its process to the same end. Each question costs
@@ -253,22 +257,26 @@ pub fn small_if_deadly(file: &Path, case: &Value) -> Option<(&'static str, Value
 }
 
 /// The break of a seed that kills its process, with its case made smaller.
-pub fn deadly(seed: u64, folder: &Path) -> Option<Kind> {
+pub fn deadly(seed: u64, known: &[Entry], folder: &Path) -> Option<Kind> {
     let file = folder.join(format!("deadly-{seed}.json"));
     let name = file.to_string_lossy().to_string();
     let end = end_of_child(&["remake", &seed.to_string(), &name]);
     let case = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
     let kind = end.zip(case).map(|(end, case)| {
         let case = small_and_deadly(&case, end, &file, if end == DOES_NOT_END { 40 } else { 600 });
+        let circumstances = circumstances_before_the_end(&case);
+        let the_break = Break { law: "no crash", what: end.into(), detail: String::new(), circumstances };
+        let bug = known.iter().find(|e| e.covers(&the_break)).map(|e| e.bug.clone());
+        let circumstances = the_break.circumstances.iter().map(|c| c.to_string()).collect();
         Kind {
-            law: "no crash".into(),
-            what: end.into(),
-            detail: String::new(),
-            circumstances: circumstances_before_the_end(&case).iter().map(|c| c.to_string()).collect(),
+            law: the_break.law.into(),
+            what: the_break.what,
+            detail: the_break.detail,
+            circumstances,
             times: 1,
             seed,
             case,
-            bug: None,
+            bug,
         }
     });
     let _ = std::fs::remove_file(&file);
@@ -279,17 +287,34 @@ pub fn deadly(seed: u64, folder: &Path) -> Option<Kind> {
 
 /// Makes the case of every kind smaller, on several threads, for as long as
 /// `time` lasts. A smaller case must not be covered by the list of known ones.
-pub fn make_small(kinds: &mut [Kind], known: &[Entry], threads: usize, time: Duration) {
+/// Those that kill the program are small already ([`deadly`]) and are not asked
+/// here. A smaller case that does so ends this process; `on_change` gets all
+/// kinds after each one that is done, so that no more than the last is lost.
+pub fn make_small(
+    kinds: &mut [Kind],
+    known: &[Entry],
+    threads: usize,
+    time: Duration,
+    folder: &Path,
+    on_change: &(dyn Fn(&[Kind]) + Sync),
+) {
     let end = Instant::now() + time;
-    let open: Mutex<Vec<&mut Kind>> = Mutex::new(kinds.iter_mut().filter(|k| k.bug.is_none()).rev().collect());
+    let is_open = |k: &Kind| k.bug.is_none() && k.what != DOES_NOT_END && k.what != IS_GONE;
+    let open: Vec<usize> = (0..kinds.len()).rev().filter(|i| is_open(&kinds[*i])).collect();
+    let (open, all) = (Mutex::new(open), Mutex::new(kinds));
     std::thread::scope(|scope| {
-        for _ in 0..threads {
-            let work = || {
+        for thread in 0..threads {
+            let (open, all) = (&open, &all);
+            let work = move || {
+                let at = Marker::new(folder.join(format!("thread-{thread}")), ENDLESS);
                 loop {
-                    let Some(kind) = open.lock().unwrap().pop() else { break };
+                    let Some(i) = open.lock().unwrap().pop() else { break };
+                    let mut kind = all.lock().unwrap()[i].clone();
                     let find = |case: &Value| {
                         let mut found = Found::default();
+                        at.begin(i as u64);
                         ask(case, &mut found);
+                        at.end();
                         let same = |b: &Break| b.law == kind.law && b.what == kind.what;
                         found.breaks.into_iter().find(|b| same(b) && !known.iter().any(|e| e.covers(b)))
                     };
@@ -299,6 +324,9 @@ pub fn make_small(kinds: &mut [Kind], known: &[Entry], threads: usize, time: Dur
                         kind.circumstances = b.circumstances.iter().map(|c| c.to_string()).collect();
                     }
                     kind.case = small;
+                    let mut all = all.lock().unwrap();
+                    all[i] = kind;
+                    on_change(&all);
                 }
             };
             std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work).expect("a thread");
@@ -310,8 +338,12 @@ pub fn make_small(kinds: &mut [Kind], known: &[Entry], threads: usize, time: Dur
 
 impl Result {
     pub fn to_json(&self) -> Value {
-        let kinds: Vec<Value> = self
-            .kinds
+        self.with_kinds(&self.kinds)
+    }
+
+    /// The same with other kinds.
+    pub fn with_kinds(&self, kinds: &[Kind]) -> Value {
+        let kinds: Vec<Value> = kinds
             .iter()
             .map(|k| {
                 json!({

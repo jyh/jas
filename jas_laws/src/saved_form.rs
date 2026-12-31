@@ -263,16 +263,15 @@ fn id_from_child(element: &mut Value) {
 }
 
 /// jas says of its own file that it left something out. That is right of an
-/// instance whose original is missing, and of nothing else here.
+/// instance whose original is missing, and of nothing else that the maker draws.
 pub fn may_be_told(told: &str, doc: &Document) -> bool {
     let findable = findable(doc);
-    let has_text = |e: &Element| matches!(e, Element::Text(_) | Element::TextPath(_));
     let missing = |e: &Element| match e {
         Element::Live(LiveVariant::Reference(r)) => !findable.contains_key(&r.target.0),
         _ => false,
     };
     match told {
         "missing_original" => doc.layers.iter().chain(&doc.symbols).any(|e| any(e, &missing)),
-        _ => doc.layers.iter().chain(&doc.symbols).any(|e| any(e, &has_text)),
+        _ => false,
     }
 }

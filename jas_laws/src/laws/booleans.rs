@@ -118,6 +118,13 @@ fn leaves_of<'a>(element: &'a Element, above: Transform, opacity: f64, found: &m
     Some(())
 }
 
+/// A path or a polyline that has no area by itself.
+fn is_a_line(element: &Element) -> bool {
+    let mut leaves = vec![];
+    let is_open = matches!(element, Element::Path(_) | Element::Polyline(_));
+    is_open && leaves_of(element, Transform::IDENTITY, 1.0, &mut leaves).is_some() && leaves.is_empty()
+}
+
 /// The last point lies on the first.
 fn comes_back(points: &[Point]) -> bool {
     points.len() > 1 && dist(points[0], points[points.len() - 1]) < 0.01
@@ -200,9 +207,10 @@ fn points(children: &[Child]) -> Option<Vec<Point>> {
     let mut random = Random::new(sides.len() as u64);
     let mut points = vec![];
     for child in children.iter().filter(|c| c.operand) {
-        let mut inside = false;
         for leaf in &child.leaves {
             let b = leaf.outline.bounds()?;
+            // One so thin that no point falls into it may count as none.
+            let mut inside = false;
             for _ in 0..POINTS {
                 let part = |r: &mut Random| (r.below(9973) as f64 + 0.5) / 9973.0;
                 let p = (b.0 + (b.2 - b.0) * part(&mut random), b.1 + (b.3 - b.1) * part(&mut random));
@@ -211,10 +219,9 @@ fn points(children: &[Child]) -> Option<Vec<Point>> {
                     points.push(p);
                 }
             }
-        }
-        // An operand that is so thin that no point fell into it may count as none.
-        if !inside {
-            return None;
+            if !inside {
+                return None;
+            }
         }
     }
     Some(points)
@@ -286,7 +293,7 @@ pub fn check(operation: &str, before: &Document, after: &Document, found: &mut F
         "subtract_back" => chosen.iter().min(),
         _ => None,
     };
-    if was.iter().filter(|c| c.operand).count() < 2 || cutter.is_some_and(|i| !was[*i].operand) {
+    if was.iter().filter(|c| c.operand).count() < 2 || cutter.is_some_and(|i| was.get(*i).is_none_or(|c| !c.operand)) {
         return;
     }
     let Some(points) = points(&was) else { return };
@@ -401,6 +408,12 @@ pub fn check_make(operation: &str, before: &Document, after: &Document, found: &
     let Some(was) = children(before, &parent) else { return };
     let Some(place) = was.iter().position(|c| c.operand) else { return };
     if was.iter().filter(|c| c.operand).count() < 2 {
+        return;
+    }
+    // Inside a compound shape an open path is closed, and a text gives its path (LIVE.md).
+    let has_open = |e: &Element| any(e, &|x| matches!(x, Element::TextPath(_)) || is_a_line(x));
+    let members = before.get_element(&parent).and_then(|e| e.children()).unwrap_or_default();
+    if was.iter().zip(members).any(|(c, e)| c.operand && has_open(e)) {
         return;
     }
     let mut path = parent;

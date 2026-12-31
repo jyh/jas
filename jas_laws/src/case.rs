@@ -51,11 +51,13 @@ impl Plan {
 
     /// Makes the case and asks the laws while it is made, for each step is
     /// chosen by what the drawing holds by then. `on_change` gets the case
-    /// before each step.
+    /// before anything is asked, and again before each step.
     pub fn run(&self, found: &mut Found, on_change: &mut dyn FnMut(&Value)) -> Value {
         let mut maker = Maker::new(self.seed, self.size, self.wild);
         let drawing = if self.overlapping { maker.overlapping_drawing() } else { maker.drawing() };
         let mut case = json!({"drawing": drawing, "steps": [], "app": self.in_app, "choice": self.seed});
+        // For the drawing alone can be deadly too.
+        on_change(&case);
         let mut deeds = self.deeds;
         let mut first = self.overlapping;
         ask_with(&mut case, found, &mut |run, case, found| {
@@ -157,6 +159,6 @@ fn ask_at_the_end(first: &Document, last: &Document, case: &Value, found: &mut F
     if in_app {
         ways::check(last, choice, found);
     } else {
-        one_step::check(first, last, case["steps"].as_array().unwrap(), found);
+        one_step::check(first, last, case["steps"].as_array().map_or(&[], |s| s.as_slice()), found);
     }
 }

@@ -270,7 +270,9 @@ A needed attribute may be empty here and in the other kinds: it is then an empty
 
 The `g` form can say every reference and always comes back as one. A `use` is read by the rules of SVG_READING.md, *use*. In what jas writes it stays live, except in two cases: its target stands only inside a mask, or the `use` leads back to itself, straight, through other references, or because the target contains it. Then a copy or nothing comes back; in the second case the notice on opening says so (LEFT_OUT.md, *Copies that lead back to themselves*). An instance transform is also taken from a `use` that has the attribute and stays live.
 
-> **Not so yet (bug 53).** An instance of a group that stands among the layers and holds a layer comes back as a plain copy, or not at all when nothing in the group can be seen.
+> **Not so yet (bug 53).** An instance of a group that stands among the layers comes back as a plain copy, or not at all when nothing in the group can be seen.
+
+> **Not so yet (bug 67).** Inside a compound shape an instance of a hidden shape comes back hidden.
 
 ### Generated shapes
 

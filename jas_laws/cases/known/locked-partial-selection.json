@@ -1,6 +1,6 @@
 {
   "app": true,
-  "choice": 3015909,
+  "choice": 1798681305045330,
   "drawing": {
     "artboards": [
       null
@@ -12,7 +12,7 @@
             {
               "Rect": {
                 "common": {
-                  "locked": true,
+                  "locked": false,
                   "opacity": 1.0,
                   "visibility": "Preview"
                 },
@@ -25,23 +25,24 @@
               }
             },
             {
-              "Path": {
+              "Ellipse": {
                 "common": {
                   "locked": false,
                   "opacity": 1.0,
+                  "transform": {
+                    "a": 0.5000000000000001,
+                    "b": -0.8660254037844386,
+                    "c": 0.8660254037844386,
+                    "d": 0.5000000000000001,
+                    "e": 89.0,
+                    "f": 0.0
+                  },
                   "visibility": "Preview"
                 },
-                "d": [
-                  {
-                    "QuadTo": {
-                      "x": 100.0,
-                      "x1": 0.0,
-                      "y": 59.0,
-                      "y1": 0.0
-                    }
-                  }
-                ],
-                "width_points": []
+                "cx": 0.0,
+                "cy": 100000.0,
+                "rx": 74.0,
+                "ry": 0.0
               }
             }
           ],
@@ -60,17 +61,23 @@
   },
   "steps": [
     {
+      "action": "toggle_element_lock",
+      "k": "act",
+      "panel": null,
+      "params": {
+        "path": [
+          0,
+          0
+        ]
+      }
+    },
+    {
       "k": "sel",
       "op": {
         "op": "x_select_paths",
         "paths": [
           [
-            0,
             0
-          ],
-          [
-            0,
-            1
           ]
         ]
       }
@@ -80,21 +87,21 @@
         {
           "alt": false,
           "kind": "press",
-          "shift": false,
-          "x": 99.0,
-          "y": 59.0
+          "shift": true,
+          "x": 86729.0,
+          "y": 49936.0
         },
         {
           "alt": false,
           "kind": "move",
-          "shift": false,
+          "shift": true,
           "x": 0.0,
           "y": 0.0
         },
         {
           "alt": false,
-          "kind": null,
-          "shift": false,
+          "kind": "release",
+          "shift": true,
           "x": 0.0,
           "y": 0.0
         }
