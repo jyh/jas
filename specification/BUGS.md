@@ -32,6 +32,7 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 66 | Select a text in which a piece without letters has a stroke of its own, and choose Flip or Reset for the profile in the Stroke panel | Two undo steps | One | not looked at | EFFECTS.md |
 | 67 | Hide a shape that has an instance, and make a compound shape of the group in which both stand and another; save and open | The instance is hidden too, and no longer counts in the compound shape | It is still seen | not looked at | SVG_WRITING.md |
 | 68 | Only in a file made for it: a compound shape holds a generated shape of kind `recorded` that is made from the compound shape itself, which has an instance | The outline of the instance depends on which of the two is worked out first; a build with debug checks stops | The same outline every time | not looked at | LIVE.md |
+| 69 | Scale a shape, work inside it, make an instance of what is there, select the scaled shape and choose Release Transform | The instance is scaled now too | It stays as it was: Release changes no look | not looked at | LIVE.md |
 
 Three rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
 

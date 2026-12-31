@@ -170,6 +170,8 @@ Every transformed element in the selection, also inside selected groups and laye
 
 **With `scale_strokes` true** the matrix is composed onto the child's transform. A child that is a transformed element itself stays one, under that transform.
 
+> **Not so yet (bug 69).** An instance of the child shows the matrix too from then on, and so changes its look.
+
 **With `scale_strokes` false** m = matrix · child's transform is worked into the child's numbers, and the child's transform goes. Strokes (width, dashes, dash offset, width points) are multiplied by k = √|det| of the child's transform only.
 
 | child | becomes |

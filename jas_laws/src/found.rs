@@ -151,8 +151,10 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
         })
     }),
     ("a piece of a text without letters has a stroke", |before, _| {
+        let has_empty = |pieces: &[Tspan]| pieces.iter().any(|t| t.content.is_empty() && t.stroke.is_some());
         any_in(before, &|e| match e {
-            Element::Text(t) => t.tspans.iter().any(|t| t.content.is_empty() && t.stroke.is_some()),
+            Element::Text(t) => has_empty(&t.tspans),
+            Element::TextPath(t) => has_empty(&t.tspans),
             _ => false,
         })
     }),
@@ -164,6 +166,11 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
             }),
             None => false,
         })
+    }),
+    ("an instance of what stands in a scaled element", |before, _| {
+        let wanted = targets(before);
+        let is_wanted = |x: &Element| x.common().id.as_ref().is_some_and(|id| wanted.contains(id));
+        any_in(before, &|e| matches!(e, Element::Live(LiveVariant::Transformed(t)) if any(&t.child, &is_wanted)))
     }),
     ("an instance of a hidden shape in a compound shape", |_, after| {
         let wanted = targets(after);

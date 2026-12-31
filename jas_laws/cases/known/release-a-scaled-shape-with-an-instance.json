@@ -1,0 +1,119 @@
+{
+  "app": true,
+  "choice": 1,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "x": 10.0,
+                "y": 10.0,
+                "width": 30.0,
+                "height": 20.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "fill": {
+                  "color": {
+                    "Rgb": {
+                      "r": 1.0,
+                      "g": 0.0,
+                      "b": 0.0,
+                      "a": 1.0
+                    }
+                  },
+                  "opacity": 1.0
+                }
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "scale_transform",
+          "rx": 0.0,
+          "ry": 0.0,
+          "scale_corners": true,
+          "scale_strokes": true,
+          "sx": 2.0,
+          "sy": 1.0,
+          "wrap": true
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "act",
+      "action": "make_instance",
+      "params": {}
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "x_release_transform"
+        }
+      ]
+    }
+  ]
+}

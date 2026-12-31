@@ -38,3 +38,7 @@ several transformed shapes one inside the other	save twice	the second file	an in
 67	save	reference.common.visibility	an instance of a hidden shape in a compound shape	instance-of-a-hidden-shape-in-a-compound-shape.json
 62	others	expand_compound: 	what stands in a scaled element was selected	expand-a-compound-shape-beside-a-layer.json
 68	no crash	reference geometry recompute cache diverged	a generated element is made from what it stands in	generated-from-what-it-stands-in.json
+60	order	group_selection: an id twice	a scaled element stands bare among the layers	group-from-a-bare-scaled-element.json
+60	no crash	id index diverged from rebuild	a scaled element stands bare among the layers	group-from-a-bare-scaled-element.json
+69	place	x_release_transform: 	an instance of what stands in a scaled element	release-a-scaled-shape-with-an-instance.json
+56	save twice	the second file: <mask>	an arc in a path	mask-with-an-arc.json

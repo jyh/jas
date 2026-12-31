@@ -158,7 +158,10 @@ impl Run {
             names.push(name);
         }
         model.commit_txn();
-        let joins_moves = !changing.is_empty() && changing.iter().all(|n| n == "move_selection" || n == "move_by_ids");
+        // The journal sees only the operations of the log, not those that begin with `x_`. A step
+        // is one move to it when nothing else that it sees has changed something.
+        let is_move = |n: &String| n == "move_selection" || n == "move_by_ids";
+        let joins_moves = names.iter().any(is_move) && changing.iter().filter(|n| !n.starts_with("x_")).all(is_move);
         self.one_deed(&names.join("+"), before, |d| d.joins_moves = joins_moves, found);
     }
 

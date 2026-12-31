@@ -218,7 +218,9 @@ fn points(children: &[Child]) -> Option<Vec<Point>> {
             for _ in 0..POINTS {
                 let part = |r: &mut Random| (r.below(9973) as f64 + 0.5) / 9973.0;
                 let p = (b.0 + (b.2 - b.0) * part(&mut random), b.1 + (b.3 - b.1) * part(&mut random));
-                if !sides.iter().any(|s| s.is_near(p, CLEAR)) {
+                // Not level with an anchor either: a ray through one can count two sides or none.
+                let level = |a: Point| (a.0 - p.0).abs() < 1e-6 || (a.1 - p.1).abs() < 1e-6;
+                if !sides.iter().any(|s| s.is_near(p, CLEAR) || level(s.a) || level(s.b)) {
                     inside |= leaf.holds(p);
                     points.push(p);
                 }
