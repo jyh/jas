@@ -79,8 +79,8 @@
   },
   {
     "_doc": [
-      "Undo with the button still down takes back what the drag had erased so far; the rest of the drag",
-      "is then a step of its own, one step."
+      "Undo with the button still down takes back what the drag had erased so far and ends the drag: the",
+      "rest of it erases nothing."
     ],
     "name": "path_eraser_undo_during_the_drag",
     "setup_svg": "zigzag_path.svg",
@@ -95,8 +95,8 @@
       {"kind": "release", "x": 52, "y": 27}
     ],
     "expected_json": "path_eraser_undo_during_the_drag_expected.json",
-    "expected_can_undo": true,
-    "expected_undo_steps": 1
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
   },
   {
     "_doc": [

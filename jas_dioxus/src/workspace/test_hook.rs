@@ -534,6 +534,39 @@ mod tests {
         assert_eq!(v(dialog_reply(None)), serde_json::json!({"dialog": null}));
     }
 
+    /// A tool's key in the middle of a drag takes the drag back, as Escape does,
+    /// and leaves no undo step. The action's own step had made one of it.
+    #[test]
+    fn another_tool_in_the_middle_of_a_drag_takes_it_back() {
+        use crate::geometry::test_json::document_to_test_json;
+        for id in ["selection", "interior_selection", "partial_selection"] {
+            let mut st = AppState::new();
+            open(&mut st, FIXTURE, "three_rects.svg");
+            assert_eq!(tool(&mut st, id), id);
+            {
+                let m = &mut st.tab_mut().unwrap().model;
+                (m.zoom_level, m.view_offset_x, m.view_offset_y) = (1.0, 0.0, 0.0);
+            }
+            let (x, y) = {
+                let m = &st.tab().unwrap().model;
+                let path = vec![0, 0];
+                let (x, y, w, h) = m.document().get_element(&path).unwrap().bounds();
+                if id == "partial_selection" { (x, y) } else { (x + w / 2.0, y + h / 2.0) }
+            };
+            let before = document_to_test_json(st.tab().unwrap().model.document());
+            let kind = st.active_tool;
+            let tab = st.tab_mut().unwrap();
+            let hand = tab.tools.get_mut(&kind).unwrap();
+            hand.on_press(&mut tab.model, x, y, false, false);
+            hand.on_move(&mut tab.model, x + 60.0, y + 40.0, false, false, true);
+            assert_ne!(document_to_test_json(tab.model.document()), before, "CONTROL {id}: the drag is live");
+            assert_eq!(tool(&mut st, "rect"), "rect");
+            let m = &st.tab().unwrap().model;
+            assert_eq!(document_to_test_json(m.document()), before, "{id}: put back");
+            assert!(!m.can_undo() && !m.can_redo() && !m.is_modified(), "{id}: and no undo step");
+        }
+    }
+
     #[test]
     fn tool_goes_through_select_tool_and_reports_the_active_tool() {
         let mut st = AppState::new();

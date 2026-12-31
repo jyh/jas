@@ -102,9 +102,12 @@ document comes out unchanged.
   the release that follow do nothing. Every tool that writes during the drag
   does this, except Smooth, whose Escape keeps the work (`SMOOTH_TOOL.md`).
 - **Leaving the tool ends the gesture** after `on_leave` has run.
-- **An edit, an undo or a save that arrives during the drag** (a key, a menu)
-  finds the drag so far committed as a step and goes after it. The rest of the
-  drag is one more step.
+- **An edit or a save that arrives during the drag** (a key, a menu) finds the
+  drag so far committed as a step and goes after it. The rest of the drag is one
+  more step.
+- **An undo that arrives during the drag** takes back the drag so far and ends
+  it: the handlers still run to the release, for the tool's own state, and what
+  they write to the document is taken back.
 - A gesture never joins the undo step before it, so two drags are two steps.
 - The journal records a drag's moves as one op, their sum.
 

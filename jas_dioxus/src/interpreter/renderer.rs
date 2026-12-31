@@ -784,6 +784,11 @@ fn apply_set_effects(
     set_map: &serde_json::Map<String, serde_json::Value>,
     st: &mut crate::workspace::app_state::AppState,
 ) {
+    // Leaving a tool takes back a drag in the middle, so it comes before the
+    // step is opened: opening one makes the drag so far a step of its own.
+    if let Some(kind) = set_map.get("active_tool").and_then(|v| v.as_str()).and_then(parse_tool_kind) {
+        take_up_tool(kind, st);
+    }
     as_one_step(st, |st| apply_set_writes(set_map, st));
 }
 
@@ -802,6 +807,21 @@ fn as_one_step(
     if let (true, Some(tab)) = (opened, st.tab_mut()) {
         tab.model.commit_txn();
     }
+}
+
+/// Make `kind` the tool in hand, through the tool lifecycle rather than a bare
+/// field write: the previous tool is left (`on_leave`) and the new one entered
+/// (`init_tool` resets its state defaults, then `on_enter`). A bare
+/// `st.active_tool = kind` left newly-selectable YAML tools un-activated, so
+/// their tool-local state was never initialized. The tool in hand already is
+/// left as it is.
+fn take_up_tool(kind: crate::tools::tool::ToolKind, st: &mut crate::workspace::app_state::AppState) {
+    if st.active_tool == kind { return; }
+    st.set_tool(kind);
+    if let Some(tab) = st.tab_mut()
+        && let Some(tool) = tab.tools.get_mut(&kind) {
+            tool.activate(&mut tab.model);
+        }
 }
 
 /// The writes of one `set:`, for [`apply_set_effects`].
@@ -1000,21 +1020,7 @@ fn set_app_state_field(
         }
         "active_tool" => {
             if let Some(kind) = val.as_str().and_then(parse_tool_kind) {
-                if st.active_tool != kind {
-                    // Route through the tool lifecycle rather than a bare
-                    // field write: deactivate the previous tool (on_leave)
-                    // and activate the new one (init_tool resets its state
-                    // defaults, then on_enter). A bare `st.active_tool = kind`
-                    // left newly-selectable YAML tools un-activated, so their
-                    // tool-local state was never initialized — the source of
-                    // the inconsistent state read on first repaint.
-                    st.set_tool(kind);
-                    if let Some(tab) = st.tab_mut() {
-                        if let Some(tool) = tab.tools.get_mut(&kind) {
-                            tool.activate(&mut tab.model);
-                        }
-                    }
-                }
+                take_up_tool(kind, st);
             }
         }
         // The YAML colour route (swatch / hex / colour-bar click through

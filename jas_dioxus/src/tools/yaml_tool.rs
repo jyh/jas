@@ -3816,7 +3816,7 @@ mod tests {
         // Press WITHOUT Alt, drag past threshold, press Alt mid-drag,
         // RELEASE Alt before mouseup. Should be a normal move — the
         // exit-preview transition re-applies the cumulative delta so
-        // the original lands at the cursor; no copy is created.
+        // the corner in hand lands at the cursor; no copy is created.
         let Some(mut tool) = partial_selection_yaml_tool() else { return };
         let mut model = model_with_rect_element();
         Controller::select_element(&mut model, &vec![0, 0]);
@@ -3826,7 +3826,7 @@ mod tests {
         tool.on_move(&mut model, 5.0, 0.0, false, false, true);
         tool.on_move(&mut model, 30.0, 0.0, false, true, true);
         // Alt released before mouseup — exit preview: translate by
-        // cumulative-from-press to land original at the cursor.
+        // cumulative-from-press to land the corner at the cursor.
         tool.on_move(&mut model, 50.0, 0.0, false, false, true);
         tool.on_release(&mut model, 50.0, 0.0, false, false);
         let children = model.document().layers[0].children().unwrap();
@@ -3835,12 +3835,12 @@ mod tests {
             n_before,
             "alt-released-before-mouseup is a normal move; no copy",
         );
-        if let Element::Rect(r) = &*children[0] {
-            assert_eq!(r.x, 50.0, "original moved to cursor x");
-            assert_eq!(r.y, 0.0, "original y unchanged");
-        } else {
-            panic!("expected Rect at index 0");
-        }
+        // The rect was selected whole, and a drag of a corner takes that corner.
+        let before = crate::geometry::element::control_points(
+            &model_with_rect_element().document().layers[0].children().unwrap()[0]);
+        let after = crate::geometry::element::control_points(&children[0]);
+        assert_eq!((before[0], after[0]), ((0.0, 0.0), (50.0, 0.0)), "the corner is at the cursor");
+        assert_eq!(after[1..], before[1..], "the others have stayed");
     }
 
     // ── Path Eraser tool behavioral tests ─────────────────────────

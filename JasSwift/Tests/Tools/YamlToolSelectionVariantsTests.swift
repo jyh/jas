@@ -233,8 +233,8 @@ private func layerRect(_ model: Model, _ idx: Int) -> Rect? {
 
 @Test func partialSelectionMidDragAltReleasedBeforeMouseupNoCopy() throws {
     // Press WITHOUT Alt, drag past threshold, press Alt mid-drag,
-    // RELEASE Alt before mouseup → normal move, NO copy. Original lands
-    // at the cursor (50,0); child count unchanged.
+    // RELEASE Alt before mouseup → normal move, NO copy. The corner in hand
+    // lands at the cursor (50,0); child count unchanged.
     let tool = try #require(partialSelectionTool())
     let model = modelWithRectElement()
     Controller(model: model).selectElement([0, 0])
@@ -248,12 +248,12 @@ private func layerRect(_ model: Model, _ idx: Int) -> Rect? {
     tool.onRelease(ctx, x: 50, y: 0, shift: false, alt: false)
     let kids = model.document.layers[0].children
     #expect(kids.count == nBefore)
-    if let r = layerRect(model, 0) {
-        #expect(r.x == 50)  // original moved to cursor x
-        #expect(r.y == 0)   // y unchanged
-    } else {
-        Issue.record("expected Rect at index 0")
-    }
+    // The rect was selected whole, and a drag of a corner takes that corner.
+    let before = modelWithRectElement().document.layers[0].children[0].controlPointPositions
+    let after = kids[0].controlPointPositions
+    #expect(before[0] == (0, 0) && after[0] == (50, 0), "the corner is at the cursor")
+    #expect(after.count == before.count)
+    #expect(zip(after, before).dropFirst().allSatisfy { $0 == $1 }, "the others have stayed")
 }
 
 // ── lasso ─────────────────────────────────────────────────────────

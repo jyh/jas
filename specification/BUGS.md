@@ -14,22 +14,17 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 |---|---|---|---|---|---|
 | 32 | Rename an artboard to nothing, to blanks, or to 300 letters | Taken as typed; an empty name cannot be clicked again | Refuse an empty name, cut off blanks, stop at 256 | not looked at | ARTBOARDS_PRINT.md |
 | 33 | Type `abc` into a number field | The field goes on showing `abc`; the value stays | It shows the value again | not looked at | WIDGET_EVENTS.md |
-| 34 | Drag a shape and press Alt just before letting go | The original stays moved, and the copy lands twice as far | The original goes back, the copy lies at the pointer | not looked at | TOOLS.md |
-| 35 | Drag one corner of a wholly selected shape with Partial Selection | The whole shape moves | Only the corner | yes | TOOLS.md |
 | 36 | Give a stroke the weight 0 | A thin line on the screen, none in the PDF | No line | not looked at | CANVAS.md |
 | 37 | Duplicate two overlapping artboards that share a shape | The shape is copied twice | Once | not looked at | ARTBOARDS_PRINT.md |
 | 38 | Make a new brush | It is not chosen in the panel | It is chosen | not looked at | PANELS.md |
 | 39 | Delete the brush in use and paint on | The Paintbrush still names the deleted brush | It forgets it | not looked at | PANELS.md |
 | 40 | Save Brush Library | Afterwards only the new library is open | Not settled: perhaps the others stay open | not looked at | EFFECTS.md |
 | 41 | Draw on a locked layer | Nothing, without a word; the Pen drops a half-made path when its layer is locked meanwhile | jas says that the layer is locked | not looked at | TOOLS_DRAWING.md |
-| 42 | Press Ctrl+Z in the middle of a drag, then let go | The rest of the drag still moves the shape | The drag is over | not looked at | TOOLS.md |
 | 43 | Open the same file twice | Two tabs of one name | Not settled: perhaps the tab that is open comes forward | not looked at | APP.md |
 | 44 | Open an HTML file | An empty drawing, without a word | Refuse it, as jas does with plain nonsense | not looked at | SVG_READING.md |
 | 46 | Type 370 for a gradient's angle, 5000 for its aspect, or −5 for the size of an arrowhead | The number is written into the drawing as typed | It is held at the field's limits, as in other number fields | not looked at | WIDGET_EVENTS.md |
 | 47 | Swatches panel: Duplicate, Delete, Select All Unused, Add Used Colors or Sort by Name, from the menu | Nothing | What each item says | not looked at | PANELS.md |
-| 48 | In outline mode, click in the inside of a filled shape | The shape is selected | Nothing: only its outline can be hit | not looked at | TOOLS.md |
 | 49 | Select a brush in the Brushes panel and choose Brush Options… from the menu | The form is empty: no name, plain numbers | It shows the selected brush, as after a double click | not looked at | PANELS.md |
-| 50 | Drag a shape with a selection tool, or a gradient's handle, and choose another tool with its key before letting go | It stays where the drag had brought it, as one undo step; an artboard goes back but leaves an undo step | The drag is taken back, as with Escape | not looked at | TOOLS.md |
 | 51 | With nothing selected, click Dither in the Gradient panel | Nothing | It is ticked and remembered, as the angle and the method are | not looked at | PANELS.md |
 | 52 | Give a path a mask in which something has an id, and cut the path in two with the Path Eraser, or divide it | The masks of both parts have the same id in them; after a reload the second mask has it no more | No id stands twice: the masks of the parts are copied without ids | not looked at | DOCUMENT.md |
 | 53 | Make an instance of a group that stands among the layers and holds a layer; save and open | The instance is a plain copy, or gone when nothing in the group can be seen | It stays an instance | not looked at | SVG_WRITING.md |
