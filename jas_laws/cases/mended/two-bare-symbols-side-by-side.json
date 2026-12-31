@@ -1,0 +1,95 @@
+{
+  "app": true,
+  "choice": 1011567,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "element": {
+            "Rect": {
+              "common": {
+                "locked": false,
+                "mask": null,
+                "mode": "normal",
+                "opacity": 1.0,
+                "transform": null,
+                "visibility": "Preview"
+              },
+              "fill": null,
+              "height": 0.0,
+              "rx": 0.0,
+              "ry": 0.0,
+              "stroke": null,
+              "width": 0.0,
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          "op": "insert_after",
+          "path": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "cut"
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "master_id": "i3m",
+          "op": "make_symbol",
+          "path": [
+            1
+          ],
+          "ref_id": "i4r"
+        }
+      ]
+    }
+  ]
+}

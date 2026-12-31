@@ -38,6 +38,7 @@ GUI framework (Qt / GTK / AppKit / Dioxus / browser) is treated as an untrusted
 | Tool gestures / input | gesture fixture corpus @ the `CanvasTool` seam | yes | shipped — §5 (`test_fixtures/gestures/`; the frozen apps at their tag) |
 | Panel / menu / dialog actions | action corpus @ `dispatch_action` / `run_effects` | yes | partial — §5 (`test_fixtures/actions/`; key→action shipped) |
 | Canvas drawing | canonical **display list** | yes | decided, unbuilt — §2. Since 2026-12 the two active apps draw the painting corpora (`test_fixtures/paint/`), each case with how it must look, by a twin drawing or by the colours or the opacity expected: an **oracle** in each app, not a comparison between them |
+| Laws that hold for every drawing | random drawings and edits, `jas_laws/` (its [README](jas_laws/README.md)): a fixed seed with every change, a new one each night | no (Rust core and web app only) | exists since 2026-12; a law needs no expected result, and a break is made small and named by its seed |
 | Panel widget layout | **Path B** shared layout pass | yes | shipped default-ON — §3 |
 | Chrome structure | workspace / menu / toolbar / widget-tree JSON | yes | mostly exists — §4 |
 | Per-app pixel residue | per-app raster goldens / geometry introspection | no (intra-app only) | new, gated behind a real bug |

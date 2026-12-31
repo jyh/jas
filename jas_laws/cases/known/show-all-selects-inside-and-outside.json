@@ -1,0 +1,58 @@
+{
+  "app": false,
+  "choice": 4010688,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Invisible"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "add_to_selection",
+        "path": [
+          0
+        ]
+      }
+    },
+    {
+      "k": "copy"
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "clip": true,
+          "offset": 0.0,
+          "op": "paste",
+          "preserve_layers": true
+        }
+      ]
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "show_all"
+        }
+      ]
+    }
+  ]
+}

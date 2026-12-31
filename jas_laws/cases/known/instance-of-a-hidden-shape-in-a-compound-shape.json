@@ -1,0 +1,120 @@
+{
+  "app": true,
+  "choice": 1798681305149810,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "height": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "width": 1.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Invisible"
+                },
+                "height": 0.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "width": 0.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "height": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "width": 1.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "action": "make_instance",
+      "k": "act",
+      "params": {}
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ],
+          [
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "action": "make_compound_shape",
+      "k": "act",
+      "params": {}
+    }
+  ]
+}

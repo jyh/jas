@@ -1,0 +1,61 @@
+{
+  "app": false,
+  "choice": 5005497,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "id": "i12g",
+          "op": "wrap_in_group",
+          "paths": [
+            [
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "master_id": "i12g",
+          "op": "place_instance",
+          "ref_id": "i14r"
+        }
+      ]
+    }
+  ]
+}

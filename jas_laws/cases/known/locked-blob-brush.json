@@ -1,0 +1,76 @@
+{
+  "app": true,
+  "choice": 5019574,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Path": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "tool_origin": "blob_brush",
+                  "visibility": "Preview"
+                },
+                "d": [
+                  {
+                    "CurveTo": {
+                      "x": 0.0,
+                      "x1": 0.0,
+                      "x2": 1.0,
+                      "y": 1.0,
+                      "y1": 0.0,
+                      "y2": 0.0
+                    }
+                  }
+                ],
+                "width_points": []
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "action": "toggle_all_layers_lock",
+      "k": "act",
+      "params": {}
+    },
+    {
+      "events": [
+        {
+          "alt": true,
+          "kind": "press",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": true,
+          "kind": "release",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "blob_brush"
+    }
+  ]
+}
