@@ -1,0 +1,113 @@
+{
+  "app": true,
+  "choice": 1798688381151106,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "element": {
+            "Live": {
+              "child": {
+                "Rect": {
+                  "common": {
+                    "id": "a",
+                    "locked": false,
+                    "opacity": 1.0,
+                    "transform": null,
+                    "visibility": "Preview"
+                  },
+                  "fill": null,
+                  "height": 0.0,
+                  "rx": 0.0,
+                  "ry": 0.0,
+                  "stroke": null,
+                  "width": 0.0,
+                  "x": 0.0,
+                  "y": 0.0
+                }
+              },
+              "common": {
+                "locked": true,
+                "mask": null,
+                "mode": "normal",
+                "opacity": 1.0,
+                "transform": null,
+                "visibility": "Preview"
+              },
+              "kind": "transformed",
+              "matrix": {
+                "a": 0.0,
+                "b": 0.0,
+                "c": 0.0,
+                "d": 0.0,
+                "e": 0.0,
+                "f": 0.0
+              },
+              "scale_strokes": true
+            }
+          },
+          "op": "insert_after",
+          "path": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "action": "collect_in_new_layer",
+      "k": "act",
+      "panel": null,
+      "params": {},
+      "rows": [
+        [
+          0
+        ]
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "group_selection"
+        }
+      ]
+    }
+  ]
+}
