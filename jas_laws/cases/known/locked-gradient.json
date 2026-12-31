@@ -1,0 +1,80 @@
+{
+  "app": true,
+  "choice": 4012865,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "height": 0.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "width": 0.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": true,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "events": [
+        {
+          "alt": true,
+          "kind": "press",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": true,
+          "kind": "move",
+          "shift": false,
+          "x": 10.0,
+          "y": 0.0
+        },
+        {
+          "alt": true,
+          "kind": "release",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "gradient"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "app": true,
+  "choice": 0,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Live": {
+                "child": {
+                  "Live": {
+                    "common": {
+                      "locked": false,
+                      "opacity": 1.0,
+                      "visibility": "Preview"
+                    },
+                    "kind": "compound_shape",
+                    "operands": [
+                      {
+                        "Rect": {
+                          "common": {
+                            "locked": false,
+                            "opacity": 1.0,
+                            "visibility": "Preview"
+                          },
+                          "height": 1.0,
+                          "rx": 0.0,
+                          "ry": 0.0,
+                          "width": 1.0,
+                          "x": 0.0,
+                          "y": 0.0
+                        }
+                      }
+                    ],
+                    "operation": "union"
+                  }
+                },
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "kind": "transformed",
+                "matrix": {
+                  "a": 0.0,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 0.0,
+                  "e": 0.0,
+                  "f": 0.0
+                },
+                "scale_strokes": true
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "x_expand_compound"
+        }
+      ]
+    }
+  ]
+}

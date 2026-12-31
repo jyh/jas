@@ -1,0 +1,42 @@
+{
+  "app": false,
+  "choice": 0,
+  "drawing": {
+    "artboards": [
+      {
+        "id": "board000",
+        "name": "Artboard 1",
+        "x": 0.0
+      }
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "field": "x",
+          "id": "board000",
+          "op": "set_artboard_field",
+          "value": 1e-07
+        }
+      ]
+    }
+  ]
+}

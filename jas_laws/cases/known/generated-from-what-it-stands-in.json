@@ -1,0 +1,127 @@
+{
+  "app": false,
+  "choice": 300044986,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Live": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "kind": "compound_shape",
+                "operands": [
+                  {
+                    "Live": {
+                      "common": {
+                        "id": "i1",
+                        "locked": false,
+                        "opacity": 1.0,
+                        "visibility": "Preview"
+                      },
+                      "kind": "compound_shape",
+                      "operands": [
+                        {
+                          "Live": {
+                            "common": {
+                              "locked": false,
+                              "opacity": 1.0,
+                              "visibility": "Preview"
+                            },
+                            "inputs": [
+                              "i1"
+                            ],
+                            "kind": "recorded",
+                            "ops": [
+                              {
+                                "op": "copy",
+                                "params": {
+                                  "dx": 1.0,
+                                  "from": [
+                                    "i1"
+                                  ]
+                                },
+                                "targets": []
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "Rect": {
+                            "common": {
+                              "locked": false,
+                              "opacity": 1.0,
+                              "visibility": "Preview"
+                            },
+                            "height": 1.0,
+                            "rx": 0.0,
+                            "ry": 0.0,
+                            "width": 1.0,
+                            "x": 0.0,
+                            "y": 0.0
+                          }
+                        }
+                      ],
+                      "operation": "union"
+                    }
+                  },
+                  {
+                    "Live": {
+                      "common": {
+                        "locked": false,
+                        "opacity": 1.0,
+                        "visibility": "Preview"
+                      },
+                      "kind": "reference",
+                      "target": "i1"
+                    }
+                  }
+                ],
+                "operation": "exclude"
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "op": "copy_selection"
+        }
+      ]
+    }
+  ]
+}
