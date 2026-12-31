@@ -3,9 +3,8 @@
 use crate::compare::Difference;
 use crate::drawing::{any, any_in, is_locked, targets};
 use jas_dioxus::document::document::Document;
-use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
+use jas_dioxus::geometry::element::{Element, PathCommand};
 use jas_dioxus::geometry::live::LiveVariant;
-use jas_dioxus::geometry::tspan::Tspan;
 use std::collections::BTreeMap;
 
 /// One break of a law.
@@ -96,5 +95,11 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
             }),
             None => false,
         })
+    }),
+    ("an instance of what stands in a selected scaled element", |before, _| {
+        let wanted = targets(before);
+        let is_wanted = |x: &Element| x.common().id.as_ref().is_some_and(|id| wanted.contains(id));
+        let holds = |e: &Element| matches!(e, Element::Live(LiveVariant::Transformed(t)) if any(&t.child, &is_wanted));
+        before.selection.iter().filter_map(|s| before.get_element(&s.path)).any(|e| any(e, &holds))
     }),
 ];

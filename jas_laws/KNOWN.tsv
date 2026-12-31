@@ -14,8 +14,12 @@ the active layer when layers are grouped	order	group_selection: the active layer
 the active layer when layers are grouped	order	_compound: the active layer is not there	-	active-layer-after-compound.json
 the active layer when layers are grouped	order	make_compound_shape: the active layer is not there	-	active-layer-after-make-compound-shape.json
 53	save	reference is gone	an instance of a group among the layers	instance-of-a-bare-group-is-gone.json
+53	save	transformed is gone	an instance of a group among the layers	scaled-instance-of-a-bare-group-is-gone.json
+53	save	reference.target	an instance of a group among the layers	instance-of-a-bare-group-shows-another.json
+53	save	reference.common.locked	an instance of a group among the layers	instance-of-a-bare-group-is-locked.json
+53	save	.common.id is gone	an instance of a group among the layers	instance-of-a-bare-group-takes-an-id.json
 53	save	 is new	an instance of a group among the layers	instance-of-a-bare-group-is-a-group.json
 53	save	fewer of them	an instance of a group among the layers	instance-of-a-bare-group-is-not-there.json
 56	save twice	the second file: <path>	an arc in a path	sliver-with-an-arc.json
-56	save twice	the second file: <filter>	an arc in a path	shadow-of-an-arc.json
 68	no crash	reference geometry recompute cache diverged	a generated element is made from what it stands in	generated-from-what-it-stands-in.json
+69	place	x_release_transform: 	an instance of what stands in a selected scaled element	release-a-scaled-shape-with-an-instance.json
