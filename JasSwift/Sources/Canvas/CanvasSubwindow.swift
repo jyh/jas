@@ -115,32 +115,6 @@ func withCanvasRefResolver<T>(_ resolver: ElementResolver, _ body: () throws -> 
     return try body()
 }
 
-// Row 203: the precision live geometry paints at, render-scoped like the
-// resolver above. `draw(_:)` installs the store's `boolean_precision`, as the
-// web's `render::render` and the engine's frame paint (Rust
-// `ffi_pointer::engine_paint_precision`); outside a draw it is the default.
-// Each thread has its own, as it has its own resolver.
-private let paintPrecisionKey = "jas.canvas.paintPrecision"
-private var _currentPaintPrecision: Double {
-    get { Thread.current.threadDictionary[paintPrecisionKey] as? Double ?? DEFAULT_PRECISION }
-    set { Thread.current.threadDictionary[paintPrecisionKey] = newValue }
-}
-
-/// The store's `boolean_precision`, read as the Boolean ops read it
-/// (`booleanOptionsFromStore`), or the default when absent.
-func canvasPaintPrecision(store: StateStore) -> Double {
-    jsonNumber(store.get("boolean_precision")) ?? BooleanOptions().precision
-}
-
-/// Run `body` with `precision` installed as the paint precision, restoring
-/// the prior value after.
-func withCanvasPaintPrecision<T>(_ precision: Double, _ body: () -> T) -> T {
-    let prior = _currentPaintPrecision
-    _currentPaintPrecision = precision
-    defer { _currentPaintPrecision = prior }
-    return body()
-}
-
 private func lookupBrush(_ slug: String) -> [String: Any]? {
     guard let sep = slug.firstIndex(of: "/") else { return nil }
     let libId = String(slug[..<sep])
@@ -2673,43 +2647,14 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         var visiting = VisitSet()
-        let ps: BoolPolygonSet
-        let liveFill: Fill?
-        let liveStroke: Stroke?
-        switch v {
-        case .compoundShape(let cs):
-            ps = cs.evaluateWith(precision: _currentPaintPrecision,
-                                 resolver: _currentRefResolver, visiting: &visiting)
-            liveFill = cs.fill
-            liveStroke = cs.stroke
-        case .recorded(let rec):
-            // A recorded element renders its replayed (derived) geometry,
-            // resolved against its inputs (RECORDED_ELEMENTS.md). Mirrors the
-            // Rust render arm.
-            ps = rec.evaluateWith(precision: _currentPaintPrecision,
-                                  resolver: _currentRefResolver, visiting: &visiting)
-            liveFill = rec.fill
-            liveStroke = rec.stroke
-        case .generated(let gen):
-            // A generated element renders its concept's evaluated geometry,
-            // resolving the concept via the resolver's registry (CONCEPTS.md).
-            ps = gen.evaluateWith(precision: _currentPaintPrecision,
-                                  resolver: _currentRefResolver, visiting: &visiting)
-            liveFill = gen.fill
-            liveStroke = gen.stroke
-        case .transformed, .reference:
-            // Drawn by the arms above; here only so the switch is total.
-            ps = []
-            liveFill = nil
-            liveStroke = nil
-        }
-        // The rings are the algorithm layer's, which declares them even-odd
-        // (BOOLEAN.md, clause 4).
-        let shape = ShapeOutline(ps.filter { $0.count >= 2 }.flatMap { polyPath($0, closed: true) }, rule: FillRule(boolResultFillRule))
+        // Its curves are drawn as curves, and it is read even-odd (LIVE.md,
+        // *From an element to its outline*). A transformed one and a live copy
+        // are drawn by the arms above.
+        let shape = ShapeOutline(v.outlineWith(_currentRefResolver, &visiting).toPath(), rule: FillRule(boolResultFillRule))
         if outline {
             drawOutline(ctx, shape.exact)
         } else {
-            drawShape(ctx, shape, fill: liveFill, stroke: liveStroke)
+            drawShape(ctx, shape, fill: v.fill, stroke: v.stroke)
         }
     }
     ctx.restoreGState()
@@ -2729,7 +2674,7 @@ func drawTransformed(_ ctx: CGContext, _ t: TransformedElem, ancestorVis: Visibi
         applyTransform(ctx, t.matrix)
         drawElement(ctx, t.child, ancestorVis: ancestorVis, ancestorAlpha: ancestorAlpha)
         ctx.restoreGState()
-    } else if let (child, within) = drawnKept(t, precision: _currentPaintPrecision, _currentRefResolver) {
+    } else if let (child, within) = drawnKept(t, _currentRefResolver) {
         let outside = _currentRefResolver
         _currentRefResolver = within
         defer { _currentRefResolver = outside }
@@ -2956,31 +2901,7 @@ func drawElementOverlay(_ ctx: CGContext, _ elem: Element, kind: SelectionKind =
         // render-scoped resolver) so a selected reference / compound is
         // outlined. Mirrors the Rust selection-geometry trace arm.
         var visiting = VisitSet()
-        let ps: BoolPolygonSet
-        switch v {
-        case .compoundShape(let cs):
-            ps = cs.evaluateWith(precision: _currentPaintPrecision,
-                                 resolver: _currentRefResolver, visiting: &visiting)
-        case .reference(let r):
-            ps = r.evaluateWith(precision: _currentPaintPrecision,
-                                resolver: _currentRefResolver, visiting: &visiting)
-        case .recorded(let rec):
-            ps = rec.evaluateWith(precision: _currentPaintPrecision,
-                                  resolver: _currentRefResolver, visiting: &visiting)
-        case .generated(let gen):
-            ps = gen.evaluateWith(precision: _currentPaintPrecision,
-                                  resolver: _currentRefResolver, visiting: &visiting)
-        case .transformed(let t):
-            ps = t.evaluateWith(precision: _currentPaintPrecision,
-                                resolver: _currentRefResolver, visiting: &visiting)
-        }
-        for ring in ps where ring.count >= 2 {
-            ctx.move(to: CGPoint(x: ring[0].0, y: ring[0].1))
-            for i in 1..<ring.count {
-                ctx.addLine(to: CGPoint(x: ring[i].0, y: ring[i].1))
-            }
-            ctx.closePath()
-        }
+        buildPath(ctx, v.outlineWith(_currentRefResolver, &visiting).toPath())
         ctx.strokePath()
     default:
         break
@@ -4144,8 +4065,6 @@ class CanvasNSView: NSView {
         // `do { }` and re-indenting them, and the visual result of this function
         // has no test. A latent hazard is not worth a blind edit to untested
         // paint code; it IS worth the next reader not having to re-derive this.
-        let priorPaintPrecision = _currentPaintPrecision
-        _currentPaintPrecision = controller.map { canvasPaintPrecision(store: $0.model.stateStore) } ?? DEFAULT_PRECISION
         if let model = controller?.model {
             setCanvasRefResolver(IdIndexResolver(
                 index: model.idIndex,
@@ -4233,7 +4152,6 @@ class CanvasNSView: NSView {
                               zoom: CGFloat(controller?.model.zoomLevel ?? 1))
         // Restore the prior resolver now the live-evaluating passes are done.
         setCanvasRefResolver(priorRefResolver)
-        _currentPaintPrecision = priorPaintPrecision
         ctx.restoreGState()
         // Active tool overlay (screen-space, post-transform).
         // YamlTool's marquee rect is stored in screen coords so it

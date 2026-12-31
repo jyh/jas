@@ -10,12 +10,6 @@ import Foundation
 //
 // See `transcripts/BOOLEAN.md` § Live element framework.
 
-// MARK: - Precision constant
-
-/// Default geometric tolerance in points. Matches the `Precision`
-/// default in the Boolean Options dialog (BOOLEAN.md). Equals 0.01 mm.
-public let DEFAULT_PRECISION: Double = 0.0283
-
 // MARK: - Reference resolution seam (REFERENCE_GRAPH.md §2.1)
 
 /// A by-id reference to another element's stable id. Stable across
@@ -98,111 +92,43 @@ struct Within: ElementResolver {
     func resolveConcept(_ conceptId: String) -> ConceptDef? { outside.resolveConcept(conceptId) }
 }
 
-/// The evaluated rings of any live kind (`reference` / `recorded` / `generated`
-/// / `transformed` / `compoundShape`, since a compound shape's operands may
-/// hold a live copy), or `nil` for non-live elements.
+/// The outline of any live kind as it is shown, in its own coordinates, or
+/// `nil` for the other elements.
 ///
-/// `[]` and `nil` mean DIFFERENT things and callers must not conflate them:
-/// `nil` is "this kind carries its own coordinates, ask it"; `[]` is "this
-/// kind's geometry is resolved, and it resolved to nothing" — a dangling
-/// target, an unknown concept, or a cycle, each of which evaluates to empty
-/// rather than trapping (REFERENCE_GRAPH.md §3).
+/// An empty outline and `nil` mean DIFFERENT things and callers must not
+/// conflate them: `nil` is "this kind carries its own coordinates, ask it"; an
+/// empty one is "this kind's geometry is resolved, and it resolved to nothing",
+/// a dangling target, an unknown concept, or a cycle, each of which evaluates
+/// to empty rather than trapping (REFERENCE_GRAPH.md §3).
 ///
 /// THE ONE definition, shared by hit-testing and bounds. Both need the same
 /// answer to "where is this instance", and a second copy is how they would come
-/// to disagree. Mirrors Rust `resolved_rings` (geometry/live.rs).
-public func resolvedRings(_ elem: Element, _ resolver: ElementResolver) -> BoolPolygonSet? {
+/// to disagree. Mirrors Rust `resolved_outline` (geometry/live.rs).
+func resolvedOutline(_ elem: Element, _ resolver: ElementResolver) -> Outline? {
     guard case .live(let v) = elem else { return nil }
     var visiting = VisitSet()
-    switch v {
-    case .reference(let r):
-        return r.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
-    case .recorded(let rec):
-        return rec.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
-    case .generated(let g):
-        return g.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
-    case .transformed(let t):
-        return t.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
-    case .compoundShape(let cs):
-        return cs.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
-    }
+    return v.outlineWith(resolver, &visiting)
 }
 
-/// Axis-aligned bounding box of a ring set, or `nil` when it holds no points.
-public func ringsBBox(_ rings: BoolPolygonSet) -> BBox? {
-    let pts = rings.flatMap { $0 }
-    guard let first = pts.first else { return nil }
-    var minX = first.0, minY = first.1, maxX = first.0, maxY = first.1
-    for p in pts.dropFirst() {
-        minX = min(minX, p.0); minY = min(minY, p.1)
-        maxX = max(maxX, p.0); maxY = max(maxY, p.1)
-    }
-    return (x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+/// How far the corners that a hit test asks may lie from the curve.
+private let hitCorners = 1e-3
+
+/// ``resolvedOutline(_:_:)`` as rings of corners close by the curves: for hit
+/// tests, never for a picture or a result. Mirrors Rust `resolved_rings`.
+public func resolvedRings(_ elem: Element, _ resolver: ElementResolver) -> BoolPolygonSet? {
+    resolvedOutline(elem, resolver)?.corners(hitCorners)
+}
+
+/// The box of an outline, `nil` when it holds nothing. Mirrors Rust
+/// `outline_box`.
+func outlineBBox(_ o: Outline) -> BBox? {
+    o.bounds.map { ($0.x0, $0.y0, $0.x1 - $0.x0, $0.y1 - $0.y0) }
 }
 
 /// The cycle-guard set threaded through evaluation. Carried as an explicit
 /// parameter (never instance state) so all five apps break reference cycles
 /// identically (REFERENCE_GRAPH.md §3). Mirrors Rust `VisitSet`.
 public typealias VisitSet = Set<ElementRef>
-
-// MARK: - BooleanOptions
-
-/// Document-scoped boolean op settings. Mirrors Rust BooleanOptions
-/// per BOOLEAN.md §Boolean Options dialog.
-public struct BooleanOptions: Equatable {
-    /// Geometric tolerance (points) used for curve flattening and
-    /// collinear-point collapse.
-    public let precision: Double
-    /// If true, collapse collinear / near-duplicate points in output
-    /// rings within [precision] of the line through their neighbors.
-    public let removeRedundantPoints: Bool
-    /// If true, DIVIDE drops fragments with no fill and no stroke.
-    public let divideRemoveUnpainted: Bool
-
-    /// Defaults are the ones `workspace/state.yaml` declares for the
-    /// backing `state.boolean_*` fields, so an options-free call and a
-    /// call driven by an untouched store agree. `removeRedundantPoints`
-    /// defaulted to `true` here while `state.yaml` and Rust's
-    /// `BooleanOptions::default()` said `false` — so the collapse pass
-    /// ran in exactly one port.
-    public init(precision: Double = DEFAULT_PRECISION,
-                removeRedundantPoints: Bool = false,
-                divideRemoveUnpainted: Bool = false) {
-        self.precision = precision
-        self.removeRedundantPoints = removeRedundantPoints
-        self.divideRemoveUnpainted = divideRemoveUnpainted
-    }
-}
-
-/// Single-pass removal of points whose perpendicular distance to the
-/// line between their two neighbors is below [tolerance]. Returns the
-/// original ring when collapse would leave fewer than 3 points.
-/// Matches the Rust collapse_collinear_points reference.
-public func collapseCollinearPoints(
-    _ ring: [(Double, Double)], tolerance: Double
-) -> [(Double, Double)] {
-    let n = ring.count
-    guard n >= 3 else { return ring }
-    var keep = [Bool](repeating: true, count: n)
-    for i in 0..<n {
-        let prev = ring[(i - 1 + n) % n]
-        let cur = ring[i]
-        let nxt = ring[(i + 1) % n]
-        let dx = nxt.0 - prev.0
-        let dy = nxt.1 - prev.1
-        let segLen = (dx * dx + dy * dy).squareRoot()
-        if segLen == 0.0 {
-            keep[i] = false
-            continue
-        }
-        let num = abs(dy * cur.0 - dx * cur.1 + nxt.0 * prev.1 - nxt.1 * prev.0)
-        if num / segLen < tolerance {
-            keep[i] = false
-        }
-    }
-    let result = zip(ring, keep).compactMap { $1 ? $0 : nil }
-    return result.count < 3 ? ring : result
-}
 
 // MARK: - CompoundShape
 
@@ -215,15 +141,8 @@ public enum CompoundOperation: String, Equatable {
     case exclude
 }
 
-/// Every ring as one closed subpath of straight sides.
-func ringsPath(_ rings: BoolPolygonSet) -> [PathCommand] {
-    rings.filter { !$0.isEmpty }.flatMap { ring in
-        [.moveTo(ring[0].0, ring[0].1)] + ring.dropFirst().map { .lineTo($0.0, $0.1) } + [.closePath]
-    }
-}
-
 /// A live, non-destructive boolean element: stores the operation and
-/// its operand tree; evaluates to a polygon set on demand.
+/// its operand tree; evaluates to an outline on demand.
 /// See `transcripts/BOOLEAN.md` § Compound shape data model.
 public struct CompoundShape: Equatable {
     public var operation: CompoundOperation
@@ -289,61 +208,56 @@ public struct CompoundShape: Equatable {
         self.mask = mask
     }
 
-    /// Evaluate the compound shape: flatten operands to polygon sets,
-    /// apply the boolean operation, return the result.
-    ///
-    /// Convenience wrapper that resolves no references (a compound's
-    /// operands are owned, not referenced); see ``evaluateWith`` for the
-    /// resolver-aware form used when an operand subtree may contain by-id
-    /// references.
-    public func evaluate(precision: Double) -> BoolPolygonSet {
+    /// What the compound shape shows, resolving no references (LIVE.md,
+    /// *Compound shapes*); see ``evaluateWith(_:_:)`` for the form used when an
+    /// operand may contain by-id references.
+    func evaluate() -> Outline {
         var visiting = VisitSet()
-        return evaluateWith(precision: precision, resolver: NullResolver(), visiting: &visiting)
+        return evaluateWith(NullResolver(), &visiting)
     }
 
-    /// Resolver-aware evaluation: flattens each operand where the compound
-    /// sees it, through the operand's own transform (threading the resolver +
-    /// cycle-guard set so a referenced operand resolves through `resolver`),
-    /// then applies the boolean operation. Mirrors Rust
+    /// Each operand gives its outline, put under its own transform; then the
+    /// operation is made of them all at once. Mirrors Rust
     /// `CompoundShape::evaluate_with`.
-    public func evaluateWith(
-        precision: Double, resolver: ElementResolver, visiting: inout VisitSet
-    ) -> BoolPolygonSet {
-        let operandSets = operands.map {
-            elementToPlacedPolygonSetWith($0, precision: precision, resolver: resolver, visiting: &visiting)
-        }
-        return applyOperation(operation, operandSets)
+    func evaluateWith(_ resolver: ElementResolver, _ visiting: inout VisitSet) -> Outline {
+        applyOperation(operation, operandLeaves(resolver, &visiting)).1
+    }
+
+    /// The shape under the cutter, where Subtract Front takes nothing of it and
+    /// the cutter has no anchor on its outline: it stays as it is, also when it
+    /// crosses itself. `shown` is what the compound shows.
+    private func wholeLeaf(_ operands: [[Leaf]], _ shown: ResultRegion) -> Leaf? {
+        guard operation == .subtractFront, operands.count == 2, operands[0].count == 1 else { return nil }
+        let outlines = operands.map { $0.map(\.outline) }
+        guard let lost = withNet(outlines, { $0.region({ $0[0] && $0[1] }, .all) }),
+              let alone = withNet([outlines[0]], { $0.region({ $0[0] }, .all) }) else { return nil }
+        func anchors(_ r: ResultRegion) -> Int { r.rings.reduce(0) { $0 + $1.count } }
+        return lost.isEmpty && !shown.isEmpty && anchors(alone) == anchors(shown) ? operands[0][0] : nil
+    }
+
+    /// The leaves of each operand, the undermost first.
+    func operandLeaves(_ resolver: ElementResolver, _ visiting: inout VisitSet) -> [[Leaf]] {
+        operands.map { leaves($0, nil, resolver, &visiting) }
     }
 
     /// Bounding box of the evaluated geometry.
     public var bounds: BBox {
-        boundsOfPolygonSet(evaluate(precision: DEFAULT_PRECISION))
+        outlineBBox(evaluate()) ?? (0, 0, 0, 0)
     }
 
-    /// Replace the compound shape with ONE static element that draws what the
-    /// live shape drew, as the destructive operation writes its result: a
-    /// `Polygon` for one ring, else one `Path` with every ring as a subpath,
-    /// declaring `boolResultFillRule`, so a hole stays a hole. (Until
-    /// 2026-12-29 each ring became a polygon of its own, and a hole was painted
-    /// over.) Empty geometry gives nothing. Mirrors Rust `CompoundShape::expand`.
-    ///
-    /// It is 1 -> 1, so every field the compound carries, the id included, goes
-    /// to it (transcripts/EDIT_SEMANTICS_FREEZE.md §3.6, "Compound Shape
-    /// EXPAND"). A `CompoundShape` has no gradient to forward.
-    public func expand(precision: Double) -> [Element] {
-        let rings = evaluate(precision: precision).filter { $0.count >= 3 }
-        guard let first = rings.first else { return [] }
-        if rings.count == 1 {
-            return [.polygon(Polygon(
-                points: first, fill: fill, stroke: stroke, opacity: opacity,
-                transform: transform, locked: locked, visibility: visibility,
-                blendMode: blendMode, mask: mask, name: name, id: id))]
-        }
-        return [.path(Path(
-            d: ringsPath(rings), fill: fill, stroke: stroke, opacity: opacity,
-            transform: transform, locked: locked, visibility: visibility,
-            blendMode: blendMode, mask: mask, name: name, id: id,
-            fillRule: FillRule(boolResultFillRule)))]
+    /// ONE element that looks the same (LIVE.md, *Expand*): what the operation
+    /// itself would have made of the operands, of the type that
+    /// BooleanResult.swift tells. It is 1 -> 1, so the compound's own fill,
+    /// stroke and all that it wears, the id included, go to it. An empty result
+    /// gives nothing. Mirrors Rust `CompoundShape::expand`.
+    public func expand(_ resolver: ElementResolver) -> [Element] {
+        var visiting = VisitSet()
+        let operands = operandLeaves(resolver, &visiting)
+        let region = applyOperation(operation, operands).0
+        guard let made = wholeLeaf(operands, region).flatMap(resultOfLeaf)
+            ?? resultOfSeveral(region, operands, wears: nil, removeIdle: false) else { return [] }
+        let worn = CommonWorn(of: .live(.compoundShape(self)))
+        return [withStroke(withFill(worn.on(made), fill: fill), stroke: stroke)]
     }
 
     /// Inverse of Make: each operand where the compound showed it, the
@@ -482,43 +396,26 @@ public struct ReferenceElem: Equatable {
         return plain
     }
 
-    /// Resolver-aware evaluation: resolve the target and return its
-    /// geometry. A cycle (target already being visited) or a dangling
-    /// reference (unresolved) yields an empty set — never a trap
-    /// (REFERENCE_GRAPH.md §3). Mirrors Rust `ReferenceElem::evaluate_with`.
-    public func evaluateWith(
-        precision: Double, resolver: ElementResolver, visiting: inout VisitSet
-    ) -> BoolPolygonSet {
-        if visiting.contains(target) {
-            return []  // cycle: break at the re-entry edge
-        }
-        guard let resolved = resolver.resolve(target) else {
-            return []  // dangling: target not found
-        }
+    /// What the copy shows, in its own coordinates: the original's leaves,
+    /// the original under its own transform and that under the copy's
+    /// instance transform (distinct from `transform`, which is the caller's).
+    /// A cycle (target already being visited) or a dangling reference yields
+    /// nothing, never a trap (REFERENCE_GRAPH.md §3). Mirrors Rust
+    /// `ReferenceElem::leaves`.
+    func shownLeaves(_ resolver: ElementResolver, _ visiting: inout VisitSet) -> [Leaf] {
+        if visiting.contains(target) { return [] }  // cycle: break at the re-entry edge
+        guard let resolved = resolver.resolve(target) else { return [] }  // dangling
         visiting.insert(target)
-        // Phase 4c: obtain the resolved target's UNTRANSFORMED geometry through
-        // the recompute cache (shared across all references to this target;
-        // cached only for pure-geometry targets). The per-reference instance
-        // transform is applied AFTER, below.
-        var ps = cachedTargetGeometry(
-            targetId: target.id, target: resolved, precision: precision,
-            resolver: resolver, visiting: &visiting)
+        let found = cachedTargetGeometry(targetId: target.id, target: resolved,
+                                         resolver: resolver, visiting: &visiting)
         visiting.remove(target)
-        // The original stands as it stands where it is drawn.
-        if let own = resolved.transform {
-            ps = ps.map { ring in ring.map { own.applyPoint($0.0, $0.1) } }
-        }
-        // Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance `transform` field
-        // (distinct from the render CTM, which renders as `transform`) is
-        // applied to the resolved geometry here, so an instance can be
-        // mirrored/scaled relative to its master. This single seam covers every
-        // consumer of the resolved set — both render sites, polygon-set, and
-        // compound-operand use. nil ⇒ return the geometry unchanged (no
-        // transform, no double-apply).
-        guard let t = instanceTransform else { return ps }
-        return ps.map { ring in
-            ring.map { (x, y) in t.applyPoint(x, y) }
-        }
+        guard let t = instanceTransform else { return found }
+        return found.map { $0.under(t) }
+    }
+
+    /// The outline of what the copy shows, in its own coordinates.
+    func evaluateWith(_ resolver: ElementResolver, _ visiting: inout VisitSet) -> Outline {
+        unitedLeaves(shownLeaves(resolver, &visiting))
     }
 }
 
@@ -620,18 +517,16 @@ public struct RecordedElem: Equatable {
     /// visited) yields an empty set — never a trap (REFERENCE_GRAPH.md §3).
     /// Replay is a pure, deterministic function of the inputs (OP_LOG.md §7).
     /// Mirrors Rust `RecordedElem::evaluate_with`.
-    public func evaluateWith(
-        precision: Double, resolver: ElementResolver, visiting: inout VisitSet
-    ) -> BoolPolygonSet {
+    func evaluateWith(_ resolver: ElementResolver, _ visiting: inout VisitSet) -> Outline {
         // Resolve inputs into a working set keyed by stable id. A cycle breaks
         // to empty at the re-entry edge; a dangling input yields empty.
         var working: [String: Element] = [:]
         for input in inputs {
             if visiting.contains(input) {
-                return []
+                return Outline()
             }
             guard let el = resolver.resolve(input) else {
-                return []  // dangling: input not found
+                return Outline()  // dangling: input not found
             }
             working[input.id] = el
         }
@@ -668,15 +563,12 @@ public struct RecordedElem: Equatable {
             }
         }
         // Output = the UNION of the derived elements' regions, each where it is
-        // seen (rows 349 and 512; mirrors Rust). Concatenating their rings, as this
-        // did, cancelled any overlap between two outputs under the bare
-        // even-odd reading, so the live element drew a hole its expanded
-        // elements do not have. The fold starts from the first output's own
-        // set, so one output is exactly its rings, as before.
-        let sets = outputIds.compactMap { working[$0] }
-            .map { elementToPlacedPolygonSet($0, precision: precision) }
-        guard let first = sets.first else { return [] }
-        return sets.dropFirst().reduce(first) { acc, s in booleanUnion(acc, s) }
+        // seen (rows 349 and 512): two outputs that overlap cut no hole.
+        let copies = outputIds.compactMap { working[$0] }.map { el -> [Leaf] in
+            var own = VisitSet()
+            return leaves(el, nil, NullResolver(), &own)
+        }
+        return applyOperation(.union, copies).1
     }
 }
 
@@ -894,11 +786,10 @@ public func captureRecipe(_ segment: [PrimitiveOp]) -> (recipe: [PrimitiveOp], i
 // every pure hit). Mirrors the Rust Phase-4c cache in `live.rs`, adapted to
 // this app's Option-B index strategy.
 //
-// What is cached: the RESOLVED TARGET's UNTRANSFORMED geometry —
-// `elementToPolygonSetWith(target, ...)`. Shared across every reference that
-// names the same target, so the key is the TARGET (its id + the precision it
-// was tessellated at), never the reference. The per-reference instance
-// transform is applied AFTER the cached geometry, in `evaluateWith`.
+// What is cached: the RESOLVED TARGET's geometry, its leaves' outlines where
+// the target's own parent sees them. Shared across every reference that names
+// the same target, so the key is the TARGET's id, never the reference. The
+// per-reference instance transform is applied AFTER the cached geometry.
 //
 // Why pure-geometry only (the crux): a target whose subtree contains a
 // reference has geometry that depends on the nested target AND on the ambient
@@ -921,16 +812,14 @@ public func captureRecipe(_ segment: [PrimitiveOp]) -> (recipe: [PrimitiveOp], i
 // so no-edit repaints (pan / zoom / hover, plus the fill + selection-trace
 // passes) reuse it. It is generation-epoched off `Model.generation`, bumped on
 // every mutation / undo / redo; `setRecomputeCacheGeneration` (the paint entry)
-// clears all entries whenever the generation changes. Precision is part of the
-// key (the two render passes may use different precision; coarse vs fine are
-// different geometry).
+// clears all entries whenever the generation changes.
 
-/// Observable cache state for a `(targetId, precision)` slot, for tests:
+/// Observable cache state for a target's slot, for tests:
 /// `.pure` (geometry cached), `.hasRefs` (recorded uncacheable), or `nil`
 /// (no entry).
 enum RecomputeCacheState: Equatable { case pure, hasRefs }
 
-/// One cache slot. `.pure` holds the target's untransformed geometry, valid for
+/// One cache slot, keyed by the target's id. `.pure` holds its geometry, valid for
 /// the current epoch. `.hasRefs` records that the target's subtree contains a
 /// nested reference, so its geometry is NOT cacheable; it only short-circuits
 /// the purity walk on a repeat lookup — it never serves geometry.
@@ -939,13 +828,8 @@ private enum RecomputeCacheEntry {
     /// The identity is re-checked on every hit: an entry computed for one
     /// document state is never served to another, however the thread's epoch
     /// happens to stand.
-    case pure(BoolPolygonSet, identity: UInt64)
+    case pure([Leaf], identity: UInt64)
     case hasRefs
-}
-
-private struct RecomputeKey: Hashable {
-    let id: String
-    let precisionBits: UInt64
 }
 
 /// One-line shape summary of a ring set, for the recompute-cache divergence
@@ -954,7 +838,8 @@ private struct RecomputeKey: Hashable {
 /// shape somewhere else" from "a different shape". Deliberately not a full dump
 /// -- a diverging entry can hold thousands of points, and an assertion message
 /// nobody reads to the end is the tally mark this replaces.
-func recomputeDigest(_ ps: BoolPolygonSet) -> String {
+func recomputeDigest(_ leaves: [Leaf]) -> String {
+    let ps = leaves.flatMap(\.outline.anchors)
     if ps.isEmpty { return "empty (0 rings)" }
     var minX = Double.infinity, minY = Double.infinity
     var maxX = -Double.infinity, maxY = -Double.infinity
@@ -981,7 +866,7 @@ private final class RecomputeCacheBox {
     /// not identify a document state, only a document state WITHIN one model.
     var owner: UInt64? = nil
     var generation: UInt64 = 0
-    var entries: [RecomputeKey: RecomputeCacheEntry] = [:]
+    var entries: [String: RecomputeCacheEntry] = [:]
 }
 
 private let recomputeCacheThreadKey = "JasLib.RecomputeCache"
@@ -1062,7 +947,7 @@ func setRecomputeCacheEpoch(owner: UInt64, generation: UInt64) {
 /// True iff `elem`'s OWNED subtree contains a reference anywhere — the purity
 /// test deciding whether a target's geometry may be cached. Recurses group /
 /// layer children and compound-shape operands (every containment edge
-/// `elementToPolygonSetWith` itself descends). A reference reached by-id is NOT
+/// ``leaves(_:_:_:_:)`` itself descends). A reference reached by-id is NOT
 /// part of the owned subtree, so this detects a reference at its own node, it
 /// never follows one. Mirrors Rust `subtree_has_reference`.
 func subtreeHasReference(_ elem: Element) -> Bool {
@@ -1082,22 +967,7 @@ func subtreeHasReference(_ elem: Element) -> Bool {
     }
 }
 
-/// Exact polygon-set equality (a `BoolRing` is `[(Double, Double)]`; tuples are
-/// not `Equatable`, so compare element-wise). Used only by the gate, where
-/// cached and fresh are computed by the same function on the same input, so the
-/// comparison is bit-exact.
-func boolPolygonSetsEqual(_ a: BoolPolygonSet, _ b: BoolPolygonSet) -> Bool {
-    guard a.count == b.count else { return false }
-    for (ra, rb) in zip(a, b) {
-        guard ra.count == rb.count else { return false }
-        for (pa, pb) in zip(ra, rb) {
-            if pa.0 != pb.0 || pa.1 != pb.1 { return false }
-        }
-    }
-    return true
-}
-
-/// Obtain the resolved target's UNTRANSFORMED geometry via the recompute cache.
+/// Obtain the resolved target's geometry via the recompute cache.
 /// Caches only pure-geometry targets (no nested reference); ref-containing
 /// targets are evaluated fresh every time (recorded `.hasRefs`). The
 /// per-reference instance transform is applied by the caller AFTER this returns.
@@ -1107,9 +977,9 @@ func boolPolygonSetsEqual(_ a: BoolPolygonSet, _ b: BoolPolygonSet) -> Bool {
 /// the `assert` autoclosure, so it runs only in debug (the whole test suite
 /// runs in debug); zero release-build cost.
 func cachedTargetGeometry(
-    targetId: String, target: Element, precision: Double,
+    targetId: String, target: Element,
     resolver: ElementResolver, visiting: inout VisitSet
-) -> BoolPolygonSet {
+) -> [Leaf] {
     let box = recomputeCacheBox()
 
     // NO DECLARED EPOCH, NO CACHE. `owner == nil` means nobody has said WHICH
@@ -1146,12 +1016,10 @@ func cachedTargetGeometry(
     // as the CLEARING trigger -- it drops the box on an edit -- but it is no
     // longer what authorises a hit.
     guard resolver.evaluationIdentity != 0, box.owner != nil else {
-        return elementToPolygonSetWith(
-            target, precision: precision, resolver: resolver, visiting: &visiting)
+        return leaves(target, nil, resolver, &visiting)
     }
 
-    let key = RecomputeKey(id: targetId, precisionBits: precision.bitPattern)
-    switch box.entries[key] {
+    switch box.entries[targetId] {
     case .pure(let geom, let identity) where identity == resolver.evaluationIdentity:
         // WHY `#if DEBUG` RATHER THAN THE BARE `assert` AUTOCLOSURE THIS USED
         // TO BE: `assert(_:_:)` autocloses its MESSAGE as well as its
@@ -1168,14 +1036,12 @@ func cachedTargetGeometry(
         #if DEBUG
         do {
             var freshVisit = VisitSet()
-            let fresh = elementToPolygonSetWith(
-                target, precision: precision, resolver: resolver, visiting: &freshVisit)
+            let fresh = leaves(target, nil, resolver, &freshVisit)
             assert(
-                boolPolygonSetsEqual(geom, fresh),
+                geom == fresh,
                 """
                 reference geometry recompute cache diverged from fresh eval
                   targetId   = \(targetId)
-                  precision  = \(precision)
                   epoch      = (owner: \(box.owner.map(String.init) ?? "nil"), \
                 generation: \(box.generation))
                   entries    = \(box.entries.count) in this thread's box
@@ -1192,33 +1058,30 @@ func cachedTargetGeometry(
         #endif
         return geom
     case .pure:
-        // An entry for this (id, precision) exists but was computed for a
+        // An entry for this id exists but was computed for a
         // DIFFERENT document state. This is the case the thread epoch could not
         // see, because it is not a property of the thread. Evaluate fresh and
         // leave the incumbent alone: two live document states sharing an id is
         // ordinary, and evicting on every alternation would make the cache
         // worse than none.
-        return elementToPolygonSetWith(
-            target, precision: precision, resolver: resolver, visiting: &visiting)
+        return leaves(target, nil, resolver, &visiting)
     case .hasRefs:
         // Target contains a nested reference: never serve cached geometry.
-        return elementToPolygonSetWith(
-            target, precision: precision, resolver: resolver, visiting: &visiting)
+        return leaves(target, nil, resolver, &visiting)
     case nil:
         // Cache miss: evaluate fresh, then record by purity.
-        let fresh = elementToPolygonSetWith(
-            target, precision: precision, resolver: resolver, visiting: &visiting)
-        box.entries[key] = subtreeHasReference(target)
+        let fresh = leaves(target, nil, resolver, &visiting)
+        box.entries[targetId] = subtreeHasReference(target)
             ? .hasRefs
             : .pure(fresh, identity: resolver.evaluationIdentity)
         return fresh
     }
 }
 
-/// Test/introspection: the cache state for `(targetId, precision)`, or `nil`
+/// Test/introspection: the cache state for a target, or `nil`
 /// if no entry exists.
-func recomputeCacheStateForTest(_ targetId: String, _ precision: Double) -> RecomputeCacheState? {
-    switch recomputeCacheBox().entries[RecomputeKey(id: targetId, precisionBits: precision.bitPattern)] {
+func recomputeCacheStateForTest(_ targetId: String) -> RecomputeCacheState? {
+    switch recomputeCacheBox().entries[targetId] {
     case .pure: return .pure
     case .hasRefs: return .hasRefs
     case nil: return nil
@@ -1234,73 +1097,125 @@ func clearRecomputeCacheForTest() {
     box.generation = 0
 }
 
-// MARK: - Geometry helpers
+// MARK: - From an element to its outline (LIVE.md, the section of that name)
 
-/// Flatten a document element into a polygon set suitable for the
-/// boolean algorithm. See BOOLEAN.md § Geometry and precision.
-///
-/// Convenience wrapper that resolves no references; see
-/// ``elementToPolygonSetWith`` for the resolver-aware form. Existing call
-/// sites that pass no resolver are behavior-identical.
-public func elementToPolygonSet(_ elem: Element, precision: Double) -> BoolPolygonSet {
+/// The area of an element where it is seen, as rings of corners that are read
+/// even-odd: for tests that ask which points it holds.
+func elementToPolygonSet(_ elem: Element) -> BoolPolygonSet {
     var visiting = VisitSet()
-    return elementToPolygonSetWith(elem, precision: precision, resolver: NullResolver(), visiting: &visiting)
+    let o = unitedLeaves(leaves(elem, nil, NullResolver(), &visiting))
+    return outlineRegion([[o]], { $0[0] }, .all).outline.corners(1e-3)
 }
 
-/// Whether the elements' own points can be compared as they stand: every leaf
-/// wears the same transform, and no container adds one of its own.
-///
-/// Then an operation may work on the points as stored (``leavesPolygonSet``)
-/// and its product wears that one transform. Mirrors Rust `wear_one_frame`.
-func wearOneFrame(_ elems: [Element]) -> Bool {
-    var worn: Transform??
-    func agrees(_ e: Element) -> Bool {
-        let t = e.transform
-        switch e {
-        case .group(let g): return t == nil && g.children.allSatisfy(agrees)
-        case .layer(let l): return t == nil && l.children.allSatisfy(agrees)
-        default:
-            guard let first = worn else { worn = .some(t); return true }
-            return first == t
-        }
+/// One shape without members, and its outline where the asker sees it.
+struct Leaf: Equatable {
+    var elem: Element
+    /// Everything between the leaf's own numbers and the asker's. nil when
+    /// neither the leaf nor anything around it has a transform.
+    var frame: Transform?
+    var outline: Outline
+
+    func under(_ t: Transform) -> Leaf {
+        Leaf(elem: elem, frame: composedFrames(t, frame), outline: outline.mapped(t))
     }
-    return elems.allSatisfy(agrees)
 }
 
-/// The region of an element's leaves in the one frame they all wear
-/// (``wearOneFrame``): no transform is applied at any depth. Mirrors Rust
-/// `leaves_polygon_set`.
-func leavesPolygonSet(_ elem: Element, precision: Double) -> BoolPolygonSet {
-    let children: [Element]
+/// `outer` around `inner`; nil is no transform at all. Mirrors Rust `composed`.
+func composedFrames(_ outer: Transform?, _ inner: Transform?) -> Transform? {
+    if let o = outer, let i = inner { return o.multiply(i) }
+    return outer ?? inner
+}
+
+/// The leaves of an element that have an outline, in their order, each under
+/// its own transform and those around it, and under `over`.
+func leaves(
+    _ elem: Element, _ over: Transform?, _ resolver: ElementResolver, _ visiting: inout VisitSet
+) -> [Leaf] {
+    let frame = composedFrames(over, elem.transform)
     switch elem {
-    case .group(let g): children = g.children
-    case .layer(let l): children = l.children
-    default: return elementToPolygonSet(elem, precision: precision)
-    }
-    guard let first = children.first else { return [] }
-    return children.dropFirst().reduce(leavesPolygonSet(first, precision: precision)) {
-        booleanUnion($0, leavesPolygonSet($1, precision: precision))
+    case .group(let g):
+        return g.children.flatMap { leaves($0, frame, resolver, &visiting) }
+    case .layer(let l):
+        return l.children.flatMap { leaves($0, frame, resolver, &visiting) }
+    case .live(.reference(let r)):
+        let found = r.shownLeaves(resolver, &visiting)
+        guard let t = frame else { return found }
+        return found.map { $0.under(t) }
+    case .live(.transformed(let t)):
+        return leaves(t.child, composedFrames(frame, t.matrix), resolver, &visiting)
+    default:
+        let own = outlineOfLeaf(elem, resolver, &visiting)
+        let outline = frame.map(own.mapped) ?? own
+        // What holds a number that is not finite has no area.
+        if outline.isEmpty || !outline.isFinite { return [] }
+        return [Leaf(elem: elem, frame: frame, outline: outline)]
     }
 }
 
-/// ``elementToPlacedPolygonSetWith``, resolving no references.
-func elementToPlacedPolygonSet(_ elem: Element, precision: Double) -> BoolPolygonSet {
-    var visiting = VisitSet()
-    return elementToPlacedPolygonSetWith(elem, precision: precision, resolver: NullResolver(), visiting: &visiting)
+/// The outline of an element without members, in its own coordinates.
+private func outlineOfLeaf(
+    _ elem: Element, _ resolver: ElementResolver, _ visiting: inout VisitSet
+) -> Outline {
+    switch elem {
+    // With one of the radii 0 the corners are square, and are anchors.
+    case .rect(let r) where !(r.rx > 0.0 && r.ry > 0.0):
+        return Outline(points: [(r.x, r.y), (r.x + r.width, r.y), (r.x + r.width, r.y + r.height), (r.x, r.y + r.height)],
+                       rule: .nonzero)
+    case .rect(let r): return Outline(path: rectGeometryPathCommands(r), rule: .nonzero)
+    case .polygon(let p): return Outline(points: p.points, rule: .nonzero)
+    case .polyline(let p): return Outline(points: p.points, rule: .nonzero)
+    case .ellipse(let e): return ellipseOutline(e.cx, e.cy, e.rx, e.ry)
+    case .path(let p): return Outline(path: p.d, rule: BoolFillRule(p.fillRule))
+    // The letters are no outline; the line under them is, for a compound.
+    case .textPath(let tp): return Outline(path: tp.d, rule: .evenodd)
+    case .live(let v): return v.outlineWith(resolver, &visiting)
+    case .line, .text, .group, .layer: return Outline()
+    }
 }
 
-/// The element's region where its PARENT sees it: its own region carried
-/// through its transform.
-///
-/// ``elementToPolygonSet`` answers in the element's own coordinates, where two
-/// elements wearing different transforms cannot be compared. Mirrors Rust
-/// `element_to_placed_polygon_set_with`.
-func elementToPlacedPolygonSetWith(
-    _ elem: Element, precision: Double, resolver: ElementResolver, visiting: inout VisitSet
-) -> BoolPolygonSet {
-    let rings = elementToPolygonSetWith(elem, precision: precision, resolver: resolver, visiting: &visiting)
-    guard let t = elem.transform else { return rings }
-    return mapPolygonSet(rings, t)
+/// Four curves between the top, right, bottom and left of an ellipse.
+private func ellipseOutline(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) -> Outline {
+    guard rx > 0.0 && ry > 0.0 else { return Outline() }
+    let (kx, ky) = (rx * ellipseKappa, ry * ellipseKappa)
+    let top: Pt = (cx, cy - ry), right: Pt = (cx + rx, cy), bottom: Pt = (cx, cy + ry), left: Pt = (cx - rx, cy)
+    return .nonZero([[
+        .curve(top, (cx + kx, top.1), (right.0, cy - ky), right),
+        .curve(right, (right.0, cy + ky), (cx + kx, bottom.1), bottom),
+        .curve(bottom, (cx - kx, bottom.1), (left.0, cy + ky), left),
+        .curve(left, (left.0, cy - ky), (cx - kx, top.1), top),
+    ]])
+}
+
+/// Leaves as one area: one alone keeps its outline and its rule. Mirrors Rust
+/// `united`.
+func unitedLeaves(_ leaves: [Leaf]) -> Outline {
+    switch leaves.count {
+    case 0: return Outline()
+    case 1: return leaves[0].outline
+    default: return outlineRegion(leaves.map { [$0.outline] }, { $0.contains(true) }, .all).outline
+    }
+}
+
+/// What a compound shape makes of its operands, all at once (LIVE.md, the
+/// table of *Compound shapes*), and the same as an outline that is read
+/// even-odd. One operand gives itself; none gives nothing.
+func applyOperation(_ op: CompoundOperation, _ operands: [[Leaf]]) -> (ResultRegion, Outline) {
+    let outlines = operands.map { $0.map(\.outline) }
+    func any(_ c: [Bool]) -> Bool { c.contains(true) }
+    let region: ResultRegion
+    switch op {
+    case .union: region = outlineRegion(outlines, any, .all)
+    case .intersection: region = outlineRegion(outlines, { !$0.contains(false) }, .all)
+    case .exclude: region = outlineRegion(outlines, { $0.filter { $0 }.count % 2 == 1 }, .all)
+    case .subtractFront where operands.count < 2: region = outlineRegion(outlines, any, .all)
+    case .subtractFront: region = outlineRegion(outlines, { any(Array($0.dropLast())) && !$0[$0.count - 1] }, .all)
+    }
+    // One that is there alone stays as it was drawn, from its first point.
+    let there = outlines.enumerated().flatMap { i, o in o.enumerated().map { (i, $0.offset, $0.element) } }
+    if there.count == 1, region.isLeaf(there[0].0, there[0].1, there[0].2) {
+        return (region, .evenOdd(there[0].2.rings))
+    }
+    return (region, region.outline)
 }
 
 /// What a compound shape's saved form means. 1: MAKE could copy its operands'
@@ -1323,183 +1238,6 @@ func withoutCarriedTransform(_ worn: Transform?, operandsWorn: [Transform?]) -> 
     if w == front { return nil }
     guard let back = front.inverse(), operandsWorn.allSatisfy({ $0 == front }) else { return worn }
     return w.multiply(back)
-}
-
-/// Every point of every ring through `t`.
-func mapPolygonSet(_ rings: BoolPolygonSet, _ t: Transform) -> BoolPolygonSet {
-    rings.map { ring in ring.map { t.applyPoint($0.0, $0.1) } }
-}
-
-/// A container's region: the UNION of its members' regions, each through the
-/// member's own transform (spec's S4 §1; BOOLEAN.md "Groups"; rows 346 and
-/// 512). Mirrors Rust `union_of_members`. This used
-/// to CONCATENATE the members' rings, and a bare polygon set is read even-odd,
-/// so two overlapping members CANCELLED: a group {[0,100], [50,150]} read with
-/// [50,100] uncovered, and every boolean, compound shape, reference or
-/// transform over it inherited the hole. Folding `booleanUnion` reads each
-/// member even-odd (the bare-set convention) and returns canonical rings.
-///
-/// The fold starts from the FIRST member's own set, so an empty container is
-/// empty and a one-member container is exactly its member's rings, unchanged
-/// (the container-seeded relation wraps one leaf and compares results).
-private func unionOfMembers(
-    _ children: [Element], precision: Double, resolver: ElementResolver, visiting: inout VisitSet
-) -> BoolPolygonSet {
-    guard let first = children.first else { return [] }
-    var acc = elementToPlacedPolygonSetWith(first, precision: precision, resolver: resolver, visiting: &visiting)
-    for child in children.dropFirst() {
-        let s = elementToPlacedPolygonSetWith(child, precision: precision, resolver: resolver, visiting: &visiting)
-        acc = booleanUnion(acc, s)
-    }
-    return acc
-}
-
-/// Resolver-aware flattening. Identical to ``elementToPolygonSet`` except
-/// that by-id references resolve through `resolver`, with `visiting`
-/// breaking cycles. Mirrors Rust `element_to_polygon_set_with`.
-public func elementToPolygonSetWith(
-    _ elem: Element, precision: Double, resolver: ElementResolver, visiting: inout VisitSet
-) -> BoolPolygonSet {
-    switch elem {
-    case .rect(let r):
-        return [[
-            (r.x, r.y),
-            (r.x + r.width, r.y),
-            (r.x + r.width, r.y + r.height),
-            (r.x, r.y + r.height),
-        ]]
-    case .polygon(let p):
-        return p.points.isEmpty ? [] : [p.points]
-    case .polyline(let p):
-        // Implicitly closed for even-odd fill.
-        return p.points.isEmpty ? [] : [p.points]
-    case .ellipse(let e):
-        return [ellipseToRing(cx: e.cx, cy: e.cy, rx: e.rx, ry: e.ry, precision: precision)]
-    case .group(let g):
-        return unionOfMembers(g.children, precision: precision, resolver: resolver, visiting: &visiting)
-    case .layer(let l):
-        return unionOfMembers(l.children, precision: precision, resolver: resolver, visiting: &visiting)
-    case .live(let v):
-        switch v {
-        case .compoundShape(let cs):
-            return cs.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting)
-        case .reference(let r):
-            return r.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting)
-        case .recorded(let rec):
-            return rec.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting)
-        case .generated(let gen):
-            return gen.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting)
-        case .transformed(let t):
-            return t.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting)
-        }
-    // THE CARRIED RULE CROSSES HERE (transcripts/BOOLEAN.md, "Fill
-    // rule: the polygon set carries it"). A path's subpaths are only a
-    // region once a fill rule reads them, and the element says which —
-    // so hand the declared rule to the algorithm layer and let
-    // boolCanonicalize spend it. Dropping it and letting the sweep's
-    // bare even-odd convention take over would make this boundary LIE:
-    // a document declaring fill-rule="nonzero" would come back from a
-    // boolean op with a hole cut into it that the artist never drew.
-    //
-    // Cost: canonicalization is the same O(E^2) scan the boolean
-    // pipeline already pays on every operand, so this is a
-    // constant-factor addition, and it is idempotent — its output is
-    // canonical, so the downstream pass is a pure pass-through.
-    case .path(let p):
-        return boolCanonicalize(BoolRuledPolygonSet(
-            flattenPathToRings(p.d), rule: BoolFillRule(p.fillRule)))
-    case .textPath(let tp):
-        // No fill rule to carry: a TextPath's `d` is a baseline, not a
-        // filled region, so the bare even-odd reading is all it means.
-        return flattenPathToRings(tp.d)
-    case .line, .text:
-        // Line has zero area; Text glyph flattening is deferred.
-        return []
-    }
-}
-
-/// Dispatch a boolean operation across an arbitrary number of operands.
-public func applyOperation(
-    _ op: CompoundOperation, _ operandSets: [BoolPolygonSet]
-) -> BoolPolygonSet {
-    guard !operandSets.isEmpty else { return [] }
-    switch op {
-    case .union:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanUnion(acc, b)
-        }
-    case .intersection:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanIntersect(acc, b)
-        }
-    case .subtractFront:
-        if operandSets.count < 2 { return operandSets[0] }
-        let cutter = operandSets.last!
-        let survivors = operandSets.dropLast()
-        return survivors.reduce([]) { acc, s in
-            booleanUnion(acc, booleanSubtract(s, cutter))
-        }
-    case .exclude:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanExclude(acc, b)
-        }
-    }
-}
-
-/// Tight bounding box of a polygon set. Returns (0, 0, 0, 0) for empty.
-public func boundsOfPolygonSet(_ ps: BoolPolygonSet) -> BBox {
-    var minX = Double.infinity, minY = Double.infinity
-    var maxX = -Double.infinity, maxY = -Double.infinity
-    for ring in ps {
-        for (x, y) in ring {
-            if x < minX { minX = x }
-            if y < minY { minY = y }
-            if x > maxX { maxX = x }
-            if y > maxY { maxY = y }
-        }
-    }
-    guard minX.isFinite else { return (0, 0, 0, 0) }
-    return (minX, minY, maxX - minX, maxY - minY)
-}
-
-// MARK: - Internal ring samplers
-
-/// Segment count for sampling a circular / elliptical ring.
-///
-/// Internal rather than private so `R9NaNLeaksThroughGuardTests` can hold it to
-/// its Rust twin (`geometry/live.rs segments_for_arc`).
-///
-/// `isFinite` is part of the guard, not decoration: the two ports' guards were
-/// NOT mirror images before. `radius > 0` is FALSE for NaN so this port fell
-/// back to 32, while Rust's `radius <= 0.0` is ALSO false for NaN so it fell
-/// through and landed on 8 — a display-list divergence with no crash on either
-/// side. An infinite radius trapped here and produced a usize::MAX-length point
-/// vector there. A non-finite radius is not a circle, so both ports now take the
-/// same fallback they take for a non-positive one. Risk R9.
-func segmentsForArc(radius: Double, precision: Double) -> Int {
-    guard radius > 0, radius.isFinite, precision > 0, precision.isFinite else {
-        return 32
-    }
-    let n = Double.pi * (radius / (2.0 * precision)).squareRoot()
-    // saturatingInt: the guard above admits a finite radius over a tiny
-    // precision, whose quotient can still overflow to infinity (risk R9).
-    return max(8, saturatingInt(n.rounded(.up)))
-}
-
-private func circleToRing(cx: Double, cy: Double, r: Double, precision: Double) -> BoolRing {
-    let n = segmentsForArc(radius: r, precision: precision)
-    return (0..<n).map { i in
-        let theta = 2.0 * Double.pi * Double(i) / Double(n)
-        return (cx + r * cos(theta), cy + r * sin(theta))
-    }
-}
-
-private func ellipseToRing(cx: Double, cy: Double, rx: Double, ry: Double, precision: Double) -> BoolRing {
-    let n = segmentsForArc(radius: max(rx, ry), precision: precision)
-    return (0..<n).map { i in
-        let theta = 2.0 * Double.pi * Double(i) / Double(n)
-        return (cx + rx * cos(theta), cy + ry * sin(theta))
-    }
 }
 
 /// The rings a boolean reads: the flattened points of each piece of `d`
@@ -1596,12 +1334,10 @@ public struct GeneratedElem: Equatable {
     /// ring. An unknown concept, or a generator that does not produce a point
     /// list, yields an empty set — never a trap. Mirrors Rust
     /// `GeneratedElem::evaluate_with`.
-    public func evaluateWith(
-        precision: Double, resolver: ElementResolver, visiting: inout VisitSet
-    ) -> BoolPolygonSet {
-        guard let def = resolver.resolveConcept(conceptId) else { return [] }
+    func evaluateWith(_ resolver: ElementResolver, _ visiting: inout VisitSet) -> Outline {
+        guard let def = resolver.resolveConcept(conceptId) else { return Outline() }
         let result = evaluate(def.generator, context: ["param": params])
-        guard case .list(let items) = result else { return [] }
+        guard case .list(let items) = result else { return Outline() }
         var ring: [(Double, Double)] = []
         for item in items {
             guard let coords = item.value as? [Any], coords.count == 2,
@@ -1610,7 +1346,7 @@ public struct GeneratedElem: Equatable {
             }
             ring.append((x, y))
         }
-        return ring.count < 2 ? [] : [ring]
+        return Outline(points: ring, rule: .evenodd)
     }
 }
 
@@ -1688,14 +1424,8 @@ public struct TransformedElem: Equatable {
     }
 
     /// The child's region, mapped into the wrapper's coordinates.
-    public func evaluateWith(
-        precision: Double,
-        resolver: ElementResolver,
-        visiting: inout VisitSet
-    ) -> BoolPolygonSet {
-        let local = elementToPolygonSetWith(child, precision: precision,
-                                            resolver: resolver, visiting: &visiting)
-        return transformPolygonSet(local, childToWrapper)
+    func evaluateWith(_ resolver: ElementResolver, _ visiting: inout VisitSet) -> Outline {
+        unitedLeaves(leaves(child, matrix, resolver, &visiting))
     }
 
     /// The child's bounds, boxed through its own transform and then the matrix.
@@ -1888,6 +1618,17 @@ public enum LiveVariant: Equatable {
         case .generated(let gen): return gen.dependencies
         // The child is OWNED, so it is no by-id edge.
         case .transformed: return []
+        }
+    }
+
+    /// The outline of what the element shows, in its own coordinates.
+    func outlineWith(_ resolver: ElementResolver, _ visiting: inout VisitSet) -> Outline {
+        switch self {
+        case .compoundShape(let cs): return cs.evaluateWith(resolver, &visiting)
+        case .reference(let r): return r.evaluateWith(resolver, &visiting)
+        case .recorded(let rec): return rec.evaluateWith(resolver, &visiting)
+        case .generated(let gen): return gen.evaluateWith(resolver, &visiting)
+        case .transformed(let t): return t.evaluateWith(resolver, &visiting)
         }
     }
 

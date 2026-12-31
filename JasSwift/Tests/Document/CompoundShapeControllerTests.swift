@@ -240,7 +240,9 @@ private func disjointRects() -> Model {
             Controller(model: m).applyDestructiveBoolean(op)
             #expect(topChildrenCount(m) == 2, "\(op)")
             guard topChildrenCount(m) == 2 else { continue }
-            if case .polygon = m.document.layers[0].children[0] {} else { Issue.record("\(op): the back one is cut") }
+            // The circle takes a bite out of the back one; a line, which
+            // encloses nothing, takes nothing.
+            #expect((m.document.layers[0].children[0] == rectAt(0, 0)) == (front == line), "\(op): the back one")
             #expect(m.document.layers[0].children[1] == front, "\(op)")
             #expect(m.document.selection.count == 2, "\(op): both stay selected")
         }
@@ -321,18 +323,6 @@ private func firstChildCompoundOp(_ m: Model) -> CompoundOperation? {
 }
 
 // MARK: - BooleanOptions / Repeat
-
-@Test func collapseCollinearDropsMidpoint() {
-    let ring: [(Double, Double)] = [(0, 0), (5, 0), (10, 0), (10, 10), (0, 10)]
-    let collapsed = collapseCollinearPoints(ring, tolerance: 0.01)
-    #expect(collapsed.count == 4)
-}
-
-@Test func collapsePreservesTriangleCorners() {
-    let ring: [(Double, Double)] = [(0, 0), (10, 0), (5, 10)]
-    let collapsed = collapseCollinearPoints(ring, tolerance: 0.01)
-    #expect(collapsed.count == 3)
-}
 
 /// Twin of Rust's `destructive_remove_redundant_points_collapses_collinear`,
 /// with the same exact counts. `twoOverlapping()` is two rects overlapping in

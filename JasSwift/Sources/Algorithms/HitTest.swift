@@ -336,7 +336,7 @@ private func elementIntersectsRectLocal(_ elem: Element,
     case .live(.transformed(let t)):
         guard let inv = t.matrix.inverse() else {
             if t.scaleStrokes { return false }
-            guard let (mapped, res) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return false }
+            guard let (mapped, res) = drawnKept(t, resolver) else { return false }
             return elementIntersectsRectWith(mapped, rx, ry, rw, rh, res)
         }
         let corners = [
@@ -486,7 +486,7 @@ private func elementIntersectsPolygonLocal(_ elem: Element, _ poly: [(Double, Do
     case .live(.transformed(let t)):
         guard let inv = t.matrix.inverse() else {
             if t.scaleStrokes { return false }
-            guard let (mapped, res) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return false }
+            guard let (mapped, res) = drawnKept(t, resolver) else { return false }
             return elementIntersectsPolygonWith(mapped, poly, res)
         }
         let childPoly = poly.map { inv.applyPoint($0.0, $0.1) }

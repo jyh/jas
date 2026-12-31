@@ -9,7 +9,7 @@ import Testing
 
 @Test func everyMenuModelVerbRunsItsYaml() {
     #expect(MenuActions.yamlVerbs == ["unlock_all", "hide_selection", "show_all", "lock", "select_all",
-                                      "group", "ungroup", "ungroup_all", "make_instance", "promote_to_concept",
+                                      "group", "ungroup", "ungroup_all", "simplify", "make_instance", "promote_to_concept",
                                       "undo", "redo"])
 }
 
@@ -116,4 +116,38 @@ import Testing
     model.undo()
     #expect(kids()[0].name == nil, "the rename is one undo step")
     #expect(kids()[1].isLocked, "and only the rename")
+}
+
+/// Simplify in the Object menu: a polygon of many short sides comes back with
+/// curves, as one undo step; none when there is nothing to redraw (EDITING.md).
+/// Rust `simplify_in_the_object_menu_is_one_step`.
+@Test func simplifyInTheObjectMenuIsOneStep() {
+    let round = (0..<40).map { i -> (Double, Double) in
+        let a = Double(i) * Double.pi / 20.0
+        return (100.0 + 50.0 * cos(a), 100.0 + 50.0 * sin(a))
+    }
+    let red = Fill(color: Color(r: 1, g: 0, b: 0))
+    let square = Element.rect(Rect(x: 0, y: 0, width: 9, height: 9))
+    let model = Model()
+    model.setDocumentForTest(Document(layers: [Layer(children: [
+        .polygon(Polygon(points: round, fill: red)), square])]))
+    LayersPanel.dispatchYamlAction("select_all", model: model)
+    LayersPanel.dispatchYamlAction("simplify", model: model)
+    guard case .path(let p) = model.document.layers[0].children[0] else {
+        Issue.record("\(model.document.layers[0].children[0])")
+        return
+    }
+    #expect(p.d.count < 12, "\(p.d)")
+    #expect(model.document.layers[0].children[1] == square, "all else stays")
+    model.undo()
+    guard case .polygon = model.document.layers[0].children[0] else {
+        Issue.record("one undo brings the polygon back")
+        return
+    }
+    #expect(!model.canUndo)
+    // Nothing to redraw: no step.
+    model.setDocumentForTest(Document(layers: [Layer(children: [square])]))
+    LayersPanel.dispatchYamlAction("select_all", model: model)
+    LayersPanel.dispatchYamlAction("simplify", model: model)
+    #expect(!model.canUndo)
 }

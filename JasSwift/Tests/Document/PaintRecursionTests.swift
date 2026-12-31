@@ -328,7 +328,7 @@ struct BooleanContainerPaintTests {
 ///
 /// and at any depth, the whole chain multiplies.
 ///
-/// THE HONEST LIMIT, recorded here and in `booleanComposedOpacity` so nobody
+/// THE HONEST LIMIT, recorded here so nobody
 /// rediscovers it as a bug: where a group holds SEVERAL members at DIFFERENT
 /// opacities, NO rule preserves appearance — flattening N differently
 /// transparent shapes into one path is lossy by nature. Composition is EXACT
@@ -337,7 +337,7 @@ struct BooleanContainerPaintTests {
 /// surprising, chosen to be exact exactly where an artist will notice.
 ///
 /// BLEND MODE IS **OPEN** and deliberately untested here: opacities multiply,
-/// blend modes do not compose at all. See `booleanMergedCommon`.
+/// blend modes do not compose at all.
 @Suite("Boolean opacity composes down the container chain")
 struct BooleanContainerOpacityTests {
 
@@ -417,28 +417,12 @@ struct BooleanContainerOpacityTests {
         #expect(abs(got - 0.2) < 1e-9, "0.5 × 0.8 × 0.5 = 0.2, got \(got)")
     }
 
-    /// DEGENERATE — an EMPTY container reaches no leaf, so there is nothing to
-    /// compose with and its own opacity is the whole story. Pinned directly
-    /// rather than through an op because an empty operand contributes no
-    /// geometry, so the arm would have nothing to assert on. The second
-    /// expectation pins that the two resolvers AGREE about "no leaf reached" —
-    /// `booleanPaintSource` answers with the container itself, and a walk that
-    /// disagreed would compose an opacity onto paint from somewhere else.
-    @Test func anEmptyContainerComposesWithNothing() {
-        let empty = Element.group(Group(children: [], opacity: 0.5))
-        #expect(booleanComposedOpacity(empty) == 0.5,
-                "nothing to inherit is the honest answer; got \(booleanComposedOpacity(empty))")
-        #expect(booleanPaintSource(empty) == empty,
-                "and the paint resolver answers with the container too")
-    }
-
     /// ANTI-REGRESSION: composition is the IDENTITY on a leaf operand, so no
     /// existing non-container behaviour moves. A bare 0.8 rect still unions to
     /// 0.8 — and that it is not 1.0 is what makes the whole suite non-vacuous.
     @Test func aLeafOperandIsUntouchedByComposition() {
         let got = opacityAfter("union", front: leaf(50, Self.blue, 0.8))
         #expect(abs(got - 0.8) < 1e-9, "a leaf keeps its own opacity; got \(got)")
-        #expect(booleanComposedOpacity(leaf(50, Self.blue, 0.8)) == 0.8)
     }
 
     /// The 1→1 SURVIVOR arms resolve per-operand, so a grouped SURVIVOR

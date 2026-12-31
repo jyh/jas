@@ -3550,26 +3550,30 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
         "subtract_front", "subtract_back", "crop",
         "divide", "trim", "merge",
     ]
+    // The two Boolean Options, as the store holds them (`state.boolean_*`,
+    // seeded from the bundle).
     func booleanOptionsFromStore(_ store: StateStore) -> BooleanOptions {
-        let def = BooleanOptions()
-        let precision = jsonNumber(store.get("boolean_precision")) ?? def.precision
-        let rrp = jsonBool(store.get("boolean_remove_redundant_points")) ?? def.removeRedundantPoints
-        let drup = jsonBool(store.get("boolean_divide_remove_unpainted")) ?? def.divideRemoveUnpainted
-        return BooleanOptions(precision: precision,
-                              removeRedundantPoints: rrp,
-                              divideRemoveUnpainted: drup)
+        BooleanOptions(
+            removeRedundantPoints: jsonBool(store.get("boolean_remove_redundant_points")) ?? false,
+            divideRemoveUnpainted: jsonBool(store.get("boolean_divide_remove_unpainted")) ?? false)
+    }
+    // What was left out is told in a notice (DIALOGS.md, *Notices*); its words
+    // are in workspace/dialogs/boolean_left_out_notice.yaml.
+    func tell(_ told: BooleanTold?) {
+        guard let told else { return }
+        openToolDialog((id: "boolean_left_out_notice", params: told.params), model: model)
     }
     for op in booleanOps {
         effects["boolean_\(op)"] = { _, _, store in
             let opts = booleanOptionsFromStore(store)
-            Controller(model: model).applyDestructiveBoolean(op, options: opts)
+            tell(Controller(model: model).applyDestructiveBoolean(op, options: opts))
             return nil
         }
     }
     // Boolean panel compound-shape menu actions (also dispatched by
     // the hamburger menu path, but yaml-driven menu items route here).
     effects["make_compound_shape"] = { _, _, _ in
-        Controller(model: model).makeCompoundShape()
+        tell(Controller(model: model).makeCompoundShape())
         return nil
     }
     effects["release_compound_shape"] = { _, _, _ in
@@ -3591,7 +3595,7 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
     let compoundOps = ["union", "subtract_front", "intersection", "exclude"]
     for op in compoundOps {
         effects["boolean_\(op)_compound"] = { _, _, _ in
-            Controller(model: model).applyCompoundCreation(op)
+            tell(Controller(model: model).applyCompoundCreation(op))
             return nil
         }
     }
@@ -3601,7 +3605,7 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
     effects["repeat_boolean_operation"] = { _, _, store in
         let last = store.get("last_boolean_op") as? String
         let opts = booleanOptionsFromStore(store)
-        Controller(model: model).applyRepeatBooleanOperation(last, options: opts)
+        tell(Controller(model: model).applyRepeatBooleanOperation(last, options: opts))
         return nil
     }
     // Reset Panel clears last_op only (handled by the yaml `set`
