@@ -189,6 +189,8 @@ The smaller size is that of the letters, the widths, letter spacing, list marker
 
 - The line goes with its letters: up with a piece's `baseline_shift`, turned with a turned letter, along the widened spaces of a justified line. It does not run under the spaces at which a line wrapped, nor under an added hyphen.
 - **Its paint is that of whoever says it**: the piece's when the piece has a `text_decoration` of its own, else the text's, also under pieces of another colour.
+
+  > **Not so yet (bug 63).** When every piece has a `text_decoration` of its own, the file does not say the text's, and it comes back as `none`. That is seen when a piece gives up its own.
 - With a fill alone it is a plain bar in that fill. With a stroke it is a rectangle of that thickness, filled and stroked like a letter.
 - Underlines are painted before the letters of the text, lines through after them (in a moved text piece by piece).
 

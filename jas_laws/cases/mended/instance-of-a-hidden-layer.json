@@ -1,0 +1,107 @@
+{
+  "app": true,
+  "choice": 1006557,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 2,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "cut"
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "name": null,
+          "op": "wrap_in_layer",
+          "paths": [
+            [
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "create_reference",
+          "ref_id": "i8r",
+          "target_id": "i7t",
+          "target_path": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "hide_selection"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "app": true,
+  "steps": [
+    {
+      "k": "tool",
+      "tool": "blob_brush",
+      "events": [
+        {
+          "kind": "press",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "kind": "move",
+          "x": 8000.0,
+          "y": 2666.6666666666665,
+          "dragging": true
+        },
+        {
+          "kind": "release",
+          "x": 8000.0,
+          "y": 2666.6666666666665
+        }
+      ]
+    }
+  ],
+  "drawing": {
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "opacity": 1.0,
+            "transform": null,
+            "locked": false,
+            "visibility": "Preview"
+          },
+          "isolated_blending": false,
+          "knockout_group": false,
+          "color": null
+        }
+      }
+    ],
+    "symbols": [],
+    "selected_layer": 0,
+    "artboards": [
+      {
+        "id": "b",
+        "name": "b",
+        "x": 0,
+        "y": 0,
+        "width": 100,
+        "height": 100
+      }
+    ],
+    "selection": [],
+    "settings": []
+  },
+  "choice": 0
+}

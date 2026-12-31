@@ -1,0 +1,44 @@
+name: Laws
+
+# Random drawings and edits, held against what must always be true
+# (jas_laws/README.md). With every change the same 3,000 drawings, so that a
+# change which turns this red has done it. New drawings are for the night
+# (laws-night.yml).
+on:
+  push:
+    branches: [main]
+  # No `branches:` here: see test.yml on stacked pull requests.
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  laws:
+    name: Laws (fixed drawings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jas_laws
+      - name: Build
+        working-directory: jas_laws
+        run: cargo build --locked
+      - name: The laws' own tests
+        working-directory: jas_laws
+        run: cargo test --locked
+      - name: The fixed cases, then 3,000 drawings
+        working-directory: jas_laws
+        run: cargo run --locked -- change
+      - name: Say what broke
+        if: ${{ failure() }}
+        run: if [ -f jas_laws/found/REPORT.md ]; then cat jas_laws/found/REPORT.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: laws-found
+          path: jas_laws/found/
+          if-no-files-found: ignore

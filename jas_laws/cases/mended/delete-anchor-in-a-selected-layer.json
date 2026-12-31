@@ -1,0 +1,71 @@
+{
+  "app": true,
+  "choice": 1009663,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": false,
+          "kind": null,
+          "shift": false,
+          "x": 43.0,
+          "y": 100.0
+        }
+      ],
+      "k": "tool",
+      "tool": "blob_brush"
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": false,
+          "x": 41.0,
+          "y": 100.0
+        }
+      ],
+      "k": "tool",
+      "tool": "delete_anchor_point"
+    }
+  ]
+}

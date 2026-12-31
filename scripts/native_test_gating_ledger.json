@@ -40,6 +40,10 @@
     "and named so the next reader starts from a fact."
   ],
   "modules": {
+    "jas_dioxus/src/lib.rs::app_driver": {
+      "kind": "frontend",
+      "reason": "The web app without a window, driven by jas_laws/ (random drawings and edits). It is made of AppState and TabState, which only the web build has. It holds no tests; jas_laws/ turns the feature on in a native build, and so runs all of it natively in laws.yml."
+    },
     "jas_dioxus/src/lib.rs::canvas": {
       "kind": "frontend",
       "reason": "The Dioxus canvas component and its render loop. Draws through CanvasRenderingContext2d; there is no canvas in a --no-default-features build for it to draw on. Holds 65 tests, which are frontend tests by construction."

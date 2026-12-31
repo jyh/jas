@@ -1,0 +1,100 @@
+{
+  "app": true,
+  "choice": 6002149,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Path": {
+                "common": {
+                  "locked": false,
+                  "mask": {
+                    "clip": true,
+                    "invert": false,
+                    "subtree": {
+                      "Rect": {
+                        "common": {
+                          "id": "a",
+                          "locked": false,
+                          "opacity": 1.0,
+                          "visibility": "Preview"
+                        },
+                        "height": 0.0,
+                        "rx": 0.0,
+                        "ry": 0.0,
+                        "width": 0.0,
+                        "x": 0.0,
+                        "y": 0.0
+                      }
+                    }
+                  },
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "d": [
+                  {
+                    "MoveTo": {
+                      "x": 0.0,
+                      "y": 0.0
+                    }
+                  },
+                  {
+                    "LineTo": {
+                      "x": 1235.0,
+                      "y": 40.0
+                    }
+                  },
+                  {
+                    "QuadTo": {
+                      "x": 0.0,
+                      "x1": 0.0,
+                      "y": 0.0,
+                      "y1": 0.0
+                    }
+                  }
+                ],
+                "width_points": []
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": false,
+          "x": 1235.0,
+          "y": 40.0
+        },
+        {
+          "alt": false,
+          "kind": "release",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "path_eraser"
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+name: Laws, every night
+
+# Half an hour of drawings that nobody has tried (jas_laws/README.md). A red
+# night says that something was found: the artifact has the smallest drawing of
+# each and a text for an issue. It opens no issue, and it runs only by the clock
+# or by hand, never for a pull request, so it holds up nothing.
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How many minutes to look
+        default: "30"
+      seed:
+        description: The first seed (a new one if empty)
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  night:
+    name: Laws (new drawings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jas_laws
+      - name: Build
+        working-directory: jas_laws
+        run: cargo build --locked
+      - name: New drawings
+        working-directory: jas_laws
+        env:
+          MINUTES: ${{ inputs.minutes || '30' }}
+          SEED: ${{ inputs.seed }}
+        run: cargo run --locked -- night --minutes "$MINUTES" ${SEED:+--seed "$SEED"}
+      - name: Say what was found
+        if: ${{ failure() }}
+        run: if [ -f jas_laws/found/REPORT.md ]; then cat jas_laws/found/REPORT.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: laws-found
+          path: jas_laws/found/
+          if-no-files-found: ignore
+          retention-days: 90

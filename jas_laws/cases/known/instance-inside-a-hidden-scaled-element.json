@@ -1,0 +1,77 @@
+{
+  "app": true,
+  "choice": 102803,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Live": {
+                "child": {
+                  "Rect": {
+                    "common": {
+                      "locked": false,
+                      "opacity": 1.0,
+                      "visibility": "Preview"
+                    },
+                    "height": 0.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "width": 0.0,
+                    "x": 0.0,
+                    "y": 0.0
+                  }
+                },
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Invisible"
+                },
+                "kind": "transformed",
+                "matrix": {
+                  "a": 0.0,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 0.0,
+                  "e": 0.0,
+                  "f": 0.0
+                },
+                "scale_strokes": false
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "create_reference",
+          "ref_id": "i3r",
+          "target_id": "i2t",
+          "target_path": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

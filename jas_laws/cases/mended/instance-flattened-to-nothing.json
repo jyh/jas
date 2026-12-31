@@ -1,0 +1,108 @@
+{
+  "app": true,
+  "steps": [
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": false,
+          "dragging": true,
+          "kind": "move",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": false,
+          "dragging": true,
+          "kind": "move",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": false,
+          "kind": "release",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "lasso"
+    }
+  ],
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Live": {
+                "child": {
+                  "Live": {
+                    "common": {
+                      "locked": false,
+                      "mask": null,
+                      "mode": "normal",
+                      "opacity": 1.0,
+                      "transform": null,
+                      "visibility": "Preview"
+                    },
+                    "kind": "reference",
+                    "target": "nowhere"
+                  }
+                },
+                "common": {
+                  "id": null,
+                  "locked": false,
+                  "mask": null,
+                  "mode": "normal",
+                  "opacity": 1.0,
+                  "transform": null,
+                  "visibility": "Preview"
+                },
+                "kind": "transformed",
+                "matrix": {
+                  "a": 1.0,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 0.0,
+                  "e": 0.0,
+                  "f": 0.0
+                },
+                "scale_strokes": false
+              }
+            }
+          ],
+          "common": {
+            "id": null,
+            "locked": false,
+            "mask": null,
+            "mode": "normal",
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "visibility": "Preview"
+          },
+          "isolated_blending": false,
+          "knockout_group": false
+        }
+      }
+    ],
+    "selected_layer": 1,
+    "selection": [],
+    "symbols": [],
+    "settings": []
+  },
+  "choice": 17007527
+}

@@ -178,6 +178,8 @@ The checks run `parent_path`, then `element`. The form of `element` is **not** t
 
 - An empty list does nothing. Paths that name nothing are passed over; when none is left, `MissingTarget`. An element inside another listed one is not taken out of it. The child of a transformed element stands for the whole of it; an element deeper in it counts as itself, and the group is made in there when it is the topmost.
 - One element is enough. The group's children stand in the order of the document. The group stands where the topmost of them stood, in that one's container; elements from other containers come to it.
+
+  > **Not so yet (bug 60).** When the transformed element stands among the layers and the path names its child, here and in `wrap_in_layer`, it stays where it was as well: its ids stand twice, and the selection can lead to nothing.
 - The group has no name, no transform, and the `id` if it is a string, also `""`. The selection follows into the group; the group is not selected.
 - Layers can be wrapped as well; the group then stands among the layers.
 
