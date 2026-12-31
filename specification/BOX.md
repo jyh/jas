@@ -83,4 +83,4 @@ What is written into the element itself stays: a move, a turn or a shear by the 
 
 ## In the operation log
 
-`transform_box` `matrix`: a matrix of the page, on every selected element, with a transformed element that keeps strokes. It does nothing when the matrix is the identity within 10⁻⁹. `set_text_frame` `path`, `x`, `y`, `width`, `height`. `restore_drawn_shape` and `reset_box` take nothing. The form of each is in OP_LOG.md.
+`transform_box` `matrix`, `sx`, `sy`: a matrix of the page on every selected element, in a transformed element that keeps strokes; the factors along the box, by which the corner radii are divided. It does nothing when the matrix is the identity within 10⁻⁹. `set_text_frame` `path`, `x`, `y`, `width`, `height`. `restore_drawn_shape` and `reset_box` take nothing. The form of each is in OP_LOG.md.

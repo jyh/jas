@@ -8124,6 +8124,13 @@ pub(crate) mod tests {
         run_operation_fixture("operations/transform_scale_wrapped.json");
     }
 
+    /// Pulling and turning the box with handles (specification/BOX.md): one
+    /// drawn shape and one matrix, also over a turn by the Rotate tool.
+    #[test]
+    fn operation_transform_box() {
+        run_operation_fixture("operations/transform_box.json");
+    }
+
     #[test]
     fn operation_transform_rotate() {
         run_operation_fixture("operations/transform_rotate.json");
@@ -8152,6 +8159,7 @@ pub(crate) mod tests {
         for fixture in &[
             "operations/transform_scale.json",
             "operations/transform_scale_wrapped.json",
+            "operations/transform_box.json",
             "operations/transform_rotate.json",
             "operations/transform_shear.json",
             "operations/transform_copy.json",

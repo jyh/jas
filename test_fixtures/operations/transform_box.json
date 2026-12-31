@@ -1,0 +1,276 @@
+[
+  {
+    "_doc": "The rect 0,0, 72 by 72 pulled by a corner, 1.5 and 1.2 about 0,0: it stands untouched in a transformed element that keeps strokes, and its id goes to that.",
+    "name": "pulled_corner",
+    "setup_svg": "rect_with_id.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "extend": false
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1.5,
+          0,
+          0,
+          1.2,
+          0,
+          0
+        ],
+        "sx": 1.5,
+        "sy": 1.2
+      }
+    ],
+    "expected_json": "transform_box_pulled_corner_expected.json"
+  },
+  {
+    "_doc": "One drawn shape and one matrix, turn · pull.",
+    "name": "pulled_then_turned",
+    "setup_svg": "rect_with_id.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "extend": false
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1.5,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "sx": 1.5,
+        "sy": 1
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          0.8,
+          0.6,
+          -0.6,
+          0.8,
+          28.799999999999997,
+          -14.399999999999999
+        ],
+        "sx": 1.0,
+        "sy": 1.0
+      }
+    ],
+    "expected_json": "transform_box_pulled_then_turned_expected.json"
+  },
+  {
+    "_doc": "The Rotate tool turns the transformed element itself. The next pull takes that turn into the one matrix: there is no second element round it.",
+    "name": "turned_by_the_rotate_tool_between",
+    "setup_svg": "rect_with_id.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "extend": false
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "sx": 2,
+        "sy": 1
+      },
+      {
+        "op": "rotate_transform",
+        "angle": 30.0,
+        "rx": 36.0,
+        "ry": 36.0
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1,
+          0,
+          0,
+          1.5,
+          0,
+          0
+        ],
+        "sx": 1,
+        "sy": 1.5
+      }
+    ],
+    "expected_json": "transform_box_turned_by_the_rotate_tool_between_expected.json"
+  },
+  {
+    "_doc": "The Scale tool's matrix scales the stroke and the box's does not, so they can not be one: the box's stands outside.",
+    "name": "over_a_scale_that_scaled_the_stroke",
+    "setup_svg": "rect_with_id.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "extend": false
+      },
+      {
+        "op": "scale_transform",
+        "sx": 2.0,
+        "sy": 2.0,
+        "rx": 0.0,
+        "ry": 0.0,
+        "scale_strokes": true,
+        "scale_corners": false,
+        "wrap": true
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1.5,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "sx": 1.5,
+        "sy": 1
+      }
+    ],
+    "expected_json": "transform_box_over_a_scale_that_scaled_the_stroke_expected.json"
+  },
+  {
+    "_doc": "A group is one thing: it stands in the transformed element as it is, with its own transform, and its member keeps its numbers.",
+    "name": "a_scaled_group",
+    "setup_svg": "group_scaled_path.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 400,
+        "height": 400,
+        "extend": false
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          2,
+          -100,
+          -50
+        ],
+        "sx": 2,
+        "sy": 2
+      }
+    ],
+    "expected_json": "transform_box_a_scaled_group_expected.json"
+  },
+  {
+    "_doc": "The matrix is one of the page. In the group {2,0,0,3,60,30} it is {2,0,0,2,-20,-6.6667}.",
+    "name": "a_member_of_a_scaled_group",
+    "setup_svg": "group_scaled_path.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          2,
+          -100,
+          -50
+        ],
+        "sx": 2,
+        "sy": 2
+      }
+    ],
+    "expected_json": "transform_box_a_member_of_a_scaled_group_expected.json"
+  },
+  {
+    "_doc": "Pulled to twice the width, the rect keeps the radius that is seen: its own rx is halved.",
+    "name": "rounded_corners_keep_their_radius",
+    "setup_svg": "rounded_rect_named.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 400,
+        "height": 400,
+        "extend": false
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          2,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "sx": 2,
+        "sy": 1
+      }
+    ],
+    "expected_json": "transform_box_rounded_corners_keep_their_radius_expected.json"
+  },
+  {
+    "_doc": "Nothing is wrapped.",
+    "name": "a_matrix_that_does_nothing",
+    "setup_svg": "rect_with_id.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96,
+        "extend": false
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "sx": 1.0,
+        "sy": 1.0
+      }
+    ],
+    "expected_json": "transform_box_a_matrix_that_does_nothing_expected.json"
+  }
+]

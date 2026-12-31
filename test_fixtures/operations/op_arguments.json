@@ -540,6 +540,17 @@
     },
     "toggle_mask_disabled": {},
     "toggle_mask_linked": {},
+    "transform_box": {
+      "matrix": [
+        "array"
+      ],
+      "sx": [
+        "number"
+      ],
+      "sy": [
+        "number"
+      ]
+    },
     "ungroup_all": {},
     "unlock_all": {},
     "unpack_group_at": {
@@ -816,6 +827,11 @@
     },
     "toggle_mask_disabled": {},
     "toggle_mask_linked": {},
+    "transform_box": {
+      "matrix": "witnessed",
+      "sx": "witnessed",
+      "sy": "inert"
+    },
     "ungroup_all": {},
     "unlock_all": {},
     "unpack_group_at": {

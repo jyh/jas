@@ -2164,6 +2164,8 @@ private func preservationPinReport(
 /// Route 4 slice 5: `scale_transform` with `wrap: true` wraps, absorbs a same-flag
 /// scale over a translation, and nests under a different flag.
 @Test func operationTransformScaleWrapped() throws { try runOperationFixture("transform_scale_wrapped.json") }
+/// Pulling and turning the box with handles (specification/BOX.md).
+@Test func operationTransformBox() throws { try runOperationFixture("transform_box.json") }
 @Test func operationTransformRotate() throws { try runOperationFixture("transform_rotate.json") }
 @Test func operationTransformShear() throws { try runOperationFixture("transform_shear.json") }
 @Test func operationTransformCopy() throws { try runOperationFixture("transform_copy.json") }

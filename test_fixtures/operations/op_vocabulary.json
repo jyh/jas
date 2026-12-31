@@ -92,6 +92,7 @@
     "toggle_mask": "edit",
     "toggle_mask_disabled": "edit",
     "toggle_mask_linked": "edit",
+    "transform_box": "edit",
     "undo": "history",
     "ungroup_all": "edit",
     "ungroup_selection": "edit",
