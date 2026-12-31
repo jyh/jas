@@ -6,7 +6,7 @@ use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
 use jas_dioxus::geometry::live::LiveVariant;
 use jas_dioxus::geometry::tspan::Tspan;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// One break of a law.
 #[derive(Clone)]
