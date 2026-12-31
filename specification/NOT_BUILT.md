@@ -58,7 +58,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 45 | A choice of nine places for the reference point | a click on the canvas | SCALE_TOOL.md |
 | 46 | Transform Again; Transform Each, every element about its own middle | none | SHEAR_TOOL.md, ROTATE_TOOL.md |
 | 47 | A box with handles round the selection, to scale and turn it | none | TRANSFORM_BOX.md, a sketch |
-| 50 | The arrow keys change the points of a polygon or a star while it is drawn | five points each | POLYGON_TOOL.md, STAR_TOOL.md |
 | 51 | **Shapes:** the radius of the rounded rectangle and the shape of the star can be set | they are fixed | RECT_TOOL.md, STAR_TOOL.md |
 | 52 | The line tool shows a dashed line while it is dragged | a solid one | LINE_TOOL.md |
 | 55 | **Paintbrush, Blob Brush:** the pressure, tilt and bearing of a stylus | these choices act like a fixed value | PAINTBRUSH_TOOL.md, BLOB_BRUSH_TOOL.md |
@@ -68,9 +67,7 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 62 | A **Vertical Type tool** | none | CHARACTER.md |
 | 63 | **Gradient tool:** the stops on the canvas; nodes of a freeform gradient | the handles only | GRADIENT_TOOL.md |
 | 64 | **Eyedropper:** the colour of the point under it, also outside the window | the paint of the element | EYEDROPPER_TOOL.md |
-| 65 | **Magic Wand:** a likeness between gradients | a gradient never makes two elements alike | MAGIC_WAND_TOOL.md |
 | 66 | **Hand:** Shift keeps to one direction; turning the view | neither | HAND_TOOL.md |
-| 67 | **Zoom:** steps that glide, a key that lends the tool for a moment, zoom to the selection | none | ZOOM_TOOL.md |
 | 68 | **Artboard tool:** Shift and Alt while drawing one, several resized at once, a box to leave the artwork behind, its measures shown while dragging, renaming on the canvas | none | ARTBOARD_TOOL.md |
 | 69 | Snapping to edges, middles, a grid or guides, in any tool | jas snaps nothing on the canvas | ARTBOARD_TOOL.md |
 

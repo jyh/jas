@@ -266,6 +266,16 @@ impl TabState {
     }
 }
 
+/// A tool's key that is down (TOOLS.md, *The key Z lends the Zoom tool*).
+pub(crate) struct KeyLoan {
+    /// The place of the key on the keyboard.
+    code: String,
+    /// The tool that was in use.
+    prior: ToolKind,
+    /// The pointer was pressed since.
+    used: bool,
+}
+
 /// Shared application state.
 pub(crate) struct AppState {
     pub(crate) tabs: Vec<TabState>,
@@ -275,6 +285,8 @@ pub(crate) struct AppState {
     /// releases. None when no Space-held pass-through is active. Per
     /// HAND_TOOL.md §Spacebar pass-through.
     pub(crate) prior_tool_for_spacebar: Option<ToolKind>,
+    /// The key that is down and has chosen a tool it can lend ([`KeyLoan`]).
+    pub(crate) key_loan: Option<KeyLoan>,
     pub(crate) app_config: super::workspace::AppConfig,
     pub(crate) workspace_layout: super::workspace::WorkspaceLayout,
     /// Which fill/stroke square is on top (active). true = fill, false = stroke.
@@ -731,6 +743,7 @@ impl AppState {
             active_tab,
             active_tool: ToolKind::Selection,
             prior_tool_for_spacebar: None,
+            key_loan: None,
             app_config,
             workspace_layout,
             fill_on_top: true,
@@ -1194,6 +1207,36 @@ impl AppState {
     pub(crate) fn give_back_space_tool(&mut self) -> bool {
         let Some(prior) = self.prior_tool_for_spacebar.take() else { return false };
         self.set_tool(prior);
+        true
+    }
+
+    /// A tool's own key goes down (TOOLS.md, *The key Z lends the Zoom tool*).
+    /// The caller has chosen the tool; `prior` is the one that was in use.
+    /// `code` is the place of the key, for with Alt it gives another letter.
+    pub(crate) fn key_took_tool(&mut self, code: &str, prior: ToolKind) {
+        self.key_loan = (self.active_tool == ToolKind::Zoom && prior != ToolKind::Zoom)
+            .then(|| KeyLoan { code: code.into(), prior, used: false });
+    }
+
+    /// The pointer was pressed while the key was down: the tool is only lent.
+    pub(crate) fn lent_key_is_used(&mut self) {
+        if let Some(loan) = &mut self.key_loan { loan.used = true; }
+    }
+
+    /// The key went up, or the window lost the keys (`None`). If the pointer was
+    /// pressed meanwhile the tool that was in use comes back; else the key was
+    /// tapped, and the tool stays chosen. True when a tool came back.
+    pub(crate) fn give_back_key_tool(&mut self, code: Option<&str>) -> bool {
+        if code.is_some_and(|c| self.key_loan.as_ref().is_none_or(|l| l.code != c)) { return false; }
+        let Some(loan) = self.key_loan.take() else { return false };
+        if !loan.used { return false; }
+        // The space bar has the Hand at the moment: what it gives back is that tool.
+        if self.prior_tool_for_spacebar == Some(ToolKind::Zoom) {
+            self.prior_tool_for_spacebar = Some(loan.prior);
+            return false;
+        }
+        if self.active_tool != ToolKind::Zoom { return false; }
+        self.set_tool(loan.prior);
         true
     }
 
@@ -2611,6 +2654,56 @@ mod align_panel_state_tests {
         assert!(st.align_key().is_none());
         assert_eq!(st.align_panel.distribute_spacing, 0.0);
         assert!(!st.align_panel.use_preview_bounds);
+    }
+
+    /// TOOLS.md, *The key Z lends the Zoom tool*: the Mac's `KeyLoanTests`.
+    #[test]
+    fn z_lends_the_zoom_tool_when_the_pointer_is_pressed_meanwhile() {
+        fn down(st: &mut AppState) {
+            st.give_back_key_tool(None);
+            let prior = st.active_tool;
+            st.set_tool(ToolKind::Zoom);
+            st.key_took_tool("KeyZ", prior);
+        }
+        let mut st = AppState::new();
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Zoom, "a tap chooses it");
+
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(!st.give_back_key_tool(Some("KeyX")), "another key goes up");
+        assert_eq!(st.active_tool, ToolKind::Zoom);
+        assert!(st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Pen);
+        assert!(!st.give_back_key_tool(Some("KeyZ")), "once");
+
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(st.give_back_key_tool(None), "the window loses the keys");
+        assert_eq!(st.active_tool, ToolKind::Pen);
+
+        down(&mut st);
+        st.lent_key_is_used();
+        st.set_tool(ToolKind::Rect);
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Rect, "another tool was chosen meanwhile");
+
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        st.lent_key_is_used();
+        st.lend_hand_to_space();
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Hand, "Space has the Hand still");
+        assert!(st.give_back_space_tool());
+        assert_eq!(st.active_tool, ToolKind::Pen);
+
+        st.set_tool(ToolKind::Zoom);
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(!st.give_back_key_tool(Some("KeyZ")), "Zoom was in use already");
     }
 
     /// Row 838, HAND_TOOL.md "Spacebar pass-through": the Mac's `SpaceHandTests`.

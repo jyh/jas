@@ -65,6 +65,7 @@ mod tests {
             active_tab: 0,
             active_tool: crate::tools::tool::ToolKind::Selection,
             prior_tool_for_spacebar: None,
+            key_loan: None,
             app_config: crate::workspace::workspace::AppConfig::default(),
             workspace_layout: WorkspaceLayout::default_layout(),
             fill_on_top: true,

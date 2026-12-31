@@ -86,6 +86,7 @@
     "doc.zoom.fit_all_artboards",
     "doc.zoom.fit_elements",
     "doc.zoom.fit_rect",
+    "doc.zoom.fit_selection",
     "doc.zoom.set",
     "expand_compound_shape",
     "foreach",

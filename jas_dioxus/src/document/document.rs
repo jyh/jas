@@ -351,6 +351,28 @@ impl Document {
         })
     }
 
+    /// The smallest box around the painted boxes of what is selected, on the
+    /// page: what Zoom to Selection frames. What occupies nothing gives nothing;
+    /// none when nothing does.
+    pub fn selection_bounds(&self) -> Option<(f64, f64, f64, f64)> {
+        let index = crate::document::id_index::rebuild_id_index(self);
+        let resolver = crate::document::id_index::IndexResolver(&index);
+        let mut acc: Option<(f64, f64, f64, f64)> = None;
+        for es in &self.selection {
+            let occupies = self.get_element(&es.path).is_some_and(|e| {
+                crate::geometry::element::resolved_bounds_with(e, &resolver, Element::bounds).is_some()
+            });
+            if !occupies { continue; }
+            let Some((x, y, w, h)) = crate::document::evaluated_bounds::element_box_on_page(
+                self, &es.path, &resolver, Element::bounds) else { continue };
+            acc = Some(match acc {
+                None => (x, y, x + w, y + h),
+                Some((ax, ay, bx, by)) => (ax.min(x), ay.min(y), bx.max(x + w), by.max(y + h)),
+            });
+        }
+        acc.map(|(ax, ay, bx, by)| (ax, ay, bx - ax, by - ay))
+    }
+
     /// Return a reference to the element at the given path.
     pub fn get_element(&self, path: &ElementPath) -> Option<&Element> {
         if path.is_empty() {

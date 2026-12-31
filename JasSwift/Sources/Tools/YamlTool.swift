@@ -88,6 +88,9 @@ struct ToolSpec {
     /// (`claims_keys:`), because the handler owns their fall-through (the
     /// Artboard tool's Delete). Rust `ToolSpec::claims_keys`.
     let claimsKeys: [String]
+    /// An expression over the tool's state (`claims_keys_if:`): while it is
+    /// false the keys are the app's. Nil: always. Rust `claims_keys_if`.
+    let claimsKeysIf: String?
     /// Shift or Alt pressed or let go while the pointer rests runs the last
     /// move again with the keys as they are now (`follows_modifiers:`, see
     /// `CanvasTool.moveToRepeat`). Rust `ToolSpec::follows_modifiers`.
@@ -114,6 +117,7 @@ struct ToolSpec {
             menuLabel: spec["menu_label"] as? String,
             shortcut: spec["shortcut"] as? String,
             claimsKeys: (spec["claims_keys"] as? [Any])?.compactMap { $0 as? String } ?? [],
+            claimsKeysIf: spec["claims_keys_if"] as? String,
             followsModifiers: spec["follows_modifiers"] as? Bool ?? false,
             stateDefaults: parseStateDefaults(spec["state"]),
             handlers: parseHandlers(spec["handlers"]),
@@ -288,7 +292,10 @@ final class YamlTool: CanvasTool {
         return (last.x, last.y, last.dragging)
     }
 
-    func claimsKey(_ key: String) -> Bool { spec.claimsKeys.contains(key) }
+    func claimsKey(_ key: String) -> Bool {
+        spec.claimsKeys.contains(key)
+            && (spec.claimsKeysIf.map { evaluate($0, context: store.evalContext()).toBool() } ?? true)
+    }
 
     func setDocumentFacts(_ facts: [String: Any]) { documentFacts = facts }
 

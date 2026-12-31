@@ -506,6 +506,13 @@
   },
   {
    "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "fit_selection",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
    "action": "group",
    "sites": 1,
    "class": "Y",

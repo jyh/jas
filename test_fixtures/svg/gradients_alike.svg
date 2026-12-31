@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" width="800" height="200">
+  <defs>
+    <linearGradient id="a"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient>
+    <linearGradient id="b" gradientTransform="rotate(90)"><stop offset="0.2" stop-color="#f01010"/><stop offset="0.7" stop-color="#1000f0"/></linearGradient>
+    <linearGradient id="c"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#00ff00"/></linearGradient>
+    <linearGradient id="d"><stop offset="0" stop-color="#ff0000"/><stop offset="0.5" stop-color="#0000ff"/><stop offset="1" stop-color="#0000ff"/></linearGradient>
+    <radialGradient id="e"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></radialGradient>
+  </defs>
+  <g id="layer">
+    <rect id="seed" x="0" y="0" width="80" height="80" fill="url(#a)"/>
+    <rect id="near" x="100" y="0" width="80" height="80" fill="url(#b)"/>
+    <rect id="other_color" x="200" y="0" width="80" height="80" fill="url(#c)"/>
+    <rect id="three_stops" x="300" y="0" width="80" height="80" fill="url(#d)"/>
+    <rect id="radial" x="400" y="0" width="80" height="80" fill="url(#e)"/>
+    <rect id="solid" x="500" y="0" width="80" height="80" fill="#ff0000"/>
+    <rect id="solid_too" x="600" y="0" width="80" height="80" fill="#f00808"/>
+  </g>
+</svg>

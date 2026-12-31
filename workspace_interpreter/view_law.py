@@ -1,6 +1,6 @@
-"""Pure viewport / zoom math for the five shipped ``doc.zoom.*`` effects.
+"""Pure viewport / zoom math for the shipped ``doc.zoom.*`` effects.
 
-Line-for-line mirror of Rust's five view arms and ``fit_rect_into_viewport`` in
+Line-for-line mirror of Rust's view arms and ``fit_rect_into_viewport`` in
 ``jas_dioxus/src/interpreter/effects.rs`` (per ``transcripts/ZOOM_TOOL.md``).
 Operates directly on the reference's held ``Model`` (which carries
 ``zoom_level``, ``view_offset_x``, ``view_offset_y``, ``viewport_w``, and
@@ -36,6 +36,24 @@ def fit_rect_into_viewport(
     """
     if rect_w <= 0.0 or rect_h <= 0.0:
         return
+    fit_box_into_viewport(
+        model, rect_x, rect_y, rect_w, rect_h, padding, min_zoom=min_zoom, max_zoom=max_zoom)
+
+
+def fit_box_into_viewport(
+    model,
+    rect_x: float,
+    rect_y: float,
+    rect_w: float,
+    rect_h: float,
+    padding: float,
+    min_zoom: float = 0.1,
+    max_zoom: float = 64.0,
+) -> None:
+    """:func:`fit_rect_into_viewport` for a box that may be flat: one without a
+    width or without a height is fitted by the other, and a point comes to the
+    middle at the zoom there is.
+    """
     vw = float(model.viewport_w)
     vh = float(model.viewport_h)
     if vw <= 0.0 or vh <= 0.0:
@@ -44,7 +62,8 @@ def fit_rect_into_viewport(
     avail_h = vh - 2.0 * padding
     if avail_w <= 0.0 or avail_h <= 0.0:
         return
-    z = _clamp(min(avail_w / rect_w, avail_h / rect_h), min_zoom, max_zoom)
+    fits = [avail / size for avail, size in ((avail_w, rect_w), (avail_h, rect_h)) if size > 0.0]
+    z = _clamp(min(fits), min_zoom, max_zoom) if fits else model.zoom_level
     rect_cx = rect_x + rect_w / 2.0
     rect_cy = rect_y + rect_h / 2.0
     viewport_cx = vw / 2.0
@@ -134,6 +153,40 @@ def zoom_fit_elements(
         )
 
 
+def zoom_fit_selection(
+    model,
+    padding: float,
+    min_zoom: float = 0.1,
+    max_zoom: float = 64.0,
+) -> None:
+    """``doc.zoom.fit_selection``: fit the box around the painted boxes of what
+    is selected, on the page. What occupies nothing gives nothing.
+    """
+    from geometry.element import aabb_through
+    from geometry.live import resolver_from_document
+    from document.controller import _accumulated_transform
+    from workspace_interpreter import effects
+
+    doc = model.document
+    res = resolver_from_document(doc)
+    boxes = []
+    for es in doc.selection:
+        path = tuple(es.path)
+        local = effects._resolved_bounds_with(doc.get_element(path), doc, [res], "bounds")
+        if local is None:
+            continue
+        tf = _accumulated_transform(doc, path, include_own=True)
+        boxes.append(aabb_through(local, tf) if tf is not None else local)
+    if not boxes:
+        return
+    x0 = min(b[0] for b in boxes)
+    y0 = min(b[1] for b in boxes)
+    x1 = max(b[0] + b[2] for b in boxes)
+    y1 = max(b[1] + b[3] for b in boxes)
+    fit_box_into_viewport(
+        model, x0, y0, x1 - x0, y1 - y0, padding, min_zoom=min_zoom, max_zoom=max_zoom)
+
+
 def zoom_fit_all_artboards(
     model,
     padding: float,
@@ -174,7 +227,7 @@ def apply_view_effect(
     min_zoom: float = 0.1,
     max_zoom: float = 64.0,
 ) -> None:
-    """Dispatch one of the five shipped ``doc.zoom.*`` view effects on ``model``."""
+    """Dispatch one of the shipped ``doc.zoom.*`` view effects on ``model``."""
     if verb == "doc.zoom.apply":
         zoom_apply(
             model,
@@ -204,6 +257,13 @@ def apply_view_effect(
         )
     elif verb == "doc.zoom.fit_elements":
         zoom_fit_elements(
+            model,
+            args["padding"],
+            min_zoom=min_zoom,
+            max_zoom=max_zoom,
+        )
+    elif verb == "doc.zoom.fit_selection":
+        zoom_fit_selection(
             model,
             args["padding"],
             min_zoom=min_zoom,

@@ -7,7 +7,7 @@
 ## Scope -- read this first
 
 **This map covers the ACTION seam (`dispatch_action`) ONLY**: the
-273 actions in the workspace bundle's `actions` map, plus the
+274 actions in the workspace bundle's `actions` map, plus the
 bundle's declared `native_intercepts`. It is the machine enumeration
 of which actions journal through `op_apply` (the enumeration
 OP_LOG.md's actions.yaml<->op_apply unification prose refers to).
@@ -43,10 +43,10 @@ verb list is in `intent_map.json` under
 | `preview` | 5 |
 | `tool-lifecycle` | 1 |
 | `ui-state` | 185 |
-| `view` | 6 |
-| **total** | **274** |
+| `view` | 7 |
+| **total** | **275** |
 
-(The bundle's `actions` map has 273 entries; `native-intercept` entries
+(The bundle's `actions` map has 274 entries; `native-intercept` entries
 come additively from `native_intercepts`.)
 
 ## Journaling actions (71)
@@ -135,13 +135,14 @@ come additively from `native_intercepts`.)
 | `scale_options_preview` | `doc.preview.restore`, `doc.scale.apply` (`doc.scale.apply` journal:absent/false) |
 | `shear_options_preview` | `doc.preview.restore`, `doc.shear.apply` (`doc.shear.apply` journal:absent/false) |
 
-## View actions (6)
+## View actions (7)
 
 | action | doc.* verbs reached |
 |---|---|
 | `fit_active_artboard` | `doc.zoom.fit_rect` |
 | `fit_all_artboards` | `doc.zoom.fit_all_artboards` |
 | `fit_in_window` | `doc.zoom.fit_elements` |
+| `fit_selection` | `doc.zoom.fit_selection` |
 | `zoom_in` | `doc.zoom.apply` |
 | `zoom_out` | `doc.zoom.apply` |
 | `zoom_to_actual_size` | `doc.zoom.set` |
@@ -278,6 +279,7 @@ none carries a line number, so a moved arm needs no regeneration.
 | `doc.zoom.fit_all_artboards` | never (view state only (zoom/pan)) | -- | yes | effects.rs `"doc.zoom.fit_all_artboards" =>` |
 | `doc.zoom.fit_elements` | never (view state only (zoom/pan)) | -- | yes | effects.rs `"doc.zoom.fit_elements" =>` |
 | `doc.zoom.fit_rect` | never (view state only (zoom/pan)) | -- | yes | effects.rs `"doc.zoom.fit_rect" =>` |
+| `doc.zoom.fit_selection` | never (view state only (zoom/pan)) | -- | yes | effects.rs `"doc.zoom.fit_selection" =>` |
 | `doc.zoom.set` | never (view state only (zoom/pan)) | -- | yes | effects.rs `"doc.zoom.set" =>` |
 
 ## Caveats

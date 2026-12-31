@@ -38,6 +38,9 @@ pub struct ToolSpec {
     /// behavior). A YAML tool reports every key handled, so without the
     /// list no route could tell which keys it means.
     pub claims_keys: Vec<String>,
+    /// An expression over the tool's state (`claims_keys_if:`): while it is
+    /// false the keys are the app's. None: always.
+    pub claims_keys_if: Option<String>,
     /// Shift or Alt pressed or let go while the pointer rests runs the last
     /// move again with the keys as they are now (`follows_modifiers:`, see
     /// [`CanvasTool::move_to_repeat`]).
@@ -95,6 +98,7 @@ impl ToolSpec {
             .and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect())
             .unwrap_or_default();
+        let claims_keys_if = spec.get("claims_keys_if").and_then(|v| v.as_str()).map(String::from);
         let follows_modifiers = spec.get("follows_modifiers").and_then(|v| v.as_bool()).unwrap_or(false);
         let state_defaults = parse_state_defaults(spec.get("state"));
         let handlers = parse_handlers(spec.get("handlers"));
@@ -105,6 +109,7 @@ impl ToolSpec {
             menu_label,
             shortcut,
             claims_keys,
+            claims_keys_if,
             follows_modifiers,
             state_defaults,
             handlers,
@@ -593,6 +598,8 @@ impl CanvasTool for YamlTool {
 
     fn claims_key(&self, key: &str) -> bool {
         self.spec.claims_keys.iter().any(|k| k == key)
+            && self.spec.claims_keys_if.as_ref()
+                .is_none_or(|e| crate::interpreter::expr::eval(e, &self.store.eval_context()).to_bool())
     }
 
     fn on_key_event(
@@ -2543,6 +2550,24 @@ mod tests {
                 }
             }
         })
+    }
+
+    /// The arrow keys are the polygon's and the star's only while one is drawn;
+    /// else they nudge the selection. Swift's
+    /// `theArrowsAreTakenOnlyWhileAPolygonIsDrawn`.
+    #[test]
+    fn the_arrows_are_taken_only_while_a_polygon_is_drawn() {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        for id in ["polygon", "star"] {
+            let mut tool = YamlTool::from_workspace_tool(&ws.data()["tools"][id]).unwrap();
+            let mut model = Model::default();
+            assert!(!tool.claims_key("ArrowUp"), "{id}: idle");
+            tool.on_press(&mut model, 10.0, 10.0, false, false);
+            assert!(tool.claims_key("ArrowUp") && tool.claims_key("ArrowDown"), "{id}");
+            assert!(!tool.claims_key("ArrowLeft"), "{id}");
+            tool.on_release(&mut model, 60.0, 60.0, false, false);
+            assert!(!tool.claims_key("ArrowUp"), "{id}: drawn");
+        }
     }
 
     #[test]

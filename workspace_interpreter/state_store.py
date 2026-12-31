@@ -1595,7 +1595,7 @@ class StateStore:
         self._render_held_document(model)
 
     def apply_view(self, verb: str, args: dict) -> None:
-        """Apply one of the five shipped ``doc.zoom.*`` view effects directly
+        """Apply one of the shipped ``doc.zoom.*`` view effects directly
         on the held Model.
 
         ``min_zoom`` / ``max_zoom`` are read from ``self.preferences()["viewport"]``

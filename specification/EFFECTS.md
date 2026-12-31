@@ -264,8 +264,11 @@ None of these is an undo step or a change of the document. z is the zoom, (ox, o
 | `doc.zoom.set: {level}` | the same about the middle, with z′ = `level` |
 | `doc.zoom.fit_rect: {rect_x, rect_y, rect_w, rect_h, padding}` | z′ is the smaller of (W − 2p)/w and (H − 2p)/h, held, and the middle of the box comes to the middle of the canvas. Nothing if w, h or the room left is not above 0 |
 | `doc.zoom.fit_elements: {padding}` | the same for the box of all elements; with none, z′ = 1 and the origin in the middle |
+| `doc.zoom.fit_selection: {padding}` | the same for the box of what is selected, as it is painted (DOCUMENT.md, *The evaluated box*): Zoom to Selection. A box without a width is fitted by its height, and the other way round; a point comes to the middle, and the zoom stays. Nothing when nothing is selected or what is selected shows nothing |
 | `doc.zoom.fit_all_artboards: {padding}` | the same for the box of all artboards. In a document without an artboard this and the action `fit_active_artboard` do nothing |
 | `doc.zoom.set_full`, `doc.zoom.fit_marquee`, `doc.zoom.scrubby`, `doc.pan.apply` | see TOOLS.md |
+
+**A step glides.** With `glide: true` in one of these effects, as in the actions of the View menu, a click of the Zoom tool and Alt with the wheel, the canvas goes to the new view in 160 ms instead of at once. Let t be the share of the time that has passed and e = 1 − (1 − t)³. Then the zoom shown is z·(z′/z)^e, and each offset goes from the old value to the new one by the share (shown zoom − z)/(z′ − z), or by e when the zoom does not change; so the point under the anchor stays there all the way. The time starts with the first picture. A step that comes while one is gliding is reckoned from the view the earlier one leads to, and glides from what is shown. A press, the wheel without Alt and a gesture of the trackpad first put the view where the step leads. Nothing glides when the system asks for less motion, nor without a window: then the new view is there at once, as an effect without `glide` puts it.
 
 Example: at zoom 1 and offset (0, 0), `zoom_in` with the anchor (100, 50) gives the zoom 1.2 and the offset (−20, −10).
 

@@ -3521,6 +3521,10 @@ class CanvasNSView: NSView {
     /// releases. nil when no Space-held pass-through is active. Per
     /// HAND_TOOL.md §Spacebar pass-through.
     var priorToolForSpacebar: Tool? = nil
+    /// The key that is down and has taken the Zoom tool (``KeyLoan``).
+    var keyLoan: KeyLoan? = nil
+    /// A frame of the view's glide is asked for.
+    private var glideFrameAsked = false
 
     // Tool system
     let tools: [Tool: CanvasTool] = createTools()
@@ -3973,6 +3977,7 @@ class CanvasNSView: NSView {
         // and pan. Per ZOOM_TOOL.md §Anchor and clamp math.
         ctx.setFillColor(canvasBackgroundColor)
         ctx.fill(bounds)
+        askForGlideFrame()
         // Sync model viewport size with the current canvas bounds.
         // First-time viewport syncs re-center on the active artboard
         // (the construction-time default 888x900 is replaced).
@@ -4472,7 +4477,13 @@ class CanvasNSView: NSView {
                         // is present (no store to observe).
                         // Space has lent the Hand: a tool's key does nothing until it is
                         // let go (HAND_TOOL.md, "Edge cases").
-                        if priorToolForSpacebar == nil { selectToolByYamlId(toolStr, fallback: tool) }
+                        // A key held down says itself again.
+                        if priorToolForSpacebar == nil, !event.isARepeat {
+                            // A key whose going up was not heard is up.
+                            giveBackKeyTool()
+                            keyLoan = KeyLoan(keyCode: event.keyCode, prior: currentTool, takes: tool)
+                            selectToolByYamlId(toolStr, fallback: tool)
+                        }
                         return
                     }
                 }
@@ -4529,9 +4540,40 @@ class CanvasNSView: NSView {
         return true
     }
 
+    /// The key that took the Zoom tool went up, or the canvas lost the keys
+    /// (nil): TOOLS.md, *The key Z lends the Zoom tool*. Twin of Rust
+    /// `AppState::give_back_key_tool`.
+    private func giveBackKeyTool(_ keyCode: UInt16? = nil) {
+        guard let loan = keyLoan, keyCode == nil || loan.keyCode == keyCode else { return }
+        keyLoan = nil
+        switch loan.ended(active: currentTool, spaceGivesBack: priorToolForSpacebar) {
+        case .stay: break
+        case .spaceGivesBack(let prior): priorToolForSpacebar = prior
+        case .comesBack(let prior): selectToolByYamlId(yamlToolString(prior), fallback: prior)
+        }
+    }
+
+    /// A step of the view that glides: each paint asks for the next frame.
+    private func askForGlideFrame() {
+        guard let model = controller?.model else { return }
+        model.mayGlide = window?.isVisible == true
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard model.isGliding, !glideFrameAsked else { return }
+        glideFrameAsked = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self, weak model] in
+            self?.glideFrameAsked = false
+            guard let model else { return }
+            // A canvas that is gone, or shows another document, paints no more frames.
+            guard let self, self.window != nil, self.controller?.model === model else { return model.finishGlide() }
+            model.stepGlide(now: CACurrentMediaTime() * 1000)
+            self.needsDisplay = true
+        }
+    }
+
     /// The keys go to another view of the window.
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
+        giveBackKeyTool()
         giveBackSpaceTool()
         return true
     }
@@ -4543,10 +4585,11 @@ class CanvasNSView: NSView {
         center.removeObserver(self, name: lost, object: nil)
         if let window { center.addObserver(self, selector: #selector(windowLostTheKeys), name: lost, object: window) }
     }
-    @objc private func windowLostTheKeys(_: Notification) { giveBackSpaceTool() }
+    @objc private func windowLostTheKeys(_: Notification) { giveBackKeyTool(); giveBackSpaceTool() }
 
     override func keyUp(with event: NSEvent) {
         if event.charactersIgnoringModifiers == " ", giveBackSpaceTool() { return }
+        giveBackKeyTool(event.keyCode)
         if let ctx = toolContext, activeTool.onKeyUp(ctx, keyCode: event.keyCode) {
             refreshCursorIfNeeded()
             return
@@ -4559,6 +4602,10 @@ class CanvasNSView: NSView {
         onFocus?()
         window?.makeFirstResponder(self)
         guard let ctx = toolContext else { return }
+        // A press is on the view as it will be, and the key that lent the tool
+        // has been used.
+        ctx.model.finishGlide()
+        keyLoan?.used = true
         let pt = convert(event.locationInWindow, from: nil)
         // The second press of a double-click is a press; the double itself is
         // held until its release (`CanvasClickOrder`, the grammar's order).
@@ -4608,6 +4655,7 @@ class CanvasNSView: NSView {
     /// are bare `@Published` field writes, not bracketed ops.
     func applyNavIntent(_ intent: CanvasNavIntent) {
         guard let model = controller?.model else { return }
+        model.finishGlide()
         switch intent {
         case let .pan(dx, dy):
             let (ox, oy) = CanvasNavMath.pan(
