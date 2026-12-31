@@ -2030,6 +2030,7 @@ private func spelledMultiplier(_ v: Double) -> String {
         let saved = documentToSvg(doc)
         func below(_ file: String) -> [Substring] { file.split(separator: "\n").filter { !$0.hasPrefix("<svg ") } }
         #expect(below(saved).count > 2 && below(saved) == below(svg), "\(name):\n\(saved)")
+        #expect(saved.contains("xmlns:jas=") == svg.contains("xmlns:jas="), "\(name)")
         #expect(documentToTestJson(doc) == c["document"] as? String, "\(name)")
         #expect(svgUnreadParts(svg).isEmpty, "\(name)")
     }

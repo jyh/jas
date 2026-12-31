@@ -155,10 +155,8 @@ pub(super) fn visibility(node: &XmlNode) -> Visibility {
 /// would have to look up.
 struct Originals {
     index: IdIndex,
-    /// Those whose copies no `<use>` can say: the hidden ones, wherever they
-    /// stand, for the index does not know them all, and the children that keep
-    /// a name of their own inside a transformed element.
-    copied: HashSet<String>,
+    /// The hidden ones, wherever they stand: the index does not know them all.
+    hidden: HashSet<String>,
     /// The originals being written, so one that holds its own copy ends.
     inside: Vec<ElementRef>,
 }
@@ -314,24 +312,19 @@ pub(super) struct OriginalsScope(Option<Originals>);
 
 impl OriginalsScope {
     pub(super) fn enter(doc: &crate::document::document::Document) -> Self {
-        let mut copied = HashSet::new();
+        let mut hidden = HashSet::new();
         let mut left: Vec<&Element> = doc.layers.iter().chain(&doc.symbols).collect();
         while let Some(e) = left.pop() {
             if e.visibility() == Visibility::Invisible {
-                copied.extend(e.common().id.clone());
+                hidden.extend(e.common().id.clone());
             }
             match e {
                 Element::Live(LiveVariant::CompoundShape(cs)) => left.extend(cs.operands.iter().map(|o| &**o)),
-                Element::Live(LiveVariant::Transformed(t)) => {
-                    if child_keeps_id(t) {
-                        copied.extend(t.child.common().id.clone());
-                    }
-                    left.push(&t.child);
-                }
+                Element::Live(LiveVariant::Transformed(t)) => left.push(&t.child),
                 _ => left.extend(e.children().unwrap_or(&[]).iter().map(|c| &**c)),
             }
         }
-        let now = Originals { index: rebuild_id_index(doc), copied, inside: Vec::new() };
+        let now = Originals { index: rebuild_id_index(doc), hidden, inside: Vec::new() };
         OriginalsScope(ORIGINALS.with(|o| o.replace(Some(now))))
     }
 }
@@ -437,14 +430,13 @@ fn drawn_under(elem: &Element) -> Element {
 /// Whether a `<use>` draws the copy right in every program: it has no paint of
 /// its own, no instance transform (a `<use>` cannot carry a second transform in
 /// foreign viewers; row 579), and its original is not hidden (a `<use>` of a
-/// hidden element draws nothing, and a live copy of one is drawn) nor the child
-/// of a transformed element, which stands in a hidden group there.
+/// hidden element draws nothing, and a live copy of one is drawn).
 fn use_says_it(r: &ReferenceElem) -> bool {
     r.fill.is_none()
         && r.stroke.is_none()
         && r.transform.is_none()
         && Lookup.resolve(&r.target).is_none_or(|o| o.visibility() != Visibility::Invisible)
-        && !ORIGINALS.with(|o| o.borrow().as_ref().is_some_and(|o| o.copied.contains(&r.target.0)))
+        && !ORIGINALS.with(|o| o.borrow().as_ref().is_some_and(|o| o.hidden.contains(&r.target.0)))
 }
 
 /// A live copy no `<use>` can say. `None` for any other.

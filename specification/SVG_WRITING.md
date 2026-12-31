@@ -255,7 +255,7 @@ The element's own `fill` and `stroke`, for the kinds that write them as attribut
 
 ### References
 
-A reference is `<use href="#target" …/>` with the common attributes when all of this holds: it has no own fill, no own stroke, no instance transform, and its target is not itself invisible, wherever it stands: a top layer, an operand of a compound shape, the child of a transformed shape and a master count too, and is no child that keeps its id inside a transformed shape without one (a target that does not exist, or that is found only inside a mask, does not count as invisible).
+A reference is `<use href="#target" …/>` with the common attributes when all of this holds: it has no own fill, no own stroke, no instance transform, and its target is not itself invisible, wherever it stands: a top layer, an operand of a compound shape, the child of a transformed shape and a master count too (a target that does not exist, or that is found only inside a mask, does not count as invisible).
 
 Every other reference is
 
