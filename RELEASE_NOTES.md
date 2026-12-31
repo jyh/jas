@@ -52,7 +52,7 @@ here.*
 
 **Not changed:** the Blob Brush, the eraser, and drawings without live shapes.
 
-**Pinned by** `algorithms/outline_boolean_tests.rs` and `document/boolean_ops_tests.rs` in `jas_dioxus/src/`, `the_live_arm_paints_curves` for the canvas, and the cases with an `expected_json_curves` in `test_fixtures/actions/boolean.json`.
+**Pinned by** `algorithms/outline_boolean_tests.rs` and `document/boolean_ops_tests.rs` in `jas_dioxus/src/`, `the_live_arm_paints_curves` for the canvas, and the cases of Divide, Trim and Merge in `test_fixtures/actions/boolean.json`.
 
 ## 2026-12-30 — A copy keeps showing an original that was joined into a compound shape (every app)
 
