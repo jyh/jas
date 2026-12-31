@@ -95,13 +95,28 @@
   "expected_can_undo": false
  },
  {
-  "name": "blob_brush_opens_with_the_variations_it_stored_and_reset_takes_them_away",
+  "name": "blob_brush_opens_with_the_variations_it_stored",
   "setup_svg": "rect_with_stroke.svg",
   "actions": [
    {"open_dialog": {"id": "blob_brush_tool_options"}},
    {"dialog_event": {"address": {"id": "bbo_size_mode"}, "event": "commit", "value": "random"}},
    {"dialog_event": {"address": {"id": "bbo_size_min"}, "event": "commit", "value": "40"}},
    {"dialog_event": {"address": {"id": "bbo_size_max"}, "event": "commit", "value": "160"}},
+   {"dialog_event": {"address": {"id": "bbo_angle_mode"}, "event": "commit", "value": "rotation"}},
+   {"dialog_event": {"address": {"action": "blob_brush_tool_options_confirm", "label": "OK"}, "event": "click"}},
+   {"open_dialog": {"id": "blob_brush_tool_options"}}
+  ],
+  "expected_dialog": {"id": "blob_brush_tool_options", "state": {"size_variation_mode": "random", "size_variation_min": 40, "size_variation_max": 160, "angle_variation_mode": "rotation", "roundness_variation_mode": "fixed"}},
+  "expected_document": "unchanged",
+  "expected_can_undo": false
+ },
+ {
+  "name": "blob_brush_reset_takes_the_stored_variations_away",
+  "setup_svg": "rect_with_stroke.svg",
+  "actions": [
+   {"open_dialog": {"id": "blob_brush_tool_options"}},
+   {"dialog_event": {"address": {"id": "bbo_size_mode"}, "event": "commit", "value": "random"}},
+   {"dialog_event": {"address": {"id": "bbo_size_min"}, "event": "commit", "value": "40"}},
    {"dialog_event": {"address": {"id": "bbo_angle_mode"}, "event": "commit", "value": "rotation"}},
    {"dialog_event": {"address": {"action": "blob_brush_tool_options_confirm", "label": "OK"}, "event": "click"}},
    {"open_dialog": {"id": "blob_brush_tool_options"}},

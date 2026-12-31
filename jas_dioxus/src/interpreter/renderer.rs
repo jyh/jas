@@ -2217,9 +2217,9 @@ pub(crate) fn build_active_document_view(
         st.artboards_panel_selection(),
         anchor.as_deref(),
     );
-    // Over every open tab, not only the active one (`quit`'s question).
     view["selection_drawn_by_brushes"] = crate::document::controller::selection_drawn_by_brushes(
         tab.model.document(), &st.brush_libraries).into();
+    // Over every open tab, not only the active one (`quit`'s question).
     view["any_modified"] = serde_json::Value::Bool(st.tabs.iter().any(|t| t.model.is_modified()));
     view
 }

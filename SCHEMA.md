@@ -726,7 +726,7 @@ one of:
 
 | item | meaning |
 |---|---|
-| a map with a `value` | an option: `value` is what a pick writes; `label` is what a person reads (the value's text when absent); `glyph` is an `icon_select`'s collapsed face; `status` is advisory; `disabled: true` shows it grey, and it can be neither picked nor committed |
+| a map with a `value` | an option: `value` is what a pick writes; `label` is what a person reads (the value's text when absent); `glyph` is an `icon_select`'s collapsed face; `status` is advisory; `disabled: true`: it cannot be committed, and a `select` shows it grey |
 | a bare number or string other than `separator` | an option whose value is the item itself, labelled by its own text |
 | the bare string `separator` | a **divider between groups**, never a value: it is drawn as a rule, cannot be picked, and a commit of the text `separator` matches no option |
 | a map with no `value` | nothing: it cannot be written, so it is not offered |

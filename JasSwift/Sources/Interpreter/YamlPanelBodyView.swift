@@ -6,7 +6,7 @@
 import SwiftUI
 import AppKit
 
-private struct PickerEntry: Identifiable {
+struct PickerEntry: Identifiable {
     let id: Int
     let val: String
     let displayLabel: String
@@ -17,20 +17,68 @@ private struct PickerEntry: Identifiable {
     var disabled: Bool = false
 }
 
-private extension View {
-    /// An option of a menu that cannot be picked. macOS 13 has no way to grey
-    /// one: there a pick of it is refused by the commit and the menu shows the
-    /// old choice again.
-    @ViewBuilder
-    func optionDisabled(_ off: Bool) -> some View {
-        if #available(macOS 14, *) { selectionDisabled(off) } else { self }
+/// A menu with a choice that is shown grey and cannot be picked. SwiftUI's
+/// `Picker` has no such choice on the Mac (`selectionDisabled` is for the rows
+/// of a list), so AppKit's own button draws it.
+struct PopUpWithGreyChoices: NSViewRepresentable {
+    let entries: [PickerEntry]
+    let current: String
+    let small: Bool
+    let pick: (String) -> Void
+
+    func makeCoordinator() -> Target { Target() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.target = context.coordinator
+        button.action = #selector(Target.picked(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.owner = self
+        fill(button)
+        button.isEnabled = context.environment.isEnabled
+    }
+
+    /// The choices, the grey ones not to be picked, and the current one shown.
+    func fill(_ button: NSPopUpButton) {
+        button.controlSize = small ? .small : .regular
+        button.font = .systemFont(ofSize: NSFont.systemFontSize(for: button.controlSize))
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for e in entries {
+            if e.isDivider { menu.addItem(.separator()); continue }
+            let item = NSMenuItem(title: e.displayLabel, action: nil, keyEquivalent: "")
+            item.representedObject = e.val
+            item.isEnabled = !e.disabled
+            menu.addItem(item)
+        }
+        button.autoenablesItems = false
+        button.menu = menu
+        show(button)
+    }
+
+    private func show(_ button: NSPopUpButton) {
+        button.select(button.itemArray.first { $0.representedObject as? String == current })
+    }
+
+    final class Target: NSObject {
+        var owner: PopUpWithGreyChoices?
+        /// The button shows the stored choice; a pick that is taken is stored
+        /// and drawn again from there.
+        @objc func picked(_ button: NSPopUpButton) {
+            guard let owner, let val = button.selectedItem?.representedObject as? String else { return }
+            owner.show(button)
+            owner.pick(val)
+        }
     }
 }
 
 /// A literal `options` list as picker entries, read by
 /// `WidgetEvent.optionRows` (a bare item is an option, a bare `separator` is
 /// a divider). `val` is the text the commit parse matches.
-private func pickerEntries(_ options: Any?) -> [PickerEntry] {
+func pickerEntries(_ options: Any?) -> [PickerEntry] {
     (WidgetEvent.optionRows(options) ?? []).enumerated().map { i, row in
         row.isDivider
             ? PickerEntry(id: i, val: "", displayLabel: "", isDivider: true)
@@ -3162,19 +3210,7 @@ struct YamlElementView: View {
         // dialog's enum dropdowns rely on this), but never more than its
         // place gives it (row 646, the web's rows 66 (3) and 193).
         let fillsParent = (element["style"] as? [String: Any])?["width"] as? String == "100%"
-        let picker = Picker("", selection: Binding<String>(
-            get: { currentValue },
-            set: { newVal in widgetEvents?.commit(element, text: newVal) }
-        )) {
-            ForEach(entries) { e in
-                if e.isDivider {
-                    Divider()
-                } else {
-                    SwiftUI.Text(e.displayLabel).tag(e.val).optionDisabled(e.disabled)
-                }
-            }
-        }
-        .labelsHidden()
+        let picker = selectButton(entries, currentValue)
         // Row 656: a panel's menu is the small one, 20 points high with words of
         // 11. That is the height the shared plan gives a menu, and the size of
         // the web's and Windows' words; the regular one is 24 and 13, and cut
@@ -3184,6 +3220,30 @@ struct YamlElementView: View {
             picker.frame(maxWidth: .infinity).padding(.trailing, columnGap)
         } else {
             NaturalWidthInItsPlace { picker }
+        }
+    }
+
+    /// The button of a `select`: AppKit's own where a choice is grey.
+    @ViewBuilder
+    private func selectButton(_ entries: [PickerEntry], _ currentValue: String) -> some View {
+        if entries.contains(where: { $0.disabled }) {
+            PopUpWithGreyChoices(entries: entries, current: currentValue, small: panelId != nil) {
+                widgetEvents?.commit(element, text: $0)
+            }
+        } else {
+            Picker("", selection: Binding<String>(
+                get: { currentValue },
+                set: { newVal in widgetEvents?.commit(element, text: newVal) }
+            )) {
+                ForEach(entries) { e in
+                    if e.isDivider {
+                        Divider()
+                    } else {
+                        SwiftUI.Text(e.displayLabel).tag(e.val)
+                    }
+                }
+            }
+            .labelsHidden()
         }
     }
 

@@ -2573,7 +2573,7 @@ class StateStore:
                 over = {}
             brush = {**brush, **(over if isinstance(over, dict) else {})}
             art = {"art": brush.get("artwork"),
-                   "pattern": (brush.get("tiles") or {}).get("side")}
+                   "pattern": brush["tiles"].get("side") if isinstance(brush.get("tiles"), dict) else None}
             if brush.get("type") in art:
                 need = art[brush["type"]]
                 return (isinstance(need, dict) and isinstance(need.get("polygons"), list)
