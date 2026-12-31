@@ -1075,6 +1075,18 @@ private func applyClosure(_ closureVal: Value, _ evaluatedArgs: [Value], _ calle
     return evalNode(body, callCtx)
 }
 
+/// (dx, dy) held to steps of 45 degrees: the point nearest to it on the nearest
+/// of the eight directions. Exactly between two steps the level or the upright
+/// one wins. Rust `hold_45`.
+private func hold45(_ dx: Double, _ dy: Double) -> (Double, Double) {
+    let a = abs(dx), b = abs(dy)
+    let halfStep = 2.0.squareRoot() - 1  // the tangent of 22.5 degrees
+    if b <= a * halfStep { return (dx, 0) }
+    if a <= b * halfStep { return (0, dy) }
+    let m = (a + b) / 2
+    return (dx < 0 ? -m : m, dy < 0 ? -m : m)
+}
+
 private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> Value {
     // __apply__: first arg is the callee expression result
     if name == "__apply__" && args.count >= 1 {
@@ -1568,6 +1580,18 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         // square. Matches Rust `dx.hypot(dy)` and the reference's
         // `math.hypot` (workspace_interpreter/expr_eval.py).
         return .number(hypot(dx, dy))
+
+    // A way (dx, dy) held to steps of 45 degrees: what Shift does to every line
+    // and every move. Each of the two answers one coordinate. Rust `hold_45`.
+    case "hold_45_x", "hold_45_y":
+        guard args.count == 2 else { return .null }
+        let vx = evalNode(args[0], ctx)
+        let vy = evalNode(args[1], ctx)
+        guard case .number(let dx) = vx, case .number(let dy) = vy else {
+            return .null
+        }
+        let held = hold45(dx, dy)
+        return .number(name == "hold_45_x" ? held.0 : held.1)
 
     // ── Geometry generators (trig in DEGREES, pow, range, fold) ──
 

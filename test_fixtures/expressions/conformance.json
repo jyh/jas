@@ -868,6 +868,76 @@
     "type": "number"
   },
   {
+    "expr": "hold_45_x(100, 30)",
+    "expected": 100,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_y(100, 30)",
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_x(100, 50)",
+    "expected": 75,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_y(100, 50)",
+    "expected": 75,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_x(-100, 50)",
+    "expected": -75,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_y(-100, 50)",
+    "expected": 75,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_x(30, -100)",
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_y(30, -100)",
+    "expected": -100,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_y(100, 100 * (sqrt(2) - 1))",
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_x(100 * (sqrt(2) - 1), 100)",
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_x(0, 0)",
+    "expected": 0,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_x(0.1, 0.01)",
+    "expected": 0.1,
+    "type": "number"
+  },
+  {
+    "expr": "hold_45_x(1)",
+    "expected": null,
+    "type": "null"
+  },
+  {
+    "expr": "hold_45_y('a', 1)",
+    "expected": null,
+    "type": "null"
+  },
+  {
     "expr": "sqrt(16)",
     "expected": 4,
     "type": "number"

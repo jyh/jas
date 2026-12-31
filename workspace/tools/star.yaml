@@ -18,6 +18,10 @@ cursor: crosshair
 menu_label: "Star Tool"
 shortcut: "Shift+K"
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -31,6 +35,10 @@ state:
   # star lands where the user drew it regardless of pan / zoom.
   doc_start_x: { default: 0 }
   doc_start_y: { default: 0 }
+  # The corner opposite to the pointer: the press, or with Alt, which draws from
+  # the middle, the point across it.
+  from_x: { default: 0 }
+  from_y: { default: 0 }
 
 handlers:
 
@@ -50,6 +58,8 @@ handlers:
         - set: { tool.star.start_y: "event.y" }
         - set: { tool.star.cur_x: "event.x" }
         - set: { tool.star.cur_y: "event.y" }
+        - set: { tool.star.from_x: "event.x" }
+        - set: { tool.star.from_y: "event.y" }
         - set: { tool.star.doc_start_x: "event.doc_x" }
         - set: { tool.star.doc_start_y: "event.doc_y" }
       else:
@@ -60,6 +70,8 @@ handlers:
       then:
         - set: { tool.star.cur_x: "event.x" }
         - set: { tool.star.cur_y: "event.y" }
+        - set: { tool.star.from_x: "if event.modifiers.alt then 2 * tool.star.start_x - event.x else tool.star.start_x" }
+        - set: { tool.star.from_y: "if event.modifiers.alt then 2 * tool.star.start_y - event.y else tool.star.start_y" }
 
   on_mouseup:
     - if: "tool.star.mode == 'drawing'"
@@ -70,8 +82,8 @@ handlers:
             - "doc.add_element":
                 element:
                   type: star
-                  x1: "tool.star.doc_start_x"
-                  y1: "tool.star.doc_start_y"
+                  x1: "if event.modifiers.alt then 2 * tool.star.doc_start_x - event.doc_x else tool.star.doc_start_x"
+                  y1: "if event.modifiers.alt then 2 * tool.star.doc_start_y - event.doc_y else tool.star.doc_start_y"
                   x2: "event.doc_x"
                   y2: "event.doc_y"
                   points: "5"
@@ -86,8 +98,8 @@ overlay:
   if: "tool.star.mode == 'drawing'"
   render:
     type: star
-    x1: "tool.star.start_x"
-    y1: "tool.star.start_y"
+    x1: "tool.star.from_x"
+    y1: "tool.star.from_y"
     x2: "tool.star.cur_x"
     y2: "tool.star.cur_y"
     points: "5"

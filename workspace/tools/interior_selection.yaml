@@ -16,6 +16,10 @@ cursor: hollow_arrow_plus
 menu_label: "Interior Selection Tool"
 shortcut: "Shift+V"
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -33,6 +37,12 @@ state:
   # Document-space drag anchor for translate_selection.
   drag_start_x: { default: 0 }
   drag_start_y: { default: 0 }
+  press_doc_x: { default: 0 }
+  press_doc_y: { default: 0 }
+  # Where the drag has taken the pressed point, in document space: the pointer,
+  # or with Shift the held place.
+  to_x: { default: 0 }
+  to_y: { default: 0 }
   alt_held: { default: false }
   copied: { default: false }
   # Has doc.snapshot been taken for this drag yet? Deferred to the first
@@ -89,6 +99,8 @@ handlers:
             - set: { tool.interior_selection.mode: "'drag_move'" }
             - set: { tool.interior_selection.drag_start_x: "event.doc_x" }
             - set: { tool.interior_selection.drag_start_y: "event.doc_y" }
+            - set: { tool.interior_selection.press_doc_x: "event.doc_x" }
+            - set: { tool.interior_selection.press_doc_y: "event.doc_y" }
             - set: { tool.interior_selection.alt_held: "event.modifiers.alt" }
             - set: { tool.interior_selection.copied: "false" }
 
@@ -99,24 +111,37 @@ handlers:
         - set: { tool.interior_selection.marquee_end_y: "event.y" }
         - set: { tool.interior_selection.doc_marquee_end_x: "event.doc_x" }
         - set: { tool.interior_selection.doc_marquee_end_y: "event.doc_y" }
-    - if: "tool.interior_selection.mode == 'drag_move'"
+    # The first move to ANOTHER place moves: Alt let go at rest runs the last
+    # move again, and must not leave a copy on the spot (as in selection.yaml).
+    - if: "tool.interior_selection.mode == 'drag_move' and (tool.interior_selection.snapshotted or event.doc_x != tool.interior_selection.press_doc_x or event.doc_y != tool.interior_selection.press_doc_y)"
       then:
         - if: "not tool.interior_selection.snapshotted"
           then:
             - "doc.snapshot": {}
             - set: { tool.interior_selection.snapshotted: "true" }
+        # SHIFT holds the way from the press to steps of 45 degrees.
+        - set:
+            tool.interior_selection.to_x: >-
+              if event.modifiers.shift
+              then tool.interior_selection.press_doc_x + hold_45_x(event.doc_x - tool.interior_selection.press_doc_x, event.doc_y - tool.interior_selection.press_doc_y)
+              else event.doc_x
+        - set:
+            tool.interior_selection.to_y: >-
+              if event.modifiers.shift
+              then tool.interior_selection.press_doc_y + hold_45_y(event.doc_x - tool.interior_selection.press_doc_x, event.doc_y - tool.interior_selection.press_doc_y)
+              else event.doc_y
         - if: "tool.interior_selection.alt_held and not tool.interior_selection.copied"
           then:
             - "doc.copy_selection":
-                dx: "event.doc_x - tool.interior_selection.drag_start_x"
-                dy: "event.doc_y - tool.interior_selection.drag_start_y"
+                dx: "tool.interior_selection.to_x - tool.interior_selection.drag_start_x"
+                dy: "tool.interior_selection.to_y - tool.interior_selection.drag_start_y"
             - set: { tool.interior_selection.copied: "true" }
           else:
             - "doc.translate_selection":
-                dx: "event.doc_x - tool.interior_selection.drag_start_x"
-                dy: "event.doc_y - tool.interior_selection.drag_start_y"
-        - set: { tool.interior_selection.drag_start_x: "event.doc_x" }
-        - set: { tool.interior_selection.drag_start_y: "event.doc_y" }
+                dx: "tool.interior_selection.to_x - tool.interior_selection.drag_start_x"
+                dy: "tool.interior_selection.to_y - tool.interior_selection.drag_start_y"
+        - set: { tool.interior_selection.drag_start_x: "tool.interior_selection.to_x" }
+        - set: { tool.interior_selection.drag_start_y: "tool.interior_selection.to_y" }
 
   on_mouseup:
     - if: "tool.interior_selection.mode == 'marquee'"

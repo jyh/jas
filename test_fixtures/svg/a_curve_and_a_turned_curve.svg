@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 320 240" width="320" height="240">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <path d="M0,40 C0,20 20,20 40,20 C60,20 80,0 80,-20" fill="none" stroke="rgb(0,0,0)" stroke-width="1.3333"/>
+    <g transform="matrix(0,1,-1,0,320,0)">
+      <path d="M0,40 C0,20 20,20 40,20 C60,20 80,0 80,-20" fill="none" stroke="rgb(0,0,0)" stroke-width="1.3333"/>
+    </g>
+  </g>
+</svg>

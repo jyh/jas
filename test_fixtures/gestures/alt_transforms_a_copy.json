@@ -1,0 +1,322 @@
+[
+  {
+    "_doc": "The rect 0,0, 72 by 72 stays, a copy twice as large lies over it and is selected. One step.",
+    "name": "alt_scale_makes_a_copy",
+    "setup_svg": "rect_basic.svg",
+    "tool": "scale",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 72
+      },
+      {
+        "kind": "move",
+        "x": 108,
+        "y": 108,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 108,
+        "y": 108,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_scale_makes_a_copy_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A quarter turn clockwise about (36,36).",
+    "name": "alt_rotate_makes_a_copy",
+    "setup_svg": "rect_basic.svg",
+    "tool": "rotate",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 36
+      },
+      {
+        "kind": "move",
+        "x": 36,
+        "y": 72,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 36,
+        "y": 72,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_rotate_makes_a_copy_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Sheared as in shear_drag_along_diagonal.",
+    "name": "alt_shear_makes_a_copy",
+    "setup_svg": "rect_basic.svg",
+    "tool": "shear",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 72
+      },
+      {
+        "kind": "move",
+        "x": 108,
+        "y": 72,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 108,
+        "y": 72,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_shear_makes_a_copy_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Alt let go before the button: the rect itself is scaled.",
+    "name": "alt_at_the_press_alone_makes_no_copy",
+    "setup_svg": "rect_basic.svg",
+    "tool": "scale",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 72,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 108,
+        "y": 108,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 108,
+        "y": 108
+      }
+    ],
+    "expected_json": "alt_at_the_press_alone_makes_no_copy_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "As if Alt had been held all along.",
+    "name": "alt_only_at_the_release_makes_a_copy",
+    "setup_svg": "rect_basic.svg",
+    "tool": "rotate",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 36
+      },
+      {
+        "kind": "move",
+        "x": 36,
+        "y": 72,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 36,
+        "y": 72,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_only_at_the_release_makes_a_copy_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Shift scales both ways alike, here 2 across and 1.5 down, so both by √(2 · 1.5) = 1.732; Alt makes a copy of it.",
+    "name": "alt_and_shift_scale",
+    "setup_svg": "rect_basic.svg",
+    "tool": "scale",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 72
+      },
+      {
+        "kind": "move",
+        "x": 108,
+        "y": 90,
+        "dragging": true,
+        "shift": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 108,
+        "y": 90,
+        "shift": true,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_and_shift_scale_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Dragged out and back to the press: no copy and no step.",
+    "name": "alt_drag_that_changes_nothing_makes_no_copy",
+    "setup_svg": "rect_basic.svg",
+    "tool": "rotate",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 36
+      },
+      {
+        "kind": "move",
+        "x": 36,
+        "y": 72,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 72,
+        "y": 36,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 36,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_drag_that_changes_nothing_makes_no_copy_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "Two rects, turned together a half turn about the middle of both (52.5,41.25).",
+    "name": "alt_rotate_copies_all_that_is_selected",
+    "setup_svg": "three_rects.svg",
+    "tool": "rotate",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        2
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 80,
+        "y": 41.25
+      },
+      {
+        "kind": "move",
+        "x": 20,
+        "y": 41.25,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 20,
+        "y": 41.25,
+        "alt": true
+      }
+    ],
+    "expected_json": "alt_rotate_copies_all_that_is_selected_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The Interior Selection tool: pressed with Alt, Alt let go, then the button, all at one place. No copy and no step.",
+    "name": "alt_let_go_at_rest_makes_no_copy_on_the_spot",
+    "setup_svg": "group_scaled_rect.svg",
+    "tool": "interior_selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 70,
+        "y": 40,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 70,
+        "y": 40,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 70,
+        "y": 40
+      }
+    ],
+    "expected_json": "alt_let_go_at_rest_makes_no_copy_on_the_spot_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  }
+]
