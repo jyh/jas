@@ -1483,6 +1483,7 @@ fn hoist_legacy_transformed_ids(root: &mut XmlNode) {
         if strip_ns(&nd.tag) == "g"
             && nd.attrs.get("data-jas-live").map(String::as_str) == Some("transformed")
             && !nd.attrs.contains_key("id")
+            && !nd.attrs.contains_key(super::kept::CHILD_KEEPS_ID)
         {
             targets.push(path.clone());
         }
@@ -5911,30 +5912,31 @@ enum TextSeg {
 /// The line of a whole text that the writer said round the ranges with none of
 /// their own (`join_ranges`) is the text's again, and those ranges stand beside the
 /// others. Anything else is left as it is: a letter outside the ranges, a range that
-/// says nothing of a line, two different lines, or a line from outside.
-fn take_line_up(node: &mut XmlNode, here: &mut Above) {
+/// says nothing of a line, two different lines, or a line from outside
+/// (`has_line`). The open notice asks it too, before [`is_our_text`].
+pub(super) fn take_line_up(node: &mut XmlNode, has_line: bool) -> Option<String> {
     let on_a_path = node.children.len() == 1 && strip_ns(&node.children[0].tag) == "textPath";
     let holder = if on_a_path { &mut node.children[0] } else { node };
-    if here.named.get(LINE).is_some_and(|l| trim_svg_ws(l) != "none") {
-        return;
+    if has_line {
+        return None;
     }
     let is_round = |c: &XmlNode| c.attrs.len() == 1 && !c.children.is_empty() && c.children.iter().all(|k| k.tag != TEXT);
     let mut line: Option<String> = None;
     for c in &holder.children {
-        let Some(said) = c.attrs.get(LINE).filter(|_| strip_ns(&c.tag) == "tspan") else { return };
+        let Some(said) = c.attrs.get(LINE).filter(|_| strip_ns(&c.tag) == "tspan") else { return None };
         if c.attrs.len() > 1 || c.children.iter().all(|k| k.tag == TEXT) {
             continue;
         }
         if !is_round(c) || line.as_ref().is_some_and(|l| l != said)
             || c.children.iter().any(|k| strip_ns(&k.tag) != "tspan" || k.attrs.contains_key(LINE)) {
-            return;
+            return None;
         }
         line = Some(said.clone());
     }
-    let Some(line) = line else { return };
+    line.as_ref()?;
     holder.children = std::mem::take(&mut holder.children).into_iter()
         .flat_map(|mut c| if is_round(&c) { std::mem::take(&mut c.children) } else { vec![c] }).collect();
-    here.named.insert(LINE, line);
+    line
 }
 
 fn settle_text(node: &mut XmlNode, mut here: Above) {
@@ -5942,7 +5944,8 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     // whatever an editor made of the rest of the text.
     let placed = node.attrs.remove(lines::MARK).is_some();
     if placed { lines::take_away(node); }
-    take_line_up(node, &mut here);
+    let has_line = here.named.get(LINE).is_some_and(|l| trim_svg_ws(l) != "none");
+    if let Some(line) = take_line_up(node, has_line) { here.named.insert(LINE, line); }
     let has_tp = text_has_visible_textpath(node);
     // It gives letters a place only there.
     let ours = is_ours(node, &here)

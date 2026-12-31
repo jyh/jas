@@ -4802,7 +4802,10 @@ pub fn map_element_strokes_opt(
             }).collect();
             return (new_parent, merge(&mapped));
         }
-        let has_tspan_paint = tspans.iter().any(|t| matches!(t.stroke, Some(TspanStroke::Paint(_))));
+        // A piece without letters does not count: it goes in the merge below, and
+        // the same edit made once more must find what it finds now.
+        let has_tspan_paint = tspans.iter()
+            .any(|t| !t.content.is_empty() && matches!(t.stroke, Some(TspanStroke::Paint(_))));
         if parent.is_none() && !has_tspan_paint {
             let new_parent = f(None);
             let cleared: Vec<_> = tspans.iter().map(|t| {

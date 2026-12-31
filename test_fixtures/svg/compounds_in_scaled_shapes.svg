@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 400 200" width="400" height="200">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <g data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(2,0,0,3,0,0)" transform="matrix(2,0,0,3,0,0)" opacity="0.5" id="scaled">
+      <g data-jas-live="compound_shape" data-jas-operation="exclude" fill="rgb(255,0,0)">
+        <rect x="0" y="0" width="20" height="20" fill="rgb(255,0,0)" stroke="rgb(0,0,0)" id="low"/>
+        <rect x="10" y="0" width="20" height="20" fill="rgb(255,0,0)" id="high"/>
+      </g>
+    </g>
+    <g data-jas-live="transformed" data-jas-scale-strokes="true" data-jas-matrix="matrix(2,0,0,2,0,0)" transform="matrix(2,0,0,2,0,0)">
+      <g data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(1,0,0,2,0,0)" transform="matrix(1,0,0,2,0,0)">
+        <g data-jas-live="compound_shape" data-jas-operation="intersection" fill="rgb(0,255,0)">
+          <rect x="50" y="0" width="10" height="10" fill="rgb(0,255,0)"/>
+          <rect x="70" y="0" width="10" height="10" fill="rgb(0,255,0)"/>
+        </g>
+      </g>
+    </g>
+    <rect x="200" y="0" width="40" height="40" fill="rgb(128,128,128)" id="plain"/>
+    <g data-jas-live="transformed" data-jas-scale-strokes="true" data-jas-matrix="matrix(2,0,0,2,0,0)" transform="matrix(2,0,0,2,0,0)">
+      <g data-jas-live="compound_shape" data-jas-operation="union" fill="rgb(0,0,255)">
+        <rect x="125" y="0" width="10" height="20" fill="rgb(0,0,255)"/>
+        <rect x="130" y="0" width="10" height="20" fill="rgb(0,0,255)"/>
+      </g>
+    </g>
+    <g data-jas-live="compound_shape" data-jas-operation="union" fill="rgb(0,0,255)">
+      <rect x="300" y="0" width="20" height="40" fill="rgb(0,0,255)"/>
+      <rect x="310" y="0" width="20" height="40" fill="rgb(0,0,255)"/>
+    </g>
+  </g>
+</svg>
