@@ -31,7 +31,6 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 | 54 | Change a field of an artboard by less than a millionth, from 0.0000001 to 0 for example | The change is made but is no undo step | It is one | not looked at | OP_LOG.md |
 | 55 | Cut something in a moved layer and choose Paste in Place | It gets a transform of about 0.00003 pt where it had none: the clipboard's numbers are rounded | Not settled: perhaps so small a rest is dropped | not looked at | CLIPBOARD.md |
 | 56 | Save, open and save a shape flattened to a sliver that has an elliptical arc in its path | The curve moves by a few hundredths of a pixel at the second saving: the arc is written with four decimals and read as curves | Not settled | not looked at | SVG_WRITING.md |
-| 57 | On the Mac: unite two circles, look at a compound shape with round corners, or look for Simplify in the Object menu | Every curve becomes small corners, round corners are lost, and Simplify is not there | The curves stay, and Simplify is there, as in the web app | on the Mac only | BOOLEAN.md, LIVE.md, EDITING.md |
 
 Four rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
 

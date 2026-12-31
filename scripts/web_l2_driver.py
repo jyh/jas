@@ -139,13 +139,6 @@ class Browser:
             ctx.close()
 
 
-def expected_name(script):
-    """The file with what the web app answers: `expected_json_curves` where the
-    script has one (its booleans keep the curves, BOOLEAN.md; an app that makes
-    corners reads `expected_json`), as in the Rust suite."""
-    return script.get("expected_json_curves", script["expected_json"])
-
-
 def run_script(br, path, menubar, menu_ids, artifacts=None, scripts_dir=SCRIPTS):
     """-> (status, detail, moved). status is PASS, FAIL or REFUSED. The
     expected JSON is read from `scripts_dir` (the corpus, or PROPOSED)."""
@@ -156,7 +149,7 @@ def run_script(br, path, menubar, menu_ids, artifacts=None, scripts_dir=SCRIPTS)
         acts = _plan.plan(script, menubar, _plan.load_spec(script))
     except _plan.Refused as e:
         return "REFUSED", str(e), None
-    with open(os.path.join(scripts_dir, expected_name(script)), encoding="utf-8") as f:
+    with open(os.path.join(scripts_dir, script["expected_json"]), encoding="utf-8") as f:
         want = f.read().strip()
     ctx, page = br.page(True)
     try:
@@ -1527,12 +1520,10 @@ def self_test():
                         panel_fields(a)
                     except Exception as e:  # noqa: BLE001 - any raise is the defect
                         fails.append(f"{p}: the panel act does not read: {type(e).__name__}: {e}")
-            check(os.path.exists(os.path.join(SCRIPTS, expected_name(s))), f"{p}: expected exists")
+            check(os.path.exists(os.path.join(SCRIPTS, s["expected_json"])), f"{p}: expected exists")
         except _plan.Refused:
             refused += 1
     check(WITNESS in [os.path.basename(p)[:-5] for p in paths], f"the witness {WITNESS} is in the corpus")
-    check(expected_name({"expected_json": "a", "expected_json_curves": "b"}) == "b" and expected_name({"expected_json": "a"}) == "a",
-          "the web app's own expected values win where a script has them")
     # The floor: the corpus reaches the reader (a count of 0 would make the
     # arm above vacuous), and a scope the web cannot find is refused by name.
     check(panel_acts > 0, f"the corpus plans panel acts for panel_fields to read ({panel_acts})")
