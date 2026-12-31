@@ -55,7 +55,7 @@ private func gradientAxisFrame(_ bbox: GradientBBox,
 
 /// Linear blend of two stops' colour and opacity at fraction `t` from `a` to
 /// `b`, channel-wise in sRGB — the space the ramp is interpolated in
-/// downstream. A stop's colour is stored as a hex string, so the result
+/// downstream. A stop's colour is stored as a string, `#rrggbb`, so the result
 /// re-quantises to 8 bits per channel; Rust's twin rounds identically
 /// (`round`, half away from zero) and the corpus compares the hex exactly.
 private func gradientBlend(_ a: GradientStop, _ b: GradientStop,
@@ -67,7 +67,7 @@ private func gradientBlend(_ a: GradientStop, _ b: GradientStop,
     func mix(_ x: Double, _ y: Double) -> Double { x + (y - x) * t }
     let blended = Color(r: mix(ar, br), g: mix(ag, bg),
                         b: mix(ab, bb), a: mix(aa, ba))
-    return (blended.toHex(), mix(a.opacity, b.opacity))
+    return ("#" + blended.toHex(), mix(a.opacity, b.opacity))
 }
 
 /// Colour and opacity of the ramp at remapped location `at`, given stops whose
