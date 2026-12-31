@@ -202,35 +202,20 @@ pub fn all_transforms_are_tame(doc: &Document) -> bool {
 }
 
 /// Two sides of a path join the same points and lie on each other, and one of
-/// them is a curve: drawn there and back, as by three clicks of the pen or by
-/// the pencil, whose two curves lie on one line but have other middles.
+/// them is a curve: drawn there and back, as by three clicks of the pen.
 pub fn has_a_curve_there_and_back(doc: &Document) -> bool {
     type Point = (f64, f64);
     let near = |a: Point, b: Point| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
     let there_and_back = |d: &[PathCommand]| {
-        /// The point lies on the line from `a` to `b`, between the two.
-        fn is_between(p: Point, a: Point, b: Point) -> bool {
-            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let square = dx * dx + dy * dy;
-            let along = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / square;
-            let beside = ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs() / square.sqrt();
-            beside < 0.01 && (-1e-3..=1.0 + 1e-3).contains(&along)
-        }
-        struct Side {
-            ends: (Point, Point),
-            middle: Point,
-            is_curve: bool,
-            /// All of it lies on the line between its ends.
-            is_flat: bool,
-        }
-        let mut sides: Vec<Side> = vec![];
+        // Each side by its ends, its middle, and whether it is a curve.
+        let mut sides: Vec<(Point, Point, Point, bool)> = vec![];
         let (mut start, mut at) = ((0.0, 0.0), (0.0, 0.0));
         for command in d {
             let mix = |points: &[(Point, f64)]| {
                 points.iter().fold((0.0, 0.0), |sum, (p, part)| (sum.0 + p.0 * part, sum.1 + p.1 * part))
             };
-            let straight = |to: Point| (to, mix(&[(at, 0.5), (to, 0.5)]), false, true);
-            let (to, middle, is_curve, is_flat) = match *command {
+            let straight = |to: Point| (to, mix(&[(at, 0.5), (to, 0.5)]), false);
+            let (to, middle, curved) = match *command {
                 PathCommand::MoveTo { x, y } => {
                     (start, at) = ((x, y), (x, y));
                     continue;
@@ -238,12 +223,10 @@ pub fn has_a_curve_there_and_back(doc: &Document) -> bool {
                 PathCommand::LineTo { x, y } => straight((x, y)),
                 PathCommand::ClosePath => straight(start),
                 PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
-                    let middle = mix(&[(at, 0.125), ((x1, y1), 0.375), ((x2, y2), 0.375), ((x, y), 0.125)]);
-                    ((x, y), middle, true, is_between((x1, y1), at, (x, y)) && is_between((x2, y2), at, (x, y)))
+                    ((x, y), mix(&[(at, 0.125), ((x1, y1), 0.375), ((x2, y2), 0.375), ((x, y), 0.125)]), true)
                 }
                 PathCommand::QuadTo { x1, y1, x, y } => {
-                    let middle = mix(&[(at, 0.25), ((x1, y1), 0.5), ((x, y), 0.25)]);
-                    ((x, y), middle, true, is_between((x1, y1), at, (x, y)))
+                    ((x, y), mix(&[(at, 0.25), ((x1, y1), 0.5), ((x, y), 0.25)]), true)
                 }
                 // Such a side is rare and seldom comes back; what follows it is looked at.
                 PathCommand::SmoothCurveTo { x, y, .. }
@@ -254,16 +237,14 @@ pub fn has_a_curve_there_and_back(doc: &Document) -> bool {
                 }
             };
             if !near(at, to) {
-                sides.push(Side { ends: (at, to), middle, is_curve, is_flat });
+                sides.push((at, to, middle, curved));
             }
             at = to;
         }
         sides.iter().enumerate().any(|(i, s)| {
             sides[..i].iter().any(|t| {
-                let is_same = |a: (Point, Point), b: (Point, Point)| near(a.0, b.0) && near(a.1, b.1);
-                (is_same(s.ends, t.ends) || is_same(s.ends, (t.ends.1, t.ends.0)))
-                    && (near(s.middle, t.middle) || s.is_flat && t.is_flat)
-                    && (s.is_curve || t.is_curve)
+                let same_ends = near(s.0, t.1) && near(s.1, t.0) || near(s.0, t.0) && near(s.1, t.1);
+                same_ends && near(s.2, t.2) && (s.3 || t.3)
             })
         })
     };
