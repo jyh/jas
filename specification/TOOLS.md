@@ -84,18 +84,14 @@ A gesture runs from the press to the release. The rule for the person is in OP_L
 5. `doc.preview.capture`, `restore`, `clear` keep a second copy in the same way, for drags that begin afresh from the first document at every move.
 6. **`doc.selection.capture`** keeps the selection, and `doc.selection.restore` brings it back, less what is no longer there. The three selecting tools that drag (Selection, Interior Selection, Partial Selection) keep it at the press, because the press itself changes it. Neither is a step.
 7. **An arrow key or another command in the middle** closes the step with what the drag did so far. If the drag goes on, what it still does is a new step. The tool notices nothing: its own state goes on.
-8. **Undo in the middle ends the drag.** What the drag did is taken back, and what the pointer still does until the release changes nothing.
-9. **The Artboard tool keeps no `doc.snapshot`: what its drag shows is a preview and no step until the release.** Undo in the middle therefore takes back the step before the drag, if there is one. At every move and at the release the Artboard and Gradient tools begin again from the document at the press, so what an undo or a nudge did in between is gone from the drawing then, though the nudge stays a step of its own.
-
-> **Not so yet (bug 42).** Undo takes back what the drag did, but the tool notices nothing: with the next move the drag goes on from there, and what it still does is a new step.
+8. **Undo in the middle ends the drag.** What the drag did is taken back, and what the pointer still does until the release changes nothing. The tool's own state goes on to the release, so the next press begins afresh. Redo brings back what the drag had done. This holds once the gesture has kept its `doc.snapshot`; before that Undo takes back the step before, and the gesture goes on.
+9. **The Artboard tool keeps no `doc.snapshot`: what its drag shows is a preview and no step until the release.** Undo in the middle therefore takes back the step before the drag, if there is one. At every move and at the release the Artboard tool begins again from the document at the press, so what an undo or a nudge did in between is gone from the drawing then, though the nudge stays a step of its own. The Gradient tool does the same after a nudge.
 
 Changing the selection alone, the view and the tool's state is never a step. A gesture is never joined to the step before it.
 
-*Example.* A rect at x = 10 is dragged by 10 with the Selection tool; then the right arrow is pressed; then the drag goes on by another 10. The rect is at x = 31 and Undo can be pressed 3 times. With Undo in the place of the arrow, the rect stays at 10 and there is no step (today it ends at 20, with one step).
+*Example.* A rect at x = 10 is dragged by 10 with the Selection tool; then the right arrow is pressed; then the drag goes on by another 10. The rect is at x = 31 and Undo can be pressed 3 times. With Undo in the place of the arrow, the rect stays at 10 and there is no step.
 
 **Leaving a tool in the middle of a drag** does what Escape does: it puts the document back in the Selection, Interior Selection, Partial Selection, Artboard and Gradient tools, and in the first three the selection too (their `on_leave` says so). Scale, Rotate, Shear and Lasso have changed nothing yet. The zoom and the pan stay as they are.
-
-> **Not so yet (bug 50).** Only the selection is put back. With the three selection tools and the Gradient tool, what the drag has moved so far stays moved, as one undo step. The Artboard tool does put the artboard back, but leaves an undo step, and Undo then puts the artboard where the drag had brought it. Escape does it right.
 
 ## Keys
 
@@ -209,11 +205,7 @@ SELECTION.md says what a click, a marquee and a lasso take. The YAML says the re
 - A press on empty canvas clears the selection, unless Shift is held; the release takes what the marquee touches, and Shift at the *release* decides whether it is added.
 - **Without a move there is no marquee.** A click takes only what is hit where it goes down, and in outline mode the inside of a shape is not hit.
 - **A double click on a group** enters it: clicks and marquees then see only its children, and a press outside finds nothing and clears the selection. A double click on a leaf does nothing. A double click where nothing is hit leaves one level. Escape does not leave.
-- **Escape in a drag or a marquee, or choosing another tool, takes back all of it.** (Another tool: not so yet, bug 50, above.) The elements are where they were, and the selection is what it was before the press. After the release Escape changes nothing.
-
-> **Not so yet (bug 34).** When Alt is seen for the first time at the release, the originals stay where the drag has brought them, and the copies are made from there by the whole way once more: a rect dragged by 30 stays at 30 with a copy at 60.
-
-> **Not so yet (bug 48).** A click that hits nothing ends as a marquee without size, and that takes a filled shape around it. So a filled shape in outline mode is selected by a click in its inside.
+- **Escape in a drag or a marquee, or choosing another tool, takes back all of it.** The elements are where they were, and the selection is what it was before the press. After the release Escape changes nothing.
 
 ### Interior Selection
 
@@ -231,8 +223,6 @@ The effect `doc.path.probe_partial_hit: {x, y, hit_radius, shift}` decides what 
 
    `mode` becomes `moving_pending`.
 3. **Else** `mode` is `marquee`.
-
-> **Not so yet (bug 35).** In an element that is selected whole every point counts as chosen, so a drag of one corner moves the whole element.
 
 Points and handles are compared on the page, through all transforms.
 

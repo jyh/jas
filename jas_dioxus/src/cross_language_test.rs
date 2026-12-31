@@ -2055,6 +2055,7 @@ pub(crate) mod tests {
         "partial_selection_marquee_corner.json",
         "partial_selection_press.json",
         "one_drag_one_step.json",
+        "drags_that_end.json",
         // Row 587: the curves S, T and A stand for, where they are drawn.
         "click_on_a_bend.json",
         "partial_selection_marquee_in_scaled_group.json",

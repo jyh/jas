@@ -5559,8 +5559,12 @@ fn path_probe_partial_hit(
     };
 
     if let Some((path, cp_idx)) = cp_hit {
-        let already_selected = model.document().selection.iter()
-            .any(|es| es.path == path && es.kind.contains(cp_idx));
+        // In an element selected WHOLE no point is chosen: a press on one takes
+        // that one alone, so that a drag moves the corner and not the shape.
+        let already_selected = model.document().selection.iter().any(|es| {
+            es.path == path
+                && matches!(&es.kind, crate::document::document::SelectionKind::Partial(cps) if cps.contains(cp_idx))
+        });
         if !already_selected || shift {
             // A selection is not an edit, so it opens no transaction. Until
             // 2026-12-18 this did, and a press that only picked a point left

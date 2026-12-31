@@ -26668,6 +26668,9 @@
             "if": "tool.partial_selection.mode == 'moving' and not tool.partial_selection.alt_held and event.modifiers.alt and not tool.partial_selection.alt_preview",
             "then": [
               {
+                "doc.preview.restore": {}
+              },
+              {
                 "doc.copy_selection": {
                   "dx": "event.doc_x - tool.partial_selection.drag_start_x",
                   "dy": "event.doc_y - tool.partial_selection.drag_start_y"
@@ -28730,7 +28733,7 @@
         ],
         "on_mouseup": [
           {
-            "if": "tool.selection.mode == 'marquee'",
+            "if": "tool.selection.mode == 'marquee' and (tool.selection.doc_marquee_end_x != tool.selection.doc_marquee_start_x or tool.selection.doc_marquee_end_y != tool.selection.doc_marquee_start_y)",
             "then": [
               {
                 "doc.select_in_rect": {
@@ -28762,6 +28765,9 @@
                     }
                   }
                 ]
+              },
+              {
+                "doc.preview.restore": {}
               },
               {
                 "doc.copy_selection": {

@@ -1,0 +1,186 @@
+[
+  {
+    "_doc": [
+      "Alt seen for the first time at the release: the originals go back to their place, and the copy",
+      "lies at the pointer, once as far as the drag."
+    ],
+    "name": "selection_alt_at_the_release",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 50, "y": 36, "dragging": true},
+      {"kind": "move", "x": 66, "y": 36, "dragging": true},
+      {"kind": "release", "x": 66, "y": 36, "alt": true}
+    ],
+    "expected_json": "selection_alt_at_the_release_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "The same with the corner of a rect in hand: the rect is whole again, and the copy is a whole rect."
+    ],
+    "name": "partial_selection_alt_at_the_release",
+    "setup_svg": "two_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {"kind": "press", "x": 0, "y": 0},
+      {"kind": "move", "x": 10, "y": 6, "dragging": true},
+      {"kind": "move", "x": 30, "y": 12, "dragging": true},
+      {"kind": "release", "x": 30, "y": 12, "alt": true}
+    ],
+    "expected_json": "partial_selection_alt_at_the_release_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "In an element that is selected whole no point is chosen: a drag of one corner moves that corner."
+    ],
+    "name": "partial_selection_corner_of_a_whole_shape",
+    "setup_svg": "two_rects.svg",
+    "tool": "partial_selection",
+    "selection": [[0, 0]],
+    "events": [
+      {"kind": "press", "x": 0, "y": 0},
+      {"kind": "move", "x": -10, "y": -6, "dragging": true},
+      {"kind": "move", "x": -20, "y": -12, "dragging": true},
+      {"kind": "release", "x": -20, "y": -12}
+    ],
+    "expected_json": "partial_selection_corner_of_a_whole_shape_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "Undo with the button still down takes back what the drag did and ends it: what the pointer still",
+      "does until the release changes nothing."
+    ],
+    "name": "selection_undo_during_the_drag",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 50, "y": 36, "dragging": true},
+      {"kind": "move", "x": 60, "y": 36, "dragging": true},
+      {"kind": "key", "key": "Z", "ctrl": true},
+      {"kind": "move", "x": 70, "y": 36, "dragging": true},
+      {"kind": "move", "x": 80, "y": 36, "dragging": true},
+      {"kind": "release", "x": 80, "y": 36}
+    ],
+    "expected_json": "selection_undo_during_the_drag_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "The next press is a new drag, by its own way only."
+    ],
+    "name": "selection_a_drag_after_an_undone_one",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 60, "y": 36, "dragging": true},
+      {"kind": "key", "key": "Z", "ctrl": true},
+      {"kind": "move", "x": 80, "y": 36, "dragging": true},
+      {"kind": "release", "x": 80, "y": 36},
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 41, "y": 36, "dragging": true},
+      {"kind": "release", "x": 41, "y": 36}
+    ],
+    "expected_json": "selection_a_drag_after_an_undone_one_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "The same with the Interior Selection tool."
+    ],
+    "name": "interior_selection_undo_during_the_drag",
+    "setup_svg": "two_rects.svg",
+    "tool": "interior_selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 50, "y": 36, "dragging": true},
+      {"kind": "move", "x": 60, "y": 36, "dragging": true},
+      {"kind": "key", "key": "Z", "ctrl": true},
+      {"kind": "move", "x": 80, "y": 36, "dragging": true},
+      {"kind": "release", "x": 80, "y": 36}
+    ],
+    "expected_json": "interior_selection_undo_during_the_drag_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "The same with a control point."
+    ],
+    "name": "partial_selection_undo_during_the_drag",
+    "setup_svg": "two_rects.svg",
+    "tool": "partial_selection",
+    "events": [
+      {"kind": "press", "x": 0, "y": 0},
+      {"kind": "move", "x": 10, "y": 6, "dragging": true},
+      {"kind": "move", "x": 20, "y": 12, "dragging": true},
+      {"kind": "key", "key": "Z", "ctrl": true},
+      {"kind": "move", "x": 30, "y": 18, "dragging": true},
+      {"kind": "release", "x": 30, "y": 18}
+    ],
+    "expected_json": "partial_selection_undo_during_the_drag_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "Alt pressed after it makes no copy."
+    ],
+    "name": "selection_alt_after_undo_during_the_drag",
+    "setup_svg": "two_rects.svg",
+    "tool": "selection",
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 60, "y": 36, "dragging": true},
+      {"kind": "key", "key": "Z", "ctrl": true},
+      {"kind": "move", "x": 70, "y": 36, "dragging": true, "alt": true},
+      {"kind": "release", "x": 80, "y": 36, "alt": true}
+    ],
+    "expected_json": "selection_alt_after_undo_during_the_drag_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "In outline mode the inside of a filled shape is not hit, so a click there takes nothing."
+    ],
+    "name": "selection_click_in_an_outlined_shape",
+    "setup_test_json": "outlined_rect.json",
+    "tool": "selection",
+    "selection": [],
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "release", "x": 36, "y": 36}
+    ],
+    "expected_json": "selection_click_in_an_outlined_shape_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": [
+      "The control: a marquee inside it takes it, for the shape is filled."
+    ],
+    "name": "selection_marquee_in_an_outlined_shape",
+    "setup_test_json": "outlined_rect.json",
+    "tool": "selection",
+    "selection": [],
+    "events": [
+      {"kind": "press", "x": 36, "y": 36},
+      {"kind": "move", "x": 40, "y": 40, "dragging": true},
+      {"kind": "release", "x": 40, "y": 40}
+    ],
+    "expected_json": "selection_marquee_in_an_outlined_shape_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  }
+]

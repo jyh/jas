@@ -287,7 +287,10 @@ handlers:
     # isolated, the root is null and the marquee selects among the layers'
     # children as before. The root rides the journaled `select_rect` op as
     # `root`, present only while isolated, so replay is byte-identical.
-    - if: "tool.selection.mode == 'marquee'"
+    # Without a move there is no marquee: the press has said what a click on an
+    # empty place does. A marquee without size would take a filled shape around
+    # it, whose inside is not hit in outline mode.
+    - if: "tool.selection.mode == 'marquee' and (tool.selection.doc_marquee_end_x != tool.selection.doc_marquee_start_x or tool.selection.doc_marquee_end_y != tool.selection.doc_marquee_start_y)"
       then:
         - "doc.select_in_rect":
             x1: "min(tool.selection.doc_marquee_start_x, tool.selection.doc_marquee_end_x)"
@@ -312,6 +315,9 @@ handlers:
             - "doc.snapshot": {}
             - "doc.preview.capture": {}
             - set: { tool.selection.snapshotted: "true" }
+        # What the drag has moved so far goes back first: the originals stay
+        # where they were, and the copies lie at the pointer.
+        - "doc.preview.restore": {}
         - "doc.copy_selection":
             dx: "event.doc_x - tool.selection.press_doc_x"
             dy: "event.doc_y - tool.selection.press_doc_y"

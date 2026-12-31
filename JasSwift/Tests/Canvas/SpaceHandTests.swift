@@ -125,3 +125,26 @@ private func space(_ type: NSEvent.EventType) throws -> NSEvent { try key(" ", 4
     c.view.keyDown(with: try key("p", 35, .keyDown))
     #expect(c.asked() == .pen)
 }
+
+/// A tool's key in the middle of a drag takes the drag back, as Escape does, and
+/// leaves no undo step. Rust `another_tool_in_the_middle_of_a_drag_takes_it_back`.
+@MainActor @Test func anotherToolInTheMiddleOfADragTakesItBack() throws {
+    for tool in [Tool.selection, .interiorSelection, .partialSelection] {
+        let c = Canvas(tool)
+        let rect = Element.rect(Rect(x: 10, y: 10, width: 20, height: 20, fill: Fill(color: Color(r: 1, g: 0, b: 0))))
+        c.model.setDocumentForTest(Document(layers: [Layer(children: [rect])], selectedLayer: 0, selection: []))
+        c.view.document = c.model.document
+        let ctx = try #require(c.view.toolContext), hand = try #require(c.view.tools[tool])
+        let at = tool == .partialSelection ? 10.0 : 20.0
+        let before = documentToTestJson(c.model.document), undos = c.model.canUndo
+        hand.onPress(ctx, x: at, y: at, shift: false, alt: false)
+        hand.onMove(ctx, x: at + 5, y: at + 5, shift: false, alt: false, dragging: true)
+        hand.onMove(ctx, x: at + 9, y: at + 9, shift: false, alt: false, dragging: true)
+        #expect(documentToTestJson(c.model.document) != before, "\(tool): control, the drag moves it")
+        c.view.document = c.model.document
+        c.view.keyDown(with: try key("m", 46, .keyDown))
+        #expect(c.asked() == .rect, "\(tool): the key asks for the rectangle")
+        #expect(c.model.document.layers == Document(layers: [Layer(children: [rect])], selectedLayer: 0, selection: []).layers, "\(tool)")
+        #expect(c.model.canUndo == undos, "\(tool): no step")
+    }
+}

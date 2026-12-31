@@ -227,6 +227,8 @@ handlers:
     # nothing more to do.
     - if: "tool.partial_selection.mode == 'moving' and not tool.partial_selection.alt_held and event.modifiers.alt and not tool.partial_selection.alt_preview"
       then:
+        # What the drag has moved so far goes back first, as in selection.yaml.
+        - "doc.preview.restore": {}
         - "doc.copy_selection":
             dx: "event.doc_x - tool.partial_selection.drag_start_x"
             dy: "event.doc_y - tool.partial_selection.drag_start_y"

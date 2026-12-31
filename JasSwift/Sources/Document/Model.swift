@@ -159,6 +159,8 @@ private struct Gesture {
     var holds = false
     /// That transaction, set aside between two events.
     var parked: PendingTxn? = nil
+    /// Undo came in the middle of it: the rest of it writes nothing.
+    var over = false
 }
 
 /// Continue `prev` by `new` when `new` only moves further what `prev` moved:
@@ -1301,8 +1303,10 @@ public class Model: ObservableObject {
         withdrawProposal()
         // History navigation ends any open edit context: what a drag or a
         // typing session has done so far becomes a step, and Undo takes back
-        // that one. Mirrors Rust `undo`.
+        // that one. The drag itself is over then, though its button is down.
+        // Mirrors Rust `undo`.
         settle()
+        if gesture?.holds == true { gesture?.over = true }
         // History navigation abandons a live drag: its baseline describes a
         // document that is no longer the one being edited. Mirrors Rust.
         liveBaseline = nil
@@ -1452,6 +1456,14 @@ public class Model: ObservableObject {
     /// `doc.snapshot` has opened one. With no gesture in flight, just `body`.
     public func gestureEvent(_ body: () -> Void) {
         guard let g = gesture, !inTxn else { return body() }
+        if g.over {
+            // Its handlers still run, for the tool's own state, and what they
+            // write is taken back.
+            beginTxn()
+            body()
+            abortTxn()
+            return
+        }
         gesture?.inEvent = true
         if let parked = g.parked {
             gesture?.parked = nil
@@ -1491,8 +1503,9 @@ public class Model: ObservableObject {
 
     /// One change of the text being typed, by the session itself.
     public func typingEvent(_ body: () -> Void) {
-        // Another tool's gesture ran between two letters and took the slot.
-        if gesture == nil { beginGesture() }
+        // Another tool's gesture ran between two letters and took the slot, or
+        // Undo ended the one that held the letters so far.
+        if gesture?.over ?? true { beginGesture() }
         // Its own write closes nothing.
         typingWrites = true
         defer { typingWrites = false }

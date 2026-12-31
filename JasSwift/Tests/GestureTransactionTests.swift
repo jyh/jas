@@ -129,6 +129,23 @@ private func midDrag(still: Bool = false) -> Model {
     #expect(m.journalHeadValue == 1)
 }
 
+/// Undo in the middle ends the drag, and Redo still leads to where it was.
+@Test func theRestOfAnUndoneDragWritesNothingAndKeepsRedo() {
+    let m = midDrag()
+    m.undo()
+    m.gestureEvent { m.editDocument(layers(3)) }
+    m.gestureEvent { m.snapshotTxn(); m.editDocument(layers(4)) }
+    #expect(m.document.layers.count == 1 && m.journalHeadValue == 0 && !m.canUndo && m.canRedo)
+    m.endGesture()
+    m.redo()
+    #expect(m.document.layers.count == 2 && !m.canRedo, "the drag as far as it had come")
+    // The next press is a new drag.
+    m.beginGesture()
+    m.gestureEvent { m.snapshotTxn(); m.editDocument(layers(5)) }
+    m.endGesture()
+    #expect(m.document.layers.count == 5 && m.journalHeadValue == 2)
+}
+
 @Test func aGestureInsideAnOpenTransactionJoinsIt() {
     let m = Model()
     m.beginTxn()

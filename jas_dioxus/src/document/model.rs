@@ -168,6 +168,8 @@ struct Gesture {
     holds: bool,
     /// That transaction, set aside between two events.
     parked: Option<PendingTxn>,
+    /// Undo came in the middle of it: the rest of it writes nothing.
+    over: bool,
 }
 
 /// The text being typed in this document ([`Model::begin_typing`]).
@@ -1533,8 +1535,11 @@ impl Model {
         self.withdraw_proposal();
         // History navigation ends any open edit context: what a drag or a
         // typing session has done so far becomes a step, and Undo takes back
-        // that one.
+        // that one. The drag itself is over then, though its button is down.
         self.settle();
+        if let Some(g) = self.gesture.as_mut().filter(|g| g.holds) {
+            g.over = true;
+        }
         // History navigation abandons a live drag: its baseline describes a
         // document that is no longer the one being edited.
         self.live_baseline = None;
@@ -1845,6 +1850,14 @@ impl Model {
     pub fn gesture_event<R>(&mut self, f: impl FnOnce(&mut Model) -> R) -> R {
         let outer = self.in_txn;
         let Some(g) = self.gesture.as_mut().filter(|_| !outer) else { return f(self) };
+        if g.over {
+            // Its handlers still run, for the tool's own state, and what they
+            // write is taken back.
+            self.begin_txn();
+            let r = f(self);
+            self.abort_txn();
+            return r;
+        }
         g.in_event = true;
         let reopens = g.holds && g.parked.is_none();
         if let Some(parked) = g.parked.take() {
@@ -1894,8 +1907,9 @@ impl Model {
         }) {
             return;
         }
-        // Another tool's gesture ran between two letters and took the slot.
-        if self.gesture.is_none() {
+        // Another tool's gesture ran between two letters and took the slot, or
+        // Undo ended the one that held the letters so far.
+        if self.gesture.as_ref().is_none_or(|g| g.over) {
             self.begin_gesture();
         }
         // Its own write closes nothing.
@@ -3657,6 +3671,24 @@ mod tests {
         assert_eq!((m.document().layers.len(), m.journal_head(), m.can_redo()), (1, 0, true));
         m.gesture_event(|m| m.edit_document(layers(3)));
         assert_eq!(m.journal_head(), 1);
+    }
+
+    /// Undo in the middle ends the drag, and Redo still leads to where it was.
+    #[test]
+    fn the_rest_of_an_undone_drag_writes_nothing_and_keeps_redo() {
+        let mut m = mid_drag(false);
+        m.undo();
+        m.gesture_event(|m| m.edit_document(layers(3)));
+        m.gesture_event(|m| { m.snapshot_txn(); m.edit_document(layers(4)) });
+        assert_eq!((m.document().layers.len(), m.journal_head(), m.can_undo(), m.can_redo()), (1, 0, false, true));
+        m.end_gesture();
+        m.redo();
+        assert_eq!((m.document().layers.len(), m.can_redo()), (2, false), "the drag as far as it had come");
+        // The next press is a new drag.
+        m.begin_gesture();
+        m.gesture_event(|m| { m.snapshot_txn(); m.edit_document(layers(5)) });
+        m.end_gesture();
+        assert_eq!((m.document().layers.len(), m.journal_head()), (5, 2));
     }
 
     #[test]

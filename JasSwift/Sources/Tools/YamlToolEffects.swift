@@ -2550,8 +2550,11 @@ private func pathProbePartialHit(
     if let (path, cpIdx) = findElementCpNear(
         model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
     ) {
+        // In an element selected WHOLE no point is chosen: a press on one takes
+        // that one alone, so that a drag moves the corner and not the shape.
         let alreadySelected = model.document.selection.contains { es in
-            es.path == path && es.kind.contains(cpIdx)
+            guard es.path == path, case .partial = es.kind else { return false }
+            return es.kind.contains(cpIdx)
         }
         if !alreadySelected || shift {
             // A selection is not an edit, so it opens no transaction. Until
