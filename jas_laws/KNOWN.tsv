@@ -18,7 +18,6 @@ ruling of 2026-07-29	order	show_all: selected together with	-	show-all-selects-i
 53	save	reference is gone	an instance of a group among the layers	instance-of-a-bare-group-is-gone.json
 53	save	 is new	an instance of a group among the layers	instance-of-a-bare-group-is-a-group.json
 53	save	fewer of them	an instance of a group among the layers	instance-of-a-bare-group-is-not-there.json
-54	undo	a change that is no step	only pages differ, by less than a millionth	artboard-moved-by-less-than-a-millionth.json
 56	save twice	the second file: <path>	an arc in a path	sliver-with-an-arc.json
 58	order	tool delete_anchor_point: selected together with	-	delete-anchor-in-a-selected-layer.json
 59	save	reference.common.visibility	an instance of what stands in a hidden scaled element	instance-inside-a-hidden-scaled-element.json

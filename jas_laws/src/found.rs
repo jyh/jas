@@ -1,8 +1,7 @@
 //! What the laws have found, and how often each was asked.
 
-use crate::compare::{Difference, same_drawing};
+use crate::compare::Difference;
 use crate::drawing::{any, any_in, each, each_but_masks, has_a_curve_there_and_back, is_far_out, is_locked, targets};
-use jas_dioxus::document::artboard::Artboard;
 use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
 use jas_dioxus::geometry::live::LiveVariant;
@@ -180,18 +179,5 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
                 matches!(before.get_element(&s.path[..n].to_vec()), Some(Element::Live(LiveVariant::Transformed(_))))
             })
         })
-    }),
-    ("only pages differ, by less than a millionth", |before, after| {
-        let mut other = after.clone();
-        other.artboards = before.artboards.clone();
-        let near = |a: &Artboard, b: &Artboard| {
-            let in_place = Artboard { x: a.x, y: a.y, width: a.width, height: a.height, ..b.clone() };
-            let sides = [(a.x, b.x), (a.y, b.y), (a.width, b.width), (a.height, b.height)];
-            in_place == *a && sides.iter().all(|(p, q)| (p - q).abs() < 1e-6)
-        };
-        before.artboards != after.artboards
-            && before.artboards.len() == after.artboards.len()
-            && before.artboards.iter().zip(&after.artboards).all(|(a, b)| near(a, b))
-            && same_drawing(before, &other)
     }),
 ];
