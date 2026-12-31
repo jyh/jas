@@ -6,6 +6,8 @@ This page says what the nine operations of the Boolean panel make of the selecte
 
 > **Not so yet (bug 57).** The Mac app makes corners of every curve. The web app does as said here.
 
+> **Not so yet (bug 70).** Where a curve that crosses itself comes back along itself within a thousandth of a point, but not exactly, its small loop is filled in about one of 200 such shapes, or a thin strip beside it is wrong.
+
 ## The words of this page
 
 - An **outline** is one closed line or several, its **rings**. A ring is a chain of **sides**; each side is straight or one cubic curve. Where two sides meet is an **anchor**. LIVE.md gives the outline of every type of element.

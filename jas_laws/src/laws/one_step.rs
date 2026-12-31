@@ -5,7 +5,6 @@ use crate::compare::{Tolerance, as_value, values};
 use crate::deed;
 use crate::drawing::ids;
 use crate::found::Found;
-use crate::run::does_not_end;
 use jas_dioxus::document::document::Document;
 use jas_dioxus::document::model::Model;
 use serde_json::{Value, json};
@@ -62,9 +61,6 @@ fn names_a_new_id(first: &Document, ops: &[&Value]) -> bool {
 pub fn check(first: &Document, last: &Document, steps: &[Value], found: &mut Found) {
     let of_the_log = |s: &Value| s["k"] == json!("sel") || s["k"] == json!("ops");
     if steps.is_empty() || !steps.iter().all(of_the_log) {
-        return;
-    }
-    if steps.iter().any(|step| does_not_end(step, first) || does_not_end(step, last)) {
         return;
     }
     let mut ops: Vec<&Value> = vec![];

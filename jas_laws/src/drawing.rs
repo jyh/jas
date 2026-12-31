@@ -3,7 +3,7 @@
 use jas_dioxus::document::document::{Document, ElementSelection};
 use jas_dioxus::document::model::Model;
 use jas_dioxus::document::op_apply::op_apply;
-use jas_dioxus::geometry::element::{Element, PathCommand, Transform, Visibility};
+use jas_dioxus::geometry::element::{Element, Transform, Visibility};
 use jas_dioxus::geometry::live::LiveVariant;
 use jas_dioxus::geometry::test_json::read_pages_json;
 use serde_json::{Value, json};

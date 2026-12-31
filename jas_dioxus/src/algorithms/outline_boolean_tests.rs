@@ -932,8 +932,9 @@ fn a_side_that_runs_back_on_itself_is_done_at_once() {
                 None => Err("no net held together".into()),
             });
         }
-        // A build with checks is about ten times as slow as a release.
-        if took.as_millis() > 2500 {
+        // A release needs less than a tenth of a second. The limits leave room
+        // for a busy machine; what they guard against took ten times as long.
+        if took.as_millis() > if cfg!(debug_assertions) { 10_000 } else { 1_000 } {
             said = Err(format!("it took {took:?}"));
         }
         said.err().map(|e| format!("{name}, seed {seed}: {e}"))
