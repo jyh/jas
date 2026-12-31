@@ -1012,5 +1012,74 @@
     "expected_json": "shift_let_go_while_the_pen_pulls_expected.json",
     "expected_can_undo": true,
     "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The Anchor Point tool: a click (5,2) beside the corner (30,30). The held place is 2 from the pointer, but the pointer has not moved: no handles, no step.",
+    "name": "shift_click_beside_a_corner_pulls_nothing",
+    "setup_svg": "corner_path.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 35,
+        "y": 32,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 35,
+        "y": 32,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_click_beside_a_corner_pulls_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "The Anchor Point tool: a click (7.35,3.04) beside the smooth anchor (30,15), more than 3 from the held place. Still a click: the handles go.",
+    "name": "shift_click_beside_a_smooth_anchor_makes_a_corner",
+    "setup_svg": "a_curve_and_a_turned_curve.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 37.35,
+        "y": 18.04,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 37.35,
+        "y": 18.04,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_click_beside_a_smooth_anchor_makes_a_corner_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The Anchor Point tool: the handle (91.6667,20) of the anchor (100,50) stands on no step. A click with Shift leaves it there.",
+    "name": "shift_click_on_a_handle_moves_nothing",
+    "setup_svg": "path_all_commands.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 91.6667,
+        "y": 20,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 91.6667,
+        "y": 20,
+        "shift": true
+      }
+    ],
+    "expected_json": "shift_click_on_a_handle_moves_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
   }
 ]

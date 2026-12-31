@@ -23849,6 +23849,12 @@
         },
         "to_y": {
           "default": 0
+        },
+        "from_x": {
+          "default": 0
+        },
+        "from_y": {
+          "default": 0
         }
       },
       "handlers": {
@@ -23890,16 +23896,26 @@
             "if": "tool.anchor_point.mode != 'idle'",
             "then": [
               {
+                "set": {
+                  "tool.anchor_point.from_x": "tool.anchor_point.press_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.anchor_point.from_y": "tool.anchor_point.press_y"
+                }
+              },
+              {
                 "if": "tool.anchor_point.mode == 'pressed_handle'",
                 "then": [
                   {
                     "set": {
-                      "tool.anchor_point.to_x": "if event.modifiers.shift then tool.anchor_point.press_x + tool.anchor_point.anchor_x - tool.anchor_point.handle_x\n     + hold_45_x(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_x"
+                      "tool.anchor_point.to_x": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_x + tool.anchor_point.anchor_x - tool.anchor_point.handle_x\n     + hold_45_x(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_x"
                     }
                   },
                   {
                     "set": {
-                      "tool.anchor_point.to_y": "if event.modifiers.shift then tool.anchor_point.press_y + tool.anchor_point.anchor_y - tool.anchor_point.handle_y\n     + hold_45_y(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_y"
+                      "tool.anchor_point.to_y": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_y + tool.anchor_point.anchor_y - tool.anchor_point.handle_y\n     + hold_45_y(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_y"
                     }
                   }
                 ],
@@ -23913,13 +23929,23 @@
                     "set": {
                       "tool.anchor_point.to_y": "if event.modifiers.shift then tool.anchor_point.anchor_y + hold_45_y(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_y"
                     }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_x": "tool.anchor_point.press_x + tool.anchor_point.to_x - event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_y": "tool.anchor_point.press_y + tool.anchor_point.to_y - event.doc_y"
+                    }
                   }
                 ]
               },
               {
                 "doc.path.commit_anchor_edit": {
-                  "origin_x": "tool.anchor_point.press_x",
-                  "origin_y": "tool.anchor_point.press_y",
+                  "origin_x": "tool.anchor_point.from_x",
+                  "origin_y": "tool.anchor_point.from_y",
                   "target_x": "tool.anchor_point.to_x",
                   "target_y": "tool.anchor_point.to_y"
                 }
@@ -25676,7 +25702,7 @@
             ]
           },
           {
-            "if": "tool.interior_selection.mode == 'drag_move'",
+            "if": "tool.interior_selection.mode == 'drag_move' and (tool.interior_selection.snapshotted or event.doc_x != tool.interior_selection.press_doc_x or event.doc_y != tool.interior_selection.press_doc_y)",
             "then": [
               {
                 "if": "not tool.interior_selection.snapshotted",

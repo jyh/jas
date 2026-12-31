@@ -54,6 +54,11 @@ state:
   # The point the edit aims at: the release, or with Shift the held place.
   to_x: { default: 0 }
   to_y: { default: 0 }
+  # What the way of the pointer is counted from. A click is told from a pull by
+  # the POINTER, never by the held place: that lies beside the pointer, so a
+  # Shift+click a little beside an anchor would count as a pull.
+  from_x: { default: 0 }
+  from_y: { default: 0 }
 
 handlers:
 
@@ -80,18 +85,20 @@ handlers:
         # SHIFT holds the handle to steps of 45 degrees about its anchor: one
         # that was pressed moves as the pointer does and is held; one pulled
         # out of an anchor lies at the held place of the pointer itself.
+        - set: { tool.anchor_point.from_x: "tool.anchor_point.press_x" }
+        - set: { tool.anchor_point.from_y: "tool.anchor_point.press_y" }
         - if: "tool.anchor_point.mode == 'pressed_handle'"
           then:
             - set:
                 tool.anchor_point.to_x: >-
-                  if event.modifiers.shift
+                  if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5
                   then tool.anchor_point.press_x + tool.anchor_point.anchor_x - tool.anchor_point.handle_x
                        + hold_45_x(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,
                                    tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)
                   else event.doc_x
             - set:
                 tool.anchor_point.to_y: >-
-                  if event.modifiers.shift
+                  if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5
                   then tool.anchor_point.press_y + tool.anchor_point.anchor_y - tool.anchor_point.handle_y
                        + hold_45_y(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,
                                    tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)
@@ -107,9 +114,11 @@ handlers:
                   if event.modifiers.shift
                   then tool.anchor_point.anchor_y + hold_45_y(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y)
                   else event.doc_y
+            - set: { tool.anchor_point.from_x: "tool.anchor_point.press_x + tool.anchor_point.to_x - event.doc_x" }
+            - set: { tool.anchor_point.from_y: "tool.anchor_point.press_y + tool.anchor_point.to_y - event.doc_y" }
         - "doc.path.commit_anchor_edit":
-            origin_x: "tool.anchor_point.press_x"
-            origin_y: "tool.anchor_point.press_y"
+            origin_x: "tool.anchor_point.from_x"
+            origin_y: "tool.anchor_point.from_y"
             target_x: "tool.anchor_point.to_x"
             target_y: "tool.anchor_point.to_y"
     - set: { tool.anchor_point.mode: "'idle'" }

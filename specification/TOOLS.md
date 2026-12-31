@@ -184,6 +184,8 @@ On the page the browser shows for `open_hand` `grab`, for `arrow` `default`, for
 
 So a level line ends straight below or above the pointer, and exactly between two steps the level or the upright one wins. The angles are those of the page, whatever the zoom, and also in a layer or group that is turned. *Example.* (100, 30) becomes (100, 0); (100, 50) becomes (75, 75). In an expression these are `hold_45_x(dx, dy)` and `hold_45_y(dx, dy)`.
 
+**A click stays a click.** Whether the pointer has moved, and how far, is asked of the pointer itself and never of the held place, which lies beside it. So a Shift+click a little beside an anchor pulls no handles out.
+
 **Alt draws from the middle, or makes a copy.** It draws from the middle where a shape is made, and copies where one is moved or transformed. With both keys Shift does its work first, then Alt.
 
 | tool | Shift | Alt |

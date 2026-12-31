@@ -111,7 +111,9 @@ handlers:
         - set: { tool.interior_selection.marquee_end_y: "event.y" }
         - set: { tool.interior_selection.doc_marquee_end_x: "event.doc_x" }
         - set: { tool.interior_selection.doc_marquee_end_y: "event.doc_y" }
-    - if: "tool.interior_selection.mode == 'drag_move'"
+    # The first move to ANOTHER place moves: Alt let go at rest runs the last
+    # move again, and must not leave a copy on the spot (as in selection.yaml).
+    - if: "tool.interior_selection.mode == 'drag_move' and (tool.interior_selection.snapshotted or event.doc_x != tool.interior_selection.press_doc_x or event.doc_y != tool.interior_selection.press_doc_y)"
       then:
         - if: "not tool.interior_selection.snapshotted"
           then:

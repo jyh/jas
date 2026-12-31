@@ -290,5 +290,33 @@
     "expected_json": "alt_rotate_copies_all_that_is_selected_expected.json",
     "expected_can_undo": true,
     "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The Interior Selection tool: pressed with Alt, Alt let go, then the button, all at one place. No copy and no step.",
+    "name": "alt_let_go_at_rest_makes_no_copy_on_the_spot",
+    "setup_svg": "group_scaled_rect.svg",
+    "tool": "interior_selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 70,
+        "y": 40,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 70,
+        "y": 40,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 70,
+        "y": 40
+      }
+    ],
+    "expected_json": "alt_let_go_at_rest_makes_no_copy_on_the_spot_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
   }
 ]
