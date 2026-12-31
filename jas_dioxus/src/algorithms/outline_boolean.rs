@@ -705,16 +705,28 @@ impl Net {
             let one = all || runs[i].members.iter().any(|m| runs[j].members.iter().any(|o| leaf(m) == leaf(o)));
             // Where two sides leave a common place in one direction they are at
             // first nearer to each other than the search for crossings sees. A
-            // crossing found there is the place itself.
-            let ends = [(0.0, 0), (1.0, 1)];
-            let at_end = |c: &(f64, f64)| {
-                ends.iter().any(|&(a, va)| ends.iter().any(|&(b, vb)| {
-                    let (x, y) = (s.part(a, c.0), u.part(b, c.1));
-                    runs[i].v[va] == runs[j].v[vb] && along(&x, &y, UNSEEN) && along(&y, &x, UNSEEN)
-                }))
-            };
+            // crossing found there is the place itself, and so is every one
+            // before it: the furthest is asked first.
+            let mut found = found;
+            for (a, va) in [(0.0, 0), (1.0, 1)] {
+                for (b, vb) in [(0.0, 0), (1.0, 1)] {
+                    if runs[i].v[va] != runs[j].v[vb] {
+                        continue;
+                    }
+                    let off = |c: &(f64, f64)| ((c.0 - a).abs(), (c.1 - b).abs());
+                    let mut order: Vec<(f64, f64)> = found.iter().map(off).collect();
+                    order.sort_by(|x, y| y.0.total_cmp(&x.0));
+                    let last = order.into_iter().find(|&(t, v)| {
+                        let (x, y) = (s.part(a, (a - t).abs()), u.part(b, (b - v).abs()));
+                        along(&x, &y, UNSEEN) && along(&y, &x, UNSEEN)
+                    });
+                    if let Some((t, u)) = last {
+                        found.retain(|c| off(c).0 > t || off(c).1 > u);
+                    }
+                }
+            }
             let mut kept: Vec<(f64, f64)> = Vec::new();
-            for c in found.into_iter().filter(|c| !at_end(c)) {
+            for c in found {
                 match kept.last() {
                     Some(k) if !one && thin(*k, c) => {
                         kept.pop();
@@ -722,15 +734,21 @@ impl Net {
                     _ => kept.push(c),
                 }
             }
+            // Where the sides as given cross, with the places on `s`. Two that
+            // lie on each other cross a thousand times by the rounding of their
+            // numbers, so this is worked out once for the pair.
+            let as_given = if kept.is_empty() { Vec::new() } else { self.as_given(&runs[i], &runs[j], cut) };
+            let as_given: Vec<((f64, f64), Pt)> = as_given.into_iter().map(|d| (d, s.at(d.0))).collect();
             for c in kept {
                 // Where the two are nearly in line the sides as given can
-                // cross far from here.
-                let far = |d: &(f64, f64)| dist(s.at(c.0), s.at(d.0));
-                let real = self
-                    .as_given(&runs[i], &runs[j], cut)
-                    .into_iter()
-                    .filter(|d| thin(c, *d))
-                    .min_by(|x, y| far(x).total_cmp(&far(y)));
+                // cross far from here. The nearest of them is asked first.
+                let p = s.at(c.0);
+                let mut left: Vec<(f64, (f64, f64))> = as_given.iter().map(|(d, q)| (dist(p, *q), *d)).collect();
+                let real = std::iter::from_fn(|| {
+                    let k = (0..left.len()).min_by(|x, y| left[*x].0.total_cmp(&left[*y].0))?;
+                    Some(left.remove(k).1)
+                })
+                .find(|d| thin(c, *d));
                 let n = out.len();
                 for (a, va) in [(0.0, runs[i].v[0]), (1.0, runs[i].v[1])] {
                     for (b, vb) in [(0.0, runs[j].v[0]), (1.0, runs[j].v[1])] {
@@ -741,7 +759,7 @@ impl Net {
                     }
                 }
                 let given = real.map(|d| ([d.0, d.1], self.on_given(&runs[i], d.0)));
-                out.push(Crossing { e: [i, j], t: [c.0, c.1], p: s.at(c.0), given });
+                out.push(Crossing { e: [i, j], t: [c.0, c.1], p, given });
             }
         }
         if !held.is_empty() {

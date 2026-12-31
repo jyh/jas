@@ -11,6 +11,9 @@ use crate::geometry::element::{path_pieces, PathCommand, Transform};
 
 pub type Pt = (f64, f64);
 
+/// Nearer than this two points are one in every number that jas writes.
+const HAIR: f64 = 1e-7;
+
 /// One side of a ring: from `a` to `b`, straight, or by the cubic curve with
 /// the two handles `h`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -185,7 +188,7 @@ impl Side {
     /// writes. A round rect whose radius is half a side has such sides, by the
     /// rounding of its numbers.
     pub fn is_hair(&self) -> bool {
-        self.hull().size() < 1e-7
+        self.hull().size() < HAIR
     }
 
     /// A side without length: all its points are one.
@@ -219,10 +222,13 @@ impl Side {
         let on = |p: Pt| (dot(d, sub(p, self.a)) / l, 0.0);
         let line = Side::curve(on(self.a), on(h), on(k), on(self.b));
         let turns = line.turns(0);
-        // One that only stands still for a moment goes on the same way.
+        // One that only stands still for a moment goes on the same way, and one
+        // that stands still at an end, as at a corner of the Pen, turns there
+        // only by the rounding of its numbers.
+        let apart = |t: f64, u: f64, r: f64| (line.at(t).0 - line.at(u).0).abs() >= r;
         match turns[..] {
-            [t, u] if (line.at(t).0 - line.at(u).0).abs() < 1e-6 => Vec::new(),
-            _ => turns,
+            [t, u] if !apart(t, u, 1e-6) => Vec::new(),
+            _ => turns.into_iter().filter(|t| apart(*t, 0.0, HAIR) && apart(*t, 1.0, HAIR)).collect(),
         }
     }
 
@@ -907,6 +913,19 @@ mod tests {
         }
         let area = ring_area(&set[0]);
         assert!((area.abs() - std::f64::consts::PI * 100.0).abs() < 0.1, "{area}");
+    }
+
+    /// At a corner of the Pen both handles lie on the anchors, and the curve
+    /// stands still there. By rounding it seemed to turn just before its end.
+    #[test]
+    fn a_side_of_the_pen_does_not_fold_at_its_ends() {
+        for i in 0..2000 {
+            let (a, b) = ((15.0, 137.0), (i as f64 * 0.7 - 300.0, 198.0 + (i % 37) as f64));
+            assert!(Side::curve(a, a, b, b).folds().is_empty(), "{b:?}");
+        }
+        // One that does go past its end and back folds once.
+        let past = Side::curve((0.0, 0.0), (0.0, 0.0), (30.0, 40.0), (15.0, 20.0));
+        assert_eq!(past.folds().len(), 1);
     }
 
     /// Where halving a curve gives the same curve again, the search ends.
