@@ -4377,8 +4377,7 @@ public struct Path: Equatable {
     /// compiler, not a reviewer, enumerate the sites. A rebuild site passes
     /// the source's rule; a fresh-construction site states the rule its
     /// geometry means — `.nonzero` at every such site today except
-    /// `Controller.applyDestructiveBoolean`, which stamps
-    /// `boolResultFillRule`.
+    /// the results of the boolean operations (BooleanResult.swift).
     public internal(set) var fillRule: FillRule
 
     public init(d: [PathCommand],
