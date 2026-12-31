@@ -84,7 +84,9 @@ pub fn run(name: &str, spec: &Value, ctx: &Value, store: &StateStore, model: &mu
             let EVal::Str(id) = eval_expr(spec.as_str().unwrap_or(""), store, ctx) else { return };
             json!({"op": "delete_artboard_by_id", "id": id})
         }
-        // id_expr | { id, offset_x?, offset_y? }; each offset defaults to 20.
+        // id_expr | { id, offset_x?, offset_y?, among? }; each offset defaults
+        // to 20. `among` is a list of ids: the artboards duplicated together, by
+        // the same offset.
         "doc.duplicate_artboard" => {
             let (id_expr, ox, oy) = match spec {
                 Value::String(s) => (s.as_str(), None, None),
@@ -112,16 +114,33 @@ pub fn run(name: &str, spec: &Value, ctx: &Value, store: &StateStore, model: &mu
             let new_name = next_artboard_name(&model.document().artboards);
             // Judged on the document before the command: of two artboards
             // selected together, the second does not copy the first one's copies.
-            let artwork = crate::document::artboard_artwork::on_artboard(model.document_before_txn(), &id);
+            // An element that lies on two of them is copied once, so the first
+            // of them brings the artwork of all.
+            let before = model.document_before_txn();
+            let mut among: Vec<String> = spec.get("among").and_then(Value::as_str)
+                .map(|e| extract_id_list(&eval_expr(e, store, ctx))).unwrap_or_default();
+            among.retain(|a| before.artboards.iter().any(|b| b.id == *a));
+            if !among.contains(&id) {
+                among = vec![id.clone()];
+            }
+            let artwork = if among[0] == id {
+                crate::document::artboard_artwork::on_artboards(before, &among)
+            } else {
+                Default::default()
+            };
             json!({"op": "duplicate_artboard", "id": id, "new_id": new_id, "name": new_name,
                    "offset_x": ox, "offset_y": oy, "artwork": artwork})
         }
-        // { id, field, value }
+        // { id, field, value, max_length? }: a text is cut after so many
+        // characters.
         "doc.set_artboard_field" => {
             let Some(spec) = spec.as_object() else { return };
             let Some(field) = spec.get("field").and_then(Value::as_str) else { return };
             let Some(value) = spec.get("value") else { return };
-            let value = value_to_json(&literal(value, store, ctx));
+            let mut value = value_to_json(&literal(value, store, ctx));
+            if let (Some(text), Some(n)) = (value.as_str(), spec.get("max_length").and_then(Value::as_u64)) {
+                value = json!(text.chars().take(n as usize).collect::<String>());
+            }
             let id_expr = spec.get("id").and_then(Value::as_str).unwrap_or("");
             let EVal::Str(id) = eval_expr(id_expr, store, ctx) else { return };
             json!({"op": "set_artboard_field", "id": id, "field": field, "value": value})

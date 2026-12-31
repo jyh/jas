@@ -2,7 +2,15 @@
   {
     "name": "brush_options_create_ok_appends_a_calligraphic_brush",
     "setup_svg": "rect_with_stroke.svg",
-    "note": "actions.yaml brush_options_confirm, create mode: append a brush to the library with a slug made from the name (lowercased, non-alphanumerics to '_'). The bundle's default_brushes has 9 brushes, so the new one is index 9.",
+    "note": "actions.yaml brush_options_confirm, create mode: append a brush to the library with a slug made from the name (lowercased, non-alphanumerics to '_'). The bundle's default_brushes has 9 brushes, so the new one is index 9. The new brush is the one that is selected in the panel.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [
+          "round_3pt"
+        ]
+      }
+    },
     "actions": [
       {
         "action": "open_brush_options",
@@ -50,6 +58,14 @@
         "size_variation": {
           "mode": "fixed"
         }
+      }
+    },
+    "expected_panel": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [
+          "wide_nib"
+        ]
       }
     },
     "expected_can_undo": false
@@ -197,6 +213,40 @@
     "expected_data": {
       "brush_libraries.default_brushes.brushes.1.name": "3 pt. Round",
       "brush_libraries.default_brushes.brushes.1.slug": "round_3pt"
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "brush_options_from_the_menu_shows_the_first_selected_brush",
+    "setup_svg": "rect_with_stroke.svg",
+    "note": "brushes.yaml menu Brush Options... passes only the mode: the brush is the first of panel.selected_brushes in panel.selected_library, as after a double click on its tile.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [
+          "round_7pt",
+          "basic"
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "open_brush_options",
+            "label": "Brush Options..."
+          }
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "brush_options",
+      "state": {
+        "brush_name": "7 pt. Round",
+        "brush_type": "calligraphic",
+        "size": 7
+      }
     },
     "expected_can_undo": false
   },
