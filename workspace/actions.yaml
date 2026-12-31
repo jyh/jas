@@ -2219,16 +2219,51 @@ actions:
       (opening it does not clear layers_panel_selection), so this operates on
       exactly the elements the user was about to delete. Cancel uses
       dismiss_dialog (no snapshot, no delete).
+      With hidden_layers true it is Delete Hidden Layers that has asked, and
+      its layers go; the panel selection then keeps the rows that are left.
     category: dialog
+    params:
+      hidden_layers: { type: bool, default: false }
     effects:
       - snapshot
       - foreach:
-          source: "reverse(active_document.layers_panel_selection_in_order)"
+          source: "reverse(if param.hidden_layers == true then active_document.hidden_layers else active_document.layers_panel_selection_in_order)"
           as: p
         do:
           - doc.delete_at: p
-      - set_panel_state: { key: "layers_panel_selection", value: "[]" }
+      - if:
+          condition: "param.hidden_layers != true"
+          then:
+            - set_panel_state: { key: "layers_panel_selection", value: "[]" }
       - close_dialog
+
+  delete_hidden_layers:
+    description: >
+      Delete every layer whose own visibility is invisible, at any depth, with
+      all it holds, as one undo step (active_document.hidden_layers, walked
+      backwards so that no layer still to go has moved). It does not go by the
+      panel selection, which keeps the rows that are left. Hidden groups and
+      other hidden elements stay. When a live instance would lose its original
+      (active_document.hidden_layers_orphan_count) nothing is deleted yet and
+      delete_layer_orphan_confirm asks, as for delete_layer_selection; its
+      Delete then deletes these.
+    category: layers
+    tier: 3
+    enabled_when: "active_document.hidden_layers.length > 0 and filter(active_document.hidden_layers, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
+    effects:
+      - if:
+          condition: "active_document.hidden_layers_orphan_count > 0"
+          then:
+            - open_dialog:
+                id: delete_layer_orphan_confirm
+                params: { count: "active_document.hidden_layers_orphan_count", hidden_layers: "true" }
+          else:
+            - snapshot
+            - foreach:
+                source: "reverse(active_document.hidden_layers)"
+                as: p
+              do:
+                - doc.delete_at: p
 
   duplicate_layer_selection:
     description: >
@@ -2974,6 +3009,7 @@ actions:
             lock: "if layer_elem != null then layer_elem.common.locked else false"
             show: "layer_elem == null or layer_elem.common.visibility != 'invisible'"
             preview: "layer_elem == null or layer_elem.common.visibility == 'preview'"
+            print: "layer_elem == null or layer_elem.print"
             color: >
               if layer_elem != null
                 then (if layer_elem.color then layer_elem.color else '#4a90d9')
@@ -3003,8 +3039,11 @@ actions:
       lock: { type: bool }
       show: { type: bool }
       preview: { type: bool }
+      print: { type: bool, default: true, description: "Whether the layer is meant for paper; true when it is not passed." }
     effects:
       - snapshot
+      - let:
+          target_print: "param.print != false"
       - let:
           target_visibility: >
             if not param.show then 'invisible'
@@ -3019,6 +3058,7 @@ actions:
                   name: "param.name"
                   common.locked: "param.lock"
                   common.visibility: target_visibility
+                  print: target_print
             - if:
                 condition: "param.color"
                 then:
@@ -3041,6 +3081,7 @@ actions:
                 fields:
                   common.locked: "param.lock"
                   common.visibility: target_visibility
+                  print: target_print
             - if:
                 condition: "param.color"
                 then:

@@ -176,13 +176,6 @@
    "reason": "set_panel_state no-ops on an uninitialized scope; the panel seeds it natively"
   },
   {
-   "file": "JasSwift/Sources/Panels/LayersPanel.swift",
-   "action": "toggle_all_layers_visibility",
-   "sites": 1,
-   "class": "Y",
-   "reason": "runs the action's YAML (dispatchYamlAction)"
-  },
-  {
    "file": "JasSwift/Sources/Panels/ParagraphPanel.swift",
    "action": "open_paragraph_hyphenation",
    "sites": 1,
@@ -384,13 +377,6 @@
    "sites": 1,
    "class": "Y",
    "reason": "runs the action's YAML (dispatch_yaml_menu, row 400)"
-  },
-  {
-   "file": "jas_dioxus/src/panels/layers_panel.rs",
-   "action": "collect_in_new_layer",
-   "sites": 1,
-   "class": "Y",
-   "reason": "runs the action's YAML (dispatch_action)"
   },
   {
    "file": "jas_dioxus/src/panels/panel_menu_view.rs",

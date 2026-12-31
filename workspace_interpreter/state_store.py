@@ -447,6 +447,8 @@ def _native_tree(elem):
     depth, not only at the top level (STATUS-jas row 75: a sublayer's Layer
     Options read ``common.locked`` as null). Copies; never mutates the store."""
     view = _native_view(elem)
+    if isinstance(view, dict) and view.get("kind") == "Layer":
+        view = {"print": True, **view}
     if isinstance(view, dict) and isinstance(view.get("children"), list):
         view = dict(view)
         view["children"] = [_native_tree(c) for c in view["children"]]
@@ -472,6 +474,21 @@ def _layer_facts(layers) -> dict:
         "any_layer_preview": any(v == "preview" for v in vis),
         "any_layer_unlocked": any(not l for l in locked),
     }
+
+
+def _hidden_layers(kids, at: tuple[int, ...] = ()) -> list[tuple[int, ...]]:
+    """``active_document.hidden_layers`` (runtime_contexts.yaml): the layers
+    whose own eye is closed, in document order, without what stands in another
+    of them. Mirrors Rust ``document_views::hidden_layers``."""
+    out: list[tuple[int, ...]] = []
+    for i, elem in enumerate(kids or ()):
+        elem = _native_view(elem)
+        kind = elem.get("kind") if isinstance(elem, dict) else None
+        if kind == "Layer" and (elem.get("common") or {}).get("visibility") == "invisible":
+            out.append((*at, i))
+        elif kind in ("Layer", "Group"):
+            out += _hidden_layers(elem.get("children"), (*at, i))
+    return out
 
 
 class StateStore:
@@ -2050,6 +2067,13 @@ class StateStore:
             value = normalize_layer_color(value)
             if value is None:
                 return False
+        # A layer that is not for print says so; one that is says nothing.
+        if dotted_field == "print":
+            if elem.get("type", elem.get("kind")) not in ("layer", "Layer") or not isinstance(value, bool):
+                return False
+            if value:
+                elem.pop("print", None)
+                return True
         # A bridged element keeps its common props at its top level.
         if "type" in elem and "kind" not in elem and keys[0] == "common" \
                 and len(keys) == 2 and keys[1] in _BRIDGED_COMMON:
@@ -2240,6 +2264,8 @@ class StateStore:
                 "layers_panel_selection_outermost": _outermost_rows(showing),
                 # No document: nothing can be stranded (row 327).
                 "layers_panel_selection_orphan_count": 0,
+                "hidden_layers": [],
+                "hidden_layers_orphan_count": 0,
                 # No document: no item is a container, none is a group, and none is groupable.
                 "layers_panel_selection_is_container": False,
                 "layers_panel_selection_has_group": False,
@@ -2327,6 +2353,7 @@ class StateStore:
             from document.model import _fresh_filename
             filename = self._filename = _fresh_filename()
         has_filename = not filename.startswith("Untitled-")
+        hidden = _hidden_layers(layers)
         return {
             "top_level_layers": top_level_layers,
             "top_level_layer_paths": top_level_layer_paths,
@@ -2344,6 +2371,8 @@ class StateStore:
             # the predicate selection_orphan_count uses over the canvas one;
             # delete_layer_selection asks in its YAML when it is > 0.
             "layers_panel_selection_orphan_count": self._selection_orphan_count(sel_paths),
+            "hidden_layers": [Value.path(p) for p in hidden],
+            "hidden_layers_orphan_count": self._selection_orphan_count(hidden),
             **_layer_facts(layers),
             "has_selection": has_selection,
             "selection_count": selection_count,

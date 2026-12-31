@@ -650,7 +650,7 @@ mod tests {
             knockout_group: false,
         }));
         let layer = Element::Layer(LayerElem {
-            color: None,
+            color: None, prints: true,
             children: vec![grp],
             common: CommonProps::default(),
             isolated_blending: false,

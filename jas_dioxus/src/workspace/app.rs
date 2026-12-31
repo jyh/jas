@@ -1407,6 +1407,10 @@ pub fn App() -> Element {
                (the Gradient panel with only a text selected). A checkbox is
                dimmed with its label, in its own style. */
             input:not([type="checkbox"]):disabled, select:disabled {{ opacity: 0.4; }}
+            /* The open lock of an unlocked Layers row (LAYERS.md, A row): its
+               place takes the press, and it shows under the pointer. */
+            .jas-open-lock > div {{ opacity: 0; }}
+            [id^="lp_row_"]:hover .jas-open-lock > div, .jas-open-lock:focus > div {{ opacity: 1; }}
             /* Keyboard focus ring for icon-buttons, plain buttons,
                number-inputs, and any widget that opts in with
                class="jas-focusable" — shown for KEYBOARD navigation ONLY.

@@ -286,7 +286,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `selection_drawn_by_brushes` | whether something selected has a stroke and each such stroke is drawn by its brush: the leaf, at any depth of a group, is a path whose brush is found and has what it needs (STROKES.md, *Brushes*). An element without a stroke does not count |
 | `selection_brush_library`, `selection_brush_slug` | the brush of that single one, split at the first `/`; null otherwise |
 | `selection_orphan_count` | how many instances would lose their master if the selection were deleted (see LIVE.md) |
-| `top_level_layers` | for each layer from the undermost up: `kind` (`Layer`), `name`, `common` with `visibility`, `locked`, `opacity`, `path`, `color` (null for none), and `children`. A child has `kind` (its type label), `name`, `common` with `visibility` and `locked`, and its own `children` |
+| `top_level_layers` | for each layer from the undermost up: `kind` (`Layer`), `name`, `common` with `visibility`, `locked`, `opacity`, `path`, `color` (null for none), `print`, and `children`. A child has `kind` (its type label), `name`, `common` with `visibility` and `locked`, and its own `children` |
 | `top_level_layer_paths` | their paths |
 | `next_layer_name` | `Layer N`, N the smallest number from 1 whose name no layer has |
 | `new_layer_insert_index` | one more than the **greatest** top-level index in the row selection; with no layer selected there, the number of layers |
@@ -294,6 +294,8 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `layers_panel_selection_in_order` | the same rows in document order: a container before what it holds, a lower element before a higher one. A command that changes the tree row by row walks this backwards |
 | `layers_panel_selection_outermost` | the same in document order, without the rows that stand in another of them. Duplicate acts on these |
 | `layers_panel_selection_count`, `layers_panel_selection_orphan_count` | of the row selection |
+| `hidden_layers` | the layers whose own visibility is `invisible`, as paths, in document order, without those that stand in another of them. Delete Hidden Layers deletes these |
+| `hidden_layers_orphan_count` | how many instances would lose their master with them |
 | `layers_panel_selection_is_container` | exactly one row, and it is a group or a layer |
 | `layers_panel_selection_has_group` | one of the rows is a group |
 | `layers_panel_selection_groupable` | one row or more, none of them a top-level layer, all with the same parent |

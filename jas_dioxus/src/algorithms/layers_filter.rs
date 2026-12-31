@@ -146,6 +146,23 @@ pub fn selection_showing(
     selection.iter().filter(|p| keep.contains(*p)).cloned().collect()
 }
 
+/// What Shift and a click on the square of the row `clicked` select
+/// (LAYERS.md, Clicks on a row): the rows shown from the one last selected to
+/// it, that one last, so that the next Shift click begins there too. `rows` are
+/// the rows as the panel shows them, `selected` the paths of the selection of
+/// elements. None of these has a row: the clicked one alone. What stands in
+/// another of the paths leaves the selection when it is written. The twin is
+/// JasSwift's `layersSquareRange`.
+pub fn square_range(rows: &[Vec<usize>], selected: &[Vec<usize>], clicked: &[usize]) -> Vec<Vec<usize>> {
+    let place = |p: &[usize]| rows.iter().position(|r| r == p);
+    let from = selected.iter().rev().find_map(|p| place(p));
+    match (place(clicked), from) {
+        (Some(to), Some(from)) if to <= from => rows[to..=from].to_vec(),
+        (Some(to), Some(from)) => rows[from..=to].iter().rev().cloned().collect(),
+        _ => vec![clicked.to_vec()],
+    }
+}
+
 /// Every type token the filter menu can offer, in `layers.yaml` order.
 ///
 /// The CHECKED set is what the artist manipulates and what
@@ -310,5 +327,25 @@ mod checked_semantics_tests {
     fn checking_every_type_hides_nothing() {
         let all = set(&ALL_TYPE_TOKENS);
         assert!(hidden_from_checked(&all).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod square_range_tests {
+    use super::square_range;
+
+    /// `algorithms/layers_square_range.json`, which JasSwift reads too.
+    #[test]
+    fn every_range_of_the_shared_corpus() {
+        let corpus: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../test_fixtures/algorithms/layers_square_range.json")).unwrap();
+        let path = |v: &serde_json::Value| -> Vec<usize> { serde_json::from_value(v.clone()).unwrap() };
+        let paths = |v: &serde_json::Value| -> Vec<Vec<usize>> { v.as_array().unwrap().iter().map(path).collect() };
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 8);
+        for c in cases {
+            assert_eq!(square_range(&paths(&c["rows"]), &paths(&c["selected"]), &path(&c["clicked"])),
+                       paths(&c["picks"]), "{}", c["name"]);
+        }
     }
 }

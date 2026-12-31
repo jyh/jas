@@ -1630,7 +1630,7 @@ impl Clone for GroupElem {
     }
 }
 
-#[derive(Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LayerElem {
     pub children: Vec<Rc<Element>>,
     pub common: CommonProps,
@@ -1649,6 +1649,19 @@ pub struct LayerElem {
     /// [`normalize_layer_color`].
     #[serde(default)]
     pub color: Option<String>,
+    /// Whether the layer, with all it holds, is meant for paper (DOCUMENT.md,
+    /// `print`). Layer Options writes it and [`crate::geometry::pdf`] heeds it.
+    #[serde(default = "yes")]
+    pub prints: bool,
+}
+
+fn yes() -> bool { true }
+
+impl Default for LayerElem {
+    fn default() -> Self {
+        Self { children: Vec::new(), common: CommonProps::default(), isolated_blending: false,
+               knockout_group: false, color: None, prints: true }
+    }
 }
 
 impl Clone for LayerElem {
@@ -1661,6 +1674,7 @@ impl Clone for LayerElem {
             isolated_blending: self.isolated_blending,
             knockout_group: self.knockout_group,
             color: self.color.clone(),
+            prints: self.prints,
         }
     }
 }
@@ -4969,7 +4983,7 @@ mod tests {
                 children: vec![Rc::new(leaf.clone())],
                 isolated_blending: false, knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })),
             ("nested group", Element::Group(GroupElem {
                 children: vec![Rc::new(Element::Group(GroupElem {
@@ -5135,7 +5149,7 @@ mod tests {
             children: kids.into_iter().map(Rc::new).collect(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let cases: Vec<(&str, Element)> = vec![
             ("leaf", rect(1.0)),
@@ -6361,7 +6375,7 @@ mod tests {
                                   visibility: Visibility::Outline, mask: None,
                                   tool_origin: None,
                                   name: Some("Layer 1".into()), id: None },
-                                  color: None,
+                                  color: None, prints: true,
         });
         let json = serde_json::to_value(&elem).unwrap();
         let back: Element = serde_json::from_value(json).unwrap();

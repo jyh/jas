@@ -225,10 +225,12 @@ pub fn action_and_params(
 
 /// Run a panel menu command the generic way: `close_panel` closes the panel at
 /// `addr`, and any other command runs the entry's YAML action with its declared
-/// params, in that panel's scope ([`panel_menu_ctx`]).
+/// params, in that panel's scope ([`panel_menu_ctx`]). A param that is text is
+/// an expression, evaluated there too; a bare name that stands for nothing is
+/// itself (`mode: create`).
 ///
 /// This is the whole dispatch for a panel with no bespoke menu commands
-/// (Brushes, Gradient, Concepts). Until 2026-09-26 Gradient and Concepts had an
+/// (Brushes, Layers, Gradient, Concepts). Until 2026-09-26 Gradient and Concepts had an
 /// empty arm in `panel_dispatch`, so every item in their menus did nothing in
 /// this app, including Close and the Concepts "Place Instance".
 pub fn dispatch_yaml_menu(
@@ -246,8 +248,9 @@ pub fn dispatch_yaml_menu(
     }
     let (action, params) = action_and_params(content_id, cmd)
         .unwrap_or_else(|| (cmd.to_string(), serde_json::Map::new()));
-    let scope = panel_menu_ctx(content_id, state)
-        .get("panel").cloned().unwrap_or(serde_json::Value::Null);
+    let ctx = panel_menu_ctx(content_id, state);
+    let params = crate::interpreter::renderer::resolve_dispatch_params(&params, &ctx);
+    let scope = ctx.get("panel").cloned().unwrap_or(serde_json::Value::Null);
     let outer = state.menu_panel.replace(content_id.to_string());
     let deferred = crate::interpreter::renderer::dispatch_action_in(&action, &params, Some(&scope), state);
     state.menu_panel = outer;

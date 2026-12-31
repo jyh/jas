@@ -1,0 +1,17 @@
+{
+ "_doc": "Which layers print_layers prints (EXPORT.md, What is drawn), of svg/layers_hidden_and_not_for_print.svg: Ground holds the hidden layer Draft and the hidden group Pair; Notes is not for print; Old is hidden and not for print, and holds the hidden layer Older. `marks` is the one square of each, its middle on the page and its colour. Read by Rust and by the Mac.",
+ "svg": "layers_hidden_and_not_for_print.svg",
+ "marks": {
+  "Ground": {"at": [6, 6], "color": [1, 0, 0]},
+  "Draft": {"at": [30, 6], "color": [0, 0.501961, 0]},
+  "Pair": {"at": [54, 6], "color": [0, 0, 1]},
+  "Notes": {"at": [6, 30], "color": [1, 0, 1]},
+  "Old": {"at": [30, 30], "color": [1, 1, 0]},
+  "Older": {"at": [54, 30], "color": [0, 1, 1]}
+ },
+ "cases": [
+  {"print_layers": "visible_printable", "printed": ["Ground"]},
+  {"print_layers": "visible", "printed": ["Ground", "Notes"]},
+  {"print_layers": "all", "printed": ["Draft", "Ground", "Notes", "Old", "Older"]}
+ ]
+}

@@ -7452,8 +7452,10 @@ mod tests {
         assert_eq!(reply, "");
         assert!(err.contains(r#""panel_event":"NoDialog""#), "{err}");
         let _ = dispatch(e, r#"{"action":"open_layer_options","params":{"mode":"create"}}"#);
+        // A layer that is not shown has no preview: that switch is disabled then.
+        let _ = dialog_event(e, r#"{"widget":"lo_show","event":"click"}"#);
         let before = engine_of(e).store.borrow().eval_context();
-        let (reply, err) = dialog_event(e, r#"{"widget":"lo_template","event":"click"}"#);
+        let (reply, err) = dialog_event(e, r#"{"widget":"lo_preview","event":"click"}"#);
         assert_eq!(reply, "");
         assert!(err.contains(r#""panel_event":"Disabled""#), "{err}");
         let (reply, err) = dialog_event(e, "{not json");

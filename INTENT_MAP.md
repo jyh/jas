@@ -7,7 +7,7 @@
 ## Scope -- read this first
 
 **This map covers the ACTION seam (`dispatch_action`) ONLY**: the
-275 actions in the workspace bundle's `actions` map, plus the
+276 actions in the workspace bundle's `actions` map, plus the
 bundle's declared `native_intercepts`. It is the machine enumeration
 of which actions journal through `op_apply` (the enumeration
 OP_LOG.md's actions.yaml<->op_apply unification prose refers to).
@@ -38,18 +38,18 @@ verb list is in `intent_map.json` under
 | class | actions |
 |---|---|
 | `doc-direct` | 5 |
-| `journaling` | 71 |
+| `journaling` | 72 |
 | `native-intercept` | 1 |
 | `preview` | 5 |
 | `tool-lifecycle` | 1 |
 | `ui-state` | 186 |
 | `view` | 7 |
-| **total** | **276** |
+| **total** | **277** |
 
-(The bundle's `actions` map has 275 entries; `native-intercept` entries
+(The bundle's `actions` map has 276 entries; `native-intercept` entries
 come additively from `native_intercepts`.)
 
-## Journaling actions (71)
+## Journaling actions (72)
 
 | action | doc.* verbs reached |
 |---|---|
@@ -65,6 +65,7 @@ come additively from `native_intercepts`.)
 | `delete_artboard_from_dialog` | `doc.delete_artboard_by_id` |
 | `delete_artboards` | `doc.delete_artboard_by_id` |
 | `delete_empty_artboards` | `doc.delete_artboard_by_id` |
+| `delete_hidden_layers` | `doc.delete_at` |
 | `delete_layer_orphan_confirm_ok` | `doc.delete_at` |
 | `delete_layer_selection` | `doc.delete_at` |
 | `delete_selection` | `doc.op` |

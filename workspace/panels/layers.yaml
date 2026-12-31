@@ -463,6 +463,33 @@ menu:
     enabled_when: "active_document.layers_panel_selection_groupable"
     description: "Wrap the panel-selected elements in a new group"
 
+  - label: "Duplicate"
+    action: duplicate_layer_selection
+    enabled_when: "active_document.layers_panel_selection_count > 0"
+    description: "Put a copy of each panel-selected element directly above it"
+
+  - label: "Delete Selection"
+    action: delete_layer_selection
+    # As in the menu of a row: one layer always stays.
+    enabled_when: "active_document.layers_panel_selection_count > 0 and filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
+    description: "Delete the panel-selected elements with all they hold"
+
+  - label: "Delete Hidden Layers"
+    action: delete_hidden_layers
+    enabled_when: "active_document.hidden_layers.length > 0 and filter(active_document.hidden_layers, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
+    description: "Delete every layer that is hidden, with all it holds"
+
+  - separator
+
+  - label: "Options for Layer..."
+    action: open_layer_options
+    # The topmost of the selected layers: the last in document order.
+    params:
+      mode: edit
+      layer_id: "let ls = filter(tree_rows_at(active_document.element_tree, active_document.layers_panel_selection_in_order), fun r -> r.type == 'layer') in '' + as_path(ls[ls.length - 1].path)"
+    enabled_when: "any(tree_rows_at(active_document.element_tree, active_document.layers_panel_selection_in_order), fun r -> r.type == 'layer')"
+    description: "Open the Layer Options dialog for the topmost selected layer"
+
   - separator
 
   - label: "{{if active_document.any_layer_visible then 'Hide All Layers' else 'Show All Layers'}}"
@@ -770,10 +797,8 @@ content:
             description: "Validate constraints and reparent/reorder elements"
         children:
 
-          # Indentation spacer
-          - type: spacer
-            style: { width: "{{node.depth * 16}}" }
-
+          # The eyes and the locks stand in two straight columns: the
+          # indentation comes after them.
           # Eye button (visibility)
           - id: lp_eye
             type: icon_button
@@ -791,7 +816,9 @@ content:
                 action: solo_element_visibility
                 params: { path: "node.path" }
 
-          # Lock button
+          # Lock button. An unlocked row shows no lock until the pointer is
+          # over the row or the button has the focus (LAYERS.md, How a row
+          # looks); the button is there all the same.
           - id: lp_lock
             type: icon_button
             bind:
@@ -802,6 +829,10 @@ content:
               - event: click
                 action: toggle_element_lock
                 params: { path: "node.path" }
+
+          # Indentation spacer
+          - type: spacer
+            style: { width: "{{node.depth * 16}}" }
 
           # Twirl-down button (containers only) or alignment gap (leaves)
           - id: lp_twirl
@@ -934,3 +965,40 @@ content:
         - { key: "ArrowRight", action: layers_nav_right }
         - { key: "ArrowLeft",  action: layers_nav_left }
         - { key: "Escape",     action: "{{if panel.renaming_element != null then 'cancel_rename' else 'exit_isolation_mode'}}" }
+
+    # The three buttons under the list. Each is its menu item.
+    - id: lp_buttons
+      type: container
+      layout: row
+      style: { padding: "2 6", gap: 6, alignment: center }
+      children:
+        - type: spacer
+          style: { flex: 1 }
+        - id: lp_new_layer_btn
+          type: icon_button
+          icon: layer_new
+          summary: "New Layer"
+          style: { size: 18 }
+          behavior:
+            - event: click
+              action: new_layer
+        - id: lp_new_group_btn
+          type: icon_button
+          icon: group_new
+          summary: "New Group"
+          style: { size: 18 }
+          bind:
+            disabled: "not active_document.layers_panel_selection_groupable"
+          behavior:
+            - event: click
+              action: new_group
+        - id: lp_delete_btn
+          type: icon_button
+          icon: trash
+          summary: "Delete Selection"
+          style: { size: 18 }
+          bind:
+            disabled: "not (active_document.layers_panel_selection_count > 0 and filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length)"
+          behavior:
+            - event: click
+              action: delete_layer_selection

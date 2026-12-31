@@ -2425,7 +2425,7 @@ mod tests {
                 name: Some(name.to_string()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         })
     }
 
@@ -2600,7 +2600,7 @@ mod tests {
                 common: crate::geometry::element::CommonProps { name: Some(name.into()), ..Default::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             }));
             m.set_document(doc);
         });
@@ -3943,7 +3943,7 @@ mod tests {
             common: CommonProps { name: Some("Ground".into()), ..Default::default() },
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         }));
         assert!(!m.plain_write_moved_open_focus(&pasted_new_layer));
         m.edit_document(pasted_new_layer);

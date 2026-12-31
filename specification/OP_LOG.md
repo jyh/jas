@@ -221,7 +221,7 @@ An object with `"type": "rect"` as in the document's JSON, a missing field witho
 | `Path` | `d`, `width_points`, paint, `fill_rule?` (`nonzero`, `evenodd`), `stroke_brush?`, `stroke_brush_overrides?` |
 | `Text` | `x y width height`, `tspans`, `font_family font_size font_weight font_style`, `text_decoration` (one string), `fill?`, `stroke?`; may be missing, as strings: `text_transform font_variant baseline_shift line_height letter_spacing xml_lang aa_mode rotate horizontal_scale vertical_scale kerning text_anchor` |
 | `TextPath` | `d`, `start_offset`, and those of `Text` without the box |
-| `Group`, `Layer` | `children` (elements in this same form), `isolated_blending?`, `knockout_group?`; a layer also `color?` |
+| `Group`, `Layer` | `children` (elements in this same form), `isolated_blending?`, `knockout_group?`; a layer also `color?` and `print?` |
 | `Live` | `kind` beside its fields, all in one object: `reference` with `target`, `transform?` (its `instance_transform`); `compound_shape` with `operation`, `operands`; `generated` with `concept_id`, `params`; `transformed` with `child`, `matrix`, `scale_strokes`; `recorded` with `ops`, `inputs`. `fill?`, `stroke?` where the kind has them |
 
 - **Paint** is `fill?`, `stroke?`, `fill_gradient?`, `stroke_gradient?`. Null is the same as missing.

@@ -264,7 +264,12 @@ fn printed_element(elem: &Element, filter: &PrintLayers) -> Element {
         Element::Text(t) => Element::Text(readable(t)),
         _ => elem.clone(),
     };
+    // A layer that is not for print stays away with all it holds.
+    let off_paper = matches!((elem, filter), (Element::Layer(l), PrintLayers::VisiblePrintable) if !l.prints);
     let common = out.common_mut();
+    if off_paper {
+        common.visibility = Visibility::Invisible;
+    }
     if common.visibility == Visibility::Outline
         || matches!((elem, filter), (Element::Layer(_), PrintLayers::All)) && common.visibility == Visibility::Invisible
     {
@@ -1314,7 +1319,7 @@ mod tests {
                 visibility: Visibility::Invisible,
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         }));
         let bytes = document_to_pdf(&doc);
         let s = String::from_utf8_lossy(&bytes);
@@ -1331,6 +1336,33 @@ mod tests {
             s2.contains("1 0 0 rg"),
             "All filter should include red rect"
         );
+    }
+
+    /// EXPORT.md, What is drawn: hidden layers and layers that are not for print.
+    #[test]
+    fn print_layers_says_which_layers_are_printed() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "print/which_layers.json"));
+        let corpus: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(corpus["svg"], "layers_hidden_and_not_for_print.svg");
+        let mut doc = crate::geometry::svg::svg_to_document(include_str!(
+            "../../../test_fixtures/svg/layers_hidden_and_not_for_print.svg"));
+        let cases = corpus["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 3);
+        for case in cases {
+            doc.print_preferences.print_layers = crate::document::print_preferences::print_layers_from(case["print_layers"].as_str().unwrap()).unwrap();
+            let pdf = document_to_pdf(&doc);
+            let page = String::from_utf8_lossy(&pdf);
+            let printed: Vec<&String> = corpus["marks"].as_object().unwrap().iter().filter(|(_, m)| {
+                let c: Vec<String> = m["color"].as_array().unwrap().iter()
+                    .map(|v| super::fmt_pdf_num(v.as_f64().unwrap())).collect();
+                page.contains(&format!("{} rg", c.join(" ")))
+            }).map(|(name, _)| name).collect();
+            let mut said: Vec<&str> = case["printed"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+            said.sort_unstable();
+            let mut printed: Vec<&str> = printed.iter().map(|n| n.as_str()).collect();
+            printed.sort_unstable();
+            assert_eq!(printed, said, "{}", case["print_layers"]);
+        }
     }
 
     #[test]

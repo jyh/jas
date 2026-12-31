@@ -26,7 +26,7 @@ A **mask** has `subtree`, `clip` (plain true), `invert` (false), `disabled` (fal
 
 | type | what it is |
 |---|---|
-| `layer` | A container that stands at the top of the document, or inside another layer. Has a `color`. |
+| `layer` | A container that stands at the top of the document, or inside another layer. Has a `color` and a switch `print`. |
 | `group` | A container. |
 | `line` | Two ends. Has a stroke only, never a fill. |
 | `rect` | `x`, `y` (the top left corner), `width`, `height`, `rx`, `ry` (radii of all four corners, plain 0). |
@@ -37,7 +37,7 @@ A **mask** has `subtree`, `clip` (plain true), `invert` (false), `disabled` (fal
 | `text_path` | Letters along a path. |
 | `live` | See LIVE.md. |
 
-A layer's `color` is kept only when it is written `#rrggbb`; it is stored in lower case. Any other spelling, also `#abc` and a colour's name, gives a layer without a colour.
+A layer's `color` is kept only when it is written `#rrggbb`; it is stored in lower case. Any other spelling, also `#abc` and a colour's name, gives a layer without a colour. `print` (plain: true) says whether the layer, with all it holds, is meant for paper; it changes nothing on the canvas (EXPORT.md, *What is drawn*). A copy of a layer keeps both.
 
 `fill_gradient` and `stroke_gradient` exist on rect, ellipse, polyline, polygon and path, `stroke_gradient` also on line. Text, text on a path, containers and live elements carry none. `width_points` exists on line and path; `stroke_brush` (written `library/brush`) and `stroke_brush_overrides` only on path.
 

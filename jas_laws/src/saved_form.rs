@@ -139,11 +139,12 @@ fn in_a_layer(element: &mut Value) {
         Some(group) => {
             let mut layer = group.clone();
             layer["color"] = Value::Null;
+            layer["prints"] = json!(true);
             json!({"Layer": layer})
         }
         None => json!({"Layer": {
             "children": [element.clone()], "common": CommonProps::default(), "isolated_blending": false,
-            "knockout_group": false, "color": null
+            "knockout_group": false, "color": null, "prints": true
         }}),
     };
 }

@@ -78,7 +78,7 @@
         3
       ],
       "rect": {
-        "h": 571,
+        "h": 549,
         "w": 228,
         "x": 0,
         "y": 29
@@ -125,12 +125,24 @@
       "svg": "<path d=\"M2,3 L14,3 L9.5,8.5 L9.5,12 L6.5,13.5 L6.5,8.5 Z\"\n  fill=\"currentColor\" opacity=\"0.8\"/>\n",
       "viewbox": "0 0 16 16"
     },
+    "group_new": {
+      "svg": "<path d=\"M2,4 L2,2 L4,2 M9,2 L11,2 L11,4 M4,11 L2,11 L2,9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <rect x=\"4.5\" y=\"4.5\" width=\"4\" height=\"4\" fill=\"currentColor\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9.5\" y1=\"12\" x2=\"15.5\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n",
+      "viewbox": "0 0 16 16"
+    },
+    "layer_new": {
+      "svg": "<path d=\"M6.5,2 L11,4.5 L6.5,7 L2,4.5 Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <path d=\"M2,8 L6.5,10.5 L8.5,9.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9.5\" y1=\"12\" x2=\"15.5\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n",
+      "viewbox": "0 0 16 16"
+    },
     "lock_unlocked": {
       "svg": "<rect x=\"3\" y=\"7\" width=\"10\" height=\"8\" rx=\"1\" fill=\"currentColor\" opacity=\"0.4\"/> <path d=\"M5,7 V5 C5,2.5 6.5,1 8,1 C9.5,1 11,2.5 11,5\"\n  fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" opacity=\"0.4\"/>\n",
       "viewbox": "0 0 16 16"
     },
     "search": {
       "svg": "<circle cx=\"7\" cy=\"7\" r=\"4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/> <line x1=\"10\" y1=\"10\" x2=\"14\" y2=\"14\" stroke=\"currentColor\" stroke-width=\"1.5\"\n  stroke-linecap=\"round\"/>\n",
+      "viewbox": "0 0 16 16"
+    },
+    "trash": {
+      "svg": "<line x1=\"2\" y1=\"4\" x2=\"14\" y2=\"4\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/> <line x1=\"6\" y1=\"2\" x2=\"10\" y2=\"2\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/> <path d=\"M4,4 L4.5,13 L11.5,13 L12,4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <line x1=\"7\" y1=\"7\" x2=\"7\" y2=\"11\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/> <line x1=\"9\" y1=\"7\" x2=\"9\" y2=\"11\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/>\n",
       "viewbox": "0 0 16 16"
     },
     "twirl_open": {
@@ -327,29 +339,6 @@
     },
     {
       "display": {},
-      "events": [],
-      "flags": {},
-      "id": "",
-      "items": null,
-      "numbers": {},
-      "options": null,
-      "path": [
-        3,
-        0,
-        0
-      ],
-      "rect": {
-        "h": 0,
-        "w": 0,
-        "x": 4,
-        "y": 41
-      },
-      "static": {},
-      "type": "spacer",
-      "values": {}
-    },
-    {
-      "display": {},
       "events": [
         "click"
       ],
@@ -361,12 +350,12 @@
       "path": [
         3,
         0,
-        1
+        0
       ],
       "rect": {
         "h": 16,
         "w": 16,
-        "x": 6,
+        "x": 4,
         "y": 33
       },
       "static": {
@@ -390,12 +379,12 @@
       "path": [
         3,
         0,
-        2
+        1
       ],
       "rect": {
         "h": 16,
         "w": 16,
-        "x": 24,
+        "x": 22,
         "y": 33
       },
       "static": {
@@ -405,6 +394,29 @@
       "values": {
         "bind.icon": "lock_unlocked"
       }
+    },
+    {
+      "display": {},
+      "events": [],
+      "flags": {},
+      "id": "",
+      "items": null,
+      "numbers": {},
+      "options": null,
+      "path": [
+        3,
+        0,
+        2
+      ],
+      "rect": {
+        "h": 0,
+        "w": 0,
+        "x": 40,
+        "y": 41
+      },
+      "static": {},
+      "type": "spacer",
+      "values": {}
     },
     {
       "display": {},
@@ -491,6 +503,113 @@
       "values": {
         "bind.visible": "true",
         "content": "Layer"
+      }
+    },
+    {
+      "display": {},
+      "events": [],
+      "flags": {},
+      "id": "",
+      "items": null,
+      "numbers": {},
+      "options": null,
+      "path": [
+        4,
+        0
+      ],
+      "rect": {
+        "h": 0,
+        "w": 144,
+        "x": 6,
+        "y": 589
+      },
+      "static": {},
+      "type": "spacer",
+      "values": {}
+    },
+    {
+      "display": {},
+      "events": [
+        "click"
+      ],
+      "flags": {},
+      "id": "lp_new_layer_btn",
+      "items": null,
+      "numbers": {},
+      "options": null,
+      "path": [
+        4,
+        1
+      ],
+      "rect": {
+        "h": 18,
+        "w": 18,
+        "x": 156,
+        "y": 580
+      },
+      "static": {
+        "icon": "layer_new",
+        "summary": "New Layer"
+      },
+      "type": "icon_button",
+      "values": {}
+    },
+    {
+      "display": {},
+      "events": [
+        "click"
+      ],
+      "flags": {},
+      "id": "lp_new_group_btn",
+      "items": null,
+      "numbers": {},
+      "options": null,
+      "path": [
+        4,
+        2
+      ],
+      "rect": {
+        "h": 18,
+        "w": 18,
+        "x": 180,
+        "y": 580
+      },
+      "static": {
+        "icon": "group_new",
+        "summary": "New Group"
+      },
+      "type": "icon_button",
+      "values": {
+        "bind.disabled": "true"
+      }
+    },
+    {
+      "display": {},
+      "events": [
+        "click"
+      ],
+      "flags": {},
+      "id": "lp_delete_btn",
+      "items": null,
+      "numbers": {},
+      "options": null,
+      "path": [
+        4,
+        3
+      ],
+      "rect": {
+        "h": 18,
+        "w": 18,
+        "x": 204,
+        "y": 580
+      },
+      "static": {
+        "icon": "trash",
+        "summary": "Delete Selection"
+      },
+      "type": "icon_button",
+      "values": {
+        "bind.disabled": "true"
       }
     }
   ],
