@@ -364,5 +364,68 @@
       }
     ],
     "expected_json": "paste_in_place_in_a_moved_layer_keeps_a_small_move_expected.json"
+  },
+  {
+    "_doc": [
+      "The layer's place is exact here but the clipboard's is one of its steps off.",
+      "What counts is the way on the page: 0.000075 pt."
+    ],
+    "name": "paste_in_place_in_an_enlarged_layer_leaves_no_rest",
+    "setup_svg": "layer_moved_and_enlarged.svg",
+    "txns": [
+      {
+        "name": "paste_in_place",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\"><rect x=\"4\" y=\"4\" width=\"8\" height=\"8\" fill=\"rgb(0,0,255)\" stroke=\"none\" transform=\"matrix(2.0,0.0,0.0,2.0,100.0001,0.0)\"/></g></svg>",
+            "offset": 0.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_in_place_in_an_enlarged_layer_leaves_no_rest_expected.json"
+  },
+  {
+    "_doc": [
+      "The control: 0.00015 pt on the page is less than 0.0001 in the layer's own",
+      "units, and stays."
+    ],
+    "name": "paste_in_place_in_an_enlarged_layer_keeps_a_move_on_the_page",
+    "setup_svg": "layer_moved_and_enlarged.svg",
+    "txns": [
+      {
+        "name": "paste_in_place",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\"><rect x=\"4\" y=\"4\" width=\"8\" height=\"8\" fill=\"rgb(0,0,255)\" stroke=\"none\" transform=\"matrix(2.0,0.0,0.0,2.0,100.0002,0.0)\"/></g></svg>",
+            "offset": 0.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_in_place_in_an_enlarged_layer_keeps_a_move_on_the_page_expected.json"
+  },
+  {
+    "_doc": [
+      "A live copy whose original is not pasted with it always gets a transform;",
+      "the rest of rounding is dropped from it."
+    ],
+    "name": "paste_in_place_of_a_live_copy_alone_keeps_a_plain_transform",
+    "setup_svg": "a_moved_layer.svg",
+    "txns": [
+      {
+        "name": "paste_in_place",
+        "ops": [
+          {
+            "op": "paste",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"><g inkscape:groupmode=\"layer\"><use href=\"#gone\" id=\"copy-1\" transform=\"matrix(1.0,0.0,0.0,1.0,10.1333,4.2)\"/></g></svg>",
+            "offset": 0.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_in_place_of_a_live_copy_alone_keeps_a_plain_transform_expected.json"
   }
 ]
