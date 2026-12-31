@@ -28,12 +28,18 @@ private func model(locked: Bool, _ visibility: Visibility = .preview) -> Model {
     Model(document: Document(layers: [Layer(children: [], locked: locked, visibility: visibility)], selectedLayer: 0, selection: []))
 }
 
-/// The buffers of a tool belong to the thread, and the next test on it finds what this one leaves there.
+/// The buffers of a tool belong to the thread. A test begins without what another one left on it, and leaves nothing itself.
+private func clearThisThread() {
+    anchorBuffersClear("pen")
+    for name in ["pencil", "paintbrush", "blob_brush"] { pointBuffersClear(name) }
+}
+
 private func leftOnThisThread() -> [String] {
     ["pen"].filter { anchorBuffersLength($0) > 0 } + ["pencil", "paintbrush", "blob_brush"].filter { pointBuffersLength($0) > 0 }
 }
 
 @Test func aPressWhereNothingCanBeDrawnSaysSo() throws {
+    clearThisThread()
     for id in ["line", "rect", "ellipse", "polygon", "star", "rounded_rect", "pencil", "paintbrush", "blob_brush", "pen",
                "type", "type_on_path"] {
         for (locked, visibility) in [(true, Visibility.preview), (false, .invisible), (false, .preview)] {
@@ -51,6 +57,7 @@ private func leftOnThisThread() -> [String] {
 }
 
 @Test func thePenSaysThatItsLayerTookNoPath() throws {
+    clearThisThread()
     let ends: [(String, (CanvasTool, ToolContext) -> Void)] = [
         ("Enter", { _ = $0.onKeyEvent($1, "Enter", KeyMods()) }),
         ("Escape", { _ = $0.onKeyEvent($1, "Escape", KeyMods()) }),
