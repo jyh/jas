@@ -2026,7 +2026,7 @@ private func spelledMultiplier(_ v: Double) -> String {
         let name = try #require(c["name"] as? String)
         let svg = try #require(c["svg"] as? String)
         let doc = svgToDocument(svg)
-        // The root's line says how large the drawing is, and here a font measures its letters.
+        // The root's line says how large the drawing is, as the font at hand measures its letters.
         let saved = documentToSvg(doc)
         func below(_ file: String) -> [Substring] { file.split(separator: "\n").filter { !$0.hasPrefix("<svg ") } }
         #expect(below(saved).count > 2 && below(saved) == below(svg), "\(name):\n\(saved)")

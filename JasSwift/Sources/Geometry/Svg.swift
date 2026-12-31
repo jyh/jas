@@ -15652,14 +15652,19 @@ private func unreadScanText(
     _ ctx: UnreadTextCtx,
     found: inout Set<String>
 ) {
-    // Under this app's mark the places go first, as in the reader.
-    var bare = textNode
-    if textNode.said(svgLinesMark) != nil {
-        bare = textNode.copy() as! XMLElement
-        bare.say(svgLinesMark, nil)
-        takePlacesAway(bare)
+    // The places go first under this app's mark, then the text takes its line
+    // back from the pieces, as in the reader.
+    func isOursAsRead() -> Bool {
+        let bare = textNode.copy() as! XMLElement
+        if bare.said(svgLinesMark) != nil {
+            bare.say(svgLinesMark, nil)
+            takePlacesAway(bare)
+        }
+        let hasLine = ctx.hasDecor || unreadHasDecor(bare.attribute(forName: "text-decoration")?.stringValue)
+        _ = takeLineUp(bare, hasLine: hasLine)
+        return isOurText(bare)
     }
-    let ours = !(ctx.visHidden || ctx.hasDomBl || ctx.hasDir || ctx.paintStroke) && isOurText(bare)
+    let ours = !(ctx.visHidden || ctx.hasDomBl || ctx.hasDir || ctx.paintStroke) && isOursAsRead()
     var nodesMeta: [UnreadTextNodeMeta] = []
     var rawChars: [(UnicodeScalar, Int, Bool, Bool)] = []
 

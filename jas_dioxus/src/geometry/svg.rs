@@ -17997,14 +17997,15 @@ fn unread_scan_text(
     ctx: UnreadTextCtx,
     found: &mut std::collections::HashSet<&'static str>,
 ) {
-    // Under this app's mark the places go first, as in the reader.
-    let freed = text_node.attrs.contains_key(lines::MARK).then(|| {
-        let mut freed = text_node.clone();
-        lines::take_away(&mut freed);
-        freed
-    });
-    let ours = !(ctx.vis_hidden || ctx.has_dom_bl || ctx.has_dir || ctx.paint_stroke)
-        && foreign::is_our_text(freed.as_ref().unwrap_or(text_node));
+    let ours = !(ctx.vis_hidden || ctx.has_dom_bl || ctx.has_dir || ctx.paint_stroke) && {
+        // The places go first under this app's mark, then the text takes its line
+        // back from the pieces, as in the reader.
+        let mut bare = text_node.clone();
+        if bare.attrs.contains_key(lines::MARK) { lines::take_away(&mut bare); }
+        let has_line = ctx.has_decor || unread_has_decor(bare.attrs.get("text-decoration").map(String::as_str));
+        foreign::take_line_up(&mut bare, has_line);
+        foreign::is_our_text(&bare)
+    };
     let mut nodes_meta: Vec<UnreadTextNodeMeta> = Vec::new();
     let mut raw_chars: Vec<(char, usize, bool, bool)> = Vec::new();
 
