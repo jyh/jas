@@ -154,8 +154,6 @@ A double click opens Swatch Options for that tile. As the first click of the two
 | Swatch Options… | for the **first member** of the list, which need not be the lowest: with 2, 1 selected it is swatch 2 |
 | Save Swatch Library | the dialog opens with the library's name |
 
-> **Not so yet (bug 47).** Duplicate, Delete, Select All Unused, Add Used Colors and Sort by Name do nothing when they are picked from the menu: the library and the selection stay as they were. New Swatch, Swatch Options… and Save Swatch Library work.
-
 Editing a swatch does not change elements that wear its colour.
 
 ## The Gradient panel
@@ -182,12 +180,10 @@ Stop 0 is selected at first and no midpoint (−1). A selected stop that the gra
 | 3 | each leaf keeps its own gradient, or gets the proposal of its *own* colour, and only the one field is changed; an edit of the stops gives all leaves the same stops |
 | 4 | no document change. Angle, aspect, method and dither are remembered in the panel; the type buttons only set `state.gradient_type`, and the panel goes on showing its old type; the fields of the stops do nothing |
 
-> **Not so yet (bug 51).** In case 4 a click on Dither does not tick it, and nothing is remembered.
-
 The colour under a gradient stays as it was. Lines have no fill, and texts take no gradient; they are passed over. While nothing but texts is selected, alone or in groups, the type buttons, the fields and the tiles are grey and cannot be used.
 
 - **Linear, Radial** set the type and nothing else; no centre or radius is written.
-- **Angle** −180 to 180, **Aspect** 1 to 1000 per cent. A number beyond is moved to the limit: 400 gives 180. (Not so yet: bug 46, in WIDGET_EVENTS.md, *What each kind takes in a commit*.) A radial gradient without a `radius` whose aspect is not 100 gets `radius` 100.
+- **Angle** −180 to 180, **Aspect** 1 to 1000 per cent. A number beyond is moved to the limit: 400 gives 180. A radial gradient without a `radius` whose aspect is not 100 gets `radius` 100.
 - **Method** `classic`, `smooth`, `points`, `lines`; **Dither** on or off. They are stored; CANVAS.md says what is painted.
 - **Freeform**, the three stroke buttons and **Add to Swatches** do nothing.
 
@@ -197,7 +193,7 @@ The colour under a gradient stays as it was. Lines have no fill, and texts take 
 
 Stops are counted from 0 in the order of their locations. The gestures on the slider are in WIDGET_EVENTS.md. The numbers behind them:
 
-- **Opacity and Location** of the selected stop take 0 to 100 and are held there (not so yet: bug 46, in WIDGET_EVENTS.md). **A new location sorts the stops again;** equal ones stay in the order they had, and the selection goes with its stop. Every stop whose next neighbour is now another one gets the midpoint 50. *Example.* Stops at 0, 40, 60, 100; the first is set to 50: 40, 50, 60, 100, and stop 1 is selected.
+- **Opacity and Location** of the selected stop take 0 to 100 and are held there. **A new location sorts the stops again;** equal ones stay in the order they had, and the selection goes with its stop. Every stop whose next neighbour is now another one gets the midpoint 50. *Example.* Stops at 0, 40, 60, 100; the first is set to 50: 40, 50, 60, 100, and stop 1 is selected.
 - **With a midpoint selected,** Location shows and takes its place on the whole bar: a + (b − a)·m/100 between the stops at a and b. A typed place L gives m = 100·(L − a)/(b − a), held in 0 to 100. When a = b nothing changes.
 - **Adding** a stop at L between neighbours a and b with the midpoint m: t = (L − a)/(b − a), p = m/100; u = 0.5·t/p when t < p, else 0.5 + 0.5·(t − p)/(1 − p). Each part of the colour (0 to 255) is the left one plus u times the difference, rounded, a half upwards; the opacity likewise, unrounded. Left of the first and right of the last stop it is a copy of that stop. The new stop stands after all with a location up to L, has the midpoint 50 and is selected.
 - **Deleting** with the trash button: disabled with two stops left or no stop selected. The stop to its left is selected next, or stop 0.
@@ -230,17 +226,11 @@ A double click opens Brush Options for the brush in the library.
 | Remove Brush Stroke | a selected path has a brush; one inside a selected group does not count | takes brush and overrides from the selection and from new strokes. The stroke stays |
 | Brush Options for Selection | exactly one element is selected, a path with a brush | the dialog edits its own angle, roundness and size |
 | New Brush | something is selected | Brush Options opens empty. **The selection is not used** as the artwork. After OK the new brush is the one that is selected in the panel |
-| Duplicate, Delete, Brush Options… | brushes are selected in the panel | on the selected library; Options for the first of them (not so yet: bug 49, below). If the brush for new strokes is deleted, new strokes have no brush |
+| Duplicate, Delete, Brush Options… | brushes are selected in the panel | on the selected library; Options for the first of them. If the brush for new strokes is deleted, new strokes have no brush, in every open document |
 | Select All Unused | always | all brushes of the selected library that no stroke names |
 | Sort by Name | a library is selected | the selection stays |
 | Show … Brushes | always | switches a type on or off |
 | Make Persistent | always | the library is opened when the program starts |
-
-> **Not so yet (bug 49).** Brush Options… of the menu opens the dialog empty, whatever is selected. A double click on a brush shows it.
-
-> **Not so yet (bug 38).** A new brush is not selected. The panel keeps the selection that it had.
-
-> **Not so yet (bug 39).** After the brush for new strokes has been deleted, the Paintbrush goes on writing its name into every new stroke.
 
 ## The Stroke panel
 
@@ -263,7 +253,7 @@ What each field writes into the document is in STROKES.md, *What an edit of the 
 | Limit | 1 to 500; only with a mitre join |
 | Dash and gap 1 | 0 to 1000 pt; not blank |
 | Dash and gap 2, 3 | 0 to 1000 pt, or blank, which clears them |
-| the two arrow scales | at least 1 per cent, no upper limit (not so yet: bug 46, in WIDGET_EVENTS.md) |
+| the two arrow scales | at least 1 per cent, no upper limit |
 
 A larger or smaller number is moved to the limit. The Limit and the six lengths are disabled while a brush for new strokes is set, the lengths also while Dashed is off or blank. All seven are typed fields, but on the page a person can still type in them: see WIDGET_EVENTS.md, *Parts of a widget*.
 

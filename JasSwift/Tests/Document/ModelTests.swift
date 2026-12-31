@@ -218,6 +218,24 @@ import Testing
     #expect(!model.isModified)
 }
 
+/// A change too small for the six decimals of the test JSON is a change all the
+/// same: it is a step, and the document has to be saved. Rust
+/// `a_tiny_change_of_the_page_is_a_change`.
+@Test func aTinyChangeOfThePageIsAChange() {
+    let start = Document(artboards: [Artboard(id: "a", x: 5)])
+    let edits: [(String, Document)] = [
+        ("an artboard", Document(artboards: [Artboard(id: "a", x: 5 + 1e-7)])),
+        ("the artboard options", Document(artboards: start.artboards, artboardOptions: ArtboardOptions(updateWhileDragging: !start.artboardOptions.updateWhileDragging))),
+        ("the document setup", Document(artboards: start.artboards, documentSetup: DocumentSetup(bleedTop: 1e-7))),
+        ("the print settings", Document(artboards: start.artboards, printPreferences: PrintPreferences(mediaWidth: PrintPreferences.default.mediaWidth + 1e-7))),
+    ]
+    for (what, changed) in edits {
+        let model = Model(document: start)
+        model.withTxn { model.setDocument(changed) }
+        #expect(model.canUndo && model.isModified, "\(what)")
+    }
+}
+
 @Test func modelJournalCursorAndRedoTailDrop() {
     let model = Model()
     let l = Layer(name: "L1", children: [])

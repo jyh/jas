@@ -452,6 +452,70 @@
     "expected_can_undo": false
   },
   {
+    "name": "delete_brush_takes_the_brush_for_new_strokes_away",
+    "setup_svg": "corner_path.svg",
+    "note": "A deleted brush that new strokes would get (state.stroke_brush) is one no longer, and its overrides go with it.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [
+          "round_3pt",
+          "flat_5pt"
+        ]
+      }
+    },
+    "state": {
+      "stroke_brush": "default_brushes/flat_5pt",
+      "stroke_brush_overrides": "{\"size\":9.0}"
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "delete_brush"
+          }
+        }
+      }
+    ],
+    "expected_state": {
+      "stroke_brush": null,
+      "stroke_brush_overrides": null
+    },
+    "expected_can_undo": false
+  },
+  {
+    "name": "delete_brush_leaves_another_brush_for_new_strokes",
+    "setup_svg": "corner_path.svg",
+    "note": "Only a brush that is deleted is taken away.",
+    "panel_state": {
+      "brushes_panel_content": {
+        "selected_library": "default_brushes",
+        "selected_brushes": [
+          "round_3pt",
+          "flat_5pt"
+        ]
+      }
+    },
+    "state": {
+      "stroke_brush": "default_brushes/round_7pt"
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "brushes_panel_content",
+          "address": {
+            "action": "delete_brush"
+          }
+        }
+      }
+    ],
+    "expected_state": {
+      "stroke_brush": "default_brushes/round_7pt"
+    },
+    "expected_can_undo": false
+  },
+  {
     "name": "sort_brushes_by_name_orders_by_code_point",
     "setup_svg": "corner_path.svg",
     "note": "brush.sort_by_name: stable, by code point, so '10 pt. Round' precedes '3 pt. Round' and 'Tapered' is last.",
@@ -1731,5 +1795,72 @@
     ],
     "expected_json": "gradient_distribute_stops_spaces_the_selected_fill_gradient_expected.json",
     "expected_can_undo": true
+  },
+  {
+    "name": "delete_swatch_takes_it_from_the_selected_library",
+    "setup_svg": "rect_basic.svg",
+    "note": "The library verbs name panel.selected_library: after Save Swatch Library made and selected a copy, Delete Swatch takes the selected swatch from the copy, and Web Colors, the panel's declared default, keeps its own.",
+    "panel_state": {
+      "swatches_panel_content": {
+        "selected_library": "web_colors",
+        "selected_swatches": [
+          1
+        ],
+        "open_libraries": [
+          {
+            "id": "web_colors",
+            "collapsed": false
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "save_swatch_library"
+          }
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "swatch_lib_name_input"
+          },
+          "event": "commit",
+          "value": "Sunset Palette"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "save_swatch_library_confirm",
+            "label": "Save"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "panel_menu": {
+          "panel": "swatches_panel_content",
+          "address": {
+            "action": "delete_swatch"
+          }
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_data": {
+      "swatch_libraries.sunset_palette.swatches.1.color": "#000066",
+      "swatch_libraries.web_colors.swatches.1.color": "#000033"
+    },
+    "expected_panel": {
+      "swatches_panel_content": {
+        "selected_library": "sunset_palette",
+        "selected_swatches": []
+      }
+    },
+    "expected_can_undo": false
   }
 ]

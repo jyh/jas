@@ -103,7 +103,9 @@ public class StateStore {
     /// workspace into every adopted canvas's store. When set, this store's
     /// `data.brush_libraries` IS the tier's, so an edit in one tab is read in
     /// every other, as on the web. `nil` keeps the store's own copy.
-    public var sharedBrushLibraries: AppBrushLibraries?
+    public var sharedBrushLibraries: AppBrushLibraries? {
+        didSet { sharedBrushLibraries?.adopt(self) }
+    }
 
     private var data: [String: Any] {
         get {

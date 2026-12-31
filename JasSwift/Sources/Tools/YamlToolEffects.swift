@@ -259,6 +259,8 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
                 brush["size_variation"] = sizeVar
             }
             brushAppendToLibrary(store: store, libId: libKey, brush: brush)
+            store.setPanel("brushes", "selected_library", libKey)
+            store.setPanel("brushes", "selected_brushes", [slug])
             syncCanvasBrushes(store: store)
 
         case "library_edit":
@@ -317,6 +319,8 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         if libId.isEmpty || slugs.isEmpty { return nil }
         brushFilterLibraryBySlug(store: store, libId: libId, slugs: Set(slugs))
         store.setPanel("brushes", "selected_brushes", [String]())
+        // A brush for new strokes that is deleted is one no longer.
+        AppBrushLibraries.forget(slugs, of: libId, from: store)
         syncCanvasBrushes(store: store)
         return nil
     }

@@ -714,6 +714,10 @@ class Model:
                 == document_to_test_json(checkpoint)
                 and self._document.layers == checkpoint.layers
                 and self._document.symbols == checkpoint.symbols
+                and self._document.artboards == checkpoint.artboards
+                and self._document.artboard_options == checkpoint.artboard_options
+                and self._document.document_setup == checkpoint.document_setup
+                and self._document.print_preferences == checkpoint.print_preferences
             )
         )
         if no_net_change:

@@ -20,7 +20,25 @@ public final class AppBrushLibraries {
     /// when the libraries are first used, not when the workspace was built.
     public lazy var libs: [String: Any] = Self.shippedSeed()
 
+    /// The stores of the open documents, held weakly. The libraries are the
+    /// app's and the brush for new strokes (`state.stroke_brush`) is each
+    /// document's, so a brush deleted in one is taken from all.
+    private let stores = NSHashTable<StateStore>.weakObjects()
+
+    func adopt(_ store: StateStore) { stores.add(store) }
+
     public init() {}
+
+    /// New strokes have no brush where theirs was one of these, in `store` and
+    /// in every document that shares its libraries.
+    static func forget(_ slugs: [String], of library: String, from store: StateStore) {
+        for s in store.sharedBrushLibraries?.stores.allObjects ?? [store] {
+            guard let brush = s.get("stroke_brush") as? String,
+                  slugs.contains(where: { brush == "\(library)/\($0)" }) else { continue }
+            s.set("stroke_brush", NSNull())
+            s.set("stroke_brush_overrides", NSNull())
+        }
+    }
 
     /// The bundle's brush libraries, with the user's saved libraries
     /// shadowing them by slug when the app installed a live store (never
