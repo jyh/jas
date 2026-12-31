@@ -172,7 +172,10 @@ def zoom_fit_selection(
     boxes = []
     for es in doc.selection:
         path = tuple(es.path)
-        local = effects._resolved_bounds_with(doc.get_element(path), doc, [res], "bounds")
+        elem = doc.get_element_opt(path)
+        if elem is None:
+            continue
+        local = effects._resolved_bounds_with(elem, doc, [res], "bounds")
         if local is None:
             continue
         tf = _accumulated_transform(doc, path, include_own=True)

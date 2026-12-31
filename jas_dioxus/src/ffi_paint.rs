@@ -2572,7 +2572,7 @@ mod tests {
         // ⛔ 170 → 171 (2026-12-31): `a_curve_and_a_turned_curve` (two stroked paths, one in a turned group).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
         // ⛔ 171 → 172 (2026-12-31): `closed_paths_to_redraw` (three stroked paths).
-        // ⛔ 172 → 173 (2026-12-31): `gradients_alike` (six rects, for the Magic Wand).
+        // ⛔ 172 → 173 (2026-12-31): `gradients_alike` (seven rects, for the Magic Wand).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
         assert_eq!(total, 173, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,

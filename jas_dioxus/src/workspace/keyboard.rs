@@ -989,7 +989,8 @@ pub(crate) fn make_keyup_handler(
                     crate::workspace::app::modifiers_in_tool(st, mods.shift() && key_str != "Shift", mods.alt() && key_str != "Alt");
                 }));
             }
-            Key::Character(_) if app.borrow().key_loan.is_some() => {
+            // Whatever the key says now: with Alt it can be another sign or none.
+            _ if app.borrow().key_loan.is_some() => {
                 let code = evt.data().code().to_string();
                 (act.borrow_mut())(Box::new(move |st: &mut AppState| { st.give_back_key_tool(Some(&code)); }));
             }

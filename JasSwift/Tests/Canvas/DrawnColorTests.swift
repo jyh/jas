@@ -15,10 +15,11 @@ private func same(_ a: Color?, _ r: Double, _ g: Double, _ b: Double) -> Bool {
 
 /// Three squares of 20 pt off any artboard, seen at zoom 2 from (10, 0): one
 /// plain, one half red, and a selected one at the end.
-@MainActor private func canvas() -> CanvasNSView {
+@MainActor private func canvas(knockoutPage: Bool = false) -> CanvasNSView {
     let doc = Document(layers: [Layer(children: [
         rect(0, Color(r: 200.0 / 255, g: 90.0 / 255, b: 30.0 / 255)), rect(20, Color(r: 1, g: 0, b: 0), opacity: 0.5),
-        rect(40, Color(r: 0, g: 0, b: 1))])], selectedLayer: 0, selection: [ElementSelection.all([0, 2])])
+        rect(40, Color(r: 0, g: 0, b: 1))])], selectedLayer: 0, selection: [ElementSelection.all([0, 2])],
+                       documentSetup: DocumentSetup(pageKnockoutGroup: knockoutPage))
     let model = Model(document: doc)
     (model.zoomLevel, model.viewOffsetX, model.viewOffsetY) = (2, 10, 0)
     let view = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
@@ -34,6 +35,14 @@ private func same(_ a: Color?, _ r: Double, _ g: Double, _ b: Double) -> Bool {
     #expect(same(view.drawnColor(at: NSPoint(x: 91, y: 1)), 0, 0, 255), "without the handle at the corner")
     #expect(view.drawnColor(at: NSPoint(x: 5, y: 10)) == nil, "nothing is drawn there")
     #expect(view.drawnColor(at: NSPoint(x: 12, y: 42)) == nil)
+}
+
+/// A knockout page lays each layer on what is under the page. Here that is
+/// nothing: the grey of the pasteboard is no part of the drawing.
+@MainActor @Test func aKnockoutPageBringsNoPasteboardIntoTheColour() {
+    let view = canvas(knockoutPage: true)
+    #expect(view.drawnColor(at: NSPoint(x: 5, y: 10)) == nil, "nothing is drawn there")
+    #expect(same(view.drawnColor(at: NSPoint(x: 70, y: 38)), 255, 127.5, 127.5), "on white paper")
 }
 
 @MainActor @Test func shiftAndAClickOfTheEyedropperTakeTheColour() throws {

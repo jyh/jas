@@ -9,7 +9,7 @@
 //! Cross-language parity is mechanical — the OCaml / Swift / Python
 //! ports of this module use the same logic.
 
-use crate::geometry::element::{BlendMode, Color, Element, Gradient, Stroke};
+use crate::geometry::element::{BlendMode, Color, Element, Gradient, GradientType, Stroke};
 
 /// The five-criterion configuration mirrors `state.magic_wand_*`.
 /// Each criterion has an enabled flag (true = participate in the
@@ -148,9 +148,12 @@ fn paint_matches(seed: Paint, cand: Paint, tolerance: f64) -> bool {
 /// The colours of a gradient's stops, the first on the way first, or of a
 /// freeform's nodes.
 fn gradient_colors(g: &Gradient) -> Vec<Color> {
+    if g.gtype == GradientType::Freeform {
+        return g.nodes.iter().map(|n| n.color).collect();
+    }
     let mut stops: Vec<_> = g.stops.iter().collect();
     stops.sort_by(|a, b| a.location.total_cmp(&b.location));
-    stops.into_iter().map(|s| s.color).chain(g.nodes.iter().map(|n| n.color)).collect()
+    stops.into_iter().map(|s| s.color).collect()
 }
 
 /// Stroke-weight similarity. None + None matches; otherwise both

@@ -163,8 +163,9 @@ private func mwPaintMatches(_ seed: MwPaint, _ cand: MwPaint, tolerance: Double)
 /// The colours of a gradient's stops, the first on the way first, or of a
 /// freeform's nodes.
 private func mwGradientColors(_ g: Gradient) -> [Color] {
+    if g.type == .freeform { return g.nodes.map { Color.fromHex($0.color) ?? .black } }
     let stops = g.stops.enumerated().sorted { ($0.element.location, $0.offset) < ($1.element.location, $1.offset) }
-    return (stops.map(\.element.color) + g.nodes.map(\.color)).map { Color.fromHex($0) ?? .black }
+    return stops.map(\.element.color).map { Color.fromHex($0) ?? .black }
 }
 
 private func mwStrokeWeightMatches(_ seed: Stroke?, _ cand: Stroke?,

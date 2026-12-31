@@ -3983,7 +3983,9 @@ class CanvasNSView: NSView {
     }
 
     /// Layers 2 and 3: the picture itself, the artboards' fills and the elements.
-    private func drawDrawing(_ ctx: CGContext, cullDirtyDoc: CGRect?, docToDevice: CGAffineTransform) {
+    /// `onPasteboard` says that the pasteboard lies under it already.
+    private func drawDrawing(_ ctx: CGContext, cullDirtyDoc: CGRect?, docToDevice: CGAffineTransform,
+                             onPasteboard: Bool = true) {
         // Layer 2: artboard fills (list order, later wins overlaps).
         drawArtboardFills(ctx, document)
         // Layer 3: document element tree. In mask-isolation mode
@@ -4016,11 +4018,13 @@ class CanvasNSView: NSView {
                         .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
                                   y: CGFloat(controller?.model.zoomLevel ?? 1))
                     let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
-                        c.saveGState()
-                        c.concatenate(view.inverted())
-                        c.setFillColor(canvasBackgroundColor)
-                        c.fill(bounds)
-                        c.restoreGState()
+                        if onPasteboard {
+                            c.saveGState()
+                            c.concatenate(view.inverted())
+                            c.setFillColor(canvasBackgroundColor)
+                            c.fill(bounds)
+                            c.restoreGState()
+                        }
                         drawArtboardFills(c, document)
                     }
                     drawKnockoutLayers(ctx, document.layers, backdrop: backdrop)
@@ -4058,7 +4062,7 @@ class CanvasNSView: NSView {
             installCanvasRefResolver()
             ctx.translateBy(x: CGFloat(model.viewOffsetX), y: CGFloat(model.viewOffsetY))
             ctx.scaleBy(x: CGFloat(model.zoomLevel), y: CGFloat(model.zoomLevel))
-            drawDrawing(ctx, cullDirtyDoc: nil, docToDevice: ctx.ctm)
+            drawDrawing(ctx, cullDirtyDoc: nil, docToDevice: ctx.ctm, onPasteboard: false)
             return true
         }
         guard drawn, px[3] > 0 else { return nil }

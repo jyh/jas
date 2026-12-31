@@ -473,6 +473,8 @@ pub fn App() -> Element {
     // below subscribes to this signal too, so canvas paint still
     // fires.
     let mut canvas_revision = use_signal(|| 0u64);
+    #[cfg(target_arch = "wasm32")]
+    let glide_frame_asked = use_hook(|| Rc::new(std::cell::Cell::new(false)));
 
     // The YAML dialog signal: the canvas, the keyboard handler and the effect
     // below open dialogs in it. The context provider is registered further
@@ -501,19 +503,27 @@ pub fn App() -> Element {
                 st.repaint();
             }
             // A step of the view that glides: each frame asks for the next.
+            // One frame is asked for at a time, and a tab that is not shown
+            // is at its end.
             #[cfg(target_arch = "wasm32")]
             {
                 let gliding = app.try_borrow_mut().is_ok_and(|mut st| {
                     let still = wants_less_motion();
+                    let shown = st.active_tab;
+                    for (i, tab) in st.tabs.iter_mut().enumerate() {
+                        if i != shown { tab.model.finish_glide(); }
+                    }
                     st.tab_mut().is_some_and(|tab| {
                         tab.model.may_glide = !still;
                         tab.model.is_gliding()
                     })
                 });
-                if gliding {
+                if gliding && !glide_frame_asked.replace(true) {
                     let app = app.clone();
+                    let asked = glide_frame_asked.clone();
                     let (mut rev, mut crev) = (revision, canvas_revision);
                     let frame = wasm_bindgen::closure::Closure::once_into_js(move |now: f64| {
+                        asked.set(false);
                         let more = app.try_borrow_mut().map(|mut st| {
                             st.tab_mut().is_some_and(|tab| tab.model.step_glide(now))
                         });
