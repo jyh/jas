@@ -5128,7 +5128,7 @@ mod a7_knockout_pixel_tests {
             let idx = rebuild_id_index(&doc);
             render(
                 &ctx, 64.0, 64.0, &doc, &[], None, None,
-                &serde_json::json!({}), &idx, 1, 1.0,
+                &serde_json::json!({}), &idx, 1, 1.0, false,
             );
             if expect_hit {
                 let px = s.read_rgba(15, 15, 1, 1).expect("read_rgba");
