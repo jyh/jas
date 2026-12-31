@@ -282,6 +282,23 @@ pub fn option_rows(options: &serde_json::Value) -> Option<Vec<serde_json::Value>
     Some(rows)
 }
 
+/// The text a field shows for `text`: in parentheses while `bind.automatic`
+/// counts as true (WIDGET_EVENTS.md, *An automatic value*). A blank stays blank.
+pub fn automatic_text(widget: &serde_json::Value, text: String, ctx: &serde_json::Value) -> String {
+    let automatic = widget.get("bind").and_then(|b| b.get("automatic")).and_then(serde_json::Value::as_str);
+    match automatic {
+        Some(e) if !text.is_empty() && crate::interpreter::expr::eval(e, ctx).to_bool() => format!("({text})"),
+        _ => text,
+    }
+}
+
+/// The text such a field commits for what is in it: without one pair of
+/// parentheses around it. On every other widget the text itself.
+pub fn without_automatic<'a>(widget: &serde_json::Value, text: &'a str) -> &'a str {
+    if widget.get("bind").and_then(|b| b.get("automatic")).is_none() { return text; }
+    text.trim().strip_prefix('(').and_then(|t| t.strip_suffix(')')).unwrap_or(text)
+}
+
 /// The text a person committed, parsed by the widget's kind. `None` is a
 /// refusal (`BadValue`); `Some(Value::Null)` is a cleared nullable length.
 pub fn parse_commit(widget: &serde_json::Value, text: &str) -> Option<serde_json::Value> {
@@ -296,6 +313,7 @@ pub fn parse_commit_with_ctx(
     ctx: Option<&serde_json::Value>,
 ) -> Option<serde_json::Value> {
     use serde_json::{json, Value};
+    let text = without_automatic(widget, text);
     let (lo, hi) = (resolved_bound(widget, "min", ctx), resolved_bound(widget, "max", ctx));
     match widget.get("type").and_then(Value::as_str).unwrap_or("") {
         "number_input" => number_input_commit(text, lo, hi).map(|v| json!(v)),
@@ -463,6 +481,20 @@ mod tests {
             let got = parse_commit_with_ctx(&c["widget"], c["text"].as_str().unwrap(), Some(&c["ctx"]));
             let want = c["expect"].as_f64().unwrap();
             assert_eq!(got.and_then(|v| v.as_f64()), Some(want), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_automatic_value_stands_in_parentheses() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "widget_events/automatic_value.json"));
+        let data: Value = serde_json::from_str(raw).expect("valid automatic_value.json");
+        for c in data["shown"].as_array().expect("shown") {
+            let got = automatic_text(&c["widget"], c["text"].as_str().unwrap().to_string(), &c["ctx"]);
+            assert_eq!(Some(got.as_str()), c["expect"].as_str(), "{}", c["name"]);
+        }
+        for c in data["committed"].as_array().expect("committed") {
+            let got = parse_commit(&c["widget"], c["text"].as_str().unwrap());
+            assert_eq!(got.as_ref(), c.get("expect"), "{}", c["name"]);
         }
     }
 

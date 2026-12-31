@@ -2998,6 +2998,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
+          "automatic",
           "value"
         ],
         "style": [
@@ -3071,13 +3072,14 @@
           1,
           0
         ],
-        "type": "number_input",
+        "type": "combo_box",
         "id": "ch_kerning",
-        "kind": "number_input",
+        "kind": "combo_box",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [
+          "automatic",
           "value"
         ],
         "style": [
@@ -13386,6 +13388,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
+          "automatic",
           "value"
         ],
         "style": [
@@ -13459,13 +13462,14 @@
           1,
           0
         ],
-        "type": "number_input",
+        "type": "combo_box",
         "id": "ch_kerning",
-        "kind": "number_input",
+        "kind": "combo_box",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [
+          "automatic",
           "value"
         ],
         "style": [

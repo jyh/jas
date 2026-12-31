@@ -684,8 +684,8 @@ falls back knowingly instead of showing a raw template.
 | `radio_group` | Mutually exclusive options | `options`: `[{id, label}]`, `bind` |
 | `text` | Static or interpolated text | `content`: text string (with `{{expr}}`) |
 | `text_input` | Text entry field | `placeholder`, `bind` |
-| `number_input` | Numeric entry | `min`, `max`, `step`, `bind` |
-| `length_input` | Unit-aware length entry (pt / px / mm / cm / in / pc) | `unit`, `min`, `max`, `precision`, `placeholder`, `nullable`, `bind`. See `UNIT_INPUTS.md`. |
+| `number_input` | Numeric entry | `min`, `max`, `step`, `options`, `bind` |
+| `length_input` | Unit-aware length entry (pt / px / mm / cm / in / pc) | `unit`, `min`, `max`, `precision`, `placeholder`, `nullable`, `options`, `bind`, `bind.automatic`. See `UNIT_INPUTS.md`. |
 | `color_swatch` | Color display square. With a `click` in its `behavior` it is a button; see "A swatch that is pressed" below | `bind.color`, `bind.disabled`, `bind.selected_in`, `hollow`: bool |
 | `gradient_tile` | Gradient preview tile (applies on click) | `bind.gradient`, `size`: `small`/`medium`/`large` |
 | `gradient_slider` | 1-D color-stops editor (drag stops, add on bar-click, drag-off to delete, double-click opens color picker) | `bind.stops`, `bind.selected_stop_index`, `bind.selected_midpoint_index` |
@@ -718,7 +718,14 @@ Two kinds of swatch with a `click` are not Tab stops:
 - One with `bind.selected_in`, which is one item of a list that can be selected
   (a swatch in a library). A stop for each would put hundreds in the round.
 
-### `options` — the list a `select`, `combo_box` or `icon_select` offers
+### `options` — the list a `select`, `combo_box`, `icon_select`, `number_input` or `length_input` offers
+
+On a `combo_box`, `number_input` or `length_input` the list only proposes: it
+stands beside the field, any text can be typed all the same, and a pick is
+committed as if its `value` were typed. `bind.automatic`, an expression, is for
+a `combo_box` or `length_input`: while it counts as true the field shows its
+text in parentheses, and the parentheses are taken off again when it is
+committed (`specification/WIDGET_EVENTS.md`).
 
 `options` is either an expression (computed options, whose values are the
 strings it yields) or a literal list. Each item of a literal list is exactly

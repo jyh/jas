@@ -1606,7 +1606,7 @@ fn apply_typed_panel_slot(
         // The Character menu's toggles (row 174): the same write the panel's
         // own toggles make, which applies the field to the selection.
         ("character_panel_content",
-         "snap_to_glyph_visible" | "all_caps" | "small_caps" | "superscript" | "subscript") => {
+         "snap_to_glyph_visible" | "all_caps" | "small_caps" | "superscript" | "subscript" | "no_break") => {
             commit_panel_field(st, Some(PanelKind::Character), key, resolved);
             true
         }
@@ -5644,6 +5644,9 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     };
     let style = build_style(el, ctx);
     let disabled = field_is_disabled(el, ctx);
+    // With a list the declared style is the pair's, and the box fills it.
+    let listed = has_options(el);
+    let box_style = if listed { "flex:1;min-width:0;width:100%".to_string() } else { style.clone() };
 
     let bind_expr = read_bind_value(el);
     let value = number_input_value(bind_expr, min, ctx);
@@ -5730,8 +5733,8 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     let shown = number_input_text(value);
     let shown_for_commit = shown.clone();
     let value = value.map_or_else(|| "blank".to_string(), |v| v.to_string());
-    if panel_handler.is_some() {
-        rsx! {
+    if let Some(panel_handler) = panel_handler {
+        let field = rsx! {
             input {
                 "aria-label": ax_name.clone(),
                 // Key on the state value forces remount whenever the bound
@@ -5756,14 +5759,25 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 // box-sizing:border-box so the yaml `width` includes
                 // the border + padding, matching the visual size the
                 // author asked for.
-                style: "{number_input_style(&style)}",
-                onchange: move |evt: Event<FormData>| {
-                    if let Some(ref h) = panel_handler { h.call(evt); }
-                },
+                style: "{number_input_style(&box_style)}",
+                onchange: move |evt: Event<FormData>| panel_handler.call(evt),
             }
-        }
+        };
+        with_option_list(field, el, &ax_name, disabled, &style, panel_handler)
     } else {
-        rsx! {
+        // Enter, or leaving the box, or a pick from the list: the declared
+        // `commit` (row 725: the chain links of Artboard Options and Document
+        // Setup).
+        let commit = EventHandler::new(move |evt: Event<FormData>| {
+            let committed = number_input_commit(&evt.value(), min_clamp, max_clamp);
+            show_bound_value(&evt, &committed.map_or_else(|| shown_for_commit.clone(), |v| number_input_text(Some(v))));
+            let Some(new_val) = committed else { return };
+            if let BindTarget::Dialog(ref field) = bind_target_for_commit {
+                commit_dialog_widget(&el_for_commit, Some(field), &serde_json::json!(new_val),
+                                     &ctx_for_commit, dialog_signal, &app_for_commit, revision);
+            }
+        });
+        let field = rsx! {
             input {
                 "aria-label": ax_name.clone(),
                 id: "{id}",
@@ -5774,7 +5788,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 step: "{step_attr}",
                 value: "{shown}",
                 disabled: disabled,
-                style: "min-width:0;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);{style}",
+                style: "min-width:0;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);{box_style}",
                 oninput: move |evt: Event<FormData>| {
                     // Same commit rule as the panel branch above and as
                     // JasSwift's `renderNumberInput`: accepted by the
@@ -5790,19 +5804,10 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                                              &ctx_for_input, dialog_signal, &app_for_input, revision);
                     }
                 },
-                // Enter, or leaving the box: the declared `commit` (row 725: the
-                // chain links of Artboard Options and Document Setup).
-                onchange: move |evt: Event<FormData>| {
-                    let committed = number_input_commit(&evt.value(), min_clamp, max_clamp);
-                    show_bound_value(&evt, &committed.map_or_else(|| shown_for_commit.clone(), |v| number_input_text(Some(v))));
-                    let Some(new_val) = committed else { return };
-                    if let BindTarget::Dialog(ref field) = bind_target_for_commit {
-                        commit_dialog_widget(&el_for_commit, Some(field), &serde_json::json!(new_val),
-                                             &ctx_for_commit, dialog_signal, &app_for_commit, revision);
-                    }
-                },
+                onchange: move |evt: Event<FormData>| commit.call(evt),
             }
-        }
+        };
+        with_option_list(field, el, &ax_name, disabled, &style, commit)
     }
 }
 
@@ -5853,7 +5858,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     } else {
         None
     };
-    let display_value = length::format(pt_value, &unit, precision);
+    let display_value = super::widget_commit::automatic_text(el, length::format(pt_value, &unit, precision), ctx);
 
     let bind_target = classify_bind(bind_expr);
     let panel_kind = rctx.panel_kind;
@@ -5867,6 +5872,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         .map(|n| format!("{n:.6}"))
         .unwrap_or_else(|| "null".into());
     let key = format!("{id}-{key_value}");
+    let el_for_parse = el.clone();
 
     // Prebuild the per-frame closure inputs so the handler doesn't
     // close over the whole RenderCtx.
@@ -5877,7 +5883,8 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         let mut revision = revision;
         let shown = display_value.clone();
         Some(EventHandler::new(move |evt: Event<FormData>| {
-            let entered = evt.value();
+            let typed = evt.value();
+            let entered = super::widget_commit::without_automatic(&el_for_parse, &typed).to_string();
             show_bound_value(&evt, &shown);
             // Empty / whitespace path.
             let trimmed = entered.trim();
@@ -5952,8 +5959,9 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         None
     };
 
-    if panel_handler.is_some() {
-        rsx! {
+    if let Some(panel_handler) = panel_handler {
+        let box_style = if has_options(el) { "flex:1;width:100%" } else { style.as_str() };
+        let field = rsx! {
             input {
                 "aria-label": ax_name.clone(),
                 key: "{key}",
@@ -5962,12 +5970,11 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 placeholder: "{placeholder}",
                 value: "{display_value}",
                 disabled: disabled,
-                style: "{length_input_style(&style)}",
-                onchange: move |evt: Event<FormData>| {
-                    if let Some(ref h) = panel_handler { h.call(evt); }
-                },
+                style: "{length_input_style(box_style)}",
+                onchange: move |evt: Event<FormData>| panel_handler.call(evt),
             }
-        }
+        };
+        with_option_list(field, el, &ax_name, disabled, &style, panel_handler)
     } else {
         // Non-panel binding (dialog, none) — render read-only display.
         // Dialog support for length_input lands when the first dialog
@@ -6766,8 +6773,6 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let style = build_style(el, ctx);
-    let options_json = el.get("options").cloned().unwrap_or(serde_json::Value::Null);
-    let list_id = format!("{id}_opts");
 
     let bind_expr = el.get("bind").and_then(|b| b.get("value")).and_then(|v| v.as_str()).unwrap_or("");
     let current_value = if !bind_expr.is_empty() {
@@ -6780,6 +6785,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     } else {
         String::new()
     };
+    let current_value = super::widget_commit::automatic_text(el, current_value, ctx);
 
     let disabled = if let Some(dis_expr) = el.get("bind").and_then(|b| b.get("disabled")).and_then(|v| v.as_str()) {
         expr::eval(dis_expr, ctx).to_bool()
@@ -6802,89 +6808,83 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     let el_for_parse = el.clone();
     let shown = current_value.clone();
 
-    rsx! {
-        span {
-            style: "display:inline-flex;{style}",
-            input {
-                "aria-label": ax_name.clone(),
-                // Identity-coupled key: remount whenever the BOUND value
-                // changes so an external / mirror write is reflected in
-                // the DOM `.value` (an HTML input otherwise stays stuck on
-                // the typed text). Without this the linked-scale mirror
-                // wrote sp.end=200 but the sibling combo kept showing the
-                // stale "100" it had before the edit. Same trick
-                // render_number_input / render_length_input use (LINKHILITE).
-                key: "{id}-{current_value}",
-                id: "{id}",
-                r#type: "text",
-                list: "{list_id}",
-                value: "{current_value}",
-                disabled: disabled,
-                style: "color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);font-size:11px;padding:2px 4px;width:100%",
-                onchange: move |evt: Event<FormData>| {
-                    // The one rule of a combo box (WIDGET_EVENTS.md, "What each kind takes
-                    // in a commit"): a number is held in the declared limits, blanks are
-                    // refused, and every other text is itself (kerning Auto / Optical /
-                    // Metrics).
-                    let committed = super::widget_commit::parse_commit_with_ctx(
-                        &el_for_parse, &evt.value(), Some(&*ctx_snapshot));
-                    show_bound_value(&evt, &shown);
-                    let Some(committed) = committed else { return };
-                    match &bind_target {
-                        BindTarget::Dialog(field) => {
-                            commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
-                                                 dialog_signal, &app, revision);
-                            revision += 1;
+    let commit = EventHandler::new(move |evt: Event<FormData>| {
+            // The one rule of a combo box (WIDGET_EVENTS.md, "What each kind takes
+            // in a commit"): a number is held in the declared limits, blanks are
+            // refused, and every other text is itself (kerning Auto / Optical /
+            // Metrics).
+            let committed = super::widget_commit::parse_commit_with_ctx(
+                &el_for_parse, &evt.value(), Some(&*ctx_snapshot));
+            show_bound_value(&evt, &shown);
+            let Some(committed) = committed else { return };
+            match &bind_target {
+                BindTarget::Dialog(field) => {
+                    commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
+                                         dialog_signal, &app, revision);
+                    revision += 1;
+                }
+                BindTarget::Panel(field) => {
+                    let f = field.clone();
+                    let json_val = committed;
+                    let app = app.clone();
+                    let ctx_snapshot = ctx_snapshot.clone();
+                    let el_for_commit = el_for_commit.clone();
+                    let mut revision = revision;
+                    spawn(async move {
+                        {
+                            let mut st = app.borrow_mut();
+                            commit_panel_field(&mut st, panel_kind, &f, &json_val);
+                            // Generic: run the widget's declared
+                            // `event: commit` behavior after the
+                            // native write (e.g. linked scale mirror).
+                            if !el_for_commit.is_null() {
+                                run_input_commit_behavior(
+                                    &el_for_commit, &f, &json_val,
+                                    &ctx_snapshot, &mut st);
+                            }
                         }
-                        BindTarget::Panel(field) => {
-                            let f = field.clone();
-                            let json_val = committed;
-                            let app = app.clone();
-                            let ctx_snapshot = ctx_snapshot.clone();
-                            let el_for_commit = el_for_commit.clone();
-                            let mut revision = revision;
-                            spawn(async move {
-                                {
-                                    let mut st = app.borrow_mut();
-                                    commit_panel_field(&mut st, panel_kind, &f, &json_val);
-                                    // Generic: run the widget's declared
-                                    // `event: commit` behavior after the
-                                    // native write (e.g. linked scale mirror).
-                                    if !el_for_commit.is_null() {
-                                        run_input_commit_behavior(
-                                            &el_for_commit, &f, &json_val,
-                                            &ctx_snapshot, &mut st);
-                                    }
-                                }
-                                // Bump revision AFTER the native write and
-                                // the commit-behavior mirror have BOTH
-                                // landed, so the dock re-render reads the
-                                // fresh, consistent struct (start=200,
-                                // end=200, link untouched). The old bump sat
-                                // OUTSIDE the spawn and fired synchronously
-                                // BEFORE the async mutation — the panel
-                                // re-rendered against pre-commit state and
-                                // the committed value never repainted
-                                // (LINKHILITE). Mirrors number_input /
-                                // length_input, whose bump lives in-spawn.
-                                revision += 1;
-                            });
-                        }
-                        BindTarget::None => {
-                            // A computed bind: no write-back, but the declared
-                            // behavior runs (row 268; the one door, row 276).
-                            computed_bind_door(&el_for_commit, committed, &ctx_snapshot,
-                                               dialog_signal, &app, revision);
-                        }
-                    }
-                },
+                        // Bump revision AFTER the native write and
+                        // the commit-behavior mirror have BOTH
+                        // landed, so the dock re-render reads the
+                        // fresh, consistent struct (start=200,
+                        // end=200, link untouched). The old bump sat
+                        // OUTSIDE the spawn and fired synchronously
+                        // BEFORE the async mutation — the panel
+                        // re-rendered against pre-commit state and
+                        // the committed value never repainted
+                        // (LINKHILITE). Mirrors number_input /
+                        // length_input, whose bump lives in-spawn.
+                        revision += 1;
+                    });
+                }
+                BindTarget::None => {
+                    // A computed bind: no write-back, but the declared
+                    // behavior runs (row 268; the one door, row 276).
+                    computed_bind_door(&el_for_commit, committed, &ctx_snapshot,
+                                       dialog_signal, &app, revision);
+                }
             }
-            datalist {
-                id: "{list_id}",
-                {render_combo_box_options(&options_json)}
-            }
+    });
+    let field = rsx! {
+        input {
+            "aria-label": ax_name.clone(),
+            // Identity-coupled key: remount whenever the BOUND value
+            // changes so an external / mirror write is reflected in
+            // the DOM `.value` (an HTML input otherwise stays stuck on
+            // the typed text). Without this the linked-scale mirror
+            // wrote sp.end=200 but the sibling combo kept showing the
+            // stale "100" it had before the edit. Same trick
+            // render_number_input / render_length_input use (LINKHILITE).
+            key: "{id}-{current_value}",
+            id: "{id}",
+            r#type: "text",
+            value: "{current_value}",
+            disabled: disabled,
+            style: "flex:1;min-width:0;box-sizing:border-box;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);font-size:11px;padding:2px 4px;width:100%",
+            onchange: move |evt: Event<FormData>| commit.call(evt),
         }
-    }
+    };
+    with_option_list(field, el, &ax_name, disabled, &style, commit)
 }
 
 /// Row 276: THE door for a commit on a COMPUTED bind (`BindTarget::None`),
@@ -6950,20 +6950,67 @@ fn commit_computed_bind(
     run_input_commit_behavior(el, "", &committed, render_ctx, st);
 }
 
-/// A `combo_box`'s presets as `<datalist>` entries, read by
-/// `widget_commit::option_rows`. A bare number is a preset labelled by its own
-/// text (it rendered as an EMPTY entry before, since only a string was read);
-/// a divider has no place in a datalist and is left out.
-fn render_combo_box_options(options: &serde_json::Value) -> Element {
+/// Take the pick off a list of common values: it shows its arrow again, and the
+/// same entry can be picked once more.
+fn show_no_pick(evt: &Event<FormData>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use dioxus::web::WebEventExt;
+        use wasm_bindgen::JsCast;
+        if let Some(list) = evt.data().try_as_web_event()
+            .and_then(|e| e.target())
+            .and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok())
+        {
+            list.set_value("");
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = evt;
+}
+
+/// Whether a field has a list of common values beside it.
+fn has_options(el: &serde_json::Value) -> bool {
+    super::widget_commit::option_rows(&el["options"]).is_some_and(|r| r.iter().any(|r| r["kind"] == "option"))
+}
+
+/// A field with the list of its `options` at its right end (WIDGET_EVENTS.md):
+/// a `<select>` that shows no entry as picked, whatever is in the field. A pick
+/// goes through the field's own `commit`, as if it had been typed. Not a
+/// `<datalist>`: Chrome offers only the entries that contain the field's text, so
+/// a field with a value had no list. Without options the field is alone.
+fn with_option_list(
+    field: Element, el: &serde_json::Value, ax_name: &Option<String>, disabled: bool, style: &str,
+    commit: EventHandler<Event<FormData>>,
+) -> Element {
     use crate::interpreter::widget_commit::{option_rows, option_text};
-    let rows: Vec<serde_json::Value> =
-        option_rows(options).unwrap_or_default().into_iter().filter(|r| r["kind"] == "option").collect();
+    if !has_options(el) { return field; }
+    let id = get_id(el);
+    // Each entry's value and label; a divider has none.
+    let rows: Vec<Option<(String, String)>> = option_rows(&el["options"]).unwrap_or_default().into_iter()
+        .map(|r| (r["kind"] == "option").then(|| (
+            option_text(&r["value"]).unwrap_or_default(), r["label"].as_str().unwrap_or("").to_string())))
+        .collect();
     rsx! {
-        for row in rows.iter() {
-            {
-                let value = option_text(&row["value"]).unwrap_or_default();
-                let label = row["label"].as_str().unwrap_or("").to_string();
-                rsx! { option { value: "{value}", "{label}" } }
+        span {
+            style: "display:inline-flex;align-items:stretch;max-width:100%;box-sizing:border-box;{style}",
+            {field}
+            select {
+                "aria-label": ax_name.clone(),
+                id: "{id}_list",
+                class: "jas-option-list",
+                disabled: disabled,
+                style: "flex:none;width:14px;margin:0;padding:0;border:none;appearance:none;-webkit-appearance:none;text-align:center;background:transparent;color:var(--jas-text,#ccc);font-size:9px",
+                onchange: move |evt: Event<FormData>| {
+                    commit.call(evt.clone());
+                    show_no_pick(&evt);
+                },
+                option { value: "", hidden: true, "\u{25be}" }
+                for row in rows.iter() {
+                    match row {
+                        Some((value, label)) => rsx! { option { value: "{value}", "{label}" } },
+                        None => rsx! { option { disabled: true, "\u{2500}\u{2500}\u{2500}" } },
+                    }
+                }
             }
         }
     }
@@ -11761,6 +11808,10 @@ mod tests {
                         use crate::workspace::workspace::PanelKind;
                         let kind = PanelKind::ALL.iter().copied().chain([PanelKind::Brushes, PanelKind::Gradient, PanelKind::Concepts])
                             .find(|k| crate::interpreter::workspace::panel_kind_to_content_id(*k) == pid).expect("a panel kind");
+                        if crate::panels::panel_is_enabled(kind, &cmd, &st) == (row["grey"] == true) {
+                            fail(format!("the row {} of {pid} is not as grey as the corpus says", row["address"]));
+                        }
+                        if row["grey"] == true { continue; }
                         let addr = crate::workspace::layout_apply::find_panel(&st.workspace_layout, kind)
                             .unwrap_or(crate::workspace::workspace::PanelAddr {
                                 group: crate::workspace::workspace::GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
@@ -20922,6 +20973,7 @@ mod layers_tree_key_tests {
             ("toggle_superscript", json!({}), "character", "superscript"),
             ("toggle_subscript", json!({}), "character", "subscript"),
             ("toggle_snap_to_glyph_visible", json!({}), "character", "snap_to_glyph_visible"),
+            ("toggle_no_break", json!({}), "character", "no_break"),
             ("toggle_dashed_line", json!({}), "stroke", "dashed"),
             ("toggle_link_arrowhead_scale", json!({}), "stroke", "link_arrowhead_scale"),
             ("flip_stroke_profile", json!({}), "stroke", "profile_flipped"),

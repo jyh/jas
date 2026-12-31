@@ -359,14 +359,13 @@ fn draws_text_transform(h_scale: &str, v_scale: &str, rotate: &str) -> bool {
 /// renderer gives the canvas `letterSpacing` (`canvas/render.rs`): tracking
 /// plus numeric kerning, each in em-thousandths, times the font size over 1000.
 /// Canvas 2D has no per-pair kerning, so the two fold into one number there and
-/// here. `None` when either is set and does not read as a number (a kerning
-/// MODE word such as `auto` included): the router then keeps the element on
-/// legacy rather than guess.
+/// here. `None` when either is set and does not read (a kerning word reads, and
+/// is 0): the router then keeps the element on legacy rather than guess.
 pub fn flat_spacing(t: &crate::geometry::element::TextElem) -> Option<f64> {
     let read = |v: &str| -> Option<f64> {
         if v.is_empty() { Some(0.0) } else { crate::geometry::tspan::parse_em_as_thousandths(v) }
     };
-    Some((read(&t.letter_spacing)? + read(&t.kerning)?) * t.font_size / 1000.0)
+    Some((read(&t.letter_spacing)? + crate::geometry::tspan::parse_kerning(&t.kerning)?) * t.font_size / 1000.0)
 }
 
 /// Does this text carry a decoration that would draw an extra primitive?

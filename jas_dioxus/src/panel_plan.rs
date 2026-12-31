@@ -338,6 +338,14 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
         }
         return out;
     }
+    // A combo box's value is its text; only an automatic one is shown otherwise.
+    if node.get("type").and_then(Value::as_str) == Some("combo_box") {
+        if let Some(text) = values.get("bind.value").and_then(Value::as_str) {
+            let shown = crate::interpreter::widget_commit::automatic_text(node, text.to_string(), ctx);
+            if shown != text { out.insert("bind.value".to_string(), Value::String(shown)); }
+        }
+        return out;
+    }
     if node.get("type").and_then(Value::as_str) != Some("length_input") {
         return out;
     }
@@ -352,7 +360,8 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
         .get("bind.value")
         .and_then(Value::as_str)
         .and_then(|s| s.parse::<f64>().ok());
-    out.insert("bind.value".to_string(), Value::String(length::format(pt, unit, precision)));
+    let shown = crate::interpreter::widget_commit::automatic_text(node, length::format(pt, unit, precision), ctx);
+    out.insert("bind.value".to_string(), Value::String(shown));
     out
 }
 

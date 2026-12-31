@@ -264,9 +264,9 @@ pub fn element_rotation(e: &crate::geometry::element::TextElem) -> Option<f64> {
 
 /// Tracking plus numeric kerning as one uniform advance in px at `size`, the
 /// flat path's and Swift's law (`canvas/render.rs`'s `letterSpacing`;
-/// `letterSpacingPx`): each is `Nem`, empty is 0. `None` when either is set
-/// and does not read (a kerning MODE word such as `auto`): the router keeps
-/// that away from the plan rather than guess.
+/// `letterSpacingPx`): each is `Nem`, empty and a kerning word are 0. `None` when
+/// either is set and does not read: the router keeps that away from the plan
+/// rather than guess.
 pub fn letter_spacing(e: &crate::geometry::element::TextElem, size: f64) -> Option<f64> {
     let [tracking, kerning] = spacings(e);
     Some((tracking? + kerning?) * size / 1000.0)
@@ -274,7 +274,8 @@ pub fn letter_spacing(e: &crate::geometry::element::TextElem, size: f64) -> Opti
 
 /// The tracking and the kerning, each in thousandths of an em.
 fn spacings(e: &crate::geometry::element::TextElem) -> [Option<f64>; 2] {
-    [&e.letter_spacing, &e.kerning].map(|v| if v.is_empty() { Some(0.0) } else { crate::geometry::tspan::parse_em_as_thousandths(v) })
+    let tracking = if e.letter_spacing.is_empty() { Some(0.0) } else { crate::geometry::tspan::parse_em_as_thousandths(&e.letter_spacing) };
+    [tracking, crate::geometry::tspan::parse_kerning(&e.kerning)]
 }
 
 /// The face a tspan's run is measured and drawn in under a baseline shift's
@@ -1750,8 +1751,15 @@ mod tests {
         assert_eq!((none.letter_spacing, shape(&none)[0][1].1), (0.0, 130.0));
         // A value that does not read refuses the plan rather than guess.
         let mut bad = styled_area(2000.0);
-        bad.kerning = "auto".into();
+        bad.kerning = "tight".into();
         assert!(plan(&bad, &faces(&seen)).is_none());
+        // The kerning words can be read, in any case, and add nothing.
+        for word in ["Auto", "Optical", "metrics"] {
+            let mut e = styled_area(2000.0);
+            e.kerning = word.into();
+            let p = plan(&e, &faces(&seen)).unwrap_or_else(|| panic!("{word} has a plan"));
+            assert_eq!((p.letter_spacing, shape(&p)), (0.0, shape(&none)), "{word}");
+        }
     }
 
     /// On a justified line the underline spans the STRETCHED glue, not the

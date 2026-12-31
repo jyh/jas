@@ -4115,7 +4115,8 @@
           "all_caps": true,
           "small_caps": false,
           "superscript": false,
-          "subscript": true
+          "subscript": true,
+          "no_break": true
         }
       }
     },
@@ -4174,6 +4175,26 @@
         "path": [
           0,
           7
+        ],
+        "action": "toggle_no_break",
+        "label": "No Break",
+        "enabled": true,
+        "checked": true
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "reset_character_panel",
+        "label": "Reset Panel",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          11
         ],
         "action": "close_panel",
         "label": "Close Character",
@@ -4193,7 +4214,8 @@
           "all_caps": false,
           "small_caps": true,
           "superscript": true,
-          "subscript": false
+          "subscript": false,
+          "no_break": false
         }
       }
     },
@@ -4253,6 +4275,26 @@
           0,
           7
         ],
+        "action": "toggle_no_break",
+        "label": "No Break",
+        "enabled": true,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "reset_character_panel",
+        "label": "Reset Panel",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          11
+        ],
         "action": "close_panel",
         "label": "Close Character",
         "enabled": true,
@@ -4267,7 +4309,8 @@
       "panel": "paragraph_panel_content",
       "ctx": {
         "panel": {
-          "hanging_punctuation": true
+          "hanging_punctuation": true,
+          "area_text_selected": true
         }
       }
     },
@@ -4331,7 +4374,8 @@
       "panel": "paragraph_panel_content",
       "ctx": {
         "panel": {
-          "hanging_punctuation": false
+          "hanging_punctuation": false,
+          "area_text_selected": false
         }
       }
     },
@@ -4343,7 +4387,7 @@
         ],
         "action": "toggle_hanging_punctuation",
         "label": "Hanging Punctuation",
-        "enabled": true,
+        "enabled": false,
         "checked": false
       },
       {

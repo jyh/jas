@@ -1674,3 +1674,14 @@ def test_bind_bounds_commit_corpus():
     for c in data["cases"]:
         ok, val = we.parse_commit(c["widget"], c["text"], c["ctx"])
         assert ok is True and val == c["expect"], f"{c['name']}: got {(ok, val)}, want {c['expect']}"
+
+
+def test_an_automatic_value_stands_in_parentheses():
+    import json
+    from pathlib import Path
+    fx_path = Path(__file__).resolve().parents[2] / "test_fixtures" / "widget_events" / "automatic_value.json"
+    data = json.loads(fx_path.read_text(encoding="utf-8"))
+    assert len(data["committed"]) >= 10
+    for c in data["committed"]:
+        want = (True, c["expect"]) if "expect" in c else (False, None)
+        assert we.parse_commit(c["widget"], c["text"]) == want, c["name"]

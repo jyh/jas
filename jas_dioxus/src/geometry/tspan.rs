@@ -1840,6 +1840,16 @@ pub fn parse_em_as_thousandths(s: &str) -> Option<f64> {
     rest.parse::<f64>().ok().map(|v| v * 1000.0)
 }
 
+/// Parse a kerning in 1/1000 em. Empty and the words `Auto`, `Optical` and
+/// `Metrics` (in any case) add nothing: the font's own kerning is drawn anyway.
+pub fn parse_kerning(s: &str) -> Option<f64> {
+    let word = s.trim();
+    if word.is_empty() || ["auto", "optical", "metrics"].iter().any(|w| word.eq_ignore_ascii_case(w)) {
+        return Some(0.0);
+    }
+    parse_em_as_thousandths(word)
+}
+
 // ⭐ ROW DU: moved here from `workspace::app_state`, where it was gated behind
 // `feature = "web"` -- a PURE tspan/element helper that had nothing to do with
 // app state and everything to do with this module. The tool seam needs it on

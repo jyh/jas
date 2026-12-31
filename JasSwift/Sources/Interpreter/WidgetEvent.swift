@@ -555,9 +555,27 @@ enum WidgetEvent {
         return nil
     }
 
+    /// The text a field shows for `text`: in parentheses while `bind.automatic`
+    /// counts as true (WIDGET_EVENTS.md, *An automatic value*). A blank stays blank.
+    static func automaticText(_ widget: [String: Any], _ text: String, context: [String: Any]) -> String {
+        guard !text.isEmpty, let e = (widget["bind"] as? [String: Any])?["automatic"] as? String,
+              evaluate(e, context: context).toBool() else { return text }
+        return "(\(text))"
+    }
+
+    /// The text such a field commits for what is in it: without one pair of
+    /// parentheses around it. On every other widget the text itself.
+    static func withoutAutomatic(_ widget: [String: Any], _ text: String) -> String {
+        guard let automatic = (widget["bind"] as? [String: Any])?["automatic"], !(automatic is NSNull) else { return text }
+        let inner = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard inner.count > 1, inner.hasPrefix("("), inner.hasSuffix(")") else { return text }
+        return String(inner.dropFirst().dropLast())
+    }
+
     static func parseCommit(widget: [String: Any], text: String,
                             context: [String: Any]? = nil) -> (accepted: Bool, value: Any?) {
         let refused: (accepted: Bool, value: Any?) = (false, nil)
+        let text = withoutAutomatic(widget, text)
         let lo = resolvedBound(widget, "min", context: context)
         let hi = resolvedBound(widget, "max", context: context)
         switch widget["type"] as? String {

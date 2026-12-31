@@ -1752,7 +1752,7 @@ struct YamlElementView: View {
         // through cmyk()/hsb()/rgb() — losing precision and visibly
         // shifting the color. Buffering commits only on actual
         // user input (Enter / blur after typing).
-        BufferedTextField(
+        withOptionMenu(BufferedTextField(
             placeholder: "",
             // Same number → string rule the expression language uses (and so
             // the same string jas_dioxus's `value: "{value}"` renders from an
@@ -1770,7 +1770,7 @@ struct YamlElementView: View {
         )
             .modifier(PanelFieldLook())
             .frame(maxWidth: fillsParent || plannedWidth != nil ? .infinity
-                   : inDialog ? styleDimension((element["style"] as? [String: Any])?["width"], context) ?? 60 : 45)
+                   : inDialog ? styleDimension((element["style"] as? [String: Any])?["width"], context) ?? 60 : 45))
             .disabled(evalBindDisabled())
             // Let the typed text follow the window color scheme, which now
             // tracks the active appearance (JasApp .preferredColorScheme): the
@@ -1859,7 +1859,8 @@ struct YamlElementView: View {
             default: return nil
             }
         }()
-        let displayValue = Length.format(ptValue, unit: unit, precision: precision)
+        let displayValue = WidgetEvent.automaticText(
+            element, Length.format(ptValue, unit: unit, precision: precision), context: context)
 
         // Identity-coupled key forces remount when the bound pt value
         // changes (clamp-on-commit, external writes), pulling the
@@ -1876,13 +1877,13 @@ struct YamlElementView: View {
         // A blank entry clears a nullable field and is refused otherwise;
         // a refused entry writes nothing, and the remount on the next
         // write redisplays the prior value.
-        BufferedTextField(
+        withOptionMenu(BufferedTextField(
             placeholder: placeholder,
             externalValue: displayValue,
             commit: { newVal in widgetEvents?.commit(element, text: newVal) }
         )
             .id(stableId)
-            .modifier(PanelFieldLook())
+            .modifier(PanelFieldLook()))
             .disabled(evalBindDisabled())
             // Text follows the window color scheme (see renderNumberInput):
             // legible on the light field under a light theme and the dark field
@@ -3421,6 +3422,49 @@ struct YamlElementView: View {
 
     // MARK: - Combo Box
 
+    /// The menu of a field's proposals (WIDGET_EVENTS.md): a pick is committed
+    /// as if its value were typed.
+    @ViewBuilder
+    private func optionMenu(_ entries: [PickerEntry], color: SwiftUI.Color) -> some View {
+        if !entries.isEmpty {
+            Menu {
+                ForEach(entries) { e in
+                    if e.isDivider {
+                        Divider()
+                    } else {
+                        Button(e.displayLabel) {
+                            widgetEvents?.commit(element, text: e.val)
+                        }
+                    }
+                }
+            } label: {
+                SwiftUI.Text("\u{2304}").foregroundColor(color).opacity(0.6)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            // Row 357: a Tab stop titled only by its glyph. It takes the
+            // field's name, so no string is invented.
+            .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
+        }
+    }
+
+    /// A number or length field with its menu of proposals beside it, as one
+    /// accessibility element, like the combo box; a field without `options` alone.
+    @ViewBuilder
+    private func withOptionMenu<Field: View>(_ field: Field) -> some View {
+        let entries = pickerEntries(element["options"])
+        if entries.isEmpty {
+            field
+        } else {
+            HStack(spacing: 2) {
+                field.modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
+                optionMenu(entries, color: theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary)
+            }
+                .accessibilityElement(children: .contain)
+        }
+    }
+
     @ViewBuilder
     private func renderComboBox() -> some View {
         let bind = element["bind"] as? [String: Any]
@@ -3440,14 +3484,13 @@ struct YamlElementView: View {
             return ""
         }()
 
-        // A combo is free entry plus presets, as the Rust web combo is an
-        // `<input>` with a `<datalist>`: a text field the person can type ANY
-        // value into, beside a menu of the declared options. Both commit
+        // A combo is free entry plus presets, as on the web: a text field the
+        // person can type ANY value into, beside a menu of the declared options. Both commit
         // through the one door (WIDGET_EVENTS.md: a number by the number
         // grammar, clamped to the declared bounds, else the text; the bind
         // write first, then every `commit` / `change` behavior). The field
         // shows the RAW value ("100") and the menu lists the option LABELS
-        // ("100%"), as the reference's input and datalist do. The field
+        // ("100%"). The field
         // commits on Enter or focus loss and only when the text changed, the
         // HTML `change` event's rule (BufferedTextField). Until 2026-11-09 this
         // was a menu alone, so a value that is not an option (or any value of
@@ -3464,7 +3507,7 @@ struct YamlElementView: View {
         let combo = HStack(spacing: 0) {
             BufferedTextField(
                 placeholder: "",
-                externalValue: currentValue,
+                externalValue: WidgetEvent.automaticText(element, currentValue, context: context),
                 commit: { typed in widgetEvents?.commit(element, text: typed) }
             )
                 .textFieldStyle(.plain)
@@ -3477,29 +3520,7 @@ struct YamlElementView: View {
                 // name the web's `render_combo_box` puts on its input; the
                 // identifier stays on the container alone.
                 .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
-            if !entries.isEmpty {
-                Menu {
-                    ForEach(entries) { e in
-                        if e.isDivider {
-                            Divider()
-                        } else {
-                            Button(e.displayLabel) {
-                                widgetEvents?.commit(element, text: e.val)
-                            }
-                        }
-                    }
-                } label: {
-                    SwiftUI.Text("\u{2304}").foregroundColor(textColor).opacity(0.6)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                // Row 357: a Tab stop titled only by its glyph. It takes the
-                // combo's name, the field's: the web's presets are part of
-                // its named input (a datalist), so the one spec name covers
-                // both and no string is invented.
-                .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
-            }
+            optionMenu(entries, color: textColor)
         }
             .padding(.horizontal, 4)
             .padding(.vertical, 1)

@@ -1,0 +1,24 @@
+{
+  "_doc": "WIDGET_EVENTS.md, An automatic value. `shown`: the text a field shows for the text of its value while bind.automatic says true or not. `committed`: what a typed text gives, by parse_commit; a case without `expect` is refused.",
+  "shown": [
+    {"name": "automatic, in parentheses", "widget": {"type": "length_input", "bind": {"value": "panel.leading", "automatic": "panel.auto"}}, "ctx": {"panel": {"auto": true}}, "text": "14.4 pt", "expect": "(14.4 pt)"},
+    {"name": "not automatic", "widget": {"type": "length_input", "bind": {"value": "panel.leading", "automatic": "panel.auto"}}, "ctx": {"panel": {"auto": false}}, "text": "20 pt", "expect": "20 pt"},
+    {"name": "a blank stays blank", "widget": {"type": "length_input", "bind": {"value": "panel.leading", "automatic": "panel.auto"}}, "ctx": {"panel": {"auto": true}}, "text": "", "expect": ""},
+    {"name": "a word of a combo box", "widget": {"type": "combo_box", "bind": {"value": "panel.kerning", "automatic": "panel.kerning == \"Auto\""}}, "ctx": {"panel": {"kerning": "Auto"}}, "text": "Auto", "expect": "(Auto)"},
+    {"name": "another word of it", "widget": {"type": "combo_box", "bind": {"value": "panel.kerning", "automatic": "panel.kerning == \"Auto\""}}, "ctx": {"panel": {"kerning": "Optical"}}, "text": "Optical", "expect": "Optical"},
+    {"name": "a field that says nothing of it", "widget": {"type": "combo_box", "bind": {"value": "panel.kerning"}}, "ctx": {"panel": {"kerning": "Auto"}}, "text": "Auto", "expect": "Auto"}
+  ],
+  "committed": [
+    {"name": "a length in parentheses", "widget": {"type": "length_input", "unit": "pt", "bind": {"automatic": "true"}}, "text": "(14.4 pt)", "expect": 14.4},
+    {"name": "the same where automatic says no", "widget": {"type": "length_input", "unit": "pt", "bind": {"automatic": "false"}}, "text": "(14.4 pt)", "expect": 14.4},
+    {"name": "spaces outside", "widget": {"type": "length_input", "unit": "pt", "bind": {"automatic": "true"}}, "text": "  (20) ", "expect": 20.0},
+    {"name": "a word", "widget": {"type": "combo_box", "bind": {"automatic": "true"}}, "text": "(Auto)", "expect": "Auto"},
+    {"name": "a number of a combo box", "widget": {"type": "combo_box", "bind": {"automatic": "true"}}, "text": "(25)", "expect": 25.0},
+    {"name": "only one pair is taken off", "widget": {"type": "combo_box", "bind": {"automatic": "true"}}, "text": "((Auto))", "expect": "(Auto)"},
+    {"name": "one parenthesis is no pair", "widget": {"type": "combo_box", "bind": {"automatic": "true"}}, "text": "(Auto", "expect": "(Auto"},
+    {"name": "a lone parenthesis", "widget": {"type": "combo_box", "bind": {"automatic": "true"}}, "text": "(", "expect": "("},
+    {"name": "nothing between them", "widget": {"type": "combo_box", "bind": {"automatic": "true"}}, "text": "()"},
+    {"name": "a field without it keeps them", "widget": {"type": "combo_box", "bind": {"value": "panel.kerning"}}, "text": "(Auto)", "expect": "(Auto)"},
+    {"name": "a length without it refuses them", "widget": {"type": "length_input", "unit": "pt", "bind": {"value": "panel.leading"}}, "text": "(20)"}
+  ]
+}
