@@ -2223,7 +2223,7 @@ private func pathEraseAtRect(
             }
             out.append(.path(frag))
         }
-        return out
+        return Element.keepingMaskIdsOnce(out)
     }
 
     var steps: [PathRemap] = []
@@ -3467,6 +3467,46 @@ private func blobBrushCommitErasing(
     if swept.isEmpty { return }
 
     let doc = model.document
+    // While a mask is edited the eraser is at work in it, as the brush is, and
+    // no blob of the drawing is touched. A mask that is no container takes no
+    // drawing, so there it erases in the drawing too.
+    if case .mask(let at) = model.editingTarget, let masked = doc.tryGetElement(at), let mask = masked.mask,
+       takesChildren(mask.subtreeElement) {
+        let under = mask.linked ? masked.transform : mask.unlinkTransform
+        let above = accumulatedTransform(doc, at, includeOwn: false)
+        var sweptThere = swept
+        if let frame = above.flatMap({ a in under.map { a.multiply($0) } }) ?? above ?? under {
+            guard let inv = frame.inverse() else { return }
+            sweptThere = transformPolygonSet(swept, inv)
+        }
+        let inside = Document(layers: [Layer(children: [mask.subtreeElement])], selectedLayer: 0, selection: [])
+        let left = blobsWithout(inside, sweptThere).0.layers[0].children[0]
+        if left != mask.subtreeElement {
+            model.editDocument(doc.replaceElement(at, with: withMask(masked, mask: mask.withSubtree(left))))
+        }
+        return
+    }
+
+    let (newDoc, deleted) = blobsWithout(doc, swept)
+    if !deleted.isEmpty {
+        let remap = PathRemap.deleteMany(deletedPaths: deleted)
+        let (remapped, _) = remapSelectionAndLayer(doc, newDoc, remap)
+        model.editDocument(remapped, remap: remap)
+    } else {
+        model.editDocument(newDoc)
+    }
+}
+
+private func takesChildren(_ element: Element) -> Bool {
+    switch element {
+    case .group, .layer: return true
+    default: return false
+    }
+}
+
+/// `doc` with the area `swept` of the page taken out of its blobs, and the
+/// paths of those of which nothing is left, the last first.
+private func blobsWithout(_ doc: Document, _ swept: BoolPolygonSet) -> (Document, [ElementPath]) {
     var newDoc = doc
     var deleted: [ElementPath] = []
     // Iterate in reverse so deletions don't invalidate earlier indices. Blobs
@@ -3517,13 +3557,7 @@ private func blobBrushCommitErasing(
             newDoc = newDoc.replaceElement(path, with: .path(newPe))
         }
     }
-    if !deleted.isEmpty {
-        let remap = PathRemap.deleteMany(deletedPaths: deleted)
-        let (remapped, _) = remapSelectionAndLayer(doc, newDoc, remap)
-        model.editDocument(remapped, remap: remap)
-    } else {
-        model.editDocument(newDoc)
-    }
+    return (newDoc, deleted)
 }
 
 /// Insert `element` at `doc.layers[layerIdx].children[childIdx]`,

@@ -2166,6 +2166,7 @@ pub(crate) fn build_active_document_view(
             // so no item is a container, none is a group, and none is groupable.
             m.insert("layers_panel_selection_showing".to_string(), serde_json::json!([]));
             m.insert("layers_panel_selection_in_order".to_string(), serde_json::json!([]));
+            m.insert("layers_panel_selection_outermost".to_string(), serde_json::json!([]));
             m.insert("layers_panel_selection_is_container".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_has_group".to_string(), serde_json::Value::Bool(false));
             m.insert("layers_panel_selection_groupable".to_string(), serde_json::Value::Bool(false));

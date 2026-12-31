@@ -480,5 +480,151 @@
     "expected_json": "blob_while_a_mask_is_edited_expected.json",
     "expected_can_undo": true,
     "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The mask is edited: the eraser cuts the blob in it, seen at (60,30)-(120,90) as the masked rect is moved, and leaves the blob of the drawing that is seen at the same place. Before 12-31 it was the other way round.",
+    "name": "blob_erase_in_the_edited_mask",
+    "setup_svg": "a_moved_rect_with_blobs_in_its_mask.svg",
+    "tool": "blob_brush",
+    "app_state": {
+      "fill_color": "#ff0000",
+      "blob_brush_size": 10.0,
+      "blob_brush_fidelity": 3
+    },
+    "editing_mask": [
+      0,
+      0
+    ],
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 50,
+        "y": 60,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 60,
+        "alt": true
+      }
+    ],
+    "expected_json": "blob_erase_in_the_edited_mask_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A wide tip takes all of the mask's upper blob: it goes, the rest of the mask stays.",
+    "name": "blob_erase_all_of_one_in_the_edited_mask",
+    "setup_svg": "a_moved_rect_with_blobs_in_its_mask.svg",
+    "tool": "blob_brush",
+    "app_state": {
+      "fill_color": "#ff0000",
+      "blob_brush_size": 80.0,
+      "blob_brush_fidelity": 3
+    },
+    "editing_mask": [
+      0,
+      0
+    ],
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 50,
+        "y": 60,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 60,
+        "alt": true
+      }
+    ],
+    "expected_json": "blob_erase_all_of_one_in_the_edited_mask_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The control: the blob of the drawing is cut, and none in the mask.",
+    "name": "blob_erase_in_the_drawing_when_no_mask_is_edited",
+    "setup_svg": "a_moved_rect_with_blobs_in_its_mask.svg",
+    "tool": "blob_brush",
+    "app_state": {
+      "fill_color": "#ff0000",
+      "blob_brush_size": 10.0,
+      "blob_brush_fidelity": 3
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 50,
+        "y": 60,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 60,
+        "alt": true
+      }
+    ],
+    "expected_json": "blob_erase_in_the_drawing_when_no_mask_is_edited_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
   }
 ]

@@ -189,7 +189,7 @@ By the action itself, without the menu's guard, rows of different containers can
 
 ### Duplicating
 
-Every selected element gets a copy directly above it, with the same name and everything in it but without ids. The row selection and the selection of elements stay with the originals. A duplicated layer is a new top layer.
+Every selected element gets a copy directly above it, with the same name and everything in it but without ids. A selected row that stands in another selected one is copied with it, and not once more. The row selection and the selection of elements stay with the originals. A duplicated layer is a new top layer.
 
 Which rows are copied does not depend on the order in which they were selected. *Example.* A layer holds a, G, e, and a and e are selected: a, a, G, e, e.
 

@@ -174,6 +174,7 @@ public func buildActiveDocumentView(
             "layers_panel_selection_count": 0,
             "layers_panel_selection_showing": [Any](),
             "layers_panel_selection_in_order": [Any](),
+            "layers_panel_selection_outermost": [Any](),
             "layers_panel_selection_is_container": false,
             "layers_panel_selection_has_group": false,
             "layers_panel_selection_groupable": false,
@@ -396,6 +397,7 @@ public func buildActiveDocumentView(
         "layers_panel_selection_showing": layersPanelSelection.map { ["__path__": $0] },
         "layers_panel_selection_in_order": layersPanelSelection
             .sorted { $0.lexicographicallyPrecedes($1) }.map { ["__path__": $0] },
+        "layers_panel_selection_outermost": outermostRows(layersPanelSelection).map { ["__path__": $0] },
         "layers_panel_selection_is_container": layersPanelSelectionIsContainer,
         "layers_panel_selection_has_group": layersPanelSelectionHasGroup,
         "layers_panel_selection_groupable": layersPanelSelectionGroupable,
@@ -750,4 +752,14 @@ func selectionIsOnlyText(_ document: Document) -> Bool {
         }
     }
     return texts > 0 && others == 0
+}
+
+/// The rows in document order, without those inside another of them. Sorted, a
+/// container stands right before all it holds.
+private func outermostRows(_ rows: [[Int]]) -> [[Int]] {
+    var out: [[Int]] = []
+    for row in rows.sorted(by: { $0.lexicographicallyPrecedes($1) }) where !(out.last.map(row.starts(with:)) ?? false) {
+        out.append(row)
+    }
+    return out
 }

@@ -2639,6 +2639,7 @@ public class Controller {
         }
 
         if let untouched { newElements.append(untouched) }
+        newElements = Element.keepingMaskIdsOnce(newElements)
 
         var newDoc = doc
         var steps: [PathRemap] = []
