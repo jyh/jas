@@ -1854,8 +1854,9 @@ pub fn parse_em_as_thousandths(s: &str) -> Option<f64> {
 ///
 /// Only covers the same 13 attributes the apply pipelines emit;
 /// fields that don't originate from Character-panel writes
-/// (style_name, dx, fractional widths, kerning-mode, no-break,
-/// text-rendering, transform) are left untouched.
+/// (style_name, dx, fractional widths, kerning-mode,
+/// text-rendering, transform) are left untouched. No Break is no attribute
+/// of a text, so a piece says it or nothing.
 pub fn identity_omit_tspan(
     t: &mut Tspan,
     elem: &crate::geometry::element::Element,
@@ -1884,6 +1885,9 @@ pub fn identity_omit_tspan(
         ),
         _ => return,
     };
+    if t.jas_no_break == Some(false) {
+        t.jas_no_break = None;
+    }
     if t.fill.is_some() && t.effective_fill(&elem_fill) == elem_fill {
         t.fill = None;
     }

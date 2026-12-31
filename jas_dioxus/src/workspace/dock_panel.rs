@@ -232,6 +232,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
         m.insert("tracking".into(), serde_json::json!(cp.tracking));
         m.insert("language".into(), J::String(cp.language.clone()));
         m.insert("anti_aliasing".into(), J::String(cp.anti_aliasing.clone()));
+        m.insert("no_break".into(), J::Bool(cp.no_break));
         m.insert("character_rotation".into(), serde_json::json!(cp.character_rotation));
         m.insert("horizontal_scale".into(), serde_json::json!(cp.horizontal_scale));
         m.insert("vertical_scale".into(), serde_json::json!(cp.vertical_scale));

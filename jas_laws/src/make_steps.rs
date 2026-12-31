@@ -93,6 +93,8 @@ const PLAIN_ACTIONS: &[&str] = &[
     "toggle_small_caps",
     "toggle_superscript",
     "toggle_subscript",
+    "toggle_no_break",
+    "reset_character_panel",
     "toggle_hanging_punctuation",
     "toggle_dashed_line",
     "select_all",

@@ -287,6 +287,7 @@
             "repeat_boolean_operation": {},
             "reset_boolean_panel": {},
             "reset_layout": {},
+            "reset_character_panel": {},
             "reset_paragraph_panel": {},
             "restore": {},
             "revert_layout": {},

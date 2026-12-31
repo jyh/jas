@@ -108,6 +108,17 @@ public func buildParagraphSegments(
         seg.charEnd = min(edges[tspans.count], totalChars)
         if seg.charEnd > seg.charStart || (segs.isEmpty && totalChars == 0) { segs.append(seg) }
     }
+    // The letters with No Break. Only area text has lines to break.
+    guard isArea else { return segs }
+    let noBreak = tspans.indices.filter { tspans[$0].jasNoBreak == true && edges[$0] < edges[$0 + 1] }
+        .map { edges[$0]..<edges[$0 + 1] }
+    guard let firstHeld = noBreak.first else { return segs }
+    // Letters before the first marker are a paragraph without attributes.
+    let first = segs.first?.charStart ?? totalChars
+    if firstHeld.lowerBound < first { segs.insert(ParagraphSegment(charEnd: first), at: 0) }
+    for i in segs.indices {
+        segs[i].noBreak = noBreak.filter { $0.lowerBound < segs[i].charEnd && $0.upperBound > segs[i].charStart }
+    }
     return segs
 }
 

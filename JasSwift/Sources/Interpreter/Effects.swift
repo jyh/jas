@@ -1007,6 +1007,13 @@ private func runOne(
         applyParagraphPanelToSelection(store: pstore, controller: Controller(model: m), edited: field)
         return
     }
+    // reset_character_panel: the Character panel menu's Reset Panel, on the
+    // selected texts or the part of the text that is being typed in.
+    if effect.keys.contains("reset_character_panel") {
+        guard let m = model else { return }
+        resetCharacterPanel(store: m.stateStore, controller: Controller(model: m))
+        return
+    }
     if effect.keys.contains("reset_paragraph_panel") {
         guard let m = model else { return }
         seedParagraphPanelScope(m.stateStore)
@@ -1889,7 +1896,7 @@ private let characterPanelKeys: Set<String> = [
     "baseline_shift", "character_rotation",
     "all_caps", "small_caps", "superscript", "subscript",
     "underline", "strikethrough",
-    "language", "anti_aliasing",
+    "language", "anti_aliasing", "no_break",
 ]
 
 /// Build the Text-attribute dict from the current Character-panel
@@ -1945,6 +1952,9 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     default:
         return t
     }
+    // A text has no No Break of its own, so a piece says it or nothing.
+    var t = t
+    if t.jasNoBreak == false { t.jasNoBreak = nil }
     var fill = t.fill
     if fill != nil && t.effectiveFill(elemFill) == elemFill {
         fill = nil
@@ -2096,39 +2106,24 @@ func applyCharacterPanelToSelection(
     // A field owning no element attribute must not reach the document.
     guard let group = CharacterEditGroup.fromField(edited) else { return }
 
-    // While a text is being typed in, the press is for a part of it: the
-    // letters selected, or, at a bare caret, the letter typed next. The law is
-    // the whole text's, asked with what each piece is drawn with (CHARACTER.md,
-    // The same law on a part of a text).
-    if let session = controller.model.currentEditSession {
-        // A group no piece can hold writes nothing, not even an undo step.
-        guard group.writesTspanField else { return }
-        let doc = controller.model.document
-        guard pathIsValid(doc, session.path) else { return }
-        let elem = doc.getElement(session.path)
-        guard let base = CharacterAttrs(element: elem) else { return }
-        let pieces: [Tspan]
-        let holding: ([Tspan]) -> Element
-        switch elem {
-        case .text(let t): pieces = t.tspans; holding = { .text(t.withTspans($0)) }
-        case .textPath(let tp): pieces = tp.tspans; holding = { .textPath(tp.withTspans($0)) }
-        default: return
-        }
-        guard session.hasSelection else {
-            let lands = pieceALetterJoins(pieces, session.insertion).map { attrsOver(base, $0) } ?? base
-            var letter = session.pendingOverride ?? Tspan.defaultTspan()
-            let drawn = attrsOver(lands, letter)
-            pressOnPiece(&letter, drawn: drawn, store: store, group: group)
-            session.setPendingOverride(letter)
-            return
-        }
-        let (lo, hi) = session.selectionRange
-        let pressed = writeOnLetters(pieces, charStart: lo, charEnd: hi, elem: elem) { piece in
-            let drawn = attrsOver(base, piece)
-            pressOnPiece(&piece, drawn: drawn, store: store, group: group)
-        }
-        // controller.setDocument -> editDocument self-brackets one step.
-        controller.setDocument(doc.replaceElement(session.path, with: holding(pressed)))
+    // While a text is being typed in, the press is for a part of it. A group no
+    // piece can hold writes nothing there, not even an undo step.
+    if controller.model.currentEditSession != nil && !group.writesTspanField { return }
+    let typed = writeWhileTyping(controller) { piece, drawn in
+        pressOnPiece(&piece, drawn: drawn, store: store, group: group)
+    }
+    if typed { return }
+
+    // Only the pieces hold No Break.
+    if group == .noBreak {
+        let held: Bool? = jsonBool(characterPanelField(store, "no_break")) == true ? true : nil
+        controller.setSelectionTextAttributes(perElement: { _ in [:] }, pieces: { pieces in
+            mergeTspans(pieces.map { piece in
+                var t = piece
+                if !t.content.isEmpty { t.jasNoBreak = held }
+                return t
+            })
+        })
         return
     }
 
@@ -2144,6 +2139,54 @@ func applyCharacterPanelToSelection(
             return characterAttrsForGroup(base, store: store, group: group)
         })
     }
+}
+
+/// `write` on a part of the text that is being typed in: the letters selected,
+/// or, at a bare caret, the letter typed next. It is given each piece and what
+/// that is drawn with (CHARACTER.md, The same law on a part of a text). False
+/// when no text is being typed in.
+private func writeWhileTyping(_ controller: Controller,
+                              write: (inout Tspan, CharacterAttrs) -> Void) -> Bool {
+    guard let session = controller.model.currentEditSession else { return false }
+    let doc = controller.model.document
+    guard pathIsValid(doc, session.path) else { return true }
+    let elem = doc.getElement(session.path)
+    guard let base = CharacterAttrs(element: elem) else { return true }
+    let pieces: [Tspan]
+    let holding: ([Tspan]) -> Element
+    switch elem {
+    case .text(let t): pieces = t.tspans; holding = { .text(t.withTspans($0)) }
+    case .textPath(let tp): pieces = tp.tspans; holding = { .textPath(tp.withTspans($0)) }
+    default: return true
+    }
+    guard session.hasSelection else {
+        let lands = pieceALetterJoins(pieces, session.insertion).map { attrsOver(base, $0) } ?? base
+        var letter = session.pendingOverride ?? Tspan.defaultTspan()
+        write(&letter, attrsOver(lands, letter))
+        session.setPendingOverride(letter)
+        return true
+    }
+    let (lo, hi) = session.selectionRange
+    let pressed = writeOnLetters(pieces, charStart: lo, charEnd: hi, elem: elem) { piece in
+        write(&piece, attrsOver(base, piece))
+    }
+    // controller.setDocument -> editDocument self-brackets one step.
+    controller.setDocument(doc.replaceElement(session.path, with: holding(pressed)))
+    return true
+}
+
+/// The Character panel's Reset Panel: its own fields at their defaults, but for
+/// the Snap to Glyph boxes, and the letters plain: the selected texts, or the
+/// part of the text that is being typed in.
+public func resetCharacterPanel(store: StateStore, controller: Controller) {
+    let pid = "character_panel_content"
+    for (key, value) in WorkspaceData.load()?.panelStateDefaults(pid) ?? [:]
+    where CharacterEditGroup.fromField(key) != nil {
+        store.setPanel(pid, key, value)
+    }
+    if writeWhileTyping(controller, write: { piece, _ in makePlainPiece(&piece) }) { return }
+    controller.setSelectionTextAttributes(perElement: { _ in CharacterAttrs.plain.asAttrDict },
+                                          pieces: piecesWithoutCharacterSettings)
 }
 
 /// Check if a state key lives under the Character-panel scope.

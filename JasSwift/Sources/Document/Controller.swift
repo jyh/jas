@@ -2294,9 +2294,11 @@ public class Controller {
     /// Character-panel apply can derive its values from THAT element — the
     /// Leading group's Auto test reads the element's own font size, which one
     /// shared dict cannot express across a mixed selection. Keys the dict
-    /// omits are left untouched on the element.
+    /// omits are left untouched on the element. `pieces`, when given, is what
+    /// becomes of its pieces.
     public func setSelectionTextAttributes(
-        perElement build: (Element) -> [String: Any]
+        perElement build: (Element) -> [String: Any],
+        pieces: (([Tspan]) -> [Tspan])? = nil
     ) {
         var doc = model.document
         if doc.selection.isEmpty { return }
@@ -2307,9 +2309,11 @@ public class Controller {
             let newElem: Element
             switch elem {
             case .text(let t):
-                newElem = .text(Self.applyTextAttrs(t, attrs: attrs))
+                let out = Self.applyTextAttrs(t, attrs: attrs)
+                newElem = .text(pieces.map { out.withTspans($0(out.tspans)) } ?? out)
             case .textPath(let tp):
-                newElem = .textPath(Self.applyTextPathAttrs(tp, attrs: attrs))
+                let out = Self.applyTextPathAttrs(tp, attrs: attrs)
+                newElem = .textPath(pieces.map { out.withTspans($0(out.tspans)) } ?? out)
             default:
                 continue
             }

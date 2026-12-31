@@ -83,6 +83,9 @@ CHARACTER_DEFAULTS: dict[str, Any] = {
     "horizontal_scale": "",
     "vertical_scale": "",
     "kerning": "",
+    # No Break: whether every piece with letters has it. A text has no such
+    # attribute of its own; its pieces do.
+    "no_break": False,
 }
 
 CHARACTER_ATTRS: tuple[str, ...] = tuple(CHARACTER_DEFAULTS)
@@ -100,8 +103,9 @@ def normalize_character(attrs: dict[str, Any] | None) -> dict[str, Any]:
             if k in CHARACTER_DEFAULTS:
                 out[k] = v
     out["font_size"] = float(out["font_size"])
+    out["no_break"] = bool(out["no_break"])
     for k, v in out.items():
-        if k != "font_size":
+        if k not in ("font_size", "no_break"):
             out[k] = "" if v is None else str(v)
     return out
 
@@ -125,6 +129,7 @@ CASE = "case"
 DECORATION = "decoration"
 LANGUAGE = "language"
 AA_MODE = "aa_mode"
+NO_BREAK = "no_break"
 
 #: Group -> the element attributes it writes. A group is a single attribute
 #: except where one panel control genuinely cannot write one attribute at a
@@ -145,6 +150,7 @@ CHARACTER_GROUP_ATTRS: dict[str, frozenset[str]] = {
     DECORATION: frozenset({"text_decoration"}),
     LANGUAGE: frozenset({"xml_lang"}),
     AA_MODE: frozenset({"aa_mode"}),
+    NO_BREAK: frozenset({"no_break"}),
 }
 
 #: Character-panel field key -> the attribute group it owns. A field absent
@@ -213,6 +219,7 @@ CHARACTER_EDIT_GROUPS: dict[str, str] = {
     "strikethrough": DECORATION,
     "language": LANGUAGE,
     "anti_aliasing": AA_MODE,
+    "no_break": NO_BREAK,
 }
 
 
@@ -280,6 +287,7 @@ CHARACTER_PANEL_FIELDS: dict[str, Any] = {
     "strikethrough": False,
     "language": "en",
     "anti_aliasing": "Sharp",
+    "no_break": False,
 }
 
 
@@ -570,6 +578,8 @@ def character_with_field(
     elif group == AA_MODE:
         aa = str(_field(panel, "anti_aliasing"))
         c["aa_mode"] = "" if aa in ("Sharp", "") else aa
+    elif group == NO_BREAK:
+        c["no_break"] = _flag(panel, "no_break")
     return c
 
 
@@ -599,6 +609,7 @@ PIECE_KEYS: dict[str, str] = {
     "xml_lang": "xml_lang",
     "aa_mode": "jas_aa_mode",
     "rotate": "rotate",
+    "no_break": "jas_no_break",
 }
 
 #: The attributes a text holds as a word and a piece as a number, with the unit
@@ -681,6 +692,8 @@ def piece_with_field(
 
 
 def _same_as_the_text(text: dict[str, Any], attr: str, own: Any) -> bool:
+    if attr == "no_break":
+        return not own  # no text has it, so a piece says it or nothing
     word = text[attr]
     if attr == "text_decoration":
         return sorted(own) == sorted(t for t in word.split() if t != "none")
@@ -726,6 +739,63 @@ def range_with_field(
         out.append({**p, "content": text[b:]})
         at += len(text)
     return joined_pieces(out)
+
+
+#: The attributes of a letter about which the panel says nothing: what Reset
+#: Panel gives back. The law's own plain element.
+PLAIN_PIECE: dict[str, Any] = {
+    "font_family": "sans-serif", "font_size": 12.0, "font_weight": "normal",
+    "font_style": "normal", "text_decoration": [], "text_transform": "",
+    "font_variant": "", "baseline_shift": 0.0, "line_height": 12.0 * 1.2,
+    "letter_spacing": 0.0, "xml_lang": "", "jas_aa_mode": "", "rotate": 0.0,
+    "jas_no_break": False,
+}
+
+
+def text_with_field(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]],
+    panel: dict[str, Any], field: str,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """A whole text after a press of ``field``: its attributes by the law, and
+    its pieces as they were, but for No Break, which only the pieces hold."""
+    if CHARACTER_EDIT_GROUPS.get(field) == NO_BREAK:
+        n = sum(len(p["content"]) for p in pieces)
+        return normalize_character(base), range_with_field(
+            base, pieces, 0, n, panel, field)
+    return character_with_field(base, panel, field), pieces
+
+
+def text_reset(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Reset Panel on a whole text: plain attributes, and pieces that hold
+    nothing of what the panel writes."""
+    mine = set(PIECE_KEYS.values())
+    return dict(CHARACTER_DEFAULTS), joined_pieces(
+        [{k: v for k, v in p.items() if k not in mine} for p in pieces])
+
+
+def range_reset(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]], lo: int, hi: int,
+) -> list[dict[str, Any]]:
+    """Reset Panel on the letters ``lo`` to ``hi``: the plain values, written
+    where the text says something else."""
+    out, at = [], 0
+    for p in pieces:
+        text = p["content"]
+        a, b = (min(max(x - at, 0), len(text)) for x in (lo, hi))
+        out.append({**p, "content": text[:a]})
+        out.append(without_the_texts_own(
+            base, {**p, **PLAIN_PIECE, "content": text[a:b]}))
+        out.append({**p, "content": text[b:]})
+        at += len(text)
+    return joined_pieces(out)
+
+
+def every_letter_held(pieces: list[dict[str, Any]]) -> bool:
+    """Whether all letters have No Break: what a whole text shows of it."""
+    held = [bool(p.get("jas_no_break")) for p in pieces if p["content"]]
+    return bool(held) and all(held)
 
 
 def piece_a_letter_joins(
@@ -794,6 +864,7 @@ def shown_values(attrs: dict[str, Any] | None) -> dict[str, Any]:
         "strikethrough": strikethrough,
         "language": a["xml_lang"],
         "anti_aliasing": a["aa_mode"] or "Sharp",
+        "no_break": bool(a["no_break"]),
     }
 
 

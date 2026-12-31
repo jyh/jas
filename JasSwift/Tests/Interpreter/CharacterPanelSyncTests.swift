@@ -672,6 +672,7 @@ private func pieceFrom(_ settings: [String: Any]) -> Tspan {
         case "rotate": t.rotate = jsonNumber(v)
         case "xml_lang": t.xmlLang = v as? String
         case "jas_aa_mode": t.jasAaMode = v as? String
+        case "jas_no_break": t.jasNoBreak = v as? Bool
         default: Issue.record("a piece's setting this runner does not read: \(key)")
         }
     }
@@ -685,6 +686,7 @@ private func settings(_ t: Tspan) -> [String: Any] {
         "font_style": t.fontStyle, "text_decoration": t.textDecoration, "text_transform": t.textTransform,
         "font_variant": t.fontVariant, "baseline_shift": t.baselineShift, "line_height": t.lineHeight,
         "letter_spacing": t.letterSpacing, "rotate": t.rotate, "xml_lang": t.xmlLang, "jas_aa_mode": t.jasAaMode,
+        "jas_no_break": t.jasNoBreak,
     ]
     return all.compactMapValues { $0 }
 }
@@ -720,7 +722,7 @@ private func pieces(_ model: Model) -> [Tspan] {
 /// panel shows at the end.
 @MainActor @Test func pressesOnAPartOfATextFollowTheSharedCases() throws {
     let cases = try readFixture("character_apply/panel_presses.json")
-    #expect(cases.count >= 51)
+    #expect(cases.count >= 64)
     for c in cases {
         let name = try #require(c["name"] as? String)
         var text = Text(x: 20, y: 40, tspans: [], fontFamily: "Helvetica", fontSize: 30,
@@ -748,7 +750,9 @@ private func pieces(_ model: Model) -> [Tspan] {
         let shown = { try #require(characterPanelLiveOverrides(model: model)?[$0], "\(name): \($0)") }
         for press in try #require(c["presses"] as? [[Any]]) {
             let field = try #require(press[0] as? String)
-            if press.count == 1 {
+            if field == "reset" {
+                resetCharacterPanel(store: model.stateStore, controller: Controller(model: model))
+            } else if press.count == 1 {
                 // A button writes the opposite of what the panel shows.
                 let on = try #require(try shown(field) as? Bool)
                 commitPanelWidgetValue(model: model, panelId: characterPanel, key: field, value: !on)
@@ -770,6 +774,12 @@ private func pieces(_ model: Model) -> [Tspan] {
         let want = try #require((c["expected"] ?? c["pieces"]) as? [[String: Any]]).map(pieceFrom)
         let got = pieces(model)
         #expect(got == want, "\(name): \(got.map { "\($0.content) \(settings($0))" })")
+        for (key, want) in c["expected_text"] as? [String: Any] ?? [:] {
+            let elem = model.document.getElement([0, 0])
+            let got = try #require(CharacterAttrs(element: elem)?.asAttrDict[key], "\(name): \(key)")
+            #expect((got as? NSNumber) == (want as? NSNumber) && (got as? String) == (want as? String),
+                    "\(name): the text has \(key) \(got), want \(want)")
+        }
         for (field, want) in c["shown"] as? [String: Any] ?? [:] {
             let got = try shown(field)
             let same: Bool

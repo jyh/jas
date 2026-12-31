@@ -1393,6 +1393,22 @@ fn run_one<'h>(
         }
         return;
     }
+    // reset_character_panel: the Character panel menu's Reset Panel. The panel's
+    // own fields go back to their defaults, but for the Snap to Glyph boxes,
+    // and the selected texts become plain. The web renderer runs it before
+    // reaching here, for there it can also be a part of the text typed in.
+    if effect.contains_key("reset_character_panel") {
+        use super::character_host::{is_field_key, reset_selection, CHARACTER_PANEL};
+        let defaults = crate::interpreter::workspace::Workspace::load()
+            .map(|ws| ws.panel_state_defaults(CHARACTER_PANEL)).unwrap_or_default();
+        for (key, value) in defaults.into_iter().filter(|(k, _)| is_field_key(k)) {
+            store.set_panel(CHARACTER_PANEL, &key, value);
+        }
+        if let Some(m) = model.as_deref_mut() {
+            reset_selection(m);
+        }
+        return;
+    }
     if effect.contains_key("reset_paragraph_panel") {
         if let Some(m) = model.as_deref_mut() {
             super::paragraph_host::apply_to_selection(m, &Default::default());

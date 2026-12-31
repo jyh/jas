@@ -1737,50 +1737,6 @@ fn get_stroke_field(sp: &crate::workspace::app_state::StrokePanelState, key: &st
 }
 
 /// Set a stroke panel field from a JSON value.
-/// Write a Character-panel field from a YAML-interpreted value. Keys
-/// match the panel-local state declared in `workspace/panels/
-/// character.yaml`. Unknown keys are silently ignored (mirrors
-/// `set_stroke_field`).
-fn set_character_field(
-    cp: &mut crate::workspace::app_state::CharacterPanelState,
-    key: &str,
-    val: &serde_json::Value,
-) {
-    match key {
-        "font_family"          => { if let Some(s) = val.as_str() { cp.font_family = s.into(); } }
-        "style_name"           => { if let Some(s) = val.as_str() { cp.style_name = s.into(); } }
-        "font_size"            => { if let Some(n) = val.as_f64() { cp.font_size = n; } }
-        "leading"              => { if let Some(n) = val.as_f64() { cp.leading = n; } }
-        "kerning"              => {
-            // Accept either a string (named mode or numeric literal) or
-            // a raw number (from the legacy number_input code path).
-            if let Some(s) = val.as_str() { cp.kerning = s.into(); }
-            else if let Some(n) = val.as_f64() { cp.kerning = n.to_string(); }
-        }
-        "tracking"             => { if let Some(n) = val.as_f64() { cp.tracking = n; } }
-        "vertical_scale"       => { if let Some(n) = val.as_f64() { cp.vertical_scale = n; } }
-        "horizontal_scale"     => { if let Some(n) = val.as_f64() { cp.horizontal_scale = n; } }
-        "baseline_shift"       => { if let Some(n) = val.as_f64() { cp.baseline_shift = n; } }
-        "character_rotation"   => { if let Some(n) = val.as_f64() { cp.character_rotation = n; } }
-        "all_caps"             => { if let Some(b) = val.as_bool() { cp.all_caps = b; } }
-        "small_caps"           => { if let Some(b) = val.as_bool() { cp.small_caps = b; } }
-        "superscript"          => { if let Some(b) = val.as_bool() { cp.superscript = b; } }
-        "subscript"            => { if let Some(b) = val.as_bool() { cp.subscript = b; } }
-        "underline"            => { if let Some(b) = val.as_bool() { cp.underline = b; } }
-        "strikethrough"        => { if let Some(b) = val.as_bool() { cp.strikethrough = b; } }
-        "language"             => { if let Some(s) = val.as_str() { cp.language = s.into(); } }
-        "anti_aliasing"        => { if let Some(s) = val.as_str() { cp.anti_aliasing = s.into(); } }
-        "snap_to_glyph_visible"=> { if let Some(b) = val.as_bool() { cp.snap_to_glyph_visible = b; } }
-        "snap_baseline"        => { if let Some(b) = val.as_bool() { cp.snap_baseline = b; } }
-        "snap_x_height"        => { if let Some(b) = val.as_bool() { cp.snap_x_height = b; } }
-        "snap_glyph_bounds"    => { if let Some(b) = val.as_bool() { cp.snap_glyph_bounds = b; } }
-        "snap_proximity_guides"=> { if let Some(b) = val.as_bool() { cp.snap_proximity_guides = b; } }
-        "snap_angular_guides"  => { if let Some(b) = val.as_bool() { cp.snap_angular_guides = b; } }
-        "snap_anchor_point"    => { if let Some(b) = val.as_bool() { cp.snap_anchor_point = b; } }
-        _ => {}
-    }
-}
-
 fn set_stroke_field(sp: &mut crate::workspace::app_state::StrokePanelState, key: &str, val: &serde_json::Value) {
     sp.set_field(key, val);
 }
@@ -2850,6 +2806,13 @@ fn run_yaml_effect(
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
             tab.model.begin_txn();
         }
+        return deferred;
+    }
+
+    // reset_character_panel: the Character panel's Reset Panel, here because it
+    // can be for a part of the text that is being typed in.
+    if eff.get("reset_character_panel").is_some() {
+        st.reset_character_panel();
         return deferred;
     }
 
@@ -5603,7 +5566,7 @@ pub(crate) fn commit_panel_field(
 ) {
     match panel_kind {
         Some(PanelKind::Character) => {
-            set_character_field(&mut st.character_panel, f, v);
+            st.character_panel.set_field(f, v);
             st.character_panel_post_write(f);
             st.apply_character_panel_to_selection(f);
         }
@@ -6419,7 +6382,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
                                 let mut st = app.borrow_mut();
                                 match panel_kind {
                                     Some(PanelKind::Character) => {
-                                        set_character_field(&mut st.character_panel, &f, &serde_json::json!(v));
+                                        st.character_panel.set_field(&f, &serde_json::json!(v));
                                         st.character_panel_post_write(&f);
                                         st.apply_character_panel_to_selection(&f);
                                     }
@@ -7124,7 +7087,7 @@ fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
                         let mut st = app.borrow_mut();
                         match panel_kind {
                             Some(PanelKind::Character) => {
-                                set_character_field(&mut st.character_panel, &f, &serde_json::json!(new_val));
+                                st.character_panel.set_field(&f, &serde_json::json!(new_val));
                                 st.character_panel_post_write(&f);
                                 st.apply_character_panel_to_selection(&f);
                             }

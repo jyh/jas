@@ -10273,6 +10273,8 @@ pub(crate) mod tests {
             horizontal_scale: s("horizontal_scale"),
             vertical_scale: s("vertical_scale"),
             kerning: s("kerning"),
+            // The pieces hold it, not the text (`panel_presses.json`).
+            no_break: false,
         }
     }
 
@@ -10392,6 +10394,7 @@ pub(crate) mod tests {
         m.insert("strikethrough", json!(d.strikethrough));
         m.insert("language", json!(d.language));
         m.insert("anti_aliasing", json!(d.anti_aliasing));
+        m.insert("no_break", json!(d.no_break));
         m.insert("snap_to_glyph_visible", json!(d.snap_to_glyph_visible));
         m.insert("snap_baseline", json!(d.snap_baseline));
         m.insert("snap_x_height", json!(d.snap_x_height));

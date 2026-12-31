@@ -147,6 +147,7 @@ pub struct CharacterPanelState {
     pub strikethrough: bool,
     pub language: String,
     pub anti_aliasing: String,
+    pub no_break: bool,
     pub snap_to_glyph_visible: bool,
     pub snap_baseline: bool,
     pub snap_x_height: bool,
@@ -183,6 +184,7 @@ impl Default for CharacterPanelState {
             strikethrough: false,
             language: "en".into(),
             anti_aliasing: "Sharp".into(),
+            no_break: false,
             snap_to_glyph_visible: true,
             snap_baseline: false,
             snap_x_height: false,
@@ -233,7 +235,7 @@ pub enum BaselineField {
 /// user committed, because that is what decides where the OTHER fields of
 /// the group are read from: the committed one comes from panel state, its
 /// siblings from THE ELEMENT (see `character_with_group`). The remaining
-/// eleven groups have one field each, so there is nothing to tag.
+/// twelve groups have one field each, so there is nothing to tag.
 ///
 /// The two glyph scales are deliberately SEPARATE groups (as the Stroke
 /// law's two arrowhead scales are), and `FontSize` owns only the size —
@@ -258,6 +260,8 @@ pub enum CharacterEditGroup {
     Decoration(DecorationField),
     Language,
     AaMode,
+    /// No Break. A text has no such attribute: only its pieces hold it.
+    NoBreak,
 }
 impl CharacterEditGroup {
     /// Map a Character-panel field key to the group it owns. `None` means
@@ -290,6 +294,7 @@ impl CharacterEditGroup {
             "strikethrough" => Self::Decoration(DecorationField::Strikethrough),
             "language" => Self::Language,
             "anti_aliasing" => Self::AaMode,
+            "no_break" => Self::NoBreak,
             // The seven snap_* flags and the section-visibility flags are
             // UI-only state: toggling one must not push an undo step that
             // changes nothing.
@@ -334,7 +339,18 @@ pub struct CharacterAttrs {
     pub horizontal_scale: String,
     pub vertical_scale: String,
     pub kerning: String,
+    /// Whether every piece with letters has No Break; the element itself has
+    /// no such attribute.
+    pub no_break: bool,
 }
+
+/// Whether all letters have No Break: what a whole text shows of it.
+pub fn every_letter_held(pieces: &[crate::geometry::tspan::Tspan]) -> bool {
+    let mut held = pieces.iter().filter(|t| !t.content.is_empty())
+        .map(|t| t.jas_no_break == Some(true)).peekable();
+    held.peek().is_some() && held.all(|h| h)
+}
+
 /// Lift / lower the sixteen character attributes for either text element
 /// type. `TextElem` and `TextPathElem` declare the same field names, so
 /// one macro body serves both without a trait.
@@ -357,13 +373,10 @@ macro_rules! character_attrs_for {
             horizontal_scale: $e.horizontal_scale.clone(),
             vertical_scale: $e.vertical_scale.clone(),
             kerning: $e.kerning.clone(),
+            no_break: $crate::interpreter::character_host::every_letter_held(&$e.tspans),
         }
     };
 }
-// `macro_rules!` is textual, not path-resolved: without this the macro is
-// invisible to `use crate::interpreter::character_host::character_attrs_for`.
-pub(crate) use character_attrs_for;
-
 /// An element's sixteen character attributes, or `None` when it is not a
 /// Text / TextPath. The function form of `character_attrs_for!`, for callers
 /// that hold an `Element` rather than one of the two concrete types.
@@ -397,10 +410,6 @@ macro_rules! set_character_attrs {
         $e.kerning = $a.kerning.clone();
     }};
 }
-// `macro_rules!` is textual, not path-resolved: without this the macro is
-// invisible to `use crate::interpreter::character_host::set_character_attrs`.
-pub(crate) use set_character_attrs;
-
 /// The element's `kerning` attribute for a Kerning combo entry. Named
 /// modes pass through verbatim; a numeric entry is 1/1000 em and
 /// serialises to `"{N}em"`. Empty / `"0"` / `"Auto"` all round-trip to an
@@ -446,6 +455,7 @@ pub fn attrs_over(base: &CharacterAttrs, t: &crate::geometry::tspan::Tspan) -> C
     if let Some(v) = t.rotate { a.rotate = unit(v, ""); }
     if let Some(v) = &t.xml_lang { a.xml_lang = v.clone(); }
     if let Some(v) = &t.jas_aa_mode { a.aa_mode = v.clone(); }
+    if let Some(v) = t.jas_no_break { a.no_break = v; }
     a
 }
 
@@ -479,7 +489,50 @@ pub fn press_on_piece(
             Some(a.text_decoration.split_whitespace().map(String::from).collect()),
         G::Language => t.xml_lang = Some(a.xml_lang),
         G::AaMode => t.jas_aa_mode = Some(a.aa_mode),
+        G::NoBreak => t.jas_no_break = Some(a.no_break),
         G::Kerning | G::VerticalScale | G::HorizontalScale => {}
+    }
+}
+
+/// Reset Panel on a piece: every value the panel can write on it, plain. As
+/// after a press, `identity_omit_tspan` takes out what is the text's.
+pub fn plain_piece(t: &mut crate::geometry::tspan::Tspan) {
+    t.font_family = Some("sans-serif".into());
+    t.font_size = Some(12.0);
+    t.font_weight = Some("normal".into());
+    t.font_style = Some("normal".into());
+    t.text_decoration = Some(Vec::new());
+    t.text_transform = Some(String::new());
+    t.font_variant = Some(String::new());
+    t.baseline_shift = Some(0.0);
+    t.line_height = Some(12.0 * 1.2);
+    t.letter_spacing = Some(0.0);
+    t.rotate = Some(0.0);
+    t.xml_lang = Some(String::new());
+    t.jas_aa_mode = Some(String::new());
+    t.jas_no_break = Some(false);
+}
+
+/// The attributes of a text about which the panel says nothing.
+pub fn plain_attrs() -> CharacterAttrs {
+    CharacterAttrs {
+        font_family: "sans-serif".into(),
+        font_size: 12.0,
+        font_weight: "normal".into(),
+        font_style: "normal".into(),
+        text_decoration: String::new(),
+        text_transform: String::new(),
+        font_variant: String::new(),
+        baseline_shift: String::new(),
+        line_height: String::new(),
+        letter_spacing: String::new(),
+        xml_lang: String::new(),
+        aa_mode: String::new(),
+        rotate: String::new(),
+        horizontal_scale: String::new(),
+        vertical_scale: String::new(),
+        kerning: String::new(),
+        no_break: false,
     }
 }
 
@@ -677,6 +730,7 @@ pub fn character_with_group(
                 cp.anti_aliasing.clone()
             };
         }
+        G::NoBreak => c.no_break = cp.no_break,
     }
     c
 }
@@ -696,11 +750,11 @@ pub const CHARACTER_PANEL: &str = "character_panel_content";
 /// `workspace/panels/character.yaml` declares it. A test partitions this
 /// list against the YAML, so a field added to the panel and not to the struct
 /// reds instead of silently reading its default forever.
-pub const FIELDS: [&str; 25] = [
+pub const FIELDS: [&str; 26] = [
     "font_family", "style_name", "font_size", "leading", "kerning", "tracking",
     "vertical_scale", "horizontal_scale", "baseline_shift", "character_rotation",
     "all_caps", "small_caps", "superscript", "subscript", "underline",
-    "strikethrough", "language", "anti_aliasing",
+    "strikethrough", "language", "anti_aliasing", "no_break",
     "snap_to_glyph_visible", "snap_baseline", "snap_x_height",
     "snap_glyph_bounds", "snap_proximity_guides", "snap_angular_guides",
     "snap_anchor_point",
@@ -858,6 +912,7 @@ pub fn shown_values(a: &CharacterAttrs) -> ShownValues {
     m.insert("horizontal_scale".into(), json!(a.horizontal_scale.parse::<f64>().unwrap_or(100.0)));
     m.insert("vertical_scale".into(), json!(a.vertical_scale.parse::<f64>().unwrap_or(100.0)));
     m.insert("kerning".into(), J::String(kerning_display));
+    m.insert("no_break".into(), J::Bool(a.no_break));
     m
 }
 
@@ -871,7 +926,7 @@ impl CharacterPanelState {
         match key {
             "font_family" => if let Some(x) = v.as_str() { self.font_family = x.into() },
             "style_name" => if let Some(x) = v.as_str() { self.style_name = x.into() },
-            // The Kerning control is a number_input and commits a NUMBER; the
+            // A script can write a number too, and the
             // reference stringifies the field before reading it
             // (`character_law.py`, `kerning_attr(str(...))`), so 50 and "50"
             // are one entry. Taking only a string dropped every number.
@@ -895,6 +950,7 @@ impl CharacterPanelState {
             "subscript" => if let Some(x) = v.as_bool() { self.subscript = x },
             "underline" => if let Some(x) = v.as_bool() { self.underline = x },
             "strikethrough" => if let Some(x) = v.as_bool() { self.strikethrough = x },
+            "no_break" => if let Some(x) = v.as_bool() { self.no_break = x },
             "snap_to_glyph_visible" => if let Some(x) = v.as_bool() { self.snap_to_glyph_visible = x },
             "snap_baseline" => if let Some(x) = v.as_bool() { self.snap_baseline = x },
             "snap_x_height" => if let Some(x) = v.as_bool() { self.snap_x_height = x },
@@ -939,39 +995,77 @@ impl CharacterPanelState {
 pub fn apply_to_selection(
     model: &mut crate::document::model::Model, cp: &CharacterPanelState, edited: &str,
 ) -> bool {
-    use crate::geometry::element::Element;
     // A field owning no element attribute must not reach the document.
     let Some(group) = CharacterEditGroup::from_field(edited) else { return false };
+    // PER ELEMENT: the group's attributes come from panel state and every
+    // other attribute is lifted from THIS element, so a multi-element
+    // selection keeps each element's own values.
+    write_on_selected_texts(model, |attrs, pieces| {
+        if group == CharacterEditGroup::NoBreak {
+            // Only the pieces hold it.
+            for t in pieces.iter_mut().filter(|t| !t.content.is_empty()) {
+                t.jas_no_break = cp.no_break.then_some(true);
+            }
+            *pieces = crate::geometry::tspan::merge(pieces);
+        } else {
+            *attrs = character_with_group(attrs.clone(), cp, group);
+        }
+    })
+}
+
+/// The panel's Reset Panel on the selection: every selected text plain, its
+/// pieces without what the panel can write on them, and equal pieces joined.
+/// Returns whether a text was there.
+pub fn reset_selection(model: &mut crate::document::model::Model) -> bool {
+    write_on_selected_texts(model, |attrs, pieces| {
+        *attrs = plain_attrs();
+        for t in pieces.iter_mut() {
+            t.font_family = None;
+            t.font_size = None;
+            t.font_weight = None;
+            t.font_style = None;
+            t.text_decoration = None;
+            t.text_transform = None;
+            t.font_variant = None;
+            t.baseline_shift = None;
+            t.line_height = None;
+            t.letter_spacing = None;
+            t.rotate = None;
+            t.xml_lang = None;
+            t.jas_aa_mode = None;
+            t.jas_no_break = None;
+        }
+        *pieces = crate::geometry::tspan::merge(pieces);
+    })
+}
+
+/// `write` on the character attributes and the pieces of every selected Text /
+/// TextPath, in one edit. Returns whether there was one.
+fn write_on_selected_texts(
+    model: &mut crate::document::model::Model,
+    write: impl Fn(&mut CharacterAttrs, &mut Vec<crate::geometry::tspan::Tspan>),
+) -> bool {
+    use crate::geometry::element::Element;
     let mut doc = model.document().clone();
-    let paths: Vec<Vec<usize>> = doc.selection.iter()
-        .filter(|es| matches!(doc.get_element(&es.path),
-                              Some(Element::Text(_)) | Some(Element::TextPath(_))))
-        .map(|es| es.path.clone())
-        .collect();
     let mut changed = false;
-    for path in paths {
-        // PER ELEMENT: the group's attributes come from panel state and every
-        // other attribute is lifted from THIS element, so a multi-element
-        // selection keeps each element's own values.
-        let new_elem = match doc.get_element(&path) {
+    for es in doc.selection.clone() {
+        let new_elem = match doc.get_element(&es.path) {
             Some(Element::Text(t)) => {
-                let attrs = character_with_group(character_attrs_for!(t), cp, group);
-                let mut nt = t.clone();
+                let (mut attrs, mut nt) = (character_attrs_for!(t), t.clone());
+                write(&mut attrs, &mut nt.tspans);
                 set_character_attrs!(nt, attrs);
-                Some(Element::Text(nt))
+                Element::Text(nt)
             }
             Some(Element::TextPath(tp)) => {
-                let attrs = character_with_group(character_attrs_for!(tp), cp, group);
-                let mut ntp = tp.clone();
+                let (mut attrs, mut ntp) = (character_attrs_for!(tp), tp.clone());
+                write(&mut attrs, &mut ntp.tspans);
                 set_character_attrs!(ntp, attrs);
-                Some(Element::TextPath(ntp))
+                Element::TextPath(ntp)
             }
-            _ => None,
+            _ => continue,
         };
-        if let Some(e) = new_elem {
-            doc = doc.replace_element(&path, e);
-            changed = true;
-        }
+        doc = doc.replace_element(&es.path, new_elem);
+        changed = true;
     }
     if changed {
         model.edit_document(doc);
@@ -1040,6 +1134,7 @@ mod tests {
             horizontal_scale: "110".into(),
             vertical_scale: "120".into(),
             kerning: "Optical".into(),
+            no_break: false,
         }
     }
 
@@ -1069,18 +1164,17 @@ mod tests {
     /// **THE FIELD → GROUP TABLE, PARTITIONED AGAINST THE PANEL'S OWN YAML,
     /// AND EVERY NUMBER IS DERIVED.** The panel declares N keys; each either
     /// owns an element attribute or is UI-only, and the split must be exactly
-    /// the censused eighteen against the seven `snap_*` flags. Drift in EITHER
+    /// the nineteen against the seven `snap_*` flags. Drift in EITHER
     /// direction reds: a key added to the YAML with no mapping lands in
     /// `no_group` and is not one of the seven, and a mapping dropped from the
-    /// table takes the count below eighteen. Both drove.
+    /// table takes the count below nineteen. Both drove.
     #[test]
-    fn the_yaml_keys_partition_into_the_censused_eighteen_and_the_seven_flags() {
+    fn the_yaml_keys_partition_into_the_nineteen_that_write_and_the_seven_flags() {
         let declared = declared_panel_keys();
         let (owns, no_group): (Vec<&String>, Vec<&String>) = declared.iter()
             .partition(|k| CharacterEditGroup::from_field(k).is_some());
-        assert_eq!(owns.len(), 18,
-                   "the censused table is 18 (reference 18 · Rust 18 · Swift 18); \
-                    the YAML now maps {}: {:?}", owns.len(), owns);
+        assert_eq!(owns.len(), 19,
+                   "nineteen keys own an attribute; the YAML now maps {}: {:?}", owns.len(), owns);
         let mut flags: Vec<&str> = no_group.iter().map(|s| s.as_str()).collect();
         flags.sort_unstable();
         assert_eq!(flags, ["snap_anchor_point", "snap_angular_guides", "snap_baseline",
@@ -1104,7 +1198,7 @@ mod tests {
     }
 
     /// **THE LAW ITSELF, ENGINE-SIDE: a field edit writes its OWN group and
-    /// leaves the other fifteen attributes exactly as the element had them.**
+    /// leaves the other attributes exactly as the element had them.**
     /// This is the clobber that `transcripts/CHARACTER.md` records — a Tracking
     /// edit on a 30pt bold italic underlined Georgia run resetting it to the
     /// panel's defaults — and until this move no build without `--features web`
@@ -1158,6 +1252,7 @@ mod tests {
             ("horizontal_scale", a.horizontal_scale.clone()),
             ("vertical_scale", a.vertical_scale.clone()),
             ("kerning", a.kerning.clone()),
+            ("no_break", a.no_break.to_string()),
         ]
     }
 
@@ -1183,10 +1278,11 @@ mod tests {
         cp.strikethrough = true;
         cp.language = "de".into();
         cp.anti_aliasing = "sharp".into();
+        cp.no_break = true;
         cp
     }
 
-    /// **THE CLOBBER GUARD, OVER ALL EIGHTEEN GROUPS — the declared gap in
+    /// **THE CLOBBER GUARD, OVER ALL NINETEEN FIELDS — the declared gap in
     /// W2b-6's price ("the 24 inputs' individual arms") for the apply side.**
     ///
     /// `transcripts/CHARACTER.md` records the defect this law exists to stop:
@@ -1226,12 +1322,12 @@ mod tests {
             sizes.push((key.clone(), changed.len()));
             covered.extend(changed);
         }
-        assert_eq!(sizes.len(), 18, "not every mapped key was driven");
+        assert_eq!(sizes.len(), 19, "not every mapped key was driven");
         // Anti-vacuity on the SWEEP, not just on each arm: if the groups
         // between them touched only one or two attributes, every assert above
         // would pass and the law would be untested over most of the element.
         assert!(covered.len() >= 12,
-                "the eighteen edits touched only {} of the sixteen attributes \
+                "the nineteen edits touched only {} of the seventeen attributes \
                  {:?} — this arm is not exercising the law", covered.len(), covered);
     }
 
@@ -1244,7 +1340,7 @@ mod tests {
                                  "horizontal_scale", "baseline_shift", "superscript",
                                  "subscript", "character_rotation", "all_caps",
                                  "small_caps", "underline", "strikethrough",
-                                 "language", "anti_aliasing"]
+                                 "language", "anti_aliasing", "no_break"]
             .into_iter()
             .filter(|k| !CharacterEditGroup::from_field(k).unwrap().writes_tspan_field())
             .collect();

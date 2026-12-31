@@ -1147,6 +1147,13 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.apply_paragraph_field(field, new_val)
         return None
 
+    # reset_character_panel: true -- the Character panel menu's Reset Panel.
+    if "reset_character_panel" in effect:
+        if store._document is None:
+            return None
+        store.reset_character_panel()
+        return None
+
     if "reset_paragraph_panel" in effect:
         if store._document is None:
             return None
@@ -2423,6 +2430,10 @@ def _character_attrs_of(elem) -> dict | None:
     out = {a: getattr(elem, a) for a in _CHARACTER_ELEM_ATTRS}
     if out["text_decoration"] == "none":
         out["text_decoration"] = ""
+    from workspace_interpreter.character_law import every_letter_held
+    out["no_break"] = every_letter_held(
+        [{"content": t.content, "jas_no_break": t.jas_no_break}
+         for t in elem.tspans])
     return out
 
 
@@ -2451,13 +2462,56 @@ def apply_character_panel_to_selection(
     """
     import dataclasses
 
+    from geometry.tspan import merge
     from workspace_interpreter.character_law import (
-        character_edit_group, character_with_field,
+        NO_BREAK, character_edit_group, character_with_field,
     )
 
-    if character_edit_group(edited) is None:
+    group = character_edit_group(edited)
+    if group is None:
         return
     panel = character_panel_state(store)
+    held = bool(panel.get("no_break")) or None
+
+    def pressed(elem, base):
+        if group == NO_BREAK:
+            return {"tspans": tuple(merge(
+                [dataclasses.replace(t, jas_no_break=held) if t.content else t
+                 for t in elem.tspans]))}
+        attrs = character_with_field(base, panel, edited)
+        del attrs["no_break"]
+        return attrs
+
+    _write_on_selected_texts(controller, pressed)
+
+
+def reset_character_panel(store: StateStore, controller) -> None:
+    """The Character panel's Reset Panel: its fields at their defaults (but
+    for the Snap to Glyph flags), and every selected text plain, one undo step
+    for all, none when nothing changes."""
+    import dataclasses
+
+    from geometry.tspan import merge
+    from workspace_interpreter.character_law import (
+        CHARACTER_DEFAULTS, CHARACTER_PANEL_FIELDS, PIECE_KEYS,
+    )
+
+    for field, default in CHARACTER_PANEL_FIELDS.items():
+        # The YAML's leading is a number; the law's own None means Auto.
+        store.set_panel("character_panel_content", field,
+                        14.4 if field == "leading" else default)
+    clear = {key: None for key in PIECE_KEYS.values()}
+    plain = {k: v for k, v in CHARACTER_DEFAULTS.items() if k != "no_break"}
+    _write_on_selected_texts(controller, lambda elem, _base: {
+        **plain, "tspans": tuple(merge(
+            [dataclasses.replace(t, **clear) for t in elem.tspans]))})
+
+
+def _write_on_selected_texts(controller, attrs_for) -> None:
+    """Every selected text with the attributes ``attrs_for(elem, its character
+    attributes)`` gives it, as one undo step; none when all is as it was."""
+    import dataclasses
+
     model = controller.model
     doc = model.document
     new_doc = doc
@@ -2469,9 +2523,9 @@ def apply_character_panel_to_selection(
         base = _character_attrs_of(elem)
         if base is None:
             continue
-        attrs = character_with_field(base, panel, edited)
-        new_doc = new_doc.replace_element(
-            es.path, dataclasses.replace(elem, **attrs))
+        new = dataclasses.replace(elem, **attrs_for(elem, base))
+        if new != elem:
+            new_doc = new_doc.replace_element(es.path, new)
     if new_doc is not doc:
         model.edit_document(new_doc)
 

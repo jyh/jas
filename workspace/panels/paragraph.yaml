@@ -145,6 +145,7 @@ init: {}
 menu:
   - label: "Hanging Punctuation"
     action: toggle_hanging_punctuation
+    enabled_when: "panel.area_text_selected"
     checked_when: "panel.hanging_punctuation"
   - separator
   - label: "Justification…"
@@ -317,6 +318,13 @@ content:
               min: 0
               max: 1296
               style: { width: "100%" }
+              options:
+                - { value: "0", label: "0" }
+                - { value: "9", label: "9" }
+                - { value: "18", label: "18" }
+                - { value: "27", label: "27" }
+                - { value: "36", label: "36" }
+                - { value: "72", label: "72" }
               bind:
                 value: "panel.left_indent"
                 disabled: "not panel.area_text_selected"
@@ -335,6 +343,13 @@ content:
               min: 0
               max: 1296
               style: { width: "100%" }
+              options:
+                - { value: "0", label: "0" }
+                - { value: "9", label: "9" }
+                - { value: "18", label: "18" }
+                - { value: "27", label: "27" }
+                - { value: "36", label: "36" }
+                - { value: "72", label: "72" }
               bind:
                 value: "panel.right_indent"
                 disabled: "not panel.area_text_selected"
@@ -359,6 +374,14 @@ content:
               min: -1296
               max: 1296
               style: { width: "100%" }
+              options:
+                - { value: "-36", label: "-36" }
+                - { value: "-18", label: "-18" }
+                - { value: "0", label: "0" }
+                - { value: "9", label: "9" }
+                - { value: "18", label: "18" }
+                - { value: "27", label: "27" }
+                - { value: "36", label: "36" }
               bind:
                 value: "panel.first_line_indent"
                 disabled: "not panel.area_text_selected"
@@ -382,6 +405,14 @@ content:
               min: 0
               max: 1296
               style: { width: "100%" }
+              options:
+                - { value: "0", label: "0" }
+                - { value: "3", label: "3" }
+                - { value: "6", label: "6" }
+                - { value: "9", label: "9" }
+                - { value: "12", label: "12" }
+                - { value: "18", label: "18" }
+                - { value: "24", label: "24" }
               bind:
                 value: "panel.space_before"
                 disabled: "not panel.text_selected"
@@ -400,6 +431,14 @@ content:
               min: 0
               max: 1296
               style: { width: "100%" }
+              options:
+                - { value: "0", label: "0" }
+                - { value: "3", label: "3" }
+                - { value: "6", label: "6" }
+                - { value: "9", label: "9" }
+                - { value: "12", label: "12" }
+                - { value: "18", label: "18" }
+                - { value: "24", label: "24" }
               bind:
                 value: "panel.space_after"
                 disabled: "not panel.text_selected"

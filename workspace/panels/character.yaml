@@ -42,8 +42,8 @@ state:
     default: 14.4
     description: >
       Leading (line height) in points. Default is the Auto value
-      (120% of font size, 14.4 for 12pt). Full spec uses a
-      parens-wrapped display for the Auto case.
+      (120% of font size, 14.4 for 12pt), which the field shows in
+      parentheses.
   kerning:
     type: string
     default: "Auto"
@@ -104,6 +104,10 @@ state:
     type: string
     default: "Sharp"
     description: "Anti-aliasing mode: None, Sharp, Crisp, Strong, or Smooth."
+  no_break:
+    type: bool
+    default: false
+    description: "No Break: no line ends between these letters. With a text selected the menu row is checked when all its letters have it."
   snap_to_glyph_visible:
     type: bool
     default: true
@@ -152,6 +156,13 @@ menu:
   - label: "Subscript"
     action: toggle_subscript
     checked_when: "panel.subscript"
+  - separator
+  - label: "No Break"
+    action: toggle_no_break
+    checked_when: "panel.no_break"
+  - separator
+  - label: "Reset Panel"
+    action: reset_character_panel
   - separator
   - label: "Close Character"
     action: close_panel
@@ -238,6 +249,20 @@ content:
               min: 1
               max: 1296
               style: { width: "100%" }
+              options:
+                - { value: "6", label: "6" }
+                - { value: "8", label: "8" }
+                - { value: "9", label: "9" }
+                - { value: "10", label: "10" }
+                - { value: "11", label: "11" }
+                - { value: "12", label: "12" }
+                - { value: "14", label: "14" }
+                - { value: "18", label: "18" }
+                - { value: "24", label: "24" }
+                - { value: "36", label: "36" }
+                - { value: "48", label: "48" }
+                - { value: "60", label: "60" }
+                - { value: "72", label: "72" }
               bind:
                 value: "panel.font_size"
         - type: container
@@ -256,15 +281,31 @@ content:
               nullable: true
               summary: "Leading"
               description: >
-                Line leading in points; Auto = 120% of font size.
-                Clear the field (delete the value) to revert to Auto
-                — the field re-displays the auto-derived value once
-                the change applies.
+                Line leading in points; Auto = 120% of font size,
+                shown in parentheses. Auto in the list, or the field
+                emptied, goes back to it.
               min: 0
               max: 1296
               style: { width: "100%" }
+              options:
+                - { value: "", label: "Auto" }
+                - separator
+                - { value: "6", label: "6" }
+                - { value: "8", label: "8" }
+                - { value: "9", label: "9" }
+                - { value: "10", label: "10" }
+                - { value: "11", label: "11" }
+                - { value: "12", label: "12" }
+                - { value: "14", label: "14" }
+                - { value: "18", label: "18" }
+                - { value: "24", label: "24" }
+                - { value: "36", label: "36" }
+                - { value: "48", label: "48" }
+                - { value: "60", label: "60" }
+                - { value: "72", label: "72" }
               bind:
                 value: "panel.leading"
+                automatic: "abs(panel.leading - panel.font_size * 1.2) < 0.000001"
 
     # ── Kerning (col-2/4) + Tracking (col-2/4) ────────────────
     - type: row
@@ -280,16 +321,17 @@ content:
           col: 4
           children:
             - id: ch_kerning
-              # TEMP: replaced combo_box with number_input to test
-              # whether the combo's wide natural was forcing the dock
-              # pane open. Restore the combo when the width plumbing
-              # is sorted out.
-              type: number_input
+              type: combo_box
               summary: "Kerning"
-              description: "Kerning between characters."
+              description: "Kerning between characters: Auto, Optical, Metrics, or a number in 1/1000 em."
               style: { width: "100%" }
+              options:
+                - { value: "Auto", label: "Auto" }
+                - { value: "Optical", label: "Optical" }
+                - { value: "Metrics", label: "Metrics" }
               bind:
                 value: "panel.kerning"
+                automatic: 'panel.kerning == "Auto"'
         - type: container
           col: 2
           style: { alignment: center }
@@ -305,6 +347,19 @@ content:
               summary: "Tracking"
               description: "Uniform letter-spacing in 1/1000 em, signed."
               style: { width: "100%" }
+              options:
+                - { value: "-100", label: "-100" }
+                - { value: "-75", label: "-75" }
+                - { value: "-50", label: "-50" }
+                - { value: "-25", label: "-25" }
+                - { value: "-10", label: "-10" }
+                - { value: "0", label: "0" }
+                - { value: "10", label: "10" }
+                - { value: "25", label: "25" }
+                - { value: "50", label: "50" }
+                - { value: "75", label: "75" }
+                - { value: "100", label: "100" }
+                - { value: "200", label: "200" }
               bind:
                 value: "panel.tracking"
 
