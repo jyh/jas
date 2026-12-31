@@ -4,6 +4,7 @@ use crate::compare::{Tolerance, values};
 use crate::deed;
 use crate::found::Found;
 use crate::laws::one_step::with_numbered_ids;
+use crate::run::does_not_end;
 use jas_dioxus::app_driver::AppDriver;
 use jas_dioxus::document::document::Document;
 use jas_dioxus::document::model::Model;
@@ -48,6 +49,9 @@ pub fn check(doc: &Document, choice: u64, found: &mut Found) {
     let (action, params, op) = &pairs[choice as usize % pairs.len()];
     let needs_selection = !action.contains("all");
     if needs_selection && doc.selection.is_empty() || action.starts_with("paste") && clipboard.is_none() {
+        return;
+    }
+    if does_not_end(&json!({"action": action}), doc) {
         return;
     }
     found.asked(format!("{LAW}: {action}"));

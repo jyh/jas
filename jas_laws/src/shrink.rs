@@ -159,7 +159,8 @@ fn simpler_values(value: &Value, at: &str) -> Vec<Value> {
         Value::String(_) if ["tool", "operation", "kind", "k"].contains(&field) || is_name_of_artboard(at) => vec![],
         Value::String(s) => {
             let mut found = vec![];
-            if s.len() > 1 && !at.contains("/op") {
+            // Any other word stands for one of a few.
+            if s.len() > 1 && ["name", "content", "id", "font_family", "color"].contains(&field) {
                 found.push(json!("a"));
             }
             if !s.is_empty() && field != "op" {
@@ -228,5 +229,23 @@ fn lead_past(value: &mut Value, gone: &[u64]) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_break_does_not_need_goes() {
+        let rect = |id: &str| json!({"Rect": {"x": 3.7, "fill": null, "stroke": null, "common": {"id": id}}});
+        let case = json!({
+            "drawing": {"layers": [{"Layer": {"children": [rect("one"), rect("two")], "common": {}}}], "selection": []},
+            "steps": [{"kind": "undo"}, {"kind": "redo"}]
+        });
+        let small = shrink(&case, 10_000, |c| c.to_string().contains("two") && c.to_string().contains("redo"));
+        assert!(small.to_string().contains("two") && small.to_string().contains("redo"));
+        assert!(!small.to_string().contains("one") && !small.to_string().contains("undo"));
+        assert!(weight(&small) < weight(&case));
     }
 }

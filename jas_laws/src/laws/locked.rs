@@ -7,7 +7,6 @@
 use crate::drawing::{Path, any, as_json, is_hidden, is_locked, is_reference, paths};
 use crate::found::Found;
 use jas_dioxus::document::document::Document;
-use jas_dioxus::geometry::element::Element;
 use serde_json::Value;
 
 const LAW: &str = "locked";
@@ -36,10 +35,9 @@ pub fn check_selection(command: &str, before: &Document, after: &Document, found
 /// it follows its original.
 fn locked_ones(doc: &Document) -> Vec<(Path, Value)> {
     let own_lock = |p: &[usize]| doc.get_element(&p.to_vec()).is_some_and(|e| e.common().locked);
-    // The lock of a member of a free group is left open by the ruling.
-    let in_group = |p: &[usize]| {
-        (2..p.len()).any(|n| matches!(doc.get_element(&p[..n].to_vec()), Some(Element::Group(_) | Element::Live(_))))
-    };
+    // The lock of a member of a free group is left open by the ruling; a layer
+    // in a layer is dragged like a group.
+    let in_group = |p: &[usize]| p.len() > 2;
     let outermost = |p: &Path| own_lock(p) && !(1..p.len()).any(|n| own_lock(&p[..n]));
     paths(doc)
         .into_iter()

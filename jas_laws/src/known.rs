@@ -6,8 +6,9 @@
 //! it no longer does, the bug is mended and the line has to go: so the list can
 //! only get shorter without somebody saying so.
 
-use crate::case::ask;
+use crate::case::{ask, circumstances_before_the_end};
 use crate::found::{Break, CIRCUMSTANCES, Found};
+use crate::hunt::{ENDLESS, end_of_child};
 use crate::laws::LAWS;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -78,26 +79,35 @@ pub fn cases(folder: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// What a fixed case breaks. A child asks first, so that a case which kills the
+/// program is told like any other.
+fn breaks_of(path: &Path) -> Result<Vec<Break>, String> {
+    let case = read_case(path)?;
+    // A case that is known not to end need not be waited for so long.
+    let seconds = if case["waits"] == true { 3 } else { ENDLESS };
+    if let Some(end) = end_of_child(&["case", &path.to_string_lossy(), "--endless", &seconds.to_string()]) {
+        let circumstances = circumstances_before_the_end(&case);
+        return Ok(vec![Break { law: "no crash", what: end.into(), detail: String::new(), circumstances }]);
+    }
+    let mut found = Found::default();
+    ask(&case, &mut found);
+    Ok(found.breaks)
+}
+
 /// What is wrong with the list and the fixed cases, in words; nothing when all
 /// is as it is written.
 pub fn check(entries: &[Entry]) -> Vec<String> {
     let mut wrong = vec![];
     for entry in entries {
         let name = &entry.case;
-        match read_case(&home().join("cases/known").join(name)) {
+        match breaks_of(&home().join("cases/known").join(name)) {
             Err(e) => wrong.push(e),
-            Ok(case) => {
-                let mut found = Found::default();
-                ask(&case, &mut found);
-                if !found.breaks.iter().any(|b| entry.covers(b)) {
-                    wrong.push(format!(
-                        "cases/known/{name} no longer breaks the law {:?} ({}). If {} is mended, take the line out \
-                         of KNOWN.tsv, move the case to cases/mended/, and take the bug out of \
-                         specification/BUGS.md.",
-                        entry.law, entry.words, entry.bug
-                    ));
-                }
-            }
+            Ok(breaks) if breaks.iter().any(|b| entry.covers(b)) => {}
+            Ok(_) => wrong.push(format!(
+                "cases/known/{name} no longer breaks the law {:?} ({}). If {} is mended, take the line out of \
+                 KNOWN.tsv, move the case to cases/mended/, and take the bug out of specification/BUGS.md.",
+                entry.law, entry.words, entry.bug
+            )),
         }
     }
     let listed = |p: &PathBuf| entries.iter().any(|e| p.file_name().is_some_and(|n| *n == *e.case));
@@ -105,16 +115,54 @@ pub fn check(entries: &[Entry]) -> Vec<String> {
         wrong.push(format!("{} stands in no line of KNOWN.tsv", path.display()));
     }
     for path in cases("mended") {
-        match read_case(&path) {
+        let name = path.strip_prefix(home()).unwrap_or(&path).display().to_string();
+        match breaks_of(&path) {
             Err(e) => wrong.push(e),
-            Ok(case) => {
-                let mut found = Found::default();
-                ask(&case, &mut found);
-                for b in found.breaks {
-                    wrong.push(format!("{} is broken again: {}: {}: {}", path.display(), b.law, b.what, b.detail));
-                }
-            }
+            Ok(breaks) => wrong
+                .extend(breaks.iter().map(|b| format!("{name} is broken again: {}: {}: {}", b.law, b.what, b.detail))),
         }
     }
     wrong
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(line: &str) -> Entry {
+        read(line).unwrap().remove(0)
+    }
+
+    fn a_break(law: &'static str, what: &str, circumstances: Vec<&'static str>) -> Break {
+        Break { law, what: what.into(), detail: String::new(), circumstances }
+    }
+
+    #[test]
+    fn a_line_covers_only_its_law_its_words_and_its_circumstance() {
+        let circumstance = CIRCUMSTANCES[0].0;
+        let entry = one(&format!("1\tundo\tmove: x\t{circumstance}\ta.json"));
+        assert!(entry.covers(&a_break("undo", "move: x is changed", vec![circumstance])));
+        assert!(!entry.covers(&a_break("redo", "move: x is changed", vec![circumstance])));
+        assert!(!entry.covers(&a_break("undo", "move: y is changed", vec![circumstance])));
+        assert!(!entry.covers(&a_break("undo", "move: x is changed", vec![])));
+        assert!(one("1\tundo\tmove\t-\ta.json").covers(&a_break("undo", "move: y", vec![])));
+    }
+
+    #[test]
+    fn a_line_that_would_cover_nothing_or_all_is_an_error() {
+        assert!(read("1\tundo\tmove\ta.json").is_err());
+        assert!(read("1\tundoo\tmove\t-\ta.json").is_err());
+        assert!(read("1\tundo\tmove\tnever heard of\ta.json").is_err());
+        assert!(read("1\tundo\t\t-\ta.json").is_err());
+        assert!(read("# a remark\n\n").unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_bug_in_the_list_is_in_the_page_of_bugs() {
+        let page = std::fs::read_to_string(home().join("../specification/BUGS.md")).unwrap();
+        for entry in list().unwrap() {
+            let is_number = entry.bug.parse::<u32>().is_ok();
+            assert!(!is_number || page.contains(&format!("\n| {} |", entry.bug)), "{} is not in BUGS.md", entry.bug);
+        }
+    }
 }

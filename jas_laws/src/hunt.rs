@@ -6,7 +6,7 @@
 //! the seeds. When it dies, the parent asks the seeds that were being tried one
 //! by one, in a child each, and then the portion again without the deadly ones.
 
-use crate::case::{Plan, ask};
+use crate::case::{Plan, ask, circumstances_before_the_end};
 use crate::found::{Break, Found};
 use crate::known::Entry;
 use crate::shrink::{shrink, weight};
@@ -18,8 +18,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// How long one drawing may take, on a slow machine too.
-pub const ENDLESS: u64 = 30;
+/// How many seconds one drawing may take. Few take a tenth of one; a machine
+/// that is slow or busy still gets there, and a person has long given up.
+pub const ENDLESS: u64 = 15;
 /// The child's exit code when a drawing took longer.
 const ENDLESS_CODE: i32 = 3;
 /// Deep drawings need stack; the browser gives the app 1 MB.
@@ -48,6 +49,8 @@ pub struct Result {
     pub kinds: Vec<Kind>,
     /// The seed that took longest, and how many seconds.
     pub slowest: (u64, f64),
+    /// The program died too often; the run is no good whatever it found.
+    pub given_up: bool,
 }
 
 pub struct Hunt {
@@ -114,6 +117,7 @@ impl Hunt {
             asked: sum.asked,
             kinds: sum.kinds.into_values().collect(),
             slowest: sum.slowest,
+            given_up: false,
         }
     }
 }
@@ -199,7 +203,7 @@ pub fn left_behind(folder: &Path) -> Vec<u64> {
 const DOES_NOT_END: &str = "it does not end";
 
 /// How a child that asked one case came to its end, if not well.
-fn end_of_child(arguments: &[&str]) -> Option<&'static str> {
+pub fn end_of_child(arguments: &[&str]) -> Option<&'static str> {
     let program = std::env::current_exe().expect("this program");
     let mut command = Command::new(program);
     command.args(arguments).stdout(Stdio::null()).stderr(Stdio::null());
@@ -254,15 +258,18 @@ pub fn deadly(seed: u64, folder: &Path) -> Option<Kind> {
     let name = file.to_string_lossy().to_string();
     let end = end_of_child(&["remake", &seed.to_string(), &name]);
     let case = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    let kind = end.zip(case).map(|(end, case)| Kind {
-        law: "no crash".into(),
-        what: end.into(),
-        detail: String::new(),
-        circumstances: vec![],
-        times: 1,
-        seed,
-        case: small_and_deadly(&case, end, &file, if end == DOES_NOT_END { 40 } else { 600 }),
-        bug: None,
+    let kind = end.zip(case).map(|(end, case)| {
+        let case = small_and_deadly(&case, end, &file, if end == DOES_NOT_END { 40 } else { 600 });
+        Kind {
+            law: "no crash".into(),
+            what: end.into(),
+            detail: String::new(),
+            circumstances: circumstances_before_the_end(&case).iter().map(|c| c.to_string()).collect(),
+            times: 1,
+            seed,
+            case,
+            bug: None,
+        }
     });
     let _ = std::fs::remove_file(&file);
     kind
@@ -313,7 +320,8 @@ impl Result {
                 })
             })
             .collect();
-        json!({"drawings": self.drawings, "seconds": self.seconds, "asked": self.asked, "kinds": kinds, "slowest": self.slowest})
+        json!({"drawings": self.drawings, "seconds": self.seconds, "asked": self.asked, "kinds": kinds, "slowest": self.slowest,
+               "given_up": self.given_up})
     }
 
     pub fn from_json(value: &Value) -> Option<Self> {
@@ -336,6 +344,7 @@ impl Result {
             asked: serde_json::from_value(value["asked"].clone()).ok()?,
             kinds: kinds.collect::<Option<_>>()?,
             slowest: serde_json::from_value(value["slowest"].clone()).ok()?,
+            given_up: value["given_up"].as_bool()?,
         })
     }
 

@@ -2,13 +2,13 @@
 //!
 //! A case is JSON, so that it can be written down, made smaller and asked again:
 //! `drawing` and `steps` as the makers make them, `app` true when it runs in
-//! the app without a window, and `choice`, a number by which some laws choose
-//! what they try.
+//! the app without a window, `choice`, a number by which some laws choose what
+//! they try, and `waits` true when known endless steps are to be done too.
 
 use crate::compare::same;
 use crate::deed::restart_ids;
 use crate::drawing::build;
-use crate::found::Found;
+use crate::found::{Found, circumstances};
 use crate::laws::{one_step, place, saving, there_and_back, ways};
 use crate::make_drawing::Maker;
 use crate::random::Random;
@@ -92,6 +92,19 @@ pub fn ask(case: &Value, found: &mut Found) {
     });
 }
 
+/// What is special in a case before its last step, the one that did not come back.
+pub fn circumstances_before_the_end(case: &Value) -> Vec<&'static str> {
+    let Some(doc) = build(&case["drawing"]) else { return vec![] };
+    restart_ids();
+    let mut run = Run::new(doc, case["app"] == json!(true));
+    let steps = case["steps"].as_array().map(|s| s.as_slice()).unwrap_or_default();
+    for step in &steps[..steps.len().saturating_sub(1)] {
+        run.step(step, &mut Found::default());
+    }
+    let last = run.document();
+    circumstances(&last, &last)
+}
+
 thread_local!(static PANIC: RefCell<String> = const { RefCell::new(String::new()) });
 
 /// Keeps the words of a panic for the report, in place of printing them.
@@ -118,6 +131,7 @@ fn ask_with(case: &mut Value, found: &mut Found, next: &mut NextSteps) {
     let caught = catch_unwind(AssertUnwindSafe(|| {
         saving::check(&doc, found);
         let mut run = Run::new(doc.clone(), case["app"] == json!(true));
+        run.waits = case["waits"] == json!(true);
         while next(&mut run, case, found) {}
         run.end(&doc, found);
         let last = run.document();

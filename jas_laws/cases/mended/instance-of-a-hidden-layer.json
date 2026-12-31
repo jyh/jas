@@ -1,5 +1,47 @@
 {
   "app": true,
+  "choice": 1006557,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 2,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
   "steps": [
     {
       "k": "sel",
@@ -7,7 +49,7 @@
         "op": "x_select_paths",
         "paths": [
           [
-            1
+            0
           ]
         ]
       }
@@ -19,64 +61,11 @@
       "k": "ops",
       "ops": [
         {
-          "clip": true,
-          "offset": 24.0,
-          "op": "paste",
-          "preserve_layers": true
-        }
-      ]
-    },
-    {
-      "k": "ops",
-      "ops": [
-        {
-          "op": "create_reference",
-          "ref_id": "i6r",
-          "target_id": "i5t",
-          "target_path": [
-            0,
-            0
-          ]
-        }
-      ]
-    },
-    {
-      "k": "sel",
-      "op": {
-        "op": "x_select_paths",
-        "paths": [
-          [
-            1,
-            1
-          ]
-        ]
-      }
-    },
-    {
-      "k": "ops",
-      "ops": [
-        {
-          "fill_on_top": true,
-          "op": "promote_to_gradient"
-        },
-        {
-          "dx": -28.0,
-          "dy": 1234.5678,
-          "op": "copy_selection"
-        },
-        {
-          "name": "Layer 9",
+          "name": null,
           "op": "wrap_in_layer",
           "paths": [
             [
               0
-            ],
-            [
-              0
-            ],
-            [
-              1,
-              1
             ]
           ]
         }
@@ -92,50 +81,6 @@
           "target_path": [
             1
           ]
-        }
-      ]
-    },
-    {
-      "k": "ops",
-      "ops": [
-        {
-          "element": {
-            "Ellipse": {
-              "common": {
-                "locked": false,
-                "mask": null,
-                "mode": "normal",
-                "opacity": 1.0,
-                "transform": null,
-                "visibility": "Preview"
-              },
-              "cx": 111.0,
-              "cy": 0.0,
-              "fill": null,
-              "rx": 22.0,
-              "ry": 22.0,
-              "stroke": null
-            }
-          },
-          "index": 2,
-          "op": "insert_at",
-          "parent_path": [
-            0,
-            0
-          ]
-        }
-      ]
-    },
-    {
-      "k": "ops",
-      "ops": [
-        {
-          "dx": 1234.5678,
-          "dy": 86.0,
-          "from": [
-            "i6r"
-          ],
-          "op": "copy_by_ids"
         }
       ]
     },
@@ -158,162 +103,5 @@
         }
       ]
     }
-  ],
-  "drawing": {
-    "artboards": [
-      {
-        "fill": "#ff0000",
-        "height": 200.5,
-        "id": "board000",
-        "name": "é & \"b\"",
-        "show_center_mark": true,
-        "show_cross_hairs": false,
-        "show_video_safe_areas": false,
-        "video_ruler_pixel_aspect_ratio": 1.0,
-        "width": 100.0,
-        "x": 58.0,
-        "y": 1234.5678
-      }
-    ],
-    "layers": [
-      {
-        "Layer": {
-          "children": [
-            {
-              "Text": {
-                "aa_mode": "Crisp",
-                "common": {
-                  "locked": false,
-                  "mask": null,
-                  "mode": "normal",
-                  "opacity": 1.0,
-                  "transform": null,
-                  "visibility": "Preview"
-                },
-                "fill": {
-                  "color": {
-                    "Rgb": {
-                      "a": 1.0,
-                      "b": 0.0,
-                      "g": 0.7843137254901961,
-                      "r": 0.5019607843137255
-                    }
-                  },
-                  "opacity": 1.0
-                },
-                "font_family": "sans-serif",
-                "font_size": 13.3,
-                "font_style": "normal",
-                "font_variant": "small-caps",
-                "font_weight": "normal",
-                "height": 0.0,
-                "stroke": null,
-                "text_decoration": "",
-                "tspans": [
-                  {
-                    "content": "日本",
-                    "id": 0
-                  }
-                ],
-                "width": 0.0,
-                "x": 0.0625,
-                "y": 1234.5678
-              }
-            }
-          ],
-          "common": {
-            "locked": false,
-            "mask": null,
-            "mode": "normal",
-            "name": "x;y,z",
-            "opacity": 1.0,
-            "transform": {
-              "a": -1.0,
-              "b": 0.0,
-              "c": 0.0,
-              "d": 1.0,
-              "e": 40.0,
-              "f": 0.0
-            },
-            "visibility": "Invisible"
-          },
-          "isolated_blending": false,
-          "knockout_group": false
-        }
-      },
-      {
-        "Layer": {
-          "children": [],
-          "common": {
-            "locked": false,
-            "mask": null,
-            "mode": "normal",
-            "opacity": 1.0,
-            "transform": null,
-            "visibility": "Preview"
-          },
-          "isolated_blending": false,
-          "knockout_group": false
-        }
-      },
-      {
-        "Layer": {
-          "children": [],
-          "common": {
-            "id": "i1",
-            "locked": false,
-            "mask": {
-              "clip": false,
-              "disabled": false,
-              "invert": true,
-              "linked": false,
-              "subtree": {
-                "Ellipse": {
-                  "common": {
-                    "id": "i3",
-                    "locked": false,
-                    "mask": null,
-                    "mode": "normal",
-                    "name": "#x",
-                    "opacity": 1.0,
-                    "transform": null,
-                    "visibility": "Preview"
-                  },
-                  "cx": 0.0625,
-                  "cy": 32.2,
-                  "fill": {
-                    "color": {
-                      "Rgb": {
-                        "a": 1.0,
-                        "b": 1.0,
-                        "g": 0.7843137254901961,
-                        "r": 0.7843137254901961
-                      }
-                    },
-                    "opacity": 1.0
-                  },
-                  "rx": 52.0,
-                  "ry": 52.0,
-                  "stroke": null
-                }
-              },
-              "unlink_transform": null
-            },
-            "mode": "normal",
-            "name": "名前",
-            "opacity": 1.0,
-            "transform": null,
-            "visibility": "Preview"
-          },
-          "isolated_blending": false,
-          "knockout_group": false
-        }
-      }
-    ],
-    "selected_layer": 2,
-    "selection": [],
-    "symbols": [],
-    "settings": []
-  },
-  "choice": 1006557
+  ]
 }

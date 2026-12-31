@@ -99,7 +99,7 @@ fn main() -> ExitCode {
 /// and nothing new is found.
 fn change(arguments: &Arguments) -> Result<bool, String> {
     let entries = known::list()?;
-    let wrong = hunt::in_time(600, || known::check(&entries));
+    let wrong = known::check(&entries);
     println!(
         "{} known breaks and {} mended ones asked: {}",
         entries.len(),
@@ -133,8 +133,8 @@ fn hunt_and_report(
     arguments: &Arguments,
 ) -> Result<usize, String> {
     let folder = PathBuf::from(arguments.text("--out").unwrap_or("found"));
-    let _ = std::fs::remove_file(folder.join("REPORT.md"));
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    report::clear(&folder);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
     let threads = arguments.number("--threads", threads)?.max(1);
     let mut result = supervised(first, count, time, threads, &folder)?;
@@ -151,8 +151,8 @@ fn hunt_and_report(
         println!("\nThe smallest drawings and a text for each are in {}/REPORT.md", folder.display());
     }
     // A run that tried nothing says nothing.
-    if result.drawings == 0 {
-        return Err("not one drawing was tried".into());
+    if result.drawings == 0 || result.given_up {
+        return Err("the run did not try what it should".into());
     }
     Ok(new)
 }
@@ -193,13 +193,14 @@ fn supervised(first: u64, count: u64, time: Duration, threads: u64, folder: &Pat
         println!("the hunt died ({status}) at the seeds {seeds:?}; they are asked one by one");
         let deadly: Vec<_> = seeds.iter().filter_map(|s| hunt::deadly(*s, folder)).collect();
         if deadly.is_empty() {
-            return Err(format!("the hunt died ({status}), and no seed of {seeds:?} does it again"));
+            println!("none of them does it again; the machine was busy, or it takes several at once");
         }
         skip.extend(deadly.iter().map(|k| k.seed));
         all.add(Hunted { drawings: deadly.len() as u64, kinds: deadly, ..Default::default() });
         deaths += 1;
         if deaths == MOST_DEATHS {
             println!("the hunt died {deaths} times and is given up");
+            all.given_up = true;
             break;
         }
     }

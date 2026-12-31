@@ -68,7 +68,12 @@ impl Maker {
             }
             5 => {
                 let n = 3 + self.random.below(3);
-                let points: Vec<Value> = (0..n).map(|_| json!([self.near(), self.near()])).collect();
+                let mut points: Vec<(f64, f64)> = (0..n).map(|_| (self.near(), self.near())).collect();
+                if self.random.chance(40) {
+                    // An anchor that a straight side does not need stays all the same.
+                    let ((x, y), (u, v)) = (points[0], points[1]);
+                    points.insert(1, ((x + u) / 2.0, (y + v) / 2.0));
+                }
                 (if self.random.chance(70) { "Polygon" } else { "Polyline" }, json!({"points": points}))
             }
             _ => {

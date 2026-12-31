@@ -145,6 +145,21 @@ fn issue(kind: &Kind, name: &str) -> String {
     text
 }
 
+/// Takes away the report of the run before, and the cases that it names.
+/// Nothing else in the folder is touched.
+pub fn clear(folder: &Path) {
+    let report = folder.join("REPORT.md");
+    let text = std::fs::read_to_string(&report).unwrap_or_default();
+    for line in text.lines().filter(|l| l.starts_with("The drawing (`")) {
+        for name in line.split('`').filter(|n| n.ends_with(".json") || n.ends_with(".svg")) {
+            if !name.contains(['/', '\\']) {
+                let _ = std::fs::remove_file(folder.join(name));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(report);
+}
+
 /// Writes every new break into `folder`: its case, its drawing, and all texts in `REPORT.md`.
 pub fn write(result: &Result, folder: &Path, commit: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
@@ -163,4 +178,23 @@ pub fn write(result: &Result, folder: &Path, commit: &str) -> std::io::Result<()
         report.push_str(&issue(kind, &name));
     }
     std::fs::write(folder.join("REPORT.md"), report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_takes_only_what_the_report_names() {
+        let folder = std::env::temp_dir().join(format!("laws-clear-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["01-undo.json", "01-undo.svg", "02-mine.json"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        std::fs::write(folder.join("REPORT.md"), "The drawing (`01-undo.svg`, `01-undo.json`):\n").unwrap();
+        clear(&folder);
+        let left: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().map(|f| f.file_name()).collect();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(left, ["02-mine.json"]);
+    }
 }

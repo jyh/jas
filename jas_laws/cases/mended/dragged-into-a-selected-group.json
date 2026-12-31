@@ -1,5 +1,37 @@
 {
   "app": true,
+  "choice": 1008672,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
   "steps": [
     {
       "k": "sel",
@@ -11,37 +43,9 @@
           ],
           [
             0
-          ],
-          [
-            1
-          ],
-          [
-            2
           ]
         ]
       }
-    },
-    {
-      "action": "distribute_horizontal_center",
-      "k": "act",
-      "params": {}
-    },
-    {
-      "action": "new_group",
-      "k": "act",
-      "panel": "layers",
-      "params": {},
-      "rows": [
-        [
-          2
-        ],
-        []
-      ]
-    },
-    {
-      "action": "make_compound_shape",
-      "k": "act",
-      "params": {}
     },
     {
       "k": "ops",
@@ -59,214 +63,6 @@
           ]
         }
       ]
-    },
-    {
-      "k": "sel",
-      "op": {
-        "op": "x_select_paths",
-        "paths": [
-          [
-            1,
-            0
-          ],
-          [
-            0,
-            0,
-            0
-          ],
-          [
-            0,
-            0,
-            0
-          ],
-          [
-            1
-          ]
-        ]
-      }
-    },
-    {
-      "action": "toggle_page_knockout_group",
-      "k": "act",
-      "params": {}
-    },
-    {
-      "k": "sel",
-      "op": {
-        "op": "x_select_paths",
-        "paths": [
-          [
-            0
-          ],
-          [
-            1
-          ],
-          [
-            1
-          ],
-          [
-            1
-          ]
-        ]
-      }
-    },
-    {
-      "k": "ops",
-      "ops": [
-        {
-          "field": "grid_size",
-          "op": "set_document_setup_field",
-          "value": 1.0
-        }
-      ]
-    },
-    {
-      "k": "sel",
-      "op": {
-        "op": "x_select_paths",
-        "paths": [
-          [
-            1
-          ]
-        ]
-      }
-    },
-    {
-      "action": "nudge_selection",
-      "k": "act",
-      "params": {
-        "dx": 10,
-        "dy": 0
-      }
     }
-  ],
-  "drawing": {
-    "artboards": [
-      {
-        "fill": "transparent",
-        "height": 200.5,
-        "id": "board000",
-        "name": "Page",
-        "show_center_mark": true,
-        "show_cross_hairs": false,
-        "show_video_safe_areas": false,
-        "video_ruler_pixel_aspect_ratio": 1.5,
-        "width": 109.0,
-        "x": 78.0,
-        "y": 0.0
-      }
-    ],
-    "layers": [
-      {
-        "Layer": {
-          "children": [
-            {
-              "Rect": {
-                "common": {
-                  "id": "i1",
-                  "locked": false,
-                  "mask": null,
-                  "mode": "normal",
-                  "opacity": 1.0,
-                  "transform": null,
-                  "visibility": "Preview"
-                },
-                "fill": null,
-                "height": 72.25,
-                "rx": 3.0,
-                "ry": 4.0,
-                "stroke": null,
-                "width": 39.0,
-                "x": 111.0,
-                "y": 0.3333333333333333
-              }
-            }
-          ],
-          "common": {
-            "locked": false,
-            "mask": null,
-            "mode": "luminosity",
-            "opacity": 1.0,
-            "transform": null,
-            "visibility": "Preview"
-          },
-          "isolated_blending": false,
-          "knockout_group": false
-        }
-      },
-      {
-        "Layer": {
-          "children": [],
-          "common": {
-            "locked": false,
-            "mask": null,
-            "mode": "normal",
-            "name": "名前",
-            "opacity": 1.0,
-            "transform": null,
-            "visibility": "Preview"
-          },
-          "isolated_blending": false,
-          "knockout_group": false
-        }
-      },
-      {
-        "Layer": {
-          "children": [],
-          "common": {
-            "id": "i3",
-            "locked": false,
-            "mask": {
-              "clip": false,
-              "disabled": false,
-              "invert": true,
-              "linked": false,
-              "subtree": {
-                "Group": {
-                  "children": [],
-                  "common": {
-                    "locked": false,
-                    "mask": null,
-                    "mode": "normal",
-                    "opacity": 1.0,
-                    "transform": {
-                      "a": -1.0,
-                      "b": 0.0,
-                      "c": 0.0,
-                      "d": 1.0,
-                      "e": 40.0,
-                      "f": 0.0
-                    },
-                    "visibility": "Outline"
-                  },
-                  "isolated_blending": false,
-                  "knockout_group": true
-                }
-              },
-              "unlink_transform": null
-            },
-            "mode": "normal",
-            "name": "a",
-            "opacity": 1.0,
-            "transform": {
-              "a": 1.0,
-              "b": 0.0,
-              "c": 0.0,
-              "d": 1.0,
-              "e": 0.0,
-              "f": 0.0
-            },
-            "visibility": "Preview"
-          },
-          "isolated_blending": false,
-          "knockout_group": false
-        }
-      }
-    ],
-    "selected_layer": 0,
-    "selection": [],
-    "symbols": [],
-    "settings": []
-  },
-  "choice": 1008672
+  ]
 }

@@ -297,6 +297,8 @@ M is the shape's `matrix`, W its own `transform`.
 
 A transformed shape without an id takes over its child's id when it is read, and the child then has none.
 
+> **Not so yet (bug 59).** So an instance of the child comes back as one of the wrapper, and is `invisible` when the wrapper is.
+
 ## Artboards and page settings
 
 All of it stands in the `namedview`, the first child of the root. It is written when there is an artboard, or when a switch, the document setup or the print settings differ from their plain values. On reading, only a `namedview` directly under the root counts, wherever it stands there.

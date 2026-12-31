@@ -97,7 +97,7 @@ fn leaves_of<'a>(element: &'a Element, above: Transform, opacity: f64, found: &m
         Element::Rect(r) => rect_outline([r.x, r.y, r.width, r.height], r.rx, r.ry),
         Element::Ellipse(e) => ellipse_outline(e.cx, e.cy, e.rx, e.ry),
         Element::Polygon(e) => Outline::from_points(&e.points, PolyFillRule::NonZero),
-        Element::Polyline(e) if e.fill.is_some() || e.fill_gradient.is_some() => {
+        Element::Polyline(e) if e.fill.is_some() || e.fill_gradient.is_some() || comes_back(&e.points) => {
             Outline::from_points(&e.points, PolyFillRule::NonZero)
         }
         // Such a path is nowhere drawn alike.
@@ -118,11 +118,16 @@ fn leaves_of<'a>(element: &'a Element, above: Transform, opacity: f64, found: &m
     Some(())
 }
 
-/// Every piece ends with a `Z`.
+/// The last point lies on the first.
+fn comes_back(points: &[Point]) -> bool {
+    points.len() > 1 && dist(points[0], points[points.len() - 1]) < 0.01
+}
+
+/// Every piece ends with a `Z`. A `MoveTo` that nothing follows is none.
 fn is_closed(d: &[PathCommand]) -> bool {
-    let starts = d.iter().filter(|c| matches!(c, PathCommand::MoveTo { .. })).count();
-    let ends = d.iter().filter(|c| matches!(c, PathCommand::ClosePath)).count();
-    starts == ends && matches!(d.last(), Some(PathCommand::ClosePath))
+    let is_move = |c: &PathCommand| matches!(c, PathCommand::MoveTo { .. });
+    let mut pieces = d.split(is_move).filter(|piece| !piece.is_empty()).peekable();
+    pieces.peek().is_some() && pieces.all(|piece| matches!(piece.last(), Some(PathCommand::ClosePath)))
 }
 
 /// The part of a radius that a handle has in a quarter of an ellipse.
@@ -357,10 +362,15 @@ pub fn check_expand(before: &Document, after: &Document, found: &mut Found) {
         }
         let Some(own) = resolved_outline(element, &NullResolver) else { return };
         let matrix = compound.common.transform.unwrap_or(Transform::IDENTITY);
-        let outline = own.mapped(&matrix);
+        let (was, outline) = (own.mapped(&matrix), own.mapped(&matrix));
         let shown = Leaf { element, matrix, outline, opacity: compound.common.opacity };
         let Some(points) = points(&[Child { leaves: vec![shown], operand: true }]) else { return };
-        let Some(expanded) = after.get_element(&entry.path) else { return };
+        let Some(expanded) = after.get_element(&entry.path) else {
+            if points.iter().any(|p| inside(was.rule, winding(&was.rings, *p, false))) {
+                found.add(LAW, "expand: nothing is there any more", format!("{:?}", entry.path));
+            }
+            return;
+        };
         let mut leaves = vec![];
         if leaves_of(expanded, Transform::IDENTITY, 1.0, &mut leaves).is_none() {
             return;
@@ -371,7 +381,6 @@ pub fn check_expand(before: &Document, after: &Document, found: &mut Found) {
         found.asked(LAW);
         found.asked(format!("{LAW}: expand"));
         let is = Child { leaves, operand: false };
-        let was = own.mapped(&matrix);
         for p in points {
             let there = inside(was.rule, winding(&was.rings, p, false));
             if there != is.holds(p) {

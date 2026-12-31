@@ -1,11 +1,12 @@
 //! What the laws have found, and how often each was asked.
 
 use crate::compare::{Difference, same_drawing};
-use crate::drawing::{any, any_in, each_in, is_locked, targets};
+use crate::drawing::{any, any_in, each_in, has_a_curve_there_and_back, is_far_out, is_locked, targets};
 use jas_dioxus::document::artboard::Artboard;
 use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
 use jas_dioxus::geometry::live::LiveVariant;
+use jas_dioxus::geometry::tspan::Tspan;
 use std::collections::{BTreeMap, HashSet};
 
 /// One break of a law.
@@ -50,14 +51,25 @@ impl Found {
     /// Notes for the breaks from number `first` on what was special when they came.
     pub fn note_circumstances(&mut self, first: usize, before: &Document, after: &Document) {
         if self.breaks.len() > first {
-            let special: Vec<&str> =
-                CIRCUMSTANCES.iter().filter(|(_, holds)| holds(before, after)).map(|(name, _)| *name).collect();
+            let special = circumstances(before, after);
             for b in &mut self.breaks[first..] {
                 b.circumstances = special.clone();
             }
         }
     }
 }
+
+pub fn circumstances(before: &Document, after: &Document) -> Vec<&'static str> {
+    CIRCUMSTANCES.iter().filter(|(_, holds)| holds(before, after)).map(|(name, _)| *name).collect()
+}
+
+/// With these a boolean operation or a compound shape does not end. A hunt that
+/// waits for them finds nothing else, so `Run::step` passes them over, except in
+/// a case that says `"waits": true`: that of the line in `KNOWN.tsv`.
+pub const ENDLESS_BOOLEANS: &[(&str, Holds)] = &[
+    ("a curve runs back along itself", |before, _| has_a_curve_there_and_back(before)),
+    ("something is stretched ten million times", |before, _| is_far_out(before)),
+];
 
 type Holds = fn(&Document, &Document) -> bool;
 
@@ -104,6 +116,8 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
             None => false,
         })
     }),
+    ENDLESS_BOOLEANS[0],
+    ENDLESS_BOOLEANS[1],
     ("an arc in a path", |_, after| {
         any_in(after, &|e| match e {
             Element::Path(p) => p.d.iter().any(|c| matches!(c, PathCommand::ArcTo { .. })),
@@ -114,6 +128,26 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
         before.selection.iter().any(|s| {
             let holds_locked = |e: &Element| any(e, &|x| x.common().locked);
             is_locked(before, &s.path) || before.get_element(&s.path).is_some_and(holds_locked)
+        })
+    }),
+    ("every piece of an underlined text says its own line", |before, after| {
+        let says_own = |line: &str, pieces: &[Tspan]| {
+            line != "none"
+                && !line.is_empty()
+                && pieces.iter().all(|t| t.text_decoration.is_some() || t.content.is_empty())
+        };
+        let holds = |e: &Element| match e {
+            Element::Text(t) => says_own(&t.text_decoration, &t.tspans),
+            Element::TextPath(t) => says_own(&t.text_decoration, &t.tspans),
+            _ => false,
+        };
+        any_in(before, &holds) || any_in(after, &holds)
+    }),
+    ("what stands in a scaled element was selected", |before, _| {
+        before.selection.iter().any(|s| {
+            (1..s.path.len()).any(|n| {
+                matches!(before.get_element(&s.path[..n].to_vec()), Some(Element::Live(LiveVariant::Transformed(_))))
+            })
         })
     }),
     ("only pages differ, by less than a millionth", |before, after| {

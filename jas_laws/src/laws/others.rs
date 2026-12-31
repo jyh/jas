@@ -134,7 +134,7 @@ fn strangers(doc: &Document, touched: &[Path], holders: &[Path]) -> Strangers {
         let live = (1..p.len()).map(|n| p[..n].to_vec()).find(|q| matches!(at(q), Some(Element::Live(_))));
         live.unwrap_or(p.clone())
     };
-    let touched: Vec<Path> = touched.iter().filter(|p| at(p).is_some()).map(outermost).collect();
+    let touched: Vec<Path> = touched.iter().map(outermost).filter(|p| at(p).is_some()).collect();
     // An instance goes along with its original, also with one that is lost or comes back.
     let mut followed: HashSet<String> = HashSet::new();
     for p in &touched {
