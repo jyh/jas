@@ -745,13 +745,19 @@ impl Net {
                     let off = |c: &(f64, f64)| ((c.0 - a).abs(), (c.1 - b).abs());
                     let mut order: Vec<(f64, f64)> = found.iter().map(off).collect();
                     order.sort_by(|x, y| y.0.total_cmp(&x.0));
-                    let last = order.into_iter().find(|&(t, v)| {
+                    // What is common to the two up to there: further along `s`
+                    // first, so only one that is further along `u` is asked yet.
+                    let mut common: Vec<(f64, f64)> = Vec::new();
+                    for (t, v) in order {
+                        if common.last().is_some_and(|c| v <= c.1) {
+                            continue;
+                        }
                         let (x, y) = (s.part(a, (a - t).abs()), u.part(b, (b - v).abs()));
-                        along(&x, &y, UNSEEN) && along(&y, &x, UNSEEN)
-                    });
-                    if let Some((t, u)) = last {
-                        found.retain(|c| off(c).0 > t || off(c).1 > u);
+                        if along(&x, &y, UNSEEN) && along(&y, &x, UNSEEN) {
+                            common.push((t, v));
+                        }
                     }
+                    found.retain(|c| !common.iter().any(|m| off(c).0 <= m.0 && off(c).1 <= m.1));
                 }
             }
             let mut kept: Vec<(f64, f64)> = Vec::new();

@@ -237,11 +237,10 @@ impl Side {
         let turns = line.turns(0);
         // One that only stands still for a moment goes on the same way, and one
         // that stands still at an end, as at a corner of the Pen, turns there
-        // only by the rounding of its numbers.
-        let apart = |t: f64, u: f64, r: f64| (line.at(t).0 - line.at(u).0).abs() >= r;
+        // only by the rounding of its numbers: all of it up to the end is a hair.
         match turns[..] {
-            [t, u] if !apart(t, u, 1e-6) => Vec::new(),
-            _ => turns.into_iter().filter(|t| apart(*t, 0.0, HAIR) && apart(*t, 1.0, HAIR)).collect(),
+            [t, u] if (line.at(t).0 - line.at(u).0).abs() < 1e-6 => Vec::new(),
+            _ => turns.into_iter().filter(|t| !line.part(0.0, *t).is_hair() && !line.part(*t, 1.0).is_hair()).collect(),
         }
     }
 
@@ -942,6 +941,9 @@ mod tests {
         // One that does go past its end and back folds once.
         let past = Side::curve((0.0, 0.0), (0.0, 0.0), (30.0, 40.0), (15.0, 20.0));
         assert_eq!(past.folds().len(), 1);
+        // One that turns twice, each time level with its other end.
+        let twice = Side::curve((0.0, 0.0), (300.0, 0.0), (-200.0, 0.0), (100.0, 0.0));
+        assert_eq!(twice.folds().len(), 2);
     }
 
     /// Where halving a curve gives the same curve again, the search ends.

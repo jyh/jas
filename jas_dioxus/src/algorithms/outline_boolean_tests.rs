@@ -923,11 +923,9 @@ fn a_side_that_runs_back_on_itself_is_done_at_once() {
         let got = keeps.map(|(keep, whose)| with_net(&ops, |net| net.region(&|c: &[bool]| keep(c), whose)));
         let took = t.elapsed();
         for ((keep, whose), r) in keeps.iter().zip(&got) {
-            // The checker's own chords are too coarse for the large ones.
-            if far {
-                break;
-            }
             said = said.and(match r {
+                // The checker's own chords are too coarse for the large ones.
+                Some(_) if far => Ok(()),
                 Some(r) => check(&ops, keep, r, *whose, &mut dice),
                 None => Err("no net held together".into()),
             });
