@@ -76,7 +76,7 @@ The panel's menu picks one of five modes. A change of mode changes no colour. Th
 
 All channels and the hex field are derived from the active colour. First each part (0 to 1) is multiplied by 255, rounded and held in 0 to 255; then the whole numbers are converted by the formulas below. In every formula "rounded" means to the nearest whole number, a half upwards.
 
-When the active colour is none, the sliders and the bar are disabled; None, Black, White and the recent colours can be pressed. The fields beside the sliders and the hex field are declared disabled too, but on the page they still take what is typed (WIDGET_EVENTS.md, *Parts of a widget*), and the element then gets that colour.
+When the active colour is none, the sliders and the bar are disabled; None, Black, White and the recent colours can be pressed. The fields beside the sliders are disabled with them. The hex field is declared disabled too, but on the page it still takes what is typed (WIDGET_EVENTS.md, *Parts of a widget*), and the element then gets that colour.
 
 **RGB to HSB.** r, g, b are the parts divided by 255, max and min the largest and smallest, d = max − min.
 - B = 100·max; S = 100·d/max, or 0 when max is 0.
@@ -213,10 +213,10 @@ All three need a selection, a gradient that is really there (`preview_state` fal
 
 ## The Brushes panel
 
-The panel shows the libraries in `open_libraries` like the Swatches panel, as tiles of 48×16, 72×24 or 96×32 px or, in List View, as rows with an icon for the type and the name. Brushes whose type is not in `category_filter` are left out; a type that is switched on again goes to the end of that list. The sizes can be chosen only in Thumbnail View. The pictures are in CANVAS.md, the brushes themselves in STROKES.md.
+The panel shows the libraries in `open_libraries` like the Swatches panel, as tiles of 48×16, 72×24 or 96×32 px or, in List View, as rows with an icon for the type and the name. Brushes whose type is not in `category_filter` are left out; a type that is switched on again goes to the end of that list. The sizes can be chosen only in Thumbnail View. The pictures are in CANVAS.md, the brushes themselves in STROKES.md. When the open libraries hold brushes and all of them are left out, the panel says above the libraries: No brushes match current filter.
 
 **A click on a tile or a row**
-1. selects it as in the Swatches panel. Since brushes go by their slug, **Shift selects only the clicked one**;
+1. selects it as in the Swatches panel. **With Shift, Ctrl or Command held that is all**: the brushes are picked for Delete, Duplicate and the like, and nothing is painted. Shift takes all from the first member of the list to this one in the order in which the panel shows them, so a type that is switched off is passed over; if the first member is not shown, it selects only the clicked one;
 2. makes it the brush for new strokes (`state.stroke_brush` is `library/slug`, overrides null). Selecting an element does not change this key;
 3. gives it to the selection, as one undo step. Which elements take it is in EDITING.md, *Fill and stroke*: paths, lines and polylines, also inside groups; a path without a stroke gets a black one of 1 pt. A brush the library lacks is written all the same.
 
@@ -227,7 +227,7 @@ A double click opens Brush Options for the brush in the library.
 | Brush Libraries | always | opens the submenu of the libraries |
 | Remove Brush Stroke | a selected path has a brush; one inside a selected group does not count | takes brush and overrides from the selection and from new strokes. The stroke stays |
 | Brush Options for Selection | exactly one element is selected, a path with a brush | the dialog edits its own angle, roundness and size |
-| New Brush | something is selected | Brush Options opens empty. **The selection is not used** as the artwork. After OK the new brush is the one that is selected in the panel |
+| New Brush | something is selected | Brush Options opens with plain values and a name (DIALOGS.md). **The selection is not used** as the artwork. After OK the new brush is the one that is selected in the panel |
 | Duplicate, Delete, Brush Options… | brushes are selected in the panel | on the selected library; Options for the first of them. If the brush for new strokes is deleted, new strokes have no brush, in every open document |
 | Select All Unused | always | all brushes of the selected library that no stroke names |
 | Sort by Name | a library is selected | the selection stays |
@@ -257,14 +257,17 @@ What each field writes into the document is in STROKES.md, *What an edit of the 
 | Dash and gap 2, 3 | 0 to 1000 pt, or blank, which clears them |
 | the two arrow scales | at least 1 per cent, no upper limit |
 
-A larger or smaller number is moved to the limit. The Limit and the six lengths are disabled while a brush for new strokes is set, the lengths also while Dashed is off or blank. All seven are typed fields, but on the page a person can still type in them: see WIDGET_EVENTS.md, *Parts of a widget*.
+A larger or smaller number is moved to the limit. The Limit is disabled without a mitre join, the lengths while Dashed is off or blank.
 
 - **Dashed and the lengths.** An edit of any of them first takes over the lengths that are shown, changes one, and writes the whole pattern to every selected leaf. Where the first dash or the first gap is blank, the panel's own length is written; any other blank is no length. *Examples.* One element has 6, 3, 1.5, 3, the other 6, 1.5, 3, 3. The first dash is set to 7: both have 7, 12. One element has dashes and the other none, and Dashed is clicked: both have 12, 12. Clearing dash 2 when three pairs are set leaves only the first pair.
+- **Even Dash** and **Dash-Dot** switch Dashed on and set all six lengths, whatever they were: 12, 12 and four blanks, or 12, 6, 0, 6 and two blanks. The dash of 0 is a dot with round caps and a square with square ones; with butt caps it paints nothing. The caps stay as they are. It is one undo step, and an ordinary pattern afterwards: each length can be changed.
 - **Preserve exact dashes / Align dashes to corners** write only that switch, also without dashes.
 - **Arrowheads** are given to each leaf. **Swap** exchanges start and end with their scales, for each selected leaf; with nothing selected, for new elements and in the panel's stored state.
 - **Scales.** While the link is on, a commit of one is copied to the other, and both are written. Switching the link on copies nothing.
 - **Profile** and **Flip** write width points to lines and paths only. **Reset** sets `uniform` and no flip.
 - **The menu** has the three caps and the three joins, with a tick at the ones shown, and none where the field is blank.
+
+**With a brush.** A brush draws a stroke by itself (STROKES.md, *In which order a stroke is drawn*). While every stroke of the selection is drawn by its brush, all that a brush passes over is disabled: the caps, the joins, the Limit, the alignment, all of the dashes, the arrowheads with their scales, link and alignment, the profile with Flip and Reset, and the caps and joins of the menu. The weight stays, and what the disabled fields show does too. Elements without a stroke do not count. One stroke that is drawn plainly, because it has no brush or one that is not found, leaves everything usable. With nothing selected nothing is disabled by a brush: the brush for new strokes is the paintbrush's alone.
 
 A field with nothing selected changes only the stroke for new elements. When that is none, it stays none, and a colour chosen afterwards makes a plain stroke of 1 pt, whatever weight was typed in between.
 

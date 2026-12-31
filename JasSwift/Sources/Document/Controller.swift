@@ -2902,6 +2902,25 @@ public func selectionEffectiveStrokes(_ doc: Document) -> (strokes: [Stroke?], h
     return (out, hasText)
 }
 
+/// `active_document.selection_drawn_by_brushes` (runtime_contexts.yaml):
+/// something selected has a stroke, and each such stroke is drawn by its brush
+/// from `libs`. A brush passes over all that the Stroke panel sets but the
+/// weight, so the panel disables the rest then. Twin: Rust
+/// `selection_drawn_by_brushes`.
+public func selectionDrawnByBrushes(_ doc: Document, _ libs: [String: Any]) -> Bool {
+    var brushed = false, plain = false
+    for es in doc.selection {
+        doc.tryGetElement(es.path)?.forEachPaintable { leaf in
+            var worn: [Stroke?] = [], text = false
+            collectLeafStrokes(leaf, &worn, &text)
+            guard worn.contains(where: { $0 != nil }) else { return }
+            if case .path(let p) = leaf, let slug = p.strokeBrush,
+               brushDraws(libs, slug, overrides: p.strokeBrushOverrides) { brushed = true } else { plain = true }
+        }
+    }
+    return brushed && !plain
+}
+
 /// The strokes a leaf wears, added to `out`: a text has one for every range
 /// that is not empty.
 private func collectLeafStrokes(_ leaf: Element, _ out: inout [Stroke?], _ hasText: inout Bool) {

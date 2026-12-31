@@ -77,5 +77,39 @@
   "expected_state": {"eyedropper_fill": false, "eyedropper_stroke": true},
   "expected_document": "unchanged",
   "expected_can_undo": false
+ },
+ {
+  "name": "blob_brush_ok_stores_the_variations",
+  "setup_svg": "rect_with_stroke.svg",
+  "actions": [
+   {"open_dialog": {"id": "blob_brush_tool_options"}},
+   {"dialog_event": {"address": {"id": "bbo_size_mode"}, "event": "commit", "value": "random"}},
+   {"dialog_event": {"address": {"id": "bbo_size_min"}, "event": "commit", "value": "40"}},
+   {"dialog_event": {"address": {"id": "bbo_size_max"}, "event": "commit", "value": "160"}},
+   {"dialog_event": {"address": {"id": "bbo_angle_mode"}, "event": "commit", "value": "rotation"}},
+   {"dialog_event": {"address": {"action": "blob_brush_tool_options_confirm", "label": "OK"}, "event": "click"}}
+  ],
+  "expected_dialog": null,
+  "expected_state": {"blob_brush_size_variation_mode": "random", "blob_brush_size_variation_min": 40, "blob_brush_size_variation_max": 160, "blob_brush_angle_variation_mode": "rotation", "blob_brush_roundness_variation_mode": "fixed"},
+  "expected_document": "unchanged",
+  "expected_can_undo": false
+ },
+ {
+  "name": "blob_brush_opens_with_the_variations_it_stored_and_reset_takes_them_away",
+  "setup_svg": "rect_with_stroke.svg",
+  "actions": [
+   {"open_dialog": {"id": "blob_brush_tool_options"}},
+   {"dialog_event": {"address": {"id": "bbo_size_mode"}, "event": "commit", "value": "random"}},
+   {"dialog_event": {"address": {"id": "bbo_size_min"}, "event": "commit", "value": "40"}},
+   {"dialog_event": {"address": {"id": "bbo_size_max"}, "event": "commit", "value": "160"}},
+   {"dialog_event": {"address": {"id": "bbo_angle_mode"}, "event": "commit", "value": "rotation"}},
+   {"dialog_event": {"address": {"action": "blob_brush_tool_options_confirm", "label": "OK"}, "event": "click"}},
+   {"open_dialog": {"id": "blob_brush_tool_options"}},
+   {"dialog_event": {"address": {"action": "blob_brush_tool_options_reset"}, "event": "click"}}
+  ],
+  "expected_dialog": {"id": "blob_brush_tool_options", "state": {"size_variation_mode": "fixed", "size_variation_min": null, "size_variation_max": null, "angle_variation_mode": "fixed", "roundness_variation_mode": "fixed"}},
+  "expected_state": {"blob_brush_size_variation_mode": "random", "blob_brush_size_variation_min": 40, "blob_brush_angle_variation_mode": "rotation"},
+  "expected_document": "unchanged",
+  "expected_can_undo": false
  }
 ]

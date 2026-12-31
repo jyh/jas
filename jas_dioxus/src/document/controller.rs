@@ -3479,6 +3479,27 @@ pub fn selection_effective_strokes(doc: &Document) -> (Vec<Option<Stroke>>, bool
     (out, has_text)
 }
 
+/// `active_document.selection_drawn_by_brushes` (runtime_contexts.yaml):
+/// something selected has a stroke, and each such stroke is drawn by its brush
+/// from `libs`. A brush passes over all that the Stroke panel sets but the
+/// weight, so the panel disables the rest then.
+pub fn selection_drawn_by_brushes(doc: &Document, libs: &serde_json::Value) -> bool {
+    let (mut brushed, mut plain) = (false, false);
+    for elem in doc.selection.iter().filter_map(|es| doc.get_element(&es.path)) {
+        crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
+            let (mut worn, mut text) = (Vec::new(), false);
+            collect_leaf(leaf, &mut worn, &mut text);
+            if worn.iter().all(Option::is_none) {
+                return;
+            }
+            let drawn = matches!(leaf, Element::Path(p) if p.stroke_brush.as_deref().is_some_and(|slug|
+                crate::algorithms::brush_json::brush_draws(libs, slug, p.stroke_brush_overrides.as_deref())));
+            if drawn { brushed = true } else { plain = true }
+        });
+    }
+    brushed && !plain
+}
+
 /// The strokes one painted leaf wears, added to `out`: a text has one for every
 /// range that is not empty.
 fn collect_leaf(leaf: &Element, out: &mut Vec<Option<Stroke>>, has_text: &mut bool) {

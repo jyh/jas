@@ -13,6 +13,18 @@ private struct PickerEntry: Identifiable {
     /// A divider between groups (SCHEMA.md `options`): drawn as a rule,
     /// never a pickable value.
     var isDivider: Bool = false
+    /// Shown grey; the commit parse takes it no more than a divider.
+    var disabled: Bool = false
+}
+
+private extension View {
+    /// An option of a menu that cannot be picked. macOS 13 has no way to grey
+    /// one: there a pick of it is refused by the commit and the menu shows the
+    /// old choice again.
+    @ViewBuilder
+    func optionDisabled(_ off: Bool) -> some View {
+        if #available(macOS 14, *) { selectionDisabled(off) } else { self }
+    }
 }
 
 /// A literal `options` list as picker entries, read by
@@ -23,7 +35,7 @@ private func pickerEntries(_ options: Any?) -> [PickerEntry] {
         row.isDivider
             ? PickerEntry(id: i, val: "", displayLabel: "", isDivider: true)
             : PickerEntry(id: i, val: row.value.map { WidgetEvent.optionText($0) } ?? "",
-                          displayLabel: row.label)
+                          displayLabel: row.label, disabled: row.disabled)
     }
 }
 
@@ -3158,7 +3170,7 @@ struct YamlElementView: View {
                 if e.isDivider {
                     Divider()
                 } else {
-                    SwiftUI.Text(e.displayLabel).tag(e.val)
+                    SwiftUI.Text(e.displayLabel).tag(e.val).optionDisabled(e.disabled)
                 }
             }
         }

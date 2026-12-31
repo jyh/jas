@@ -4708,7 +4708,7 @@ actions:
 
   blob_brush_tool_options_confirm:
     description: >
-      Commit the Blob Brush Tool Options dialog. Writes the six
+      Commit the Blob Brush Tool Options dialog. Writes its
       per-document options to state.blob_brush_* and closes the
       dialog. See BLOB_BRUSH_TOOL.md §Tool options.
     category: brushes
@@ -4717,16 +4717,34 @@ actions:
       keep_selected: { type: bool }
       merge_only_with_selection: { type: bool }
       size: { type: number }
+      size_variation_mode: { type: string }
+      size_variation_min: { type: number, optional: True }
+      size_variation_max: { type: number, optional: True }
       angle: { type: number }
+      angle_variation_mode: { type: string }
+      angle_variation_min: { type: number, optional: True }
+      angle_variation_max: { type: number, optional: True }
       roundness: { type: number }
+      roundness_variation_mode: { type: string }
+      roundness_variation_min: { type: number, optional: True }
+      roundness_variation_max: { type: number, optional: True }
     effects:
       - set:
           blob_brush_fidelity: "param.fidelity"
           blob_brush_keep_selected: "param.keep_selected"
           blob_brush_merge_only_with_selection: "param.merge_only_with_selection"
           blob_brush_size: "param.size"
+          blob_brush_size_variation_mode: "param.size_variation_mode"
+          blob_brush_size_variation_min: "param.size_variation_min"
+          blob_brush_size_variation_max: "param.size_variation_max"
           blob_brush_angle: "param.angle"
+          blob_brush_angle_variation_mode: "param.angle_variation_mode"
+          blob_brush_angle_variation_min: "param.angle_variation_min"
+          blob_brush_angle_variation_max: "param.angle_variation_max"
           blob_brush_roundness: "param.roundness"
+          blob_brush_roundness_variation_mode: "param.roundness_variation_mode"
+          blob_brush_roundness_variation_min: "param.roundness_variation_min"
+          blob_brush_roundness_variation_max: "param.roundness_variation_max"
       - close_dialog: None
 
   blob_brush_tool_options_reset:
@@ -4743,8 +4761,17 @@ actions:
           dialog.keep_selected: false
           dialog.merge_only_with_selection: false
           dialog.size: 10
+          dialog.size_variation_mode: '"fixed"'
+          dialog.size_variation_min: null
+          dialog.size_variation_max: null
           dialog.angle: 0
+          dialog.angle_variation_mode: '"fixed"'
+          dialog.angle_variation_min: null
+          dialog.angle_variation_max: null
           dialog.roundness: 100
+          dialog.roundness_variation_mode: '"fixed"'
+          dialog.roundness_variation_min: null
+          dialog.roundness_variation_max: null
 
   eyedropper_tool_options_confirm:
     description: >

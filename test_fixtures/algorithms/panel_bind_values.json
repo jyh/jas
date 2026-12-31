@@ -2713,6 +2713,16 @@
       {
         "path": [
           1,
+          1
+        ],
+        "id": "stk_cap_butt",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
           2
         ],
         "id": "stk_cap_round",
@@ -2723,12 +2733,32 @@
       {
         "path": [
           1,
+          2
+        ],
+        "id": "stk_cap_round",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          1,
           3
         ],
         "id": "stk_cap_square",
         "key": "bind.checked",
         "type": "bool",
         "value": "false"
+      },
+      {
+        "path": [
+          1,
+          3
+        ],
+        "id": "stk_cap_square",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2743,6 +2773,16 @@
       {
         "path": [
           2,
+          1
+        ],
+        "id": "stk_join_miter",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
           2
         ],
         "id": "stk_join_round",
@@ -2753,12 +2793,32 @@
       {
         "path": [
           2,
+          2
+        ],
+        "id": "stk_join_round",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          2,
           3
         ],
         "id": "stk_join_bevel",
         "key": "bind.checked",
         "type": "bool",
         "value": "true"
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "id": "stk_join_bevel",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2793,6 +2853,16 @@
       {
         "path": [
           3,
+          1
+        ],
+        "id": "stk_align_stroke_center",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
           2
         ],
         "id": "stk_align_stroke_inside",
@@ -2803,12 +2873,32 @@
       {
         "path": [
           3,
+          2
+        ],
+        "id": "stk_align_stroke_inside",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          3,
           3
         ],
         "id": "stk_align_stroke_outside",
         "key": "bind.checked",
         "type": "bool",
         "value": "false"
+      },
+      {
+        "path": [
+          3,
+          3
+        ],
+        "id": "stk_align_stroke_outside",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2823,12 +2913,32 @@
       {
         "path": [
           4,
+          0
+        ],
+        "id": "stk_dashed",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
           1
         ],
         "id": "stk_dash_preserve",
         "key": "bind.checked",
         "type": "bool",
         "value": "true"
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "id": "stk_dash_preserve",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2842,14 +2952,44 @@
       },
       {
         "path": [
+          4,
+          2
+        ],
+        "id": "stk_dash_align_anchors",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          3
+        ],
+        "id": "stk_even_dash",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          4,
+          4
+        ],
+        "id": "stk_dash_dot",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
           5,
           0,
           0
         ],
         "id": "stk_dash_1",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2870,8 +3010,8 @@
         ],
         "id": "stk_gap_1",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2892,8 +3032,8 @@
         ],
         "id": "stk_dash_2",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2914,8 +3054,8 @@
         ],
         "id": "stk_gap_2",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2936,8 +3076,8 @@
         ],
         "id": "stk_dash_3",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2958,8 +3098,8 @@
         ],
         "id": "stk_gap_3",
         "key": "bind.disabled",
-        "type": "bool",
-        "value": "false"
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2978,9 +3118,29 @@
           1
         ],
         "id": "stk_start_arrowhead",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          6,
+          1
+        ],
+        "id": "stk_start_arrowhead",
         "key": "bind.value",
         "type": "string",
         "value": "none"
+      },
+      {
+        "path": [
+          6,
+          2
+        ],
+        "id": "stk_end_arrowhead",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -2994,6 +3154,26 @@
       },
       {
         "path": [
+          6,
+          3
+        ],
+        "id": "stk_swap_arrowheads",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          7,
+          1
+        ],
+        "id": "stk_start_arrowhead_scale",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
           7,
           1
         ],
@@ -3001,6 +3181,16 @@
         "key": "bind.value",
         "type": "number",
         "value": "100"
+      },
+      {
+        "path": [
+          7,
+          2
+        ],
+        "id": "stk_end_arrowhead_scale",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -3024,6 +3214,16 @@
       },
       {
         "path": [
+          7,
+          3
+        ],
+        "id": "stk_link_arrowhead_scale",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
           8,
           1
         ],
@@ -3035,12 +3235,42 @@
       {
         "path": [
           8,
+          1
+        ],
+        "id": "stk_arrow_tip_at_end",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          8,
           2
         ],
         "id": "stk_arrow_center_at_end",
         "key": "bind.checked",
         "type": "bool",
         "value": "false"
+      },
+      {
+        "path": [
+          8,
+          2
+        ],
+        "id": "stk_arrow_center_at_end",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          9,
+          1
+        ],
+        "id": "stk_profile",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       },
       {
         "path": [
@@ -3061,6 +3291,26 @@
         "key": "bind.checked",
         "type": "bool",
         "value": "false"
+      },
+      {
+        "path": [
+          9,
+          2
+        ],
+        "id": "stk_flip_profile",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          9,
+          3
+        ],
+        "id": "stk_reset_profile",
+        "key": "bind.disabled",
+        "type": "null",
+        "value": ""
       }
     ]
   },

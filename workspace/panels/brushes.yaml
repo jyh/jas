@@ -94,9 +94,7 @@ menu:
     params: { mode: create }
     enabled_when: "active_document.has_selection"
     description: >
-      Open the Brush Options dialog in create mode with the
-      canvas selection's geometry pre-filled as the new brush's
-      artwork. OK appends a new brush to the selected library.
+      Open the Brush Options dialog in create mode. OK appends a new brush to the selected library.
   - label: "Duplicate Brush"
     action: duplicate_brush
     enabled_when: "panel.selected_brushes.length > 0"
@@ -240,6 +238,14 @@ content:
   style: { padding: 4, gap: 6 }
   children:
 
+    # Every brush of the open libraries is of a type that is switched off.
+    - id: bp_none_shown
+      type: text
+      content: "No brushes match current filter"
+      style: { font_size: 11, padding: "4 2", color: "{{theme.colors.text_dim}}" }
+      bind:
+        visible: "any(panel.open_libraries, fun lib -> any(data.brush_libraries[lib.id].brushes, fun b -> true)) and not any(panel.open_libraries, fun lib -> any(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)))"
+
     # -- Row 1: Brush tiles area --
     - id: bp_brush_tiles
       type: container
@@ -252,7 +258,8 @@ content:
         controlled by panel.thumbnail_size / panel.view_mode.
 
         Single-click a tile to select it, set state.stroke_brush, and
-        apply jas:stroke-brush to the canvas selection. Double-click
+        apply jas:stroke-brush to the canvas selection. With Shift, Ctrl or
+        Command held a click only selects. Double-click
         opens Brush Options in library_edit mode.
       style: { flex: 1, overflow_y: auto }
       foreach:
@@ -321,6 +328,12 @@ content:
                         scope: selected_library
                         scope_value: "lib.id"
                         mode: auto
+                        # What Shift runs along: the slugs as they are shown.
+                        order: "map(filter(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)), fun b -> b.slug)"
+                # A click with Shift, Ctrl or Command only picks brushes.
+                - event: click
+                  condition: "not (event.shift or event.ctrl or event.meta)"
+                  effects:
                     # Value-form law (see actions.yaml apply_brush_to_selection):
                     # a set: value is a PURE EXPRESSION, not a {{}} template, so
                     # the primed brush id is composed by concatenation.
@@ -373,6 +386,12 @@ content:
                         scope: selected_library
                         scope_value: "lib.id"
                         mode: auto
+                        # What Shift runs along: the slugs as they are shown.
+                        order: "map(filter(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)), fun b -> b.slug)"
+                # A click with Shift, Ctrl or Command only picks brushes.
+                - event: click
+                  condition: "not (event.shift or event.ctrl or event.meta)"
+                  effects:
                     # Value-form law (see actions.yaml apply_brush_to_selection):
                     # a set: value is a PURE EXPRESSION, not a {{}} template, so
                     # the primed brush id is composed by concatenation.

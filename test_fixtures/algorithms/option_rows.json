@@ -8,6 +8,7 @@
     "rows: one per offered item, in order. An option row is",
     "{kind: option, value: <the declared value, JSON-typed>, label: <string>}",
     "plus `glyph` when the item declares one; a divider row is {kind: separator}.",
+    "plus `disabled: true` when it is offered but grey.",
     "A bare item's label is its value's text as the reference's str() writes it.",
     "",
     "commits: `parse_commit` on a `select` carrying these options:",
@@ -339,6 +340,46 @@
         },
         {
           "text": "",
+          "accepted": false,
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "a_disabled_option_is_shown_and_refused",
+      "options": [
+        {
+          "value": "fixed",
+          "label": "Fixed",
+          "disabled": false
+        },
+        {
+          "value": "rotation",
+          "label": "Rotation",
+          "disabled": true
+        }
+      ],
+      "rows": [
+        {
+          "kind": "option",
+          "value": "fixed",
+          "label": "Fixed"
+        },
+        {
+          "kind": "option",
+          "value": "rotation",
+          "label": "Rotation",
+          "disabled": true
+        }
+      ],
+      "commits": [
+        {
+          "text": "fixed",
+          "accepted": true,
+          "value": "fixed"
+        },
+        {
+          "text": "rotation",
           "accepted": false,
           "value": null
         }

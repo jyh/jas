@@ -39,7 +39,8 @@ description: >
   lands) and align-to-anchors (per-segment dash/gap lengths flex
   slightly so a dash is centered on every anchor, and a full dash sits
   at each open path end). The full algorithm and persistence model
-  are documented in DASH_ALIGN.md.
+  are documented in DASH_ALIGN.md. Two more buttons turn dashing on with
+  set lengths: an even dash and a dash-dot.
 
   Row 6 — Dash/gap pattern. Six numeric inputs arranged as three
   dash/gap pairs. Pair 1 defaults to 12pt/12pt. Pairs 2 and 3 default
@@ -78,6 +79,10 @@ description: >
   endpoint; the body extends inward along the path) and center-at-end
   (the arrowhead center sits at the path endpoint; the tip extends
   beyond). Default is tip-at-end.
+
+  While every stroke of the selection is drawn by its brush, all that a
+  brush passes over is disabled: everything here but the weight
+  (specification/PANELS.md, The Stroke panel, With a brush).
 
   Row 10 — Profile. A dropdown selecting a variable-width stroke
   profile, plus flip and reset buttons. Profiles: uniform (constant
@@ -254,27 +259,33 @@ menu:
     action: set_stroke_cap
     params: { cap: butt }
     checked_when: 'panel.cap == "butt"'
+    enabled_when: 'not active_document.selection_drawn_by_brushes'
   - label: "Round Cap"
     action: set_stroke_cap
     params: { cap: round }
     checked_when: 'panel.cap == "round"'
+    enabled_when: 'not active_document.selection_drawn_by_brushes'
   - label: "Square Cap"
     action: set_stroke_cap
     params: { cap: square }
     checked_when: 'panel.cap == "square"'
+    enabled_when: 'not active_document.selection_drawn_by_brushes'
   - separator
   - label: "Miter Join"
     action: set_stroke_join
     params: { join: miter }
     checked_when: 'panel.join == "miter"'
+    enabled_when: 'not active_document.selection_drawn_by_brushes'
   - label: "Round Join"
     action: set_stroke_join
     params: { join: round }
     checked_when: 'panel.join == "round"'
+    enabled_when: 'not active_document.selection_drawn_by_brushes'
   - label: "Bevel Join"
     action: set_stroke_join
     params: { join: bevel }
     checked_when: 'panel.join == "bevel"'
+    enabled_when: 'not active_document.selection_drawn_by_brushes'
   - separator
   - label: "Close Stroke"
     action: close_panel
@@ -325,6 +336,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.cap == "butt"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -338,6 +350,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.cap == "round"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -351,6 +364,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.cap == "square"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -373,6 +387,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.join == "miter"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -386,6 +401,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.join == "round"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -399,6 +415,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.join == "bevel"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -419,7 +436,7 @@ content:
           style: { width: 40 }
           bind:
             value: "panel.miter_limit"
-            disabled: 'panel.join != "miter" or state.stroke_brush != null'
+            disabled: 'panel.join != "miter" or active_document.selection_drawn_by_brushes'
 
     # ── Align Stroke ───────────────────────────────────────
     - type: container
@@ -437,6 +454,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.align_stroke == "center"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -452,6 +470,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.align_stroke == "inside"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -467,6 +486,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.align_stroke == "outside"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -485,6 +505,7 @@ content:
           label: "Dashed Line"
           bind:
             checked: "panel.dashed"
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -504,6 +525,7 @@ content:
           style: { size: 16 }
           bind:
             checked: "not panel.dash_align_anchors"
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -521,11 +543,71 @@ content:
           style: { size: 16 }
           bind:
             checked: "panel.dash_align_anchors"
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
                 - set_panel_state: { key: dash_align_anchors, value: true }
                 - set: { stroke_dash_align_anchors: true }
+        - id: stk_even_dash
+          type: icon_button
+          icon: dash_even
+          summary: "Even Dash"
+          description: >
+            Turn dashing on with one pair, 12 and 12. The other two pairs are
+            cleared.
+          style: { size: 16 }
+          bind:
+            disabled: "active_document.selection_drawn_by_brushes"
+          behavior:
+            - event: click
+              effects:
+                - snapshot
+                - set_panel_state: { key: dashed, value: true }
+                - set_panel_state: { key: dash_1, value: 12 }
+                - set_panel_state: { key: gap_1, value: 12 }
+                - set_panel_state: { key: dash_2, value: null }
+                - set_panel_state: { key: gap_2, value: null }
+                - set_panel_state: { key: dash_3, value: null }
+                - set_panel_state: { key: gap_3, value: null }
+                - set:
+                    stroke_dashed: true
+                    stroke_dash_1: 12
+                    stroke_gap_1: 12
+                    stroke_dash_2: null
+                    stroke_gap_2: null
+                    stroke_dash_3: null
+                    stroke_gap_3: null
+        - id: stk_dash_dot
+          type: icon_button
+          icon: dash_dot
+          summary: "Dash-Dot"
+          description: >
+            Turn dashing on with a dash of 12 and one of 0, a gap of 6 after
+            each. The dash of 0 is a dot with round caps. The third pair is
+            cleared.
+          style: { size: 16 }
+          bind:
+            disabled: "active_document.selection_drawn_by_brushes"
+          behavior:
+            - event: click
+              effects:
+                - snapshot
+                - set_panel_state: { key: dashed, value: true }
+                - set_panel_state: { key: dash_1, value: 12 }
+                - set_panel_state: { key: gap_1, value: 6 }
+                - set_panel_state: { key: dash_2, value: 0 }
+                - set_panel_state: { key: gap_2, value: 6 }
+                - set_panel_state: { key: dash_3, value: null }
+                - set_panel_state: { key: gap_3, value: null }
+                - set:
+                    stroke_dashed: true
+                    stroke_dash_1: 12
+                    stroke_gap_1: 6
+                    stroke_dash_2: 0
+                    stroke_gap_2: 6
+                    stroke_dash_3: null
+                    stroke_gap_3: null
 
     # ── Dash / Gap pattern ─────────────────────────────────
     - type: container
@@ -550,7 +632,7 @@ content:
               style: { width: "100%" }
               bind:
                 value: "panel.dash_1"
-                disabled: "not panel.dashed or state.stroke_brush != null"
+                disabled: "not panel.dashed or active_document.selection_drawn_by_brushes"
             - type: text
               content: "dash"
               style: { font_size: 9, text_align: center, color: "{{theme.colors.text}}" }
@@ -568,7 +650,7 @@ content:
               style: { width: "100%" }
               bind:
                 value: "panel.gap_1"
-                disabled: "not panel.dashed or state.stroke_brush != null"
+                disabled: "not panel.dashed or active_document.selection_drawn_by_brushes"
             - type: text
               content: "gap"
               style: { font_size: 9, text_align: center, color: "{{theme.colors.text}}" }
@@ -587,7 +669,7 @@ content:
               style: { width: "100%" }
               bind:
                 value: "panel.dash_2"
-                disabled: "not panel.dashed or state.stroke_brush != null"
+                disabled: "not panel.dashed or active_document.selection_drawn_by_brushes"
             - type: text
               content: "dash"
               style: { font_size: 9, text_align: center, color: "{{theme.colors.text}}" }
@@ -606,7 +688,7 @@ content:
               style: { width: "100%" }
               bind:
                 value: "panel.gap_2"
-                disabled: "not panel.dashed or state.stroke_brush != null"
+                disabled: "not panel.dashed or active_document.selection_drawn_by_brushes"
             - type: text
               content: "gap"
               style: { font_size: 9, text_align: center, color: "{{theme.colors.text}}" }
@@ -625,7 +707,7 @@ content:
               style: { width: "100%" }
               bind:
                 value: "panel.dash_3"
-                disabled: "not panel.dashed or state.stroke_brush != null"
+                disabled: "not panel.dashed or active_document.selection_drawn_by_brushes"
             - type: text
               content: "dash"
               style: { font_size: 9, text_align: center, color: "{{theme.colors.text}}" }
@@ -644,7 +726,7 @@ content:
               style: { width: "100%" }
               bind:
                 value: "panel.gap_3"
-                disabled: "not panel.dashed or state.stroke_brush != null"
+                disabled: "not panel.dashed or active_document.selection_drawn_by_brushes"
             - type: text
               content: "gap"
               style: { font_size: 9, text_align: center, color: "{{theme.colors.text}}" }
@@ -684,6 +766,7 @@ content:
             - { value: slash, label: "Slash" }
           bind:
             value: "panel.start_arrowhead"
+            disabled: "active_document.selection_drawn_by_brushes"
         - id: stk_end_arrowhead
           type: select
           summary: "End arrowhead"
@@ -709,6 +792,7 @@ content:
             - { value: slash, label: "Slash" }
           bind:
             value: "panel.end_arrowhead"
+            disabled: "active_document.selection_drawn_by_brushes"
         - id: stk_swap_arrowheads
           type: icon_button
           icon: swap
@@ -718,6 +802,8 @@ content:
             selected stroke its own two, or with nothing selected those of
             the next line.
           style: { size: 16, min_width: 16 }
+          bind:
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               action: swap_arrowheads
@@ -754,6 +840,7 @@ content:
             - { value: 400, label: "400%" }
           bind:
             value: "panel.start_arrowhead_scale"
+            disabled: "active_document.selection_drawn_by_brushes"
           # Linked-scale mirror (Row 8). On commit, when the chain is
           # active, write this scale onto the OTHER scale in both scopes:
           # the panel field (drives the end widget) and the global state
@@ -794,6 +881,7 @@ content:
             - { value: 400, label: "400%" }
           bind:
             value: "panel.end_arrowhead_scale"
+            disabled: "active_document.selection_drawn_by_brushes"
           # Linked-scale mirror (Row 8) — the symmetric partner of the
           # start combo above: on commit, when the chain is active, copy
           # this scale onto the start scale in both scopes.
@@ -815,6 +903,7 @@ content:
           style: { size: 16, min_width: 16 }
           bind:
             checked: "panel.link_arrowhead_scale"
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -839,6 +928,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.arrow_align == "tip_at_end"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -854,6 +944,7 @@ content:
           style: { size: 20 }
           bind:
             checked: 'panel.arrow_align == "center_at_end"'
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -884,6 +975,7 @@ content:
             - { value: pinch, label: "Pinch" }
           bind:
             value: "panel.profile"
+            disabled: "active_document.selection_drawn_by_brushes"
         - id: stk_flip_profile
           type: icon_button
           icon: flip_horizontal
@@ -895,6 +987,7 @@ content:
           style: { size: 16 }
           bind:
             checked: "panel.profile_flipped"
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
@@ -906,6 +999,8 @@ content:
           summary: "Reset profile"
           description: "Reset the stroke profile to uniform and clear the flipped state."
           style: { size: 16 }
+          bind:
+            disabled: "active_document.selection_drawn_by_brushes"
           behavior:
             - event: click
               effects:
