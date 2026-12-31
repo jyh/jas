@@ -2011,7 +2011,7 @@ private func spelledMultiplier(_ v: Double) -> String {
 
 /// What `test_fixtures/svg_save/what_comes_back.json` says of each file: it opens
 /// as that document, is saved as itself, and leaves nothing out.
-@MainActor @Test func aSavedFileOpensAsWhatWasSaved() throws {
+@Test @MainActor func aSavedFileOpensAsWhatWasSaved() throws {
     let url = URL(fileURLWithPath: #file)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
