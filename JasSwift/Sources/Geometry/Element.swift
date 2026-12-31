@@ -1399,8 +1399,8 @@ public func resolvedGeometricBounds(_ elem: Element, _ resolver: ElementResolver
 /// and all. A `TransformedElem` resolves its child's box and maps it through
 /// `childToWrapper` so non-polygon children such as `Text` and `Line` keep
 /// their bounds under a scale wrapper. A recorded or generated shape answers
-/// with its resolved rings under EITHER leaf choice, because evaluated rings
-/// carry no stroke: a bounded, stated shortfall.
+/// with its outline under EITHER leaf choice, because an outline
+/// carries no stroke: a bounded, stated shortfall.
 public func resolvedBoundsWith(_ elem: Element,
                                _ resolver: ElementResolver,
                                _ leaf: (Element) -> BBox) -> BBox? {
@@ -1411,8 +1411,8 @@ public func resolvedBoundsWith(_ elem: Element,
     if case .live(.transformed(let t)) = elem {
         return resolvedBoundsWith(t.child, resolver, leaf).map { aabbThrough($0, t.childToWrapper) }
     }
-    if let rings = resolvedRings(elem, resolver) {
-        return ringsBBox(rings)
+    if let outline = resolvedOutline(elem, resolver) {
+        return outlineBBox(outline)
     }
     switch elem {
     case .group(let g): return resolvedChildrenBounds(g.children, resolver, leaf)
@@ -2794,18 +2794,13 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
             guard let b = paintedBox(t.child, resolver) else { return nil }
             inner = mapped(b, t.matrix)
         } else {
-            guard let (child, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return (0, 0, 0, 0) }
+            guard let (child, within) = drawnKept(t, resolver) else { return (0, 0, 0, 0) }
             guard let b = paintedBox(child, within) else { return nil }
             inner = b
         }
     case .live(.compoundShape(let cs)):
         var visiting = VisitSet()
-        let rings = cs.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
-        if rings.isEmpty {
-            inner = (0, 0, 0, 0)
-        } else {
-            inner = round(boundsOfPolygonSet(rings), strokeReach(cs.stroke, 0))
-        }
+        inner = outlineBBox(cs.evaluateWith(resolver, &visiting)).map { round($0, strokeReach(cs.stroke, 0)) } ?? (0, 0, 0, 0)
     case .live: return nil
     case .text(let t):
         func moved(_ shift: String, _ rest: [String]) -> Bool { !["", "super", "sub"].contains(shift) || rest.contains { !$0.isEmpty } }

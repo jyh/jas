@@ -287,12 +287,9 @@ func wearing(_ worn: TransformedElem, _ elem: Element, transform: Transform?) ->
 /// coordinates, standing where the operation did, and the resolver to draw it
 /// under. A live copy's original is mapped in the copy's place, and a shape that
 /// is its own outline is that outline. nil for a copy with no original.
-func drawnKept(_ t: TransformedElem, precision: Double, _ resolver: ElementResolver) -> (Element, ElementResolver)? {
-    func outline(_ rings: BoolPolygonSet, _ fill: Fill?, _ stroke: Stroke?) -> (Element, ElementResolver) {
-        let d: [PathCommand] = rings.filter { $0.count >= 2 }.flatMap { ring in
-            [.moveTo(ring[0].0, ring[0].1)] + ring.dropFirst().map { .lineTo($0.0, $0.1) } + [.closePath]
-        }
-        let shape = Element.path(Path(d: d, fill: fill, stroke: stroke, fillRule: FillRule(boolResultFillRule)))
+func drawnKept(_ t: TransformedElem, _ resolver: ElementResolver) -> (Element, ElementResolver)? {
+    func outline(_ shown: Outline, _ fill: Fill?, _ stroke: Stroke?) -> (Element, ElementResolver) {
+        let shape = Element.path(Path(d: shown.toPath(), fill: fill, stroke: stroke, fillRule: FillRule(boolResultFillRule)))
         return (mapGeometry(grouped(shape, asLookedBy: t.child, t.child.transform), t.matrix, 1), resolver)
     }
     var visiting = VisitSet()
@@ -302,9 +299,9 @@ func drawnKept(_ t: TransformedElem, precision: Double, _ resolver: ElementResol
         let there = grouped(original, asLookedBy: t.child, copy.transform)
         return (mapGeometry(there, t.matrix, 1), Within(outside: resolver, original: copy.target))
     case .live(.recorded(let r)):
-        return outline(r.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting), r.fill, r.stroke)
+        return outline(r.evaluateWith(resolver, &visiting), r.fill, r.stroke)
     case .live(.generated(let g)):
-        return outline(g.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting), g.fill, g.stroke)
+        return outline(g.evaluateWith(resolver, &visiting), g.fill, g.stroke)
     default:
         return (mapGeometry(t.child, t.matrix, 1), resolver)
     }

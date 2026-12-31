@@ -1008,7 +1008,9 @@ public enum LayersPanel {
         // joins the txn the `snapshot` effect already opened and the runEffects
         // owner commits it. Mirrors the other apps' compound-shape verb.
         let makeCompoundShapeHandler: PlatformEffect = { _, _, _ in
-            controller.makeCompoundShape()
+            if let told = controller.makeCompoundShape() {
+                openToolDialog((id: "boolean_left_out_notice", params: told.params), model: model)
+            }
             return nil
         }
 

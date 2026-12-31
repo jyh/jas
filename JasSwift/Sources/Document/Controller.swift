@@ -5,328 +5,6 @@ import Foundation
 /// The Controller provides mutation operations on the Model's document.
 /// Since Document is immutable (a struct), mutations produce a new
 /// Document that replaces the old one in the Model.
-
-// MARK: - Boolean-result common properties (EDIT_SEMANTICS_FREEZE.md §3.3/§3.6)
-
-/// The non-paint fields a boolean result wears — the Swift stand-in for Rust's
-/// `CommonProps`, which this port has no shared carrier for (§3.5's cross-port
-/// field-vocabulary note). Defaults are exactly `CommonProps::default()` /
-/// `Polygon.init`'s, so "falls to the documented default" is one shape here and
-/// there.
-///
-/// `toolOrigin` is carried but only REPRESENTABLE on a Path result: in Rust it
-/// lives on `CommonProps` for all eleven kinds, in Swift it is a stored
-/// property of `Path` alone. The single-ring (Polygon) arm therefore cannot
-/// hold a unanimous marker. That is the scheduled vocabulary divergence §3.5
-/// names, not something `applyDestructiveBoolean` can fix from the inside.
-struct BooleanCommon {
-    var name: String? = nil
-    var id: String? = nil
-    var opacity: Double = 1.0
-    var transform: Transform? = nil
-    var locked: Bool = false
-    var visibility: Visibility = .preview
-    var blendMode: BlendMode = .normal
-    var mask: Mask? = nil
-    var toolOrigin: String? = nil
-
-    /// The 1→1 survivor arms (SUBTRACT_FRONT / SUBTRACT_BACK / CROP / TRIM, and
-    /// DIVIDE's designated operand): full Theseus preservation, §3.1. Rust's
-    /// twin is `survivor.common().clone()`.
-    ///
-    /// TWO ELEMENTS, because a container operand is two things at once: [e] is
-    /// what the operand SPEAKS WITH (`booleanPaintSource` — its first paintable
-    /// leaf, or itself when it is one) and [operand] is the SELECTED element
-    /// this edit destroys. They are the same element for a leaf operand.
-    /// `opacity` is the one field that reads [operand] rather than [e], because
-    /// it is the one field a container really carries — see
-    /// `booleanComposedOpacity`.
-    ///
-    /// [operand] has NO DEFAULT deliberately. Swift rebuilds field by field, so
-    /// a defaulted parameter would have let every existing call site keep the
-    /// old, uncomposed answer in silence — the copy-site omission class this
-    /// port keeps paying for. Required, and the compiler enumerates the sites.
-    init(preserving e: Element, operand: Element) {
-        name = e.name
-        id = e.id
-        opacity = booleanComposedOpacity(operand)
-        transform = e.transform
-        locked = e.isLocked
-        visibility = e.visibility
-        blendMode = e.blendMode
-        mask = e.mask
-        toolOrigin = booleanToolOrigin(e)
-    }
-
-    init() {}
-
-    /// The `BooleanCommon` a 1 -> 1 SURVIVOR wears. Twin of Rust's
-    /// `source_common`, and the reason it is a separate initializer from
-    /// `init(preserving:operand:)`: a survivor that is a CONTAINER holds N
-    /// members, and one of them is not entitled to speak for the rest.
-    ///
-    /// This port used to pass `booleanPaintSource(survivor)` here -- the first
-    /// paintable leaf -- so subtract-front over a two-member group carried the
-    /// FIRST member's name and id onto the product while Rust, merging over all
-    /// leaves, killed both. With a one-member wrapper the two agree exactly,
-    /// which is why the corpus never saw it.
-    ///
-    /// `mode` stays the CONTAINER's own: blend mode is still OPEN
-    /// (BOOLEAN.md), and until it is ruled the product keeps what the container
-    /// wore. `opacity` composes down the container chain (RULED 2026-07-31).
-    init(survivor: Element) {
-        let leaves = booleanOperandLeaves(survivor)
-        switch leaves.count {
-        case 0:
-            // An empty container reaches no leaf and has no member to speak
-            // for it, so it speaks for itself.
-            self.init(preserving: survivor, operand: survivor)
-        case 1:
-            self.init(preserving: leaves[0], operand: survivor)
-        default:
-            self = booleanMergedCommon(leaves, front: leaves[0],
-                                       frontOperand: survivor)
-            // A merge of several members elects no identity. `booleanMergedCommon`
-            // already declines to carry a disputed name; the id is never carried
-            // by a merge at all -- the caller mints when one is at stake.
-            self.id = nil
-        }
-        self.opacity = booleanComposedOpacity(survivor)
-        self.blendMode = survivor.blendMode
-    }
-}
-
-/// `toolOrigin` reader over an `Element`. Path is the only Swift kind that
-/// carries one; see `BooleanCommon`'s note.
-private func booleanToolOrigin(_ e: Element) -> String? {
-    if case .path(let v) = e { return v.toolOrigin }
-    return nil
-}
-
-/// THE ELEMENT AN OPERAND SPEAKS WITH, wherever a boolean result inherits from
-/// it. Twin: Rust's `boolean_paint_source`.
-///
-/// Both halves of the rule were already settled and the implementation applied
-/// only one of them. BOOLEAN.md §Operand rules: *"operands can be paths,
-/// GROUPS, text, or nested LiveElements"* — a container is a legitimate
-/// operand, and `elementToPolygonSet` flattens one to the UNION of its
-/// members' regions (row 346; it concatenated their rings until then, which
-/// cancelled any overlap between members).
-/// BOOLEAN.md §Operand and paint rules: the result is *"painted with the
-/// frontmost operand's fill, stroke, opacity, and blend mode"*. But
-/// `Element.fill` and `Element.stroke` answer `nil` for `.group`/`.layer` —
-/// right for the data model, a group holds no paint of its own — so read RAW at
-/// this seam, a boolean over a group produced UNPAINTED, UNSTROKED artwork
-/// wearing the CONTAINER'S OWN NAME. Artist-visible in one click: select a
-/// group and a shape, press Union, and the result vanishes.
-///
-/// The resolution is the container ruling of 2026-07-29 (JYH at council: *"yes,
-/// recurse into members"*) — a container SPEAKS FOR ITS MEMBERS, at any depth —
-/// spent here exactly as `selectionStrokeForPanel` spends it for the Stroke
-/// panel's Weight field: the FIRST PAINTABLE LEAF, reached through
-/// `forEachPaintable`. So a group and its sole member answer alike, which is
-/// precisely the relation `anOperationOnAGroupEqualsTheSameOperationOnItsMember`
-/// measures across the whole action corpus.
-///
-/// NOT A WIDENING of `fill`/`stroke` themselves. Those are read at render,
-/// hit-test and panel seams; giving a container a paint of its own there would
-/// change three semantics at once. The expansion belongs at the point of USE,
-/// which is the same reason `mapPaintable`/`forEachPaintable` exist rather than
-/// a recursive `withFill`.
-///
-/// An empty container reaches no leaf and answers with ITSELF — i.e. no paint,
-/// the same `nil` the raw read gave. Nothing to inherit is the honest answer,
-/// not a defect to paper over.
-///
-/// KNOWN OPEN, deliberately not settled here: on the 1→1 survivor arms
-/// (subtract_front / subtract_back / crop / trim, and divide's designated
-/// operand) a MULTI-leaf container now hands its FIRST leaf's `name` and `id`
-/// to the product, which is election by position — the rule JYH rejected in
-/// both directions. The honest reading is that an N-leaf container collapsing
-/// to one polygon is §3.3's N→1 (unanimity plus a fresh mint), the same
-/// both-ports-at-once repair the DIVIDE and MERGE rows in
-/// `applyDestructiveBoolean` already wait on. Before this fix EVERY container
-/// operand answered `nil` at every one of those sites, so this narrows the open
-/// class rather than widening it.
-/// The three stroke-PROFILE fields a `Polygon` has no slot for, resolved
-/// through a container exactly as ``booleanPaintSource`` resolves paint.
-///
-/// `nil` when the source carries none of them — the common case, which keeps a
-/// profile-less survivor demoting to `Polygon` exactly as before. When it is
-/// non-nil a boolean survivor MUST emit `Path`: EDIT_SEMANTICS_FREEZE.md §3.5
-/// rules the demotion a VIOLATION of §3.1 for the 1 -> 1 arms, because the
-/// output representation has nowhere to put these. Twin of Rust's
-/// `resolved_stroke_profile`.
-struct StrokeProfile {
-    var widthPoints: [StrokeWidthPoint]
-    var strokeBrush: String?
-    var strokeBrushOverrides: String?
-}
-
-func resolvedStrokeProfile(_ e: Element) -> StrokeProfile? {
-    guard case .path(let p) = booleanPaintSource(e) else { return nil }
-    if p.widthPoints.isEmpty && p.strokeBrush == nil && p.strokeBrushOverrides == nil {
-        return nil
-    }
-    return StrokeProfile(widthPoints: p.widthPoints,
-                         strokeBrush: p.strokeBrush,
-                         strokeBrushOverrides: p.strokeBrushOverrides)
-}
-
-func booleanPaintSource(_ e: Element) -> Element {
-    var first: Element?
-    e.forEachPaintable { leaf in if first == nil { first = leaf } }
-    return first ?? e
-}
-
-/// EVERY member an operand speaks for — the ELECTORATE, which is not the paint
-/// source. Twin of Rust's `operand_leaves`.
-///
-/// BOOLEAN.md:63 rules that "the operands' MEMBERS vote", plural. This port used
-/// to hand `booleanPaintSource` — the FIRST paintable leaf — to the unanimity
-/// merge, which is the correct answer to a DIFFERENT question: fill and stroke
-/// resolve to the frontmost operand's first paintable leaf, because a container
-/// has no paint of its own and the member's paint is the only available answer.
-///
-/// Collapsing the two disenfranchised every member after the first. Measured: a
-/// two-member group whose members disagreed on `locked` reported a UNANIMOUS
-/// `locked = true`, because the dissenting member never got a vote. The single
-/// -member wrapper the cross-language relation seeds with cannot express the
-/// case, so nothing went red for it.
-///
-/// A leaf is its own sole member, so nothing moves for a selection of leaves.
-func booleanOperandLeaves(_ e: Element) -> [Element] {
-    switch e {
-    case .group, .layer: break
-    default: return [e]      // a leaf is its own sole member
-    }
-    var out: [Element] = []
-    e.forEachPaintable { out.append($0) }
-    return out
-}
-
-/// THE OPACITY A BOOLEAN PRODUCT WEARS for one operand: the product of every
-/// opacity between the operand and the leaf it SPEAKS WITH, inclusive.
-/// RULED 2026-07-31 (council).
-/// Twin: Rust's `resolved_opacity`, and BOOLEAN.md §Container operands.
-///
-/// `booleanPaintSource` above settled `fill` and `stroke`, and it had no choice
-/// to make: a container has NO paint of its own (`fill()` ends `_ => nil`), so
-/// resolving to the member was the only available answer. **`opacity` is a
-/// different question.** A container carries a REAL opacity, so two true values
-/// exist — the container's and its leaf's — and the shipped fix picked one
-/// silently and inconsistently: this port read the resolved leaf's, Rust read
-/// the container's own. A second divergence, hiding under the first.
-///
-/// THE PRINCIPLE THAT DECIDES IT: for a DESTRUCTIVE operation, the result
-/// should LOOK LIKE WHAT IT CONSUMED. A group drawn at `0.5 × 0.8 = 0.4` came
-/// back at 0.8 here and 0.5 in Rust — either way the artwork visibly changes
-/// density at the instant of clicking, which no reading of BOOLEAN.md §paint
-/// justifies. The two true values are therefore COMBINED, not elected between,
-/// and the walk runs the WHOLE chain: nesting multiplies at every level.
-///
-/// THE HONEST LIMIT — write it down, do not let a later reader rediscover it as
-/// a bug. Where a group holds SEVERAL members at DIFFERENT opacities, **no rule
-/// preserves appearance**: flattening N differently-transparent shapes into one
-/// path is lossy by nature. Composition is EXACT for the single-visible-member
-/// case and an APPROXIMATION otherwise. The ruling is not "correct vs
-/// incorrect"; it is which approximation is least surprising, chosen to be
-/// exact precisely where an artist will notice.
-///
-/// BLEND MODE IS **OPEN** and is deliberately NOT composed here. Same shape but
-/// worse: opacities multiply, blend modes do not compose at all, so there is no
-/// combining operation to reach for. Unruled as of 2026-07-31 — the current
-/// behaviour stands until it is ruled, in both ports, and the two ports' current
-/// behaviours are NOT THE SAME: for a container operand this port answers with
-/// the resolved LEAF's mode and Rust answers with the CONTAINER'S OWN. That is a
-/// real divergence, reported rather than silently repaired — picking one here
-/// would be ruling the open question by whichever port got edited. See
-/// `booleanMergedCommon`.
-///
-/// The descent must reach the SAME leaf `booleanPaintSource` does, or the
-/// product would wear one operand's paint scaled by another's opacity. Both
-/// walk children in order and take the first subtree that reaches a paintable
-/// leaf; `anEmptyContainerComposesWithNothing` pins that they agree on the
-/// degenerate case, where no leaf is reached and the container's own opacity is
-/// the whole answer.
-func booleanComposedOpacity(_ e: Element) -> Double {
-    let kids: [Element]
-    switch e {
-    case .group(let g): kids = g.children
-    case .layer(let l): kids = l.children
-    // A leaf composes with nothing: the identity, so no non-container
-    // behaviour anywhere in `applyDestructiveBoolean` moves.
-    default: return e.opacity
-    }
-    for kid in kids {
-        var reachesALeaf = false
-        kid.forEachPaintable { _ in reachesALeaf = true }
-        if reachesALeaf { return e.opacity * booleanComposedOpacity(kid) }
-    }
-    return e.opacity
-}
-
-/// The `BooleanCommon` an N→1 merge product wears, minus its id (the caller
-/// mints that). The exact twin of Rust's `merged_common`
-/// (`jas_dioxus/src/document/controller.rs`).
-///
-/// PAINT rides from `front`: BOOLEAN.md §Operand and paint rules names four
-/// properties — fill, stroke, `opacity`, blend mode — as what a boolean op
-/// SPEAKS TO, and two of them (`opacity`, `blendMode`) live here.
-///
-/// EVERYTHING ELSE follows UNANIMITY: when every source agrees, carrying the
-/// value IS preservation — well-defined, no winner elected — and when they
-/// disagree the fresh element's documented default stands. Nothing geometric
-/// ever breaks the tie; "the frontmost/largest source keeps it" was rejected in
-/// both directions.
-///
-/// `name` follows ASSERTING-SOURCES unanimity (JYH's ratified answer (1)):
-/// unanimity ranges over the sources that ASSERT a name, because absence is not
-/// a competing claim. "hull" + unnamed → "hull"; "hull" + "keel" → the default.
-///
-/// `transform` is carried unanimously and no further. The flattening walk
-/// (`elementToPolygonSet`) contains ZERO transform references, so the result
-/// rings are RAW: a unanimous transform is the only one under which they are
-/// meaningful. What changes is that no operand is elected to donate one.
-///
-/// `frontOperand` is the frontmost SELECTED element, of which `front` is the
-/// leaf it speaks with — the same pair `BooleanCommon(preserving:operand:)`
-/// takes, and for the same one field. See `booleanComposedOpacity`.
-func booleanMergedCommon(_ sources: [Element], front: Element,
-                         frontOperand: Element) -> BooleanCommon {
-    func unanimous<T: Equatable>(_ get: (Element) -> T) -> T? {
-        guard let first = sources.first.map(get) else { return nil }
-        return sources.allSatisfy { get($0) == first } ? first : nil
-    }
-    var c = BooleanCommon()
-    // Paint, per the ratified four-property rule.
-    //
-    // `opacity` is COMPOSED down the frontmost operand's container chain
-    // (RULED 2026-07-31); it is the one of the four that a container really
-    // carries, so it is the one that reads the OPERAND and not what the
-    // operand speaks with.
-    c.opacity = booleanComposedOpacity(frontOperand)
-    // `blendMode` is **OPEN**. Modes do not compose — there is no
-    // multiplication to reach for — so the ruling of 2026-07-31 deliberately
-    // left this alone and it keeps reading the resolved LEAF's, which is this
-    // port's pre-existing answer and NOT Rust's (it reads the container's own).
-    // Do not "finish the job" here without a ruling; see
-    // `booleanComposedOpacity`.
-    c.blendMode = front.blendMode
-    if let v = unanimous({ $0.transform }) { c.transform = v }
-    if let v = unanimous({ $0.isLocked }) { c.locked = v }
-    if let v = unanimous({ $0.visibility }) { c.visibility = v }
-    if let v = unanimous({ $0.mask }) { c.mask = v }
-    if let v = unanimous({ booleanToolOrigin($0) }) { c.toolOrigin = v }
-    // ASSERTING-SOURCES: silent sources are not voters.
-    let named = sources.filter { $0.name != nil }
-    if let first = named.first?.name,
-       named.allSatisfy({ $0.name == first }) {
-        c.name = first
-    }
-    return c
-}
-
 public class Controller {
     public let model: Model
 
@@ -1356,111 +1034,39 @@ public class Controller {
         model.editDocument(newDoc)
     }
 
-    /// Simplify the geometry of each selected Polygon / Path element in
-    /// place by running the Schneider curve fit (`simplifyPolyline`) on
-    /// its vertices. Other element kinds are left alone. Used by
-    /// Object → Simplify and (in future) other refit entry points.
-    /// `precision` is the Schneider max-error tolerance in points.
-    ///
-    /// Polygons are replaced with Paths carrying the refitted CurveTo /
-    /// LineTo commands; existing Paths are re-issued with refitted
-    /// geometry. Selection is preserved.
-    ///
-    /// Faithful port of jas_dioxus controller.rs `simplify_selection`.
-    /// Like `moveSelection`, this mutates `model.document` directly and
-    /// does not push its own undo snapshot — the caller/harness brackets.
+    /// Object > Simplify (EDITING.md, *Simplify*): the straight stretches of
+    /// the selected polygons and paths themselves become few cubic curves, no
+    /// further than `precision` off in the element's own coordinates. Curves,
+    /// and all other elements, stay as they are. One undo step, or none when
+    /// nothing changes. Mirrors Rust `simplify_selection`.
     public func simplifySelection(precision: Double) {
-        let doc = model.document
-        guard !doc.selection.isEmpty else { return }
-        var newDoc = doc
-        for es in doc.selection {
-            guard let elem = newDoc.tryGetElement(es.path) else { continue }
-            switch elem {
-            case .polygon(let p):
-                let cmds = simplifyPolyline(p.points, precision: precision, closed: true)
-                if cmds.isEmpty { continue }
-                let newPath = Element.path(Path(
-                    d: cmds,
-                    fill: p.fill,
-                    stroke: p.stroke,
-                    widthPoints: [],
-                    opacity: p.opacity,
-                    transform: p.transform,
-                    locked: p.locked,
-                    visibility: p.visibility,
-                    blendMode: p.blendMode,
-                    mask: p.mask,
-                    fillGradient: p.fillGradient,
-                    strokeGradient: p.strokeGradient,
-                    name: p.name,
-                    id: p.id,
-                    // A Polygon carries no fill rule, so the refit Path is
-                    // a fresh nonzero one. Matches Rust's Polygon arm.
-                    fillRule: .nonzero
-                ))
-                newDoc = newDoc.replaceElement(es.path, with: newPath)
-            case .path(let p):
-                // Walk the path command list, splitting at every moveTo /
-                // closePath into subpaths of 2D points. Each subpath is
-                // refit independently; other command kinds (curveTo,
-                // arcTo, ...) are passed through as-is.
-                var newCmds: [PathCommand] = []
-                var buf: [(Double, Double)] = []
-                var closed = false
-                func flush() {
-                    if buf.count >= 2 {
-                        let sub = simplifyPolyline(buf, precision: precision, closed: closed)
-                        newCmds.append(contentsOf: sub)
-                    }
-                    buf.removeAll(keepingCapacity: true)
-                    closed = false
+        var newDoc = model.document
+        var changed = false
+        for es in model.document.selection {
+            let new: Path?
+            switch model.document.tryGetElement(es.path) {
+            case .polygon(let p)?:
+                let d = simplifyPolyline(p.points, precision: precision, closed: true)
+                new = d.isEmpty ? nil : Path(
+                    d: d, fill: p.fill, stroke: p.stroke, opacity: p.opacity, transform: p.transform,
+                    locked: p.locked, visibility: p.visibility, blendMode: p.blendMode, mask: p.mask,
+                    fillGradient: p.fillGradient, strokeGradient: p.strokeGradient, name: p.name, id: p.id,
+                    fillRule: .nonzero)
+            case .path(var p)?:
+                if let d = simplifyPath(p.d, precision: precision) {
+                    p.d = d
+                    new = p
+                } else {
+                    new = nil
                 }
-                for c in p.d {
-                    switch c {
-                    case .moveTo(let x, let y):
-                        flush()
-                        buf.append((x, y))
-                    case .lineTo(let x, let y):
-                        buf.append((x, y))
-                    case .closePath:
-                        closed = true
-                        flush()
-                    default:
-                        // Already-curved commands stay verbatim; splice
-                        // the buffered run before emitting them so refit
-                        // and pre-existing curves sit in order.
-                        flush()
-                        newCmds.append(c)
-                    }
-                }
-                flush()
-                if newCmds.isEmpty { continue }
-                let newPath = Element.path(Path(
-                    d: newCmds,
-                    fill: p.fill,
-                    stroke: p.stroke,
-                    widthPoints: p.widthPoints,
-                    opacity: p.opacity,
-                    transform: p.transform,
-                    locked: p.locked,
-                    visibility: p.visibility,
-                    blendMode: p.blendMode,
-                    mask: p.mask,
-                    fillGradient: p.fillGradient,
-                    strokeGradient: p.strokeGradient,
-                    strokeBrush: p.strokeBrush,
-                    strokeBrushOverrides: p.strokeBrushOverrides,
-                    toolOrigin: p.toolOrigin,
-                    name: p.name,
-                    id: p.id,
-                    fillRule: p.fillRule
-                ))
-                newDoc = newDoc.replaceElement(es.path, with: newPath)
-            default:
-                break
+            default: new = nil
+            }
+            if let new {
+                newDoc = newDoc.replaceElement(es.path, with: .path(new))
+                changed = true
             }
         }
-        model.editDocument(newDoc)
+        if changed { model.editDocument(newDoc) }
     }
 
     /// `Object > Lock` (Ctrl+2, `workspace/actions.yaml` §lock): set the
@@ -2008,84 +1614,37 @@ public class Controller {
 
     /// Make a compound shape from the current selection using UNION.
     /// Thin wrapper around makeCompoundShape(operation:).
-    public func makeCompoundShape() {
+    @discardableResult
+    public func makeCompoundShape() -> BooleanTold? {
         makeCompoundShape(operation: .union)
     }
 
-    /// Make a compound shape from the current selection using the
-    /// given [operation]. All selected elements must be siblings;
-    /// at least 2 required. Paint inherits from the frontmost
-    /// (last-in-path-order) operand. The new compound replaces its
-    /// operands in place and becomes the selection. See BOOLEAN.md
-    /// §Compound shapes.
-    public func makeCompoundShape(operation: CompoundOperation) {
-        let doc = model.document
-        guard !doc.selection.isEmpty else { return }
-        let paths = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
-        guard paths.count >= 2 else { return }
-        let parent = Array(paths[0].dropLast())
-        guard paths.allSatisfy({ Array($0.dropLast()) == parent }) else { return }
-        let elements = paths.map { doc.getElement($0) }
-        let frontmost = elements.last!
-        // The frontmost operand may itself be a CONTAINER, which carries no
-        // paint of its own — read raw, an Alt-click Shape Mode over a group
-        // built an INVISIBLE compound. `booleanPaintSource` resolves it to the
-        // leaf that speaks for it; for a leaf operand it is the identity, so
-        // nothing else moves.
-        let paintSrc = booleanPaintSource(frontmost)
-        let cs = CompoundShape(
-            operation: operation,
-            operands: elements,
-            // A compound is a WRAP: 0 -> 1, and a container never wears a
-            // member's identity (EDIT_SEMANTICS_FREEZE.md §3.4). Only the
-            // frontmost operand's PAINT is inherited, which is exactly what
-            // Rust's `make_compound_shape_with_op` copies. So: unnamed, and with
-            // no transform or visibility of its own. Each operand is drawn
-            // through its own.
-            name: nil,
-            fill: paintSrc.fill,
-            stroke: paintSrc.stroke,
-            // COMPOSED down the frontmost operand's container chain (RULED
-            // 2026-07-31). This slot was a literal `1.0`, which was wrong twice
-            // over: Rust already copied `frontmost.common().opacity`, so ANY
-            // half-transparent operand — container or plain leaf — came out
-            // opaque here and translucent there. `booleanComposedOpacity` is
-            // the identity on a leaf, so it closes that divergence in the same
-            // stroke as it answers the container case.
-            opacity: booleanComposedOpacity(frontmost),
-            blendMode: frontmost.blendMode
-        )
-        let compound = Element.live(.compoundShape(cs))
-        var newDoc = doc
-        var steps: [PathRemap] = []
-        for path in paths.reversed() {
-            newDoc = newDoc.deleteElement(path)
-            steps.append(.delete(delPath: path))
-        }
-        if let idx = paths[0].last {
-            steps.append(.insert(parent: Array(paths[0].dropLast()), index: idx))
-        }
-        // Into the operands' OWN parent, where the first of them stood.
-        model.editDocument(
-            newDoc.insertElements([compound], at: paths[0])
-                .replacing(selection: [ElementSelection.all(paths[0])]),
-            remap: .sequence(steps))
+    /// Make a compound shape of the selected elements that can go in
+    /// (BOOLEAN.md, *Compound shapes from the panel*). Gives what
+    /// `boolean_left_out_notice` says when something was left out. Mirrors
+    /// Rust `make_compound_shape_with_op`.
+    @discardableResult
+    public func makeCompoundShape(operation: CompoundOperation) -> BooleanTold? {
+        let done = booleanMakeCompound(model.document, operation)
+        if let (doc, remap) = done.edit { model.editDocument(doc, remap: remap) }
+        return done.told
     }
 
     /// Alt/Option+click on the four Shape Mode buttons. Creates a
     /// live compound shape with the chosen [opName] (union,
     /// subtract_front, intersection, exclude) instead of applying
     /// the destructive variant. Unknown op names are no-ops.
-    public func applyCompoundCreation(_ opName: String) {
+    @discardableResult
+    public func applyCompoundCreation(_ opName: String) -> BooleanTold? {
         let op: CompoundOperation
         switch opName {
         case "union": op = .union
         case "subtract_front": op = .subtractFront
         case "intersection": op = .intersection
         case "exclude": op = .exclude
-        default: return
+        default: return nil
         }
-        makeCompoundShape(operation: op)
+        return makeCompoundShape(operation: op)
     }
 
     /// RELEASE TRANSFORM (council 2026-10-16, ruling 4; route 4 slice 3):
@@ -2177,11 +1736,13 @@ public class Controller {
     ///
     /// The selection holds a compound THROUGH groups and layers, never into
     /// another compound: a group selected around a compound answers as its sole
-    /// member would. Mirrors Rust `replace_selected_compounds`.
+    /// member would. A locked one, or one that stands in what is locked, is
+    /// neither released nor expanded. Mirrors Rust `replace_selected_compounds`.
     private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]) {
         let doc = model.document
         var found: Set<ElementPath> = []
         func collect(_ elem: Element, _ path: ElementPath) {
+            if elem.isLocked { return }
             switch elem {
             case .live(.compoundShape): found.insert(path)
             case .group(let g): for (i, c) in g.children.enumerated() { collect(c, path + [i]) }
@@ -2189,7 +1750,10 @@ public class Controller {
             default: break
             }
         }
-        for es in doc.selection { collect(doc.getElement(es.path), es.path) }
+        for es in doc.selection {
+            let within = (1..<max(1, es.path.count)).contains { doc.tryGetElement(Array(es.path[..<$0]))?.isLocked ?? false }
+            if !within, let elem = doc.tryGetElement(es.path) { collect(elem, es.path) }
+        }
         guard !found.isEmpty else { return }
         let paths = found.sorted { $0.lexicographicallyPrecedes($1) }
         var newDoc = doc
@@ -2236,429 +1800,22 @@ public class Controller {
     /// that draws the same picture (`CompoundShape.expand`), and select them.
     /// Each is 1 -> 1 and keeps the compound's identity, so nothing is minted.
     public func expandCompoundShape() {
-        replaceSelectedCompounds { $0.expand(precision: DEFAULT_PRECISION) }
+        let resolver = DocResolver(model.document)
+        replaceSelectedCompounds { $0.expand(resolver) }
     }
 
-    /// Destructively apply one of the nine boolean ops to the
-    /// current selection. Supported: "union", "intersection",
-    /// "exclude", "subtract_front", "subtract_back", "crop",
-    /// "divide", "trim", "merge".
-    ///
-    /// [options] carries the document-scoped Boolean Options
-    /// settings (precision / remove_redundant_points /
-    /// divide_remove_unpainted) per BOOLEAN.md §Boolean Options
-    /// dialog. Defaults are applied when not provided.
-    ///
-    /// Semantics per BOOLEAN.md §Operand and paint rules:
-    /// - UNION / INTERSECTION / EXCLUDE: all operands consumed;
-    ///   result carries the frontmost operand's paint.
-    /// - SUBTRACT_FRONT: frontmost is consumed as cutter; each
-    ///   survivor keeps its own paint.
-    /// - SUBTRACT_BACK: backmost is consumed as cutter.
-    /// - CROP: frontmost is consumed as mask; survivors clipped to
-    ///   its interior.
-    /// - DIVIDE: cut the union apart so no two fragments overlap;
-    ///   each fragment inherits the frontmost covering operand's
-    ///   paint.
-    /// - TRIM: each operand minus the union of all later operands;
-    ///   the frontmost stays the very element it was.
-    /// - MERGE: TRIM, then union touching survivors whose solid-
-    ///   color fills are exactly equal.
+    /// One of the nine boolean operations on the selection: `"union"`,
+    /// `"intersection"`, `"exclude"`, `"subtract_front"`, `"subtract_back"`,
+    /// `"crop"`, `"divide"`, `"trim"`, `"merge"` (BOOLEAN.md). Any other name
+    /// does nothing. Gives what `boolean_left_out_notice` says when something
+    /// was left out or cannot cut. Mirrors Rust `apply_destructive_boolean`.
+    @discardableResult
     public func applyDestructiveBoolean(
         _ opName: String, options: BooleanOptions = BooleanOptions()
-    ) {
-        let doc = model.document
-        guard !doc.selection.isEmpty else { return }
-        let paths = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
-        // Two or more, inside a layer: a layer itself is not an operand.
-        guard paths.count >= 2, paths[0].count >= 2 else { return }
-        let parent = Array(paths[0].dropLast())
-        guard paths.allSatisfy({ Array($0.dropLast()) == parent }) else { return }
-        let elements = paths.map { doc.getElement($0) }
-        // WHAT EACH OPERAND SPEAKS WITH, one per operand and in operand order.
-        // GEOMETRY still reads `elements` — `elementToPolygonSet` flattens a
-        // container's whole subtree and always did — while everything the
-        // RESULT INHERITS reads `paintSources`, because a container carries no
-        // paint and no claim of its own (see `booleanPaintSource`). For a leaf
-        // operand the two arrays are identical, so no existing behaviour moves.
-        let paintSources = elements.map(booleanPaintSource)
-        let precision = options.precision
-
-        // Operands that all wear one transform are combined in their own
-        // points, and the product wears it. Otherwise each is placed in the
-        // parent's space first, and every output is carried back through what
-        // it wears, below.
-        let oneFrame = wearOneFrame(elements)
-        func operandSet(_ e: Element) -> BoolPolygonSet {
-            oneFrame ? leavesPolygonSet(e, precision: precision)
-                : elementToPlacedPolygonSet(e, precision: precision)
-        }
-
-        // outputs: one (polygonSet, fill, stroke, common) tuple per fragment —
-        // the same shape Rust's `apply_destructive_boolean_minting` builds.
-        // The 5th slot is the survivor's STROKE PROFILE — the width points /
-        // brush a `Polygon` has no slot for. `nil` for every N -> 1 arm (the
-        // product is new material) and for a survivor carrying none, so
-        // nothing moves unless something would be LOST.
-        var outputs: [(BoolPolygonSet, Fill?, Stroke?, BooleanCommon, StrokeProfile?)] = []
-        // An operand the operation leaves as it is: TRIM's frontmost, and
-        // MERGE's where it merged with nothing. It stands in front of the rest.
-        var untouched: Element? = nil
-        switch opName {
-        case "union", "intersection", "exclude":
-            let sets = elements.map(operandSet)
-            let op: CompoundOperation = opName == "union" ? .union
-                : opName == "intersection" ? .intersection : .exclude
-            let front = paintSources.last!
-            // N → 1. THE REJECTED RULE IN DISGUISE lived on the other side of
-            // this line in Rust (`front.common().clone()` — "the frontmost
-            // source keeps the id", elected by z-order) and as a total DROP
-            // here: this port passed no `id` at all, so a merge of identified
-            // operands produced an identity-less product. Both are failures of
-            // the same clause; identity is preservable exactly when the edit is
-            // one-to-one (the cardinality law), so the product wears a MINTED
-            // id, its paint from the frontmost, and everything else by
-            // unanimity (EDIT_SEMANTICS_FREEZE.md §3.3, §3.6).
-            // Unanimity ranges over what SPOKE, not over the wrappers around
-            // it: the container ruling makes a selected group shorthand for its
-            // members, so a group's own `name` is not a voter — it is not an
-            // operand, its members are. Reading `elements` here is what put the
-            // CONTAINER'S NAME on the product of a union.
-            // THE ELECTORATE IS EVERY MEMBER (BOOLEAN.md:63), not one voter per
-            // operand. `paintSources` still settles fill and stroke above --
-            // that is the frontmost operand's first paintable leaf, and a
-            // different question from who votes on unanimity.
-            let voters = elements.flatMap(booleanOperandLeaves)
-            var common = booleanMergedCommon(voters, front: front,
-                                             frontOperand: elements.last!)
-            // Identity is minted only when an identity is actually AT STAKE —
-            // i.e. when some operand carried one. Identity in this app is LAZY
-            // (VISION.md §6.2), so a merge of id-less operands kills nothing and
-            // the product takes the fresh element's documented default, `nil`.
-            // Rust's arm is guarded identically.
-            //
-            // This guard reads `elements`, NOT `paintSources`, and the split is
-            // deliberate: "at stake" asks what this edit DESTROYS, and a
-            // container operand is destroyed along with its members, so its own
-            // id counts. What the product INHERITS is a different question —
-            // that is the line above, and only what spoke may answer it.
-            // Reads the operands AND their members: "at stake" asks what this
-            // edit DESTROYS, and a container is destroyed along with everything
-            // it holds, so an identified leaf inside an id-less group counts.
-            // This used to read `elements` alone while its comment claimed
-            // "Rust's arm is guarded identically" -- it was not, and an
-            // identified leaf died without minting a replacement.
-            if elements.contains(where: { $0.id != nil })
-                || voters.contains(where: { $0.id != nil }) {
-                var existing = doc.elementIds
-                guard let minted = mintUniqueIds(1, existing: &existing,
-                                                 mint: { generateElementId() })
-                else {
-                    // A failed mint aborts the whole edit — never a
-                    // half-identified merge.
-                    return
-                }
-                common.id = minted[0]
-            }
-            // N -> 1: the product is new material, not a survivor.
-            outputs.append((applyOperation(op, sets), front.fill, front.stroke,
-                            common, nil))
-        case "subtract_front", "crop":
-            let cutter = operandSet(elements.last!)
-            for (i, survivor) in elements.dropLast().enumerated() {
-                let sSet = operandSet(survivor)
-                let res = opName == "crop"
-                    ? booleanIntersect(sSet, cutter)
-                    : booleanSubtract(sSet, cutter)
-                // 1 → 1: the survivor's identity LIVES (§3.6's survivor row).
-                // The survivor is cut as a WHOLE (its subtree, via the set
-                // above) but speaks with its leaf — a grouped survivor kept its
-                // geometry and lost its paint before this.
-                let src = paintSources[i]
-                outputs.append((res, src.fill, src.stroke,
-                                BooleanCommon(survivor: survivor),
-                                resolvedStrokeProfile(survivor)))
-            }
-        case "subtract_back":
-            let cutter = operandSet(elements.first!)
-            for (i, survivor) in elements.enumerated().dropFirst() {
-                let sSet = operandSet(survivor)
-                let src = paintSources[i]
-                outputs.append((booleanSubtract(sSet, cutter),
-                                src.fill, src.stroke,
-                                BooleanCommon(survivor: survivor),
-                                resolvedStrokeProfile(survivor)))
-            }
-        case "divide":
-            // Walk operands back-to-front, maintaining a partition
-            // of the union-so-far as (region, frontmost-covering
-            // operand index) pairs. Each incoming operand splits
-            // every existing region into overlap / non-overlap;
-            // overlap relabels to the incoming index (now frontmost).
-            let operandSets = elements.map(operandSet)
-            var accumulator: [(BoolPolygonSet, Int)] = []
-            for (i, opSet) in operandSets.enumerated() {
-                var newAcc: [(BoolPolygonSet, Int)] = []
-                var remaining = opSet
-                for (existingRegion, existingIdx) in accumulator {
-                    let overlap = booleanIntersect(existingRegion, opSet)
-                    if !overlap.isEmpty { newAcc.append((overlap, i)) }
-                    let nonOverlap = booleanSubtract(existingRegion, opSet)
-                    if !nonOverlap.isEmpty { newAcc.append((nonOverlap, existingIdx)) }
-                    remaining = booleanSubtract(remaining, existingRegion)
-                }
-                if !remaining.isEmpty { newAcc.append((remaining, i)) }
-                accumulator = newAcc
-            }
-            // §3.6's DIVIDE row / §3.2 (splits), the twin of Rust's arm. This
-            // loop used to copy the designated operand's whole common onto
-            // every fragment, ID INCLUDED, under a comment saying Rust did the
-            // same; Rust had fixed its side (BOOLEAN.md, wave 2), so an
-            // operand cut in two left two live elements wearing one id here
-            // only. Found when the action corpus first ran divide through this
-            // port (`boolean_divide_overlapping_rects`).
-            //
-            // The arrow is counted PER DESIGNATED OPERAND, off the partition:
-            //   one region   -> 1 -> 1: identity is preserved;
-            //   two or more  -> 1 -> N: a FRESH id per fragment, minted
-            //                   through the shared loop, UNCONDITIONALLY,
-            //                   including for an id-less operand (the named
-            //                   delta from the N -> 1 arm, recorded in Rust).
-            var regionCounts = [Int](repeating: 0, count: elements.count)
-            for (_, idx) in accumulator { regionCounts[idx] += 1 }
-            // Built ONCE from the pre-edit document, so fragments of
-            // different operands cannot collide with each other either.
-            var existingIds = doc.elementIds
-            for (region, paintIdx) in accumulator {
-                let src = paintSources[paintIdx]
-                var common = BooleanCommon(survivor: elements[paintIdx])
-                if regionCounts[paintIdx] > 1 {
-                    guard let minted = mintUniqueIds(1, existing: &existingIds,
-                                                     mint: { generateElementId() })
-                    else {
-                        // A failed mint aborts the whole edit — never a
-                        // half-identified split.
-                        return
-                    }
-                    common.id = minted[0]
-                }
-                // DIVIDE splits: a piece is not a 1 -> 1 survivor, and a
-                // width profile is parameterised along the WHOLE path, so
-                // copying it onto each piece would invent a shape the artist
-                // never drew.
-                outputs.append((region, src.fill, src.stroke, common, nil))
-            }
-        case "trim", "merge":
-            let operandSets = elements.map(operandSet)
-            // The operand each survivor came from: what a MERGED group wears is
-            // decided per group below, from its contributors.
-            var trimmedFrom: [Int] = []
-            var trimmed: [(BoolPolygonSet, Fill?, Stroke?, BooleanCommon, StrokeProfile?)] = []
-            // The frontmost has nothing in front of it: it goes back as the
-            // element it is. Until 2026-12-29 it was flattened too, so a circle
-            // came back as a polygon, and a line, which encloses nothing, was
-            // lost. MERGE takes it only into a group with another operand.
-            let frontIndex = elements.count - 1
-            untouched = elements.last
-            for i in 0..<elements.count {
-                var region = operandSets[i]
-                for later in operandSets[(i + 1)...] {
-                    region = booleanSubtract(region, later)
-                }
-                if !region.isEmpty {
-                    // TRIM is 1 → 1 per operand: full preservation. Of what the
-                    // operand SPEAKS WITH — MERGE below then compares those
-                    // fills for equality, and two grouped operands both reading
-                    // `nil` would have looked identical for the wrong reason.
-                    let src = paintSources[i]
-                    trimmed.append((region, src.fill, src.stroke,
-                                    BooleanCommon(survivor: elements[i]),
-                                    resolvedStrokeProfile(elements[i])))
-                    trimmedFrom.append(i)
-                }
-            }
-            if opName == "trim" {
-                outputs.append(contentsOf: zip(trimmed, trimmedFrom).filter { $1 != frontIndex }.map { $0.0 })
-            } else {
-                // MERGE: unify touching same-fill survivors. O(N^2)
-                // pass; acceptable for panel-sized selections.
-                //
-                // §3.6's MERGE row, per group. ONE contributor is 1 → 1 and
-                // keeps everything, identity included. TWO or more is N → 1:
-                // paint rides from the frontmost, every other field by
-                // unanimity, and an id is minted when one was at stake, as in
-                // the UNION arm. The frontmost contributor's whole `common`
-                // used to ride here.
-                var existing = doc.elementIds
-                var consumed = [Bool](repeating: false, count: trimmed.count)
-                for i in 0..<trimmed.count {
-                    if consumed[i] { continue }
-                    consumed[i] = true
-                    var merged = trimmed[i].0
-                    let fillI = trimmed[i].1
-                    var strokeWinner = trimmed[i].2
-                    var group = [trimmedFrom[i]]
-                    if let fillI = fillI {
-                        for j in (i + 1)..<trimmed.count {
-                            if consumed[j] { continue }
-                            if let fillJ = trimmed[j].1,
-                               fillI.color == fillJ.color {
-                                merged = booleanUnion(merged, trimmed[j].0)
-                                // j > i in operand z-order, so j is frontmost.
-                                strokeWinner = trimmed[j].2
-                                group.append(trimmedFrom[j])
-                                consumed[j] = true
-                            }
-                        }
-                    }
-                    if group == [frontIndex] { continue }
-                    if group.contains(frontIndex) { untouched = nil }
-                    var common = trimmed[i].3
-                    if group.count > 1 {
-                        let contributors = group.map { elements[$0] }
-                        let voters = contributors.flatMap(booleanOperandLeaves)
-                        common = booleanMergedCommon(voters, front: paintSources[group.last!],
-                                                     frontOperand: contributors.last!)
-                        if (contributors + voters).contains(where: { $0.id != nil }) {
-                            guard let minted = mintUniqueIds(1, existing: &existing,
-                                                             mint: { generateElementId() })
-                            // A failed mint aborts the whole edit.
-                            else { return }
-                            common.id = minted[0]
-                        }
-                    }
-                    outputs.append((merged, fillI, strokeWinner, common, nil))
-                }
-            }
-        default:
-            return
-        }
-
-        // Flatten (rings, paint) outputs into elements; drop rings with
-        // < 3 points. Optional per BooleanOptions:
-        // - divide_remove_unpainted: drop unpainted DIVIDE fragments
-        // - remove_redundant_points: collapse near-collinear points
-        //
-        // The sweep emits CANONICAL rings, which are read under the
-        // even-odd rule (see Boolean.swift's carried-rule law). A result
-        // like XOR of two overlapping rects is one outer ring plus an
-        // inner ring cutting out the overlap — emitting each ring as its
-        // own Polygon (which fills its own area independently) FILLS THE
-        // HOLE. That was a live user-facing bug: Rust drew the donut and
-        // Swift drew the disc. Single-ring results stay Polygons;
-        // multi-ring results emit ONE Path with all rings as subpaths,
-        // declaring boolResultFillRule, matching Rust's
-        // apply_destructive_boolean ring for ring.
-        //
-        // PAINT. BOOLEAN.md §Operand and paint rules names four
-        // properties as the paint the result carries — "fill, stroke,
-        // opacity, blend mode" — from whichever operand that op's rule
-        // designates (`paintSrc`). All four are passed below. `opacity`
-        // used to be written as a literal 1.0 and `blendMode` was left
-        // at its `.normal` default, so a half-transparent multiply
-        // operand came out opaque and normal; Rust never had that gap
-        // (its rebuild clones the paint source's CommonProps).
-        //
-        // NOT paint: `locked`, `mask` and the identity pair `name`/`id`, plus
-        // the `toolOrigin` capability marker. These used to be written as a
-        // literal `false` / dropped outright here while Rust cloned them, which
-        // was the §3.5 row "Swift boolean rebuild, non-paint fields". They now
-        // ride in `BooleanCommon`, whose value the ARM computed under the
-        // cardinality law: full preservation on a 1→1 survivor (§3.1), fresh
-        // mint + unanimity on an N→1 merge (§3.3).
-        //
-        // `fillGradient`/`strokeGradient` are still dropped by BOTH ports.
-        // §3.6 flags carrying them as an AMENDMENT (it widens BOOLEAN.md's
-        // ratified four-property paint list), so it waits on a ruling and is
-        // not guessed here.
-        var newElements: [Element] = []
-        for (ps, fill, stroke, common, profile) in outputs {
-            if opName == "divide" && options.divideRemoveUnpainted
-               && fill == nil && stroke == nil {
-                continue
-            }
-            var kept: [BoolRing] = ps.map { ring in
-                options.removeRedundantPoints
-                    ? collapseCollinearPoints(ring, tolerance: options.precision)
-                    : ring
-            }.filter { $0.count >= 3 }
-            if kept.isEmpty { continue }
-            var common = common
-            if !oneFrame, let worn = common.transform {
-                if let back = worn.inverse() {
-                    kept = mapPolygonSet(kept, back)
-                } else {
-                    common.transform = nil
-                }
-            }
-            // A single ring is a Polygon — UNLESS the survivor carried a
-            // stroke profile, which Polygon has no slot for. §3.5 rules that
-            // demotion a VIOLATION of §3.1 for the 1 -> 1 arms: the artist's
-            // variable-width or brushed stroke would vanish at the instant of
-            // the cut. Path is the superset. A profile-less survivor still
-            // emits Polygon, so nothing else moves.
-            if kept.count == 1 && profile == nil {
-                // A Polygon has no `toolOrigin` slot in this port; see
-                // `BooleanCommon`'s note.
-                newElements.append(.polygon(Polygon(
-                    points: kept[0],
-                    fill: fill,
-                    stroke: stroke,
-                    opacity: common.opacity,
-                    transform: common.transform,
-                    locked: common.locked,
-                    visibility: common.visibility,
-                    blendMode: common.blendMode,
-                    mask: common.mask,
-                    name: common.name,
-                    id: common.id
-                )))
-            } else {
-                // Same law on the multi-ring side: this arm passed no profile
-                // at all, so a cut that happened to produce two rings lost it
-                // just as silently as the single-ring demotion above.
-                newElements.append(.path(Path(
-                    d: ringsPath(kept),
-                    fill: fill,
-                    stroke: stroke,
-                    widthPoints: profile?.widthPoints ?? [],
-                    opacity: common.opacity,
-                    transform: common.transform,
-                    locked: common.locked,
-                    visibility: common.visibility,
-                    blendMode: common.blendMode,
-                    mask: common.mask,
-                    strokeBrush: profile?.strokeBrush,
-                    strokeBrushOverrides: profile?.strokeBrushOverrides,
-                    toolOrigin: common.toolOrigin,
-                    name: common.name,
-                    id: common.id,
-                    fillRule: FillRule(boolResultFillRule)
-                )))
-            }
-        }
-
-        if let untouched { newElements.append(untouched) }
-
-        var newDoc = doc
-        var steps: [PathRemap] = []
-        for path in paths.reversed() {
-            newDoc = newDoc.deleteElement(path)
-            steps.append(.delete(delPath: path))
-        }
-        // Into the operands' OWN parent, where the first of them stood, at any
-        // depth: a product made inside a group stays in the group.
-        newDoc = newDoc.insertElements(newElements, at: paths[0])
-        if let first = paths[0].last {
-            let parentPath = Array(parent)
-            for i in newElements.indices {
-                steps.append(.insert(parent: parentPath, index: first + i))
-            }
-        }
-        model.editDocument(
-            newDoc.replacing(
-                selection: newElements.indices.map { ElementSelection.all(parent + [paths[0].last! + $0]) }),
-            remap: .sequence(steps))
+    ) -> BooleanTold? {
+        let done = booleanOperate(model.document, opName, options, mint: { generateElementId() })
+        if let (doc, remap) = done.edit { model.editDocument(doc, remap: remap) }
+        return done.told
     }
 
     /// Re-apply the last destructive or compound-creating boolean op
@@ -2666,17 +1823,17 @@ public class Controller {
     /// BOOLEAN.md §Repeat state: op names ending in _compound route
     /// to applyCompoundCreation; all others route to
     /// applyDestructiveBoolean. No-op when [lastOp] is nil or empty.
+    @discardableResult
     public func applyRepeatBooleanOperation(
         _ lastOp: String?, options: BooleanOptions = BooleanOptions()
-    ) {
-        guard let op = lastOp, !op.isEmpty else { return }
+    ) -> BooleanTold? {
+        guard let op = lastOp, !op.isEmpty else { return nil }
         let suffix = "_compound"
         if op.hasSuffix(suffix) {
             let base = String(op.dropLast(suffix.count))
-            applyCompoundCreation(base)
-        } else {
-            applyDestructiveBoolean(op, options: options)
+            return applyCompoundCreation(base)
         }
+        return applyDestructiveBoolean(op, options: options)
     }
 
     /// Build the document with `fill` applied to every selected element,
