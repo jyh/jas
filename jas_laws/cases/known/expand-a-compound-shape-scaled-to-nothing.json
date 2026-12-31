@@ -1,0 +1,124 @@
+{
+  "app": false,
+  "choice": 1798742178017483,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Live": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "fill": {
+                  "color": {
+                    "Rgb": {
+                      "a": 1.0,
+                      "b": 0.0,
+                      "g": 0.0,
+                      "r": 0.0
+                    }
+                  },
+                  "opacity": 1.0
+                },
+                "kind": "compound_shape",
+                "operands": [
+                  {
+                    "Rect": {
+                      "common": {
+                        "locked": false,
+                        "opacity": 1.0,
+                        "visibility": "Preview"
+                      },
+                      "height": 1.0,
+                      "rx": 0.0,
+                      "ry": 0.0,
+                      "width": 1.0,
+                      "x": 0.0,
+                      "y": 0.0
+                    }
+                  }
+                ],
+                "operation": "intersection"
+              }
+            },
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "height": 0.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "width": 0.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "select_all"
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "scale_transform",
+          "rx": 0.0,
+          "ry": 0.0,
+          "scale_corners": false,
+          "scale_strokes": true,
+          "sx": 0.0,
+          "sy": 0.0,
+          "wrap": true
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "x_expand_compound"
+        }
+      ]
+    }
+  ]
+}

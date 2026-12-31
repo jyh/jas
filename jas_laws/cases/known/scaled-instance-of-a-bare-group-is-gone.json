@@ -1,0 +1,83 @@
+{
+  "app": true,
+  "choice": 1798742602033751,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "element": {
+            "Group": {
+              "children": [],
+              "common": {
+                "locked": false,
+                "mask": null,
+                "mode": "normal",
+                "opacity": 1.0,
+                "transform": null,
+                "visibility": "Preview"
+              },
+              "isolated_blending": true,
+              "knockout_group": false
+            }
+          },
+          "op": "insert_after",
+          "path": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "action": "make_instance",
+      "k": "act",
+      "params": {}
+    },
+    {
+      "action": "scale_options_confirm",
+      "k": "act",
+      "params": {
+        "copy": false,
+        "horizontal_pct": 0,
+        "preview": false,
+        "scale_corners": true,
+        "scale_strokes": true,
+        "uniform": false,
+        "uniform_pct": 0,
+        "vertical_pct": 0
+      }
+    }
+  ]
+}

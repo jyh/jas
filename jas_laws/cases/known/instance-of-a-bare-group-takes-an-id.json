@@ -1,0 +1,91 @@
+{
+  "app": false,
+  "choice": 1798745171282522,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Polygon": {
+                "common": {
+                  "locked": false,
+                  "mask": {
+                    "clip": false,
+                    "invert": false,
+                    "subtree": {
+                      "Group": {
+                        "children": [],
+                        "common": {
+                          "id": "a",
+                          "locked": false,
+                          "opacity": 1.0,
+                          "visibility": "Preview"
+                        }
+                      }
+                    }
+                  },
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "points": []
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "id": "i5g",
+          "op": "wrap_in_group",
+          "paths": [
+            [
+              1
+            ],
+            [
+              0,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "master_id": "i5g",
+          "op": "place_instance",
+          "ref_id": "i6r"
+        }
+      ]
+    }
+  ]
+}
