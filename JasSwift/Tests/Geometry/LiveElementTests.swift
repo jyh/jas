@@ -26,7 +26,7 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
 }
 
 @Test func elementToPolygonSetRect() {
-    let ps = elementToPolygonSet(rectAt(0, 0), precision: DEFAULT_PRECISION)
+    let ps = elementToPolygonSet(rectAt(0, 0))
     #expect(ps.count == 1)
 }
 
@@ -52,7 +52,7 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
         ("nested group", nested, [25, 75, 125, 200], [255, -5]),
     ]
     for (label, elem, covered, uncovered) in cases {
-        let ps = elementToPolygonSet(elem, precision: DEFAULT_PRECISION)
+        let ps = elementToPolygonSet(elem)
         for x in covered {
             #expect(pointInPolygonSet(ps, (x, 50)),
                     "\(label): x = \(x) is inside a member and must be covered; rings = \(ps)")
@@ -69,7 +69,7 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
         operation: .union,
         operands: [rectAt(0, 0), rectAt(5, 0)], name: nil
     )
-    let polygons = cs.evaluate(precision: DEFAULT_PRECISION)
+    let polygons = rings(cs.evaluate())
     #expect(polygons.count == 1)
     let (minX, _, maxX, _) = bboxOfRing(polygons[0])
     #expect(abs(minX - 0) < 1e-6)
@@ -81,7 +81,7 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
         operation: .intersection,
         operands: [rectAt(0, 0), rectAt(5, 0)], name: nil
     )
-    let polygons = cs.evaluate(precision: DEFAULT_PRECISION)
+    let polygons = rings(cs.evaluate())
     #expect(polygons.count == 1)
     let (minX, _, maxX, _) = bboxOfRing(polygons[0])
     #expect(abs(minX - 5) < 1e-6)
@@ -93,7 +93,7 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
         operation: .exclude,
         operands: [rectAt(0, 0), rectAt(5, 0)], name: nil
     )
-    let polygons = cs.evaluate(precision: DEFAULT_PRECISION)
+    let polygons = rings(cs.evaluate())
     #expect(polygons.count == 2)
 }
 
@@ -102,7 +102,7 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
         operation: .subtractFront,
         operands: [rectAt(0, 0), rectAt(5, 0)], name: nil
     )
-    let polygons = cs.evaluate(precision: DEFAULT_PRECISION)
+    let polygons = rings(cs.evaluate())
     #expect(polygons.count == 1)
     let (minX, _, maxX, _) = bboxOfRing(polygons[0])
     #expect(abs(minX - 0) < 1e-6)
@@ -134,20 +134,20 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
     let red = Fill(color: Color(r: 1, g: 0, b: 0))
     let big = Element.rect(Rect(x: 0, y: 0, width: 30, height: 30))
     let cs = CompoundShape(operation: .subtractFront, operands: [big, rectAt(10, 10)], name: nil, fill: red)
-    let expanded = cs.expand(precision: DEFAULT_PRECISION)
+    let expanded = cs.expand(NullResolver())
     guard expanded.count == 1, case .path(let p) = expanded[0] else {
         Issue.record("expected one path, got \(expanded)"); return
     }
     #expect(p.fill == red)
     #expect(p.fillRule == .evenodd)
-    let drawn = elementToPolygonSet(expanded[0], precision: DEFAULT_PRECISION).map { bboxOfRing($0) }
-    let live = cs.evaluate(precision: DEFAULT_PRECISION).map { bboxOfRing($0) }
+    let drawn = elementToPolygonSet(expanded[0]).map { bboxOfRing($0) }
+    let live = rings(cs.evaluate()).map { bboxOfRing($0) }
     #expect(drawn.count == 2)
     #expect(drawn.elementsEqual(live, by: ==), "\(drawn) is not \(live)")
 }
 
 @Test func expandOfAnEmptyCompoundGivesNothing() {
-    #expect(CompoundShape(operation: .union, operands: [], name: nil).expand(precision: DEFAULT_PRECISION).isEmpty)
+    #expect(CompoundShape(operation: .union, operands: [], name: nil).expand(NullResolver()).isEmpty)
 }
 
 @Test func releaseReturnsOperandsVerbatim() {
@@ -166,7 +166,7 @@ private func bboxOfRing(_ ring: BoolRing) -> (Double, Double, Double, Double) {
         .lineTo(0, 10),
         .closePath,
     ], fillRule: .nonzero))
-    let ps = elementToPolygonSet(path, precision: DEFAULT_PRECISION)
+    let ps = elementToPolygonSet(path)
     #expect(ps.count == 1)
 }
 
@@ -192,8 +192,7 @@ private struct CycleResolver: ElementResolver {
     let resolver = MapResolver(map: ["r1": rectAt(0, 0)])
     let reference = ReferenceElem(target: ElementRef("r1"), name: nil)
     var visiting = VisitSet()
-    let ps = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(reference.evaluateWith(resolver, &visiting))
     #expect(ps.count == 1)  // resolves to the target rect's ring
     let (minX, _, maxX, _) = bboxOfRing(ps[0])
     #expect(abs(minX - 0) < 1e-6)
@@ -205,16 +204,14 @@ private struct CycleResolver: ElementResolver {
 @Test func danglingReferenceEvaluatesEmpty() {
     let reference = ReferenceElem(target: ElementRef("missing"), name: nil)
     var visiting = VisitSet()
-    let ps = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: NullResolver(), visiting: &visiting)
+    let ps = rings(reference.evaluateWith(NullResolver(), &visiting))
     #expect(ps.isEmpty)  // dangling reference evaluates to empty, never traps
 }
 
 @Test func referenceCycleBreaksToEmpty() {
     let reference = ReferenceElem(target: ElementRef("a"), name: nil)
     var visiting = VisitSet()
-    let ps = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: CycleResolver(), visiting: &visiting)
+    let ps = rings(reference.evaluateWith(CycleResolver(), &visiting))
     #expect(ps.isEmpty)  // cycle breaks to empty, no infinite recursion
     #expect(visiting.isEmpty)  // cycle-guard set is restored after evaluation
 }
@@ -232,8 +229,7 @@ private struct CycleResolver: ElementResolver {
     let resolver = MapResolver(map: ["r1": rectAt(0, 0)])
     let reference = Element.live(.reference(ReferenceElem(target: ElementRef("r1"), name: nil)))
     var visiting = VisitSet()
-    let ps = elementToPolygonSetWith(
-        reference, precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = elementRings(reference, resolver, &visiting)
     #expect(ps.count == 1)
 }
 
@@ -252,8 +248,7 @@ private struct CycleResolver: ElementResolver {
     // A reference targeting "r1" evaluates to the rect's single ring.
     let reference = ReferenceElem(target: ElementRef("r1"), name: nil)
     var visiting = VisitSet()
-    let ps = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(reference.evaluateWith(resolver, &visiting))
     #expect(ps.count == 1)
     // An unindexed id resolves to nil (dangling).
     #expect(resolver.resolve(ElementRef("missing")) == nil)
@@ -312,13 +307,12 @@ private struct CycleResolver: ElementResolver {
 
     // The instance evaluates to the master rect's single ring.
     var visiting = VisitSet()
-    let resolved = elementToPolygonSetWith(
-        instance, precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let resolved = elementRings(instance, resolver, &visiting)
     #expect(!resolved.isEmpty, "instance must resolve to the master geometry")
     // Equal to evaluating the master rect directly. BoolPolygonSet is
     // [[(Double, Double)]] (tuples are not Equatable), so compare the rings
     // coordinate-by-coordinate.
-    let masterPs = elementToPolygonSet(.rect(masterRect), precision: DEFAULT_PRECISION)
+    let masterPs = elementToPolygonSet(.rect(masterRect))
     #expect(resolved.count == masterPs.count,
         "instance resolves to the master rect's single ring")
     if resolved.count == masterPs.count {
@@ -406,15 +400,13 @@ private func bareReference(_ target: String) -> Element {
     var reference = ReferenceElem(target: ElementRef("r1"), name: nil)
     reference.instanceTransform = Transform.scale(2, 2)
     var visiting = VisitSet()
-    let scaled = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let scaled = rings(reference.evaluateWith(resolver, &visiting))
 
     // Unscaled reference for comparison.
     let plain = ReferenceElem(target: ElementRef("r1"), name: nil)
     let resolver2 = MapResolver(map: ["r1": rectAt(0, 0)])
     var visiting2 = VisitSet()
-    let unscaled = plain.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver2, visiting: &visiting2)
+    let unscaled = rings(plain.evaluateWith(resolver2, &visiting2))
 
     #expect(scaled.count == unscaled.count)  // same ring count, just scaled
     let (sminx, sminy, smaxx, smaxy) = bboxOfRing(scaled[0])
@@ -437,11 +429,10 @@ private func bareReference(_ target: String) -> Element {
     let reference = ReferenceElem(target: ElementRef("r1"), name: nil)
     #expect(reference.instanceTransform == nil, "instance transform defaults to nil")
     var visiting = VisitSet()
-    let viaRef = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let viaRef = rings(reference.evaluateWith(resolver, &visiting))
     // Equal to evaluating the target rect directly, coordinate-by-coordinate
     // (BoolPolygonSet tuples are not Equatable).
-    let direct = elementToPolygonSet(rectAt(0, 0), precision: DEFAULT_PRECISION)
+    let direct = elementToPolygonSet(rectAt(0, 0))
     #expect(viaRef.count == direct.count,
         "nil instance transform leaves the resolved geometry unchanged")
     for (rr, dr) in zip(viaRef, direct) {
@@ -507,24 +498,20 @@ private func bigRect(_ w: Double, _ h: Double) -> Element {
     let resolver = CellResolver()
     resolver.set("p4c_r1", rectAt(0, 0))
     let reference = ReferenceElem(target: ElementRef("p4c_r1"), name: nil)
-    #expect(recomputeCacheStateForTest("p4c_r1", DEFAULT_PRECISION) == nil)
+    #expect(recomputeCacheStateForTest("p4c_r1") == nil)
 
     var v1 = VisitSet()
-    let first = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v1)
-    #expect(recomputeCacheStateForTest("p4c_r1", DEFAULT_PRECISION) == .pure)
+    let first = rings(reference.evaluateWith(resolver, &v1))
+    #expect(recomputeCacheStateForTest("p4c_r1") == .pure)
 
     var fv = VisitSet()
-    let fresh = elementToPolygonSetWith(
-        resolver.resolve(ElementRef("p4c_r1"))!, precision: DEFAULT_PRECISION,
-        resolver: resolver, visiting: &fv)
-    #expect(boolPolygonSetsEqual(first, fresh))
+    let fresh = elementRings(resolver.resolve(ElementRef("p4c_r1"))!, resolver, &fv)
+    #expect(sameRings(first, fresh))
 
     var v2 = VisitSet()
-    let second = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v2)
-    #expect(boolPolygonSetsEqual(first, second))
-    #expect(recomputeCacheStateForTest("p4c_r1", DEFAULT_PRECISION) == .pure)
+    let second = rings(reference.evaluateWith(resolver, &v2))
+    #expect(sameRings(first, second))
+    #expect(recomputeCacheStateForTest("p4c_r1") == .pure)
 }
 
 @Test func editingTargetNewGenerationReEvaluatesNoStale() {
@@ -537,27 +524,23 @@ private func bigRect(_ w: Double, _ h: Double) -> Element {
     let reference = ReferenceElem(target: ElementRef("p4c_r1"), name: nil)
 
     var v1 = VisitSet()
-    let before = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v1)
+    let before = rings(reference.evaluateWith(resolver, &v1))
     let (_, _, bmaxx, _) = bboxOfRing(before[0])
     #expect(abs(bmaxx - 10) < 1e-6)
-    #expect(recomputeCacheStateForTest("p4c_r1", DEFAULT_PRECISION) == .pure)
+    #expect(recomputeCacheStateForTest("p4c_r1") == .pure)
 
     // Edit: a larger rect, AND advance the generation, as a real edit would.
     resolver.set("p4c_r1", bigRect(40, 40))
     setTestRecomputeEpoch(2)
-    #expect(recomputeCacheStateForTest("p4c_r1", DEFAULT_PRECISION) == nil)
+    #expect(recomputeCacheStateForTest("p4c_r1") == nil)
 
     var v2 = VisitSet()
-    let after = reference.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v2)
+    let after = rings(reference.evaluateWith(resolver, &v2))
     let (_, _, amaxx, _) = bboxOfRing(after[0])
     #expect(abs(amaxx - 40) < 1e-6)
     var fv = VisitSet()
-    let fresh = elementToPolygonSetWith(
-        resolver.resolve(ElementRef("p4c_r1"))!, precision: DEFAULT_PRECISION,
-        resolver: resolver, visiting: &fv)
-    #expect(boolPolygonSetsEqual(after, fresh))
+    let fresh = elementRings(resolver.resolve(ElementRef("p4c_r1"))!, resolver, &fv)
+    #expect(sameRings(after, fresh))
 }
 
 @Test func refContainingTargetIsNotCachedAndTracksNestedEdits() {
@@ -586,29 +569,26 @@ private func bigRect(_ w: Double, _ h: Double) -> Element {
     let outer = ReferenceElem(target: ElementRef("p4c_g"), name: nil)
 
     var v1 = VisitSet()
-    let first = outer.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v1)
-    #expect(recomputeCacheStateForTest("p4c_g", DEFAULT_PRECISION) == .hasRefs)
+    let first = rings(outer.evaluateWith(resolver, &v1))
+    #expect(recomputeCacheStateForTest("p4c_g") == .hasRefs)
     let (_, _, fmaxx, _) = bboxOfRing(first[0])
     #expect(abs(fmaxx - 10) < 1e-6)
 
     // A no-edit repaint (same generation) re-resolves "g" fresh because it is
     // .hasRefs — the cache never serves a ref-containing target's geometry.
     var v1b = VisitSet()
-    let again = outer.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v1b)
-    #expect(boolPolygonSetsEqual(again, first))
+    let again = rings(outer.evaluateWith(resolver, &v1b))
+    #expect(sameRings(again, first))
 
     // Edit the NESTED target — a real edit, which bumps the generation. The
     // epoch clears the cache; the next eval reflects the new nested geometry.
     resolver.set("p4c_x", bigRect(30, 30))
     setTestRecomputeEpoch(6)
     var v2 = VisitSet()
-    let second = outer.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v2)
+    let second = rings(outer.evaluateWith(resolver, &v2))
     let (_, _, smaxx, _) = bboxOfRing(second[0])
     #expect(abs(smaxx - 30) < 1e-6)
-    #expect(recomputeCacheStateForTest("p4c_g", DEFAULT_PRECISION) == .hasRefs)
+    #expect(recomputeCacheStateForTest("p4c_g") == .hasRefs)
 }
 
 @Test func instanceTransformComposesOnCachedPureGeometry() {
@@ -623,44 +603,34 @@ private func bigRect(_ w: Double, _ h: Double) -> Element {
 
     let plain = ReferenceElem(target: ElementRef("p4c_r1"), name: nil)
     var v1 = VisitSet()
-    let plainPs = plain.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v1)
-    #expect(recomputeCacheStateForTest("p4c_r1", DEFAULT_PRECISION) == .pure)
+    let plainPs = rings(plain.evaluateWith(resolver, &v1))
+    #expect(recomputeCacheStateForTest("p4c_r1") == .pure)
     let (_, _, pmaxx, pmaxy) = bboxOfRing(plainPs[0])
     #expect(abs(pmaxx - 10) < 1e-6 && abs(pmaxy - 10) < 1e-6)
 
     let scaled = ReferenceElem(
         target: ElementRef("p4c_r1"), name: nil, instanceTransform: Transform.scale(2, 2))
     var v2 = VisitSet()
-    let scaledPs = scaled.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &v2)
+    let scaledPs = rings(scaled.evaluateWith(resolver, &v2))
     let (sminx, sminy, smaxx, smaxy) = bboxOfRing(scaledPs[0])
     #expect(abs(sminx - 0) < 1e-6 && abs(sminy - 0) < 1e-6)
     #expect(abs(smaxx - 20) < 1e-6 && abs(smaxy - 20) < 1e-6)
     // The cache still holds the UNTRANSFORMED geometry (.pure), shared.
-    #expect(recomputeCacheStateForTest("p4c_r1", DEFAULT_PRECISION) == .pure)
+    #expect(recomputeCacheStateForTest("p4c_r1") == .pure)
 }
 
-@Test func cacheKeysOnPrecisionSoTwoRenderPassesDontCollide() {
-    // The two render passes use different precision. The cache key includes
-    // precision, so a circle tessellated at one precision never serves a
-    // request at another (which would be a wrong-detail result).
+@Test func aCurvedTargetIsKeptAsCurvesAndReadTheSameAgain() {
     clearRecomputeCacheForTest()
     setTestRecomputeEpoch(3)
     let resolver = CellResolver()
     resolver.set("p4c_c1", .ellipse(Ellipse(cx: 0, cy: 0, rx: 100, ry: 100)))
     let reference = ReferenceElem(target: ElementRef("p4c_c1"), name: nil)
-
-    let coarse = 1.0
-    let fine = 0.01
-    var v1 = VisitSet()
-    let psCoarse = reference.evaluateWith(precision: coarse, resolver: resolver, visiting: &v1)
-    var v2 = VisitSet()
-    let psFine = reference.evaluateWith(precision: fine, resolver: resolver, visiting: &v2)
-
-    #expect(psCoarse[0].count != psFine[0].count)
-    #expect(recomputeCacheStateForTest("p4c_c1", coarse) == .pure)
-    #expect(recomputeCacheStateForTest("p4c_c1", fine) == .pure)
+    var visiting = VisitSet()
+    let first = reference.evaluateWith(resolver, &visiting)
+    #expect(recomputeCacheStateForTest("p4c_c1") == .pure)
+    #expect(reference.evaluateWith(resolver, &visiting) == first)
+    #expect(first.sides.count == 4, "a circle is four curves, not corners")
+    #expect(first.sides.allSatisfy { $0.h != nil })
 }
 
 // MARK: - RecordedElem (RECORDED_ELEMENTS.md — history-based provenance)
@@ -682,8 +652,7 @@ private func recordedOp(_ op: String, _ params: [String: Any]) -> PrimitiveOp {
     // Source eye at (0,0,10,10) → derived copy translated +50 → bbox [50,60].
     let resolver = MapResolver(map: ["eye": rectAt(0, 0)])
     var visiting = VisitSet()
-    let ps = recorded.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(resolver, &visiting))
     #expect(ps.count == 1)  // one derived output element
     let (minX, _, maxX, _) = bboxOfRing(ps[0])
     #expect(abs(minX - 50.0) < 1e-6 && abs(maxX - 60.0) < 1e-6)
@@ -691,8 +660,7 @@ private func recordedOp(_ op: String, _ params: [String: Any]) -> PrimitiveOp {
     // Edit the source eye (move to x=100) → the derived copy follows.
     let resolver2 = MapResolver(map: ["eye": rectAt(100, 0)])
     var visiting2 = VisitSet()
-    let ps2 = recorded.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver2, visiting: &visiting2)
+    let ps2 = rings(recorded.evaluateWith(resolver2, &visiting2))
     let (minX2, _, maxX2, _) = bboxOfRing(ps2[0])
     #expect(abs(minX2 - 150.0) < 1e-6 && abs(maxX2 - 160.0) < 1e-6,
             "derived copy re-derived against the edited source")
@@ -714,8 +682,7 @@ private func recordedOp(_ op: String, _ params: [String: Any]) -> PrimitiveOp {
     let recorded = RecordedElem(ops: recipe, inputs: [ElementRef("eye")], name: nil)
     let resolver = MapResolver(map: ["eye": rectAt(0, 0)])
     var visiting = VisitSet()
-    let ps = recorded.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(resolver, &visiting))
     for x in [2.5, 7.5, 12.5] {
         #expect(pointInPolygonSet(ps, (x, 5)),
                 "x = \(x) is inside a derived copy and must be covered; rings = \(ps)")
@@ -727,8 +694,7 @@ private func recordedOp(_ op: String, _ params: [String: Any]) -> PrimitiveOp {
     let recipe = [recordedOp("copy", ["from": ["x"], "dx": 0.0, "dy": 0.0])]
     let recorded = RecordedElem(ops: recipe, inputs: [ElementRef("x")], name: nil)
     var visiting = VisitSet()
-    let ps = recorded.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: NullResolver(), visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(NullResolver(), &visiting))
     #expect(ps.isEmpty)  // dangling input evaluates empty, never traps
 }
 
@@ -790,8 +756,7 @@ private func recordedOp(_ op: String, _ params: [String: Any]) -> PrimitiveOp {
         ops: recipe, inputs: inputs.map { ElementRef($0) }, name: nil, id: "rec")
     let resolver = MapResolver(map: ["eye": rectAt(0, 0)])
     var visiting = VisitSet()
-    let ps = recorded.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(resolver, &visiting))
     #expect(ps.count == 1)
     let (minX, _, maxX, _) = bboxOfRing(ps[0])
     #expect(abs(minX - 50.0) < 1e-6 && abs(maxX - 60.0) < 1e-6,
@@ -827,8 +792,7 @@ private func recordedOp(_ op: String, _ params: [String: Any]) -> PrimitiveOp {
         ops: recipe, inputs: inputs.map { ElementRef($0) }, name: nil, id: "rec")
     let resolver = MapResolver(map: ["eye": rectAt(0, 0)])
     var visiting = VisitSet()
-    let ps = recorded.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+    let ps = rings(recorded.evaluateWith(resolver, &visiting))
     #expect(ps.count == 1)
     let (minX, _, maxX, _) = bboxOfRing(ps[0])
     #expect(abs(minX - 50.0) < 1e-6 && abs(maxX - 60.0) < 1e-6,
@@ -887,7 +851,7 @@ private func ringAreaAbs(_ ring: BoolRing) -> Double {
     // Even-odd: a ray from inside the inner subpath crosses two edges,
     // so the middle is a HOLE. Both rings survive; net filled area
     // 400 - 100 = 300.
-    let eo = elementToPolygonSet(nestedSubpathPath(.evenodd), precision: DEFAULT_PRECISION)
+    let eo = elementToPolygonSet(nestedSubpathPath(.evenodd))
     #expect(eo.count == 2)
     #expect(abs(ringAreaAbs(eo[0]) - 400.0) < 1e-9)
     #expect(abs(ringAreaAbs(eo[1]) - 100.0) < 1e-9)
@@ -897,7 +861,7 @@ private func ringAreaAbs(_ ring: BoolRing) -> Double {
     // is FILLED and the operand is a solid square of 400. Before the
     // carried-rule ruling this document was silently reinterpreted as
     // the donut above.
-    let nz = elementToPolygonSet(nestedSubpathPath(.nonzero), precision: DEFAULT_PRECISION)
+    let nz = elementToPolygonSet(nestedSubpathPath(.nonzero))
     #expect(nz.count == 1)
     #expect(abs(ringAreaAbs(nz[0]) - 400.0) < 1e-9)
 }
@@ -942,7 +906,7 @@ private func ringAreaAbs(_ ring: BoolRing) -> Double {
         // The operand the boolean layer sees must mean what the document
         // said. Subtract the strip [0,20]x[0,3] px, which sits below the
         // hole (which starts at y=5 px) and inside the outer subpath.
-        let operand = elementToPolygonSet(elem, precision: DEFAULT_PRECISION)
+        let operand = elementToPolygonSet(elem)
         let strip: BoolPolygonSet = [[
             (0.0, 0.0), (20.0 * S, 0.0), (20.0 * S, 3.0 * S), (0.0, 3.0 * S),
         ]]
@@ -1003,21 +967,19 @@ private func ringAreaAbs(_ ring: BoolRing) -> Double {
     let resolverA = CellResolver()
     resolverA.set("shared-id", rectAt(0, 0))
     var vA = VisitSet()
-    let a = ReferenceElem(target: ElementRef("shared-id"), name: nil)
-        .evaluateWith(precision: DEFAULT_PRECISION, resolver: resolverA, visiting: &vA)
-    #expect(recomputeCacheStateForTest("shared-id", DEFAULT_PRECISION) == .pure)
+    let a = rings(ReferenceElem(target: ElementRef("shared-id"), name: nil).evaluateWith(resolverA, &vA))
+    #expect(recomputeCacheStateForTest("shared-id") == .pure)
 
     // Tab B: SAME id, SAME generation, DIFFERENT geometry.
     setRecomputeCacheEpoch(owner: tabB, generation: 4)
-    #expect(recomputeCacheStateForTest("shared-id", DEFAULT_PRECISION) == nil,
+    #expect(recomputeCacheStateForTest("shared-id") == nil,
             "a different owner at the same generation must not inherit the entry")
     let resolverB = CellResolver()
     resolverB.set("shared-id", rectAt(500, 500))
     var vB = VisitSet()
-    let b = ReferenceElem(target: ElementRef("shared-id"), name: nil)
-        .evaluateWith(precision: DEFAULT_PRECISION, resolver: resolverB, visiting: &vB)
+    let b = rings(ReferenceElem(target: ElementRef("shared-id"), name: nil).evaluateWith(resolverB, &vB))
 
-    #expect(!boolPolygonSetsEqual(a, b),
+    #expect(!sameRings(a, b),
             "tab B must get its own master's geometry, not tab A's")
 }
 
@@ -1056,9 +1018,8 @@ private func ringAreaAbs(_ ring: BoolRing) -> Double {
     let seeded = CellResolver()
     seeded.set("m1", .rect(Rect(x: 200, y: 200, width: 10, height: 20, id: "m1")))
     var seedVisit = VisitSet()
-    _ = ReferenceElem(target: ElementRef("m1"), name: nil)
-        .evaluateWith(precision: DEFAULT_PRECISION, resolver: seeded, visiting: &seedVisit)
-    #expect(recomputeCacheStateForTest("m1", DEFAULT_PRECISION) == .pure,
+    _ = rings(ReferenceElem(target: ElementRef("m1"), name: nil).evaluateWith(seeded, &seedVisit))
+    #expect(recomputeCacheStateForTest("m1") == .pure,
             "the seeding caller must actually populate the entry")
 
     // 2. A DIFFERENT document, same id, different geometry -- and a reader that
@@ -1067,15 +1028,12 @@ private func ringAreaAbs(_ ring: BoolRing) -> Double {
     let other = CellResolver()
     other.set("m1", .rect(Rect(x: 5, y: 7, width: 10, height: 20, id: "m1")))
     var visit = VisitSet()
-    let got = ReferenceElem(target: ElementRef("m1"), name: nil)
-        .evaluateWith(precision: DEFAULT_PRECISION, resolver: other, visiting: &visit)
+    let got = rings(ReferenceElem(target: ElementRef("m1"), name: nil).evaluateWith(other, &visit))
 
     var freshVisit = VisitSet()
-    let fresh = elementToPolygonSetWith(
-        .rect(Rect(x: 5, y: 7, width: 10, height: 20, id: "m1")),
-        precision: DEFAULT_PRECISION, resolver: other, visiting: &freshVisit)
+    let fresh = elementRings(.rect(Rect(x: 5, y: 7, width: 10, height: 20, id: "m1")), other, &freshVisit)
 
-    #expect(boolPolygonSetsEqual(got, fresh),
+    #expect(sameRings(got, fresh),
             "a reader that declared no epoch was served the seeding caller's geometry for id m1")
 }
 
@@ -1088,20 +1046,20 @@ private let quarterTurn = Transform(a: 0, b: 1, c: -1, d: 0, e: 50, f: 0)
 private let turnedRect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 20, transform: quarterTurn))
 
 private func corners(_ ps: BoolPolygonSet) -> [Double] {
-    let b = boundsOfPolygonSet(ps)
-    return [b.x, b.y, b.x + b.width, b.y + b.height]
+    let b = ringsBox(ps)
+    return [b.0, b.1, b.0 + b.2, b.1 + b.3]
 }
 
 @Test func aCompoundReadsEachOperandThroughItsOwnTransform() {
     let flat = Element.rect(Rect(x: 35, y: -5, width: 10, height: 10))
     let cs = CompoundShape(operation: .intersection, operands: [flat, turnedRect], name: nil)
-    #expect(corners(cs.evaluate(precision: DEFAULT_PRECISION)) == [35, 0, 45, 5])
+    #expect(corners(rings(cs.evaluate())) == [35, 0, 45, 5])
 }
 
 @Test func aContainersOwnRegionHoldsItsMembersWhereItShowsThem() {
     let group = Element.group(Group(children: [turnedRect], transform: quarterTurn))
-    #expect(corners(elementToPolygonSet(group, precision: DEFAULT_PRECISION)) == [30, 0, 50, 10])
-    #expect(corners(elementToPlacedPolygonSet(group, precision: DEFAULT_PRECISION)) == [40, 30, 50, 50])
+    #expect(corners(elementToPolygonSet(group.withTransformOpt(nil))) == [30, 0, 50, 10])
+    #expect(corners(elementToPolygonSet(group)) == [40, 30, 50, 50])
 }
 
 @Test func aRecordingReplaysATurnedInputWhereItIsSeen() {
@@ -1110,8 +1068,7 @@ private func corners(_ ps: BoolPolygonSet) -> [Double] {
               PrimitiveOp(op: "translate", params: ["ids": ["$0"], "dx": 0.0, "dy": 7.0], targets: [])],
         inputs: [ElementRef("eye")], name: nil)
     var visiting = VisitSet()
-    let ps = rec.evaluateWith(
-        precision: DEFAULT_PRECISION, resolver: MapResolver(map: ["eye": turnedRect]), visiting: &visiting)
+    let ps = rings(rec.evaluateWith(MapResolver(map: ["eye": turnedRect]), &visiting))
     #expect(corners(ps) == [130, 7, 150, 17])
 }
 

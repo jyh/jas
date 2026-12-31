@@ -52,6 +52,9 @@ private func aMask() -> Mask {
 /// eleven kinds; in Swift it is a stored property of `Path` alone (§3.5's
 /// cross-port field-vocabulary note). `unanimousToolOriginCarriesOnAPathResult`
 /// below probes it on the one Swift output kind that can hold it.
+///
+/// Nor is `locked`: a locked object is no operand (BOOLEAN.md, *Operands*), so a
+/// result never comes from one. `aLockedOperandOrLayerChangesNothing` is about that.
 private func richRect(x: Double, w: Double, id: String,
                       name: String?, opacity: Double) -> Element {
     .rect(Rect(x: x, y: 0, width: w, height: 10,
@@ -59,7 +62,6 @@ private func richRect(x: Double, w: Double, id: String,
                stroke: Stroke(color: Color(r: 0, g: 0, b: 0), width: 2),
                opacity: opacity,
                transform: nil,
-               locked: true,
                visibility: .outline,
                blendMode: .multiply,
                mask: aMask(),
@@ -73,7 +75,6 @@ private func assertFixtureIsRich(_ e: Element) {
     #expect(e.opacity != d.opacity, "fixture opacity decayed to default")
     #expect(e.blendMode != d.blendMode, "fixture blend mode decayed to default")
     #expect(e.visibility != d.visibility, "fixture visibility decayed to default")
-    #expect(e.isLocked != d.locked, "fixture locked decayed to default")
     #expect(e.mask != nil, "fixture mask decayed to default")
     #expect(e.id != nil, "fixture must carry an id")
 }
@@ -91,7 +92,7 @@ private func richPair(backName: String?, frontName: String?,
     assertFixtureIsRich(front)
     let layer = Layer(name: "L0", children: [back, front],
                       opacity: 0.7, transform: nil,
-                      locked: true, visibility: .outline, blendMode: .multiply,
+                      visibility: .outline, blendMode: .multiply,
                       isolatedBlending: true, knockoutGroup: true,
                       mask: aMask(), id: "lyr-0")
     let doc = Document(layers: [layer], selectedLayer: 0,
@@ -175,8 +176,8 @@ private func polygonPointBBox(_ e: Element) -> (Double, Double, Double, Double) 
             "no identity was at stake, so none dies and none is minted")
 }
 
-/// §3.3: a field the op does not speak to follows UNANIMITY. `mask`,
-/// `visibility` and `locked` agree across both operands here, so they carry —
+/// §3.3: a field the op does not speak to follows UNANIMITY. `mask` and
+/// `visibility` agree across both operands here, so they carry —
 /// no winner is elected, the value is simply well-defined.
 @Test func booleanUnionCarriesUnanimousNonPaintFields() {
     let m = richPair(backName: nil, frontName: nil,
@@ -185,7 +186,6 @@ private func polygonPointBBox(_ e: Element) -> (Double, Double, Double, Double) 
     let out = onlyChild(m)
     #expect(out.mask == aMask(), "a unanimous mask is preservation, not a guess")
     #expect(out.visibility == .outline, "a unanimous visibility carries")
-    #expect(out.isLocked == true, "a unanimous locked flag carries")
 }
 
 /// §3.3: sources DISAGREE, so the fresh element's documented default stands.
@@ -286,8 +286,20 @@ private func polygonPointBBox(_ e: Element) -> (Double, Double, Double, Double) 
     #expect(out.id == "id-back", "a 1→1 survivor keeps its id")
     #expect(out.name == "hull", "a 1→1 survivor keeps its name")
     #expect(out.opacity == 0.25, "and its own paint")
-    #expect(out.isLocked == true, "and its own lock state — not a literal false")
     #expect(out.mask == aMask(), "and its own mask")
+}
+
+/// A locked object is no operand, and in a locked layer everything is locked
+/// (BOOLEAN.md, *Operands*): one of two shapes is left, or none, and nothing
+/// happens.
+@Test func aLockedOperandOrLayerChangesNothing() {
+    for path in [[0, 0], [0, 1], [0]] {
+        let pair = richPair(backName: nil, frontName: nil, backOpacity: 0.5, frontOpacity: 0.5).document
+        let before = pair.replaceElement(path, with: pair.getElement(path).withLocked(true))
+        let m = Model(document: before)
+        Controller(model: m).applyDestructiveBoolean("union")
+        #expect(m.document == before && !m.canUndo, "\(path)")
+    }
 }
 
 // MARK: - T4: the bystander clause at the insert site
@@ -308,7 +320,6 @@ private func polygonPointBBox(_ e: Element) -> (Double, Double, Double, Double) 
     #expect(after.id == before.id, "the layer's id must survive")
     #expect(after.name == before.name, "the layer's name must survive")
     #expect(after.opacity == before.opacity)
-    #expect(after.locked == before.locked)
     #expect(after.visibility == before.visibility)
     #expect(after.blendMode == before.blendMode)
     #expect(after.isolatedBlending == before.isolatedBlending)
@@ -326,23 +337,23 @@ private func polygonPointBBox(_ e: Element) -> (Double, Double, Double, Double) 
 /// (`wrap_at`) cannot express this, which is why the divergences below survived
 /// a gate that was otherwise watching this exact seam.
 private func twoMemberFrontOperand(aName: String?, bName: String?,
-                                   aLocked: Bool, bLocked: Bool) -> Element {
+                                   aSeen: Visibility, bSeen: Visibility) -> Element {
     let a = Element.rect(Rect(x: 5, y: 0, width: 10, height: 10,
                               fill: Fill(color: Color(r: 0, g: 0, b: 0)),
-                              locked: aLocked, name: aName, id: nil))
+                              visibility: aSeen, name: aName, id: nil))
     let b = Element.rect(Rect(x: 7, y: 0, width: 10, height: 10,
                               fill: Fill(color: Color(r: 0, g: 0, b: 0)),
-                              locked: bLocked, name: bName, id: nil))
+                              visibility: bSeen, name: bName, id: nil))
     return .group(Group(children: [a, b]))
 }
 
 private func twoMemberModel(aName: String?, bName: String?,
-                            aLocked: Bool, bLocked: Bool) -> Model {
+                            aSeen: Visibility, bSeen: Visibility) -> Model {
     let back = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10,
                                  fill: Fill(color: Color(r: 0, g: 0, b: 0)),
-                                 locked: true, name: nil, id: nil))
+                                 visibility: .outline, name: nil, id: nil))
     let front = twoMemberFrontOperand(aName: aName, bName: bName,
-                                      aLocked: aLocked, bLocked: bLocked)
+                                      aSeen: aSeen, bSeen: bSeen)
     let layer = Layer(name: "L0", children: [back, front])
     return Model(document: Document(layers: [layer], selectedLayer: 0,
                                     selection: [ElementSelection.all([0, 0]),
@@ -351,29 +362,27 @@ private func twoMemberModel(aName: String?, bName: String?,
 
 /// BOOLEAN.md:63 — "the operands' MEMBERS vote". MEMBERS, plural.
 ///
-/// This port took ONE voter per operand (`booleanPaintSource`, the FIRST
+/// This port took ONE voter per operand (the FIRST
 /// paintable leaf), which is the right answer to a DIFFERENT question: fill and
 /// stroke resolve to the frontmost operand's first paintable leaf, because a
 /// container has no paint of its own. The electorate is not the paint source,
 /// and collapsing the two disenfranchises every member after the first.
 ///
-/// Measured before the repair: a two-member group whose members disagree on
-/// `locked` reported a UNANIMOUS `locked = true`, because the dissenting member
-/// never got a vote. Rust, which flat-maps `operand_leaves` over every operand,
-/// reported the disagreement and fell to the default.
+/// Measured before the repair: a two-member group whose members disagreed was
+/// reported as UNANIMOUS, because the dissenting member never got a vote.
 @Test func aMultiMemberContainersMembersAllVoteOnUnanimity() {
-    let m = twoMemberModel(aName: nil, bName: nil, aLocked: true, bLocked: false)
+    let m = twoMemberModel(aName: nil, bName: nil, aSeen: .outline, bSeen: .preview)
     Controller(model: m).applyDestructiveBoolean("union")
     let out = onlyChild(m)
-    #expect(out.isLocked == false,
-            "member b is unlocked, so the sources disagree and the default stands")
+    #expect(out.visibility == .preview,
+            "member b is shown in full, so the sources disagree and the default stands")
 }
 
 /// The same electorate, on `name`. Two members that both ASSERT a name and
 /// disagree must kill the name (§3.3); this port saw only the first, read it as
 /// the sole asserting source, and carried it onto the product.
 @Test func twoMembersAssertingDifferentNamesKillTheName() {
-    let m = twoMemberModel(aName: "a", bName: "b", aLocked: true, bLocked: true)
+    let m = twoMemberModel(aName: "a", bName: "b", aSeen: .outline, bSeen: .outline)
     Controller(model: m).applyDestructiveBoolean("union")
     let out = onlyChild(m)
     #expect(out.name == nil,
@@ -461,17 +470,17 @@ private func twoMemberModel(aName: String?, bName: String?,
 /// saying so is not a cop-out. Wrapping the back run leaves the frontmost
 /// operand untouched and the relation exact.
 @Test func groupingTheBackOperandsDoesNotChangeTheBooleanResult() {
-    func rect(_ x: Double, _ name: String?, _ id: String?, locked: Bool) -> Element {
+    func rect(_ x: Double, _ name: String?, _ id: String?, seen: Visibility) -> Element {
         .rect(Rect(x: x, y: 0, width: 10, height: 10,
                    fill: Fill(color: Color(r: 0, g: 0, b: 0)),
-                   locked: locked, name: name, id: id))
+                   visibility: seen, name: name, id: id))
     }
     // Two back operands that DISAGREE, so a lost vote is visible, plus a
     // frontmost operand left bare in both arms.
     func build(grouped: Bool) -> Model {
-        let a = rect(0, "aye", "id-a", locked: true)
-        let b = rect(2, "bee", nil, locked: false)
-        let c = rect(4, nil, nil, locked: true)
+        let a = rect(0, "aye", "id-a", seen: .outline)
+        let b = rect(2, "bee", nil, seen: .preview)
+        let c = rect(4, nil, nil, seen: .outline)
         let children: [Element] = grouped
             ? [.group(Group(children: [a, b])), c]
             : [a, b, c]
@@ -485,7 +494,6 @@ private func twoMemberModel(aName: String?, bName: String?,
         Controller(model: u).applyDestructiveBoolean(op)
         let go = onlyChild(g), uo = onlyChild(u)
         #expect(go.name == uo.name, "\(op): grouping the back run moved `name`")
-        #expect(go.isLocked == uo.isLocked, "\(op): grouping moved `locked`")
         #expect(go.visibility == uo.visibility, "\(op): grouping moved `visibility`")
         #expect(go.blendMode == uo.blendMode, "\(op): grouping moved `blendMode`")
         #expect((go.id == nil) == (uo.id == nil),
@@ -509,7 +517,7 @@ private func twoMemberModel(aName: String?, bName: String?,
     func region(grouped: Bool, _ op: String) -> [Double] {
         let m = build(grouped: grouped)
         Controller(model: m).applyDestructiveBoolean(op)
-        let ps = elementToPolygonSet(onlyChild(m), precision: DEFAULT_PRECISION)
+        let ps = elementToPolygonSet(onlyChild(m))
         return xs.filter { pointInPolygonSet(ps, ($0, 5)) }
     }
     let unionCells: [Double] = [1, 3, 5, 7, 9, 11, 13]
@@ -567,7 +575,7 @@ private func twoMemberModel(aName: String?, bName: String?,
         for y in [10.0, 50.0, 90.0] {
             let got: [[Double]] = products
                 .map { p in
-                    let ps = elementToPolygonSet(p, precision: DEFAULT_PRECISION)
+                    let ps = elementToPolygonSet(p)
                     return xs.filter { pointInPolygonSet(ps, ($0, y)) }
                 }
                 .sorted { ($0.first ?? -.infinity) < ($1.first ?? -.infinity) }

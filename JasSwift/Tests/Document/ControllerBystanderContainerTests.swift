@@ -73,12 +73,13 @@ private func fullyPopulatedGroup(children: [Element]) -> Group {
 /// A Layer whose EVERY field other than `children` is set away from its
 /// default. Deliberately NOT `locked`/`invisible`-only: the whole point is that
 /// every one of the twelve fields is observable.
-private func fullyPopulatedLayer(children: [Element]) -> Layer {
+/// But no operation takes anything in a locked layer, so theirs is not locked.
+private func fullyPopulatedLayer(children: [Element], locked: Bool = true) -> Layer {
     Layer(name: "Stage",
           children: children,
           opacity: 0.61,
           transform: Transform.translate(2, 9),
-          locked: true,
+          locked: locked,
           visibility: .outline,
           blendMode: .screen,
           isolatedBlending: true,
@@ -91,9 +92,10 @@ private func fullyPopulatedLayer(children: [Element]) -> Layer {
 /// A Document whose every field other than `layers` is away from its default,
 /// so `addLayer`'s inline `Document(...)` rebuild cannot drop one invisibly.
 private func fullyPopulatedDocument(children: [Element],
-                                    selection: Selection = []) -> Document {
+                                    selection: Selection = [],
+                                    locked: Bool = true) -> Document {
     Document(
-        layers: [Layer(children: []), fullyPopulatedLayer(children: children)],
+        layers: [Layer(children: []), fullyPopulatedLayer(children: children, locked: locked)],
         symbols: [rect(99, "master")],
         selectedLayer: 1,
         selection: selection.isEmpty ? [ElementSelection.all([1, 0])] : selection,
@@ -290,7 +292,7 @@ private func overlappingRects() -> [Element] {
 @Test func makeCompoundShapePreservesEveryFieldOfTheEnclosingLayer() {
     let doc = fullyPopulatedDocument(
         children: overlappingRects(),
-        selection: [ElementSelection.all([1, 0]), ElementSelection.all([1, 1])])
+        selection: [ElementSelection.all([1, 0]), ElementSelection.all([1, 1])], locked: false)
     let model = Model(document: doc)
     Controller(model: model).makeCompoundShape()
     let after = model.document
@@ -316,7 +318,7 @@ private func documentWithCompound() -> Document {
     let cs = CompoundShape(operation: .union, operands: overlappingRects(), name: nil,
                            id: "cs1")
     return fullyPopulatedDocument(children: [.live(.compoundShape(cs))],
-                                  selection: [ElementSelection.all([1, 0])])
+                                  selection: [ElementSelection.all([1, 0])], locked: false)
 }
 
 @Test func releaseCompoundShapePreservesEveryFieldOfTheEnclosingLayer() {

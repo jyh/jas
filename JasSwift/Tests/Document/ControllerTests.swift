@@ -1955,8 +1955,11 @@ private func setupTwoRectSelection() -> Controller {
         Issue.record("a survivor carrying a stroke profile must emit Path (the superset), never a lossy demotion")
         return
     }
-    #expect(p.widthPoints.count == 1,
-            "the survivor's variable-width profile must survive the cut")
+    // One at each end of what is left of the old line, and all as wide as it
+    // was there: 7 pt everywhere.
+    #expect(p.widthPoints.first?.t == 0 && p.widthPoints.last?.t == 1, "\(p.widthPoints)")
+    #expect(p.widthPoints.allSatisfy { $0.widthLeft == 3.5 && $0.widthRight == 3.5 },
+            "the survivor's variable-width profile must survive the cut: \(p.widthPoints)")
     #expect(p.strokeBrush == "b1", "the survivor's brush must survive the cut")
 }
 
