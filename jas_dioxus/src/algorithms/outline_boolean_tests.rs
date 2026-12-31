@@ -923,7 +923,7 @@ fn a_side_that_runs_back_on_itself_is_done_at_once() {
             });
         }
         // A build with checks is about ten times as slow as a release.
-        if took.as_millis() > 4000 {
+        if took.as_millis() > 2500 {
             said = Err(format!("it took {took:?}"));
         }
         said.err().map(|e| format!("{name}, seed {seed}: {e}"))
