@@ -216,6 +216,11 @@ func createTools() -> [Tool: CanvasTool] {
 }
 
 
+/// The notice that the active layer takes no new drawing
+/// (`workspace/dialogs/drawing_refused_notice.yaml`, where the words are). The
+/// drawing tools open it from their YAML; the type tools give it here.
+let drawingRefusedNotice: (id: String, params: [String: Any]) = ("drawing_refused_notice", [:])
+
 /// After a tool event, open in the model's store the dialog that the tool
 /// opened on its private one. Rust `ffi_pointer::jas_pointer_event`'s tail.
 func handOffToolEvent(_ tool: CanvasTool, model: Model) {

@@ -49,6 +49,8 @@ pub struct TypeTool {
     /// True iff the last pointer position is over an unlocked Text element.
     /// Drives the I-beam hover cursor when no session is active.
     hover_text: bool,
+    /// The press was refused: the active layer takes no new drawing.
+    refused: bool,
 }
 
 impl TypeTool {
@@ -57,6 +59,7 @@ impl TypeTool {
             state: State::Idle,
             session: SessionSlot::default(),
             hover_text: false,
+            refused: false,
         }
     }
 
@@ -359,6 +362,10 @@ fn relative_luminance(r: f64, g: f64, b: f64) -> f64 {
 }
 
 impl CanvasTool for TypeTool {
+    fn take_opened_dialog(&mut self) -> crate::tools::tool::OpenedDialog {
+        std::mem::take(&mut self.refused).then(crate::tools::tool::drawing_refused_notice).flatten()
+    }
+
     fn on_press(&mut self, model: &mut Model, x: f64, y: f64, _shift: bool, _alt: bool) {
         let (x, y) = to_page(model, x, y);
         // Already editing? Either move the caret inside the same element
@@ -400,6 +407,7 @@ impl CanvasTool for TypeTool {
 
         // The layer is asked while a mask is edited too: the text goes there.
         if model.document().active_layer_refuses_drawing() {
+            self.refused = true;
             return;
         }
         // Empty space: start a press/drag that may create a new text on release.

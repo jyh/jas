@@ -1621,7 +1621,7 @@ public class Controller {
         for path in shownPaths {
             newSelection.append(ElementSelection.all(path))
         }
-        model.editDocument(doc.replacing(layers: newLayers, selection: newSelection))
+        model.editDocument(doc.replacing(layers: newLayers, selection: outermost(newSelection)))
     }
 
     /// Recursively flatten every unlocked group across all layers (locked

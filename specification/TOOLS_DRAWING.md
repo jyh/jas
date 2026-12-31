@@ -10,9 +10,7 @@ This holds for the rectangle, rounded rectangle, ellipse, polygon, star, line, p
 
 **Where it goes.** The new element becomes the topmost child of the layer `selected_layer` (a number beyond the last layer means the last one). A container that is isolated, or a selected group, does not matter. Without any layer nothing happens.
 
-**A locked or hidden layer takes no new drawing.** When the layer `selected_layer` is locked or hidden, the press does nothing: there is no outline, no element and no undo step, and jas says that the layer is locked or hidden. The type tools make no new text there either. If the layer is locked while a path of the pen is half made, jas says so too when the path is finished, and does not add it. The press asks `active_document.drawing_refused`; while a mask is being edited whose subtree is a container that is false, for the mask takes the element.
-
-> **Not so yet (bug 41).** Nothing is drawn, but jas does not say why. A path that the pen has half made when its layer is locked can be gone on with, and is thrown away without a word at the end.
+**A locked or hidden layer takes no new drawing.** When the layer `selected_layer` is locked or hidden, the press does nothing: there is no outline, no element and no undo step, and jas says that the layer is locked or hidden, with the notice `drawing_refused_notice` (DIALOGS.md, *Notices*). An Alt+press of the blob brush, which erases, and one of the paintbrush that takes hold of a selected path are no new drawing. The type tools make no new text there either. If the layer is locked while a path of the pen is half made, it can be gone on with; when it is finished, by whatever ends it, jas says so too and does not add it. The press asks `active_document.drawing_refused`; while a mask is being edited whose subtree is a container that is false, for the mask takes the element.
 
 **The element lies under the pointer,** also in a layer that has a transform: its coordinates are then those of the layer, the page's taken back through that transform. So sizes that are no coordinates, the width of the stroke and the size of the letters, are the layer's: 1 pt in a layer enlarged twice is seen as 2 pt. A rectangle, an ellipse and a text have no numbers for standing aslant. In a layer that turns, shears or mirrors they get a transform that undoes this, but not the layer's enlargement: k = √|determinant| of the layer's transform L; the coordinates are the page's divided by k, and the transform is L⁻¹ · (scale by k). A layer whose transform cannot be turned back shows nothing; an element drawn there keeps the page's coordinates.
 
@@ -291,7 +289,7 @@ Only the ends of `M`, `L`, `C` and `Q` can be found; those of `S`, `T` and `A` c
 
 **Merging** command A (from p to the deleted anchor) and command B (from it to the end q): two `L` give `L q`. Otherwise a `C` that ends at q; its first handle is A's first handle: x1 y1 of a `C`, p + ⅔(c − p) for a `Q` with the control point c, p itself for an `L`; its second is B's second: x2 y2 of a `C`, q + ⅔(c − q) for a `Q`, q for an `L`. No curve is fitted: handles keep their length, so the form changes. If B is an `S`, `T` or `A`, A goes and B stays as it is written; if such a command is the first segment and the start is deleted, the whole subpath goes.
 
-Afterwards the path is selected whole; its entry goes to the end of the selection, and other entries stay.
+Afterwards the path is selected whole; its entry goes to the end of the selection, and other entries stay. Where a layer or group that holds the path is selected, that entry stands for the path too, and none is added.
 
 *Examples.* `M 0 0 Q 30 30, 60 0 Q 90 −30, 120 0` without 60, 0: `C 20 20, 100 −20, 120 0`. The closed triangle 0,0 – 100,0 – 0,100 `Z` without 0, 0: `M 100 0 L 0 100 Z`.
 

@@ -16,7 +16,7 @@ This page says what the nine operations of the Boolean panel make of the selecte
 
 ## Which elements take part
 
-An operation needs **at least two selected elements that are children of one and the same group or layer**. Else nothing happens: with one element, with elements of different parents, with layers at the top of the document, or when an entry of the selection leads nowhere. **Covered entries do not fall out here:** a group selected together with one of its own members is a case of different parents. No command should leave such entries (not so yet: SELECTION.md, *The order and the tidying of the selection*).
+An operation needs **at least two selected elements that are children of one and the same group or layer**. Else nothing happens: with one element, with elements of different parents, with layers at the top of the document, or when an entry of the selection leads nowhere. **Covered entries do not fall out here:** a group selected together with one of its own members is a case of different parents. No command should leave such entries.
 
 An element selected only by some points takes part whole. Visibility is not looked at: a hidden operand is used like any other.
 

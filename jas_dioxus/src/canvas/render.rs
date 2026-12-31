@@ -132,7 +132,8 @@ fn paint_text(
         ctx.set_global_alpha(base_alpha * f.opacity);
         ctx.fill_text(text, x, y).ok();
     }
-    if let Some(s) = stroke {
+    // The browser takes no 0 for a line's width: it would keep the one before.
+    if let Some(s) = stroke.filter(|s| s.width > 0.0) {
         let _guard = CtxSaveGuard::new(ctx);
         ctx.set_stroke_style_str(&css_color(&s.color));
         ctx.set_line_width(s.width);
@@ -1677,7 +1678,7 @@ fn draw_text_line(
     stroke: Option<&Stroke>,
     base_alpha: f64,
 ) {
-    if let Some(s) = stroke {
+    if let Some(s) = stroke.filter(|s| s.width > 0.0) {
         let half = thick / 2.0;
         let w = x1 - x0;
         if let Some(f) = fill {

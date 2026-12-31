@@ -2,9 +2,9 @@
 
 The pages say what is right. In the places listed here jas does something else today. Each page says so at the spot itself, in a paragraph that always begins the same way:
 
-> **Not so yet (bug 56).** What jas does today.
+> **Not so yet (bug N).** What jas does today.
 
-The number is the one in the first table. A paragraph that begins "Not so yet (ruled …)" is about a decision that the program does not follow yet; those are in the second table. Whoever mends one of them takes away the paragraph and the row with it.
+N is the number in the first table. A paragraph that begins "Not so yet (ruled …)" is about a decision that the program does not follow yet; those are in the second table. Whoever mends one of them takes away the paragraph and the row with it.
 
 ## Bugs
 
@@ -12,8 +12,6 @@ The number is the one in the first table. A paragraph that begins "Not so yet (r
 
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
-| 36 | Give a stroke the weight 0 | A thin line on the screen, none in the PDF | No line | not looked at | CANVAS.md |
-| 41 | Draw on a locked layer | Nothing, without a word; the Pen drops a half-made path when its layer is locked meanwhile | jas says that the layer is locked | not looked at | TOOLS_DRAWING.md |
 | 43 | Open the same file twice | Two tabs of one name | Not settled: perhaps the tab that is open comes forward | not looked at | APP.md |
 | 44 | Open an HTML file | An empty drawing, without a word | Refuse it, as jas does with plain nonsense | not looked at | SVG_READING.md |
 | 52 | Give a path a mask in which something has an id, and cut the path in two with the Path Eraser, or divide it | The masks of both parts have the same id in them; after a reload the second mask has it no more | No id stands twice: the masks of the parts are copied without ids | not looked at | DOCUMENT.md |
@@ -35,7 +33,6 @@ Three rows say "not settled". There the page says what jas does, without a mark,
 
 | Decided | What should be | What jas does | Page |
 |---|---|---|---|
-| 2026-07-29 | No element is selected together with its own ancestor, after Show All too | Show All selects a hidden group and also a hidden member of it | SELECTION.md |
 | 2026-07-28 | Locked means immutable: no edit changes a locked element, even a selected one | Most edits do not ask for the lock. A locked element chosen in the Layers panel is painted and deleted like any other | EDITING.md |
 | 2026-07-27 | Ungroup, Flatten Artwork and Release hand the group's opacity on to the members where the picture stays the same | It is never handed on: the members come out with opacity 1 | EDITING.md |
 | 2026-07-27 | What Ungroup, Flatten Artwork and Release cannot hand on exactly is lost, and jas says so | It is lost without a word | EDITING.md |

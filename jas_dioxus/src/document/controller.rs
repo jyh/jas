@@ -2585,6 +2585,7 @@ impl Controller {
             .into_iter()
             .map(ElementSelection::all)
             .collect();
+        crate::document::document::outermost(&mut new_doc.selection);
         // Suppress the unused `Visibility` warning when compiled in
         // configurations that optimise the helper away.
         let _ = Visibility::Preview;
@@ -6766,6 +6767,22 @@ mod tests {
         );
         // But their effective visibility is Invisible
         assert_eq!(doc.effective_visibility(&vec![0, 1, 0]), Visibility::Invisible);
+    }
+
+    /// Of a hidden element in a hidden group only the group is selected: it
+    /// stands for what is in it.
+    #[test]
+    fn show_all_selects_the_outermost_that_it_shows() {
+        use crate::document::test_fixture::{model_with, rect};
+        use crate::geometry::element::Visibility::Invisible;
+        let (mut inner, mut plain) = (rect(0.0, 0.0, 9.0, 9.0), rect(20.0, 0.0, 9.0, 9.0));
+        inner.common_mut().visibility = Invisible;
+        plain.common_mut().visibility = Invisible;
+        let mut group = Element::Group(crate::geometry::element::GroupElem { children: vec![Rc::new(inner)], ..Default::default() });
+        group.common_mut().visibility = Invisible;
+        let mut model = model_with(vec![group, plain], &[]);
+        Controller::show_all(&mut model);
+        assert_eq!(model.document().selection.iter().map(|s| s.path.clone()).collect::<Vec<_>>(), [vec![0, 0], vec![0, 1]]);
     }
 
     #[test]

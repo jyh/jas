@@ -6,7 +6,7 @@ This page says in depth what the edits do to elements: moving, copying, hiding, 
 
 **An edit works on what is selected.** A selected element that is invisible is moved, painted, grouped and deleted like any other; one that is locked is not (not so yet: *Locked elements*, below). An empty selection does nothing. (`move_by_ids` and `copy_by_ids` name their elements by id and pass over what is locked: SELECTION.md, *The verbs that name an element*.)
 
-**Covered entries**, elements selected together with an ancestor, are never left by a command (not so yet: SELECTION.md, *The order and the tidying of the selection*). A document that arrives as JSON can hold them. Then:
+**Covered entries**, elements selected together with an ancestor, are never left by a command. A document that arrives as JSON can hold them. Then:
 
 - Moving, deleting, grouping, ungrouping and the edits of paint count them once, through their ancestor.
 - **Scale, rotate, shear, Lock, Hide and the edits of masks act on every entry**, so a covered element is scaled by itself and once more through its ancestor.

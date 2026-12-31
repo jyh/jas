@@ -24460,6 +24460,13 @@
                   }
                 ]
               }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
+                }
+              }
             ]
           }
         ],
@@ -24698,6 +24705,13 @@
               {
                 "set": {
                   "tool.ellipse.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -25902,6 +25916,13 @@
                   "tool.line.doc_start_y": "event.doc_y"
                 }
               }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
+                }
+              }
             ]
           }
         ],
@@ -26142,10 +26163,22 @@
                         "set": {
                           "tool.paintbrush.mode": "'idle'"
                         }
+                      },
+                      {
+                        "open_dialog": {
+                          "id": "drawing_refused_notice"
+                        }
                       }
                     ]
                   }
                 ]
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
+                }
               }
             ]
           }
@@ -26930,6 +26963,16 @@
                   "buffer": "pen",
                   "closed": "false"
                 }
+              },
+              {
+                "if": "active_document.drawing_refused",
+                "then": [
+                  {
+                    "open_dialog": {
+                      "id": "drawing_refused_notice"
+                    }
+                  }
+                ]
               }
             ]
           },
@@ -26959,6 +27002,16 @@
                       "buffer": "pen",
                       "closed": "true"
                     }
+                  },
+                  {
+                    "if": "active_document.drawing_refused",
+                    "then": [
+                      {
+                        "open_dialog": {
+                          "id": "drawing_refused_notice"
+                        }
+                      }
+                    ]
                   },
                   {
                     "anchor.clear": {
@@ -26993,6 +27046,13 @@
                     }
                   }
                 ]
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
+                }
               }
             ]
           }
@@ -27047,6 +27107,16 @@
                   "buffer": "pen",
                   "closed": "false"
                 }
+              },
+              {
+                "if": "active_document.drawing_refused",
+                "then": [
+                  {
+                    "open_dialog": {
+                      "id": "drawing_refused_notice"
+                    }
+                  }
+                ]
               }
             ]
           },
@@ -27073,6 +27143,16 @@
                       "buffer": "pen",
                       "closed": "false"
                     }
+                  },
+                  {
+                    "if": "active_document.drawing_refused",
+                    "then": [
+                      {
+                        "open_dialog": {
+                          "id": "drawing_refused_notice"
+                        }
+                      }
+                    ]
                   }
                 ]
               },
@@ -27169,6 +27249,13 @@
               {
                 "set": {
                   "tool.pencil.mode": "'drawing'"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -27330,6 +27417,13 @@
               {
                 "set": {
                   "tool.polygon.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -27506,6 +27600,13 @@
               {
                 "set": {
                   "tool.rect.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -27946,6 +28047,13 @@
               {
                 "set": {
                   "tool.rounded_rect.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -29276,6 +29384,13 @@
               {
                 "set": {
                   "tool.star.doc_start_y": "event.doc_y"
+                }
+              }
+            ],
+            "else": [
+              {
+                "open_dialog": {
+                  "id": "drawing_refused_notice"
                 }
               }
             ]
@@ -34088,6 +34203,50 @@
                   "transparency_flattener_preset": "dialog.transparency_flattener_preset",
                   "discard_white_overprint": "dialog.discard_white_overprint"
                 }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "drawing_refused_notice": {
+      "summary": "Nothing Was Added",
+      "description": "Notice shown when a drawing tool or a type tool is pressed while the active layer takes no new drawing (`active_document.drawing_refused`), or when the pen finishes a path that its layer does not take any more. Nothing was changed, and the notice is no undo step. See specification/DIALOGS.md, Notices, and specification/TOOLS_DRAWING.md.\n",
+      "modal": true,
+      "width": 420,
+      "content": {
+        "type": "container",
+        "layout": "column",
+        "style": {
+          "gap": 12,
+          "padding": 16
+        },
+        "children": [
+          {
+            "id": "drawing_refused_notice_detail",
+            "type": "text",
+            "content": "Nothing was added: the active layer is locked or hidden. Unlock it or show it in the Layers panel, or choose another layer there."
+          },
+          {
+            "type": "container",
+            "layout": "row",
+            "style": {
+              "gap": 8,
+              "alignment": "center"
+            },
+            "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
+              {
+                "id": "drawing_refused_notice_ok_btn",
+                "type": "button",
+                "label": "OK",
+                "variant": "primary",
+                "action": "dismiss_dialog"
               }
             ]
           }

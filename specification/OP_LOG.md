@@ -51,7 +51,7 @@ So a number, a flag or a list of ids never makes an operation be refused, unless
 
 **A locked element is not changed by an operation,** even when it is selected or named by its path (not so yet: EDITING.md, *Locked elements*). The verbs that ask for the lock already are `select_all`, `select_rect`, `select_element`, the three that go by ids, `move_elements`, `ungroup_all` and `paste`. Clicks, marquees and `select_all` do not select locked things in the first place (SELECTION.md). **Hiding is not looked at** unless a verb says so.
 
-**The selection holds only outermost elements.** Whenever a selection is made, an element whose ancestor is selected too falls out. That holds for `show_all` too (not so yet: SELECTION.md, *The order and the tidying of the selection*). A document that arrives as JSON can hold such pairs; DOCUMENT.md, *The selection as data*, says which edits then change both.
+**The selection holds only outermost elements.** Whenever a selection is made, an element whose ancestor is selected too falls out. That holds for `show_all` too. A document that arrives as JSON can hold such pairs; DOCUMENT.md, *The selection as data*, says which edits then change both.
 
 **What names a place follows the element.** An operation that inserts, deletes, wraps, unwraps or moves elements corrects the selection and `selected_layer`, so that each goes on naming the same element at its new path. An entry whose element is gone falls out. `selected_layer` becomes the top-level layer that now holds the layer it named; if that is gone, the number is brought down to the last layer that is left, and is 0 when none is. Where something is added, a number beyond the last layer means the last, and is then written so. When what stands there is no container, a reference is not added (`create_reference` still gives the element its id). The same holds for what the window remembers besides the document: a mask that is being edited, the container one works inside of, collapsed rows and selected rows of the Layers panel, a row being renamed. Each is dropped when its element goes, and all of them go along with Undo and Redo as well. The Align panel's key object is forgotten when it is no longer selected.
 
@@ -236,7 +236,7 @@ An object with `"type": "rect"` as in the document's JSON, a missing field witho
 
 ## The whole document
 
-**`show_all`.** Every element whose own `visibility` is `invisible`, at any depth, becomes `preview`; `outline` stays. The selection becomes exactly those elements, layers too, but without one that lies inside another of them (not so yet: SELECTION.md, *The order and the tidying of the selection*). When none was hidden the selection becomes empty.
+**`show_all`.** Every element whose own `visibility` is `invisible`, at any depth, becomes `preview`; `outline` stays. The selection becomes exactly those elements, layers too, but without one that lies inside another of them. When none was hidden the selection becomes empty.
 
 **`unlock_all`.** Takes the lock off every layer and every element at any depth of layers and groups; what is inside a live element keeps its own. The selection stays.
 

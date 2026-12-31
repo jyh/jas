@@ -2037,7 +2037,7 @@ private func pathDeleteAnchorNear(
         var sel = doc.selection
         sel = sel.filter { $0.path != path }
         sel.append(ElementSelection.all(path))
-        doc = doc.replacing(selection: sel)
+        doc = doc.replacing(selection: outermost(sel))
         model.editDocument(doc)
     } else {
         // Path too small — remove the element entirely.

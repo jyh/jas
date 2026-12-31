@@ -3558,6 +3558,8 @@ class CanvasNSView: NSView {
             if let ctx = toolContext {
                 let savedSelection = document.selection
                 tools[oldValue]?.deactivate(ctx)
+                // What the old tool says at its end (the pen: its layer takes no drawing).
+                if let left = tools[oldValue] { handOffToolEvent(left, model: ctx.model) }
                 tools[currentTool]?.activate(ctx)
                 // Preserve selection across tool changes — selection-only,
                 // non-undoable (OP_LOG.md §7/§8). Mirrors the tool-change
@@ -4336,6 +4338,8 @@ class CanvasNSView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // A dialog that a key opens in the tool goes to the app, as a pointer event's does.
+        defer { if let model = controller?.model { handOffToolEvent(activeTool, model: model) } }
         // The Gradient eyedropper's armed pick takes an Escape FIRST, and
         // nothing else sees it (row 198; the engine's key door and the web).
         if canonicalKeyName(event) == "Escape", let model = controller?.model,

@@ -7433,6 +7433,7 @@ fn path_delete_anchor_near(model: &mut Model, x: f64, y: f64, radius: f64) {
             doc.selection.push(
                 crate::document::document::ElementSelection::all(path.clone()),
             );
+            crate::document::document::outermost(&mut doc.selection);
             model.edit_document(doc);
         }
         None => {

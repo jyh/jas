@@ -51,6 +51,8 @@ pub struct TypeOnPathTool {
     session: SessionSlot,
     hover_textpath: bool,
     hover_path: bool,
+    /// The press was refused: the active layer takes no new drawing.
+    refused: bool,
 }
 
 impl TypeOnPathTool {
@@ -60,6 +62,7 @@ impl TypeOnPathTool {
             session: SessionSlot::default(),
             hover_textpath: false,
             hover_path: false,
+            refused: false,
         }
     }
 
@@ -339,6 +342,10 @@ fn relative_luminance(r: f64, g: f64, b: f64) -> f64 {
 }
 
 impl CanvasTool for TypeOnPathTool {
+    fn take_opened_dialog(&mut self) -> crate::tools::tool::OpenedDialog {
+        std::mem::take(&mut self.refused).then(crate::tools::tool::drawing_refused_notice).flatten()
+    }
+
     fn on_press(&mut self, model: &mut Model, x: f64, y: f64, _shift: bool, _alt: bool) {
         let (x, y) = to_page(model, x, y);
         // Already editing? Click inside same element repositions cursor;
@@ -387,6 +394,7 @@ impl CanvasTool for TypeOnPathTool {
 
         // The layer is asked while a mask is edited too: the text goes there.
         if model.document().active_layer_refuses_drawing() {
+            self.refused = true;
             return;
         }
         // Empty space: start a drag-create.

@@ -110,7 +110,7 @@ The selection is a list of entries, at most one for each tree path. **The list k
 
 - `partial` with an empty list means that the element is selected and none of its points is.
 - `partial` with every control point moves the element exactly as `all` does.
-- An entry whose ancestor is selected too is **covered**. No command leaves such entries (not so yet: SELECTION.md, *The order and the tidying of the selection*), but a document that arrives as JSON can hold them. Moving, deleting, grouping and the edits of paint change it once, through the ancestor. **Copying, scaling, rotating, shearing, Lock, Hide and the edits of masks go over every entry**, so a covered element gets a copy of its own inside its group besides the copy of the group, and is scaled by itself and once more through its ancestor.
+- An entry whose ancestor is selected too is **covered**. No command leaves such entries, but a document that arrives as JSON can hold them. Moving, deleting, grouping and the edits of paint change it once, through the ancestor. **Copying, scaling, rotating, shearing, Lock, Hide and the edits of masks go over every entry**, so a covered element gets a copy of its own inside its group besides the copy of the group, and is scaled by itself and once more through its ancestor.
 - An entry whose element is gone is passed over.
 
 The selection is part of the document: Undo brings it back as it was.

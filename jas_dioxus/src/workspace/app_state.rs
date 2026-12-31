@@ -406,6 +406,10 @@ pub(crate) struct AppState {
     /// `list_toggle` whose target is `panel.<key>` writes this panel, as the
     /// reference and the engine write their ACTIVE panel.
     pub(crate) menu_panel: Option<String>,
+
+    /// What the tool that was left last opened as it ended (the pen: its layer
+    /// takes no drawing), for [`Self::take_tool_dialog`].
+    pub(crate) left_tool_dialog: crate::tools::tool::OpenedDialog,
 }
 
 // The two recolour rules live web-free in `interpreter::colour_host`, where the
@@ -764,6 +768,7 @@ impl AppState {
             concepts_selected: None,
             panel_state: std::collections::HashMap::new(),
             menu_panel: None,
+            left_tool_dialog: None,
         };
         // The restored document in front takes the paint in hand, as any does.
         st.show_tab(active_tab);
@@ -1148,9 +1153,18 @@ impl AppState {
             let active = self.active_tool;
             if let Some(tool) = tab.tools.get_mut(&active) {
                 tool.deactivate(&mut tab.model);
+                self.left_tool_dialog = tool.take_opened_dialog();
             }
         }
         self.active_tool = kind;
+    }
+
+    /// The dialog that the tool in hand has opened, or else the one that was
+    /// left opened as it ended: for the app to show.
+    pub(crate) fn take_tool_dialog(&mut self) -> crate::tools::tool::OpenedDialog {
+        let left = self.left_tool_dialog.take();
+        let active = self.active_tool;
+        self.tab_mut().and_then(|tab| tab.tools.get_mut(&active)).and_then(|tool| tool.take_opened_dialog()).or(left)
     }
 
     /// Space is down: it lends the Hand tool until [`Self::give_back_space_tool`]

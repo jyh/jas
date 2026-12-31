@@ -173,8 +173,6 @@ The shape of a stroke (dashes, heads, profiles, brushes, where an outline begins
 - **A part of no length** (`M 5,5 L 5,5`, or `M 5,5 Z`) shows a dot with round caps and a square with square caps, its sides along x and y; with butt caps nothing.
 - **A width of 0** paints no line, on the canvas as in a PDF.
 
-> **Not so yet (bug 36).** On the canvas a stroke of width 0 shows as a line of 1 pt, since the browser does not take 0 for a line width and keeps 1. In a PDF there is none.
-
 ## Outline visibility
 
 In `outline` an element shows where it is and not how it looks: its own geometry as a **black line, 1 pt wide**, butt caps, mitre joins, solid. No fill, no gradient, no dashes, no arrowheads, no brush, no blend mode. The line lies in the element's coordinates: it grows with the zoom and with transforms. The opacities of the element and its containers still fade it, but each line for itself: where two outlines of a faded group cross, the crossing is darker. Masks still cut it; the opacities of fill and stroke do not count. Rounded corners are there. Live elements show their outline, references and transformed elements the outline of what they draw. A container in outline makes everything in it outline.
