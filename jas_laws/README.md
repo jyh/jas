@@ -51,6 +51,7 @@ Every run asks each case first, and is red when one no longer breaks. So a line 
 | undo, redo, all the way | One deed is one step. Undo gives back exactly what was there, Redo what was taken, and the whole way back and forth works too |
 | others | An edit leaves alone what it does not speak of |
 | locked | What is locked is not selected on the canvas and not changed by a tool |
+| keys | Shift holds a line and a move to steps of 45°. Alt draws a shape from its middle, or leaves the originals as they are and makes copies |
 | place | What only gets another place in the tree stays where it is on the page |
 | there and back | A deed and its opposite give the drawing back |
 | one step | The same operations give the same drawing, whether each is a step or all are one |

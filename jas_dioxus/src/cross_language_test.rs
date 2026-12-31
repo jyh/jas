@@ -1946,6 +1946,10 @@ pub(crate) mod tests {
         "distances_on_the_screen.json",
         "transforms_where_the_artwork_is_seen.json",
         "draw_where_the_pointer_is.json",
+        // What Shift and Alt do in a drag, tool by tool (specification/TOOLS.md).
+        "shift_holds_to_45_degrees.json",
+        "alt_draws_from_the_middle.json",
+        "alt_transforms_a_copy.json",
         "selection_click_and_escape.json",
         "draw_polygon.json",
         "draw_star.json",

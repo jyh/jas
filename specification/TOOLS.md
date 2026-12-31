@@ -96,7 +96,7 @@ Changing the selection alone, the view and the tool's state is never a step. A g
 ## Keys
 
 1. **Escape and Enter both reach the tool as the key `Escape`.** A waiting pick of a gradient stop goes first, then a text being typed. After the tool, Escape alone also leaves the editing of a mask.
-2. A bare `Shift`, `Alt`, `Control` or `Meta` goes to the tool when it goes down and up, under these names.
+2. A bare `Shift`, `Alt`, `Control` or `Meta` goes to the tool when it goes down and up, under these names. **When the tool has `follows_modifiers: true` and Shift or Alt has changed, its last move then runs once more,** at the same place and with the keys as they are now. Before the first event of the pointer there is nothing to run.
 3. The keys in the tool's `claims_keys` go to the tool, not to the app. Only the Artboard tool has some: `Delete` and `Backspace`.
 4. Every other key is a shortcut of the app (`shortcuts.yaml`): it does not reach the tool.
 
@@ -172,6 +172,40 @@ On the page the browser shows for `open_hand` `grab`, for `arrow` `default`, for
 | `pen_overlay` | for the anchors in `buffer`: the curves between them, 1 px in `path_color`; while `placing`, the next curve to the pointer, 1 px in `preview_color`, dashed 4 4 (to the first anchor when the pointer is within `close_radius` pixels of it); for each smooth anchor the line between its handles and white circles of radius 3 in `handle_color`; each anchor as a square of 10 px, or with `anchor_marker` `dot` a dot of radius 4, in `anchor_color`; and when the pointer is within `close_radius` of the first of two or more anchors, a ring of radius 7, 2 px, in `close_hit_color` |
 | `oval_cursor` | the brush's tip at the pointer: an oval with the radii `default_size`/2 and `default_size`·`default_roundness`/200, both times the zoom and with 1 as the least size and roundness, turned by `default_angle`; 1 px in `stroke_color`, dashed 4 4 when `dashed`; and a cross with arms of 3 px. With two or more points in `buffer` also the tip at each point: in `mode` `painting` filled with opacity 0.3, in `erasing` as an outline dashed 3 3 |
 
+## Shift and Alt in a drag
+
+**The keys that count are those held at the last move or at the release.** A drag may begin without them. Pressing or letting go of Shift or Alt while the pointer rests is seen at once in the tools whose YAML has `follows_modifiers: true` (*Keys*); in the others at the next move.
+
+**Shift holds a direction to steps of 45°.** Let (dx, dy) be the way from a fixed point to the pointer, in points of the page. Shift puts in its place the nearest point on the nearest of the eight directions:
+
+- |dy| ≤ |dx|·tan 22.5°: level, (dx, 0);
+- |dx| ≤ |dy|·tan 22.5°: upright, (0, dy);
+- else slanting: both ways are (|dx| + |dy|)/2, each with its own sign.
+
+So a level line ends straight below or above the pointer, and exactly between two steps the level or the upright one wins. The angles are those of the page, whatever the zoom, and also in a layer or group that is turned. *Example.* (100, 30) becomes (100, 0); (100, 50) becomes (75, 75). In an expression these are `hold_45_x(dx, dy)` and `hold_45_y(dx, dy)`.
+
+**A click stays a click.** Whether the pointer has moved, and how far, is asked of the pointer itself and never of the held place, which lies beside it. So a Shift+click a little beside an anchor pulls no handles out.
+
+**Alt draws from the middle, or makes a copy.** It draws from the middle where a shape is made, and copies where one is moved or transformed. With both keys Shift does its work first, then Alt.
+
+| tool | Shift | Alt |
+|---|---|---|
+| Selection, Interior Selection, Partial Selection, moving | the way from the press is held | a copy is moved |
+| Partial Selection, Anchor Point, a handle | the handle is held about its anchor | nothing, Partial Selection copies when no handle was pressed |
+| Line | held about the press | the press is the middle |
+| Pen | the anchor is held about the one before, a handle about its anchor | nothing |
+| Rectangle, rounded rectangle, ellipse | a square, a circle | the press is the middle |
+| Polygon | the first side is held; with Alt the first corner about the middle | the press is the middle, the pointer the first corner |
+| Star | nothing | the press is the middle |
+| Scale | both ways alike | a copy is scaled |
+| Rotate | the angle goes to a multiple of 45° | a copy is turned |
+| Shear | level or upright | a copy is sheared |
+| Artboard | *Moving* and *Resizing* below | the same |
+| Gradient | the angle to a multiple of 45°, the middle along one axis | takes a focus out of the middle |
+| Pencil, Paintbrush, Blob Brush, Smooth, Path Eraser | nothing | TOOLS_DRAWING.md |
+
+A drag with Shift or Alt is one undo step like any other, and Escape takes it back.
+
 ## Distances
 
 **How near is near, and how far is a drag, is counted in pixels of the screen, at every zoom.** The tools divide by the zoom before they compare in the document: at zoom 2 the Partial Selection tool finds a control point nearer than 4 points of the page, at zoom 0.5 one nearer than 16.
@@ -199,6 +233,7 @@ SELECTION.md says what a click, a marquee and a lasso take. The YAML says the re
 ### Selection
 
 - A press on an element selects at once, on the press. On one that is selected already the selection stays, so all of it can be dragged; **a mere click, without Shift and Alt, then leaves that one alone selected**, at the release. A move that ends where the button went down is no move yet. Shift+press toggles; if that takes the element out, a drag moves what is still selected.
+- **Shift in the drag** holds the way to steps of 45° (*Shift and Alt in a drag*), counted from the press, also when Shift goes down midway: the elements then jump to the held way, and back to the pointer when it is let go. A copy is held in the same way.
 - Alt at the press makes copies at the first move. Alt pressed later turns the drag into one of copies, with the originals back in their place, for as long as the moves come with Alt; if the last one did, the copies stay.
 - **Alt seen for the first time at the release** does the same: the originals go back to their place, and the copies lie at the pointer. So a rect dragged by 30 stays at 0 with a copy at 30, and a click with Alt pressed before the release makes a copy on the spot. An Alt+click, held from the press on, makes none.
 - **Only moves count, not the place of the release.** A press and a release at different places without a move between them move nothing.
@@ -209,7 +244,7 @@ SELECTION.md says what a click, a marquee and a lasso take. The YAML says the re
 
 ### Interior Selection
 
-It takes the leaf under the pointer, whatever groups it is in, and does not mind the container a person works in. **A press without Shift always leaves this one element selected**, also when several were selected, so only one element can be dragged. Alt counts at the press only. Escape and another tool take back a gesture as in the Selection tool. Its marquee takes control points, as the one of the Partial Selection tool, with no least size: a click on a corner of an unpainted rect selects that corner.
+It takes the leaf under the pointer, whatever groups it is in, and does not mind the container a person works in. **A press without Shift always leaves this one element selected**, also when several were selected, so only one element can be dragged. Alt counts at the press only; Shift holds the drag as in the Selection tool. Escape and another tool take back a gesture as there. Its marquee takes control points, as the one of the Partial Selection tool, with no least size: a click on a corner of an unpainted rect selects that corner.
 
 ### Partial Selection
 
@@ -228,7 +263,7 @@ Points and handles are compared on the page, through all transforms.
 
 `doc.path.commit_partial_marquee: {x1, y1, x2, y2, additive}` selects control points in the box when it is more than 1 pixel of the screen wide or high. A smaller one is a click: it clears the selection, unless `additive`. `doc.partial_select_in_rect`, with the same keys, has no such least size.
 
-`doc.move_path_handle: {dx, dy}` moves the handle found by the probe; its opposite follows as in DOCUMENT.md. Moving points: EDITING.md. Alt works as in the Selection tool, also at the release (but not for a click), and copies whole elements. Escape and another tool take back a gesture as there, the chosen points too.
+`doc.move_path_handle: {dx, dy}` moves the handle found by the probe; its opposite follows as in DOCUMENT.md. The probe also puts the places on the page where the handle and its anchor are drawn into `handle_x`, `handle_y`, `anchor_x`, `anchor_y`. **With Shift** the handle is held to steps of 45° about its anchor, on the page; a press beside the middle of the handle counts for nothing. *Example.* A handle 15 to the right of its anchor, dragged by (15, −9), would be at (30, −9) from it and goes to (30, 0). Moving points: EDITING.md; with Shift their way is held as in the Selection tool. Alt works as in the Selection tool, also at the release (but not for a click), and copies whole elements. Escape and another tool take back a gesture as there, the chosen points too.
 
 ### Lasso
 
@@ -260,12 +295,12 @@ A click on nothing clears the selection; with Shift or Alt it does nothing. The 
 
 ## Scale, Rotate, Shear
 
-A press notes the point and keeps the document; **until the release nothing changes but the ghost**. A drag then transforms the selection in one step. A click sets the reference point. With nothing selected a drag does nothing. Hidden elements in the selection are transformed like the others; locked ones are not (not so yet: EDITING.md, *Locked elements*).
+A press notes the point and keeps the document; **until the release nothing changes but the ghost**. A drag then transforms the selection in one step. **With Alt held at the release** the selected elements stay as they are, and copies of them are transformed and selected, each copy just above its original, in one step. Only the release decides: Alt let go before it makes no copy. A drag that would change nothing makes none either. A click sets the reference point. With nothing selected a drag does nothing. Hidden elements in the selection are transformed like the others; locked ones are not (not so yet: EDITING.md, *Locked elements*).
 
 **The reference point r** is `state.transform_reference_point` when that is a list of two numbers. Else it is the middle of the box around the evaluated boxes of all selected elements: transforms count, strokes do not.
 
 - **A click** puts r on the clicked point of the document. It stays there, for this tool alone, whatever is selected next, and through Escape. Nothing on the page takes it back to the middle.
-- **Alt+click** does the same and opens the tool's options dialog, which then works about the clicked point. An Alt+drag is a plain drag.
+- **Alt+click** does the same and opens the tool's options dialog, which then works about the clicked point.
 - The dialog opened from the toolbar works about the middle of the selection, also after a click with the tool.
 
 Let p be the press, c the release, both in points of the document.

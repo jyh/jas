@@ -2,6 +2,7 @@
 
 pub mod booleans;
 pub mod history;
+pub mod keys;
 pub mod locked;
 pub mod one_step;
 pub mod order;
@@ -22,6 +23,7 @@ pub const LAWS: &[(&str, &str)] = &[
     ("all the way", "As many Undos as there were steps lead to the beginning, as many Redos to the end."),
     ("others", "An edit leaves alone what it does not speak of."),
     ("locked", "What is locked is not selected on the canvas and not changed by a tool."),
+    ("keys", "Shift holds a drag to steps of 45 degrees; Alt draws from the middle, or leaves the originals and makes copies."),
     ("place", "What only gets another place in the tree stays where it is on the page."),
     ("there and back", "A deed and its opposite give the drawing back."),
     ("one step", "The same operations give the same drawing, whether each is a step or all are one."),

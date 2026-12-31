@@ -23,6 +23,10 @@ cursor: hollow_arrow
 menu_label: "Partial Selection Tool"
 shortcut: "A"
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -44,6 +48,10 @@ state:
   drag_start_y: { default: 0 }
   drag_last_x: { default: 0 }
   drag_last_y: { default: 0 }
+  # Where the drag has taken the pressed point, in document space: the pointer,
+  # or with Shift the held place.
+  to_x: { default: 0 }
+  to_y: { default: 0 }
   snapshotted: { default: false }
   copied: { default: false }
   alt_held: { default: false }
@@ -58,6 +66,12 @@ state:
   handle_path: { default: null }
   handle_anchor_idx: { default: 0 }
   handle_type: { default: "" }
+  # Where the handle and its anchor are drawn at the press, in document space;
+  # set by doc.path.probe_partial_hit.
+  handle_x: { default: 0 }
+  handle_y: { default: 0 }
+  anchor_x: { default: 0 }
+  anchor_y: { default: 0 }
 
 handlers:
 
@@ -123,6 +137,17 @@ handlers:
             - "doc.preview.capture": {}
             - set: { tool.partial_selection.snapshotted: "true" }
             - set: { tool.partial_selection.mode: "'moving'" }
+        # SHIFT holds the way from the press to steps of 45 degrees.
+        - set:
+            tool.partial_selection.to_x: >-
+              if event.modifiers.shift
+              then tool.partial_selection.drag_start_x + hold_45_x(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y)
+              else event.doc_x
+        - set:
+            tool.partial_selection.to_y: >-
+              if event.modifiers.shift
+              then tool.partial_selection.drag_start_y + hold_45_y(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y)
+              else event.doc_y
         - if: "tool.partial_selection.mode == 'moving'"
           then:
             # Two gesture flavors mirror selection.yaml:
@@ -142,13 +167,13 @@ handlers:
                 - if: "not tool.partial_selection.copied"
                   then:
                     - "doc.copy_selection":
-                        dx: "event.doc_x - tool.partial_selection.drag_last_x"
-                        dy: "event.doc_y - tool.partial_selection.drag_last_y"
+                        dx: "tool.partial_selection.to_x - tool.partial_selection.drag_last_x"
+                        dy: "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
                     - set: { tool.partial_selection.copied: "true" }
                   else:
                     - "doc.translate_selection":
-                        dx: "event.doc_x - tool.partial_selection.drag_last_x"
-                        dy: "event.doc_y - tool.partial_selection.drag_last_y"
+                        dx: "tool.partial_selection.to_x - tool.partial_selection.drag_last_x"
+                        dy: "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
               else:
                 # (B) no-alt-at-press: live preview transitions.
                 # The "preview" is a REAL copy of the selection in the
@@ -167,15 +192,15 @@ handlers:
                         # so subsequent translates move the copy.
                         - "doc.preview.restore": {}
                         - "doc.copy_selection":
-                            dx: "event.doc_x - tool.partial_selection.drag_start_x"
-                            dy: "event.doc_y - tool.partial_selection.drag_start_y"
+                            dx: "tool.partial_selection.to_x - tool.partial_selection.drag_start_x"
+                            dy: "tool.partial_selection.to_y - tool.partial_selection.drag_start_y"
                         - set: { tool.partial_selection.alt_preview: "true" }
                       else:
                         # Steady-in-preview: translate the copy with
                         # the cursor (delta from drag_last).
                         - "doc.translate_selection":
-                            dx: "event.doc_x - tool.partial_selection.drag_last_x"
-                            dy: "event.doc_y - tool.partial_selection.drag_last_y"
+                            dx: "tool.partial_selection.to_x - tool.partial_selection.drag_last_x"
+                            dy: "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
                   else:
                     - if: "tool.partial_selection.alt_preview"
                       then:
@@ -184,16 +209,16 @@ handlers:
                         # original to current cursor.
                         - "doc.preview.restore": {}
                         - "doc.translate_selection":
-                            dx: "event.doc_x - tool.partial_selection.drag_start_x"
-                            dy: "event.doc_y - tool.partial_selection.drag_start_y"
+                            dx: "tool.partial_selection.to_x - tool.partial_selection.drag_start_x"
+                            dy: "tool.partial_selection.to_y - tool.partial_selection.drag_start_y"
                         - set: { tool.partial_selection.alt_preview: "false" }
                       else:
                         # Normal move: incremental delta from last cursor.
                         - "doc.translate_selection":
-                            dx: "event.doc_x - tool.partial_selection.drag_last_x"
-                            dy: "event.doc_y - tool.partial_selection.drag_last_y"
-            - set: { tool.partial_selection.drag_last_x: "event.doc_x" }
-            - set: { tool.partial_selection.drag_last_y: "event.doc_y" }
+                            dx: "tool.partial_selection.to_x - tool.partial_selection.drag_last_x"
+                            dy: "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
+            - set: { tool.partial_selection.drag_last_x: "tool.partial_selection.to_x" }
+            - set: { tool.partial_selection.drag_last_y: "tool.partial_selection.to_y" }
 
     - if: "tool.partial_selection.mode == 'handle'"
       then:
@@ -202,13 +227,28 @@ handlers:
           then:
             - "doc.snapshot": {}
             - set: { tool.partial_selection.snapshotted: "true" }
+        # SHIFT holds the handle to steps of 45 degrees about its anchor.
+        - set:
+            tool.partial_selection.to_x: >-
+              if event.modifiers.shift
+              then tool.partial_selection.drag_start_x + tool.partial_selection.anchor_x - tool.partial_selection.handle_x
+                   + hold_45_x(tool.partial_selection.handle_x + event.doc_x - tool.partial_selection.drag_start_x - tool.partial_selection.anchor_x,
+                               tool.partial_selection.handle_y + event.doc_y - tool.partial_selection.drag_start_y - tool.partial_selection.anchor_y)
+              else event.doc_x
+        - set:
+            tool.partial_selection.to_y: >-
+              if event.modifiers.shift
+              then tool.partial_selection.drag_start_y + tool.partial_selection.anchor_y - tool.partial_selection.handle_y
+                   + hold_45_y(tool.partial_selection.handle_x + event.doc_x - tool.partial_selection.drag_start_x - tool.partial_selection.anchor_x,
+                               tool.partial_selection.handle_y + event.doc_y - tool.partial_selection.drag_start_y - tool.partial_selection.anchor_y)
+              else event.doc_y
         - if: "tool.partial_selection.snapshotted"
           then:
             - "doc.move_path_handle":
-                dx: "event.doc_x - tool.partial_selection.drag_last_x"
-                dy: "event.doc_y - tool.partial_selection.drag_last_y"
-            - set: { tool.partial_selection.drag_last_x: "event.doc_x" }
-            - set: { tool.partial_selection.drag_last_y: "event.doc_y" }
+                dx: "tool.partial_selection.to_x - tool.partial_selection.drag_last_x"
+                dy: "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
+            - set: { tool.partial_selection.drag_last_x: "tool.partial_selection.to_x" }
+            - set: { tool.partial_selection.drag_last_y: "tool.partial_selection.to_y" }
 
   on_mouseup:
     - if: "tool.partial_selection.mode == 'marquee'"
@@ -228,10 +268,21 @@ handlers:
     - if: "tool.partial_selection.mode == 'moving' and not tool.partial_selection.alt_held and event.modifiers.alt and not tool.partial_selection.alt_preview"
       then:
         # What the drag has moved so far goes back first, as in selection.yaml.
+        # SHIFT holds the way from the press to steps of 45 degrees.
+        - set:
+            tool.partial_selection.to_x: >-
+              if event.modifiers.shift
+              then tool.partial_selection.drag_start_x + hold_45_x(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y)
+              else event.doc_x
+        - set:
+            tool.partial_selection.to_y: >-
+              if event.modifiers.shift
+              then tool.partial_selection.drag_start_y + hold_45_y(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y)
+              else event.doc_y
         - "doc.preview.restore": {}
         - "doc.copy_selection":
-            dx: "event.doc_x - tool.partial_selection.drag_start_x"
-            dy: "event.doc_y - tool.partial_selection.drag_start_y"
+            dx: "tool.partial_selection.to_x - tool.partial_selection.drag_start_x"
+            dy: "tool.partial_selection.to_y - tool.partial_selection.drag_start_y"
     # Drop the preview snapshot on drag end — no longer load-bearing.
     - if: "tool.partial_selection.mode == 'moving' or tool.partial_selection.mode == 'handle'"
       then:

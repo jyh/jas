@@ -25,6 +25,10 @@ menu_label: "Selection Tool"
 shortcut: "V"
 
 # Tool-local state. Namespaced as tool.selection.* in expressions.
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -52,6 +56,10 @@ state:
   drag_start_y: { default: 0 }
   press_doc_x:   { default: 0 }
   press_doc_y:   { default: 0 }
+  # Where the drag has taken the pressed point, in document space: the pointer,
+  # or with Shift the held place.
+  to_x: { default: 0 }
+  to_y: { default: 0 }
   # Was Alt held when the drag started? Frozen at mousedown.
   # alt_held=true uses the at-press semantics: copy on first move,
   # then translate copies on subsequent moves (Alt-state changes
@@ -201,6 +209,17 @@ handlers:
             - "doc.snapshot": {}
             - "doc.preview.capture": {}
             - set: { tool.selection.snapshotted: "true" }
+        # SHIFT holds the way from the press to steps of 45 degrees.
+        - set:
+            tool.selection.to_x: >-
+              if event.modifiers.shift
+              then tool.selection.press_doc_x + hold_45_x(event.doc_x - tool.selection.press_doc_x, event.doc_y - tool.selection.press_doc_y)
+              else event.doc_x
+        - set:
+            tool.selection.to_y: >-
+              if event.modifiers.shift
+              then tool.selection.press_doc_y + hold_45_y(event.doc_x - tool.selection.press_doc_x, event.doc_y - tool.selection.press_doc_y)
+              else event.doc_y
         # Two distinct gesture flavors:
         #
         # (A) Alt held at mousedown -- "drag-to-copy" (existing
@@ -222,15 +241,15 @@ handlers:
             - if: "not tool.selection.copied"
               then:
                 - "doc.copy_selection":
-                    dx: "event.doc_x - tool.selection.drag_start_x"
-                    dy: "event.doc_y - tool.selection.drag_start_y"
+                    dx: "tool.selection.to_x - tool.selection.drag_start_x"
+                    dy: "tool.selection.to_y - tool.selection.drag_start_y"
                 - set: { tool.selection.copied: "true" }
               else:
                 - "doc.translate_selection":
-                    dx: "event.doc_x - tool.selection.drag_start_x"
-                    dy: "event.doc_y - tool.selection.drag_start_y"
-            - set: { tool.selection.drag_start_x: "event.doc_x" }
-            - set: { tool.selection.drag_start_y: "event.doc_y" }
+                    dx: "tool.selection.to_x - tool.selection.drag_start_x"
+                    dy: "tool.selection.to_y - tool.selection.drag_start_y"
+            - set: { tool.selection.drag_start_x: "tool.selection.to_x" }
+            - set: { tool.selection.drag_start_y: "tool.selection.to_y" }
           else:
             # (B) no-alt-at-press: live preview transitions.
             # The "preview" is a REAL copy of the selection in the
@@ -247,15 +266,15 @@ handlers:
                     # user sees a moving rendered element.
                     - "doc.preview.restore": {}
                     - "doc.copy_selection":
-                        dx: "event.doc_x - tool.selection.press_doc_x"
-                        dy: "event.doc_y - tool.selection.press_doc_y"
+                        dx: "tool.selection.to_x - tool.selection.press_doc_x"
+                        dy: "tool.selection.to_y - tool.selection.press_doc_y"
                     - set: { tool.selection.alt_preview: "true" }
                   else:
                     # Steady-in-preview: translate the copy with the
                     # cursor (delta from drag_start).
                     - "doc.translate_selection":
-                        dx: "event.doc_x - tool.selection.drag_start_x"
-                        dy: "event.doc_y - tool.selection.drag_start_y"
+                        dx: "tool.selection.to_x - tool.selection.drag_start_x"
+                        dy: "tool.selection.to_y - tool.selection.drag_start_y"
               else:
                 - if: "tool.selection.alt_preview"
                   then:
@@ -264,18 +283,18 @@ handlers:
                     # current cursor.
                     - "doc.preview.restore": {}
                     - "doc.translate_selection":
-                        dx: "event.doc_x - tool.selection.press_doc_x"
-                        dy: "event.doc_y - tool.selection.press_doc_y"
+                        dx: "tool.selection.to_x - tool.selection.press_doc_x"
+                        dy: "tool.selection.to_y - tool.selection.press_doc_y"
                     - set: { tool.selection.alt_preview: "false" }
                   else:
                     # Normal move: incremental delta from last cursor.
                     - "doc.translate_selection":
-                        dx: "event.doc_x - tool.selection.drag_start_x"
-                        dy: "event.doc_y - tool.selection.drag_start_y"
+                        dx: "tool.selection.to_x - tool.selection.drag_start_x"
+                        dy: "tool.selection.to_y - tool.selection.drag_start_y"
             # Always update drag_start so the next "normal move"
             # frame computes the right incremental delta.
-            - set: { tool.selection.drag_start_x: "event.doc_x" }
-            - set: { tool.selection.drag_start_y: "event.doc_y" }
+            - set: { tool.selection.drag_start_x: "tool.selection.to_x" }
+            - set: { tool.selection.drag_start_y: "tool.selection.to_y" }
 
   on_mouseup:
     # The marquee selects the elements its rectangle touches. While a group
@@ -317,10 +336,21 @@ handlers:
             - set: { tool.selection.snapshotted: "true" }
         # What the drag has moved so far goes back first: the originals stay
         # where they were, and the copies lie at the pointer.
+        # SHIFT holds the way from the press to steps of 45 degrees.
+        - set:
+            tool.selection.to_x: >-
+              if event.modifiers.shift
+              then tool.selection.press_doc_x + hold_45_x(event.doc_x - tool.selection.press_doc_x, event.doc_y - tool.selection.press_doc_y)
+              else event.doc_x
+        - set:
+            tool.selection.to_y: >-
+              if event.modifiers.shift
+              then tool.selection.press_doc_y + hold_45_y(event.doc_x - tool.selection.press_doc_x, event.doc_y - tool.selection.press_doc_y)
+              else event.doc_y
         - "doc.preview.restore": {}
         - "doc.copy_selection":
-            dx: "event.doc_x - tool.selection.press_doc_x"
-            dy: "event.doc_y - tool.selection.press_doc_y"
+            dx: "tool.selection.to_x - tool.selection.press_doc_x"
+            dy: "tool.selection.to_y - tool.selection.press_doc_y"
     # A click, the pointer not having moved, on one of several selected
     # elements leaves only that one selected.
     - if: "tool.selection.mode == 'drag_move' and tool.selection.plain_press and not tool.selection.snapshotted and not event.modifiers.shift"

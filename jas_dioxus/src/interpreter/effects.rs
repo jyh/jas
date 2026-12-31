@@ -4481,7 +4481,7 @@ fn find_path_handle_near(
     doc: &crate::document::document::Document,
     isolated: Option<&[usize]>,
     x: f64, y: f64, radius: f64,
-) -> Option<(ElementPath, PathElem, usize, &'static str)> {
+) -> Option<(ElementPath, usize, &'static str, [(f64, f64); 2])> {
     use crate::geometry::element::{path_handle_positions, control_points};
     find_in_editable_paths(doc, isolated, &mut |path, pe, frame| {
         let anchors = control_points(&Element::Path(pe.clone()));
@@ -4491,7 +4491,7 @@ fn find_path_handle_near(
                 if let Some(h) = h {
                     let (hx, hy) = drawn_point(frame, h);
                     if (x - hx).hypot(y - hy) < radius {
-                        return Some((path.to_vec(), pe.clone(), ai, kind));
+                        return Some((path.to_vec(), ai, kind, [(hx, hy), drawn_point(frame, anchors[ai])]));
                     }
                 }
             }
@@ -4507,14 +4507,14 @@ fn find_path_anchor_by_cp_index(
     doc: &crate::document::document::Document,
     isolated: Option<&[usize]>,
     x: f64, y: f64, radius: f64,
-) -> Option<(ElementPath, PathElem, usize)> {
+) -> Option<(ElementPath, PathElem, usize, (f64, f64))> {
     use crate::geometry::element::control_points;
     find_in_editable_paths(doc, isolated, &mut |path, pe, frame| {
         let anchors = control_points(&Element::Path(pe.clone()));
         for (i, &a) in anchors.iter().enumerate() {
             let (ax, ay) = drawn_point(frame, a);
             if (x - ax).hypot(y - ay) < radius {
-                return Some((path.to_vec(), pe.clone(), i));
+                return Some((path.to_vec(), pe.clone(), i, (ax, ay)));
             }
         }
         None
@@ -4552,6 +4552,15 @@ fn get_tool_anchor_point_path(
     Some(out)
 }
 
+/// Tell a tool where the handle it has hit and the handle's anchor are drawn, in
+/// document space: what Shift needs to hold the handle to steps of 45 degrees
+/// about its anchor.
+fn set_tool_handle_and_anchor(store: &mut StateStore, tool: &str, handle: (f64, f64), anchor: (f64, f64)) {
+    for (key, value) in [("handle_x", handle.0), ("handle_y", handle.1), ("anchor_x", anchor.0), ("anchor_y", anchor.1)] {
+        store.set_tool(tool, key, serde_json::json!(value));
+    }
+}
+
 /// Implementation of doc.path.probe_anchor_hit.
 fn path_probe_anchor_hit(
     model: &Model,
@@ -4560,7 +4569,7 @@ fn path_probe_anchor_hit(
 ) {
     use crate::geometry::element::is_smooth_point;
     // 1. handle hit
-    if let Some((path, _pe, anchor_idx, handle_type)) =
+    if let Some((path, anchor_idx, handle_type, [handle, anchor])) =
         find_path_handle_near(model.document(), model.isolation_stack.last().map(|p| p.as_slice()), x, y, radius)
     {
         store.set_tool("anchor_point", "mode",
@@ -4569,13 +4578,15 @@ fn path_probe_anchor_hit(
             serde_json::json!(handle_type));
         store.set_tool("anchor_point", "hit_anchor_idx",
             serde_json::json!(anchor_idx));
+        set_tool_handle_and_anchor(store, "anchor_point", handle, anchor);
         set_tool_anchor_point_path(store, "hit_path", &path);
         return;
     }
     // 2. anchor hit — branch on smooth vs corner
-    if let Some((path, pe, anchor_idx)) =
+    if let Some((path, pe, anchor_idx, anchor)) =
         find_path_anchor_by_cp_index(model.document(), model.isolation_stack.last().map(|p| p.as_slice()), x, y, radius)
     {
+        set_tool_handle_and_anchor(store, "anchor_point", anchor, anchor);
         let mode = if is_smooth_point(&pe.d, anchor_idx) {
             "pressed_smooth"
         } else {
@@ -5451,9 +5462,10 @@ fn path_probe_partial_hit(
                 let frame = crate::document::evaluated_bounds::accumulated_transform(&doc, &es.path, true);
                 let drawn = |h: Option<(f64, f64)>| h.map(|(hx, hy)| frame.map_or((hx, hy), |t| t.apply_point(hx, hy)));
                 let anchors = control_points(&Element::Path(pe.clone()));
-                for (ai, _) in anchors.iter().enumerate() {
+                for (ai, &anchor) in anchors.iter().enumerate() {
                     let (h_in, h_out) = path_handle_positions(&pe.d, ai);
                     let (h_in, h_out) = (drawn(h_in), drawn(h_out));
+                    let anchor = drawn(Some(anchor)).unwrap_or(anchor);
                     if let Some((hx, hy)) = h_in {
                         if (x - hx).hypot(y - hy) < radius {
                             store.set_tool("partial_selection", "mode",
@@ -5462,6 +5474,7 @@ fn path_probe_partial_hit(
                                 serde_json::json!(ai));
                             store.set_tool("partial_selection", "handle_type",
                                 serde_json::json!("in"));
+                            set_tool_handle_and_anchor(store, "partial_selection", (hx, hy), anchor);
                             let ids: Vec<serde_json::Value> = es.path.iter()
                                 .map(|&i| serde_json::json!(i as u64))
                                 .collect();
@@ -5478,6 +5491,7 @@ fn path_probe_partial_hit(
                                 serde_json::json!(ai));
                             store.set_tool("partial_selection", "handle_type",
                                 serde_json::json!("out"));
+                            set_tool_handle_and_anchor(store, "partial_selection", (hx, hy), anchor);
                             let ids: Vec<serde_json::Value> = es.path.iter()
                                 .map(|&i| serde_json::json!(i as u64))
                                 .collect();
