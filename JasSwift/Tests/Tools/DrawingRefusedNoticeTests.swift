@@ -28,15 +28,18 @@ private func model(locked: Bool, _ visibility: Visibility = .preview) -> Model {
     Model(document: Document(layers: [Layer(children: [], locked: locked, visibility: visibility)], selectedLayer: 0, selection: []))
 }
 
-@Test(arguments: ["line", "rect", "ellipse", "polygon", "star", "rounded_rect", "pencil", "paintbrush", "blob_brush", "pen", "type", "type_on_path"])
-func aPressWhereNothingCanBeDrawnSaysSo(_ id: String) throws {
-    for (locked, visibility) in [(true, Visibility.preview), (false, .invisible), (false, .preview)] {
-        let tool = try makeTool(id), ctx = makeCtx(model(locked: locked, visibility))
-        tool.activate(ctx)
-        tool.onPress(ctx, x: 60, y: 40, shift: false, alt: false)
-        let refused = locked || visibility == .invisible
-        #expect(tool.takeOpenedDialog()?.id == (refused ? "drawing_refused_notice" : nil), "locked: \(locked), \(visibility)")
-        #expect(tool.takeOpenedDialog() == nil, "handed over once")
+@Test func aPressWhereNothingCanBeDrawnSaysSo() throws {
+    for id in ["line", "rect", "ellipse", "polygon", "star", "rounded_rect", "pencil", "paintbrush", "blob_brush", "pen",
+               "type", "type_on_path"] {
+        for (locked, visibility) in [(true, Visibility.preview), (false, .invisible), (false, .preview)] {
+            let tool = try makeTool(id), ctx = makeCtx(model(locked: locked, visibility))
+            tool.activate(ctx)
+            tool.onPress(ctx, x: 60, y: 40, shift: false, alt: false)
+            let refused = locked || visibility == .invisible
+            #expect(tool.takeOpenedDialog()?.id == (refused ? "drawing_refused_notice" : nil),
+                    "\(id), locked: \(locked), \(visibility)")
+            #expect(tool.takeOpenedDialog() == nil, "\(id): handed over once")
+        }
     }
 }
 
