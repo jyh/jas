@@ -17,14 +17,8 @@ the active layer when layers are grouped	order	make_compound_shape: the active l
 53	save	 is new	an instance of a group among the layers	instance-of-a-bare-group-is-a-group.json
 53	save	fewer of them	an instance of a group among the layers	instance-of-a-bare-group-is-not-there.json
 56	save twice	the second file: <path>	an arc in a path	sliver-with-an-arc.json
-59	save	reference.common.visibility	an instance of what stands in a hidden scaled element	instance-inside-a-hidden-scaled-element.json
-several transformed shapes one inside the other	save twice	the second file	an instance stands in its own original	instance-in-its-own-original.json
 60	order	wrap_in_layer: an id twice	a scaled element stands bare among the layers	wrap-in-layer-from-a-bare-scaled-element.json
 60	order	wrap_in_group: the selection names what is not there	a scaled element stands bare among the layers	wrap-in-group-from-a-bare-scaled-element.json
-63	save	.text_decoration	every piece of an underlined text says its own line	underline-that-no-piece-shares.json
-63	there and back	.text_decoration	every piece of an underlined text says its own line	underline-that-no-piece-shares-pasted.json
 56	save twice	the second file: <filter>	an arc in a path	shadow-of-an-arc.json
-65	save	jas says that it left out text_places	a piece of a text is moved along its line	moved-piece-in-a-text-of-two-lines.json
 66	undo	_stroke_profile: 2 steps for one deed	a piece of a text without letters has a stroke	flip-a-profile-with-an-empty-text.json
-67	save	reference.common.visibility	an instance of a hidden shape in a compound shape	instance-of-a-hidden-shape-in-a-compound-shape.json
 68	no crash	reference geometry recompute cache diverged	a generated element is made from what it stands in	generated-from-what-it-stands-in.json

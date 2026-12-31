@@ -255,7 +255,7 @@ The element's own `fill` and `stroke`, for the kinds that write them as attribut
 
 ### References
 
-A reference is `<use href="#target" …/>` with the common attributes when all of this holds: it has no own fill, no own stroke, no instance transform, and its target is not itself invisible, wherever it stands: a top layer, an operand of a compound shape, the child of a transformed shape and a master count too (a target that does not exist, or that is found only inside a mask, does not count as invisible).
+A reference is `<use href="#target" …/>` with the common attributes when all of this holds: it has no own fill, no own stroke, no instance transform, and its target is not itself invisible, wherever it stands: a top layer, an operand of a compound shape, the child of a transformed shape and a master count too, and is no child that keeps its id inside a transformed shape without one (a target that does not exist, or that is found only inside a mask, does not count as invisible).
 
 Every other reference is
 
@@ -271,8 +271,6 @@ A needed attribute may be empty here and in the other kinds: it is then an empty
 The `g` form can say every reference and always comes back as one. A `use` is read by the rules of SVG_READING.md, *use*. In what jas writes it stays live, except in two cases: its target stands only inside a mask, or the `use` leads back to itself, straight, through other references, or because the target contains it. Then a copy or nothing comes back; in the second case the notice on opening says so (LEFT_OUT.md, *Copies that lead back to themselves*). An instance transform is also taken from a `use` that has the attribute and stays live.
 
 > **Not so yet (bug 53).** An instance of a group that stands among the layers comes back as a plain copy, or not at all when nothing in the group can be seen.
-
-> **Not so yet (bug 67).** Inside a compound shape an instance of a hidden shape comes back hidden.
 
 ### Generated shapes
 
@@ -297,9 +295,7 @@ M is the shape's `matrix`, W its own `transform`.
 
 **Reading.** M comes from `data-jas-matrix`, W from `data-jas-own-transform`; the `transform` attribute is ignored when `data-jas-matrix` can be read, and else is M; without either, M changes nothing. The child is the one in the hidden source, or, without one, the only child. With no child or several it is an ordinary group. `data-jas-scale-strokes` counts only as `true`.
 
-A transformed shape without an id takes over its child's id when it is read, and the child then has none.
-
-> **Not so yet (bug 59).** So an instance of the child comes back as one of the wrapper, and is `invisible` when the wrapper is.
+A transformed shape without an id whose child has one gets `data-jas-child-keeps-id="true"`. Without that attribute, as in files of an older jas, the transformed shape takes over the child's id when it is read, and the child then has none.
 
 ## Artboards and page settings
 

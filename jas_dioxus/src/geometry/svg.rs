@@ -2278,7 +2278,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
                 && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
                 format!(" text-decoration=\"{}\"", escape_xml(&e.text_decoration))
-            } else { String::new() };
+            } else { unused_line_attr(&e.text_decoration, &e.tspans) };
             let tt_attr = String::new();
             let fv_attr = if !e.font_variant.is_empty() {
                 format!(" font-variant=\"{}\"", escape_xml(&e.font_variant))
@@ -2361,7 +2361,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
                 && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
                 format!(" text-decoration=\"{}\"", escape_xml(&e.text_decoration))
-            } else { String::new() };
+            } else { unused_line_attr(&e.text_decoration, &e.tspans) };
             let tt_attr = if !e.text_transform.is_empty() {
                 format!(" style=\"text-transform: {};\"", escape_xml(&e.text_transform))
             } else { String::new() };
@@ -2545,10 +2545,11 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 };
                 let common = CommonProps { transform: Some(outer), ..t.common.clone() };
                 format!(
-                    "{}<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" data-jas-matrix=\"{}\"{}{}>\n{}\n{}</g>",
+                    "{}<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" data-jas-matrix=\"{}\"{}{}{}>\n{}\n{}</g>",
                     indent,
                     matrix_value(&t.matrix),
                     own,
+                    kept::child_id_attr(t),
                     common_attrs(&common),
                     element_svg(&t.child, &child_indent),
                     indent,
@@ -4642,6 +4643,13 @@ fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
 /// says another or none.
 fn says_line_in_ranges(line: &str, tspans: &[crate::geometry::tspan::Tspan]) -> bool {
     line != "none" && !line.is_empty() && tspans.iter().any(|t| t.text_decoration.is_some())
+}
+
+/// The line of a text whose ranges all say one of their own. Only jas asks for
+/// it: a range that gives up its own takes it.
+fn unused_line_attr(line: &str, tspans: &[crate::geometry::tspan::Tspan]) -> String {
+    let unused = says_line_in_ranges(line, tspans) && tspans.iter().all(|t| t.text_decoration.is_some());
+    if unused { format!(" jas:text-decoration=\"{}\"", escape_xml(line)) } else { String::new() }
 }
 
 /// The ranges as `write` writes each. Where the text's `line` is said in them, each
@@ -7658,8 +7666,8 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
         worn_as_saved: Vec<Option<Transform>>,
     }
 
-    fn hoist_transformed_child_id(common: &mut CommonProps, child: &mut Rc<Element>) {
-        if common.id.is_none() && child.common().id.is_some() {
+    fn hoist_transformed_child_id(node: &XmlNode, common: &mut CommonProps, child: &mut Rc<Element>) {
+        if common.id.is_none() && !node.attrs.contains_key(kept::CHILD_KEEPS_ID) && child.common().id.is_some() {
             common.id = Rc::make_mut(child).common_mut().id.take();
         }
     }
@@ -7708,7 +7716,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                         transform_obb_aabb(transform_obb_aabb(b, child.common().transform.as_ref()), Some(&matrix))
                     });
                     let mut wrap_common = CommonProps { transform: own, ..common };
-                    hoist_transformed_child_id(&mut wrap_common, &mut child);
+                    hoist_transformed_child_id(node, &mut wrap_common, &mut child);
                     let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
                     t.common = wrap_common;
                     Some((Element::Live(crate::geometry::live::LiveVariant::Transformed(t)), own_obb))
@@ -7751,7 +7759,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                         transform_obb_aabb(transform_obb_aabb(b, child.common().transform.as_ref()), Some(&matrix))
                     });
                     let mut wrap_common = CommonProps { transform: own, ..common };
-                    hoist_transformed_child_id(&mut wrap_common, &mut child);
+                    hoist_transformed_child_id(node, &mut wrap_common, &mut child);
                     let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
                     t.common = wrap_common;
                     Some((Element::Live(crate::geometry::live::LiveVariant::Transformed(t)), own_obb))
@@ -7837,7 +7845,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                         transform_obb_aabb(transform_obb_aabb(b, src_rc.common().transform.as_ref()), Some(&matrix))
                     });
                     let mut wrap_common = CommonProps { transform: own, ..common };
-                    hoist_transformed_child_id(&mut wrap_common, &mut src_rc);
+                    hoist_transformed_child_id(node, &mut wrap_common, &mut src_rc);
                     let mut t = crate::geometry::live::TransformedElem::new(src_rc, matrix, scale_strokes);
                     t.common = wrap_common;
                     return Err(Some(finish_with_obb(
@@ -8048,7 +8056,9 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             let fs = pt(node.attrs.get("font-size").and_then(|s| absolute_length_px(s)).unwrap_or(16.0));
             let fw = get_s(node, "font-weight", "normal").to_string();
             let fst = get_s(node, "font-style", "normal").to_string();
-            let td = get_s(node, "text-decoration", "none").to_string();
+            // Where no range takes the text's line, only this says it.
+            let td = jas_attr(&node.attrs, "text-decoration").cloned()
+                .unwrap_or_else(|| get_s(node, "text-decoration", "none").to_string());
             let tt = get_s(node, "text-transform", "").to_string();
             let fv = get_s(node, "font-variant", "").to_string();
             let bs = get_s(node, "baseline-shift", "").to_string();
@@ -17987,8 +17997,14 @@ fn unread_scan_text(
     ctx: UnreadTextCtx,
     found: &mut std::collections::HashSet<&'static str>,
 ) {
+    // Under this app's mark the places go first, as in the reader.
+    let freed = text_node.attrs.contains_key(lines::MARK).then(|| {
+        let mut freed = text_node.clone();
+        lines::take_away(&mut freed);
+        freed
+    });
     let ours = !(ctx.vis_hidden || ctx.has_dom_bl || ctx.has_dir || ctx.paint_stroke)
-        && foreign::is_our_text(text_node);
+        && foreign::is_our_text(freed.as_ref().unwrap_or(text_node));
     let mut nodes_meta: Vec<UnreadTextNodeMeta> = Vec::new();
     let mut raw_chars: Vec<(char, usize, bool, bool)> = Vec::new();
 
@@ -18651,7 +18667,7 @@ fn unread_scan_text(
         if starts_x[s] {
             continue;
         }
-        if ours && !m.in_tp && m.pos_dx.len() == 1 && m.pos_dx[0].1 == "em" {
+        if ours && m.pos_dx.len() == 1 && m.pos_dx[0].1 == "em" {
             continue;
         }
         if has_vis_x[s] {

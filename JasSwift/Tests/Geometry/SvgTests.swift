@@ -2009,6 +2009,32 @@ private func spelledMultiplier(_ v: Double) -> String {
     }
 }
 
+/// What `test_fixtures/svg_save/what_comes_back.json` says of each file: it opens
+/// as that document, is saved as itself, and leaves nothing out.
+@Test func aSavedFileOpensAsWhatWasSaved() throws {
+    let url = URL(fileURLWithPath: #file)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_save/what_comes_back.json")
+    let data = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let cases = try #require(data["cases"] as? [[String: Any]])
+    #expect(cases.count >= 7)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let doc = svgToDocument(svg)
+        // The root's line says how large the drawing is, and here a font measures its letters.
+        let saved = documentToSvg(doc)
+        func below(_ file: String) -> [Substring] { file.split(separator: "\n").filter { !$0.hasPrefix("<svg ") } }
+        #expect(below(saved).count > 2 && below(saved) == below(svg), "\(name):\n\(saved)")
+        #expect(documentToTestJson(doc) == c["document"] as? String, "\(name)")
+        #expect(svgUnreadParts(svg).isEmpty, "\(name)")
+    }
+}
+
 @Test func appsSaveParityCorpus() throws {
     let url = URL(fileURLWithPath: #file)
         .deletingLastPathComponent()

@@ -641,6 +641,13 @@ private func saysLineInRanges(_ line: String, _ tspans: [Tspan]) -> Bool {
     line != "none" && !line.isEmpty && tspans.contains { $0.textDecoration != nil }
 }
 
+/// The line of a text whose ranges all say one of their own. Only jas asks for
+/// it: a range that gives up its own takes it. Mirrors Rust `unused_line_attr`.
+private func unusedLineAttr(_ line: String, _ tspans: [Tspan]) -> String {
+    let unused = saysLineInRanges(line, tspans) && tspans.allSatisfy { $0.textDecoration != nil }
+    return unused ? " jas:text-decoration=\"\(escapeXml(line))\"" : ""
+}
+
 /// The ranges as `write` writes each. Where the text's `line` is said in them, each
 /// row of them that says none of its own is in one tspan with that line, which so
 /// keeps the text's colour. `takeLineUp` gives it back to the text. Mirrors Rust
@@ -2038,7 +2045,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(escapeXml(v.fontStyle))\"" : ""
         let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
                       && !saysLineInRanges(v.textDecoration, v.tspans))
-            ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : ""
+            ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : unusedLineAttr(v.textDecoration, v.tspans)
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
             baselineShift: v.baselineShift, lineHeight: v.lineHeight,
@@ -2073,7 +2080,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(escapeXml(v.fontStyle))\"" : ""
         let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
                       && !saysLineInRanges(v.textDecoration, v.tspans))
-            ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : ""
+            ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : unusedLineAttr(v.textDecoration, v.tspans)
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
             baselineShift: v.baselineShift, lineHeight: v.lineHeight,
@@ -2186,7 +2193,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             let outer = t.transform.map { $0.multiply(t.matrix) } ?? t.matrix
             let own = t.transform.map { " data-jas-own-transform=\"\(matrixValue($0))\"" } ?? ""
             return "\(indent)<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\"" +
-                " data-jas-matrix=\"\(matrixValue(t.matrix))\"\(own)" +
+                " data-jas-matrix=\"\(matrixValue(t.matrix))\"\(own)\(childIdAttr(t))" +
                 "\(opacityAttr(t.opacity))\(transformAttr(outer))\(idLockAttrs(t.id, locked: t.locked))\(nameAttr(t.name))>\n" +
                 elementSvg(t.child, indent: indent + "  ") + "\n\(indent)</g>"
         }
@@ -5155,7 +5162,7 @@ private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)
             let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
             var srcChild = srcElem
             var wrapId = id
-            if wrapId == nil, let cid = srcChild.id {
+            if wrapId == nil, elem.said(svgChildKeepsId) == nil, let cid = srcChild.id {
                 wrapId = cid
                 srcChild = srcChild.withId(nil)
             }
@@ -5221,7 +5228,7 @@ private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)
         let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
         var wrapChild = children[0]
         var wrapId = id
-        if wrapId == nil, let cid = wrapChild.id {
+        if wrapId == nil, elem.said(svgChildKeepsId) == nil, let cid = wrapChild.id {
             wrapId = cid
             wrapChild = wrapChild.withId(nil)
         }
@@ -5378,7 +5385,9 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
         let fs = toPt((elem.attribute(forName: "font-size")?.stringValue).flatMap(absoluteLengthPx) ?? 16.0)
         let fw = elem.attribute(forName: "font-weight")?.stringValue ?? "normal"
         let fst = elem.attribute(forName: "font-style")?.stringValue ?? "normal"
-        let td = elem.attribute(forName: "text-decoration")?.stringValue ?? "none"
+        // Where no range takes the text's line, only the first says it.
+        let td = elem.attribute(forName: "jas:text-decoration")?.stringValue
+            ?? elem.attribute(forName: "text-decoration")?.stringValue ?? "none"
         let tt = elem.attribute(forName: "text-transform")?.stringValue ?? ""
         let fv = elem.attribute(forName: "font-variant")?.stringValue ?? ""
         let bs = elem.attribute(forName: "baseline-shift")?.stringValue ?? ""
@@ -15645,7 +15654,14 @@ private func unreadScanText(
     _ ctx: UnreadTextCtx,
     found: inout Set<String>
 ) {
-    let ours = !(ctx.visHidden || ctx.hasDomBl || ctx.hasDir || ctx.paintStroke) && isOurText(textNode)
+    // Under this app's mark the places go first, as in the reader.
+    var bare = textNode
+    if textNode.said(svgLinesMark) != nil {
+        bare = textNode.copy() as! XMLElement
+        bare.say(svgLinesMark, nil)
+        takePlacesAway(bare)
+    }
+    let ours = !(ctx.visHidden || ctx.hasDomBl || ctx.hasDir || ctx.paintStroke) && isOurText(bare)
     var nodesMeta: [UnreadTextNodeMeta] = []
     var rawChars: [(UnicodeScalar, Int, Bool, Bool)] = []
 
@@ -16128,7 +16144,7 @@ private func unreadScanText(
         }
         if m.posDx.isEmpty || abs(m.posDx[0].0) <= 1e-6 { continue }
         if startsX[s] { continue }
-        if ours && !m.inTp && m.posDx.count == 1 && m.posDx[0].1 == "em" { continue }
+        if ours && m.posDx.count == 1 && m.posDx[0].1 == "em" { continue }
         if hasVisX[s] { found.insert("text_places") }
     }
 

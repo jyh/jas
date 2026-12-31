@@ -1483,6 +1483,7 @@ fn hoist_legacy_transformed_ids(root: &mut XmlNode) {
         if strip_ns(&nd.tag) == "g"
             && nd.attrs.get("data-jas-live").map(String::as_str) == Some("transformed")
             && !nd.attrs.contains_key("id")
+            && !nd.attrs.contains_key(super::kept::CHILD_KEEPS_ID)
         {
             targets.push(path.clone());
         }

@@ -77,22 +77,6 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
     ("a scaled element stands bare among the layers", |before, _| {
         before.layers.iter().any(|e| matches!(e, Element::Live(LiveVariant::Transformed(_))))
     }),
-    ("an instance of what stands in a hidden scaled element", |_, after| {
-        let wanted = targets(after);
-        any_in(after, &|e| match e {
-            Element::Live(LiveVariant::Transformed(t)) => {
-                e.common().visibility == Visibility::Invisible
-                    && any(&t.child, &|x| x.common().id.as_ref().is_some_and(|id| wanted.contains(id)))
-            }
-            _ => false,
-        })
-    }),
-    ("an instance stands in its own original", |_, after| {
-        any_in(after, &|e| match &e.common().id {
-            Some(id) => any(e, &|x| matches!(x, Element::Live(LiveVariant::Reference(r)) if r.target.0 == *id)),
-            None => false,
-        })
-    }),
     ("an arc in a path", |_, after| {
         let has_arc = |d: &[PathCommand]| d.iter().any(|c| matches!(c, PathCommand::ArcTo { .. }));
         any_in(after, &|e| match e {
@@ -105,27 +89,6 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
         before.selection.iter().any(|s| {
             let holds_locked = |e: &Element| any(e, &|x| x.common().locked);
             is_locked(before, &s.path) || before.get_element(&s.path).is_some_and(holds_locked)
-        })
-    }),
-    ("every piece of an underlined text says its own line", |before, after| {
-        let says_own = |line: &str, pieces: &[Tspan]| {
-            line != "none"
-                && !line.is_empty()
-                && pieces.iter().all(|t| t.text_decoration.is_some() || t.content.is_empty())
-        };
-        let holds = |e: &Element| match e {
-            Element::Text(t) => says_own(&t.text_decoration, &t.tspans),
-            Element::TextPath(t) => says_own(&t.text_decoration, &t.tspans),
-            _ => false,
-        };
-        any_in(before, &holds) || any_in(after, &holds)
-    }),
-    ("a piece of a text is moved along its line", |_, after| {
-        let is_moved = |pieces: &[Tspan]| pieces.iter().any(|t| t.dx.is_some_and(|dx| dx != 0.0));
-        any_in(after, &|e| match e {
-            Element::Text(t) => is_moved(&t.tspans),
-            Element::TextPath(t) => is_moved(&t.tspans),
-            _ => false,
         })
     }),
     ("a piece of a text without letters has a stroke", |before, _| {
@@ -141,21 +104,6 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
                 _ => false,
             }),
             None => false,
-        })
-    }),
-    ("an instance of a hidden shape in a compound shape", |_, after| {
-        let wanted = targets(after);
-        let is_hidden = |x: &Element| {
-            x.common().visibility == Visibility::Invisible
-                && x.common().id.as_ref().is_some_and(|id| wanted.contains(id))
-        };
-        any_in(after, &|e| matches!(e, Element::Live(LiveVariant::CompoundShape(_))) && any(e, &is_hidden))
-    }),
-    ("what stands in a scaled element was selected", |before, _| {
-        before.selection.iter().any(|s| {
-            (1..s.path.len()).any(|n| {
-                matches!(before.get_element(&s.path[..n].to_vec()), Some(Element::Live(LiveVariant::Transformed(_))))
-            })
         })
     }),
 ];

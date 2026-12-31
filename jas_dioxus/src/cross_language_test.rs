@@ -522,6 +522,37 @@ pub(crate) mod tests {
         assert_eq!(read_fixture("expected/foreign_curves.json"), read_fixture("expected/foreign_curves_plain.json"));
     }
 
+    /// What `test_fixtures/svg_save/what_comes_back.json` says of each file: it
+    /// opens as that document, is saved as itself, and leaves nothing out.
+    #[test]
+    fn a_saved_file_opens_as_what_was_saved() {
+        let all: serde_json::Value = serde_json::from_str(&read_fixture("svg_save/what_comes_back.json")).unwrap();
+        let cases = all["cases"].as_array().unwrap();
+        assert!(cases.len() >= 7);
+        for case in cases {
+            let (name, svg) = (&case["name"], case["svg"].as_str().unwrap());
+            let doc = svg_to_document(svg);
+            assert_eq!(document_to_svg(&doc), svg, "{name}");
+            assert_eq!(document_to_test_json(&doc), case["document"].as_str().unwrap(), "{name}");
+            assert_eq!(crate::geometry::svg::svg_unread_parts(svg), Vec::<&str>::new(), "{name}");
+        }
+    }
+
+    /// Writes the files and documents of that corpus anew, from what jas makes
+    /// of them. Read the difference before you keep it.
+    #[test]
+    #[ignore]
+    fn generate_what_comes_back() {
+        let mut all: serde_json::Value = serde_json::from_str(&read_fixture("svg_save/what_comes_back.json")).unwrap();
+        for case in all["cases"].as_array_mut().unwrap() {
+            let doc = svg_to_document(case["svg"].as_str().unwrap());
+            case["svg"] = document_to_svg(&doc).into();
+            case["document"] = document_to_test_json(&doc).into();
+        }
+        let path = format!("{}/svg_save/what_comes_back.json", FIXTURES);
+        std::fs::write(path, serde_json::to_string_pretty(&all).unwrap() + "\n").unwrap();
+    }
+
     /// Row 564: the file keeps everything, written byte for byte as the three
     /// programs write it and read back to the same document.
     #[test]

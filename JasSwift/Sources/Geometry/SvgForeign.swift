@@ -3355,7 +3355,7 @@ private func hoistLegacyTransformedIds(_ root: XMLElement) {
     for nd in post.reversed() {
         guard nd.tag.utf8.elementsEqual("g".utf8),
               nd.said("data-jas-live")?.utf8.elementsEqual("transformed".utf8) == true,
-              nd.said("id") == nil else { continue }
+              nd.said("id") == nil, nd.said(svgChildKeepsId) == nil else { continue }
         let src = elements(nd).first {
             $0.tag.utf8.elementsEqual("g".utf8)
                 && $0.said("data-jas-transformed-source")?.utf8.elementsEqual("true".utf8) == true

@@ -15,12 +15,8 @@ N is the number in the first table. A paragraph that begins "Not so yet (ruled â
 | 53 | Make an instance of a group that stands among the layers and holds a layer; save and open | The instance is a plain copy, or gone when nothing in the group can be seen | It stays an instance | not looked at | SVG_WRITING.md |
 | 56 | Save, open and save a shape flattened to a sliver that has an elliptical arc in its path | The curve moves by a few hundredths of a pixel at the second saving: the arc is written with four decimals and read as curves | It stays where it is | not looked at | SVG_WRITING.md |
 | 57 | On the Mac: unite two circles, look at a compound shape with round corners, or look for Simplify in the Object menu | Every curve becomes small corners, round corners are lost, and Simplify is not there | The curves stay, and Simplify is there, as in the web app | on the Mac only | BOOLEAN.md, LIVE.md, EDITING.md |
-| 59 | Scale a shape, work inside it, make an instance of what is there, hide the scaled shape; save and open | The instance is hidden too | It is still seen | not looked at | SVG_WRITING.md |
 | 60 | Only through the operation, no menu does it: `wrap_in_group` or `wrap_in_layer` with the child of a transformed element that stands among the layers | The element is in the new group and also where it was; its ids stand twice | The whole element goes into the group | not looked at | OP_LOG.md |
-| 63 | Underline a text in which every piece has a line of its own, or says that it has none; save and open | The text is no longer underlined itself, which is seen when a piece gives up its own | It stays underlined | not looked at | TEXT.md |
-| 65 | Open a drawing in which a piece of a text is moved along its line (`dx`), give the text a second line or a box or put it on a path, save it and open it again | The notice says that custom letter positions were left out, though everything came back | No notice: jas reads what it wrote | not looked at | LEFT_OUT.md |
 | 66 | Select a text in which a piece without letters has a stroke of its own, and choose Flip or Reset for the profile in the Stroke panel | Two undo steps | One | not looked at | EFFECTS.md |
-| 67 | Hide a shape that has an instance, and make a compound shape of the group in which both stand and another; save and open | The instance is hidden too, and no longer counts in the compound shape | It is still seen | not looked at | SVG_WRITING.md |
 | 68 | Only in a file made for it: a compound shape holds a generated shape of kind `recorded` that is made from the compound shape itself, which has an instance | The outline of the instance depends on which of the two is worked out first; a build with debug checks stops | The same outline every time | not looked at | LIVE.md |
 | 70 | Only with numbers made for it: a closed curve that crosses itself and comes back along itself within a thousandth of a point; unite it with another shape | In about one of 200 such shapes the small loop of the curve, some points across, is filled, or a thin strip beside the curve is wrong | Nothing of it is filled: what goes there and back holds no area | not looked at | BOOLEAN.md |
 
@@ -48,7 +44,6 @@ jas does what the pages say here. A person who draws may still wonder.
 | About | What the pages say | What jas does | Page |
 |---|---|---|---|
 | The active layer when layers are grouped | OP_LOG.md: every operation that wraps elements corrects `selected_layer`. EDITING.md: it is not corrected when layers are grouped | It is not corrected. When all layers become one compound shape and that is expanded, no layer is left and the active one is number 1 | OP_LOG.md, EDITING.md |
-| Several transformed shapes one inside the other, only the innermost with an id | A transformed shape without an id takes over its child's id when it is read. Which of the several gets it is not said | An instance that stands in its own original can come out differently at the second saving | SVG_WRITING.md |
 
 ## Decisions not followed yet
 

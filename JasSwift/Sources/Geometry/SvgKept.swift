@@ -124,13 +124,29 @@ final class SvgOriginals: ElementResolver, @unchecked Sendable {
     /// without nested hidden source groups. Mirrors Rust `IN_DRAWN_FALLBACK`.
     @TaskLocal static var inDrawnFallback = false
     private let doc: DocResolver?
-    /// The hidden ones among the layers. The index leaves out what stands there.
-    let hiddenLayers: Set<String>
+    /// Those whose copies no `<use>` can say: the hidden ones, wherever they
+    /// stand, for the index does not know them all, and the children that keep
+    /// a name of their own inside a transformed element.
+    let copied: Set<String>
     /// The originals being written, so one that holds its own copy ends.
     var inside: [ElementRef] = []
     init(_ doc: Document?) {
         self.doc = doc.map(DocResolver.init)
-        hiddenLayers = Set((doc?.layers ?? []).filter { $0.visibility == .invisible }.compactMap(\.id))
+        var copied = Set<String>()
+        var left: [Element] = (doc?.layers ?? []).map { .layer($0) } + (doc?.symbols ?? [])
+        while let e = left.popLast() {
+            if e.visibility == .invisible, let id = e.id { copied.insert(id) }
+            switch e {
+            case .group(let g): left += g.children
+            case .layer(let l): left += l.children
+            case .live(.compoundShape(let cs)): left += cs.operands
+            case .live(.transformed(let t)):
+                if childKeepsId(t), let id = t.child.id { copied.insert(id) }
+                left.append(t.child)
+            default: break
+            }
+        }
+        self.copied = copied
     }
     func resolve(_ id: ElementRef) -> Element? { inside.contains(id) ? nil : doc?.resolve(id) }
     func resolveConcept(_ conceptId: String) -> ConceptDef? { conceptDefFromRegistry(conceptId) }
@@ -238,6 +254,16 @@ private func drawnForTransformedOff(_ t: TransformedElem, _ names: SvgOriginals)
     return shown.map { mapElementGeometry($0, t.matrix).clearingIds() }
 }
 
+/// The attribute of a transformed element without an id whose child has one.
+/// Files from before it say such an id for the transformed element itself.
+/// Mirrors Rust `kept::CHILD_KEEPS_ID`.
+let svgChildKeepsId = "data-jas-child-keeps-id"
+
+private func childKeepsId(_ t: TransformedElem) -> Bool { t.id == nil && t.child.id != nil }
+
+/// `svgChildKeepsId` where it is needed.
+func childIdAttr(_ t: TransformedElem) -> String { childKeepsId(t) ? " \(svgChildKeepsId)=\"true\"" : "" }
+
 /// Emit a Scale Strokes OFF `TransformedElem` (Row 594): the outer `<g>` holds
 /// ONLY the wrapper's own transform `W` (never `M`), the visible mapped child
 /// as drawn, and a hidden `<g display="none" data-jas-transformed-source="true">`
@@ -263,7 +289,7 @@ func transformedOffSvg(_ t: TransformedElem, common: String, indent: String) -> 
         return "\(indent)<g\(common)></g>"
     }
     let own = t.transform.map { " data-jas-own-transform=\"\(matrixValue($0))\"" } ?? ""
-    var lines = ["\(indent)<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"\(matrixValue(t.matrix))\"\(own)\(common)>"]
+    var lines = ["\(indent)<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"\(matrixValue(t.matrix))\"\(own)\(childIdAttr(t))\(common)>"]
     if let d = emitDrawn(drawnIndent) {
         lines.append(d)
     }
@@ -277,11 +303,12 @@ func transformedOffSvg(_ t: TransformedElem, common: String, indent: String) -> 
 /// A live copy no `<use>` can say, or nil for any other: it has a paint of its
 /// own, an instance transform (a `<use>` cannot carry a second transform in
 /// foreign viewers; row 579), or its original is hidden (a `<use>` of a hidden
-/// element draws nothing, and a live copy of one is drawn).
+/// element draws nothing, and a live copy of one is drawn) or the child of a
+/// transformed element, which stands in a hidden group there.
 func paintedCopySvg(_ r: ReferenceElem, common: String, indent: String) -> String? {
     let names = SvgOriginals.current ?? SvgOriginals(nil)
     if r.fill == nil, r.stroke == nil, r.instanceTransform == nil, names.resolve(r.target)?.visibility != .invisible,
-       !names.hiddenLayers.contains(r.target.id) { return nil }
+       !names.copied.contains(r.target.id) { return nil }
     var said = "reference\" data-jas-target=\"\(escapeXml(r.target.id))\""
     if r.fill != nil { said += " data-jas-own-fill=\"\(escapeXml(canonicalFill(r.fill)))\"" }
     if r.stroke != nil { said += " data-jas-own-stroke=\"\(escapeXml(canonicalStroke(r.stroke)))\"" }
