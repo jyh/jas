@@ -930,18 +930,20 @@ fn a_side_that_runs_back_on_itself_is_done_at_once() {
                 None => Err("no net held together".into()),
             });
         }
-        // A release needs less than a tenth of a second. The limits leave room
-        // for a busy machine; what they guard against took ten times as long.
-        if took.as_millis() > if cfg!(debug_assertions) { 10_000 } else { 1_000 } {
+        // A build with checks is more than ten times as slow as a release, and
+        // the machines that run this for every change are slow and busy: one
+        // shape took 17 seconds there, and less than one in a release.
+        if took.as_secs() >= if cfg!(debug_assertions) { 60 } else { 1 } {
             said = Err(format!("it took {took:?}"));
         }
         said.err().map(|e| format!("{name}, seed {seed}: {e}"))
     };
     let seeds: u64 = std::env::var("JAS_BACK").ok().and_then(|n| n.parse().ok()).unwrap_or(16);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(10));
     let bad: Vec<String> = std::thread::scope(|s| {
         let one = &one;
-        let hands: Vec<_> = (0..10)
-            .map(|i| s.spawn(move || (0..kinds.len() * seeds as usize).skip(i).step_by(10).filter_map(|n| one(n % kinds.len(), (n / kinds.len()) as u64)).collect::<Vec<_>>()))
+        let hands: Vec<_> = (0..threads)
+            .map(|i| s.spawn(move || (0..kinds.len() * seeds as usize).skip(i).step_by(threads).filter_map(|n| one(n % kinds.len(), (n / kinds.len()) as u64)).collect::<Vec<_>>()))
             .collect();
         hands.into_iter().flat_map(|h| h.join().unwrap()).collect()
     });
