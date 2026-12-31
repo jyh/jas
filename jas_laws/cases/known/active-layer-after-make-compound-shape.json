@@ -1,0 +1,133 @@
+{
+  "app": true,
+  "choice": 1014728,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Path": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "d": [
+                  {
+                    "CurveTo": {
+                      "x": 0.0,
+                      "x1": 0.0,
+                      "x2": 0.0,
+                      "y": 100.0,
+                      "y1": 0.0,
+                      "y2": 0.0
+                    }
+                  },
+                  {
+                    "QuadTo": {
+                      "x": 0.0,
+                      "x1": 99.0,
+                      "y": 0.0,
+                      "y1": 84.0
+                    }
+                  }
+                ],
+                "fill": {
+                  "color": {
+                    "Rgb": {
+                      "a": 1.0,
+                      "b": 0.0,
+                      "g": 0.0,
+                      "r": 0.0
+                    }
+                  },
+                  "opacity": 1.0
+                },
+                "width_points": []
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 2,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": false,
+          "x": 40.0,
+          "y": 83.0
+        },
+        {
+          "alt": false,
+          "kind": null,
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "path_eraser"
+    },
+    {
+      "action": "collect_in_new_layer",
+      "k": "act",
+      "panel": "a",
+      "params": {},
+      "rows": [
+        [
+          1
+        ],
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            1
+          ],
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "action": "make_compound_shape",
+      "k": "act",
+      "params": {}
+    }
+  ]
+}

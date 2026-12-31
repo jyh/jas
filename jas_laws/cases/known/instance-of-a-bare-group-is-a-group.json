@@ -1,0 +1,77 @@
+{
+  "app": true,
+  "choice": 1028023,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 2,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "action": "new_group",
+      "k": "act",
+      "panel": "a",
+      "params": {},
+      "rows": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "action": "make_instance",
+      "k": "act",
+      "params": {}
+    }
+  ]
+}

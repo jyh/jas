@@ -1,0 +1,108 @@
+{
+  "app": true,
+  "choice": 1007534,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": true,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "height": 0.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "width": 0.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            },
+            {
+              "Text": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "transform": {
+                    "a": -1.0,
+                    "b": 0.0,
+                    "c": 0.0,
+                    "d": 1.0,
+                    "e": 0.0,
+                    "f": 0.0
+                  },
+                  "visibility": "Preview"
+                },
+                "font_family": "a",
+                "font_size": 0.0,
+                "font_style": "a",
+                "font_weight": "a",
+                "height": 50.5,
+                "text_decoration": "",
+                "tspans": [],
+                "width": 1.0,
+                "x": 75.0,
+                "y": 1235.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": true,
+          "x": -75.0,
+          "y": 1260.0
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": true,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": false,
+          "kind": null,
+          "shift": true,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "interior_selection"
+    }
+  ]
+}

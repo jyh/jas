@@ -4,6 +4,10 @@ This page says what the nine operations of the Boolean panel make of the selecte
 
 **The curves stay.** jas cuts the outlines where they cross, keeps the pieces that the operation wants, and joins them. No curve is made into corners, and none is drawn anew.
 
+> **Not so yet (bug 61).** On a curve stretched to a hundred million points or more an operation can go on without end.
+
+> **Not so yet (bug 64).** On a path that goes along a curve and back along the same curve, as the Pen makes with three clicks, an operation can take a minute and more.
+
 ## The words of this page
 
 - An **outline** is one closed line or several, its **rings**. A ring is a chain of **sides**; each side is straight or one cubic curve. Where two sides meet is an **anchor**. LIVE.md gives the outline of every type of element.

@@ -293,6 +293,8 @@ Only the ends of `M`, `L`, `C` and `Q` can be found; those of `S`, `T` and `A` c
 
 Afterwards the path is selected whole; its entry goes to the end of the selection, and other entries stay.
 
+> **Not so yet (bug 58).** When a layer or a group that holds the path was selected, both are selected afterwards (SELECTION.md: never both).
+
 *Examples.* `M 0 0 Q 30 30, 60 0 Q 90 −30, 120 0` without 60, 0: `C 20 20, 100 −20, 120 0`. The closed triangle 0,0 – 100,0 – 0,100 `Z` without 0, 0: `M 100 0 L 0 100 Z`.
 
 ### Anchor point (convert)

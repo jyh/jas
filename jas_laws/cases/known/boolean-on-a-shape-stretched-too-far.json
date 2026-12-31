@@ -1,0 +1,113 @@
+{
+  "app": true,
+  "choice": 3032379,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Ellipse": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "transform": {
+                    "a": 0.0,
+                    "b": 0.49999999999999994,
+                    "c": 0.0,
+                    "d": -0.8660254037844387,
+                    "e": 0.0,
+                    "f": 58.0
+                  },
+                  "visibility": "Preview"
+                },
+                "cx": -7.68,
+                "cy": 36.83,
+                "rx": 1.0,
+                "ry": 1.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "select_path",
+        "path": [
+          0
+        ]
+      }
+    },
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": true,
+          "x": 0.0,
+          "y": 22.264284378619124
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": true,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "alt": false,
+          "kind": null,
+          "shift": true,
+          "x": 40.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "shear"
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [],
+          [
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "action": "boolean_subtract_front_compound",
+      "k": "act",
+      "params": {}
+    }
+  ],
+  "waits": true
+}

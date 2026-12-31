@@ -51,6 +51,8 @@ One operand gives itself; none gives nothing. An operand that gives nothing take
 
 **Release** and **Expand** reach every compound shape in the selection, also through selected groups and layers.
 
+> **Not so yet (bug 62).** When the compound shape is the child of a transformed element, selected as `[…, 0]`, its shapes are gone, or stand in the group or layer that comes next.
+
 **Release** puts the operands back in the compound's place, in their order. The compound's transform is composed outside each operand's own. Its opacity is handed on to them where that is exact, and what is lost of its look is told, as by Ungroup (not so yet: EDITING.md, *Ungrouping*). Each keeps its own paint, id and name; the compound's paint, name and id are gone. All operands become selected.
 
 **Expand** replaces the compound by one element that looks the same: its outline as it is shown, with instances among the operands followed to their originals. BOOLEAN.md, *The type of a result*, says which type it has: one ring of straight sides becomes a polygon, a path is made of the rest, with a hole staying a hole, and a result that is just one of its operands' leaves is of that leaf's type. The element has the compound's fill, stroke and common fields, its name, id and transform too, so instances of the compound go on showing it. The operands are gone, and an instance of one of them shows nothing. Afterwards the elements that have taken the place of compounds are selected and nothing else: a text that was selected beside one falls out, as by Ungroup. Without a compound that can be expanded nothing changes, the selection neither; so it is with Release. A compound whose result is empty is removed, and nothing takes its place.
@@ -199,6 +201,8 @@ A recorded element has `inputs`, a list of ids, and `ops`, a recipe. jas takes t
 | `translate` | `ids`, `dx`, `dy` | Moves the named inputs or copies. The originals in the document stay. |
 
 Any other operation is skipped. The result is the union of all copies, each under its transform, with their curves; the inputs themselves are not in it. It is painted with the recorded element's own `fill` and `stroke`, under its own transform. When one input is missing, or the element depends on itself, it shows nothing. A reference inside an input counts as nothing.
+
+> **Not so yet (bug 68).** When the element stands inside its own input, and an instance shows that input, the outline depends on which of the two is worked out first.
 
 *Example.* The input `m` is the rect 5, 6, 7 by 8 with the transform {2,0,0,2,0,0}. The recipe: `copy` from `m` by (20, 0), `translate` `$0` by (0, 5), `copy` from `$0` by (10, 0). The evaluated box is 30, 17, 24, 16.
 
