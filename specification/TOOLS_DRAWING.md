@@ -162,7 +162,7 @@ This happens when **Alt is held at the press** and `paintbrush_edit_selected_pat
 
 *The release* takes the point nearest to the last pointer, now only in the piece that was pressed. If it is further away than `paintbrush_edit_within`, or if both points belong to the same command, nothing changes and there is no step.
 
-*The change.* Let the earlier of the two points belong to command i and the later to command j; i is at least 1, so the `M` is never replaced. In a closed piece the change may go over the start instead (below). If the person went against the path, the drawn points are turned round. Then:
+*The change.* Let the earlier of the two points belong to command i and the later to command j; if i would be the `M`, it is the command after it, so the `M` is never replaced. In a closed piece the change may go over the start instead (below, *Over the start*, where i may be the `M`). If the person went against the path, the drawn points are turned round. Then:
 1. the points to fit are: where command i starts (mapped to the document), then all drawn points, with the last one twice as always (after turning round, the first twice);
 2. they are fitted with the e above;
 3. the curves are mapped back by the inverse of the path's frame, and stand in place of the commands i to j.

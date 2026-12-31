@@ -1,6 +1,6 @@
 [
   {
-    "_doc": "A circle of four curves that begins at its top, 150,75. The drag goes from the upper left over the top to the upper right: a quarter of the way round, over the start. That quarter is replaced, and the lower right and lower left curves stay. The path begins where the replaced curves began, at 75,150, and stays closed.",
+    "_doc": "A circle of four curves that begins at its top, 150,75. The drag goes from the upper left over the top to the upper right: a quarter of the way round, over the start. The two upper curves, which it touches, are replaced, and the lower right and lower left curves stay. The path begins where the replaced curves began, at 75,150, and stays closed.",
     "name": "paintbrush_edit_over_the_start",
     "setup_svg": "closed_paths_to_redraw.svg",
     "tool": "paintbrush",
@@ -45,7 +45,7 @@
     "expected_undo_steps": 1
   },
   {
-    "_doc": "The same the other way round, against the direction of the path: the drawn points are turned round, and the same quarter is replaced.",
+    "_doc": "The same the other way round, against the direction of the path: the drawn points are turned round, and the same two curves are replaced.",
     "name": "paintbrush_edit_over_the_start_backwards",
     "setup_svg": "closed_paths_to_redraw.svg",
     "tool": "paintbrush",
