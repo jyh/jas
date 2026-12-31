@@ -304,8 +304,14 @@ fn what_reaches_too_far_takes_no_part_and_is_told() {
         let r = run("subtract_front", vec![a(), far.clone()]);
         assert_eq!((r.changed, r.told), (false, Some(Told::CannotCut("far"))));
     }
-    let r = run("divide", vec![a(), b(), line(0.0, 5.0, 2e6, 5.0)]);
-    assert_eq!((r.changed, r.told), (true, Some(Told::Far(1))));
+    // A line is a line first: Union never speaks of one, and it cannot cut.
+    let far_line = || line(0.0, 5.0, 2e6, 5.0);
+    for (op, told) in [("divide", Some(Told::Far(1))), ("union", None)] {
+        let r = run(op, vec![a(), b(), far_line()]);
+        assert_eq!((r.changed, r.told), (true, told), "{op}");
+    }
+    let r = run("subtract_front", vec![a(), far_line()]);
+    assert_eq!((r.changed, r.told), (false, Some(Told::CannotCut("line"))));
     // Up to there it is like any other.
     for near in [sheared(1e5), rect(0.0, 0.0, 9e5, 5.0)] {
         let r = run("union", vec![a(), near]);

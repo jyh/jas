@@ -947,3 +947,12 @@ fn a_side_that_runs_back_on_itself_is_done_at_once() {
     });
     assert!(bad.is_empty(), "{} wrong: {bad:#?}", bad.len());
 }
+
+/// Of several outlines only the one that reaches too far counts as empty.
+#[test]
+fn an_outline_out_of_reach_takes_no_area_from_the_others() {
+    let (near, far) = (rect(0.0, 0.0, 10.0, 10.0), rect(0.0, 0.0, 2e6, 10.0));
+    assert!(has_area(&[far.clone(), near.clone()]) && !has_area(&[far.clone()]));
+    let r = with_net(&[vec![far, near]], |net| net.region(&any, Whose::All)).expect("a net");
+    assert_eq!(anchors(&r).concat().len(), 4);
+}

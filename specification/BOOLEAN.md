@@ -44,14 +44,14 @@ An element selected only by some points takes part whole. Visibility is not look
 - a text;
 - an element that is locked, itself or by what it stands in;
 - a shape that has no area, such as a rect of width 0 or a generated element of two points, and a live element that shows nothing, for example an instance whose original is missing;
-- a shape or a line that somewhere reaches farther than a million points from the origin: 350 metres. The numbers below, such as the 0.01 of touching, mean nothing on a curve of that size;
+- a shape or a line that somewhere reaches farther than a million points from the origin, to the side or up or down, the handles of its curves included: 350 metres. The numbers below, such as the 0.01 of touching, mean nothing on a curve of that size;
 - in Union every line.
 
 **When there is too little left, nothing happens.** Union, Intersection and Exclude need two shapes. Divide, Trim and Merge need two operands, one of them a shape. Subtract Front, Subtract Back and Crop need the cutter and one other operand.
 
 **When the cutter cannot cut, nothing happens:** when it is a text, a line, locked, shows nothing, has no area or reaches too far. The next element does not take its place.
 
-**jas says it** when a text was left out, one in a group too, also when nothing happened because too little was left; when, without a text among them, something was left out that reaches too far; and when the cutter cannot cut: DIALOGS.md, *Notices*. A line left alone by Union is not told. For the notice a locked text counts as a text and a locked line as a line; a locked group is a locked element, and jas does not look into it.
+**jas says it** when a text was left out, one in a group too, also when nothing happened because too little was left; when, without a text among them, something was left out that reaches too far; and when the cutter cannot cut: DIALOGS.md, *Notices*. A line left alone by Union is not told, however far it reaches. For the notice a locked text counts as a text and a locked line as a line; a locked group is a locked element, and jas does not look into it.
 
 **When an operation takes an original away** whose instances stay, jas asks first, as Delete does (not so yet: LIVE.md, *What depends on what*).
 

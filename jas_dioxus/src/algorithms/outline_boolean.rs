@@ -269,20 +269,18 @@ pub fn region(operands: &[Vec<Outline>], keep: impl Fn(&[bool]) -> bool, whose: 
     with_net(operands, |net| net.region(&keep, whose)).unwrap_or_default()
 }
 
-/// Whether an outline has an area at all, however thin. One out of [`REACH`]
+/// Whether outlines have an area at all, however thin. One out of [`REACH`]
 /// has none that could be worked with.
 pub fn has_area(leaves: &[Outline]) -> bool {
-    if leaves.iter().any(|l| !l.is_in_reach()) {
-        return false;
-    }
-    let mut rings = leaves.iter().flat_map(|l| &l.rings);
+    let near: Vec<Outline> = leaves.iter().filter(|l| l.is_in_reach()).cloned().collect();
+    let mut rings = near.iter().flat_map(|l| &l.rings);
     if let (Some(one), None) = (rings.next(), rings.next()) {
         let size = one.iter().fold(Bx::EMPTY, |b, s| b.with(s.a).with(s.b)).size();
         if ring_area(one).abs() > 1e-9 * size.max(1e-3) {
             return true;
         }
     }
-    let operand = [leaves.to_vec()];
+    let operand = [near];
     with_net(&operand, |net| net.has_some(|c| c[0]))
         .or_else(|| Net::new(&operand, Look { touch: 1e-7, cut: 0.4871, all: true, mend: false }).and_then(|net| net.has_some(|c| c[0])))
         .unwrap_or(false)
