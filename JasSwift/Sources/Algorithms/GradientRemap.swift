@@ -166,3 +166,174 @@ public func remapRadialGradient(_ g: Gradient,
     out.radius = g.radius * (parentSpan / fragSpan)
     return out
 }
+
+// MARK: - The boolean operations (specification/BOOLEAN.md, *Gradients*)
+
+/// How near a stop lies to an end of the scale that is on it.
+private let onEnd = 1e-9
+
+/// `g`, which lay on the box `old`, told anew for the box `new`, so that every
+/// place keeps its colour. `k` leads from the coordinates of `old` into those of
+/// `new`; nil when they are the same. The path eraser does less: it has
+/// `remapLinearStops`. The twin of Rust's `gradient_remap::kept_in_place`.
+func keptInPlace(_ g: Gradient, old: GradientBBox, new: GradientBBox, through k: Transform?) -> Gradient {
+    if g.stops.count < 2 || g.type == .freeform || (k != nil && k?.inverse() == nil) {
+        return g
+    }
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) <= 1e-5 }
+    let same = near(old.0, new.0) && near(old.1, new.1)
+        && near(old.0 + old.2, new.0 + new.2) && near(old.1 + old.3, new.1 + new.3)
+    switch (g.type, k) {
+    case (_, nil) where same: return g
+    case (.radial, nil): return remapRadialGradient(g, parent: old, fragment: new)
+    case (.radial, let k?): return radialThrough(g, old, new, k)
+    default: return linearThrough(g, old, new, k)
+    }
+}
+
+private extension GradientStop {
+    func at(_ location: Double) -> GradientStop {
+        GradientStop(color: color, opacity: opacity, location: location, midpointToNext: midpointToNext)
+    }
+}
+
+private func linearThrough(_ g: Gradient, _ old: GradientBBox, _ new: GradientBBox, _ k: Transform?) -> Gradient {
+    // A stop outside the scale is not painted.
+    var row = g.stops.filter { (0.0...100.0).contains($0.location) }
+    row.sort { $0.location.totalOrder($1.location) < 0 }
+    func half(_ b: GradientBBox) -> Double { hypot(b.2, b.3) / 2.0 }
+    func middle(_ b: GradientBBox) -> Pt { (b.0 + b.2 / 2.0, b.1 + b.3 / 2.0) }
+    if row.isEmpty || !(half(new) > 0.0) {
+        return g
+    }
+    let rad = g.angle * (Double.pi / 180)
+    let u = (cos(rad), -sin(rad))
+    // The new direction is square to where K takes the lines of one colour.
+    var v = u, angle = g.angle
+    if let k {
+        func along(_ p: Pt) -> Pt { (k.a * p.0 + k.c * p.1, k.b * p.0 + k.d * p.1) }
+        let w = along((-u.1, u.0)), on = along(u)
+        let l = hypot(w.0, w.1)
+        v = (w.1 / l, -w.0 / l)
+        if v.0 * on.0 + v.1 * on.1 < 0.0 {
+            v = (-v.0, -v.1)
+        }
+        angle = atan2(-v.1, v.0) * (180 / Double.pi)
+    }
+    let c0 = middle(old), k0 = half(old), c1 = middle(new), k1 = half(new)
+    row = row.map { s in
+        let out = (2.0 * s.location / 100.0 - 1.0) * k0
+        var p = (c0.0 + out * u.0, c0.1 + out * u.1)
+        if let k {
+            p = k.applyPoint(p.0, p.1)
+        }
+        var location = 50.0 * (((p.0 - c1.0) * v.0 + (p.1 - c1.1) * v.1) / k1 + 1.0)
+        for end in [0.0, 100.0] where abs(location - end) < onEnd {
+            location = end
+        }
+        return s.at(location)
+    }
+    var told = g
+    told.angle = angle
+    switch g.spreadMethod {
+    case .pad: told.stops = cutInside(row)
+    case .repeat: (told.stops, told.spreadMethod) = oneLength(row, turns: false)
+    case .reflect: (told.stops, told.spreadMethod) = oneLength(row, turns: true)
+    }
+    return told
+}
+
+/// The row of a gradient that goes on over and over: the length from the first
+/// stop to the last, moved into 0 to 100. Where it does not fit in there, what
+/// is seen of it, which goes on no more.
+private func oneLength(_ row: [GradientStop], turns: Bool) -> ([GradientStop], SpreadMethod) {
+    let first = row[0].location, last = row[row.count - 1].location
+    let length = last - first
+    let goesOn: SpreadMethod = turns ? .reflect : .repeat
+    if length <= onEnd {
+        return (cutInside(row), .pad)
+    }
+    if first >= 0.0 && last <= 100.0 {
+        return (row, goesOn)
+    }
+    func moved(_ n: Double) -> [GradientStop] {
+        let begin = first + n * length
+        if !turns || n.truncatingRemainder(dividingBy: 2.0) == 0.0 {
+            return row.map { $0.at(begin + ($0.location - first)) }
+        }
+        let m = row.count
+        return (0..<m).map { i in
+            let s = row[m - 1 - i]
+            // The middle between two stops is told by the first of them.
+            let midpoint = i + 1 < m ? 100.0 - row[m - 2 - i].midpointToNext : s.midpointToNext
+            return GradientStop(color: s.color, opacity: s.opacity, location: begin + (last - s.location),
+                                midpointToNext: midpoint)
+        }
+    }
+    let n = (-(first + onEnd) / length).rounded(.up)
+    let this = moved(n)
+    if this[this.count - 1].location <= 100.0 + onEnd {
+        return (this.map { $0.at($0.location.held(0.0, 100.0)) }, goesOn)
+    }
+    return (cutInside(moved(n - 1.0) + this), .pad)
+}
+
+/// `row` cut to 0 to 100, with a stop at each end in the colour that it has
+/// there; on a hard edge that of the inner side.
+private func cutInside(_ row: [GradientStop]) -> [GradientStop] {
+    let first = row[0], last = row[row.count - 1]
+    func between(_ a: GradientStop, _ b: GradientStop, _ at: Double) -> (String, Double) {
+        let t = (at - a.location) / (b.location - a.location)
+        if t <= 0.0 { return (a.color, a.opacity) }
+        return t >= 1.0 ? (b.color, b.opacity) : gradientBlend(a, b, t)
+    }
+    let begin: (String, Double)
+    if let i = row.lastIndex(where: { $0.location <= 0.0 }) {
+        begin = i + 1 == row.count ? (last.color, last.opacity) : between(row[i], row[i + 1], 0.0)
+    } else {
+        begin = (first.color, first.opacity)
+    }
+    let end: (String, Double)
+    if let i = row.firstIndex(where: { $0.location >= 100.0 }) {
+        end = i == 0 ? (first.color, first.opacity) : between(row[i - 1], row[i], 100.0)
+    } else {
+        end = (last.color, last.opacity)
+    }
+    return [GradientStop(color: begin.0, opacity: begin.1, location: 0.0, midpointToNext: first.midpointToNext)]
+        + row.filter { $0.location > 0.0 && $0.location < 100.0 }
+        + [GradientStop(color: end.0, opacity: end.1, location: 100.0, midpointToNext: last.midpointToNext)]
+}
+
+/// A radial through `k`: its oval becomes another oval.
+private func radialThrough(_ g: Gradient, _ old: GradientBBox, _ new: GradientBBox, _ k: Transform) -> Gradient {
+    let was = g.place(on: old)
+    func part(_ x: Double, _ y: Double) -> Pt {
+        let p = k.applyPoint(x, y)
+        return (new.2 > 0.0 ? (p.0 - new.0) / new.2 : 0.5, new.3 > 0.0 ? (p.1 - new.1) / new.3 : 0.5)
+    }
+    let r = was.first, q = was.ratio
+    let rad = was.angle * (Double.pi / 180)
+    let sine = sin(rad), cosine = cos(rad)
+    // The stretch (r, q·r), the turn, and K without its shift.
+    let ta = cosine * r, tb = -sine * r, tc = sine * q * r, td = cosine * q * r
+    let n = (k.a * ta + k.c * tb, k.b * ta + k.d * tb, k.a * tc + k.c * td, k.b * tc + k.d * td)
+    let e = n.0 * n.0 + n.2 * n.2, f = n.0 * n.1 + n.2 * n.3, h = n.1 * n.1 + n.3 * n.3
+    let r1 = ((e + h) / 2.0 + hypot((e - h) / 2.0, f)).squareRoot()
+    let r2 = abs(n.0 * n.3 - n.1 * n.2) / r1
+    let span = fmax(new.2, new.3) / 2.0
+    if !(r1 > 0.0 && span > 0.0) {
+        return g
+    }
+    // A circle has no angle.
+    let round = hypot(e - h, 2.0 * f) <= 1e-12 * (e + h)
+    var out = g
+    (out.centerX, out.centerY) = part(was.center.x, was.center.y)
+    if g.focusX != nil || g.focusY != nil {
+        let focus = part(was.focus.x, was.focus.y)
+        (out.focusX, out.focusY) = (focus.0, focus.1)
+    }
+    out.radius = 100.0 * r1 / span
+    out.aspectRatio = round ? 100.0 : 100.0 * r2 / r1
+    out.angle = round ? 0.0 : -0.5 * (atan2(2.0 * f, e - h) * (180 / Double.pi))
+    return out
+}
