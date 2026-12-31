@@ -13050,34 +13050,13 @@
                           "flex": 1
                         },
                         "options": [
-                          {
-                            "value": "0",
-                            "label": "0"
-                          },
-                          {
-                            "value": "6",
-                            "label": "6"
-                          },
-                          {
-                            "value": "12",
-                            "label": "12"
-                          },
-                          {
-                            "value": "18",
-                            "label": "18"
-                          },
-                          {
-                            "value": "24",
-                            "label": "24"
-                          },
-                          {
-                            "value": "36",
-                            "label": "36"
-                          },
-                          {
-                            "value": "72",
-                            "label": "72"
-                          }
+                          0,
+                          6,
+                          12,
+                          18,
+                          24,
+                          36,
+                          72
                         ],
                         "bind": {
                           "value": "panel.distribute_spacing_value",
@@ -15067,58 +15046,19 @@
                       "width": "100%"
                     },
                     "options": [
-                      {
-                        "value": "6",
-                        "label": "6"
-                      },
-                      {
-                        "value": "8",
-                        "label": "8"
-                      },
-                      {
-                        "value": "9",
-                        "label": "9"
-                      },
-                      {
-                        "value": "10",
-                        "label": "10"
-                      },
-                      {
-                        "value": "11",
-                        "label": "11"
-                      },
-                      {
-                        "value": "12",
-                        "label": "12"
-                      },
-                      {
-                        "value": "14",
-                        "label": "14"
-                      },
-                      {
-                        "value": "18",
-                        "label": "18"
-                      },
-                      {
-                        "value": "24",
-                        "label": "24"
-                      },
-                      {
-                        "value": "36",
-                        "label": "36"
-                      },
-                      {
-                        "value": "48",
-                        "label": "48"
-                      },
-                      {
-                        "value": "60",
-                        "label": "60"
-                      },
-                      {
-                        "value": "72",
-                        "label": "72"
-                      }
+                      6,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      14,
+                      18,
+                      24,
+                      36,
+                      48,
+                      60,
+                      72
                     ],
                     "bind": {
                       "value": "panel.font_size"
@@ -15165,58 +15105,19 @@
                         "label": "Auto"
                       },
                       "separator",
-                      {
-                        "value": "6",
-                        "label": "6"
-                      },
-                      {
-                        "value": "8",
-                        "label": "8"
-                      },
-                      {
-                        "value": "9",
-                        "label": "9"
-                      },
-                      {
-                        "value": "10",
-                        "label": "10"
-                      },
-                      {
-                        "value": "11",
-                        "label": "11"
-                      },
-                      {
-                        "value": "12",
-                        "label": "12"
-                      },
-                      {
-                        "value": "14",
-                        "label": "14"
-                      },
-                      {
-                        "value": "18",
-                        "label": "18"
-                      },
-                      {
-                        "value": "24",
-                        "label": "24"
-                      },
-                      {
-                        "value": "36",
-                        "label": "36"
-                      },
-                      {
-                        "value": "48",
-                        "label": "48"
-                      },
-                      {
-                        "value": "60",
-                        "label": "60"
-                      },
-                      {
-                        "value": "72",
-                        "label": "72"
-                      }
+                      6,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      14,
+                      18,
+                      24,
+                      36,
+                      48,
+                      60,
+                      72
                     ],
                     "bind": {
                       "value": "panel.leading",
@@ -15310,54 +15211,18 @@
                       "width": "100%"
                     },
                     "options": [
-                      {
-                        "value": "-100",
-                        "label": "-100"
-                      },
-                      {
-                        "value": "-75",
-                        "label": "-75"
-                      },
-                      {
-                        "value": "-50",
-                        "label": "-50"
-                      },
-                      {
-                        "value": "-25",
-                        "label": "-25"
-                      },
-                      {
-                        "value": "-10",
-                        "label": "-10"
-                      },
-                      {
-                        "value": "0",
-                        "label": "0"
-                      },
-                      {
-                        "value": "10",
-                        "label": "10"
-                      },
-                      {
-                        "value": "25",
-                        "label": "25"
-                      },
-                      {
-                        "value": "50",
-                        "label": "50"
-                      },
-                      {
-                        "value": "75",
-                        "label": "75"
-                      },
-                      {
-                        "value": "100",
-                        "label": "100"
-                      },
-                      {
-                        "value": "200",
-                        "label": "200"
-                      }
+                      -100,
+                      -75,
+                      -50,
+                      -25,
+                      -10,
+                      0,
+                      10,
+                      25,
+                      50,
+                      75,
+                      100,
+                      200
                     ],
                     "bind": {
                       "value": "panel.tracking"
@@ -21219,30 +21084,12 @@
                       "width": "100%"
                     },
                     "options": [
-                      {
-                        "value": "0",
-                        "label": "0"
-                      },
-                      {
-                        "value": "9",
-                        "label": "9"
-                      },
-                      {
-                        "value": "18",
-                        "label": "18"
-                      },
-                      {
-                        "value": "27",
-                        "label": "27"
-                      },
-                      {
-                        "value": "36",
-                        "label": "36"
-                      },
-                      {
-                        "value": "72",
-                        "label": "72"
-                      }
+                      0,
+                      9,
+                      18,
+                      27,
+                      36,
+                      72
                     ],
                     "bind": {
                       "value": "panel.left_indent",
@@ -21278,30 +21125,12 @@
                       "width": "100%"
                     },
                     "options": [
-                      {
-                        "value": "0",
-                        "label": "0"
-                      },
-                      {
-                        "value": "9",
-                        "label": "9"
-                      },
-                      {
-                        "value": "18",
-                        "label": "18"
-                      },
-                      {
-                        "value": "27",
-                        "label": "27"
-                      },
-                      {
-                        "value": "36",
-                        "label": "36"
-                      },
-                      {
-                        "value": "72",
-                        "label": "72"
-                      }
+                      0,
+                      9,
+                      18,
+                      27,
+                      36,
+                      72
                     ],
                     "bind": {
                       "value": "panel.right_indent",
@@ -21342,34 +21171,13 @@
                       "width": "100%"
                     },
                     "options": [
-                      {
-                        "value": "-36",
-                        "label": "-36"
-                      },
-                      {
-                        "value": "-18",
-                        "label": "-18"
-                      },
-                      {
-                        "value": "0",
-                        "label": "0"
-                      },
-                      {
-                        "value": "9",
-                        "label": "9"
-                      },
-                      {
-                        "value": "18",
-                        "label": "18"
-                      },
-                      {
-                        "value": "27",
-                        "label": "27"
-                      },
-                      {
-                        "value": "36",
-                        "label": "36"
-                      }
+                      -36,
+                      -18,
+                      0,
+                      9,
+                      18,
+                      27,
+                      36
                     ],
                     "bind": {
                       "value": "panel.first_line_indent",
@@ -21410,34 +21218,13 @@
                       "width": "100%"
                     },
                     "options": [
-                      {
-                        "value": "0",
-                        "label": "0"
-                      },
-                      {
-                        "value": "3",
-                        "label": "3"
-                      },
-                      {
-                        "value": "6",
-                        "label": "6"
-                      },
-                      {
-                        "value": "9",
-                        "label": "9"
-                      },
-                      {
-                        "value": "12",
-                        "label": "12"
-                      },
-                      {
-                        "value": "18",
-                        "label": "18"
-                      },
-                      {
-                        "value": "24",
-                        "label": "24"
-                      }
+                      0,
+                      3,
+                      6,
+                      9,
+                      12,
+                      18,
+                      24
                     ],
                     "bind": {
                       "value": "panel.space_before",
@@ -21473,34 +21260,13 @@
                       "width": "100%"
                     },
                     "options": [
-                      {
-                        "value": "0",
-                        "label": "0"
-                      },
-                      {
-                        "value": "3",
-                        "label": "3"
-                      },
-                      {
-                        "value": "6",
-                        "label": "6"
-                      },
-                      {
-                        "value": "9",
-                        "label": "9"
-                      },
-                      {
-                        "value": "12",
-                        "label": "12"
-                      },
-                      {
-                        "value": "18",
-                        "label": "18"
-                      },
-                      {
-                        "value": "24",
-                        "label": "24"
-                      }
+                      0,
+                      3,
+                      6,
+                      9,
+                      12,
+                      18,
+                      24
                     ],
                     "bind": {
                       "value": "panel.space_after",

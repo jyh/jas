@@ -2977,6 +2977,8 @@ mod tests {
                         .unwrap_or_else(|| panic!("{panel} {}: the engine REFUSES {text:?}", e["id"]));
                     let same = match (got.as_f64(), want.as_f64()) {
                         (Some(a), Some(b)) => a == b,
+                        // Leading's Auto: the blank that clears a nullable length.
+                        _ if node["type"] == "length_input" && want == "" => got.is_null(),
                         _ => &got == want,
                     };
                     assert!(same, "{panel} {}: {text:?} commits {got}, declared {want}", e["id"]);

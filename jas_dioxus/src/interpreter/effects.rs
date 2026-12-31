@@ -1401,9 +1401,8 @@ fn run_one<'h>(
         use super::character_host::{is_field_key, reset_selection, CHARACTER_PANEL};
         let defaults = crate::interpreter::workspace::Workspace::load()
             .map(|ws| ws.panel_state_defaults(CHARACTER_PANEL)).unwrap_or_default();
-        for (key, value) in defaults.into_iter().filter(|(k, _)| is_field_key(k)) {
-            store.set_panel(CHARACTER_PANEL, &key, value);
-        }
+        // Not reported: a host would write each field on the texts once more.
+        store.adopt_panel(CHARACTER_PANEL, defaults.into_iter().filter(|(k, _)| is_field_key(k)));
         if let Some(m) = model.as_deref_mut() {
             reset_selection(m);
         }

@@ -384,13 +384,13 @@ content:
                   max: 1296
                   style: { flex: 1 }
                   options:
-                    - { value: "0", label: "0" }
-                    - { value: "6", label: "6" }
-                    - { value: "12", label: "12" }
-                    - { value: "18", label: "18" }
-                    - { value: "24", label: "24" }
-                    - { value: "36", label: "36" }
-                    - { value: "72", label: "72" }
+                    - 0
+                    - 6
+                    - 12
+                    - 18
+                    - 24
+                    - 36
+                    - 72
                   bind:
                     value: "panel.distribute_spacing_value"
                     disabled: 'not (panel.align_to == "key_object" and panel.key_object_path != null)'
