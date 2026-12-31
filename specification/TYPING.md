@@ -13,7 +13,7 @@ A press is answered in this order; the first that fits takes it.
 1. **While a text is being edited:** a press on that text moves the caret. "On it" means, with `type`, inside its box; with `type_on_path`, at most 20 pixels from the curve. Any other press ends the session, and is then treated as a new press by the rules below. So one press can leave one text and open the next.
 2. **`type_on_path` only:** the start handle of a selected text on a path (see *Text on a path*).
 3. **A text or path that the tool can open** (next section) is opened, and the caret goes to the place pressed.
-4. **Else** the press waits for the release: it may become a new text. **On a locked or hidden active layer it does nothing**, with either tool: no outline follows the pointer, nothing is made or selected, and there is no undo step. Texts and paths in other layers can still be opened. (jas should say that the layer is locked: TOOLS_DRAWING.md, bug 41.)
+4. **Else** the press waits for the release: it may become a new text. **On a locked or hidden active layer it does nothing**, with either tool: no outline follows the pointer, nothing is made or selected, and there is no undo step. Texts and paths in other layers can still be opened. jas says that the layer is locked or hidden (TOOLS_DRAWING.md).
 
 Shift and Alt change nothing in a press.
 

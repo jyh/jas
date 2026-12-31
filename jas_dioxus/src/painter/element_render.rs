@@ -453,7 +453,7 @@ fn emit_text_piece(
                 if let Some(f) = fill {
                     p.fill_path(&cmds, FillRule::NonZero, &Brush::Solid(f.color), eff * f.opacity);
                 }
-                p.stroke_path(&cmds, &Brush::Solid(s.color), &stroke_style(s, s.width), eff * s.opacity);
+                stroke_line(p, &cmds, &Brush::Solid(s.color), &stroke_style(s, s.width), eff * s.opacity);
             }
             return;
         }
@@ -461,7 +461,7 @@ fn emit_text_piece(
     if let Some(f) = fill {
         p.draw_text_run(run, &Brush::Solid(f.color), eff * f.opacity);
     }
-    if let Some(s) = stroke {
+    if let Some(s) = stroke.filter(|s| s.width > 0.0) {
         let edge = TextRun::Edge { of: Box::new(run.clone()), stroke: stroke_style(s, s.width), said: fill.is_some() };
         p.draw_text_run(&edge, &Brush::Solid(s.color), eff * s.opacity);
     }
@@ -876,7 +876,7 @@ fn emit_text_decoration_bar(
         if let Some(f) = fill {
             p.fill_path(&rect, FillRule::NonZero, &Brush::Solid(f.color), eff * f.opacity);
         }
-        p.stroke_path(&rect, &Brush::Solid(s.color), &stroke_style(s, s.width), eff * s.opacity);
+        stroke_line(p, &rect, &Brush::Solid(s.color), &stroke_style(s, s.width), eff * s.opacity);
     } else if let Some(f) = fill {
         p.stroke_path(
             &[PathCommand::MoveTo { x: x0, y }, PathCommand::LineTo { x: x1, y }],
@@ -1725,6 +1725,10 @@ pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
             return;
         }
     }
+    // A width of 0 paints no line; a profile (`widths`) has widths of its own.
+    if s.width <= 0.0 && widths.is_empty() {
+        return;
+    }
     let ink = stroke_ink(s, elem.stroke_gradient(), bbox, &|| reach_box(elem));
     // The inside of a hollow arrowhead hides the line under it. In a mask what
     // hides is black, so there the white goes on the page first.
@@ -1826,6 +1830,14 @@ fn has_aligned_dashes(s: &Stroke) -> bool {
     s.dash_align_anchors && !s.dash_array().is_empty()
 }
 
+/// Stroke `path`, unless the line has no width. A painter may take 0 for its
+/// thinnest line, and the browser's canvas keeps the width it had before.
+fn stroke_line(p: &mut dyn Painter, path: &[PathCommand], brush: &Brush, style: &StrokeStyle, alpha: f64) {
+    if style.width > 0.0 {
+        p.stroke_path(path, brush, style, alpha);
+    }
+}
+
 /// A stroke along `path` (STROKE.md, How a stroke is drawn): cut short where an
 /// arrowhead takes over, then one line, or a line for each aligned dash, or the
 /// outline of its width profile; then the arrowheads, in its colour.
@@ -1870,7 +1882,7 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
         if lines.is_empty() {
             // The heads take up the whole path.
         } else if align == StrokeAlign::Center {
-            p.stroke_path(lines, &look.brush, &stroke_style(s, width), alpha);
+            stroke_line(p, lines, &look.brush, &stroke_style(s, width), alpha);
         } else {
             // On one side: twice as wide, and the other side clipped away
             // (contract A5: the caller builds the region, a huge box less the
@@ -1881,7 +1893,7 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
             } else {
                 p.clip(&[path, &huge_rect_path()].concat(), FillRule::EvenOdd);
             }
-            p.stroke_path(lines, &look.brush, &stroke_style(s, width), alpha);
+            stroke_line(p, lines, &look.brush, &stroke_style(s, width), alpha);
             p.pop_state();
         }
     }

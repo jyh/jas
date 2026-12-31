@@ -529,6 +529,16 @@ private func makeLockedLayerCtrl(lockFirst: Bool) -> Controller {
     #expect(paths.count == 2)
 }
 
+/// Of a hidden element in a hidden group only the group is selected. Rust:
+/// `show_all_selects_the_outermost_that_it_shows`.
+@Test func showAllSelectsTheOutermostThatItShows() {
+    let hidden = Element.rect(Rect(x: 0, y: 0, width: 9, height: 9)).withVisibility(.invisible)
+    let group = Element.group(Group(children: [hidden])).withVisibility(.invisible)
+    let ctrl = Controller(model: Model(document: Document(layers: [Layer(name: "L0", children: [group, hidden])])))
+    ctrl.showAll()
+    #expect(ctrl.document.selection.map(\.path) == [[0, 0], [0, 1]])
+}
+
 @Test func showAllNothingHiddenLeavesEmptySelection() {
     let r = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10))
     let layer = Layer(name: "L0", children: [r])

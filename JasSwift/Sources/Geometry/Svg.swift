@@ -14426,9 +14426,11 @@ func documentForOpen(_ svgText: String) -> Document {
 }
 
 /// `documentForOpen` for a caller that must REFUSE a file it cannot read: `nil`
-/// for text that is not well-formed XML. Mirrors Rust `try_open_svg_document`.
+/// for text that is not well-formed XML or is an HTML page. Mirrors Rust `try_open_svg_document`.
 func tryDocumentForOpen(_ svgText: String) -> Document? {
     guard let (root, synthetic) = svgRootElementWithMended(svgText) else { return nil }
+    // An HTML page is no drawing. Only opening refuses it: a paste of such text is a text.
+    if (root.localName ?? root.name)?.lowercased() == "html" { return nil }
     let (doc, sheet) = parseSvgRootElement(root, syntheticPrefixes: synthetic, captureSheet: true)
     return finalizePagesForOpen(doc, sheet)
 }
@@ -14440,8 +14442,8 @@ enum OpenedSvg {
     case refused([String: Any])
 }
 
-/// The document, with its pages, or, for text that is not well-formed XML, what
-/// the person is told. A refused file opens NO canvas: an empty one under the
+/// The document, with its pages, or, for text that is not well-formed XML or is
+/// an HTML page, what the person is told. A refused file opens NO canvas: an empty one under the
 /// file's own name looks like the drawing, and File > Save would put an empty
 /// drawing in its place. Mirrors Rust `open_svg_or_refuse`.
 func openSvgOrRefuse(_ svgText: String, filename: String) -> OpenedSvg {

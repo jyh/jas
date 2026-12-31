@@ -258,13 +258,18 @@ fn switch_tool(engine: &JasEngine, index: usize) -> JasStatus {
     // `CanvasSubwindow` tool observer, the web app's `active_tool` route in
     // `renderer.rs`); an assignment alone drops the path and keeps the anchors.
     let mut slot = engine.tool_slot();
-    if let Some((_, old)) = slot.as_mut() {
+    // What the old tool says at its end (the pen: its layer takes no drawing).
+    let said = slot.as_mut().and_then(|(_, old)| {
         engine.with_model_mut(|m| old.deactivate(m));
-    }
+        old.take_opened_dialog()
+    });
     engine.with_model_mut(|m| built.activate(m));
     *slot = Some((index, built));
     drop(slot);
     engine.set_active_tool_state(state_name_for_id(id));
+    if let Some((id, params)) = said {
+        crate::ffi::open_tool_dialog(engine, &id, &params);
+    }
     JasStatus::Ok
 }
 

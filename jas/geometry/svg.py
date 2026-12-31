@@ -20010,11 +20010,14 @@ def try_svg_to_document(svg: str) -> Document | None:
 
 def open_svg_or_refuse(svg: str, filename: str) -> tuple[Document | None, dict | None]:
     """What File > Open does with a file's text: ``(document, None)``, or, for
-    text that is not well-formed XML, ``(None, params)`` for
+    text that is not well-formed XML or is an HTML page, ``(None, params)`` for
     ``workspace/dialogs/open_refused_notice.yaml``, and no canvas is opened.
     Mirrors Rust and Swift."""
-    doc = try_svg_to_document(svg)
-    return (doc, None) if doc is not None else (None, {"filename": filename})
+    parsed = _parse_svg_root(svg)
+    if parsed is None or _strip_ns(parsed[0].tag).lower() == "html":
+        return None, {"filename": filename}
+    root, src, added = parsed
+    return _svg_root_to_document(root, svg, mended_svg=src, added_prefixes=added), None
 
 
 def svg_to_document(svg: str) -> Document:

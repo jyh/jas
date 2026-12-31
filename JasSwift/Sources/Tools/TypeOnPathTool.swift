@@ -22,6 +22,13 @@ class TypeOnPathTool: CanvasTool {
     var offsetDragging = false
     var offsetDragPath: ElementPath?
     var offsetPreview: Double?
+    /// The press was refused: the active layer takes no new drawing.
+    private var refused = false
+
+    func takeOpenedDialog() -> (id: String, params: [String: Any])? {
+        defer { refused = false }
+        return refused ? drawingRefusedNotice : nil
+    }
     // Editing session
     /// The session, while typing goes on: one the Model has closed is none.
     private var session: TextEditSession? { stored?.isOpen == true ? stored : nil }
@@ -155,7 +162,10 @@ class TypeOnPathTool: CanvasTool {
             return
         }
         // The layer is asked while a mask is edited too: the text goes there.
-        if ctx.document.activeLayerRefusesDrawing { return }
+        if ctx.document.activeLayerRefusesDrawing {
+            refused = true
+            return
+        }
         // 4) Start drag-create
         dragStart = (x, y)
         dragEnd = (x, y)

@@ -635,9 +635,10 @@ public enum LayersPanel {
             if indices.count == 1 {
                 guard indices[0] >= 0 && indices[0] < doc.layers.count
                 else { return nil }
-                return Element.layer(doc.layers[indices[0]])
+                return Element.layer(doc.layers[indices[0]]).clearingIds()
             }
-            return doc.getElement(indices)
+            // A copy is born without ids: its original stays, and no id stands twice.
+            return doc.getElement(indices).clearingIds()
         }
         // doc.insert_after: { path, element } — OP_LOG.md §9 Phase P4. VALUE-IN-OP:
         // the resolved Element (from a preceding NON-JOURNALED `doc.clone_at`

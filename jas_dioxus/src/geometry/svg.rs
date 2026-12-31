@@ -16388,6 +16388,11 @@ fn try_svg_to_document_with_sheet(
     capture_sheet: bool,
 ) -> Option<(Document, Option<crate::document::artboard::Artboard>)> {
     let mut root = parse_xml(svg)?;
+    // An HTML page is no drawing. Only opening asks for the sheet, and only
+    // opening refuses: a paste of such text is a text.
+    if capture_sheet && strip_ns(&root.tag).eq_ignore_ascii_case("html") {
+        return None;
+    }
     let old_jas = is_old_jas_svg(&root);
     strip_css_only_xml_attrs(&mut root, old_jas);
     let use_css_ctx = apply_css_only(&mut root, true, None, false, None);
@@ -16566,7 +16571,7 @@ pub fn try_open_svg_document(svg: &str) -> Option<Document> {
 }
 
 /// What File > Open does with a file's text: the document, with its pages, or,
-/// for text that is not well-formed XML, the parameters of
+/// for text that is not well-formed XML or is an HTML page, the parameters of
 /// `workspace/dialogs/open_refused_notice.yaml`. A refused file opens NO canvas:
 /// an empty one under the file's own name looks like the drawing, and saving it
 /// would put an empty drawing in its place.
@@ -24009,7 +24014,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 149);
+        assert_eq!(cases.len(), 153);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
@@ -24078,8 +24083,11 @@ mod damaged_path_data_tests {
                 if count != want {
                     failed.push(format!("{name}: expected {want} elements, got {count}"));
                 }
-                if open_svg_or_refuse(svg, filename).is_err() {
-                    failed.push(format!("{name}: refused"));
+                let opens = c["opens"].as_bool().unwrap_or(true);
+                match open_svg_or_refuse(svg, filename) {
+                    Ok(_) if opens => {}
+                    Err(params) if !opens && serde_json::json!(said(&params)) == notice["lines"] => {}
+                    other => failed.push(format!("{name}: should open: {opens}, but {:?}", other.map(|_| ()).map_err(|p| said(&p)))),
                 }
                 if crate::document::op_apply::paste_refused_notice_params(Some(svg)).is_some() {
                     failed.push(format!("{name}: well-formed SVG triggered paste refused notice"));

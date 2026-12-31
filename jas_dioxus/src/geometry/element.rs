@@ -2856,6 +2856,26 @@ pub fn for_each_part_including_masks_mut(elem: &mut Element, f: &mut dyn FnMut(&
     }
 }
 
+/// The parts of one element that was cut each wear its mask, and no id stands
+/// twice: the first part keeps those in its mask, as it would when the drawing
+/// is opened again, and the masks of the others have none.
+pub fn keep_mask_ids_once(parts: &mut [Rc<Element>]) {
+    let mut seen = std::collections::HashSet::new();
+    for part in parts {
+        let mut ids = std::collections::HashSet::new();
+        if let Some(m) = part.common().mask.as_ref() {
+            for_each_part_including_masks(&m.subtree, &mut |e| ids.extend(e.common().id.clone()));
+        }
+        if ids.iter().any(|id| seen.contains(id)) {
+            if let Some(m) = Rc::make_mut(part).common_mut().mask.as_mut() {
+                clear_ids(&mut m.subtree);
+            }
+        } else {
+            seen.extend(ids);
+        }
+    }
+}
+
 pub fn move_control_points(
     elem: &Element,
     kind: &SelectionKind,

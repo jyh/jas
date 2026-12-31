@@ -91,7 +91,7 @@ A new id has eight characters out of `0`–`9` and `a`–`z`, by chance. It is n
 
 **No id stands twice.** When a document is opened, the first element that has an id keeps it, and every later one with the same id loses it. The order is: layers from the undermost, then the masters; in each, a container before its children, and an element's operands, child and mask subtree counted with it. A copy (duplicate, paste, Alt+drag) is born without ids, in its whole subtree and its masks. Only an operation that is given an id can write one that is taken; then a reference finds the first element with it, in the same order.
 
-> **Not so yet (bug 52).** When a path with a mask is cut into parts, by the Path Eraser or by Divide, each part has the mask with its ids. After a reload only the first still has them.
+When an element with a mask is cut into parts, by the Path Eraser or by Divide, each part has the mask. What is in the mask of the first part keeps its ids; the masks of the others have none.
 
 **What a reference can find.** An id is found on an element below a layer, at any depth, also on the child of a transformed element and on an operand of a compound shape, and on a master and what lies inside it. The id of a top layer and of anything inside a mask is not found: a reference to it stays empty.
 
@@ -110,7 +110,7 @@ The selection is a list of entries, at most one for each tree path. **The list k
 
 - `partial` with an empty list means that the element is selected and none of its points is.
 - `partial` with every control point moves the element exactly as `all` does.
-- An entry whose ancestor is selected too is **covered**. No command leaves such entries (not so yet: SELECTION.md, *The order and the tidying of the selection*), but a document that arrives as JSON can hold them. Moving, deleting, grouping and the edits of paint change it once, through the ancestor. **Copying, scaling, rotating, shearing, Lock, Hide and the edits of masks go over every entry**, so a covered element gets a copy of its own inside its group besides the copy of the group, and is scaled by itself and once more through its ancestor.
+- An entry whose ancestor is selected too is **covered**. No command leaves such entries, but a document that arrives as JSON can hold them. Moving, deleting, grouping and the edits of paint change it once, through the ancestor. **Copying, scaling, rotating, shearing, Lock, Hide and the edits of masks go over every entry**, so a covered element gets a copy of its own inside its group besides the copy of the group, and is scaled by itself and once more through its ancestor.
 - An entry whose element is gone is passed over.
 
 The selection is part of the document: Undo brings it back as it was.

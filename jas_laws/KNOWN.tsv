@@ -13,13 +13,10 @@ the active layer when layers are grouped	order	action group: the active layer is
 the active layer when layers are grouped	order	group_selection: the active layer is not there	-	active-layer-after-group-selection.json
 the active layer when layers are grouped	order	_compound: the active layer is not there	-	active-layer-after-compound.json
 the active layer when layers are grouped	order	make_compound_shape: the active layer is not there	-	active-layer-after-make-compound-shape.json
-ruling of 2026-07-29	order	show_all: selected together with	-	show-all-selects-inside-and-outside.json
-52	order	path_eraser: an id twice	an id stands twice in masks	path-eraser-and-a-mask-with-an-id.json
 53	save	reference is gone	an instance of a group among the layers	instance-of-a-bare-group-is-gone.json
 53	save	 is new	an instance of a group among the layers	instance-of-a-bare-group-is-a-group.json
 53	save	fewer of them	an instance of a group among the layers	instance-of-a-bare-group-is-not-there.json
 56	save twice	the second file: <path>	an arc in a path	sliver-with-an-arc.json
-58	order	tool delete_anchor_point: selected together with	-	delete-anchor-in-a-selected-layer.json
 59	save	reference.common.visibility	an instance of what stands in a hidden scaled element	instance-inside-a-hidden-scaled-element.json
 several transformed shapes one inside the other	save twice	the second file	an instance stands in its own original	instance-in-its-own-original.json
 60	order	wrap_in_layer: an id twice	a scaled element stands bare among the layers	wrap-in-layer-from-a-bare-scaled-element.json
@@ -30,9 +27,7 @@ several transformed shapes one inside the other	save twice	the second file	an in
 63	there and back	.text_decoration	every piece of an underlined text says its own line	underline-that-no-piece-shares-pasted.json
 61	no crash	it does not end	something is stretched ten million times	boolean-on-a-shape-stretched-too-far.json
 64	no crash	it does not end	a curve runs back along itself	boolean-on-a-curve-there-and-back.json
-52	order	x_boolean: an id twice	an id stands twice in masks	divide-and-a-mask-with-an-id.json
 56	save twice	the second file: <filter>	an arc in a path	shadow-of-an-arc.json
-52	order	action boolean_divide: an id twice	an id stands twice in masks	divide-from-the-menu-and-a-mask-with-an-id.json
 65	save	jas says that it left out text_places	a piece of a text is moved along its line	moved-piece-in-a-text-of-two-lines.json
 66	undo	_stroke_profile: 2 steps for one deed	a piece of a text without letters has a stroke	flip-a-profile-with-an-empty-text.json
 67	save	reference.common.visibility	an instance of a hidden shape in a compound shape	instance-of-a-hidden-shape-in-a-compound-shape.json

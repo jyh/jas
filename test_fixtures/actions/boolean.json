@@ -363,5 +363,30 @@
     "expected_json_curves": "boolean_merge_leaves_a_circle_in_front_as_it_is_curves_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "boolean_divide_a_masked_rect_in_two",
+    "_doc": "The blue rect lies over the green one: Divide makes two parts of it. Both have its mask; what is in the mask of the first part keeps its id, the second has none.",
+    "setup_svg": "named_things_with_named_masks.svg",
+    "selection": [
+      [
+        0,
+        2
+      ],
+      [
+        0,
+        3
+      ]
+    ],
+    "actions": [
+      {
+        "action": "boolean_divide",
+        "params": {}
+      }
+    ],
+    "expected_json": "boolean_divide_a_masked_rect_in_two_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false,
+    "expected_json_curves": "boolean_divide_a_masked_rect_in_two_curves_expected.json"
   }
 ]
