@@ -23,9 +23,7 @@ The order decides the outcome wherever two rules meet.
 
 ## When a file is refused
 
-jas refuses a file, and opens nothing (LEFT_OUT.md, *When the notice is shown*), when it is not well-formed XML by the rules below, or when it is an HTML page, that is, when its root is `html`. Everything else opens: a file without anything drawable gives **one layer named `Layer` without children**, and an unreadable number, colour, path or address costs only itself. No other name of a root is refused: `<g>` or `<foo>` as root open too, and are read as if the root were `svg`.
-
-> **Not so yet (bug 44).** An HTML page that is well-formed XML is not refused. It opens as an empty drawing, without a word.
+jas refuses a file, and opens nothing (LEFT_OUT.md, *When the notice is shown*), when it is not well-formed XML by the rules below, or when it is an HTML page, that is, when its root is `html`, in small letters or capitals. (A paste of such a page is a text, CLIPBOARD.md.) Everything else opens: a file without anything drawable gives **one layer named `Layer` without children**, and an unreadable number, colour, path or address costs only itself. No other name of a root is refused: `<g>` or `<foo>` as root open too, and are read as if the root were `svg`.
 
 **Forgiven before the reading.** Characters that XML cannot hold (control characters other than tab, line feed and carriage return; U+FFFE, U+FFFF) are dropped wherever they stand. Then CR LF and a lone CR become LF. A byte order mark at the start is passed over. The version and the encoding that the XML declaration names are not looked at.
 

@@ -12,15 +12,13 @@ N is the number in the first table. A paragraph that begins "Not so yet (ruled â
 
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
-| 43 | Open the same file twice | Two tabs of one name | Not settled: perhaps the tab that is open comes forward | not looked at | APP.md |
-| 44 | Open an HTML file | An empty drawing, without a word | Refuse it, as jas does with plain nonsense | not looked at | SVG_READING.md |
 | 52 | Give a path a mask in which something has an id, and cut the path in two with the Path Eraser, or divide it | The masks of both parts have the same id in them; after a reload the second mask has it no more | No id stands twice: the masks of the parts are copied without ids | not looked at | DOCUMENT.md |
 | 53 | Make an instance of a group that stands among the layers and holds a layer; save and open | The instance is a plain copy, or gone when nothing in the group can be seen | It stays an instance | not looked at | SVG_WRITING.md |
 | 55 | Cut something in a moved layer and choose Paste in Place | It gets a transform of about 0.00003 pt where it had none: the clipboard's numbers are rounded | Not settled: perhaps so small a rest is dropped | not looked at | CLIPBOARD.md |
 | 56 | Save, open and save a shape flattened to a sliver that has an elliptical arc in its path | The curve moves by a few hundredths of a pixel at the second saving: the arc is written with four decimals and read as curves | Not settled | not looked at | SVG_WRITING.md |
 | 57 | On the Mac: unite two circles, look at a compound shape with round corners, or look for Simplify in the Object menu | Every curve becomes small corners, round corners are lost, and Simplify is not there | The curves stay, and Simplify is there, as in the web app | on the Mac only | BOOLEAN.md, LIVE.md, EDITING.md |
 
-Three rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
+Two rows say "not settled". There the page says what jas does, without a mark, until the maintainer decides.
 
 ## Where these pages do not agree or do not say
 

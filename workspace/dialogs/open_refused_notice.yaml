@@ -3,7 +3,8 @@ open_refused_notice:
   description: >
     Notice shown when an SVG drawing is not well-formed XML: either on
     File > Open (a drawing that was cut short while it was copied, damaged
-    or badly edited by hand, or not an SVG file at all; row 825), or on
+    or badly edited by hand, or not an SVG file at all; row 825) or is an
+    HTML page, or on
     Paste when the clipboard holds text beginning as an SVG that is not
     well-formed XML (row 862).
 

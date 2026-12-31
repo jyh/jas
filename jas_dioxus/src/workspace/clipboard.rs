@@ -660,8 +660,8 @@ async fn pick_save_target(suggested: &str, content: &str) -> Option<String> {
             return None;
         }
         let name = svg_filename_for(&name);
-        download_file(&name, content);
-        return Some(name);
+        // A file the browser did not take is not saved: the document stays modified.
+        return download_file(&name, content).then_some(name);
     }
 
     let opts = js_sys::Object::new();
@@ -957,6 +957,11 @@ pub(crate) fn open_file_dialog(
             // after open and fit_active_artboard / Cmd+0 silently no-op
             // against a zero rect. (Session restore in session.rs does the
             // same repair on its load path.)
+            // A file that is open already comes forward, as on the Mac.
+            if app3.borrow_mut().show_open_file(&filename, &text) {
+                revision3 += 1;
+                return;
+            }
             // A file that is not well-formed XML opens no tab, and says so.
             let doc = match crate::geometry::svg::open_svg_or_refuse(&text, &filename) {
                 Ok(doc) => doc,

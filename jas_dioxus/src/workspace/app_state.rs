@@ -1119,6 +1119,20 @@ impl AppState {
         self.show_tab(self.tabs.len() - 1);
     }
 
+    /// Bring the tab forward in which this file is open already, and say
+    /// whether there is one. A page is told a file's name but not its folder, so
+    /// it is the same file when its text is also the version that the tab was
+    /// opened from or last saved as; another file of that name gets its own tab.
+    /// Twin: JasSwift `WorkspaceState.addCanvas`, which knows the path.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub(crate) fn show_open_file(&mut self, filename: &str, text: &str) -> bool {
+        // Save puts the ending on a name that has none.
+        let is_named = |name: &str| filename.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest == ".svg");
+        let open = self.tabs.iter().position(|t| is_named(&t.model.filename) && t.saved_svg.as_deref() == Some(text));
+        if let Some(index) = open { self.show_tab(index); }
+        open.is_some()
+    }
+
     /// Bring the document at `index` to the front (File > New and Open, a click
     /// on a tab, a close that leaves another in front). The document in front
     /// holds the paint in hand (COLOR.md, "Where the DEFAULT colours live"): the

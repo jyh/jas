@@ -20465,6 +20465,29 @@ mod tests {
                    [(false, true), (false, false), (false, true)], "the changed ones, and only those");
     }
 
+    /// Open of a file that is open already brings its tab forward, with what
+    /// was drawn in it since. Another file of that name gets a tab of its own.
+    #[test]
+    fn a_file_that_is_open_already_comes_forward() {
+        let mut st = three_tabs();
+        for (i, (name, saved)) in [("a.svg", Some("<svg/>")), ("b.svg", None), ("Untitled-1", Some("<svg></svg>"))].into_iter().enumerate() {
+            st.tabs[i].model.filename = name.into();
+            st.tabs[i].saved_svg = saved.map(String::from);
+        }
+        for (front, name, text, shown) in [
+            (1, "a.svg", "<svg/>", Some(0)),
+            (0, "a.svg", "<svg/>", Some(0)),
+            (0, "Untitled-1.svg", "<svg></svg>", Some(2)),
+            (1, "a.svg", "<svg></svg>", None),
+            (0, "b.svg", "<svg/>", None),
+            (1, "aa.svg", "<svg/>", None),
+        ] {
+            st.show_tab(front);
+            assert_eq!(st.show_open_file(name, text), shown.is_some(), "{name} {text}");
+            assert_eq!((st.active_tab, st.tabs.len()), (shown.unwrap_or(front), 3), "{name} {text}");
+        }
+    }
+
     /// The tab goes only when it is saved: this is what keeps the drawing when
     /// no file was written.
     #[test]
