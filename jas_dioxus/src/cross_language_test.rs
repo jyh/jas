@@ -11369,6 +11369,8 @@ pub(crate) mod tests {
             "compound_layer_actions.json::expand_a_turned_compound",
             "compound_layer_actions.json::expand_compounds_of_an_old_file",
             "compound_layer_actions.json::expand_a_named_compound_carries_its_name_and_paint",
+            "compound_layer_actions.json::release_compound_shapes_inside_and_beside_scaled_shapes",
+            "compound_layer_actions.json::expand_compound_shapes_inside_and_beside_scaled_shapes",
         ];
 
         let mut checked = 0usize;

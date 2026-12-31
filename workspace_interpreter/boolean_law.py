@@ -860,35 +860,62 @@ def _replace_selected_compounds(model, parts_of) -> None:
     """Put ``parts_of(compound)`` in place of every compound shape the selection
     holds, each in the compound's OWN parent at its own place, at any depth, and
     select the parts. Mirrors Rust's ``Controller::replace_selected_compounds``.
+
+    A transformed element holds one child. In it one part stands where the
+    compound stood, and several stand there in a group; when there is none, the
+    transformed element goes too.
     """
     from document.controller import _insert_element_at
     from document.document import ElementSelection, Selection
-    from geometry.element import CompoundShape
+    from geometry.element import CompoundShape, Group, TransformedElem
 
     doc = model.document
     paths = _selected_compounds(doc)
     if not paths:
         return
+
+    before = doc
+
+    def is_transformed(path: tuple[int, ...]) -> bool:
+        return bool(path) and isinstance(before.get_element_opt(path), TransformedElem)
+
     counts: dict[tuple[int, ...], int] = {}
+    # Where the parts of each stand in a group of their own.
+    grouped: set[tuple[int, ...]] = set()
     # In reverse, so an earlier sibling's index stands.
-    for path in reversed(paths):
+    for k in reversed(range(len(paths))):
+        path = paths[k]
         compound = doc.get_element_opt(path)
         if not isinstance(compound, CompoundShape):
             return
         parts = parts_of(compound)
+        if is_transformed(path[:-1]):
+            if parts:
+                counts[path] = len(parts)
+                if len(parts) > 1:
+                    grouped.add(path)
+                one = parts[0] if len(parts) == 1 else Group(children=tuple(parts))
+                doc = doc.replace_element(path, one)
+                continue
+            while is_transformed(path[:-1]):
+                path = path[:-1]
+            paths[k] = path
         counts[path] = len(parts)
         doc = doc.delete_element(path)
         for j, part in enumerate(parts):
             doc = _insert_element_at(doc, path[:-1] + (path[-1] + j,), part)
 
-    # Each earlier compound IN THE SAME PARENT shifted this one by (its part
-    # count - 1); one in another parent did not.
+    # Each earlier compound shifted what follows it IN ITS PARENT, a later
+    # compound or a group that holds one, by (its part count - 1).
     selected: list[ElementSelection] = []
     for k, path in enumerate(paths):
-        first = path[-1] + sum(
-            counts[p] - 1 for p in paths[:k] if p[:-1] == path[:-1])
+        first = list(path)
+        for earlier in paths[:k]:
+            d = len(earlier) - 1
+            if path[:d] == earlier[:d] and len(path) > d and path[d] > earlier[d]:
+                first[d] += (1 if earlier in grouped else counts[earlier]) - 1
         for j in range(counts[path]):
-            at = path[:-1] + (first + j,)
+            at = (*first, j) if path in grouped else (*first[:-1], first[-1] + j)
             if doc.get_element_opt(at) is not None:
                 selected.append(ElementSelection.all(at))
     model.edit_document(

@@ -53,7 +53,7 @@ One operand gives itself; none gives nothing. An operand that gives nothing take
 
 **Release** and **Expand** reach every compound shape in the selection, also through selected groups and layers.
 
-> **Not so yet (bug 62).** When the compound shape is the child of a transformed element, selected as `[…, 0]`, its shapes are gone, or stand in the group or layer that comes next.
+**Inside a transformed element,** where the compound shape is selected as `[…, 0]`, the transformed element stays with its matrix and its looks, and so nothing looks different. It has room for one child: what one element is made of takes the compound's place there, and several elements stand there in a plain group, `[…, 0, 0]`, `[…, 0, 1]` and so on. When nothing takes the compound's place the transformed element goes too.
 
 **Release** puts the operands back in the compound's place, in their order. The compound's transform is composed outside each operand's own. Its opacity is handed on to them where that is exact, and what is lost of its look is told, as by Ungroup (not so yet: EDITING.md, *Ungrouping*). Each keeps its own paint, id and name; the compound's paint, name and id are gone. All operands become selected.
 
