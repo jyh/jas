@@ -1,0 +1,98 @@
+{
+  "app": true,
+  "choice": 1798742051088555,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Text": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "font_family": "a",
+                "font_size": 0.0,
+                "font_style": "normal",
+                "font_weight": "normal",
+                "height": 0.0,
+                "text_decoration": "",
+                "tspans": [
+                  {
+                    "stroke": {
+                      "align": "Center",
+                      "arrow_align": "TipAtEnd",
+                      "color": {
+                        "Rgb": {
+                          "a": 1.0,
+                          "b": 0.0,
+                          "g": 0.0,
+                          "r": 0.0
+                        }
+                      },
+                      "dash_align_anchors": false,
+                      "dash_len": 0,
+                      "dash_pattern": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ],
+                      "end_arrow": "None",
+                      "end_arrow_scale": 100.0,
+                      "linecap": "Butt",
+                      "linejoin": "Miter",
+                      "miter_limit": 0.0,
+                      "opacity": 1.0,
+                      "start_arrow": "None",
+                      "start_arrow_scale": 100.0,
+                      "width": 0.0
+                    }
+                  }
+                ],
+                "width": 0.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "action": "toggle_dashed_line",
+      "k": "act",
+      "params": {}
+    }
+  ]
+}

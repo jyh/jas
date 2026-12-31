@@ -1,0 +1,99 @@
+{
+  "app": true,
+  "choice": 0,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "x": 0.0,
+                "y": 0.0,
+                "width": 100.0,
+                "height": 100.0,
+                "rx": 0.0,
+                "ry": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": false,
+          "x": 45.0,
+          "y": 44.567800000000034
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": false,
+          "x": 39.0,
+          "y": 67.56780000000003
+        },
+        {
+          "alt": false,
+          "kind": "move",
+          "shift": false,
+          "x": 45.0,
+          "y": 44.567800000000034
+        },
+        {
+          "alt": false,
+          "kind": "release",
+          "shift": false,
+          "x": 45.0,
+          "y": 44.567800000000034
+        }
+      ],
+      "k": "tool",
+      "tool": "pencil"
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "k": "act",
+      "action": "boolean_union",
+      "params": {}
+    }
+  ],
+  "waits": true
+}

@@ -23,17 +23,18 @@ several transformed shapes one inside the other	save twice	the second file	an in
 60	order	wrap_in_group: the selection names what is not there	a scaled element stands bare among the layers	wrap-in-group-from-a-bare-scaled-element.json
 62	others	release_compound: 	what stands in a scaled element was selected	release-a-scaled-compound-shape.json
 62	boolean	expand: nothing is there any more	what stands in a scaled element was selected	expand-a-scaled-compound-shape.json
+62	boolean	expand: another area	what stands in a scaled element was selected	expand-a-compound-shape-scaled-to-nothing.json
 63	save	.text_decoration	every piece of an underlined text says its own line	underline-that-no-piece-shares.json
 63	there and back	.text_decoration	every piece of an underlined text says its own line	underline-that-no-piece-shares-pasted.json
 61	no crash	it does not end	something is stretched ten million times	boolean-on-a-shape-stretched-too-far.json
 64	no crash	it does not end	a curve runs back along itself	boolean-on-a-curve-there-and-back.json
-56	save twice	the second file: <filter>	an arc in a path	shadow-of-an-arc.json
+64	no crash	it does not end	a curve runs back along itself	boolean-on-a-pencil-line-there-and-back.json
 65	save	jas says that it left out text_places	a piece of a text is moved along its line	moved-piece-in-a-text-of-two-lines.json
 66	undo	_stroke_profile: 2 steps for one deed	a piece of a text without letters has a stroke	flip-a-profile-with-an-empty-text.json
+66	undo	toggle_dashed_line: 2 steps for one deed	a piece of a text without letters has a stroke	dashes-with-an-empty-text.json
 67	save	reference.common.visibility	an instance of a hidden shape in a compound shape	instance-of-a-hidden-shape-in-a-compound-shape.json
 62	others	expand_compound: 	what stands in a scaled element was selected	expand-a-compound-shape-beside-a-layer.json
 68	no crash	reference geometry recompute cache diverged	a generated element is made from what it stands in	generated-from-what-it-stands-in.json
 60	order	group_selection: an id twice	a scaled element stands bare among the layers	group-from-a-bare-scaled-element.json
 60	no crash	id index diverged from rebuild	a scaled element stands bare among the layers	group-from-a-bare-scaled-element.json
 69	place	x_release_transform: 	an instance of what stands in a scaled element	release-a-scaled-shape-with-an-instance.json
-56	save twice	the second file: <mask>	an arc in a path	mask-with-an-arc.json
