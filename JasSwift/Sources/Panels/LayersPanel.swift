@@ -1091,6 +1091,8 @@ public enum LayersPanel {
             let idExpr: String
             var ox = 20.0
             var oy = 20.0
+            // The artboards duplicated together, by the same offset.
+            var among: [String] = []
             if let s = value as? String {
                 idExpr = s
             } else if let m = value as? [String: Any] {
@@ -1099,6 +1101,10 @@ public enum LayersPanel {
                    case .number(let n) = evaluate(s, context: callCtx) { ox = n }
                 if let s = m["offset_y"] as? String,
                    case .number(let n) = evaluate(s, context: callCtx) { oy = n }
+                if let s = m["among"] as? String,
+                   case .list(let ids) = evaluate(s, context: callCtx) {
+                    among = ids.compactMap { $0.value as? String }
+                }
             } else {
                 return nil
             }
@@ -1114,15 +1120,19 @@ public enum LayersPanel {
             guard let newId = mintUniqueIds(1, existing: &existing,
                                             mint: { generateArtboardId() })?[0]
             else { return nil }
+            // Judged on the document before the command: of two artboards
+            // selected together, the second does not copy the first one's
+            // copies. And an element that lies on two is copied once, so the
+            // first of them brings the artwork of all.
+            let before = model.documentBeforeTxn
+            among = among.filter { id in before.artboards.contains { $0.id == id } }
+            if !among.contains(target) { among = [target] }
+            let artwork = among[0] == target ? artworkOnArtboards(before, ids: among) : []
             opApply(model, controller, [
                 "op": "duplicate_artboard", "id": target, "new_id": newId,
                 "name": nextArtboardName(doc.artboards),
                 "offset_x": ox, "offset_y": oy,
-                // Judged on the document before the command: of two artboards
-                // selected together, the second does not copy the first one's
-                // copies.
-                "artwork": artworkOnArtboard(model.documentBeforeTxn, id: target)
-                    .sorted { $0.lexicographicallyPrecedes($1) },
+                "artwork": artwork.sorted { $0.lexicographicallyPrecedes($1) },
             ])
             return nil
         }
@@ -1143,7 +1153,11 @@ public enum LayersPanel {
             } else {
                 return nil
             }
-            guard let literal = opLiteral(val) else { return nil }
+            guard var literal = opLiteral(val) else { return nil }
+            // A text is cut after so many characters, counted as Rust's `chars`.
+            if let text = literal as? String, let n = jsonNumber(spec["max_length"]) {
+                literal = String(String.UnicodeScalarView(text.unicodeScalars.prefix(Int(n))))
+            }
             opApply(model, controller, [
                 "op": "set_artboard_field", "id": target,
                 "field": field, "value": literal,

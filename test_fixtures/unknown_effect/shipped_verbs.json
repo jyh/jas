@@ -286,7 +286,10 @@
     "doc.demote_to_solid": {
       "fill_on_top": "state.fill_on_top"
     },
-    "doc.duplicate_artboard": "ab_id",
+    "doc.duplicate_artboard": {
+      "id": "ab_id",
+      "among": "active_document.artboards_panel_selection_ids"
+    },
     "doc.insert_after": {
       "path": "p",
       "element": "clone"
@@ -355,7 +358,8 @@
     "doc.set_artboard_field": {
       "id": "param.artboard_id",
       "field": "name",
-      "value": "param.new_name"
+      "value": "trim(param.new_name)",
+      "max_length": 256
     },
     "doc.set_artboard_options_field": {
       "field": "fade_region_outside_artboard",

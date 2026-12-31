@@ -1969,7 +1969,8 @@ class StateStore:
         return self._op_changed({"op": "move_artboards_down", "ids": list(selected_ids)})
 
     def duplicate_artboard(
-        self, artboard_id: str, offset_x: float = 20, offset_y: float = 20
+        self, artboard_id: str, offset_x: float = 20, offset_y: float = 20,
+        among: list | None = None,
     ) -> dict | None:
         """Deep-copy the artboard with this id, mint a fresh id, pick
         the next unused ``Artboard N`` name, offset position by
@@ -1979,7 +1980,9 @@ class StateStore:
 
         The artwork that lies wholly on it is copied too (ARTBOARDS.md,
         Menu), as it was before the command: of two artboards selected
-        together, the second does not copy the first one's copies."""
+        together, the second does not copy the first one's copies. ``among``
+        names the artboards duplicated together, by the same offset: what lies
+        on several is copied once, so the first brings the artwork of all."""
         source = self.find_artboard_by_id(artboard_id)
         if source is None or self._document is None:
             return None
@@ -1996,9 +1999,14 @@ class StateStore:
         if aid is None:
             return None
         before = self._held_model().document_before_txn
-        from document.artboard_artwork import artwork_on_artboard
+        from document.artboard_artwork import artwork_on_artboards
+        there = {a.id for a in before.artboards}
+        among = [a for a in among or [] if a in there]
+        if artboard_id not in among:
+            among = [artboard_id]
+        artwork = artwork_on_artboards(before, among) if among[0] == artboard_id else []
         if not self._op_changed({"op": "duplicate_artboard", "id": artboard_id, "new_id": aid,
-                                 "artwork": [list(p) for p in artwork_on_artboard(before, artboard_id)],
+                                 "artwork": [list(p) for p in artwork],
                                  "name": next_artboard_name(artboards),
                                  "offset_x": offset_x, "offset_y": offset_y}):
             return None

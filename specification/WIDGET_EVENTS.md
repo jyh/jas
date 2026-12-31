@@ -63,8 +63,6 @@ A commit is a text: what was typed or picked. The kinds that are not in this tab
 | `color_hue_bar` | one number | held in 0 to 1 |
 | `color_bar`, `color_gradient` | `u,v`: two numbers, a comma, no space | `[u, v]`, each held in 0 to 1 |
 
-> **Not so yet (bug 46).** A `combo_box` in a panel does not keep to its limits. The gradient's angle takes 370, its aspect 5000 or 0, an arrow scale −5, and the drawing gets them. An opacity or location beyond 0 to 100 typed for a gradient stop changes nothing, though the field goes on showing it. A `number_input` keeps to its limits.
-
 **Options.** An option is an object with `value` and `label`, or a bare value that is its own label. The bare item `separator` is a dividing line and never a value; an object without `value` is not offered. True and false have the texts `True` and `False`. Where `options` is an expression every text is accepted. The options of a combo box are only proposals.
 
 ## What a commit does, step by step
@@ -130,7 +128,7 @@ A name that has no value is null for every expression, so a widget may be disabl
 | `stk_weight` commits `2 mm` | `panel.weight` and `state.stroke_width` 5.669291338582678 |
 | `stk_weight` commits empty | nothing: `BadValue` |
 | `ch_leading` commits empty | `panel.leading` 1.2 times the size, as a number that stays when the size changes. The `line_height` of a selected text becomes null |
-| `grad_angle_combo` commits `500` | `panel.angle` 180, then by its behavior `state.gradient_angle` 180 (not so yet: bug 46, above) |
+| `grad_angle_combo` commits `500` | `panel.angle` 180, then by its behavior `state.gradient_angle` 180 |
 | `op_mode` commits `separator` | nothing: `BadValue` |
 | `op_opacity` and `op_opacity_slider` commit `55.5` | 55.5 and 56 |
 | `align_to_artboard_button` pressed | `align_to` `artboard` in the panel and in the state, `panel.key_object_path` null |
@@ -211,8 +209,6 @@ With red at 0 and white at 100, a press on the bar at 50 adds a stop `#ff8080`. 
 ## Using them on the page
 
 - **A field takes its text on Enter and when it is left.** A refused text goes away and the old value is shown again. While a person types, a change from elsewhere does not overwrite the text.
-
-> **Not so yet (bug 33).** A number or a length field goes on showing the refused text: `abc` stays in the field for the stroke weight, while the weight is as before. The hex field of the Color panel does it right.
 
 - **The colour sliders and the colour planes work while they are dragged**; the release is the commit, and the whole drag is one undo step. A slider in a dialog writes its field at every move; that of the Opacity panel acts only when it is let go.
 - In a dialog a number field writes each valid text at once, and a text field without a `set` each letter; behaviors wait for the commit (see DIALOGS.md).

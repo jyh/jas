@@ -1732,6 +1732,12 @@ public class Model: ObservableObject {
                 documentToTestJson($0) == documentToTestJson(document)
                     && $0.layers == document.layers
                     && $0.symbols == document.symbols
+                    // The JSON's six decimals hide a change of less than a
+                    // millionth.
+                    && $0.artboards == document.artboards
+                    && $0.artboardOptions == document.artboardOptions
+                    && $0.documentSetup == document.documentSetup
+                    && $0.printPreferences == document.printPreferences
             } ?? false)
         if noNetChange {
             // Drop the no-op checkpoint; leave redo and the journal untouched.

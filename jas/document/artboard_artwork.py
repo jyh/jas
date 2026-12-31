@@ -43,6 +43,14 @@ def artwork_on_artboard(doc, artboard_id: str) -> list[tuple[int, ...]]:
     return out
 
 
+def artwork_on_artboards(doc, artboard_ids) -> list[tuple[int, ...]]:
+    """What lies wholly on any of the artboards, each element once: one whose
+    group is taken whole is in that group and is not named beside it. In document
+    order."""
+    every = {p for i in artboard_ids for p in artwork_on_artboard(doc, i)}
+    return sorted(p for p in every if not any(p[:n] in every for n in range(1, len(p))))
+
+
 def layers_with_copies(doc, paths, dx: float, dy: float) -> tuple:
     """The layers with a copy of each element at ``paths``, moved by ``(dx, dy)``
     on the page, at the end of the top-level layer it comes from, in their order
