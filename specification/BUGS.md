@@ -12,9 +12,10 @@ N is the number in the first table. A paragraph that begins "Not so yet (ruled â
 
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
-| 53 | Make an instance of a group that stands among the layers and holds a layer; save and open | The instance is a plain copy, or gone when nothing in the group can be seen | It stays an instance | not looked at | SVG_WRITING.md |
+| 53 | Make an instance of a group that stands among the layers and holds a layer; save and open | The instance is a plain copy, or an instance of what stands in the group, or gone when nothing in the group can be seen | It stays an instance | not looked at | SVG_WRITING.md |
 | 56 | Save, open and save a shape flattened to a sliver that has an elliptical arc in its path | The curve moves by a few hundredths of a pixel at the second saving: the arc is written with four decimals and read as curves | It stays where it is | not looked at | SVG_WRITING.md |
 | 68 | Only in a file made for it: a compound shape holds a generated shape of kind `recorded` that is made from the compound shape itself, which has an instance | The outline of the instance depends on which of the two is worked out first; a build with debug checks stops | The same outline every time | not looked at | LIVE.md |
+| 69 | Scale a shape, work inside it, make an instance of what is there, select the scaled shape and choose Release Transform | The instance is scaled now too | It stays as it was: Release changes no look | not looked at | LIVE.md |
 | 70 | Only with numbers made for it: a closed curve that crosses itself and comes back along itself within a thousandth of a point; unite it with another shape | In about one of 200 such shapes the small loop of the curve, some points across, is filled, or a thin strip beside the curve is wrong | Nothing of it is filled: what goes there and back holds no area | not looked at | BOOLEAN.md |
 
 Two of them cost more than they are worth, and are left as they are:
