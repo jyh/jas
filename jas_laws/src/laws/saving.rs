@@ -102,7 +102,8 @@ fn differ_in_last_digits(a: &str, b: &str) -> bool {
         let (a, b) = (pieces(a), pieces(b));
         a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p == q || near(p, q, apart))
     };
-    // The box of a mask is worked out from numbers that are rounded already, and seen by nobody.
+    // The box of a mask is worked out from numbers that are rounded already, and so little of it cuts off nothing.
     let apart = |line: &str| if line.trim_start().starts_with("<mask ") { 1e-2 } else { 2.1e-4 };
-    a.lines().count() == b.lines().count() && a.lines().zip(b.lines()).all(|(a, b)| agree(a, b, apart(a)))
+    a.split('\n').count() == b.split('\n').count()
+        && a.split('\n').zip(b.split('\n')).all(|(a, b)| agree(a, b, apart(a)))
 }
