@@ -77,21 +77,30 @@ def shown(box: Box, zoom: float) -> list[str]:
     return out
 
 
+def _in_the_middle(box: Box, name: str, q: Point) -> bool:
+    """Whether ``q``, inside the box, is further from the square than a quarter
+    of a side that it pulls: a thin shape is still moved by its middle."""
+    x, y, w, h = box[1]
+    fx, fy = PLACES[name]
+    return (fx != 0.5 and abs(q[0] - (x + w * fx)) > w / 4
+            or fy != 0.5 and abs(q[1] - (y + h * fy)) > h / 4)
+
+
 def press(box: Box, p: Point, zoom: float, shift: bool = False) -> str | None:
     """A handle's name, ``turn``, or ``None``: the press goes past the box."""
     names = shown(box, zoom)
     if not names:
         return None
-    best: tuple[float, str] | None = None
-    for name in names:
-        d = math.dist(corner(box, name), p) * zoom
-        if d < REACH and (best is None or d < best[0]):
-            best = (d, name)
-    if best:
-        return best[1]
     x, y, w, h = box[1]
     q = _back(box[0], p)
     inside = x <= q[0] <= x + w and y <= q[1] <= y + h
+    best: tuple[float, str] | None = None
+    for name in names:
+        d = math.dist(corner(box, name), p) * zoom
+        if d < REACH and (best is None or d < best[0]) and not (inside and _in_the_middle(box, name, q)):
+            best = (d, name)
+    if best:
+        return best[1]
     if shift or inside:
         return None
     near = any(math.dist(corner(box, n), p) * zoom < TURN_REACH for n in ("nw", "ne", "se", "sw"))

@@ -29208,40 +29208,35 @@
         ],
         "on_dblclick": [
           {
-            "if": "tool.selection.box_hit == null",
-            "then": [
+            "let": {
+              "hit": "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
+            },
+            "in": [
               {
-                "let": {
-                  "hit": "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
-                },
-                "in": [
+                "if": "hit != null",
+                "then": [
                   {
-                    "if": "hit != null",
+                    "if": "is_group(hit)",
                     "then": [
                       {
-                        "if": "is_group(hit)",
-                        "then": [
-                          {
-                            "dispatch": {
-                              "action": "enter_isolation_mode",
-                              "params": {
-                                "container_id": "'' + hit"
-                              }
-                            }
+                        "dispatch": {
+                          "action": "enter_isolation_mode",
+                          "params": {
+                            "container_id": "'' + hit"
                           }
-                        ]
+                        }
                       }
-                    ],
-                    "else": [
+                    ]
+                  }
+                ],
+                "else": [
+                  {
+                    "if": "active_document.isolation_root != null and tool.selection.box_hit == null",
+                    "then": [
                       {
-                        "if": "active_document.isolation_root != null",
-                        "then": [
-                          {
-                            "dispatch": {
-                              "action": "exit_isolation_mode"
-                            }
-                          }
-                        ]
+                        "dispatch": {
+                          "action": "exit_isolation_mode"
+                        }
                       }
                     ]
                   }

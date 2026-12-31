@@ -61,6 +61,15 @@ struct HandleBox {
     /// The four corners on the page, going round.
     var corners: [BoxPoint] { [at((0, 0)), at((1, 0)), at((1, 1)), at((0, 1))] }
 
+    /// The two ways along the box on the page, each of length 1.
+    var directions: (BoxPoint, BoxPoint) {
+        func one(_ x: Double, _ y: Double) -> BoxPoint {
+            let l = hypot(x, y)
+            return l > 0 ? (x / l, y / l) : (0, 0)
+        }
+        return (one(toPage.a, toPage.b), one(toPage.c, toPage.d))
+    }
+
     /// The squares that the box has at this zoom, corners first, by name and
     /// place on the page.
     func squares(_ zoom: Double) -> [(name: String, at: BoxPoint)] {
@@ -78,16 +87,23 @@ struct HandleBox {
     /// The square under the page point `p`, or `turn`; nil when the press goes
     /// past the box.
     func press(_ p: BoxPoint, zoom: Double, shift: Bool) -> String? {
+        guard let own = toPage.inverse()?.applyPoint(p.x, p.y) else { return nil }
         let far = { (q: BoxPoint) in hypot(q.x - p.x, q.y - p.y) * zoom }
+        let inside = rect.x <= own.0 && own.0 <= rect.x + rect.width && rect.y <= own.1 && own.1 <= rect.y + rect.height
+        // Inside, a square reaches no further than a quarter of a side that it
+        // pulls: a thin shape is still moved by its middle.
+        func inTheMiddle(_ name: String) -> Bool {
+            guard let f = place(name) else { return false }
+            return f.x != 0.5 && abs(own.0 - (rect.x + rect.width * f.x)) > rect.width / 4
+                || f.y != 0.5 && abs(own.1 - (rect.y + rect.height * f.y)) > rect.height / 4
+        }
         let all = squares(zoom)
         var best: (Double, String)?
-        for (name, q) in all where far(q) < reach && far(q) < best?.0 ?? .infinity {
+        for (name, q) in all where far(q) < reach && far(q) < best?.0 ?? .infinity && !(inside && inTheMiddle(name)) {
             best = (far(q), name)
         }
         if let best { return best.1 }
-        guard !all.isEmpty, !shift, let own = toPage.inverse()?.applyPoint(p.x, p.y) else { return nil }
-        let inside = rect.x <= own.0 && own.0 <= rect.x + rect.width && rect.y <= own.1 && own.1 <= rect.y + rect.height
-        return !inside && corners.contains { far($0) < turnReach } ? "turn" : nil
+        return !all.isEmpty && !shift && !inside && corners.contains { far($0) < turnReach } ? "turn" : nil
     }
 
     /// What pulling the square `name` from `start` to `p` does. `frame`: the box

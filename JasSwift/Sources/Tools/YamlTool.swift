@@ -72,6 +72,10 @@ public func cursorForYamlToolState(
     case "gradient":
         if readStr("handle").isEmpty { return specCursor }
         return readStr("mode") == "handle" ? "grabbing" : "grab"
+    case "selection":
+        // The box with handles: the pointer that its probe has told.
+        let over = readStr("box_cursor")
+        return over.isEmpty ? specCursor : over
     default:
         return specCursor
     }
@@ -659,6 +663,9 @@ final class YamlTool: CanvasTool {
                                           model: ctx.model)
             case "gradient_handles":
                 drawGradientHandles(cgCtx, evalCtx, model: ctx.model)
+            case "selection_box":
+                let drawn = (render["drawn"] as? String).flatMap { evaluate($0, context: evalCtx).toAny() }
+                drawSelectionBox(cgCtx, drawn, model: ctx.model)
             case "gradient_line":
                 let at = { (k: String) in evalOverlayNumber(render[k], evalCtx) }
                 strokeCased(cgCtx, [CGPoint(x: at("x1"), y: at("y1")), CGPoint(x: at("x2"), y: at("y2"))])
@@ -894,6 +901,46 @@ private func drawGradientHandles(_ cgCtx: CGContext, _ evalCtx: [String: Any], m
                                      CGPoint(x: p.x, y: p.y + 5.5), CGPoint(x: p.x - 5.5, y: p.y)])
             cgCtx.closePath()
         }
+        cgCtx.drawPath(using: .fillStroke)
+    }
+    cgCtx.restoreGState()
+}
+
+/// `selection_box` (specification/BOX.md): the box round the selection and its
+/// squares, at one size whatever the zoom. `drawn` is how a drag has it lie, ten
+/// numbers; without it the box is where the selection is. Twin of Rust
+/// `draw_selection_box`.
+private func drawSelectionBox(_ cgCtx: CGContext, _ drawn: Any?, model: Model) {
+    var shape: HandleBox
+    let n = (drawn as? [Any])?.compactMap { jsonNumber($0) } ?? []
+    if n.count == 10 {
+        shape = HandleBox(toPage: Transform(a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5]), rect: (n[6], n[7], n[8], n[9]))
+    } else if let b = boxed(model.document) {
+        shape = b.shape
+    } else {
+        return
+    }
+    let screen = { (p: BoxPoint) in
+        CGPoint(x: p.x * model.zoomLevel + model.viewOffsetX, y: p.y * model.zoomLevel + model.viewOffsetY)
+    }
+    func ring(_ points: [CGPoint]) {
+        cgCtx.beginPath()
+        cgCtx.addLines(between: points)
+        cgCtx.closePath()
+    }
+    cgCtx.saveGState()
+    cgCtx.setStrokeColor(CGColor(srgbRed: 0, green: 120/255.0, blue: 215/255.0, alpha: 0.9))
+    cgCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    cgCtx.setLineWidth(1)
+    ring(shape.corners.map(screen))
+    cgCtx.strokePath()
+    // The squares lie as the box does.
+    let (u, v) = shape.directions
+    for (_, p) in shape.squares(model.zoomLevel) {
+        let c = screen(p)
+        ring([(-4.0, -4.0), (4, -4), (4, 4), (-4, 4)].map { i, j in
+            CGPoint(x: c.x + u.x * i + v.x * j, y: c.y + u.y * i + v.y * j)
+        })
         cgCtx.drawPath(using: .fillStroke)
     }
     cgCtx.restoreGState()

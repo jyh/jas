@@ -198,25 +198,24 @@ handlers:
     # exit one level (layers.yaml: "Double-click an empty area of the canvas
     # exits one level"). On anything else, nothing. Layers are never entered
     # from the canvas: a layer is not hit, its child is.
-    # The two presses have done nothing where they took the box.
-    - if: "tool.selection.box_hit == null"
-      then:
-        - let:
-            hit: "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
-          in:
-            - if: "hit != null"
+    # On a square of the box beside everything, nothing either: the hand was at
+    # the box, not at the empty canvas.
+    - let:
+        hit: "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
+      in:
+        - if: "hit != null"
+          then:
+            - if: "is_group(hit)"
               then:
-                - if: "is_group(hit)"
-                  then:
-                    - dispatch:
-                        action: enter_isolation_mode
-                        params:
-                          container_id: "'' + hit"
-              else:
-                - if: "active_document.isolation_root != null"
-                  then:
-                    - dispatch:
-                        action: exit_isolation_mode
+                - dispatch:
+                    action: enter_isolation_mode
+                    params:
+                      container_id: "'' + hit"
+          else:
+            - if: "active_document.isolation_root != null and tool.selection.box_hit == null"
+              then:
+                - dispatch:
+                    action: exit_isolation_mode
 
   on_mousemove:
     # What a press would take of the box, for the pointer.

@@ -3646,6 +3646,7 @@ class CanvasNSView: NSView {
         case .neswResize:       return CanvasNSView.neswResizeCursor
         case .nsResize:         return NSCursor.resizeUpDown
         case .ewResize:         return NSCursor.resizeLeftRight
+        case .rotate:           return CanvasNSView.rotateCursor
         case .ibeam:            return NSCursor.iBeam
         case .hidden:           return CanvasNSView.hiddenCursor
         }
@@ -3745,6 +3746,27 @@ class CanvasNSView: NSView {
 
     static let nwseResizeCursor: NSCursor = makeDiagonalResizeCursor(nwse: true)
     static let neswResizeCursor: NSCursor = makeDiagonalResizeCursor(nwse: false)
+
+    /// Beside a corner of the box with handles, where a drag turns: a bent arrow
+    /// with a head at each end. The web app's is `ROTATE_CSS`.
+    static let rotateCursor: NSCursor = {
+        let image = NSImage(size: NSSize(width: 22, height: 22), flipped: true) { _ in
+            let path = NSBezierPath()
+            path.appendArc(withCenter: NSPoint(x: 11, y: 12.3), radius: 7.5, startAngle: 159, endAngle: 21)
+            for ends in [[(1.5, 11.5), (4, 15.5), (7.5, 12.5)], [(14.5, 12.5), (18, 15.5), (20.5, 11.5)]] {
+                path.move(to: NSPoint(x: ends[0].0, y: ends[0].1))
+                for p in ends.dropFirst() { path.line(to: NSPoint(x: p.0, y: p.1)) }
+            }
+            path.lineCapStyle = .round
+            for (color, width) in [(NSColor.white, 4.0), (NSColor.black, 1.6)] {
+                color.setStroke()
+                path.lineWidth = width
+                path.stroke()
+            }
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 11, y: 11))
+    }()
 
     /// Custom magnifier cursor with `+` (`plus == true`) or `−` (`plus == false`).
     private static func makeZoomCursor(plus: Bool) -> NSCursor {
@@ -4945,6 +4967,7 @@ public enum CanvasCursorKind: String, Equatable, CaseIterable {
     case neswResize = "nesw_resize"
     case nsResize = "ns_resize"
     case ewResize = "ew_resize"
+    case rotate = "rotate"
     case ibeam = "ibeam"
     case hidden = "hidden"
 }
@@ -4969,6 +4992,7 @@ public enum CanvasCursor {
         case "nesw-resize":            return .neswResize
         case "ns-resize":              return .nsResize
         case "ew-resize":              return .ewResize
+        case "rotate":                 return .rotate
         case "text", "ibeam":          return .ibeam
         case "none":                   return .hidden
         default:                       return nil

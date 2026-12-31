@@ -258,6 +258,8 @@
       ]
     },
     "release_mask": {},
+    "reset_box": {},
+    "restore_drawn_shape": {},
     "rotate_transform": {
       "angle": [
         "number"
@@ -501,6 +503,23 @@
         "array"
       ]
     },
+    "set_text_frame": {
+      "height": [
+        "number"
+      ],
+      "path": [
+        "array"
+      ],
+      "width": [
+        "number"
+      ],
+      "x": [
+        "number"
+      ],
+      "y": [
+        "number"
+      ]
+    },
     "shear_transform": {
       "angle": [
         "number"
@@ -543,12 +562,6 @@
     "transform_box": {
       "matrix": [
         "array"
-      ],
-      "sx": [
-        "number"
-      ],
-      "sy": [
-        "number"
       ]
     },
     "ungroup_all": {},
@@ -696,6 +709,8 @@
       "ref_id": "witnessed"
     },
     "release_mask": {},
+    "reset_box": {},
+    "restore_drawn_shape": {},
     "rotate_transform": {
       "angle": "witnessed",
       "rx": "witnessed",
@@ -806,6 +821,13 @@
     "set_target_layer": {
       "path": "witnessed"
     },
+    "set_text_frame": {
+      "height": "witnessed",
+      "path": "witnessed",
+      "width": "witnessed",
+      "x": "witnessed",
+      "y": "witnessed"
+    },
     "shear_transform": {
       "angle": "witnessed",
       "axis": "witnessed",
@@ -828,9 +850,7 @@
     "toggle_mask_disabled": {},
     "toggle_mask_linked": {},
     "transform_box": {
-      "matrix": "witnessed",
-      "sx": "witnessed",
-      "sy": "inert"
+      "matrix": "witnessed"
     },
     "ungroup_all": {},
     "unlock_all": {},

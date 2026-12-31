@@ -97,19 +97,24 @@ impl HandleBox {
     pub fn press(&self, p: Point, zoom: f64, shift: bool) -> Option<&'static str> {
         let far = |q: Point| (q.0 - p.0).hypot(q.1 - p.1) * zoom;
         let squares = self.squares(zoom);
+        let own = self.to_page.inverse()?.apply_point(p.0, p.1);
+        let (x, y, w, h) = self.rect;
+        let inside = x <= own.0 && own.0 <= x + w && y <= own.1 && own.1 <= y + h;
+        // Inside, a square reaches no further than a quarter of a side that it
+        // pulls: a thin shape is still moved by its middle.
+        let in_the_middle = |name: &str| place(name).is_some_and(|(fx, fy)| {
+            fx != 0.5 && (own.0 - (x + w * fx)).abs() > w / 4.0 || fy != 0.5 && (own.1 - (y + h * fy)).abs() > h / 4.0
+        });
         let mut best: Option<(f64, &'static str)> = None;
         for (name, q) in &squares {
             let d = far(*q);
-            if d < REACH && best.is_none_or(|(least, _)| d < least) {
+            if d < REACH && best.is_none_or(|(least, _)| d < least) && !(inside && in_the_middle(name)) {
                 best = Some((d, name));
             }
         }
         if let Some((_, name)) = best {
             return Some(name);
         }
-        let own = self.to_page.inverse()?.apply_point(p.0, p.1);
-        let (x, y, w, h) = self.rect;
-        let inside = x <= own.0 && own.0 <= x + w && y <= own.1 && own.1 <= y + h;
         let near = self.corners().into_iter().any(|q| far(q) < TURN_REACH);
         (!squares.is_empty() && !shift && !inside && near).then_some("turn")
     }
