@@ -8828,11 +8828,11 @@
     },
     "layer_new": {
       "viewbox": "0 0 16 16",
-      "svg": "<path d=\"M6.5,2 L11,4.5 L6.5,7 L2,4.5 Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <path d=\"M2,8 L6.5,10.5 L8.5,9.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9.5\" y1=\"12\" x2=\"15.5\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n"
+      "svg": "<path d=\"M6.5,2 L11,4.5 L6.5,7 L2,4.5 Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <path d=\"M2,8 L6.5,10.5 L8.5,9.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9\" y1=\"12\" x2=\"15\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n"
     },
     "group_new": {
       "viewbox": "0 0 16 16",
-      "svg": "<path d=\"M2,4 L2,2 L4,2 M9,2 L11,2 L11,4 M4,11 L2,11 L2,9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <rect x=\"4.5\" y=\"4.5\" width=\"4\" height=\"4\" fill=\"currentColor\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9.5\" y1=\"12\" x2=\"15.5\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n"
+      "svg": "<path d=\"M2,4 L2,2 L4,2 M9,2 L11,2 L11,4 M4,11 L2,11 L2,9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <rect x=\"4.5\" y=\"4.5\" width=\"4\" height=\"4\" fill=\"currentColor\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9\" y1=\"12\" x2=\"15\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n"
     },
     "trash": {
       "viewbox": "0 0 16 16",
@@ -18796,7 +18796,7 @@
           "action": "open_layer_options",
           "params": {
             "mode": "edit",
-            "layer_id": "let ls = filter(tree_rows_at(active_document.element_tree, active_document.layers_panel_selection_in_order), fun r -> r.type == 'layer') in '' + as_path(ls[ls.length - 1].path)"
+            "layer_id": "let ls = filter(active_document.element_tree, fun r -> r.type == 'layer' and mem(as_path(r.path), active_document.layers_panel_selection_in_order)) in '' + as_path(ls[0].path)"
           },
           "enabled_when": "any(tree_rows_at(active_document.element_tree, active_document.layers_panel_selection_in_order), fun r -> r.type == 'layer')",
           "description": "Open the Layer Options dialog for the topmost selected layer"

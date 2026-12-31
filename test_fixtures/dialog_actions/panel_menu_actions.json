@@ -1932,6 +1932,46 @@
     "expected_can_undo": false
   },
   {
+    "name": "layers_menu_options_for_layer_takes_a_layer_before_the_one_in_it",
+    "setup_svg": "layers_hidden_and_not_for_print.svg",
+    "note": "Old and the layer Older in it are selected: in the panel Old stands above what it holds.",
+    "panel_state": {
+      "layers_panel_content": {
+        "layers_panel_selection": [
+          {
+            "__path__": [
+              2,
+              1
+            ]
+          },
+          {
+            "__path__": [
+              2
+            ]
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "panel_menu": {
+          "panel": "layers_panel_content",
+          "address": {
+            "action": "open_layer_options"
+          }
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "layer_options",
+      "state": {
+        "name": "Old",
+        "print": false
+      }
+    },
+    "expected_can_undo": false
+  },
+  {
     "name": "layers_menu_delete_selection",
     "setup_svg": "multi_layer.svg",
     "note": "layers.yaml menu Delete Selection: Foreground goes.",

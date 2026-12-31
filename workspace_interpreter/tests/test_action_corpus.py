@@ -175,7 +175,12 @@ REFERENCE_DIFFERS: set[tuple[str, str]] = {
 # expected_can_undo, expected_can_redo, expected_undo_steps. Two-sided check: any unlisted
 # mismatch fails, and any listed entry that matches, names a nonexistent
 # case, or names a case that is not EQUAL fails as stale.
-REFERENCE_ORACLE_DIFFERS: set[tuple[str, str, str]] = set()
+REFERENCE_ORACLE_DIFFERS: set[tuple[str, str, str]] = {
+    # The reference keeps the row selection as it is: that the rows follow
+    # their elements (LAYERS.md) is the apps' own work.
+    ("layer_actions.json", "delete_hidden_layers_takes_the_layers_whose_eye_is_closed",
+     "expected_panel_scope"),
+}
 
 _COMPARED_ORACLE_KEYS = (
     "expected_dialog",

@@ -74,7 +74,12 @@ func elementNodeView(_ elem: Element) -> [String: Any] {
         "common": ["visibility": vis, "locked": elem.isLocked],
     ]
     if case .group(let g) = elem { view["children"] = g.children.map(elementNodeView) }
-    if case .layer(let l) = elem { view["children"] = l.children.map(elementNodeView) }
+    if case .layer(let l) = elem {
+        view["children"] = l.children.map(elementNodeView)
+        // What Layer Options reads of a layer, at any depth.
+        view["color"] = l.color as Any? ?? NSNull()
+        view["print"] = l.prints
+    }
     return view
 }
 

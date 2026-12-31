@@ -483,10 +483,10 @@ menu:
 
   - label: "Options for Layer..."
     action: open_layer_options
-    # The topmost of the selected layers: the last in document order.
+    # The topmost of the selected layers, as the panel stands: the first of the tree's rows.
     params:
       mode: edit
-      layer_id: "let ls = filter(tree_rows_at(active_document.element_tree, active_document.layers_panel_selection_in_order), fun r -> r.type == 'layer') in '' + as_path(ls[ls.length - 1].path)"
+      layer_id: "let ls = filter(active_document.element_tree, fun r -> r.type == 'layer' and mem(as_path(r.path), active_document.layers_panel_selection_in_order)) in '' + as_path(ls[0].path)"
     enabled_when: "any(tree_rows_at(active_document.element_tree, active_document.layers_panel_selection_in_order), fun r -> r.type == 'layer')"
     description: "Open the Layer Options dialog for the topmost selected layer"
 

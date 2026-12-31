@@ -10732,7 +10732,7 @@ pub(crate) mod tests {
             common: lc,
             isolated_blending: true,
             knockout_group: true,
-            color: Some("#4a90d9".into()), prints: true,
+            color: Some("#4a90d9".into()), prints: false,
         })];
         d
     }

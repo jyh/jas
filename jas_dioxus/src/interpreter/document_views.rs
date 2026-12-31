@@ -836,6 +836,11 @@ fn element_node_view(elem: &Element) -> Value {
         "name": c.name.clone(),
         "common": {"visibility": visibility, "locked": c.locked},
     });
+    if let Element::Layer(le) = elem {
+        // What Layer Options reads of a layer, at any depth.
+        view["color"] = json!(le.color);
+        view["print"] = json!(le.prints);
+    }
     if let Some(kids) = elem.children() {
         view["children"] = Value::Array(kids.iter().map(|k| element_node_view(k)).collect());
     }

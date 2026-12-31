@@ -312,5 +312,86 @@
     "expected_dialog": null,
     "expected_json": "layer_options_print_on_again_expected.json",
     "expected_can_undo": true
+  },
+  {
+    "name": "layer_options_of_a_layer_in_a_layer",
+    "setup_svg": "layers_hidden_and_not_for_print.svg",
+    "note": "Older stands in the layer Old and is for print: Print stands on, as for a top layer.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2.1"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "layer_options",
+      "state": {
+        "name": "Older",
+        "print": true,
+        "color": "#4a90d9"
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "layer_options_of_a_layer_in_a_layer_keeps_what_it_stored",
+    "setup_svg": "layers_hidden_and_not_for_print.svg",
+    "note": "Print off and magenta written on Older, then the dialog opened on it again: it reads both back.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2.1"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "lo_print"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "lo_color_preset"
+          },
+          "event": "change",
+          "value": "magenta"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "layer_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2.1"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "layer_options",
+      "state": {
+        "name": "Older",
+        "print": false,
+        "color": "#d94ad9",
+        "color_preset": "magenta"
+      }
+    },
+    "expected_can_undo": true
   }
 ]
