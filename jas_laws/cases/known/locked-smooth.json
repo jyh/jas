@@ -1,0 +1,109 @@
+{
+  "app": true,
+  "choice": 1016053,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Path": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "d": [
+                  {
+                    "MoveTo": {
+                      "x": 1.0,
+                      "y": 0.0
+                    }
+                  },
+                  {
+                    "QuadTo": {
+                      "x": 0.0,
+                      "x1": 0.0,
+                      "y": 10.0,
+                      "y1": 0.0
+                    }
+                  },
+                  "ClosePath"
+                ],
+                "width_points": []
+              }
+            },
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "height": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "width": 1.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "action": "boolean_intersection",
+      "k": "act",
+      "params": {}
+    },
+    {
+      "action": "toggle_all_layers_lock",
+      "k": "act",
+      "params": {}
+    },
+    {
+      "events": [
+        {
+          "alt": false,
+          "kind": "press",
+          "shift": false,
+          "x": 0.0,
+          "y": 0.0
+        }
+      ],
+      "k": "tool",
+      "tool": "smooth"
+    }
+  ]
+}

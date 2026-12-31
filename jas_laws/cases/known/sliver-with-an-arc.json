@@ -1,0 +1,101 @@
+{
+  "app": false,
+  "choice": 1048974,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Path": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "transform": {
+                    "a": 0.5,
+                    "b": 0.0,
+                    "c": 0.0,
+                    "d": 3.0,
+                    "e": 53.0,
+                    "f": 5.0
+                  },
+                  "visibility": "Preview"
+                },
+                "d": [
+                  {
+                    "MoveTo": {
+                      "x": 0.0,
+                      "y": 0.0
+                    }
+                  },
+                  {
+                    "CurveTo": {
+                      "x": -0.0001,
+                      "x1": 0.0,
+                      "x2": 0.0,
+                      "y": 17.0,
+                      "y1": 0.0,
+                      "y2": 0.0
+                    }
+                  },
+                  {
+                    "ArcTo": {
+                      "large_arc": true,
+                      "rx": 69.0,
+                      "ry": 53.0,
+                      "sweep": false,
+                      "x": 1000000.0,
+                      "x_rotation": 30.0,
+                      "y": 0.0
+                    }
+                  }
+                ],
+                "width_points": []
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "op": "scale_transform",
+          "rx": 36.0,
+          "ry": -35.0,
+          "scale_corners": false,
+          "scale_strokes": false,
+          "sx": -1.0,
+          "sy": 2.0,
+          "wrap": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,190 @@
+{
+  "app": true,
+  "steps": [
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "element": {
+            "Rect": {
+              "common": {
+                "locked": false,
+                "mask": null,
+                "mode": "normal",
+                "opacity": 1.0,
+                "transform": null,
+                "visibility": "Preview"
+              },
+              "fill": null,
+              "height": 70.0,
+              "rx": 0.0,
+              "ry": 0.0,
+              "stroke": null,
+              "width": 22.0,
+              "x": 103.0,
+              "y": 1234.5678
+            }
+          },
+          "op": "insert_after",
+          "path": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "select_element",
+        "path": [
+          2
+        ]
+      }
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "k": "cut"
+    },
+    {
+      "k": "ops",
+      "ops": [
+        {
+          "master_id": "i3m",
+          "op": "make_symbol",
+          "path": [
+            2
+          ],
+          "ref_id": "i4r"
+        }
+      ]
+    }
+  ],
+  "drawing": {
+    "artboards": [
+      {
+        "fill": "transparent",
+        "height": 200.5,
+        "id": "board000",
+        "name": "é & \"b\"",
+        "show_center_mark": false,
+        "show_cross_hairs": false,
+        "show_video_safe_areas": false,
+        "video_ruler_pixel_aspect_ratio": 1.0,
+        "width": 113.0,
+        "x": 78.0,
+        "y": 66.0
+      }
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "mask": null,
+                  "mode": "normal",
+                  "opacity": 1.0,
+                  "transform": null,
+                  "visibility": "Preview"
+                },
+                "fill": null,
+                "height": 0.5,
+                "rx": 3.0,
+                "ry": 2.0,
+                "stroke": null,
+                "width": 0.5,
+                "x": 82.0,
+                "y": 0.0625
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "mask": null,
+            "mode": "normal",
+            "name": "a",
+            "opacity": 0.75,
+            "transform": null,
+            "visibility": "Preview"
+          },
+          "isolated_blending": false,
+          "knockout_group": true
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "color": "#ff8800",
+          "common": {
+            "id": "i1",
+            "locked": false,
+            "mask": null,
+            "mode": "normal",
+            "opacity": 1.0,
+            "transform": {
+              "a": 2.0,
+              "b": 0.0,
+              "c": 0.0,
+              "d": 2.0,
+              "e": 0.0,
+              "f": 0.0
+            },
+            "visibility": "Preview"
+          },
+          "isolated_blending": false,
+          "knockout_group": false
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "color": "#ff8800",
+          "common": {
+            "locked": false,
+            "mask": null,
+            "mode": "normal",
+            "name": "é<&\">'",
+            "opacity": 1.0,
+            "transform": null,
+            "visibility": "Preview"
+          },
+          "isolated_blending": false,
+          "knockout_group": false
+        }
+      }
+    ],
+    "selected_layer": 1,
+    "selection": [],
+    "symbols": [],
+    "settings": [
+      {
+        "field": "trim_mark_weight",
+        "op": "set_marks_and_bleed_field",
+        "value": 36.0
+      },
+      {
+        "field": "font_download",
+        "op": "set_graphics_field",
+        "value": "none"
+      },
+      {
+        "field": "update_while_dragging",
+        "op": "set_artboard_options_field",
+        "value": false
+      }
+    ]
+  },
+  "choice": 1011567
+}

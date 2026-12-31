@@ -1,0 +1,121 @@
+{
+  "app": true,
+  "steps": [
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            1
+          ],
+          [
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "action": "boolean_divide",
+      "k": "act",
+      "params": {}
+    }
+  ],
+  "drawing": {
+    "artboards": [
+      {
+        "fill": "transparent",
+        "height": 200.5,
+        "id": "board000",
+        "name": "Page",
+        "show_center_mark": false,
+        "show_cross_hairs": true,
+        "show_video_safe_areas": false,
+        "video_ruler_pixel_aspect_ratio": 1.5,
+        "width": 172.25,
+        "x": 0.0625,
+        "y": 10.0
+      }
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Line": {
+                "common": {
+                  "locked": true,
+                  "mask": null,
+                  "mode": "normal",
+                  "opacity": 1.0,
+                  "transform": {
+                    "a": 0.5,
+                    "b": 0.0,
+                    "c": 0.0,
+                    "d": 3.0,
+                    "e": 1.0,
+                    "f": 5.0
+                  },
+                  "visibility": "Preview"
+                },
+                "stroke": null,
+                "width_points": [],
+                "x1": 38.8,
+                "x2": 1234.5678,
+                "y1": 113.0,
+                "y2": 115.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "mask": null,
+            "mode": "normal",
+            "name": "#x",
+            "opacity": 1.0,
+            "transform": null,
+            "visibility": "Preview"
+          },
+          "isolated_blending": false,
+          "knockout_group": false
+        }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "id": "i1",
+            "locked": true,
+            "mask": null,
+            "mode": "normal",
+            "name": "Group",
+            "opacity": 0.75,
+            "transform": {
+              "a": 2.0,
+              "b": 0.0,
+              "c": 0.0,
+              "d": 2.0,
+              "e": 0.0,
+              "f": 0.0
+            },
+            "visibility": "Preview"
+          },
+          "isolated_blending": false,
+          "knockout_group": false
+        }
+      }
+    ],
+    "selected_layer": 1,
+    "selection": [],
+    "symbols": [],
+    "settings": []
+  },
+  "choice": 1011204
+}
