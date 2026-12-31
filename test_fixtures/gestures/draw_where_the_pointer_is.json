@@ -626,5 +626,48 @@
     "expected_json": "blob_erase_in_the_drawing_when_no_mask_is_edited_expected.json",
     "expected_can_undo": true,
     "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The masked rect is moved by (60,30): what is drawn at (90,50) stands at (30,20) in its mask, and so under the pointer.",
+    "name": "draw_rect_in_the_mask_of_a_moved_rect",
+    "setup_svg": "a_moved_rect_with_blobs_in_its_mask.svg",
+    "tool": "rect",
+    "editing_mask": [
+      0,
+      0
+    ],
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 90,
+        "y": 50
+      },
+      {
+        "kind": "move",
+        "x": 100,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 110,
+        "y": 80
+      }
+    ],
+    "expected_json": "draw_rect_in_the_mask_of_a_moved_rect_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
   }
 ]

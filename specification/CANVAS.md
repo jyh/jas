@@ -217,7 +217,7 @@ Each letter is drawn alone, turned to the direction the path has under its middl
 
 **A mask isolated** (Alt with the mask's picture in the Opacity panel). The surround, the artboards and all marks stay, but of the drawing only the mask's subtree is painted, in its real colours, under its own transform alone, without that of the element. When the element has no mask nothing is painted.
 
-**A mask being edited** without isolation changes nothing on the canvas. What is drawn goes into the mask (EDITING.md, *Masks*) and is seen by its effect. The Blob Brush does not do so yet (TOOLS_DRAWING.md, *Blob brush*), and the type tools do not (TYPING.md, *A new text*).
+**A mask being edited** without isolation changes nothing on the canvas. What is drawn goes into the mask (EDITING.md, *Masks*) and is seen by its effect. The type tools do not do so (TYPING.md, *A new text*).
 
 ## The marks of the selection
 

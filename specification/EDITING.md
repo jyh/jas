@@ -218,7 +218,7 @@ What a mask holds is in DOCUMENT.md, how it is painted in CANVAS.md, the panel i
 
 The Opacity panel shows a mask only when **every** selected element has one. Its Clip, Invert and Link show the first element's mask.
 
-**Editing a mask.** While a mask is being edited, new drawings go on top into the mask's subtree (when that is a group or layer) and not into the active layer; the masked element stays selected. (Not yet those of the Blob Brush: TOOLS_DRAWING.md, *What all making tools share*. A new text goes into the active layer.) Escape first ends the mask's isolated view, then the editing. If the element or its mask goes, editing ends.
+**Editing a mask.** While a mask is being edited, new drawings go on top into the mask's subtree (when that is a group or layer) and not into the active layer; the masked element stays selected. A new text goes into the active layer. Escape first ends the mask's isolated view, then the editing. If the element or its mask goes, editing ends.
 
 ## Symbols and references as edits
 

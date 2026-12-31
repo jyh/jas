@@ -6401,7 +6401,7 @@ fn blob_brush_commit_painting(
     let marked = CommonProps { tool_origin: Some("blob_brush".to_string()), ..CommonProps::default() };
     // While a mask is edited the blob goes into it, as any drawn element, and
     // joins no blob of the drawing.
-    if crate::document::controller::Controller::add_to_edited_mask(model, &blob(&swept, marked.clone())) {
+    if crate::document::controller::Controller::add_to_edited_mask(model, &blob(&swept, marked.clone()), true) {
         return;
     }
 
@@ -6755,13 +6755,7 @@ fn blob_brush_commit_erasing(
         && let Some(masked) = doc.get_element(at)
         && let Some(mask) = masked.common().mask.as_ref().filter(|m| m.subtree.children().is_some())
     {
-        let under = if mask.linked { masked.transform().copied() } else { mask.unlink_transform };
-        let above = crate::document::evaluated_bounds::accumulated_transform(&doc, at, false);
-        let frame = match (above, under) {
-            (Some(a), Some(u)) => Some(a.multiply(&u)),
-            (a, u) => a.or(u),
-        };
-        let swept = match frame.map(|t| t.inverse()) {
+        let swept = match doc.mask_frame(at).map(|t| t.inverse()) {
             None => swept,
             Some(Some(inv)) => transform_polygon_set(&swept, &inv),
             Some(None) => return,

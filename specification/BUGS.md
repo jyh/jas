@@ -12,15 +12,28 @@ N is the number in the first table. A paragraph that begins "Not so yet (ruled â
 
 | No. | Do this | What happens | What should happen | On the Mac too | Page |
 |---|---|---|---|---|---|
-| 52 | Give a path a mask in which something has an id, and cut the path in two with the Path Eraser, or divide it | The masks of both parts have the same id in them; after a reload the second mask has it no more | No id stands twice: the masks of the parts are copied without ids | not looked at | DOCUMENT.md |
 | 53 | Make an instance of a group that stands among the layers and holds a layer; save and open | The instance is a plain copy, or gone when nothing in the group can be seen | It stays an instance | not looked at | SVG_WRITING.md |
-| 56 | Save, open and save a shape flattened to a sliver that has an elliptical arc in its path | The curve moves by a few hundredths of a pixel at the second saving: the arc is written with four decimals and read as curves | Not settled | not looked at | SVG_WRITING.md |
+| 56 | Save, open and save a shape flattened to a sliver that has an elliptical arc in its path | The curve moves by a few hundredths of a pixel at the second saving: the arc is written with four decimals and read as curves | It stays where it is | not looked at | SVG_WRITING.md |
 | 57 | On the Mac: unite two circles, look at a compound shape with round corners, or look for Simplify in the Object menu | Every curve becomes small corners, round corners are lost, and Simplify is not there | The curves stay, and Simplify is there, as in the web app | on the Mac only | BOOLEAN.md, LIVE.md, EDITING.md |
 
 Two of them cost more than they are worth, and are left as they are:
 
 - **53.** Any instance of a whole layer draws nothing in jas, and a group at the top is a layer once it is read. If such instances drew, drawings saved before would look different when they are opened, and the index of originals would change in every version.
 - **56.** The arc would have to be written with more decimals, and so every saved file that has one would change, to gain a few hundredths of a pixel once. The page says what jas does, without a mark.
+
+## Odd, but as the pages say
+
+jas does what the pages say here. A person who draws may still wonder.
+
+- An instance of a whole layer draws nothing (LIVE.md).
+- While a mask is edited that is one single shape, as another program may write it, what is drawn goes into the layer (TOOLS_DRAWING.md).
+- After the page is loaded again, Revert has no saved version, though the menu offers it (APP.md).
+- The document counts as saved also when the browser or the person stopped the download. A page is not told (APP.md).
+- Expand on a compound shape takes originals away without asking, where Delete asks (LIVE.md).
+- The notice on opening counts `red` and `#f00` as two colours (LEFT_OUT.md).
+- The last line of a right-aligned text ends past the margin when it begins with a hanging character (TEXT_LAYOUT.md).
+- With nothing but texts selected the slider, the trash and the eyedropper of the Gradient panel can be used, though no text takes a gradient (PANELS.md).
+- On the Mac a group cannot stand among the layers; it gets a layer round it (LIVE.md).
 
 ## Where these pages do not agree or do not say
 

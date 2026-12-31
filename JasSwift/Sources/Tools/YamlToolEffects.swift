@@ -3161,7 +3161,7 @@ private func blobBrushCommitPainting(
     // joins no blob of the drawing.
     if Controller(model: model).addToEditedMask(.path(Path(
         d: polygonSetToPath(swept), fill: newFill, stroke: nil,
-        toolOrigin: "blob_brush", fillRule: FillRule(boolResultFillRule)))) { return }
+        toolOrigin: "blob_brush", fillRule: FillRule(boolResultFillRule))), drawn: true) { return }
 
     // Find matching existing blob-brush elements in top-level layers'
     // children. Matching == toolOrigin == "blob_brush" + fill matches
@@ -3472,10 +3472,8 @@ private func blobBrushCommitErasing(
     // drawing, so there it erases in the drawing too.
     if case .mask(let at) = model.editingTarget, let masked = doc.tryGetElement(at), let mask = masked.mask,
        takesChildren(mask.subtreeElement) {
-        let under = mask.linked ? masked.transform : mask.unlinkTransform
-        let above = accumulatedTransform(doc, at, includeOwn: false)
         var sweptThere = swept
-        if let frame = above.flatMap({ a in under.map { a.multiply($0) } }) ?? above ?? under {
+        if let frame = doc.maskFrame(at) {
             guard let inv = frame.inverse() else { return }
             sweptThere = transformPolygonSet(swept, inv)
         }
