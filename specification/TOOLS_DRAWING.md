@@ -167,9 +167,7 @@ A new piece begins at every `M`, and at whatever command follows a `Z` without a
 
 It paints an area, not a stroke: a filled path marked with `tool_origin` `blob_brush`.
 
-**The mark can be taken off.** It decides which paths later strokes join and the eraser reaches, so a person must have a way to take it away; the path is then like any other. Where that command stands is not decided. The ruling thinks of the Object menu or the Layers panel.
-
-> **Not so yet (ruled 2026-07-27).** No menu, panel or tool takes the mark off.
+**The mark stays.** It decides which paths later strokes join and the eraser reaches. No menu, panel or tool takes it off.
 
 **The tip** is an oval: `blob_brush_size` (10 pt at first), `blob_brush_angle` (0°) and `blob_brush_roundness` (100 %). It is a ring of 16 points; with rx = size/2 and ry = size·roundness/200, point i is for φ = 22.5°·i
 
