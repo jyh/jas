@@ -18,7 +18,7 @@
 //!   - effect `anchor.pop:            { buffer }`
 //!   - effect `anchor.clear:          { buffer }`
 //!   - effect `anchor.take:           { buffer, x, y, radius }`  holds what is there
-//!   - effect `anchor.move_taken:     { buffer, x, y }`  it follows the pointer
+//!   - effect `anchor.move_taken:     { buffer, x, y, shift }`  it follows the pointer
 //!   - primitive `anchor_buffer_length("<name>") -> number`
 //!   - primitive `anchor_buffer_close_hit("<name>", x, y, radius) -> bool`
 //!   - primitive `anchor_buffer_hit("<name>", x, y, radius) -> bool`
@@ -170,12 +170,24 @@ pub fn take(name: &str, x: f64, y: f64, radius: f64) {
 
 /// Move what is held as far as the pointer, now at `(x, y)`, is from the press.
 /// An anchor takes its handles along. A handle turns the one opposite, which
-/// keeps its own length, as in a finished path.
-pub fn move_taken(name: &str, x: f64, y: f64) {
+/// keeps its own length, as in a finished path. With `shift` an anchor's way,
+/// or a handle's place about its anchor, is held to steps of 45 degrees.
+/// Answers where the last anchor is now.
+pub fn move_taken(name: &str, x: f64, y: f64, shift: bool) -> Option<(f64, f64)> {
     use crate::geometry::element::reflect_handle_keep_distance;
-    let Some(t) = TAKEN.with(|t| t.borrow().get(name).copied()) else { return };
-    let (dx, dy) = (x - t.x, y - t.y);
+    let t = TAKEN.with(|t| t.borrow().get(name).copied())?;
     let mut a = t.from;
+    // Where the held part stands about the point that Shift holds it to.
+    let (ox, oy) = match t.part {
+        Part::Anchor => (0.0, 0.0),
+        Part::Out => (a.hx_out - a.x, a.hy_out - a.y),
+        Part::In => (a.hx_in - a.x, a.hy_in - a.y),
+    };
+    let (mut dx, mut dy) = (x - t.x, y - t.y);
+    if shift {
+        let held = super::expr_eval::hold_45(ox + dx, oy + dy);
+        (dx, dy) = (held.0 - ox, held.1 - oy);
+    }
     match t.part {
         Part::Anchor => {
             (a.x, a.y) = (a.x + dx, a.y + dy);
@@ -196,6 +208,7 @@ pub fn move_taken(name: &str, x: f64, y: f64) {
             *slot = a;
         }
     });
+    with_anchors(name, |b| b.last().map(|a| (a.x, a.y)))
 }
 
 /// Return the first anchor, if any. Used by close-hit detection —
@@ -276,17 +289,26 @@ mod tests {
         assert_eq!(hit("test_t", 103.0, 0.0, 8.0), Some((1, Part::Anchor)), "a corner has no handles");
         assert_eq!(hit("test_t", 50.0, 0.0, 8.0), None);
         take("test_t", 23.0, 0.0, 8.0);
-        move_taken("test_t", 3.0, 30.0);
+        move_taken("test_t", 3.0, 30.0, false);
         let a = with_anchors("test_t", |a| a[0]);
         assert_eq!((a.hx_out, a.hy_out), (0.0, 30.0), "by as much as the pointer went");
         assert!((a.hx_in, a.hy_in + 20.0).0.abs() < 1e-9 && (a.hy_in + 20.0).abs() < 1e-9, "{a:?}");
         take("test_t", 1.0, 0.0, 8.0);
-        move_taken("test_t", 11.0, 5.0);
+        move_taken("test_t", 11.0, 5.0, false);
         let a = with_anchors("test_t", |a| a[0]);
         assert_eq!((a.x, a.y, a.hx_out, a.hy_out), (10.0, 5.0, 10.0, 35.0));
         take("test_t", 50.0, 50.0, 8.0);
-        move_taken("test_t", 60.0, 60.0);
+        move_taken("test_t", 60.0, 60.0, false);
         assert_eq!(with_anchors("test_t", |b| b[0]), a, "nothing taken, nothing moved");
+        // Shift: the anchor goes level, and a handle stands level about its anchor.
+        take("test_t", 10.0, 5.0, 1.0);
+        assert_eq!(move_taken("test_t", 40.0, 10.0, true), Some((100.0, 0.0)), "the last anchor stays");
+        assert_eq!(with_anchors("test_t", |a| (a[0].x, a[0].y)), (40.0, 5.0));
+        take("test_t", 41.0, 36.0, 3.0);
+        move_taken("test_t", 81.0, 12.0, true);
+        assert_eq!(with_anchors("test_t", |a| (a[0].hx_out, a[0].hy_out)), (80.0, 5.0));
+        take("test_t", 100.0, 0.0, 1.0);
+        assert_eq!(move_taken("test_t", 110.0, 7.0, false), Some((110.0, 7.0)));
         clear("test_t");
     }
 

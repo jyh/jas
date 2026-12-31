@@ -51,18 +51,6 @@ public struct KeyMods {
     }
 }
 
-/// The modifier key that a `flagsChanged` event is about, by the name a tool
-/// knows it under, and whether it went down. Nil for Caps Lock, Fn and the rest.
-func modifierKeyChange(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> (key: String, down: Bool)? {
-    switch keyCode {
-    case 56, 60: return ("Shift", flags.contains(.shift))
-    case 58, 61: return ("Alt", flags.contains(.option))
-    case 59, 62: return ("Control", flags.contains(.control))
-    case 54, 55: return ("Meta", flags.contains(.command))
-    default: return nil
-    }
-}
-
 // MARK: - CanvasTool protocol
 
 /// Interface for canvas interaction tools.
@@ -73,8 +61,6 @@ protocol CanvasTool: AnyObject {
     func onDoubleClick(_ ctx: ToolContext, x: Double, y: Double)
     func onKey(_ ctx: ToolContext, keyCode: UInt16) -> Bool
     func onKeyUp(_ ctx: ToolContext, keyCode: UInt16) -> Bool
-    /// A bare Shift, Alt, Control or Meta, under that name, went down or up.
-    func onModifierKey(_ ctx: ToolContext, _ key: String, down: Bool, _ mods: KeyMods)
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext)
     func activate(_ ctx: ToolContext)
     func deactivate(_ ctx: ToolContext)
@@ -88,6 +74,12 @@ protocol CanvasTool: AnyObject {
     /// True when the tool takes the named `key` BEFORE the app's shortcuts
     /// (a YAML tool's `claims_keys`); its handler owns the fall-through.
     func claimsKey(_ key: String) -> Bool
+    /// Shift or Alt was pressed or let go and the pointer rests: the move the
+    /// host hands the tool again with the new keys, so that the picture follows
+    /// the key at once. Nil when nothing is to be repeated: the tool does not
+    /// ask for it (a YAML tool's `follows_modifiers`), has seen no pointer yet,
+    /// or knows these keys. Rust `CanvasTool::move_to_repeat`.
+    func moveToRepeat(shift: Bool, alt: Bool) -> (x: Double, y: Double, dragging: Bool)?
     /// Hand the tool document facts its host knows and its own store does not
     /// (the Artboards panel's `artboards_panel_selection_ids`).
     func setDocumentFacts(_ facts: [String: Any])
@@ -103,7 +95,6 @@ extension CanvasTool {
     func onDoubleClick(_ ctx: ToolContext, x: Double, y: Double) {}
     func onKey(_ ctx: ToolContext, keyCode: UInt16) -> Bool { false }
     func onKeyUp(_ ctx: ToolContext, keyCode: UInt16) -> Bool { false }
-    func onModifierKey(_ ctx: ToolContext, _ key: String, down: Bool, _ mods: KeyMods) {}
     func activate(_ ctx: ToolContext) {}
     func deactivate(_ ctx: ToolContext) {}
     func capturesKeyboard() -> Bool { false }
@@ -117,6 +108,7 @@ extension CanvasTool {
     func pasteText(_ ctx: ToolContext, _ text: String) -> Bool { false }
     func onKeyEvent(_ ctx: ToolContext, _ key: String, _ mods: KeyMods) -> Bool { false }
     func claimsKey(_ key: String) -> Bool { false }
+    func moveToRepeat(shift: Bool, alt: Bool) -> (x: Double, y: Double, dragging: Bool)? { nil }
     func setDocumentFacts(_ facts: [String: Any]) {}
 }
 

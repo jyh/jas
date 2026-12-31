@@ -318,6 +318,20 @@ _GRADIENT_TRANSFORMS = {
 }
 
 
+def _hold_45(dx: float, dy: float) -> tuple[float, float]:
+    """(dx, dy) held to steps of 45 degrees: the point nearest to it on the
+    nearest of the eight directions. Exactly between two steps the level or the
+    upright one wins. Rust ``hold_45``, Swift ``hold45``."""
+    a, b = abs(dx), abs(dy)
+    half_step = 2 ** 0.5 - 1  # the tangent of 22.5 degrees
+    if b <= a * half_step:
+        return dx, 0.0
+    if a <= b * half_step:
+        return 0.0, dy
+    m = (a + b) / 2
+    return (-m if dx < 0 else m), (-m if dy < 0 else m)
+
+
 def _eval_func(node: FuncCall, ctx: dict) -> Value:
     name = node.name
 
@@ -795,6 +809,15 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
             return Value.null()
         import math
         return Value.number(math.hypot(va.value, vb.value))
+
+    if name in ("hold_45_x", "hold_45_y"):
+        if len(node.args) != 2:
+            return Value.null()
+        va = eval_node(node.args[0], ctx)
+        vb = eval_node(node.args[1], ctx)
+        if va.type != ValueType.NUMBER or vb.type != ValueType.NUMBER:
+            return Value.null()
+        return Value.number(_hold_45(va.value, vb.value)[0 if name == "hold_45_x" else 1])
 
     # ── Geometry generators (trig in DEGREES, pow, range, fold) ──
 

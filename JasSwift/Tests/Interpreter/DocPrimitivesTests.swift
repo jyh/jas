@@ -302,16 +302,25 @@ private func docWithRect() -> Document {
     #expect(anchorBuffersHit(b, 103, 0, 8)?.part == .anchor, "a corner has no handles")
     #expect(anchorBuffersHit(b, 50, 0, 8) == nil)
     anchorBuffersTake(b, 23, 0, 8)
-    anchorBuffersMoveTaken(b, 3, 30)
+    anchorBuffersMoveTaken(b, 3, 30, shift: false)
     var a = anchorBuffersAnchors(b)[0]
     #expect(a.hxOut == 0 && a.hyOut == 30, "by as much as the pointer went")
     #expect(abs(a.hxIn) < 1e-9 && abs(a.hyIn + 20) < 1e-9)
     anchorBuffersTake(b, 1, 0, 8)
-    anchorBuffersMoveTaken(b, 11, 5)
+    anchorBuffersMoveTaken(b, 11, 5, shift: false)
     a = anchorBuffersAnchors(b)[0]
     #expect([a.x, a.y, a.hxOut, a.hyOut] == [10, 5, 10, 35])
     anchorBuffersTake(b, 50, 50, 8)
-    anchorBuffersMoveTaken(b, 60, 60)
+    anchorBuffersMoveTaken(b, 60, 60, shift: false)
     #expect(anchorBuffersAnchors(b)[0] == a, "nothing taken, nothing moved")
+    // Shift: the anchor goes level, and a handle stands level about its anchor.
+    anchorBuffersTake(b, 10, 5, 1)
+    #expect(anchorBuffersMoveTaken(b, 40, 10, shift: true)! == (100, 0), "the last anchor stays")
+    #expect([anchorBuffersAnchors(b)[0].x, anchorBuffersAnchors(b)[0].y] == [40, 5])
+    anchorBuffersTake(b, 41, 36, 3)
+    anchorBuffersMoveTaken(b, 81, 12, shift: true)
+    #expect([anchorBuffersAnchors(b)[0].hxOut, anchorBuffersAnchors(b)[0].hyOut] == [80, 5])
+    anchorBuffersTake(b, 100, 0, 1)
+    #expect(anchorBuffersMoveTaken(b, 110, 7, shift: false)! == (110, 7))
     anchorBuffersClear(b)
 }

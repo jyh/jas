@@ -35,16 +35,31 @@ cursor: crosshair
 menu_label: "Pen Tool"
 shortcut: "P"
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
     enum: [idle, placing, dragging, taken, moving]
-  # Where the last press was, in pixels, and whether it placed an anchor.
-  press_x: { default: 0 }
-  press_y: { default: 0 }
-  placed: { default: false }
   mouse_x: { default: 0 }
   mouse_y: { default: 0 }
+  # The last anchor and the last press, in document space. With Shift the
+  # anchor does not lie under the pointer. `anchor.move_taken` writes last_x and
+  # last_y too, for the last anchor may be moved.
+  last_x: { default: 0 }
+  last_y: { default: 0 }
+  press_x: { default: 0 }
+  press_y: { default: 0 }
+  # Where the next anchor would go: the pointer, or with Shift the place on a
+  # line from the last anchor held to steps of 45 degrees.
+  next_x: { default: 0 }
+  next_y: { default: 0 }
+  # Whether the last press placed an anchor.
+  placed: { default: false }
+  # Whether a press at the pointer would take hold of something.
+  would_take: { default: false }
 
 handlers:
 
@@ -68,6 +83,16 @@ handlers:
     - "anchor.clear": { buffer: "pen" }
 
   on_mousedown:
+    - set:
+        tool.pen.next_x: >-
+          if event.modifiers.shift and anchor_buffer_length('pen') > 0
+          then tool.pen.last_x + hold_45_x(event.doc_x - tool.pen.last_x, event.doc_y - tool.pen.last_y)
+          else event.doc_x
+    - set:
+        tool.pen.next_y: >-
+          if event.modifiers.shift and anchor_buffer_length('pen') > 0
+          then tool.pen.last_y + hold_45_y(event.doc_x - tool.pen.last_x, event.doc_y - tool.pen.last_y)
+          else event.doc_y
     # A locked or a hidden active layer takes no new drawing: the press only
     # says so (specification/TOOLS_DRAWING.md).
     - if: "anchor_buffer_length('pen') > 0 || not active_document.drawing_refused"
@@ -77,7 +102,7 @@ handlers:
         # of adding another anchor. Hit-test in doc-space because that's
         # where the anchors live; the close radius is 8 pixels of the
         # screen, at any zoom.
-        - if: "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)"
+        - if: "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) || anchor_buffer_close_hit('pen', tool.pen.next_x, tool.pen.next_y, 8 / active_document.zoom_level)"
           then:
             - "doc.snapshot": {}
             - "doc.add_path_from_anchor_buffer":
@@ -90,6 +115,7 @@ handlers:
             - set: { tool.pen.mode: "'idle'" }
             - set: { tool.pen.placed: "false" }
           else:
+            - set: { tool.pen.would_take: "false" }
             - if: "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)"
               then:
                 # A handle or an anchor placed earlier: hold it.
@@ -98,9 +124,9 @@ handlers:
                     x: "event.doc_x"
                     y: "event.doc_y"
                     radius: "8 / active_document.zoom_level"
+                - set: { tool.pen.press_x: "event.doc_x" }
+                - set: { tool.pen.press_y: "event.doc_y" }
                 - set: { tool.pen.mode: "'taken'" }
-                - set: { tool.pen.press_x: "event.x" }
-                - set: { tool.pen.press_y: "event.y" }
                 - set: { tool.pen.placed: "false" }
               else:
                 # Normal anchor placement. Snapshot once per drag-start —
@@ -111,27 +137,53 @@ handlers:
                     - "doc.snapshot": {}
                 - "anchor.push":
                     buffer: "pen"
-                    x: "event.doc_x"
-                    y: "event.doc_y"
+                    x: "tool.pen.next_x"
+                    y: "tool.pen.next_y"
+                - set: { tool.pen.last_x: "tool.pen.next_x" }
+                - set: { tool.pen.last_y: "tool.pen.next_y" }
+                - set: { tool.pen.press_x: "event.doc_x" }
+                - set: { tool.pen.press_y: "event.doc_y" }
                 - set: { tool.pen.mode: "'dragging'" }
                 - set: { tool.pen.placed: "true" }
       else:
         - open_dialog: { id: drawing_refused_notice }
 
   on_mousemove:
-    - set: { tool.pen.mouse_x: "event.doc_x" }
-    - set: { tool.pen.mouse_y: "event.doc_y" }
+    - set:
+        tool.pen.next_x: >-
+          if event.modifiers.shift and anchor_buffer_length('pen') > 0
+          then tool.pen.last_x + hold_45_x(event.doc_x - tool.pen.last_x, event.doc_y - tool.pen.last_y)
+          else event.doc_x
+    - set:
+        tool.pen.next_y: >-
+          if event.modifiers.shift and anchor_buffer_length('pen') > 0
+          then tool.pen.last_y + hold_45_y(event.doc_x - tool.pen.last_x, event.doc_y - tool.pen.last_y)
+          else event.doc_y
+    - set: { tool.pen.would_take: "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)" }
+    # The preview runs to where a press would put the anchor. Near the first
+    # anchor, where a press closes the path, and near what it would take hold
+    # of, the pointer itself counts.
+    - set: { tool.pen.mouse_x: "if tool.pen.would_take or anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_x else tool.pen.next_x" }
+    - set: { tool.pen.mouse_y: "if tool.pen.would_take or anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_y else tool.pen.next_y" }
     - if: "tool.pen.mode == 'dragging'"
       then:
+        # The handle is as far from the anchor as the pointer is from the
+        # press; SHIFT holds it to steps of 45 degrees.
         # Drag the last anchor's out-handle (mirrors in-handle via
         # set_last_out_handle in anchor_buffers.rs).
         - "anchor.set_last_out":
             buffer: "pen"
-            hx: "event.doc_x"
-            hy: "event.doc_y"
+            hx: >-
+              if event.modifiers.shift
+              then tool.pen.last_x + hold_45_x(event.doc_x - tool.pen.press_x, event.doc_y - tool.pen.press_y)
+              else event.doc_x + (tool.pen.last_x - tool.pen.press_x)
+            hy: >-
+              if event.modifiers.shift
+              then tool.pen.last_y + hold_45_y(event.doc_x - tool.pen.press_x, event.doc_y - tool.pen.press_y)
+              else event.doc_y + (tool.pen.last_y - tool.pen.press_y)
     # A press that only wavers, as the second of a double click does, moves
     # nothing.
-    - if: "tool.pen.mode == 'taken' and hypot(event.x - tool.pen.press_x, event.y - tool.pen.press_y) > 3"
+    - if: "tool.pen.mode == 'taken' and hypot(event.doc_x - tool.pen.press_x, event.doc_y - tool.pen.press_y) * active_document.zoom_level > 3"
       then:
         - set: { tool.pen.mode: "'moving'" }
     - if: "tool.pen.mode == 'moving'"
@@ -140,6 +192,7 @@ handlers:
             buffer: "pen"
             x: "event.doc_x"
             y: "event.doc_y"
+            shift: "event.modifiers.shift"
 
   on_mouseup:
     # End of click-drag; remain in "placing" so the next click adds
@@ -190,7 +243,7 @@ overlay:
     close_radius: "8"
     # A handle or an anchor this near is what a press would take: it gets a
     # ring, and no next curve is shown.
-    take_radius: "8"
+    take_radius: "if tool.pen.would_take then 8 else 0"
     # Preview curve from last anchor to cursor only renders when
     # placing (not actively dragging a handle).
     placing: "tool.pen.mode == 'placing'"

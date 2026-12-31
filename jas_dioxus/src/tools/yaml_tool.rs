@@ -38,6 +38,10 @@ pub struct ToolSpec {
     /// behavior). A YAML tool reports every key handled, so without the
     /// list no route could tell which keys it means.
     pub claims_keys: Vec<String>,
+    /// Shift or Alt pressed or let go while the pointer rests runs the last
+    /// move again with the keys as they are now (`follows_modifiers:`, see
+    /// [`CanvasTool::move_to_repeat`]).
+    pub follows_modifiers: bool,
     /// Initial values for `$tool.<id>.<var>` state, keyed by variable
     /// name. Applied via [`StateStore::init_tool`] when a YamlTool is
     /// registered; handlers read and write them via scope-routed `set:`
@@ -91,6 +95,7 @@ impl ToolSpec {
             .and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect())
             .unwrap_or_default();
+        let follows_modifiers = spec.get("follows_modifiers").and_then(|v| v.as_bool()).unwrap_or(false);
         let state_defaults = parse_state_defaults(spec.get("state"));
         let handlers = parse_handlers(spec.get("handlers"));
         let overlay = parse_overlay(spec.get("overlay"));
@@ -100,6 +105,7 @@ impl ToolSpec {
             menu_label,
             shortcut,
             claims_keys,
+            follows_modifiers,
             state_defaults,
             handlers,
             overlay,
@@ -202,6 +208,9 @@ pub struct YamlTool {
     /// kept beside the store for the same reason: a handler reads it through
     /// the store, and an overlay drawn since the last event reads it here.
     app_state: std::cell::RefCell<serde_json::Map<String, serde_json::Value>>,
+    /// The last pointer event since the tool was taken: x, y, Shift, Alt, and
+    /// whether the button is down. What [`CanvasTool::move_to_repeat`] repeats.
+    last_pointer: Option<(f64, f64, bool, bool, bool)>,
 }
 
 impl YamlTool {
@@ -210,7 +219,7 @@ impl YamlTool {
     pub fn new(spec: ToolSpec) -> Self {
         let mut store = StateStore::new();
         store.init_tool(&spec.id, spec.state_defaults.clone());
-        Self { spec, store, document_facts: Default::default(), app_state: Default::default() }
+        Self { spec, store, document_facts: Default::default(), app_state: Default::default(), last_pointer: None }
     }
 
     /// Build directly from raw workspace spec JSON. Returns `None` when
@@ -473,6 +482,7 @@ impl CanvasTool for YamlTool {
         shift: bool,
         alt: bool,
     ) {
+        self.last_pointer = Some((x, y, shift, alt, true));
         model.begin_gesture();
         let payload = Self::pointer_event_payload("mousedown", x, y, shift, alt, model);
         self.dispatch("on_mousedown", payload, model);
@@ -487,6 +497,7 @@ impl CanvasTool for YamlTool {
         alt: bool,
         dragging: bool,
     ) {
+        self.last_pointer = Some((x, y, shift, alt, dragging));
         let mut payload = Self::pointer_event_payload("mousemove", x, y, shift, alt, model);
         // `dragging` is Rust-specific (Flask doesn't emit it), kept as
         // an extra scope field so YAML authors can opt into it.
@@ -507,12 +518,14 @@ impl CanvasTool for YamlTool {
         shift: bool,
         alt: bool,
     ) {
+        self.last_pointer = Some((x, y, shift, alt, false));
         let payload = Self::pointer_event_payload("mouseup", x, y, shift, alt, model);
         self.dispatch("on_mouseup", payload, model);
         model.end_gesture();
     }
 
     fn activate(&mut self, model: &mut Model) {
+        self.last_pointer = None;
         // Reset tool-local state to declared defaults, then fire on_enter.
         self.store
             .init_tool(&self.spec.id, self.spec.state_defaults.clone());
@@ -571,6 +584,11 @@ impl CanvasTool for YamlTool {
 
     fn set_document_facts(&self, facts: &serde_json::Value) {
         *self.document_facts.borrow_mut() = facts.as_object().cloned().unwrap_or_default();
+    }
+
+    fn move_to_repeat(&self, shift: bool, alt: bool) -> Option<(f64, f64, bool)> {
+        let (x, y, had_shift, had_alt, dragging) = self.last_pointer?;
+        (self.spec.follows_modifiers && (shift, alt) != (had_shift, had_alt)).then_some((x, y, dragging))
     }
 
     fn claims_key(&self, key: &str) -> bool {
@@ -2722,6 +2740,35 @@ mod tests {
                 ]
             }
         })
+    }
+
+    /// Shift or Alt while the pointer rests: the last move comes again, with
+    /// the button as it was, once for each change of the keys.
+    #[test]
+    fn a_tool_that_follows_the_keys_gets_its_last_move_again() {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let tool_of = |id: &str| YamlTool::from_workspace_tool(&ws.data()["tools"][id]).unwrap();
+        let mut tool = tool_of("line");
+        let mut model = Model::default();
+        tool.activate(&mut model);
+        assert_eq!(tool.move_to_repeat(true, false), None, "no pointer yet");
+        tool.on_move(&mut model, 5.0, 6.0, false, false, false);
+        assert_eq!(tool.move_to_repeat(true, false), Some((5.0, 6.0, false)));
+        assert_eq!(tool.move_to_repeat(false, false), None, "the same keys");
+        tool.on_press(&mut model, 10.0, 20.0, false, false);
+        tool.on_move(&mut model, 110.0, 50.0, false, false, true);
+        assert_eq!(tool.move_to_repeat(false, true), Some((110.0, 50.0, true)));
+        tool.on_move(&mut model, 110.0, 50.0, true, false, true);
+        assert_eq!(tool.move_to_repeat(true, false), None, "a held key says itself again");
+        assert_eq!(tool.move_to_repeat(false, false), Some((110.0, 50.0, true)), "Shift let go");
+        tool.on_release(&mut model, 110.0, 50.0, true, false);
+        assert_eq!(tool.move_to_repeat(false, false), Some((110.0, 50.0, false)), "the button is up");
+        tool.activate(&mut model);
+        assert_eq!(tool.move_to_repeat(true, false), None, "taken anew");
+        // The Pencil does not ask for it.
+        let mut other = tool_of("pencil");
+        other.on_move(&mut model, 5.0, 6.0, false, false, false);
+        assert_eq!(other.move_to_repeat(true, true), None);
     }
 
     #[test]

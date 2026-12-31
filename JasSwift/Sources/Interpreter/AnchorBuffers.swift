@@ -12,7 +12,7 @@
 //   effect  anchor.pop:           { buffer }
 //   effect  anchor.clear:         { buffer }
 //   effect  anchor.take:          { buffer, x, y, radius } -> holds what is there
-//   effect  anchor.move_taken:    { buffer, x, y } -> it follows the pointer
+//   effect  anchor.move_taken:    { buffer, x, y, shift } -> it follows the pointer
 //   primitive anchor_buffer_length("<name>") -> number
 //   primitive anchor_buffer_close_hit("<name>", x, y, r) -> bool
 //   primitive anchor_buffer_hit("<name>", x, y, r) -> bool
@@ -125,13 +125,26 @@ func anchorBuffersTake(_ name: String, _ x: Double, _ y: Double, _ radius: Doubl
 
 /// Move what is held as far as the pointer, now at `(x, y)`, is from the press.
 /// An anchor takes its handles along. A handle turns the one opposite, which
-/// keeps its own length, as in a finished path. Twin of Rust `move_taken`.
-func anchorBuffersMoveTaken(_ name: String, _ x: Double, _ y: Double) {
+/// keeps its own length, as in a finished path. With `shift` an anchor's way,
+/// or a handle's place about its anchor, is held to steps of 45 degrees.
+/// Answers where the last anchor is now. Twin of Rust `move_taken`.
+@discardableResult
+func anchorBuffersMoveTaken(_ name: String, _ x: Double, _ y: Double, shift: Bool) -> (Double, Double)? {
     let store = _anchorBufferStore()
     guard let t = store[_takenKey(name)] as? TakenPart,
-          var buf = store[name] as? [PenAnchor], buf.indices.contains(t.index) else { return }
-    let dx = x - t.x, dy = y - t.y
+          var buf = store[name] as? [PenAnchor], buf.indices.contains(t.index) else { return nil }
     var a = t.from
+    // Where the held part stands about the point that Shift holds it to.
+    let (ox, oy) = switch t.part {
+    case .anchor: (0.0, 0.0)
+    case .handleOut: (a.hxOut - a.x, a.hyOut - a.y)
+    case .handleIn: (a.hxIn - a.x, a.hyIn - a.y)
+    }
+    var dx = x - t.x, dy = y - t.y
+    if shift {
+        let held = hold45(ox + dx, oy + dy)
+        (dx, dy) = (held.0 - ox, held.1 - oy)
+    }
     switch t.part {
     case .anchor:
         a.x += dx; a.y += dy
@@ -148,6 +161,7 @@ func anchorBuffersMoveTaken(_ name: String, _ x: Double, _ y: Double) {
     }
     buf[t.index] = a
     store[name] = buf
+    return buf.last.map { ($0.x, $0.y) }
 }
 
 func anchorBuffersLength(_ name: String) -> Int {

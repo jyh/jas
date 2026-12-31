@@ -490,9 +490,11 @@ fn alt_resizes_an_artboard_by_its_middle_at_the_key() {
     t.on_move(&mut m, 590.0, 430.0, false, false, true);
     let side = |m: &Model| (m.document().artboards[0].x, m.document().artboards[0].width);
     assert_eq!(side(&m), (100.0, 220.0));
-    t.on_key_event(&mut m, "Alt", crate::tools::tool::KeyMods { alt: true, ..Default::default() });
+    let (x, y, dragging) = t.move_to_repeat(false, true).expect("the tool follows the keys");
+    t.on_move(&mut m, x, y, false, true, dragging);
     assert_eq!(side(&m), (80.0, 240.0), "the middle stays");
-    t.on_key_up(&mut m, "Alt");
+    let (x, y, dragging) = t.move_to_repeat(false, false).unwrap();
+    t.on_move(&mut m, x, y, false, false, dragging);
     assert_eq!(side(&m), (100.0, 220.0), "the left side stays");
     t.on_release(&mut m, 590.0, 430.0, false, false);
     assert_eq!(side(&m), (100.0, 220.0));

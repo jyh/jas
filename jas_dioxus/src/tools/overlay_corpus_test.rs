@@ -119,12 +119,8 @@ fn tool_overlay_corpus() {
         for e in case["events"].as_array().unwrap() {
             let flag = |k: &str| e.get(k).and_then(Value::as_bool).unwrap_or(false);
             if e["kind"] == "modifier" {
-                let (key, down) = (e["key"].as_str().unwrap(), e["down"].as_bool().unwrap());
-                if down {
-                    tool.on_key_event(&mut model, key, KeyMods { alt: key == "Alt", shift: key == "Shift", ..Default::default() });
-                } else {
-                    tool.on_key_up(&mut model, key);
-                }
+                let (x, y, dragging) = tool.move_to_repeat(flag("shift"), flag("alt")).expect("a move to run again");
+                tool.on_move(&mut model, x, y, flag("shift"), flag("alt"), dragging);
                 continue;
             }
             let (x, y) = (e["x"].as_f64().unwrap(), e["y"].as_f64().unwrap());

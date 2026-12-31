@@ -26,7 +26,7 @@ This holds for the rectangle, rounded rectangle, ellipse, polygon, star, line, p
 
 **Breaking off.** Escape during the drag, or taking another tool, makes nothing (the pen is the exception). Enter does the same as Escape.
 
-**Alt** has no effect on the shape tools, the pen and the pencil.
+**Shift and Alt.** TOOLS.md, *Shift and Alt in a drag*, has the rule for the steps of 45° and the table of what the keys do in which tool. **Alt held at the release draws a shape from its middle:** the press is the middle, and the shape reaches as far on the other side as it does to the pointer. Shift has done its work before that. **How far a drag must go is measured from the press, not on the doubled shape,** so a click with Alt makes nothing either. Alt has no effect on the pen and the pencil.
 
 ## Rectangle, ellipse, rounded rectangle
 
@@ -38,11 +38,13 @@ An element is made only when the box is **more than 1 px wide and more than 1 px
 
 *Example.* Rectangle, press 50, 50, release 20, 60 with Shift: x 20, y 50, 30 by 30.
 
-**Rounded rectangle:** as the rectangle, with Shift too, but `rx` and `ry` are 10, also when the box is smaller than that.
+**Alt** makes P the middle: the box is twice as wide and twice as high as the one from P to Q, and with Shift a square whose half side is s. *Example.* Press 100, 80, release 140, 100: x 60, y 60, 80 by 40. With Shift too: x 60, y 40, 80 by 80.
+
+**Rounded rectangle:** as the rectangle, with Shift and Alt too, but `rx` and `ry` are 10, also when the box is smaller than that.
 
 ## Polygon
 
-Five corners, element type `polygon`. The drag must be longer than 2 px (√(dx²+dy²) > 2). Shift has no effect. **The drag is the first side**, not the radius:
+Five corners, element type `polygon`. The drag must be longer than 2 px (√(dx²+dy²) > 2). **The drag is the first side**, not the radius:
 
 - s = |PQ|, d = s / (2·tan 36°), r = s / (2·sin 36°);
 - centre c = ( (Px+Qx)/2 − d·(Qy−Py)/s, (Py+Qy)/2 + d·(Qx−Px)/s );
@@ -51,9 +53,11 @@ Five corners, element type `polygon`. The drag must be longer than 2 px (√(dx�
 
 The first corner is P, the second Q. A drag to the right makes a polygon that hangs below it. *Example.* 0, 0 to 40, 0: the corners 0,0 – 40,0 – 52.36068,38.042261 – 20,61.553671 – −12.36068,38.042261.
 
+**Shift** holds this side to steps of 45° about P. **With Alt** P is the middle and Q the first corner: r = |PQ|, θ₀ is the direction from P to Q, and corner k is as above about c = P. With both, Q is held about P first; so a drag straight up makes a pentagon that stands upright. *Example.* 100, 80 to 100, 40 with Alt begins 100,40 – 138.042261,67.63932 – 123.51141,112.36068.
+
 ## Star
 
-Element type `polygon` with ten points. The box of the drag must be more than 1 px wide and high. Shift has no effect. With c the box's middle and rx, ry half its width and height, point k (0 … 9) lies at the angle −90° + 36°·k:
+Element type `polygon` with ten points. The box of the drag must be more than 1 px wide and high. Shift has no effect: a star always stands upright. With Alt the box has its middle at the press, as that of a rectangle. With c the box's middle and rx, ry half its width and height, point k (0 … 9) lies at the angle −90° + 36°·k:
 
 (cx + f·rx·cos, cy + f·ry·sin), with f = 1 for even k and f = 0.4 for odd k.
 
@@ -61,7 +65,7 @@ The first point is the one at the top. *Example.* 0, 0 to 100, 50 begins 50,0 �
 
 ## Line
 
-From P to Q, element type `line`, when the drag is longer than 2 px. Shift has no effect: there is no holding to 45°.
+From P to Q, element type `line`, when the drag is longer than 2 px. **Shift** holds Q to steps of 45° about P. **Alt** makes P the middle: the line runs from 2P − Q to Q. *Example.* Press 10, 20, release 110, 50 with Shift: to 110, 20. Release 110, 70 with Shift: to 85, 95.
 
 ## Pen
 
@@ -75,13 +79,14 @@ A press places an **anchor** at the pointer, in pt, or takes hold of one that wa
 | press within 8 px of the first anchor (≤ 8), with two or more anchors placed | the path is closed and finished. A drag after this press does nothing |
 | else, press within 8 px of a handle or an anchor placed earlier (≤ 8) | no new anchor: that one is held |
 | move by more than 3 px with it held | it moves with the pointer, by as much as the pointer has gone since the press; from then on every move counts, also one back to the press |
-| double click | if its second press placed an anchor, which happens only when the pointer went further than 8 px between the two, that anchor is dropped; then the path is finished open if two or more are left, else thrown away |
+| double click | if its second press placed an anchor, which happens only when nothing placed earlier is within 8 px of it, that anchor is dropped; then the path is finished open if two or more are left, else thrown away |
 | Escape, Enter | finished open with two or more anchors, else thrown away |
 | another tool | the same |
 
 **What is held.** Of all handles and anchors within reach the nearest; of equally near ones a handle before an anchor, and the one placed later before the earlier; of one anchor the outgoing handle before the incoming. A handle within 0.01 of its anchor is none.
 - An anchor takes both its handles along.
 - A handle turns the one opposite: it stays on the line through the anchor, on the other side, and keeps its own length, as in a finished path (DOCUMENT.md).
+- **Shift** holds the way of an anchor to steps of 45°, and a handle to steps of 45° about its anchor. A later anchor placed with Shift is held about the last one where it is now.
 - So two anchors nearer than 8 px to each other cannot be placed; nearer ones come by a drag, or at a greater zoom.
 
 *Example.* The anchor 100, 100 has its handles at 150, 100 and 50, 100. The first is pressed and dragged to 100, 130: the handles are at 100, 130 and 100, 50.
@@ -93,8 +98,10 @@ A press places an **anchor** at the pointer, in pt, or takes hold of one that wa
 *Example.* Press 0, 0, drag to 20, 0; click 100, 0; press 100, 80, drag to 80, 80; click 5, 5. Written as x1 y1, x2 y2, x y:
 `M 0 0  C 20 0, 100 0, 100 0  C 100 0, 120 80, 100 80  C 80 80, −20 0, 0 0  Z`.
 
+- **Shift at the press** holds the new anchor to steps of 45° about the anchor before it. The path closes when either the pointer or the held place is within 8 px of the first anchor; the closing side then ends on that anchor, whatever its angle. The dashed line that shows the next side is held too.
+- **Shift while a handle is pulled** holds the handle about its anchor. The anchor may stand beside the pointer when it was held itself, so the handle is as far from the anchor as the pointer is from its press. Shift let go after the press frees the handle, and the anchor stays. *Example.* The anchor before is 10, 10; pressed at 90, 20 with Shift: the anchor is 90, 10. Pulled to 120, 24, still with Shift: the handle goes to 120, 10, without it to 120, 14.
 - Each finished path is one step. A person can draw path after path; the old selection stays until the first new path is finished, and then that path is selected.
-- **The pen never continues or changes a path that is there**, and Shift does nothing. A press on another path's anchor starts a new path.
+- **The pen never continues or changes a path that is there.** A press on another path's anchor starts a new path.
 - The path gets fill and stroke of the paint for new elements, also when it is open.
 
 ## Pencil
@@ -134,7 +141,7 @@ e is compared with a squared distance: an error of 4 allows 2 pt.
 
 ## Paintbrush
 
-It takes its points as the pencil does, the repeated last one included, and fits them with an e that comes from the option Fidelity f: **0.5 for f = 1, else 2.5·(f − 1)**. The usual 3 gives 5.
+It takes its points as the pencil does, the repeated last one included, but a move that goes nowhere adds none, and fits them with an e that comes from the option Fidelity f: **0.5 for f = 1, else 2.5·(f − 1)**. The usual 3 gives 5.
 
 **Its paint is not that of the other tools:**
 
@@ -181,9 +188,7 @@ A new piece begins at every `M`, and at whatever command follows a `Z` without a
 
 It paints an area, not a stroke: a filled path marked with `tool_origin` `blob_brush`.
 
-**The mark can be taken off.** It decides which paths later strokes join and the eraser reaches, so a person must have a way to take it away; the path is then like any other. Where that command stands is not decided. The ruling thinks of the Object menu or the Layers panel.
-
-> **Not so yet (ruled 2026-07-27).** No menu, panel or tool takes the mark off.
+**The mark stays.** It decides which paths later strokes join and the eraser reaches. No menu, panel or tool takes it off.
 
 **The tip** is an oval: `blob_brush_size` (10 pt at first), `blob_brush_angle` (0°) and `blob_brush_roundness` (100 %). It is a ring of 16 points; with rx = size/2 and ry = size·roundness/200, point i is for φ = 22.5°·i
 
@@ -326,6 +331,8 @@ When a corner becomes smooth:
 - where a bare `Z` leads back to the start, a `C` for that side is put in before the `Z`, with its first handle on the last anchor. For the last anchor before a bare `Z` no such curve is made: it gets only the incoming handle;
 - a `Q` beside the corner stays as it is, and the corner gets no handle on that side.
 
+**Shift at the release** holds the handle to steps of 45° about its anchor, on the page: a handle that was taken as in the Partial Selection tool (TOOLS.md), one pulled out of an anchor with the pointer h itself held about a.
+
 Escape or another tool before the release: the path is again what it was at the press, and there is no step. The selection stays.
 
 *Examples.* `M 0 0 L 100 0 L 100 100`, from 100, 0 to 130, 10: `C 0 0, 70 −10, 100 0 C 130 10, 100 100, 100 100`. The closed square of 100, from 0, 0 to 10, −10: `M 0 0 C 10 −10, 100 0, 100 0 L 100 100 L 0 100 C 0 100, −10 10, 0 0 Z`.
@@ -341,7 +348,7 @@ The points of a drag and the pen's anchors are held in named buffers, which are 
 | `anchor.set_last_out {buffer, hx, hy}` | the last anchor's outgoing handle there, its incoming one opposite |
 | `anchor_buffer_close_hit(name, x, y, r)` | true with two or more anchors and x, y at most r from the first |
 | `anchor_buffer_hit(name, x, y, r)` | true with a handle or an anchor at most r from x, y |
-| `anchor.take {buffer, x, y, radius}`, `anchor.move_taken {buffer, x, y}` | what is there is held (*Pen*, *What is held*); it moves by as much as x, y is from there |
+| `anchor.take {buffer, x, y, radius}`, `anchor.move_taken {buffer, x, y, shift}` | what is there is held (*Pen*, *What is held*); it moves by as much as x, y is from there, and the place of the last anchor goes into `last_x`, `last_y` of the tool that the buffer is named for |
 | `doc.add_path_from_buffer` | fits the points: `fit_error` (4 if missing), `close`, `keep_selected` (only false leaves the selection as it was); nothing with fewer than two points. Only when `stroke_brush` is given at all, even null, does the stroke follow the paintbrush's rules |
 
 ## Recognising shapes

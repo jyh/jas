@@ -4838,14 +4838,18 @@ class CanvasNSView: NSView {
 
     override func flagsChanged(with event: NSEvent) {
         super.flagsChanged(with: event)
-        let flags = event.modifierFlags
-        // The key itself, also in the middle of a drag, so that what it changes
-        // in the picture is seen before the pointer moves again.
-        if let ctx = toolContext, let (key, down) = modifierKeyChange(keyCode: event.keyCode, flags: flags) {
+        // A tool that asks for it (`follows_modifiers`) gets its last move again
+        // with the new keys, also in the middle of a drag, so that a line snaps
+        // to its step when Shift goes down.
+        if let ctx = toolContext,
+           let again = activeTool.moveToRepeat(shift: event.modifierFlags.contains(.shift),
+                                               alt: event.modifierFlags.contains(.option)) {
             activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
-            activeTool.onModifierKey(ctx, key, down: down, KeyMods(
-                shift: flags.contains(.shift), ctrl: flags.contains(.control),
-                alt: flags.contains(.option), cmd: flags.contains(.command)))
+            activeTool.onMove(ctx, x: again.x, y: again.y,
+                              shift: event.modifierFlags.contains(.shift),
+                              alt: event.modifierFlags.contains(.option), dragging: again.dragging)
+            refreshCursorIfNeeded()
+            return
         }
         guard let ctx = toolContext, !isPointerDragging,
               let pt = lastMouseLocationInView, bounds.contains(pt) else {
@@ -4863,9 +4867,11 @@ class CanvasNSView: NSView {
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
         lastMouseLocationInView = pt
+        // Shift counts without the button too: the Pen's next line follows it.
+        let shift = event.modifierFlags.contains(.shift)
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
-        activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: false, alt: alt, dragging: false)
+        activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: false)
         if activeTool.isEditing() {
             window?.invalidateCursorRects(for: self)
         } else {

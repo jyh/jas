@@ -58,6 +58,10 @@ tool_options_action: "fit_all_artboards"
 # delete_selection itself.
 claims_keys: [Delete, Backspace]
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"
@@ -277,21 +281,6 @@ handlers:
             params: { artboard_id: "tool.artboard.hit_artboard_id" }
 
   on_keydown:
-    # Alt changes the picture as soon as the key goes down or up: the cursor,
-    # and a drag of a handle, which it makes go by the middle.
-    - if: "event.key == 'Alt'"
-      then:
-        - set: { tool.artboard.alt_held: "true" }
-        - if: "tool.artboard.mode == 'resizing' && tool.artboard.moved"
-          then:
-            - "doc.artboard.resize_apply":
-                handle_pos: "tool.artboard.hit_handle_pos"
-                press_x:    "tool.artboard.doc_press_x"
-                press_y:    "tool.artboard.doc_press_y"
-                cursor_x:   "(tool.artboard.cursor_x - active_document.view_offset_x) / active_document.zoom_level"
-                cursor_y:   "(tool.artboard.cursor_y - active_document.view_offset_y) / active_document.zoom_level"
-                shift_held: "tool.artboard.shift_held"
-                alt_held:   "tool.artboard.alt_held"
     # Escape cancels any in-progress drag: the document goes back to what it
     # was before it, a duplicate's copy included, and no undo step is left
     # (a live drag takes none; the commit does).
@@ -315,21 +304,6 @@ handlers:
           else:
             - dispatch:
                 action: delete_selection
-
-  on_keyup:
-    - if: "event.key == 'Alt'"
-      then:
-        - set: { tool.artboard.alt_held: "false" }
-        - if: "tool.artboard.mode == 'resizing' && tool.artboard.moved"
-          then:
-            - "doc.artboard.resize_apply":
-                handle_pos: "tool.artboard.hit_handle_pos"
-                press_x:    "tool.artboard.doc_press_x"
-                press_y:    "tool.artboard.doc_press_y"
-                cursor_x:   "(tool.artboard.cursor_x - active_document.view_offset_x) / active_document.zoom_level"
-                cursor_y:   "(tool.artboard.cursor_y - active_document.view_offset_y) / active_document.zoom_level"
-                shift_held: "tool.artboard.shift_held"
-                alt_held:   "tool.artboard.alt_held"
 
 # Overlays composed as a list:
 #   1. artboard_resize_handles — 8 handles on the panel-selected

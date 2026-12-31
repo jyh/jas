@@ -734,6 +734,70 @@ tests:
     type: number
     note: "underflow: the naive intermediates 9e-400/16e-400 are 0, so the result is 0"
 
+  # hold_45_x and hold_45_y: what Shift does to a line, a move and a handle.
+  - expr: "hold_45_x(100, 30)"
+    expected: 100
+    type: number
+    note: "below 22.5 degrees the way is level and keeps its dx"
+
+  - expr: "hold_45_y(100, 30)"
+    expected: 0
+    type: number
+
+  - expr: "hold_45_x(100, 50)"
+    expected: 75
+    type: number
+    note: "above it the way slants: both parts are the mean"
+
+  - expr: "hold_45_y(100, 50)"
+    expected: 75
+    type: number
+
+  - expr: "hold_45_x(-100, 50)"
+    expected: -75
+    type: number
+    note: "each part keeps its sign"
+
+  - expr: "hold_45_y(-100, 50)"
+    expected: 75
+    type: number
+
+  - expr: "hold_45_x(30, -100)"
+    expected: 0
+    type: number
+    note: "upright"
+
+  - expr: "hold_45_y(30, -100)"
+    expected: -100
+    type: number
+
+  - expr: "hold_45_y(100, 100 * (sqrt(2) - 1))"
+    expected: 0
+    type: number
+    note: "exactly between two steps the level one wins"
+
+  - expr: "hold_45_x(100 * (sqrt(2) - 1), 100)"
+    expected: 0
+    type: number
+    note: "and the upright one"
+
+  - expr: "hold_45_x(0, 0)"
+    expected: 0
+    type: number
+
+  - expr: "hold_45_x(0.1, 0.01)"
+    expected: 0.1
+    type: number
+    note: "no bit is lost to a sine"
+
+  - expr: "hold_45_x(1)"
+    expected: null
+    type: "null"
+
+  - expr: "hold_45_y('a', 1)"
+    expected: null
+    type: "null"
+
   - expr: "sqrt(16)"
     expected: 4
     type: number

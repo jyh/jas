@@ -88,6 +88,10 @@ struct ToolSpec {
     /// (`claims_keys:`), because the handler owns their fall-through (the
     /// Artboard tool's Delete). Rust `ToolSpec::claims_keys`.
     let claimsKeys: [String]
+    /// Shift or Alt pressed or let go while the pointer rests runs the last
+    /// move again with the keys as they are now (`follows_modifiers:`, see
+    /// `CanvasTool.moveToRepeat`). Rust `ToolSpec::follows_modifiers`.
+    let followsModifiers: Bool
     /// Initial values for `$tool.<id>.<var>` state.
     let stateDefaults: [String: Any]
     /// Event handlers keyed by event name (on_mousedown, on_mousemove,
@@ -110,6 +114,7 @@ struct ToolSpec {
             menuLabel: spec["menu_label"] as? String,
             shortcut: spec["shortcut"] as? String,
             claimsKeys: (spec["claims_keys"] as? [Any])?.compactMap { $0 as? String } ?? [],
+            followsModifiers: spec["follows_modifiers"] as? Bool ?? false,
             stateDefaults: parseStateDefaults(spec["state"]),
             handlers: parseHandlers(spec["handlers"]),
             overlay: parseOverlay(spec["overlay"])
@@ -272,6 +277,16 @@ final class YamlTool: CanvasTool {
     /// Document facts the host knows and this tool's store does not, merged
     /// into every dispatch's `active_document` (Rust `document_facts`).
     private var documentFacts: [String: Any] = [:]
+
+    /// The last pointer event since the tool was taken, and whether the button
+    /// is down. What `moveToRepeat` repeats.
+    private var lastPointer: (x: Double, y: Double, shift: Bool, alt: Bool, dragging: Bool)?
+
+    func moveToRepeat(shift: Bool, alt: Bool) -> (x: Double, y: Double, dragging: Bool)? {
+        guard spec.followsModifiers, let last = lastPointer,
+              (shift, alt) != (last.shift, last.alt) else { return nil }
+        return (last.x, last.y, last.dragging)
+    }
 
     func claimsKey(_ key: String) -> Bool { spec.claimsKeys.contains(key) }
 
@@ -495,6 +510,7 @@ final class YamlTool: CanvasTool {
     // MARK: - CanvasTool
 
     func onPress(_ ctx: ToolContext, x: Double, y: Double, shift: Bool, alt: Bool) {
+        lastPointer = (x, y, shift, alt, true)
         ctx.model.beginGesture()
         dispatch("on_mousedown",
                  payload: pointerPayload("mousedown", x: x, y: y,
@@ -505,6 +521,7 @@ final class YamlTool: CanvasTool {
     }
 
     func onMove(_ ctx: ToolContext, x: Double, y: Double, shift: Bool, alt: Bool, dragging: Bool) {
+        lastPointer = (x, y, shift, alt, dragging)
         dispatch("on_mousemove",
                  payload: pointerPayload("mousemove", x: x, y: y,
                                          shift: shift, alt: alt,
@@ -522,6 +539,7 @@ final class YamlTool: CanvasTool {
     }
 
     func onRelease(_ ctx: ToolContext, x: Double, y: Double, shift: Bool, alt: Bool) {
+        lastPointer = (x, y, shift, alt, false)
         dispatch("on_mouseup",
                  payload: pointerPayload("mouseup", x: x, y: y,
                                          shift: shift, alt: alt,
@@ -544,6 +562,7 @@ final class YamlTool: CanvasTool {
     }
 
     func activate(_ ctx: ToolContext) {
+        lastPointer = nil
         // Reset tool-local state to declared defaults, then fire on_enter.
         store.initTool(spec.id, defaults: spec.stateDefaults)
         dispatch("on_enter", payload: ["type": "enter"], model: ctx.model)
@@ -578,15 +597,6 @@ final class YamlTool: CanvasTool {
         dispatch("on_keydown", payload: payload, model: ctx.model)
         ctx.requestUpdate()
         return true
-    }
-
-    func onModifierKey(_ ctx: ToolContext, _ key: String, down: Bool, _ mods: KeyMods) {
-        if down {
-            _ = onKeyEvent(ctx, key, mods)
-        } else if !spec.handler("on_keyup").isEmpty {
-            dispatch("on_keyup", payload: ["type": "keyup", "key": key], model: ctx.model)
-            ctx.requestUpdate()
-        }
     }
 
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {

@@ -1,5 +1,5 @@
 {
-  "_doc": "What a tool draws over the drawing, after some events. The numbers are pixels of the canvas: [x, y, r] in `ink` means that something is drawn at most r away from x, y; in `clear`, that nothing is. The document's `events` are those of test_fixtures/gestures, and `modifier`: a bare Shift, Alt, Control or Meta that goes down or up.",
+  "_doc": "What a tool draws over the drawing, after some events. The numbers are pixels of the canvas: [x, y, r] in `ink` means that something is drawn at most r away from x, y; in `clear`, that nothing is. The document's `events` are those of test_fixtures/gestures, and `modifier`: Shift or Alt goes down or up while the pointer rests, and the last move runs again with the keys that are held then.",
   "cases": [
     {
       "_doc": "The handles of the first anchor are still seen when the second is placed, and the next curve goes to the pointer.",
@@ -754,8 +754,7 @@
         },
         {
           "kind": "modifier",
-          "key": "Alt",
-          "down": true
+          "alt": true
         }
       ],
       "ink": [
@@ -803,8 +802,7 @@
         },
         {
           "kind": "modifier",
-          "key": "Alt",
-          "down": false
+          "alt": false
         }
       ],
       "ink": [

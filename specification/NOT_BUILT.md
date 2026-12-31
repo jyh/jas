@@ -55,14 +55,11 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | No. | Wanted | Today | Asked in |
 |---|---|---|---|
 | 43 | **Scale, Rotate, Shear:** OK grey with nothing selected, and no reference point left behind | always live | SCALE_TOOL.md, ROTATE_TOOL.md, SHEAR_TOOL.md |
-| 44 | Alt at the end of the drag makes a copy | it does not | SCALE_TOOL.md |
 | 45 | A choice of nine places for the reference point | a click on the canvas | SCALE_TOOL.md |
 | 46 | Transform Again; Transform Each, every element about its own middle | none | SHEAR_TOOL.md, ROTATE_TOOL.md |
 | 47 | A box with handles round the selection, to scale and turn it | none | TRANSFORM_BOX.md, a sketch |
-| 48 | **Shapes:** Alt draws from the middle | Alt does nothing | RECT_TOOL.md, ELLIPSE_TOOL.md |
-| 49 | Shift holds a line, a segment of the pen and a move to steps of 45° | Shift does not | LINE_TOOL.md, PEN_TOOL.md, `TOOLS.md` at the root |
-| 50 | Shift keeps a polygon or a star upright; the arrow keys change its points while it is drawn | neither; five points each | POLYGON_TOOL.md, STAR_TOOL.md |
-| 51 | The radius of the rounded rectangle and the shape of the star can be set | they are fixed | RECT_TOOL.md, STAR_TOOL.md |
+| 50 | The arrow keys change the points of a polygon or a star while it is drawn | five points each | POLYGON_TOOL.md, STAR_TOOL.md |
+| 51 | **Shapes:** the radius of the rounded rectangle and the shape of the star can be set | they are fixed | RECT_TOOL.md, STAR_TOOL.md |
 | 52 | The line tool shows a dashed line while it is dragged | a solid one | LINE_TOOL.md |
 | 55 | **Paintbrush, Blob Brush:** the pressure, tilt and bearing of a stylus | these choices act like a fixed value | PAINTBRUSH_TOOL.md, BLOB_BRUSH_TOOL.md |
 | 58 | An eraser for elements of every kind | the Blob Brush erases only its own blobs, the Path Eraser cuts lines | BLOB_BRUSH_TOOL.md |

@@ -23807,6 +23807,7 @@
       "cursor": "crosshair",
       "menu_label": "Anchor Point Tool",
       "shortcut": "C",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -23830,6 +23831,30 @@
           "default": 0
         },
         "press_y": {
+          "default": 0
+        },
+        "handle_x": {
+          "default": 0
+        },
+        "handle_y": {
+          "default": 0
+        },
+        "anchor_x": {
+          "default": 0
+        },
+        "anchor_y": {
+          "default": 0
+        },
+        "to_x": {
+          "default": 0
+        },
+        "to_y": {
+          "default": 0
+        },
+        "from_x": {
+          "default": 0
+        },
+        "from_y": {
           "default": 0
         },
         "moved": {
@@ -23922,11 +23947,58 @@
                 ]
               },
               {
+                "set": {
+                  "tool.anchor_point.from_x": "tool.anchor_point.press_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.anchor_point.from_y": "tool.anchor_point.press_y"
+                }
+              },
+              {
+                "if": "tool.anchor_point.mode == 'pressed_handle'",
+                "then": [
+                  {
+                    "set": {
+                      "tool.anchor_point.to_x": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_x + tool.anchor_point.anchor_x - tool.anchor_point.handle_x\n     + hold_45_x(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.to_y": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_y + tool.anchor_point.anchor_y - tool.anchor_point.handle_y\n     + hold_45_y(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_y"
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "set": {
+                      "tool.anchor_point.to_x": "if event.modifiers.shift then tool.anchor_point.anchor_x + hold_45_x(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.to_y": "if event.modifiers.shift then tool.anchor_point.anchor_y + hold_45_y(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_y"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_x": "tool.anchor_point.press_x + tool.anchor_point.to_x - event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_y": "tool.anchor_point.press_y + tool.anchor_point.to_y - event.doc_y"
+                    }
+                  }
+                ]
+              },
+              {
                 "doc.path.commit_anchor_edit": {
-                  "origin_x": "tool.anchor_point.press_x",
-                  "origin_y": "tool.anchor_point.press_y",
-                  "target_x": "event.doc_x",
-                  "target_y": "event.doc_y"
+                  "origin_x": "tool.anchor_point.from_x",
+                  "origin_y": "tool.anchor_point.from_y",
+                  "target_x": "tool.anchor_point.to_x",
+                  "target_y": "tool.anchor_point.to_y"
                 }
               }
             ]
@@ -23948,11 +24020,58 @@
                 ]
               },
               {
+                "set": {
+                  "tool.anchor_point.from_x": "tool.anchor_point.press_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.anchor_point.from_y": "tool.anchor_point.press_y"
+                }
+              },
+              {
+                "if": "tool.anchor_point.mode == 'pressed_handle'",
+                "then": [
+                  {
+                    "set": {
+                      "tool.anchor_point.to_x": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_x + tool.anchor_point.anchor_x - tool.anchor_point.handle_x\n     + hold_45_x(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.to_y": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_y + tool.anchor_point.anchor_y - tool.anchor_point.handle_y\n     + hold_45_y(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_y"
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "set": {
+                      "tool.anchor_point.to_x": "if event.modifiers.shift then tool.anchor_point.anchor_x + hold_45_x(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.to_y": "if event.modifiers.shift then tool.anchor_point.anchor_y + hold_45_y(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_y"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_x": "tool.anchor_point.press_x + tool.anchor_point.to_x - event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_y": "tool.anchor_point.press_y + tool.anchor_point.to_y - event.doc_y"
+                    }
+                  }
+                ]
+              },
+              {
                 "doc.path.commit_anchor_edit": {
-                  "origin_x": "tool.anchor_point.press_x",
-                  "origin_y": "tool.anchor_point.press_y",
-                  "target_x": "event.doc_x",
-                  "target_y": "event.doc_y"
+                  "origin_x": "tool.anchor_point.from_x",
+                  "origin_y": "tool.anchor_point.from_y",
+                  "target_x": "tool.anchor_point.to_x",
+                  "target_y": "tool.anchor_point.to_y"
                 }
               }
             ]
@@ -24014,6 +24133,7 @@
         "Delete",
         "Backspace"
       ],
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -24392,32 +24512,6 @@
         ],
         "on_keydown": [
           {
-            "if": "event.key == 'Alt'",
-            "then": [
-              {
-                "set": {
-                  "tool.artboard.alt_held": "true"
-                }
-              },
-              {
-                "if": "tool.artboard.mode == 'resizing' && tool.artboard.moved",
-                "then": [
-                  {
-                    "doc.artboard.resize_apply": {
-                      "handle_pos": "tool.artboard.hit_handle_pos",
-                      "press_x": "tool.artboard.doc_press_x",
-                      "press_y": "tool.artboard.doc_press_y",
-                      "cursor_x": "(tool.artboard.cursor_x - active_document.view_offset_x) / active_document.zoom_level",
-                      "cursor_y": "(tool.artboard.cursor_y - active_document.view_offset_y) / active_document.zoom_level",
-                      "shift_held": "tool.artboard.shift_held",
-                      "alt_held": "tool.artboard.alt_held"
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
             "if": "event.key == 'Escape' && tool.artboard.mode != 'idle' && tool.artboard.moved",
             "then": [
               {
@@ -24452,34 +24546,6 @@
                   {
                     "dispatch": {
                       "action": "delete_selection"
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ],
-        "on_keyup": [
-          {
-            "if": "event.key == 'Alt'",
-            "then": [
-              {
-                "set": {
-                  "tool.artboard.alt_held": "false"
-                }
-              },
-              {
-                "if": "tool.artboard.mode == 'resizing' && tool.artboard.moved",
-                "then": [
-                  {
-                    "doc.artboard.resize_apply": {
-                      "handle_pos": "tool.artboard.hit_handle_pos",
-                      "press_x": "tool.artboard.doc_press_x",
-                      "press_y": "tool.artboard.doc_press_y",
-                      "cursor_x": "(tool.artboard.cursor_x - active_document.view_offset_x) / active_document.zoom_level",
-                      "cursor_y": "(tool.artboard.cursor_y - active_document.view_offset_y) / active_document.zoom_level",
-                      "shift_held": "tool.artboard.shift_held",
-                      "alt_held": "tool.artboard.alt_held"
                     }
                   }
                 ]
@@ -24776,6 +24842,7 @@
       "cursor": "crosshair",
       "menu_label": "Ellipse Tool",
       "shortcut": "L",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -24812,6 +24879,12 @@
           "default": 0
         },
         "doc_h": {
+          "default": 0
+        },
+        "from_x": {
+          "default": 0
+        },
+        "from_y": {
           "default": 0
         }
       },
@@ -24861,6 +24934,16 @@
               },
               {
                 "set": {
+                  "tool.ellipse.from_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.from_y": "event.y"
+                }
+              },
+              {
+                "set": {
                   "tool.ellipse.doc_start_x": "event.doc_x"
                 }
               },
@@ -24891,6 +24974,16 @@
               {
                 "set": {
                   "tool.ellipse.cur_y": "if event.modifiers.shift then tool.ellipse.start_y + (if event.y >= tool.ellipse.start_y\n     then max(abs(event.x - tool.ellipse.start_x), abs(event.y - tool.ellipse.start_y))\n     else 0 - max(abs(event.x - tool.ellipse.start_x), abs(event.y - tool.ellipse.start_y)))\nelse event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.from_x": "if event.modifiers.alt then 2 * tool.ellipse.start_x - tool.ellipse.cur_x else tool.ellipse.start_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.ellipse.from_y": "if event.modifiers.alt then 2 * tool.ellipse.start_y - tool.ellipse.cur_y else tool.ellipse.start_y"
                 }
               }
             ]
@@ -24940,10 +25033,10 @@
                     "doc.add_element": {
                       "element": {
                         "type": "ellipse",
-                        "cx": "(tool.ellipse.doc_start_x + tool.ellipse.doc_end_x) / 2",
-                        "cy": "(tool.ellipse.doc_start_y + tool.ellipse.doc_end_y) / 2",
-                        "rx": "tool.ellipse.doc_w / 2",
-                        "ry": "tool.ellipse.doc_h / 2"
+                        "cx": "if event.modifiers.alt then tool.ellipse.doc_start_x else (tool.ellipse.doc_start_x + tool.ellipse.doc_end_x) / 2",
+                        "cy": "if event.modifiers.alt then tool.ellipse.doc_start_y else (tool.ellipse.doc_start_y + tool.ellipse.doc_end_y) / 2",
+                        "rx": "if event.modifiers.alt then tool.ellipse.doc_w else tool.ellipse.doc_w / 2",
+                        "ry": "if event.modifiers.alt then tool.ellipse.doc_h else tool.ellipse.doc_h / 2"
                       }
                     }
                   }
@@ -24974,10 +25067,10 @@
         "if": "tool.ellipse.mode == 'drawing'",
         "render": {
           "type": "ellipse",
-          "cx": "(tool.ellipse.start_x + tool.ellipse.cur_x) / 2",
-          "cy": "(tool.ellipse.start_y + tool.ellipse.cur_y) / 2",
-          "rx": "abs(tool.ellipse.cur_x - tool.ellipse.start_x) / 2",
-          "ry": "abs(tool.ellipse.cur_y - tool.ellipse.start_y) / 2",
+          "cx": "(tool.ellipse.from_x + tool.ellipse.cur_x) / 2",
+          "cy": "(tool.ellipse.from_y + tool.ellipse.cur_y) / 2",
+          "rx": "abs(tool.ellipse.cur_x - tool.ellipse.from_x) / 2",
+          "ry": "abs(tool.ellipse.cur_y - tool.ellipse.from_y) / 2",
           "style": "stroke: rgba(0,0,0,0.5); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
         }
       }
@@ -25517,6 +25610,7 @@
       "cursor": "hollow_arrow_plus",
       "menu_label": "Interior Selection Tool",
       "shortcut": "Shift+V",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -25554,6 +25648,18 @@
           "default": 0
         },
         "drag_start_y": {
+          "default": 0
+        },
+        "press_doc_x": {
+          "default": 0
+        },
+        "press_doc_y": {
+          "default": 0
+        },
+        "to_x": {
+          "default": 0
+        },
+        "to_y": {
           "default": 0
         },
         "alt_held": {
@@ -25698,6 +25804,16 @@
                   },
                   {
                     "set": {
+                      "tool.interior_selection.press_doc_x": "event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.interior_selection.press_doc_y": "event.doc_y"
+                    }
+                  },
+                  {
+                    "set": {
                       "tool.interior_selection.alt_held": "event.modifiers.alt"
                     }
                   },
@@ -25738,7 +25854,7 @@
             ]
           },
           {
-            "if": "tool.interior_selection.mode == 'drag_move'",
+            "if": "tool.interior_selection.mode == 'drag_move' and (tool.interior_selection.snapshotted or event.doc_x != tool.interior_selection.press_doc_x or event.doc_y != tool.interior_selection.press_doc_y)",
             "then": [
               {
                 "if": "not tool.interior_selection.snapshotted",
@@ -25754,12 +25870,22 @@
                 ]
               },
               {
+                "set": {
+                  "tool.interior_selection.to_x": "if event.modifiers.shift then tool.interior_selection.press_doc_x + hold_45_x(event.doc_x - tool.interior_selection.press_doc_x, event.doc_y - tool.interior_selection.press_doc_y) else event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.interior_selection.to_y": "if event.modifiers.shift then tool.interior_selection.press_doc_y + hold_45_y(event.doc_x - tool.interior_selection.press_doc_x, event.doc_y - tool.interior_selection.press_doc_y) else event.doc_y"
+                }
+              },
+              {
                 "if": "tool.interior_selection.alt_held and not tool.interior_selection.copied",
                 "then": [
                   {
                     "doc.copy_selection": {
-                      "dx": "event.doc_x - tool.interior_selection.drag_start_x",
-                      "dy": "event.doc_y - tool.interior_selection.drag_start_y"
+                      "dx": "tool.interior_selection.to_x - tool.interior_selection.drag_start_x",
+                      "dy": "tool.interior_selection.to_y - tool.interior_selection.drag_start_y"
                     }
                   },
                   {
@@ -25771,20 +25897,20 @@
                 "else": [
                   {
                     "doc.translate_selection": {
-                      "dx": "event.doc_x - tool.interior_selection.drag_start_x",
-                      "dy": "event.doc_y - tool.interior_selection.drag_start_y"
+                      "dx": "tool.interior_selection.to_x - tool.interior_selection.drag_start_x",
+                      "dy": "tool.interior_selection.to_y - tool.interior_selection.drag_start_y"
                     }
                   }
                 ]
               },
               {
                 "set": {
-                  "tool.interior_selection.drag_start_x": "event.doc_x"
+                  "tool.interior_selection.drag_start_x": "tool.interior_selection.to_x"
                 }
               },
               {
                 "set": {
-                  "tool.interior_selection.drag_start_y": "event.doc_y"
+                  "tool.interior_selection.drag_start_y": "tool.interior_selection.to_y"
                 }
               }
             ]
@@ -25997,6 +26123,7 @@
       "cursor": "crosshair",
       "menu_label": "Line Tool",
       "shortcut": "\\",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -26021,6 +26148,18 @@
           "default": 0
         },
         "doc_start_y": {
+          "default": 0
+        },
+        "from_x": {
+          "default": 0
+        },
+        "from_y": {
+          "default": 0
+        },
+        "doc_end_x": {
+          "default": 0
+        },
+        "doc_end_y": {
           "default": 0
         }
       },
@@ -26070,6 +26209,16 @@
               },
               {
                 "set": {
+                  "tool.line.from_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.from_y": "event.y"
+                }
+              },
+              {
+                "set": {
                   "tool.line.doc_start_x": "event.doc_x"
                 }
               },
@@ -26094,12 +26243,22 @@
             "then": [
               {
                 "set": {
-                  "tool.line.cur_x": "event.x"
+                  "tool.line.cur_x": "if event.modifiers.shift then tool.line.start_x + hold_45_x(event.x - tool.line.start_x, event.y - tool.line.start_y) else event.x"
                 }
               },
               {
                 "set": {
-                  "tool.line.cur_y": "event.y"
+                  "tool.line.cur_y": "if event.modifiers.shift then tool.line.start_y + hold_45_y(event.x - tool.line.start_x, event.y - tool.line.start_y) else event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.from_x": "if event.modifiers.alt then 2 * tool.line.start_x - tool.line.cur_x else tool.line.start_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.from_y": "if event.modifiers.alt then 2 * tool.line.start_y - tool.line.cur_y else tool.line.start_y"
                 }
               }
             ]
@@ -26110,6 +26269,36 @@
             "if": "tool.line.mode == 'drawing'",
             "then": [
               {
+                "set": {
+                  "tool.line.cur_x": "if event.modifiers.shift then tool.line.start_x + hold_45_x(event.x - tool.line.start_x, event.y - tool.line.start_y) else event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.cur_y": "if event.modifiers.shift then tool.line.start_y + hold_45_y(event.x - tool.line.start_x, event.y - tool.line.start_y) else event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.from_x": "if event.modifiers.alt then 2 * tool.line.start_x - tool.line.cur_x else tool.line.start_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.from_y": "if event.modifiers.alt then 2 * tool.line.start_y - tool.line.cur_y else tool.line.start_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.doc_end_x": "if event.modifiers.shift then tool.line.doc_start_x + hold_45_x(event.doc_x - tool.line.doc_start_x, event.doc_y - tool.line.doc_start_y) else event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.line.doc_end_y": "if event.modifiers.shift then tool.line.doc_start_y + hold_45_y(event.doc_x - tool.line.doc_start_x, event.doc_y - tool.line.doc_start_y) else event.doc_y"
+                }
+              },
+              {
                 "if": "hypot(event.x - tool.line.start_x, event.y - tool.line.start_y) > 2",
                 "then": [
                   {
@@ -26119,10 +26308,10 @@
                     "doc.add_element": {
                       "element": {
                         "type": "line",
-                        "x1": "tool.line.doc_start_x",
-                        "y1": "tool.line.doc_start_y",
-                        "x2": "event.doc_x",
-                        "y2": "event.doc_y"
+                        "x1": "if event.modifiers.alt then 2 * tool.line.doc_start_x - tool.line.doc_end_x else tool.line.doc_start_x",
+                        "y1": "if event.modifiers.alt then 2 * tool.line.doc_start_y - tool.line.doc_end_y else tool.line.doc_start_y",
+                        "x2": "tool.line.doc_end_x",
+                        "y2": "tool.line.doc_end_y"
                       }
                     }
                   }
@@ -26153,8 +26342,8 @@
         "if": "tool.line.mode == 'drawing'",
         "render": {
           "type": "line",
-          "x1": "tool.line.start_x",
-          "y1": "tool.line.start_y",
+          "x1": "tool.line.from_x",
+          "y1": "tool.line.from_y",
           "x2": "tool.line.cur_x",
           "y2": "tool.line.cur_y",
           "style": "stroke: rgba(0,0,0,0.5); stroke-width: 1;"
@@ -26235,6 +26424,7 @@
       "menu_label": "Paintbrush Tool",
       "shortcut": "B",
       "tool_options_dialog": "paintbrush_tool_options",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -26252,6 +26442,12 @@
         },
         "alt_held": {
           "default": false
+        },
+        "last_x": {
+          "default": 0
+        },
+        "last_y": {
+          "default": 0
         }
       },
       "handlers": {
@@ -26301,6 +26497,16 @@
                   "buffer": "paintbrush",
                   "x": "event.doc_x",
                   "y": "event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_y": "event.doc_y"
                 }
               },
               {
@@ -26357,13 +26563,23 @@
             }
           },
           {
-            "if": "tool.paintbrush.mode == 'drawing' || tool.paintbrush.mode == 'edit'",
+            "if": "(tool.paintbrush.mode == 'drawing' || tool.paintbrush.mode == 'edit') and (event.doc_x != tool.paintbrush.last_x or event.doc_y != tool.paintbrush.last_y)",
             "then": [
               {
                 "buffer.push": {
                   "buffer": "paintbrush",
                   "x": "event.doc_x",
                   "y": "event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_y": "event.doc_y"
                 }
               }
             ]
@@ -26430,16 +26646,6 @@
         ],
         "on_keydown": [
           {
-            "if": "event.key == 'Alt'",
-            "then": [
-              {
-                "set": {
-                  "tool.paintbrush.alt_held": "true"
-                }
-              }
-            ]
-          },
-          {
             "if": "event.key == 'Escape'",
             "then": [
               {
@@ -26450,18 +26656,6 @@
               {
                 "buffer.clear": {
                   "buffer": "paintbrush"
-                }
-              }
-            ]
-          }
-        ],
-        "on_keyup": [
-          {
-            "if": "event.key == 'Alt'",
-            "then": [
-              {
-                "set": {
-                  "tool.paintbrush.alt_held": "false"
                 }
               }
             ]
@@ -26483,6 +26677,7 @@
       "cursor": "hollow_arrow",
       "menu_label": "Partial Selection Tool",
       "shortcut": "A",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -26530,6 +26725,12 @@
         "drag_last_y": {
           "default": 0
         },
+        "to_x": {
+          "default": 0
+        },
+        "to_y": {
+          "default": 0
+        },
         "snapshotted": {
           "default": false
         },
@@ -26550,6 +26751,18 @@
         },
         "handle_type": {
           "default": ""
+        },
+        "handle_x": {
+          "default": 0
+        },
+        "handle_y": {
+          "default": 0
+        },
+        "anchor_x": {
+          "default": 0
+        },
+        "anchor_y": {
+          "default": 0
         }
       },
       "handlers": {
@@ -26735,6 +26948,16 @@
                 ]
               },
               {
+                "set": {
+                  "tool.partial_selection.to_x": "if event.modifiers.shift then tool.partial_selection.drag_start_x + hold_45_x(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) else event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.partial_selection.to_y": "if event.modifiers.shift then tool.partial_selection.drag_start_y + hold_45_y(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) else event.doc_y"
+                }
+              },
+              {
                 "if": "tool.partial_selection.mode == 'moving'",
                 "then": [
                   {
@@ -26745,8 +26968,8 @@
                         "then": [
                           {
                             "doc.copy_selection": {
-                              "dx": "event.doc_x - tool.partial_selection.drag_last_x",
-                              "dy": "event.doc_y - tool.partial_selection.drag_last_y"
+                              "dx": "tool.partial_selection.to_x - tool.partial_selection.drag_last_x",
+                              "dy": "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
                             }
                           },
                           {
@@ -26758,8 +26981,8 @@
                         "else": [
                           {
                             "doc.translate_selection": {
-                              "dx": "event.doc_x - tool.partial_selection.drag_last_x",
-                              "dy": "event.doc_y - tool.partial_selection.drag_last_y"
+                              "dx": "tool.partial_selection.to_x - tool.partial_selection.drag_last_x",
+                              "dy": "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
                             }
                           }
                         ]
@@ -26777,8 +27000,8 @@
                               },
                               {
                                 "doc.copy_selection": {
-                                  "dx": "event.doc_x - tool.partial_selection.drag_start_x",
-                                  "dy": "event.doc_y - tool.partial_selection.drag_start_y"
+                                  "dx": "tool.partial_selection.to_x - tool.partial_selection.drag_start_x",
+                                  "dy": "tool.partial_selection.to_y - tool.partial_selection.drag_start_y"
                                 }
                               },
                               {
@@ -26790,8 +27013,8 @@
                             "else": [
                               {
                                 "doc.translate_selection": {
-                                  "dx": "event.doc_x - tool.partial_selection.drag_last_x",
-                                  "dy": "event.doc_y - tool.partial_selection.drag_last_y"
+                                  "dx": "tool.partial_selection.to_x - tool.partial_selection.drag_last_x",
+                                  "dy": "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
                                 }
                               }
                             ]
@@ -26806,8 +27029,8 @@
                               },
                               {
                                 "doc.translate_selection": {
-                                  "dx": "event.doc_x - tool.partial_selection.drag_start_x",
-                                  "dy": "event.doc_y - tool.partial_selection.drag_start_y"
+                                  "dx": "tool.partial_selection.to_x - tool.partial_selection.drag_start_x",
+                                  "dy": "tool.partial_selection.to_y - tool.partial_selection.drag_start_y"
                                 }
                               },
                               {
@@ -26819,8 +27042,8 @@
                             "else": [
                               {
                                 "doc.translate_selection": {
-                                  "dx": "event.doc_x - tool.partial_selection.drag_last_x",
-                                  "dy": "event.doc_y - tool.partial_selection.drag_last_y"
+                                  "dx": "tool.partial_selection.to_x - tool.partial_selection.drag_last_x",
+                                  "dy": "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
                                 }
                               }
                             ]
@@ -26831,12 +27054,12 @@
                   },
                   {
                     "set": {
-                      "tool.partial_selection.drag_last_x": "event.doc_x"
+                      "tool.partial_selection.drag_last_x": "tool.partial_selection.to_x"
                     }
                   },
                   {
                     "set": {
-                      "tool.partial_selection.drag_last_y": "event.doc_y"
+                      "tool.partial_selection.drag_last_y": "tool.partial_selection.to_y"
                     }
                   }
                 ]
@@ -26860,22 +27083,32 @@
                 ]
               },
               {
+                "set": {
+                  "tool.partial_selection.to_x": "if event.modifiers.shift then tool.partial_selection.drag_start_x + tool.partial_selection.anchor_x - tool.partial_selection.handle_x\n     + hold_45_x(tool.partial_selection.handle_x + event.doc_x - tool.partial_selection.drag_start_x - tool.partial_selection.anchor_x,\n                 tool.partial_selection.handle_y + event.doc_y - tool.partial_selection.drag_start_y - tool.partial_selection.anchor_y)\nelse event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.partial_selection.to_y": "if event.modifiers.shift then tool.partial_selection.drag_start_y + tool.partial_selection.anchor_y - tool.partial_selection.handle_y\n     + hold_45_y(tool.partial_selection.handle_x + event.doc_x - tool.partial_selection.drag_start_x - tool.partial_selection.anchor_x,\n                 tool.partial_selection.handle_y + event.doc_y - tool.partial_selection.drag_start_y - tool.partial_selection.anchor_y)\nelse event.doc_y"
+                }
+              },
+              {
                 "if": "tool.partial_selection.snapshotted",
                 "then": [
                   {
                     "doc.move_path_handle": {
-                      "dx": "event.doc_x - tool.partial_selection.drag_last_x",
-                      "dy": "event.doc_y - tool.partial_selection.drag_last_y"
+                      "dx": "tool.partial_selection.to_x - tool.partial_selection.drag_last_x",
+                      "dy": "tool.partial_selection.to_y - tool.partial_selection.drag_last_y"
                     }
                   },
                   {
                     "set": {
-                      "tool.partial_selection.drag_last_x": "event.doc_x"
+                      "tool.partial_selection.drag_last_x": "tool.partial_selection.to_x"
                     }
                   },
                   {
                     "set": {
-                      "tool.partial_selection.drag_last_y": "event.doc_y"
+                      "tool.partial_selection.drag_last_y": "tool.partial_selection.to_y"
                     }
                   }
                 ]
@@ -26902,12 +27135,22 @@
             "if": "tool.partial_selection.mode == 'moving' and not tool.partial_selection.alt_held and event.modifiers.alt and not tool.partial_selection.alt_preview",
             "then": [
               {
+                "set": {
+                  "tool.partial_selection.to_x": "if event.modifiers.shift then tool.partial_selection.drag_start_x + hold_45_x(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) else event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.partial_selection.to_y": "if event.modifiers.shift then tool.partial_selection.drag_start_y + hold_45_y(event.doc_x - tool.partial_selection.drag_start_x, event.doc_y - tool.partial_selection.drag_start_y) else event.doc_y"
+                }
+              },
+              {
                 "doc.preview.restore": {}
               },
               {
                 "doc.copy_selection": {
-                  "dx": "event.doc_x - tool.partial_selection.drag_start_x",
-                  "dy": "event.doc_y - tool.partial_selection.drag_start_y"
+                  "dx": "tool.partial_selection.to_x - tool.partial_selection.drag_start_x",
+                  "dy": "tool.partial_selection.to_y - tool.partial_selection.drag_start_y"
                 }
               }
             ]
@@ -27130,6 +27373,7 @@
       "cursor": "crosshair",
       "menu_label": "Pen Tool",
       "shortcut": "P",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -27141,20 +27385,35 @@
             "moving"
           ]
         },
+        "mouse_x": {
+          "default": 0
+        },
+        "mouse_y": {
+          "default": 0
+        },
+        "last_x": {
+          "default": 0
+        },
+        "last_y": {
+          "default": 0
+        },
         "press_x": {
           "default": 0
         },
         "press_y": {
           "default": 0
         },
+        "next_x": {
+          "default": 0
+        },
+        "next_y": {
+          "default": 0
+        },
         "placed": {
           "default": false
         },
-        "mouse_x": {
-          "default": 0
-        },
-        "mouse_y": {
-          "default": 0
+        "would_take": {
+          "default": false
         }
       },
       "handlers": {
@@ -27208,10 +27467,20 @@
         ],
         "on_mousedown": [
           {
+            "set": {
+              "tool.pen.next_x": "if event.modifiers.shift and anchor_buffer_length('pen') > 0 then tool.pen.last_x + hold_45_x(event.doc_x - tool.pen.last_x, event.doc_y - tool.pen.last_y) else event.doc_x"
+            }
+          },
+          {
+            "set": {
+              "tool.pen.next_y": "if event.modifiers.shift and anchor_buffer_length('pen') > 0 then tool.pen.last_y + hold_45_y(event.doc_x - tool.pen.last_x, event.doc_y - tool.pen.last_y) else event.doc_y"
+            }
+          },
+          {
             "if": "anchor_buffer_length('pen') > 0 || not active_document.drawing_refused",
             "then": [
               {
-                "if": "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
+                "if": "anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) || anchor_buffer_close_hit('pen', tool.pen.next_x, tool.pen.next_y, 8 / active_document.zoom_level)",
                 "then": [
                   {
                     "doc.snapshot": {}
@@ -27250,6 +27519,11 @@
                 ],
                 "else": [
                   {
+                    "set": {
+                      "tool.pen.would_take": "false"
+                    }
+                  },
+                  {
                     "if": "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
                     "then": [
                       {
@@ -27262,17 +27536,17 @@
                       },
                       {
                         "set": {
+                          "tool.pen.press_x": "event.doc_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_y": "event.doc_y"
+                        }
+                      },
+                      {
+                        "set": {
                           "tool.pen.mode": "'taken'"
-                        }
-                      },
-                      {
-                        "set": {
-                          "tool.pen.press_x": "event.x"
-                        }
-                      },
-                      {
-                        "set": {
-                          "tool.pen.press_y": "event.y"
                         }
                       },
                       {
@@ -27293,8 +27567,28 @@
                       {
                         "anchor.push": {
                           "buffer": "pen",
-                          "x": "event.doc_x",
-                          "y": "event.doc_y"
+                          "x": "tool.pen.next_x",
+                          "y": "tool.pen.next_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.last_x": "tool.pen.next_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.last_y": "tool.pen.next_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_x": "event.doc_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_y": "event.doc_y"
                         }
                       },
                       {
@@ -27324,12 +27618,27 @@
         "on_mousemove": [
           {
             "set": {
-              "tool.pen.mouse_x": "event.doc_x"
+              "tool.pen.next_x": "if event.modifiers.shift and anchor_buffer_length('pen') > 0 then tool.pen.last_x + hold_45_x(event.doc_x - tool.pen.last_x, event.doc_y - tool.pen.last_y) else event.doc_x"
             }
           },
           {
             "set": {
-              "tool.pen.mouse_y": "event.doc_y"
+              "tool.pen.next_y": "if event.modifiers.shift and anchor_buffer_length('pen') > 0 then tool.pen.last_y + hold_45_y(event.doc_x - tool.pen.last_x, event.doc_y - tool.pen.last_y) else event.doc_y"
+            }
+          },
+          {
+            "set": {
+              "tool.pen.would_take": "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)"
+            }
+          },
+          {
+            "set": {
+              "tool.pen.mouse_x": "if tool.pen.would_take or anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_x else tool.pen.next_x"
+            }
+          },
+          {
+            "set": {
+              "tool.pen.mouse_y": "if tool.pen.would_take or anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_y else tool.pen.next_y"
             }
           },
           {
@@ -27338,14 +27647,14 @@
               {
                 "anchor.set_last_out": {
                   "buffer": "pen",
-                  "hx": "event.doc_x",
-                  "hy": "event.doc_y"
+                  "hx": "if event.modifiers.shift then tool.pen.last_x + hold_45_x(event.doc_x - tool.pen.press_x, event.doc_y - tool.pen.press_y) else event.doc_x + (tool.pen.last_x - tool.pen.press_x)",
+                  "hy": "if event.modifiers.shift then tool.pen.last_y + hold_45_y(event.doc_x - tool.pen.press_x, event.doc_y - tool.pen.press_y) else event.doc_y + (tool.pen.last_y - tool.pen.press_y)"
                 }
               }
             ]
           },
           {
-            "if": "tool.pen.mode == 'taken' and hypot(event.x - tool.pen.press_x, event.y - tool.pen.press_y) > 3",
+            "if": "tool.pen.mode == 'taken' and hypot(event.doc_x - tool.pen.press_x, event.doc_y - tool.pen.press_y) * active_document.zoom_level > 3",
             "then": [
               {
                 "set": {
@@ -27361,7 +27670,8 @@
                 "anchor.move_taken": {
                   "buffer": "pen",
                   "x": "event.doc_x",
-                  "y": "event.doc_y"
+                  "y": "event.doc_y",
+                  "shift": "event.modifiers.shift"
                 }
               }
             ]
@@ -27469,7 +27779,7 @@
           "mouse_x": "tool.pen.mouse_x",
           "mouse_y": "tool.pen.mouse_y",
           "close_radius": "8",
-          "take_radius": "8",
+          "take_radius": "if tool.pen.would_take then 8 else 0",
           "placing": "tool.pen.mode == 'placing'",
           "path_color": "#0078FF",
           "preview_color": "#646464",
@@ -27630,6 +27940,7 @@
       "cursor": "crosshair",
       "menu_label": "Polygon Tool",
       "shortcut": "Shift+G",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -27654,6 +27965,36 @@
           "default": 0
         },
         "doc_start_y": {
+          "default": 0
+        },
+        "side_x1": {
+          "default": 0
+        },
+        "side_y1": {
+          "default": 0
+        },
+        "side_x2": {
+          "default": 0
+        },
+        "side_y2": {
+          "default": 0
+        },
+        "doc_side_x1": {
+          "default": 0
+        },
+        "doc_side_y1": {
+          "default": 0
+        },
+        "doc_side_x2": {
+          "default": 0
+        },
+        "doc_side_y2": {
+          "default": 0
+        },
+        "doc_cur_x": {
+          "default": 0
+        },
+        "doc_cur_y": {
           "default": 0
         }
       },
@@ -27703,6 +28044,26 @@
               },
               {
                 "set": {
+                  "tool.polygon.side_x1": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.side_y1": "event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.side_x2": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.side_y2": "event.y"
+                }
+              },
+              {
+                "set": {
                   "tool.polygon.doc_start_x": "event.doc_x"
                 }
               },
@@ -27727,12 +28088,32 @@
             "then": [
               {
                 "set": {
-                  "tool.polygon.cur_x": "event.x"
+                  "tool.polygon.cur_x": "if event.modifiers.shift then tool.polygon.start_x + hold_45_x(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y) else event.x"
                 }
               },
               {
                 "set": {
-                  "tool.polygon.cur_y": "event.y"
+                  "tool.polygon.cur_y": "if event.modifiers.shift then tool.polygon.start_y + hold_45_y(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y) else event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.side_x1": "if event.modifiers.alt then tool.polygon.cur_x else tool.polygon.start_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.side_y1": "if event.modifiers.alt then tool.polygon.cur_y else tool.polygon.start_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.side_x2": "if event.modifiers.alt then tool.polygon.start_x + (tool.polygon.cur_x - tool.polygon.start_x) * cos(72) - (tool.polygon.cur_y - tool.polygon.start_y) * sin(72) else tool.polygon.cur_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.side_y2": "if event.modifiers.alt then tool.polygon.start_y + (tool.polygon.cur_x - tool.polygon.start_x) * sin(72) + (tool.polygon.cur_y - tool.polygon.start_y) * cos(72) else tool.polygon.cur_y"
                 }
               }
             ]
@@ -27743,6 +28124,46 @@
             "if": "tool.polygon.mode == 'drawing'",
             "then": [
               {
+                "set": {
+                  "tool.polygon.cur_x": "if event.modifiers.shift then tool.polygon.start_x + hold_45_x(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y) else event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.cur_y": "if event.modifiers.shift then tool.polygon.start_y + hold_45_y(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y) else event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.doc_cur_x": "if event.modifiers.shift then tool.polygon.doc_start_x + hold_45_x(event.doc_x - tool.polygon.doc_start_x, event.doc_y - tool.polygon.doc_start_y) else event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.doc_cur_y": "if event.modifiers.shift then tool.polygon.doc_start_y + hold_45_y(event.doc_x - tool.polygon.doc_start_x, event.doc_y - tool.polygon.doc_start_y) else event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.doc_side_x1": "if event.modifiers.alt then tool.polygon.doc_cur_x else tool.polygon.doc_start_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.doc_side_y1": "if event.modifiers.alt then tool.polygon.doc_cur_y else tool.polygon.doc_start_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.doc_side_x2": "if event.modifiers.alt then tool.polygon.doc_start_x + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * cos(72) - (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * sin(72) else tool.polygon.doc_cur_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.polygon.doc_side_y2": "if event.modifiers.alt then tool.polygon.doc_start_y + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * sin(72) + (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * cos(72) else tool.polygon.doc_cur_y"
+                }
+              },
+              {
                 "if": "hypot(event.x - tool.polygon.start_x, event.y - tool.polygon.start_y) > 2",
                 "then": [
                   {
@@ -27752,10 +28173,10 @@
                     "doc.add_element": {
                       "element": {
                         "type": "polygon",
-                        "x1": "tool.polygon.doc_start_x",
-                        "y1": "tool.polygon.doc_start_y",
-                        "x2": "event.doc_x",
-                        "y2": "event.doc_y",
+                        "x1": "tool.polygon.doc_side_x1",
+                        "y1": "tool.polygon.doc_side_y1",
+                        "x2": "tool.polygon.doc_side_x2",
+                        "y2": "tool.polygon.doc_side_y2",
                         "sides": "5"
                       }
                     }
@@ -27787,10 +28208,10 @@
         "if": "tool.polygon.mode == 'drawing'",
         "render": {
           "type": "polygon",
-          "x1": "tool.polygon.start_x",
-          "y1": "tool.polygon.start_y",
-          "x2": "tool.polygon.cur_x",
-          "y2": "tool.polygon.cur_y",
+          "x1": "tool.polygon.side_x1",
+          "y1": "tool.polygon.side_y1",
+          "x2": "tool.polygon.side_x2",
+          "y2": "tool.polygon.side_y2",
           "sides": "5",
           "style": "stroke: rgb(100,100,100); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
         }
@@ -27801,6 +28222,7 @@
       "cursor": "crosshair",
       "menu_label": "Rectangle Tool",
       "shortcut": "M",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -27837,6 +28259,12 @@
           "default": 0
         },
         "doc_h": {
+          "default": 0
+        },
+        "from_x": {
+          "default": 0
+        },
+        "from_y": {
           "default": 0
         }
       },
@@ -27886,6 +28314,16 @@
               },
               {
                 "set": {
+                  "tool.rect.from_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.from_y": "event.y"
+                }
+              },
+              {
+                "set": {
                   "tool.rect.doc_start_x": "event.doc_x"
                 }
               },
@@ -27916,6 +28354,16 @@
               {
                 "set": {
                   "tool.rect.cur_y": "if event.modifiers.shift then tool.rect.start_y + (if event.y >= tool.rect.start_y\n     then max(abs(event.y - tool.rect.start_y), abs(event.x - tool.rect.start_x))\n     else 0 - max(abs(event.y - tool.rect.start_y), abs(event.x - tool.rect.start_x)))\nelse event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.from_x": "if event.modifiers.alt then 2 * tool.rect.start_x - tool.rect.cur_x else tool.rect.start_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rect.from_y": "if event.modifiers.alt then 2 * tool.rect.start_y - tool.rect.cur_y else tool.rect.start_y"
                 }
               }
             ]
@@ -27965,10 +28413,10 @@
                     "doc.add_element": {
                       "element": {
                         "type": "rect",
-                        "x": "min(tool.rect.doc_start_x, tool.rect.doc_end_x)",
-                        "y": "min(tool.rect.doc_start_y, tool.rect.doc_end_y)",
-                        "width": "tool.rect.doc_w",
-                        "height": "tool.rect.doc_h"
+                        "x": "if event.modifiers.alt then tool.rect.doc_start_x - tool.rect.doc_w else min(tool.rect.doc_start_x, tool.rect.doc_end_x)",
+                        "y": "if event.modifiers.alt then tool.rect.doc_start_y - tool.rect.doc_h else min(tool.rect.doc_start_y, tool.rect.doc_end_y)",
+                        "width": "if event.modifiers.alt then 2 * tool.rect.doc_w else tool.rect.doc_w",
+                        "height": "if event.modifiers.alt then 2 * tool.rect.doc_h else tool.rect.doc_h"
                       }
                     }
                   }
@@ -27999,10 +28447,10 @@
         "if": "tool.rect.mode == 'drawing'",
         "render": {
           "type": "rect",
-          "x": "min(tool.rect.start_x, tool.rect.cur_x)",
-          "y": "min(tool.rect.start_y, tool.rect.cur_y)",
-          "width": "abs(tool.rect.cur_x - tool.rect.start_x)",
-          "height": "abs(tool.rect.cur_y - tool.rect.start_y)",
+          "x": "min(tool.rect.from_x, tool.rect.cur_x)",
+          "y": "min(tool.rect.from_y, tool.rect.cur_y)",
+          "width": "abs(tool.rect.cur_x - tool.rect.from_x)",
+          "height": "abs(tool.rect.cur_y - tool.rect.from_y)",
           "style": "stroke: rgba(0,0,0,0.5); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
         }
       }
@@ -28013,6 +28461,7 @@
       "menu_label": "Rotate Tool",
       "shortcut": "R",
       "tool_options_dialog": "rotate_options",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -28159,7 +28608,7 @@
                       "cursor_x": "event.doc_x",
                       "cursor_y": "event.doc_y",
                       "shift": "event.modifiers.shift",
-                      "copy": "false",
+                      "copy": "event.modifiers.alt",
                       "journal": true
                     }
                   }
@@ -28248,6 +28697,7 @@
       "cursor": "crosshair",
       "menu_label": "Rounded Rectangle Tool",
       "shortcut": "Shift+M",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -28284,6 +28734,12 @@
           "default": 0
         },
         "doc_h": {
+          "default": 0
+        },
+        "from_x": {
+          "default": 0
+        },
+        "from_y": {
           "default": 0
         }
       },
@@ -28333,6 +28789,16 @@
               },
               {
                 "set": {
+                  "tool.rounded_rect.from_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.from_y": "event.y"
+                }
+              },
+              {
+                "set": {
                   "tool.rounded_rect.doc_start_x": "event.doc_x"
                 }
               },
@@ -28363,6 +28829,16 @@
               {
                 "set": {
                   "tool.rounded_rect.cur_y": "if event.modifiers.shift then tool.rounded_rect.start_y + (if event.y >= tool.rounded_rect.start_y\n     then max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x))\n     else 0 - max(abs(event.y - tool.rounded_rect.start_y), abs(event.x - tool.rounded_rect.start_x)))\nelse event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.from_x": "if event.modifiers.alt then 2 * tool.rounded_rect.start_x - tool.rounded_rect.cur_x else tool.rounded_rect.start_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.rounded_rect.from_y": "if event.modifiers.alt then 2 * tool.rounded_rect.start_y - tool.rounded_rect.cur_y else tool.rounded_rect.start_y"
                 }
               }
             ]
@@ -28412,10 +28888,10 @@
                     "doc.add_element": {
                       "element": {
                         "type": "rect",
-                        "x": "min(tool.rounded_rect.doc_start_x, tool.rounded_rect.doc_end_x)",
-                        "y": "min(tool.rounded_rect.doc_start_y, tool.rounded_rect.doc_end_y)",
-                        "width": "tool.rounded_rect.doc_w",
-                        "height": "tool.rounded_rect.doc_h",
+                        "x": "if event.modifiers.alt then tool.rounded_rect.doc_start_x - tool.rounded_rect.doc_w else min(tool.rounded_rect.doc_start_x, tool.rounded_rect.doc_end_x)",
+                        "y": "if event.modifiers.alt then tool.rounded_rect.doc_start_y - tool.rounded_rect.doc_h else min(tool.rounded_rect.doc_start_y, tool.rounded_rect.doc_end_y)",
+                        "width": "if event.modifiers.alt then 2 * tool.rounded_rect.doc_w else tool.rounded_rect.doc_w",
+                        "height": "if event.modifiers.alt then 2 * tool.rounded_rect.doc_h else tool.rounded_rect.doc_h",
                         "rx": "10",
                         "ry": "10"
                       }
@@ -28448,10 +28924,10 @@
         "if": "tool.rounded_rect.mode == 'drawing'",
         "render": {
           "type": "rect",
-          "x": "min(tool.rounded_rect.start_x, tool.rounded_rect.cur_x)",
-          "y": "min(tool.rounded_rect.start_y, tool.rounded_rect.cur_y)",
-          "width": "abs(tool.rounded_rect.cur_x - tool.rounded_rect.start_x)",
-          "height": "abs(tool.rounded_rect.cur_y - tool.rounded_rect.start_y)",
+          "x": "min(tool.rounded_rect.from_x, tool.rounded_rect.cur_x)",
+          "y": "min(tool.rounded_rect.from_y, tool.rounded_rect.cur_y)",
+          "width": "abs(tool.rounded_rect.cur_x - tool.rounded_rect.from_x)",
+          "height": "abs(tool.rounded_rect.cur_y - tool.rounded_rect.from_y)",
           "rx": "10",
           "ry": "10",
           "style": "stroke: rgba(0,0,0,0.5); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
@@ -28464,6 +28940,7 @@
       "menu_label": "Scale Tool",
       "shortcut": "S",
       "tool_options_dialog": "scale_options",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -28610,7 +29087,7 @@
                       "cursor_x": "event.doc_x",
                       "cursor_y": "event.doc_y",
                       "shift": "event.modifiers.shift",
-                      "copy": "false",
+                      "copy": "event.modifiers.alt",
                       "wrap": "true",
                       "journal": true
                     }
@@ -28700,6 +29177,7 @@
       "cursor": "arrow",
       "menu_label": "Selection Tool",
       "shortcut": "V",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -28743,6 +29221,12 @@
           "default": 0
         },
         "press_doc_y": {
+          "default": 0
+        },
+        "to_x": {
+          "default": 0
+        },
+        "to_y": {
           "default": 0
         },
         "alt_held": {
@@ -29029,6 +29513,16 @@
                 ]
               },
               {
+                "set": {
+                  "tool.selection.to_x": "if event.modifiers.shift then tool.selection.press_doc_x + hold_45_x(event.doc_x - tool.selection.press_doc_x, event.doc_y - tool.selection.press_doc_y) else event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.selection.to_y": "if event.modifiers.shift then tool.selection.press_doc_y + hold_45_y(event.doc_x - tool.selection.press_doc_x, event.doc_y - tool.selection.press_doc_y) else event.doc_y"
+                }
+              },
+              {
                 "if": "tool.selection.alt_held",
                 "then": [
                   {
@@ -29036,8 +29530,8 @@
                     "then": [
                       {
                         "doc.copy_selection": {
-                          "dx": "event.doc_x - tool.selection.drag_start_x",
-                          "dy": "event.doc_y - tool.selection.drag_start_y"
+                          "dx": "tool.selection.to_x - tool.selection.drag_start_x",
+                          "dy": "tool.selection.to_y - tool.selection.drag_start_y"
                         }
                       },
                       {
@@ -29049,20 +29543,20 @@
                     "else": [
                       {
                         "doc.translate_selection": {
-                          "dx": "event.doc_x - tool.selection.drag_start_x",
-                          "dy": "event.doc_y - tool.selection.drag_start_y"
+                          "dx": "tool.selection.to_x - tool.selection.drag_start_x",
+                          "dy": "tool.selection.to_y - tool.selection.drag_start_y"
                         }
                       }
                     ]
                   },
                   {
                     "set": {
-                      "tool.selection.drag_start_x": "event.doc_x"
+                      "tool.selection.drag_start_x": "tool.selection.to_x"
                     }
                   },
                   {
                     "set": {
-                      "tool.selection.drag_start_y": "event.doc_y"
+                      "tool.selection.drag_start_y": "tool.selection.to_y"
                     }
                   }
                 ],
@@ -29078,8 +29572,8 @@
                           },
                           {
                             "doc.copy_selection": {
-                              "dx": "event.doc_x - tool.selection.press_doc_x",
-                              "dy": "event.doc_y - tool.selection.press_doc_y"
+                              "dx": "tool.selection.to_x - tool.selection.press_doc_x",
+                              "dy": "tool.selection.to_y - tool.selection.press_doc_y"
                             }
                           },
                           {
@@ -29091,8 +29585,8 @@
                         "else": [
                           {
                             "doc.translate_selection": {
-                              "dx": "event.doc_x - tool.selection.drag_start_x",
-                              "dy": "event.doc_y - tool.selection.drag_start_y"
+                              "dx": "tool.selection.to_x - tool.selection.drag_start_x",
+                              "dy": "tool.selection.to_y - tool.selection.drag_start_y"
                             }
                           }
                         ]
@@ -29107,8 +29601,8 @@
                           },
                           {
                             "doc.translate_selection": {
-                              "dx": "event.doc_x - tool.selection.press_doc_x",
-                              "dy": "event.doc_y - tool.selection.press_doc_y"
+                              "dx": "tool.selection.to_x - tool.selection.press_doc_x",
+                              "dy": "tool.selection.to_y - tool.selection.press_doc_y"
                             }
                           },
                           {
@@ -29120,8 +29614,8 @@
                         "else": [
                           {
                             "doc.translate_selection": {
-                              "dx": "event.doc_x - tool.selection.drag_start_x",
-                              "dy": "event.doc_y - tool.selection.drag_start_y"
+                              "dx": "tool.selection.to_x - tool.selection.drag_start_x",
+                              "dy": "tool.selection.to_y - tool.selection.drag_start_y"
                             }
                           }
                         ]
@@ -29130,12 +29624,12 @@
                   },
                   {
                     "set": {
-                      "tool.selection.drag_start_x": "event.doc_x"
+                      "tool.selection.drag_start_x": "tool.selection.to_x"
                     }
                   },
                   {
                     "set": {
-                      "tool.selection.drag_start_y": "event.doc_y"
+                      "tool.selection.drag_start_y": "tool.selection.to_y"
                     }
                   }
                 ]
@@ -29179,12 +29673,22 @@
                 ]
               },
               {
+                "set": {
+                  "tool.selection.to_x": "if event.modifiers.shift then tool.selection.press_doc_x + hold_45_x(event.doc_x - tool.selection.press_doc_x, event.doc_y - tool.selection.press_doc_y) else event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.selection.to_y": "if event.modifiers.shift then tool.selection.press_doc_y + hold_45_y(event.doc_x - tool.selection.press_doc_x, event.doc_y - tool.selection.press_doc_y) else event.doc_y"
+                }
+              },
+              {
                 "doc.preview.restore": {}
               },
               {
                 "doc.copy_selection": {
-                  "dx": "event.doc_x - tool.selection.press_doc_x",
-                  "dy": "event.doc_y - tool.selection.press_doc_y"
+                  "dx": "tool.selection.to_x - tool.selection.press_doc_x",
+                  "dy": "tool.selection.to_y - tool.selection.press_doc_y"
                 }
               }
             ]
@@ -29287,6 +29791,7 @@
       "menu_label": "Shear Tool",
       "shortcut": "Shift+S",
       "tool_options_dialog": "shear_options",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -29433,7 +29938,7 @@
                       "cursor_x": "event.doc_x",
                       "cursor_y": "event.doc_y",
                       "shift": "event.modifiers.shift",
-                      "copy": "false",
+                      "copy": "event.modifiers.alt",
                       "journal": true
                     }
                   }
@@ -29632,6 +30137,7 @@
       "cursor": "crosshair",
       "menu_label": "Star Tool",
       "shortcut": "Shift+K",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -29656,6 +30162,12 @@
           "default": 0
         },
         "doc_start_y": {
+          "default": 0
+        },
+        "from_x": {
+          "default": 0
+        },
+        "from_y": {
           "default": 0
         }
       },
@@ -29705,6 +30217,16 @@
               },
               {
                 "set": {
+                  "tool.star.from_x": "event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.star.from_y": "event.y"
+                }
+              },
+              {
+                "set": {
                   "tool.star.doc_start_x": "event.doc_x"
                 }
               },
@@ -29736,6 +30258,16 @@
                 "set": {
                   "tool.star.cur_y": "event.y"
                 }
+              },
+              {
+                "set": {
+                  "tool.star.from_x": "if event.modifiers.alt then 2 * tool.star.start_x - event.x else tool.star.start_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.star.from_y": "if event.modifiers.alt then 2 * tool.star.start_y - event.y else tool.star.start_y"
+                }
               }
             ]
           }
@@ -29754,8 +30286,8 @@
                     "doc.add_element": {
                       "element": {
                         "type": "star",
-                        "x1": "tool.star.doc_start_x",
-                        "y1": "tool.star.doc_start_y",
+                        "x1": "if event.modifiers.alt then 2 * tool.star.doc_start_x - event.doc_x else tool.star.doc_start_x",
+                        "y1": "if event.modifiers.alt then 2 * tool.star.doc_start_y - event.doc_y else tool.star.doc_start_y",
                         "x2": "event.doc_x",
                         "y2": "event.doc_y",
                         "points": "5"
@@ -29789,8 +30321,8 @@
         "if": "tool.star.mode == 'drawing'",
         "render": {
           "type": "star",
-          "x1": "tool.star.start_x",
-          "y1": "tool.star.start_y",
+          "x1": "tool.star.from_x",
+          "y1": "tool.star.from_y",
           "x2": "tool.star.cur_x",
           "y2": "tool.star.cur_y",
           "points": "5",

@@ -962,13 +962,6 @@ private func replayJournal(_ svg: String, _ journal: [Transaction], _ head: Int)
     return documentToTestJson(model.document)
 }
 
-/// The file with what this app answers to a case. `expected_json_curves` is for
-/// an app whose booleans keep the curves (specification/BOOLEAN.md); the others
-/// still read `expected_json`. Mirrors Rust `own_expected_file`.
-private func ownExpectedFile(_ tc: [String: Any]) -> String {
-    (tc["expected_json_curves"] ?? tc["expected_json"]) as! String
-}
-
 private func runOperationFixture(_ fixture: String) throws {
     let json = readFixture("operations/\(fixture)")
     let data = json.data(using: .utf8)!
@@ -977,7 +970,7 @@ private func runOperationFixture(_ fixture: String) throws {
     for tc in tests {
         let name = tc["name"] as! String
         let setupSvg = tc["setup_svg"] as! String
-        let expectedFile = ownExpectedFile(tc)
+        let expectedFile = tc["expected_json"] as! String
 
         let svg = readFixture("svg/\(setupSvg)")
         let expected = readFixture("operations/\(expectedFile)").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3415,7 +3408,7 @@ private func runWorkspaceOperationFixture(_ fixture: String) throws {
     for tc in tests {
         let name = tc["name"] as! String
         let setupName = tc["setup"] as! String
-        let expectedFile = ownExpectedFile(tc)
+        let expectedFile = tc["expected_json"] as! String
         let ops = tc["ops"] as! [[String: Any]]
 
         let setupJson = readFixture("expected/\(setupName)").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5182,6 +5175,10 @@ private let gestureFixtures = [
     "distances_on_the_screen.json",
     "transforms_where_the_artwork_is_seen.json",
     "draw_where_the_pointer_is.json",
+    // What Shift and Alt do in a drag, tool by tool (specification/TOOLS.md).
+    "shift_holds_to_45_degrees.json",
+    "alt_draws_from_the_middle.json",
+    "alt_transforms_a_copy.json",
     "selection_click_and_escape.json",
     "draw_polygon.json",
     "draw_star.json",
@@ -5643,7 +5640,7 @@ private func assertGestureExact(_ tc: [String: Any], _ doc: Document) {
 /// Mirrors Rust `assert_gesture_test`.
 private func assertGestureTest(_ tc: [String: Any]) {
     let name = tc["name"] as! String
-    let expectedFile = ownExpectedFile(tc)
+    let expectedFile = tc["expected_json"] as! String
     let expected = readFixture("gestures/\(expectedFile)")
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let model = runGestureModel(tc)
@@ -6167,7 +6164,7 @@ private func scriptUsesForms(_ script: [String: Any]) -> Bool {
                     continue
                 }
             }
-            let expected = readFixture("input_scripts/\(ownExpectedFile(script))")
+            let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             // The open's artboard and minted ids, as the gesture branch below
             // and Rust's engine replay (`set_aside_the_opens_artboard`,
@@ -6218,7 +6215,7 @@ private func scriptUsesForms(_ script: [String: Any]) -> Bool {
         }
         let tc: [String: Any] = ["name": item, "setup_svg": script["setup_svg"]!, "tool": script["tool"]!,
                                  "app_state": script["app_state"] ?? [:], "paint": try freshPaint(), "events": events]
-        let expected = readFixture("input_scripts/\(ownExpectedFile(script))")
+        let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let model = runGestureModel(tc, opening: true) { ev, model in
             let i = ev["index"] as! Int
@@ -7308,7 +7305,7 @@ private func assertActionPanelState(_ tc: [String: Any], _ model: Model) {
 /// Mirrors Rust `assert_action_test`.
 private func assertActionTest(_ tc: [String: Any]) {
     let name = tc["name"] as! String
-    let expectedFile = ownExpectedFile(tc)
+    let expectedFile = tc["expected_json"] as! String
     let expected = readFixture("actions/\(expectedFile)")
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let (model, layout) = runActionCase(tc)
@@ -7447,7 +7444,7 @@ func canUndoMessage(kind: String, name: String, got: Bool, want: Bool) -> String
 /// either alone hides the other: the key reds only with both removed (driven
 /// 11-23). Mirrors Rust's `assert_action_can_undo`.
 private func assertActionCanUndo(_ tc: [String: Any], _ model: Model, kind: String = "Action") {
-    guard let raw = tc["expected_can_undo_curves"] ?? tc["expected_can_undo"] else { return }
+    guard let raw = tc["expected_can_undo"] else { return }
     let name = tc["name"] as? String ?? "?"
     guard let want = corpusBool(raw) else {
         Issue.record("\(kind) test '\(name)': expected_can_undo is not a bool: \(raw)")

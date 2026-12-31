@@ -28,8 +28,6 @@ Sides without length do not count. Whatever is worked out is cut and joined as B
 
 *Example.* A compound of one ellipse with radii 50 and 20 about 0, 0 has four curves and the box −50, −20, 100, 40.
 
-> **Not so yet (bug 57).** The Mac app makes corners of the curves and leaves out round corners.
-
 ## Compound shapes
 
 The operands are the `children`, the undermost first. Each gives its outline, put under its own transform; then:
@@ -224,8 +222,8 @@ A reference depends on its target, a recorded element on its inputs. jas looks f
 
 > **Not so yet (ruled 2026-07-27).** Neither tool says anything. The instances show nothing from then on.
 
-**The orphans can be found.** The edit leaves them selected, and each has a mark in its row of the Layers panel.
+**The orphans can be found:** the edit leaves them selected. Their rows in the Layers panel look like those of any other instance.
 
-> **Not so yet (ruled 2026-07-27).** They are not selected, not after Delete either, and their rows look like those of any other instance.
+> **Not so yet (ruled 2026-07-27).** They are not selected, not after Delete either.
 
 `active_document.symbol_usage` gives the use count for each master's id. Copies of an instance refer to the same original; copying an original does not touch its instances, because the copy has no id.

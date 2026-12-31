@@ -1,5 +1,4 @@
 import Testing
-import AppKit
 import Foundation
 import CoreGraphics
 @testable import JasLib
@@ -385,9 +384,8 @@ private func loadTool(_ id: String) -> YamlTool? {
         for e in try #require(c["events"] as? [[String: Any]]) {
             let flag = { (k: String) in e[k] as? Bool ?? false }
             if e["kind"] as? String == "modifier" {
-                let key = try #require(e["key"] as? String), down = flag("down")
-                tool.onModifierKey(ctx, key, down: down, KeyMods(
-                    shift: down && key == "Shift", ctrl: false, alt: down && key == "Alt"))
+                let again = try #require(tool.moveToRepeat(shift: flag("shift"), alt: flag("alt")))
+                tool.onMove(ctx, x: again.x, y: again.y, shift: flag("shift"), alt: flag("alt"), dragging: again.dragging)
                 continue
             }
             let x = try #require(e["x"] as? Double), y = try #require(e["y"] as? Double)
@@ -440,22 +438,14 @@ private func loadTool(_ id: String) -> YamlTool? {
     tool.onMove(ctx, x: 590, y: 430, shift: false, alt: false, dragging: true)
     func side() -> [Double] { [model.document.artboards[0].x, model.document.artboards[0].width] }
     #expect(side() == [100, 220])
-    tool.onModifierKey(ctx, "Alt", down: true, KeyMods(shift: false, ctrl: false, alt: true))
+    func repeatMove(alt: Bool) throws {
+        let again = try #require(tool.moveToRepeat(shift: false, alt: alt))
+        tool.onMove(ctx, x: again.x, y: again.y, shift: false, alt: alt, dragging: again.dragging)
+    }
+    try repeatMove(alt: true)
     #expect(side() == [80, 240], "the middle stays")
-    tool.onModifierKey(ctx, "Alt", down: false, KeyMods(shift: false, ctrl: false, alt: false))
+    try repeatMove(alt: false)
     #expect(side() == [100, 220], "the left side stays")
     tool.onRelease(ctx, x: 590, y: 430, shift: false, alt: false)
     #expect(side() == [100, 220])
-}
-
-/// Which key a `flagsChanged` event is about, and whether it went down.
-@Test func aModifierKeyIsKnownByItsCode() {
-    for (code, flags, key, down) in [
-        (58, [.option], "Alt", true), (61, [], "Alt", false), (56, [.shift, .option], "Shift", true),
-        (59, [.control], "Control", true), (55, [], "Meta", false),
-    ] as [(UInt16, NSEvent.ModifierFlags, String, Bool)] {
-        let change = modifierKeyChange(keyCode: code, flags: flags)
-        #expect(change?.key == key && change?.down == down, "\(code)")
-    }
-    #expect(modifierKeyChange(keyCode: 57, flags: [.capsLock]) == nil, "Caps Lock is none")
 }
