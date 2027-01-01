@@ -228,7 +228,7 @@ All are drawn in `rgba(0,120,215,0.9)`, whatever the layer's colour. They lie ov
 | line, rect, ellipse, polyline, polygon, path | its geometry, without the stroke's width | one at each control point (DOCUMENT.md) |
 | group, layer | the rectangle of its painted box; nothing around the single children | none |
 | text, text on a path | the rectangle of its painted box | none |
-| transformed element round a line, rect, ellipse, polyline, polygon or path, also through several of them | the outline of what it holds, as it is drawn | one at each control point of that shape, where it is drawn: a shape that was pulled at its box keeps its points |
+| transformed element round a line, rect, ellipse, polyline, polygon or path, also through several of them | the outline of what it holds, as it is drawn | one at each control point of that shape, where it is drawn: a shape that was pulled at its box keeps its points. Pressed flat, so that nothing leads back, it has its box's four corners |
 | reference | the rectangle of the painted box of what it shows | at the box's four corners |
 | the other live elements | their outline, with its curves | at the four corners of their painted box, so off the outline by the stroke's margin |
 

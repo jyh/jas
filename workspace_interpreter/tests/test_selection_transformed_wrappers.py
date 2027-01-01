@@ -78,13 +78,15 @@ def test_partial_marquee_cases_over_transformed_hidden_locked():
 
 
 def test_a_shift_marquee_toggles_the_points_of_a_wrapper_selected_whole():
-    """Its entry becomes the drawn shape's; another wrapper's entry stays."""
+    """Its entry becomes the drawn rect's, and whole with some points stays whole
+    (SELECTION.md): not a second entry beside it. Another wrapper's entry stays.
+    The rect is seen at 150 to 168."""
     doc = _setup_doc(_load_fixture())
     model = Model(dataclasses.replace(
-        doc, selection=frozenset({ElementSelection.all((0, 2, 0)), ElementSelection.all((0, 3))})))
-    Controller(model).partial_select_rect(118, 28, 8, 18, extend=True)
-    paths = {es.path for es in model.document.selection}
-    assert (0, 3) in paths and (0, 2) not in paths, paths
+        doc, selection=frozenset({ElementSelection.all((0, 5, 0)), ElementSelection.all((0, 3))})))
+    Controller(model).partial_select_rect(148, 82, 4, 18, extend=True)
+    assert model.document.selection == {
+        ElementSelection.all((0, 3)), ElementSelection.all((0, 5, 0, 0, 0))}
 
 
 def test_group_marquee_cases_over_transformed_hidden_locked():
