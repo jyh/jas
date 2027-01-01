@@ -225,7 +225,12 @@ fn under(elem: Element, m: &Transform) -> (Element, bool) {
             t.common.transform = Some(w.multiply(&over));
         }
         t.matrix = pull.multiply(&t.matrix);
-        scale_elem_corners(Rc::make_mut(&mut t.child), corners.0, corners.1);
+        // The Scale tool may have put a wrapper of its own round the shape.
+        let mut shape = Rc::make_mut(&mut t.child);
+        while let Element::Live(LiveVariant::Transformed(inner)) = shape {
+            shape = Rc::make_mut(&mut inner.child);
+        }
+        scale_elem_corners(shape, corners.0, corners.1);
     }
     (Element::Live(LiveVariant::Transformed(t)), !joins)
 }

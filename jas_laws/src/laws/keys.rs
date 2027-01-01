@@ -4,12 +4,13 @@
 //! what was moved, the middle of a new shape, and that a copy leaves the
 //! original alone. Which step is the nearest one is a matter for the tests.
 
-use crate::drawing::{Path, all_transforms_are_tame, as_json, paths, without_selection};
 use crate::compare::{Tolerance, documents, same_drawing};
+use crate::drawing::{Path, all_transforms_are_tame, as_json, paths, without_selection};
 use crate::found::Found;
 use crate::make_drawing::body;
 use jas_dioxus::document::document::Document;
 use jas_dioxus::geometry::element::Element;
+use jas_dioxus::geometry::live::LiveVariant;
 use serde_json::{Value, json};
 
 const LAW: &str = "keys";
@@ -37,7 +38,11 @@ pub fn check(tool: &str, events: &Value, before: &Document, after: &Document, fo
                 found.asked(LAW);
                 let middle = mean(&points);
                 if distance(middle, from) > allowed(&[middle, from]) {
-                    found.add(LAW, format!("tool {tool} with Alt: the press is not the middle"), format!("{from:?} {middle:?}"));
+                    found.add(
+                        LAW,
+                        format!("tool {tool} with Alt: the press is not the middle"),
+                        format!("{from:?} {middle:?}"),
+                    );
                 }
             }
         }
@@ -48,7 +53,14 @@ pub fn check(tool: &str, events: &Value, before: &Document, after: &Document, fo
             }
         }
         "selection" | "interior_selection" => {
-            let more = paths(after).len() > paths(before).len();
+            // A transformed element round what was pulled is no copy.
+            let drawn = |doc: &Document| {
+                let is_wrapper =
+                    |p: &&Path| matches!(doc.get_element(p), Some(Element::Live(LiveVariant::Transformed(_))));
+                let all = paths(doc);
+                all.len() - all.iter().filter(is_wrapper).count()
+            };
+            let more = drawn(after) > drawn(before);
             if more {
                 the_originals_stay(tool, before, after, found);
             } else if holds(release, "shift") && events[1..].iter().all(|e| holds(e, "shift")) {
@@ -115,7 +127,11 @@ fn allowed(points: &[Point]) -> f64 {
 fn on_a_step(tool: &str, what: &str, a: Point, b: Point, found: &mut Found) {
     let (dx, dy) = ((b.0 - a.0).abs(), (b.1 - a.1).abs());
     if dx.min(dy).min((dx - dy).abs()) > allowed(&[a, b]) {
-        found.add(LAW, format!("tool {tool} with Shift: {what} is not on a step of 45 degrees"), format!("{a:?} {b:?}"));
+        found.add(
+            LAW,
+            format!("tool {tool} with Shift: {what} is not on a step of 45 degrees"),
+            format!("{a:?} {b:?}"),
+        );
     }
 }
 

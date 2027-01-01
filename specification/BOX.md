@@ -30,13 +30,13 @@ The width of a stroke never counts. A text without a frame has the box of its li
 
 In this order, all distances in pixels of the screen:
 
-1. **a square**, when the press is nearer than 8 to its middle; of two, the nearer one, and of two as near, a corner;
+1. **a square**, when the press is nearer than 8 to its middle; of two, the nearer one, and of two as near, a corner. Inside the box a square reaches no further than a quarter of a side that it pulls, so a bar of 12 pixels is still moved by its middle;
 2. **the turn**, when it is outside the box and nearer than 24 to a corner. Not with Shift: a Shift+press there adds to the selection or draws a marquee as everywhere;
 3. else what the Selection tool takes without a box.
 
 So a press on another element that lies under a square pulls the box. The pointer says it before the press: over a square a double arrow along the way that it pulls, turned with the box; where a press would turn, a bent arrow.
 
-**A click on a square or in the place to turn does nothing.** The drag begins with the first move of the pointer to another place, and is one undo step, whatever it goes through. The elements themselves change while the button is down, not an outline. Every move is worked out from the drawing as it was at the press. Escape, or another tool, puts all back.
+**A click on a square does nothing. A click where one turns is a click like any other:** it selects what is hit there, or nothing. A double click on a group enters it also where a square lies over it. The drag begins with the first move of the pointer to another place, and is one undo step, whatever it goes through. The elements themselves change while the button is down, not an outline. Every move is worked out from the drawing as it was at the press. Escape, or another tool, puts all back.
 
 ## Pulling
 
@@ -63,10 +63,15 @@ Several elements turn together about the one middle, and their box turns with th
 
 ## What it does to an element
 
-**jas keeps the shape as it was drawn, and beside it what was done to it.** Each pulled or turned element is put into a transformed element with `scale_strokes` false (LIVE.md). A further pull or turn is joined to the one that is there: one drawn shape and one matrix. The file holds both.
+**jas keeps the shape as it was drawn, and beside it what was done to it.** Each pulled or turned element is put into a transformed element with `scale_strokes` false (LIVE.md). Its `matrix` holds the pulls, its own transform the turns and the moves, so a gradient turns with its shape and grows with its box. A further pull or turn is joined to what is there: one drawn shape, one wrapper. The file holds both.
+
+- **With M the pull on the page,** P the product of the transforms above the element, W the wrapper's own transform and m its matrix, the new matrix is W⁻¹·P⁻¹·M·P·W·m. Of a turn or a move, the new W is P⁻¹·M·P·W.
+- A pull past the opposite side, whose matrix there only mirrors and scales along the axes, leaves the sizes in the matrix and puts the mirror behind W: the gradient turns over with the shape.
+- An element that is already turned when it gets its wrapper gives it the directions of its turn and its move as W, and m is W⁻¹; its own transform stays as it is.
+- **A new wrapper round the old one** is made when that one has `scale_strokes` true (the Scale tool with Scale Strokes & Effects) or a linked mask, and the box is pulled. A turn joins every wrapper.
 
 - **A line round a shape keeps its width**, however the box is pulled. To make it thicker with the shape there is the Scale tool, whose options have Scale Strokes & Effects.
-- **The corners of a rounded rectangle keep their radius**, as with the Scale tool: LIVE.md, *How scaling makes them*.
+- **The corners of a rounded rectangle keep their radius**, as with the Scale tool, also when that has scaled it before: its radii are divided by as much as its own two axes got longer. So do the rectangles in a group, by the axes of the group.
 - **A group** is one thing: it gets one transformed element round it, and its members keep their own numbers. So do compound shapes, instances and the other live elements. An instance changes and its original does not.
 - **A text without a frame, and a text on a path,** grow with their letters.
 - **A selected layer** is treated as by the Scale tool: its children are.
@@ -75,12 +80,14 @@ Several elements turn together about the one middle, and their box turns with th
 
 ## Back to the drawn shape
 
-**Object > Restore Drawn Shape** takes away what pulling, turning and the Scale tool did to the selected elements, also inside selected groups and layers: every transformed element is replaced by its child, down to the first that is none. A rounded rectangle keeps the radii that it shows. The place in the tree, the id, the selection, the opacity, the mask and the lock stay as LIVE.md says for Release Transform. One undo step; grey when nothing selected has been transformed so.
+**Object > Restore Drawn Shape** takes away what pulling, turning and the Scale tool did to the selected elements, also inside selected groups and layers: every transformed element is replaced by its child, down to the first that is none. **The middle of the shape stays where it is seen**, so a shape that was moved does not jump back. A rounded rectangle keeps the radii that it shows. The place in the tree, the id, the selection, the opacity and the mask stay as LIVE.md says for Release Transform. What is locked is left alone. One undo step; grey when nothing selected has been transformed so.
 
-What is written into the element itself stays: a move, a turn or a shear by the Rotate or the Shear tool, and the frame of a text.
+What is written into the element itself stays: a turn or a shear by the Rotate or the Shear tool before the element was first pulled, turned by the box or scaled, and the frame of a text.
 
-**Object > Reset Bounding Box** makes the box of each selected element upright again, and the drawing does not change. What was done is worked into the shape, by the rules of Release Transform with `scale_strokes` false, also a turn that stands in the element's own transform. So the shape as it lies now is the drawn shape from then on: a turned rectangle becomes a path with four corners. Texts, groups, instances and the other live elements can not hold a turn in their numbers. They stay as they are, and so does their box. One undo step; grey when no selected element has a turned box that could be made upright.
+**Object > Reset Bounding Box** makes the box of each selected element upright again, and the drawing does not change. What was done is worked into the shape, by the rules of Release Transform with `scale_strokes` false, also a turn that stands in the element's own transform. So the shape as it lies now is the drawn shape from then on: a turned rectangle or ellipse becomes a path, a line, polyline, polygon or path stays one. A gradient is written anew so that it lies as it did. Upright means along the coordinates of what holds the element.
+
+These can not hold a turn in their numbers and stay as they are, with their box: texts, groups, instances and the other live elements; a path with a brush; a stroked shape that an uneven scale has made thicker one way than the other; one that would need a group round it for its mask or its mode. One undo step; grey when no selected element has a turned box that could be made upright.
 
 ## In the operation log
 
-`transform_box` `matrix`, `sx`, `sy`: a matrix of the page on every selected element, in a transformed element that keeps strokes; the factors along the box, by which the corner radii are divided. It does nothing when the matrix is the identity within 10⁻⁹. `set_text_frame` `path`, `x`, `y`, `width`, `height`. `restore_drawn_shape` and `reset_box` take nothing. The form of each is in OP_LOG.md.
+`transform_box` `matrix`: a matrix of the page on every selected element, in a transformed element that keeps strokes. One that keeps all lengths is a turn or a move, any other a pull. It does nothing when the matrix is the identity within 10⁻⁹. `set_text_frame` `path`, `x`, `y`, `width`, `height`. `restore_drawn_shape` and `reset_box` take nothing. The form of each is in OP_LOG.md.

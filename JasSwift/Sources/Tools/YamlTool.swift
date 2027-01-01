@@ -235,6 +235,10 @@ let bridgedStateKeys: [String] = [
     "magic_wand_opacity",
     "magic_wand_opacity_tolerance",
     "magic_wand_blending_mode",
+    // The options of the Scale tool (state.scale_*): a drag on the canvas
+    // scales strokes and round corners, or not, as its dialog says.
+    "scale_strokes",
+    "scale_corners",
     // The stroke Weight, which the Paintbrush paints with when its brush has
     // no size of its own. The host lays the live Weight over the default.
     "stroke_width",

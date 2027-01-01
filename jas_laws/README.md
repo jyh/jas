@@ -56,6 +56,7 @@ Two of the known bugs stop the program: boolean operations that do not end. A hu
 | keys | Shift holds a line and a move to steps of 45°. Alt draws a shape from its middle, or leaves the originals as they are and makes copies |
 | place | What only gets another place in the tree stays where it is on the page |
 | there and back | A deed and its opposite give the drawing back |
+| box | The box pulls and turns what is selected and nothing else, keeps the shape as it was drawn with its stroke and its round corners, and pulled back gives it again; its turn is that of the Rotate tool |
 | one step | The same operations give the same drawing, whether each is a step or all are one |
 | nothing | What is refused changes nothing |
 | order | No id stands twice; the selection and the active layer exist; nothing is selected together with what it stands in |

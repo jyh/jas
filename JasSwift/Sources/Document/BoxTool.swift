@@ -141,6 +141,14 @@ private func isRigid(_ t: Transform) -> Bool {
     return near(hypot(t.a, t.b), 1) && near(hypot(t.c, t.d), 1) && near(t.a * t.c + t.b * t.d, 0)
 }
 
+/// The radii in the drawn shape: the Scale tool may have put a wrapper of its
+/// own round it.
+private func scaledCorners(_ elem: Element, _ by: (Double, Double)) -> Element {
+    guard case .live(.transformed(var t)) = elem else { return scaleElemCorners(elem, by.0, by.1) }
+    t.child = scaledCorners(t.child, by)
+    return .live(.transformed(t))
+}
+
 /// `elem` under `m`, a transform of its parent's coordinates, as a pull or a
 /// turn of the box writes it. `true`: in a new wrapper.
 private func under(_ elem: Element, _ m: Transform) -> (Element, Bool) {
@@ -183,7 +191,7 @@ private func under(_ elem: Element, _ m: Transform) -> (Element, Bool) {
             t.transform = w.multiply(over)
         }
         t.matrix = pull.multiply(t.matrix)
-        t.child = scaleElemCorners(t.child, corners.0, corners.1)
+        t.child = scaledCorners(t.child, corners)
     }
     return (.live(.transformed(t)), !joins)
 }

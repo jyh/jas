@@ -160,7 +160,7 @@ Scaling with `wrap` (the Scale tool and dialog) puts each selected element into 
 
 With Scale Corners off, the radii of the rect, or of the rects in the group, are divided by |sx| and |sy|, so that they look the same. This goes through a wrapper only when the scale joins it, and then only through the outermost; rects in other live elements and in masks keep theirs. With a factor 0 nothing is divided. A scale by 1 and 1 (within 10⁻⁹) does nothing and makes no undo step.
 
-**The box with handles** (BOX.md) makes and joins wrappers in the same way, always with `scale_strokes` false, and joins also when the wrapper's own transform turns or mirrors it: that scales no stroke.
+**The box with handles** (BOX.md) makes wrappers too, always with `scale_strokes` false: what it pulls goes into the `matrix`, what it turns into the wrapper's own transform. **Restore Drawn Shape** there takes wrappers away together with what they did, where Release Transform keeps the look.
 
 *Example.* A rect scaled by 2 and 3 about the origin, twice: one wrapper with the matrix {4, 0, 0, 9, 0, 0}.
 

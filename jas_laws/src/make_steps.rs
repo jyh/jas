@@ -293,7 +293,11 @@ impl Maker {
             }),
             22 => json!({"op": "promote_to_gradient", "fill_on_top": self.random.chance(60)}),
             23 => json!({"op": "demote_to_solid", "fill_on_top": self.random.chance(60)}),
-            24 | 25 => json!({
+            25 => json!({
+                "op": "transform_box",
+                "matrix": self.random.of(&[[1.5, 0.0, 0.0, 0.5, dx, dy], [-1.0, 0.0, 0.0, 2.0, dx, dy], [0.8, 0.6, -0.6, 0.8, dx, dy]])
+            }),
+            24 => json!({
                 "op": "scale_transform", "sx": self.random.of(&[2.0, 0.5, -1.0, 3.0]),
                 "sy": self.random.of(&[2.0, 1.0, 0.25]), "rx": dx, "ry": dy,
                 "scale_strokes": self.random.chance(50), "scale_corners": self.random.chance(50),
@@ -370,7 +374,7 @@ impl Maker {
             }),
             65 => self.artboard_op(artboards, dx),
             66 => self.setting(),
-            67 => json!({"op": "x_release_transform"}),
+            67 => json!({"op": self.random.of(&["x_release_transform", "restore_drawn_shape", "reset_box"])}),
             68 | 69 => json!({"op": "x_make_compound", "operation": self.random.of(&COMPOUNDS)}),
             70 => json!({"op": self.random.of(&["x_release_compound", "x_expand_compound"])}),
             71 => json!({"op": "x_boolean", "operation": self.random.of(&BOOLEANS)}),

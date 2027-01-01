@@ -255,6 +255,31 @@ fn open_tool_dialog(st: &AppState, opened: OpenedDialog, dialog: &mut Signal<Opt
     crate::interpreter::dialog_view::open_dialog_with_outer(dialog, &id, &params, &live_state, &outer);
 }
 
+/// The canvas's CSS cursor, as the tool in use has it now.
+fn canvas_cursor_css(st: &AppState) -> String {
+    let raw = st.tab()
+        .and_then(|tab| tab.tools.get(&st.active_tool).and_then(|t| t.cursor_css_override()))
+        .unwrap_or_else(|| st.active_tool.cursor_css().to_string());
+    yaml_cursor_to_css(&raw).to_string()
+}
+
+/// Put it on the canvas, if it is another one than the last.
+fn show_canvas_cursor(css: &str) {
+    use wasm_bindgen::JsCast;
+    thread_local! {
+        static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+    if SHOWN.with(|s| *s.borrow() == css) {
+        return;
+    }
+    let canvas = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("jas-canvas"))
+        .and_then(|c| c.dyn_into::<web_sys::HtmlElement>().ok());
+    if let Some(canvas) = canvas {
+        let _ = canvas.style().set_property("cursor", css);
+        SHOWN.with(|s| *s.borrow_mut() = css.to_string());
+    }
+}
+
 /// One move of the pointer, handed to the tool in use.
 pub(crate) fn move_in_tool(st: &mut AppState, x: f64, y: f64, shift: bool, alt: bool, dragging: bool) {
     let kind = st.active_tool;
@@ -491,6 +516,9 @@ pub fn App() -> Element {
             }
             if let Ok(st) = app.try_borrow() {
                 st.repaint();
+                // A move of the pointer repaints the canvas and renders nothing
+                // else, and what it is over may ask for another cursor.
+                show_canvas_cursor(&canvas_cursor_css(&st));
             }
         });
     }
@@ -1053,13 +1081,7 @@ pub fn App() -> Element {
     // so the browser sees a real CSS cursor keyword. Without this,
     // Hand-idle and Selection-idle render with no `cursor:` value the
     // browser recognizes, falling back to the platform default.
-    let canvas_cursor: String = {
-        let st = app.borrow();
-        let raw = st.tab()
-            .and_then(|tab| tab.tools.get(&active_tool).and_then(|t| t.cursor_css_override()))
-            .unwrap_or_else(|| active_tool.cursor_css().to_string());
-        yaml_cursor_to_css(&raw).to_string()
-    };
+    let canvas_cursor: String = canvas_cursor_css(&app.borrow());
     // --- Tab bar ---
     let borrowed = app.borrow();
     // Row 302: each tab and its close button carry the ids the engine's plan

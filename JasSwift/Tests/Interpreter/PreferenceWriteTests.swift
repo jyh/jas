@@ -93,7 +93,10 @@ private struct OwnPreferences: SuiteTrait, TestTrait, TestScoping {
         #expect(cases.count >= 8, "the fixture is not vacuous")
         for c in cases {
             Preferences.importOverrides(nil)
-            runEffects(c["effects"] as? [Any] ?? [], ctx: [:], store: StateStore())
+            for effect in c["effects"] as? [Any] ?? [] {
+                // The preferences stand in the scope that the host builds.
+                runEffects([effect], ctx: ["preferences": Preferences.current() ?? [:]], store: StateStore())
+            }
             let got = try JSONSerialization.jsonObject(with: Data(Preferences.exportOverrides().utf8)) as? NSDictionary
             #expect(got == c["overrides"] as? NSDictionary, "\(c["name"] ?? "")")
         }
