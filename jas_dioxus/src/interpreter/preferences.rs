@@ -79,18 +79,41 @@ pub fn toggle_member(key: &str, value: &Value) -> bool {
     } else {
         current.into_iter().chain(std::iter::once(value.clone())).collect()
     };
+    write(key, Value::Array(next), &Value::Array(default.clone()));
+    true
+}
+
+/// Give the preference at `key` a value, as an override. Refuses (false) a key
+/// that the bundle does not declare, or a value of another kind than its own:
+/// a yes or no, a number, or a text.
+pub fn set(key: &str, value: &Value) -> bool {
+    let bundle = bundled();
+    let Some(default) = at(&bundle, key) else { return false };
+    let same_kind = match default {
+        Value::Bool(_) => value.is_boolean(),
+        Value::Number(_) => value.is_number(),
+        Value::String(_) => value.is_string(),
+        _ => false,
+    };
+    if same_kind {
+        write(key, value.clone(), default);
+    }
+    same_kind
+}
+
+fn write(key: &str, next: Value, default: &Value) {
+    let plain = next == *default || next.is_number() && next.as_f64() == default.as_f64();
     OVERRIDES.with(|o| {
         let mut o = o.borrow_mut();
-        if &next == default {
+        if plain {
             o.remove(key);
         } else {
-            o.insert(key.to_string(), Value::Array(next));
+            o.insert(key.to_string(), next);
         }
     });
     if let Some(save) = PERSIST.with(|p| *p.borrow()) {
         save(&overrides_json());
     }
-    true
 }
 
 /// `state.brushes_open_libraries` at startup (state.yaml; STATUS-jas item
@@ -226,6 +249,27 @@ mod tests {
         load_overrides_json("garbage{{{");
         assert_eq!(list(&current()), list(&bundled()), "an unreadable save is the bundle, not a crash");
         assert_eq!(overrides_json(), "{}");
+    }
+
+    /// `preferences.set`, against the shared cases: each from no overrides.
+    #[test]
+    fn a_preference_takes_a_value_of_its_own_kind() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "preferences/set.json"));
+        let fx: Value = serde_json::from_str(raw).unwrap();
+        let cases = fx["cases"].as_array().unwrap();
+        assert!(cases.len() >= 8, "the fixture is not vacuous");
+        for case in cases {
+            load_overrides_json("{}");
+            let mut store = crate::interpreter::state_store::StateStore::new();
+            for effect in case["effects"].as_array().unwrap() {
+                // The preferences stand in the scope that the host builds.
+                let ctx = serde_json::json!({ "preferences": current() });
+                crate::interpreter::effects::run_effects(std::slice::from_ref(effect), &ctx, &mut store, None, None, None, None);
+            }
+            let got: Value = serde_json::from_str(&overrides_json()).unwrap();
+            assert_eq!(got, case["overrides"], "{}", case["name"]);
+        }
+        load_overrides_json("{}");
     }
 
     #[test]

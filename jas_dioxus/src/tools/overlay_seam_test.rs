@@ -185,6 +185,10 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
 fn the_selection_marquee_is_the_rectangle_the_drag_described() {
     let mut t = tool("selection");
     let mut m = model_with_a_selected_rect();
+    // Beside a corner of the box round a selection, a drag would turn it.
+    let mut doc = m.document().clone();
+    doc.selection.clear();
+    m.edit_document(doc);
     t.on_press(&mut m, 10.0, 20.0, false, false);
     t.on_move(&mut m, 60.0, 90.0, false, false, true);
     let cmds = overlay_of(&t, &m);

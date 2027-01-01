@@ -54,7 +54,7 @@ A press goes first to a waiting pick of a gradient stop's colour, then, without 
 | `preferences` | as everywhere (EFFECTS.md) |
 | `active_document` | only `zoom_level`, `view_offset_x`, `view_offset_y`; `isolation_root`, the path of the container a person works in, else null; `drawing_refused`, true when a new element could not be drawn now, and `layer_refuses_drawing`, true when the active layer is locked or hidden (TOOLS_DRAWING.md); `selection_orphan_count`; `artboard_options` with its two keys; `artboards_panel_selection_ids`; `artboards_panel_anchor` |
 
-**Of the app's state only these keys are handed to a tool**, afresh before every event: `fill_on_top`, `fill_color`, `stroke_color`, `stroke_brush`, `stroke_brush_overrides`; `blob_brush_size`, `_angle`, `_roundness`, `_fidelity`, `_keep_selected`, `_merge_only_with_selection`; `paintbrush_fidelity`, `_fill_new_strokes`, `_keep_selected`, `_edit_selected_paths`, `_edit_within`; and the nine `magic_wand_…` keys. Everything else is null for a tool, or the value the effect takes when nothing is said. So Scale Strokes and Scale Corners do not reach the Scale tool, nor does a reference point that another tool has set. The options of the Eyedropper and the Weight of the Stroke panel do not reach their tools either; that is a fault, see *The Eyedropper* and TOOLS_DRAWING.md, *Paintbrush*.
+**Of the app's state only these keys are handed to a tool**, afresh before every event: `fill_on_top`, `fill_color`, `stroke_color`, `stroke_brush`, `stroke_brush_overrides`; `blob_brush_size`, `_angle`, `_roundness`, `_fidelity`, `_keep_selected`, `_merge_only_with_selection`; `paintbrush_fidelity`, `_fill_new_strokes`, `_keep_selected`, `_edit_selected_paths`, `_edit_within`; the nine `magic_wand_…` keys; and `scale_strokes` and `scale_corners`. Everything else is null for a tool, or the value the effect takes when nothing is said. So a reference point that another tool has set does not reach the Scale tool. The options of the Eyedropper and the Weight of the Stroke panel do not reach their tools either; that is a fault, see *The Eyedropper* and TOOLS_DRAWING.md, *Paintbrush*.
 
 The functions that only a tool has:
 
@@ -122,7 +122,7 @@ A button with `alternates` stands for several tools and has a small triangle in 
 
 ## The cursor
 
-The cursor's name is the tool's `cursor` in the YAML, except for four tools, where it follows the tool's own state. The states are asked from the top; the first that fits gives the name.
+The cursor's name is the tool's `cursor` in the YAML, except for five tools, where it follows the tool's own state. The states are asked from the top; the first that fits gives the name.
 
 | tool | state | cursor |
 |---|---|---|
@@ -140,6 +140,8 @@ The cursor's name is the tool's `cursor` in the YAML, except for four tools, whe
 | `gradient` | `handle` is null or empty | `crosshair` |
 | | `mode` is `handle` | `grabbing` |
 | | else | `grab` |
+| `selection` | `box_cursor` is a name | that name: over a square of the box with handles a double arrow, beside a corner `rotate` (BOX.md) |
+| | else | `arrow` |
 
 The handles: `nw`, `se`: `nwse-resize`; `ne`, `sw`: `nesw-resize`; `n`, `s`: `ns-resize`; `e`, `w`: `ew-resize`; any other place, or none: `default`. In `alt_held` only a true boolean counts, not a string. The two type tools have no YAML; their cursor is `text`.
 
@@ -168,6 +170,7 @@ On the page the browser shows for `open_hand` `grab`, for `arrow` `default`, for
 | `artboard_outline_preview` | the outlines, 1 px blue, of the artboards as the drag has moved or resized them, not rounded to whole points; Shift holds also a duplicate to one axis here. While resizing, the handles too, with a 1 px outline |
 | `gradient_handles` | see *The Gradient tool* |
 | `gradient_line` | a line, white 3 px under blue 1 px |
+| `selection_box` | the box with handles and its squares (BOX.md), 1 px `rgba(0,120,215,0.9)`; `drawn`, ten numbers, says how it lies in a drag: the transform to the page, then x, y, width and height |
 | `cursor_color_chip` | a square of 12 px whose corner lies 12 px right of and below the pointer, in the sampled fill; without a fill white with a red (`#ff0000`) diagonal of 1.5 px from the lower left to the upper right. Its outline of 1 px has the sampled stroke's colour, or `#888888` |
 | `pen_overlay` | for the anchors in `buffer`: the curves between them, 1 px in `path_color`; while `placing`, the next curve to the pointer, 1 px in `preview_color`, dashed 4 4 (to the first anchor when the pointer is within `close_radius` pixels of it); for each smooth anchor the line between its handles and white circles of radius 3 in `handle_color`; each anchor as a square of 10 px, or with `anchor_marker` `dot` a dot of radius 4, in `anchor_color`; and when the pointer is within `close_radius` of the first of two or more anchors, a ring of radius 7, 2 px, in `close_hit_color` |
 | `oval_cursor` | the brush's tip at the pointer: an oval with the radii `default_size`/2 and `default_size`·`default_roundness`/200, both times the zoom and with 1 as the least size and roundness, turned by `default_angle`; 1 px in `stroke_color`, dashed 4 4 when `dashed`; and a cross with arms of 3 px. With two or more points in `buffer` also the tip at each point: in `mode` `painting` filled with opacity 0.3, in `erasing` as an outline dashed 3 3 |
@@ -191,6 +194,7 @@ So a level line ends straight below or above the pointer, and exactly between tw
 | tool | Shift | Alt |
 |---|---|---|
 | Selection, Interior Selection, Partial Selection, moving | the way from the press is held | a copy is moved |
+| Selection, the box with handles | pulling: the proportions stay; turning: the angle goes to a multiple of 45° | pulling: the middle stays; turning: a copy is turned |
 | Partial Selection, Anchor Point, a handle | the handle is held about its anchor | nothing, Partial Selection copies when no handle was pressed |
 | Line | held about the press | the press is the middle |
 | Pen | the anchor is held about the one before, a handle about its anchor | nothing |
@@ -213,6 +217,7 @@ A drag with Shift or Alt is one undo step like any other, and Escape takes it ba
 | tool | distance in pixels |
 |---|---|
 | Selection, Interior Selection | none: the first move of the pointer to another place already moves |
+| Selection | a square of the box is hit when nearer than 8, the place to turn when nearer than 24 to a corner (BOX.md) |
 | Partial Selection | a control point or a handle is hit when nearer than 8 (not at 8) |
 | | a drag of control points begins when more than 4 away from the press |
 | | a drag of a handle begins when more than 0.5 away |
@@ -232,6 +237,7 @@ SELECTION.md says what a click, a marquee and a lasso take. The YAML says the re
 
 ### Selection
 
+- **The box with handles comes first:** a press on one of its squares, or beside a corner, pulls or turns what is selected. BOX.md has all of it. What follows is what every other press does. `doc.box.probe_hit: {x, y, shift, shown}` puts what a press there takes into `tool.selection.box_hit` (a square's name, `turn` or null) and its cursor into `box_cursor`; `doc.box.drag: {hit, press_x, press_y, x, y, shift, alt}` does what a drag does, onto the document as it was at the press, and puts how the box lies into `box_drawn`.
 - A press on an element selects at once, on the press. On one that is selected already the selection stays, so all of it can be dragged; **a mere click, without Shift and Alt, then leaves that one alone selected**, at the release. A move that ends where the button went down is no move yet. Shift+press toggles; if that takes the element out, a drag moves what is still selected.
 - **Shift in the drag** holds the way to steps of 45° (*Shift and Alt in a drag*), counted from the press, also when Shift goes down midway: the elements then jump to the held way, and back to the pointer when it is let go. A copy is held in the same way.
 - Alt at the press makes copies at the first move. Alt pressed later turns the drag into one of copies, with the originals back in their place, for as long as the moves come with Alt; if the last one did, the copies stay.
@@ -305,7 +311,7 @@ A press notes the point and keeps the document; **until the release nothing chan
 
 Let p be the press, c the release, both in points of the document.
 
-**Scale.** sx = (c.x − r.x)/(p.x − r.x), and 1 when the divisor is smaller than 10⁻⁹; sy likewise. With Shift both become s = √|sx·sy|, negative when sx·sy < 0. The YAML of the tool sends `wrap`, so each element gets a transformed element around it, or the matrix of its own is changed (LIVE.md). **On the canvas strokes are always scaled and corners are not**, whatever the dialog says.
+**Scale.** sx = (c.x − r.x)/(p.x − r.x), and 1 when the divisor is smaller than 10⁻⁹; sy likewise. With Shift both become s = √|sx·sy|, negative when sx·sy < 0. The YAML of the tool sends `wrap`, so each element gets a transformed element around it, or the matrix of its own is changed (LIVE.md). **Strokes and round corners are scaled as the options of the tool say**, in a drag as in the dialog: strokes with Scale Strokes & Effects (ticked at first), corners with Scale Corners (not ticked at first).
 
 *Example.* The rect 10, 20, 100 by 50, r in its middle (60, 45), dragged from (110, 70) to (130, 120): sx = 1.4, sy = 3, the matrix {1.4, 0, 0, 3, −24, −90}. With Shift both are 2.04939.
 

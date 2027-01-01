@@ -441,6 +441,10 @@ pub(crate) const BRIDGED_STATE_KEYS: &[&str] = &[
     "magic_wand_opacity",
     "magic_wand_opacity_tolerance",
     "magic_wand_blending_mode",
+    // The options of the Scale tool (state.scale_*): a drag on the canvas
+    // scales strokes and round corners, or not, as its dialog says.
+    "scale_strokes",
+    "scale_corners",
     // The stroke Weight, which the Paintbrush paints with when its brush has
     // no size of its own. The host lays the live Weight over the default.
     "stroke_width",
@@ -704,6 +708,10 @@ impl CanvasTool for YamlTool {
                 }
                 "gradient_handles" => {
                     draw_gradient_handles(ctx, &eval_ctx, model);
+                }
+                "selection_box" => {
+                    let drawn = render.get("drawn").and_then(|v| v.as_str()).map(|e| crate::interpreter::effects::value_to_json(&crate::interpreter::expr::eval(e, &eval_ctx)));
+                    draw_selection_box(ctx, drawn.as_ref(), model);
                 }
                 "gradient_line" => {
                     let at = |k: &str| eval_number_field(&eval_ctx, render.get(k));
@@ -1088,6 +1096,43 @@ fn draw_gradient_handles(ctx: &mut OverlayCtx, eval_ctx: &serde_json::Value, mod
                 ctx.close_path();
             }
         }
+        ctx.fill();
+        ctx.stroke();
+    }
+}
+
+/// `selection_box` (specification/BOX.md): the box round the selection and its
+/// squares, at one size whatever the zoom. `drawn` is how a drag has it lie, ten
+/// numbers; without it the box is where the selection is.
+fn draw_selection_box(ctx: &mut OverlayCtx, drawn: Option<&serde_json::Value>, model: &crate::document::model::Model) {
+    use crate::algorithms::box_handles::HandleBox;
+    let n: Vec<f64> = drawn.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();
+    let shape = match n[..] {
+        [a, b, c, d, e, f, x, y, w, h] => HandleBox { to_page: crate::geometry::element::Transform { a, b, c, d, e, f }, rect: (x, y, w, h) },
+        _ => match crate::document::box_tool::boxed(model.document()) {
+            Some(b) => b.shape,
+            None => return,
+        },
+    };
+    let screen = |(x, y): (f64, f64)| (x * model.zoom_level + model.view_offset_x, y * model.zoom_level + model.view_offset_y);
+    let ring = |ctx: &mut OverlayCtx, points: [(f64, f64); 4]| {
+        ctx.begin_path();
+        for (i, (x, y)) in points.into_iter().enumerate() {
+            if i == 0 { ctx.move_to(x, y) } else { ctx.line_to(x, y) }
+        }
+        ctx.close_path();
+    };
+    ctx.set_stroke_style_str("rgba(0, 120, 215, 0.9)");
+    ctx.set_fill_style_str("white");
+    ctx.set_line_width(1.0);
+    let corners = shape.corners().map(screen);
+    ring(ctx, corners);
+    ctx.stroke();
+    // The squares lie as the box does.
+    let (u, v) = shape.directions();
+    for (_, p) in shape.squares(model.zoom_level) {
+        let (x, y) = screen(p);
+        ring(ctx, [(-4.0, -4.0), (4.0, -4.0), (4.0, 4.0), (-4.0, 4.0)].map(|(i, j)| (x + u.0 * i + v.0 * j, y + u.1 * i + v.1 * j)));
         ctx.fill();
         ctx.stroke();
     }
@@ -2332,6 +2377,11 @@ pub fn cursor_for_yaml_tool_state(
             (_, "handle") => Some("grabbing".into()),
             _ => Some("grab".into()),
         },
+        // The box with handles: the pointer that its probe has told.
+        "selection" => match read_str("box_cursor") {
+            "" => spec_cursor.map(String::from),
+            over => Some(over.into()),
+        },
         _ => spec_cursor.map(String::from),
     }
 }
@@ -2357,6 +2407,7 @@ const CANONICAL_CURSOR_TOKENS: &[&str] = &[
     "nesw-resize",
     "ns-resize",
     "ew-resize",
+    "rotate",
     "text",
     "none",
 ];
@@ -2412,6 +2463,17 @@ const HOLLOW_ARROW_PLUS_CSS: &str = "url(\"data:image/svg+xml;utf8,\
     <path d='M13,2 L13,8 M10,5 L16,5' stroke='black' stroke-width='1.5' stroke-linecap='square'/>\
     </svg>\") 1 1, default";
 
+/// CSS `cursor` value beside a corner of the box with handles, where a drag
+/// turns: a bent arrow with a head at each end, black on white, its middle the
+/// hotspot.
+const ROTATE_CSS: &str = "url(\"data:image/svg+xml;utf8,\
+    <svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22' stroke-linecap='round'>\
+    <path d='M4,15 A7.5,7.5 0 1 1 18,15 M1.5,11.5 L4,15.5 L7.5,12.5 M14.5,12.5 L18,15.5 L20.5,11.5' \
+    fill='none' stroke='white' stroke-width='4'/>\
+    <path d='M4,15 A7.5,7.5 0 1 1 18,15 M1.5,11.5 L4,15.5 L7.5,12.5 M14.5,12.5 L18,15.5 L20.5,11.5' \
+    fill='none' stroke='black' stroke-width='1.6'/>\
+    </svg>\") 11 11, default";
+
 /// Translate a canonical/yaml cursor name into a value the browser recognizes
 /// as a CSS `cursor` keyword. Shared by the web canvas (`workspace/app.rs`) and
 /// pinned against `test_fixtures/cursor_states/cursor_states.json`.
@@ -2425,6 +2487,7 @@ pub fn yaml_cursor_to_css(name: &str) -> &str {
         "ibeam" => "text",
         "hollow_arrow" => HOLLOW_ARROW_CSS,
         "hollow_arrow_plus" => HOLLOW_ARROW_PLUS_CSS,
+        "rotate" => ROTATE_CSS,
         other => other,
     }
 }

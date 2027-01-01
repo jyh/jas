@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 640 480" width="640" height="480">
+  <!-- What the box with handles (specification/BOX.md) lies round. A unit here is 0.75 pt: plain is the rect 24,24, 96 by 48 pt. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect id="plain" x="32" y="32" width="128" height="64" fill="rgb(255,0,0)" stroke="rgb(0,0,0)" stroke-width="4"/>
+    <rect id="turned" x="0" y="0" width="128" height="64" fill="rgb(255,0,0)" stroke="none" transform="matrix(0.8,0.6,-0.6,0.8,320,32)" jas:fill-gradient="{&quot;type&quot;: &quot;linear&quot;, &quot;angle&quot;: 0, &quot;aspect_ratio&quot;: 100, &quot;method&quot;: &quot;classic&quot;, &quot;dither&quot;: false, &quot;stroke_sub_mode&quot;: &quot;within&quot;, &quot;stops&quot;: [{&quot;color&quot;: {&quot;space&quot;: &quot;rgb&quot;, &quot;r&quot;: 1, &quot;g&quot;: 0, &quot;b&quot;: 0, &quot;a&quot;: 1}, &quot;opacity&quot;: 100, &quot;location&quot;: 0, &quot;midpoint_to_next&quot;: 50}, {&quot;color&quot;: {&quot;space&quot;: &quot;rgb&quot;, &quot;r&quot;: 0, &quot;g&quot;: 0, &quot;b&quot;: 1, &quot;a&quot;: 1}, &quot;opacity&quot;: 100, &quot;location&quot;: 100, &quot;midpoint_to_next&quot;: 50}], &quot;nodes&quot;: []}"/>
+    <rect id="round" x="32" y="240" width="112" height="56" rx="8" ry="8" fill="rgb(0,255,0)" stroke="none"/>
+    <line id="level" x1="32" y1="400" x2="160" y2="400" stroke="rgb(0,0,0)" stroke-width="4"/>
+    <ellipse id="oval" cx="264" cy="280" rx="64" ry="32" fill="rgb(0,0,255)" stroke="rgb(0,0,0)" stroke-width="2"/>
+    <g id="pair">
+      <rect id="one" x="400" y="240" width="40" height="40" fill="rgb(255,0,255)" stroke="none"/>
+      <rect id="two" x="460" y="280" width="40" height="40" fill="rgb(0,255,255)" stroke="none"/>
+    </g>
+    <text id="frame" x="240" y="400" font-family="sans-serif" font-size="16" style="inline-size: 160px; white-space: pre-wrap;" jas:box-height="80" fill="rgb(0,0,0)" stroke="none">Words that flow into a frame and break by themselves</text>
+    <rect id="locked" x="560" y="240" width="80" height="56" fill="rgb(128,128,128)" stroke="none" jas:locked="true"/>
+  </g>
+</svg>

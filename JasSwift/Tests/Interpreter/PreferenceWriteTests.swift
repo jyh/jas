@@ -81,6 +81,44 @@ private struct OwnPreferences: SuiteTrait, TestTrait, TestScoping {
         Preferences.importOverrides(nil)
     }
 
+    /// `preferences.set`, against the shared cases: each from no overrides.
+    /// Rust `a_preference_takes_a_value_of_its_own_kind`.
+    @Test func aPreferenceTakesAValueOfItsOwnKind() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("test_fixtures").appendingPathComponent("preferences/set.json")
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        let cases = json?["cases"] as? [[String: Any]] ?? []
+        #expect(cases.count >= 8, "the fixture is not vacuous")
+        for c in cases {
+            Preferences.importOverrides(nil)
+            for effect in c["effects"] as? [Any] ?? [] {
+                // The preferences stand in the scope that the host builds.
+                runEffects([effect], ctx: ["preferences": Preferences.current() ?? [:]], store: StateStore())
+            }
+            let got = try JSONSerialization.jsonObject(with: Data(Preferences.exportOverrides().utf8)) as? NSDictionary
+            #expect(got == c["overrides"] as? NSDictionary, "\(c["name"] ?? "")")
+        }
+        Preferences.importOverrides(nil)
+    }
+
+    /// View > Show Bounding Box: the menu's tick and the canvas follow it.
+    @Test func showBoundingBoxTurnsOverAndIsSeen() throws {
+        let m = Model()
+        let tick = { (buildMenuContext(model: m, tabCount: 1, hasSelection: nil, canUndo: nil, canRedo: nil, workspace: nil)["preferences"]
+            as? [String: Any])?["selection"] as? [String: Any] }
+        #expect(tick()?["show_bounding_box"] as? Bool == true)
+        let before = CanvasRenderSignature(model: m, tool: .selection, artboardsPanelSelection: [])
+        LayersPanel.dispatchYamlAction("toggle_bounding_box", model: m)
+        #expect(tick()?["show_bounding_box"] as? Bool == false)
+        #expect(!showsBoundingBox())
+        #expect(CanvasRenderSignature(model: m, tool: .selection, artboardsPanelSelection: []) != before, "the canvas is painted again")
+        #expect(!m.canUndo, "a preference is no step of the drawing")
+        LayersPanel.dispatchYamlAction("toggle_bounding_box", model: m)
+        #expect(showsBoundingBox())
+    }
+
     /// The launch half (state.yaml: `brushes_open_libraries` is initialised at
     /// startup from the preference), against the shared fixture the
     /// reference and Rust read.

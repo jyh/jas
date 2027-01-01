@@ -276,7 +276,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 
 | Field | Value |
 |---|---|
-| `can_undo`, `can_redo`, `active_layer_locked` | **only in the menu bar**, together with `has_selection`, `selection_count`, `is_modified` and `has_filename`. Elsewhere null, so an action must not test them |
+| `can_undo`, `can_redo`, `active_layer_locked`, `has_drawn_shape`, `has_turned_box` | **only in the menu bar**, together with `has_selection`, `selection_count`, `is_modified` and `has_filename`. Elsewhere null, so an action must not test them |
 | `has_selection`, `selection_count` | the selected paths: a selected group counts as one, a partly selected path as one |
 | `element_selection` | the selected paths, as **paths**, not ids |
 | `selection_has_compound_shape` | whether one of the selected elements is itself a compound shape |

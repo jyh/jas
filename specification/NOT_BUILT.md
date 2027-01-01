@@ -57,7 +57,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 43 | **Scale, Rotate, Shear:** OK grey with nothing selected, and no reference point left behind | always live | SCALE_TOOL.md, ROTATE_TOOL.md, SHEAR_TOOL.md |
 | 45 | A choice of nine places for the reference point | a click on the canvas | SCALE_TOOL.md |
 | 46 | Transform Again; Transform Each, every element about its own middle | none | SHEAR_TOOL.md, ROTATE_TOOL.md |
-| 47 | A box with handles round the selection, to scale and turn it | none | TRANSFORM_BOX.md, a sketch |
 | 50 | The arrow keys change the points of a polygon or a star while it is drawn | five points each | POLYGON_TOOL.md, STAR_TOOL.md |
 | 51 | **Shapes:** the radius of the rounded rectangle and the shape of the star can be set | they are fixed | RECT_TOOL.md, STAR_TOOL.md |
 | 52 | The line tool shows a dashed line while it is dragged | a solid one | LINE_TOOL.md |

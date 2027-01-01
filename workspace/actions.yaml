@@ -687,7 +687,40 @@ actions:
       - snapshot
       - doc.op: { op: simplify, precision: 0.5 }
 
+  restore_drawn_shape:
+    description: >
+      Object > Restore Drawn Shape (specification/BOX.md): every selected
+      element that was pulled, turned or scaled, also inside a selected group,
+      gives its place to the shape as it was drawn, with its middle where it is
+      seen. One undo step; nothing to restore changes nothing.
+    category: transform
+    effects:
+      - snapshot
+      - doc.op: { op: restore_drawn_shape }
+
+  reset_bounding_box:
+    description: >
+      Object > Reset Bounding Box (specification/BOX.md): the box with handles
+      of each selected element is upright again, and the drawing does not
+      change: the turn is worked into the shape's own numbers. One undo step;
+      what is upright, or cannot hold a turn, stays as it is.
+    category: transform
+    effects:
+      - snapshot
+      - doc.op: { op: reset_box }
+
   # ── View ──────────────────────────────────────────────────
+  toggle_bounding_box:
+    description: >
+      View > Show Bounding Box: show or hide the box with handles that the
+      Selection tool draws round the selection (specification/BOX.md). A
+      preference of the app, remembered across launches.
+    category: view
+    effects:
+      - preferences.set:
+          key: selection.show_bounding_box
+          value: "not preferences.selection.show_bounding_box"
+
   zoom_in:
     description: >
       Zoom the canvas in by preferences.viewport.zoom_step (e.g.

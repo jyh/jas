@@ -160,6 +160,9 @@ REFERENCE_UNKNOWN: set[tuple[str, str]] = {
 # does not change stays the element it is, and the pieces stand in the order of
 # the shapes they came from. The reference's arm (boolean_law.py) makes corners
 # of curves, as the apps did until 2026-12.
+#
+# The two of menu_object_ops.json: the operations of the box with handles
+# (BOX.md) are the apps' alone; the reference has the arithmetic of the box.
 REFERENCE_DIFFERS: set[tuple[str, str]] = {
     ("boolean.json", "boolean_divide_a_masked_rect_in_two"),
     ("boolean.json", "boolean_divide_inside_a_group_keeps_the_place_of_its_first_operand"),
@@ -167,6 +170,8 @@ REFERENCE_DIFFERS: set[tuple[str, str]] = {
     ("boolean.json", "boolean_divide_overlapping_rects"),
     ("boolean.json", "boolean_merge_leaves_a_circle_in_front_as_it_is"),
     ("boolean.json", "boolean_trim_leaves_a_circle_in_front_as_it_is"),
+    ("menu_object_ops.json", "menu_reset_bounding_box"),
+    ("menu_object_ops.json", "menu_restore_drawn_shape"),
 }
 
 # Known non-document oracle divergences on EQUAL cases, keyed by

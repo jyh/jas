@@ -507,6 +507,10 @@
       "id": "bp_menu_open_library"
     },
     "pop": "panel.isolation_stack",
+    "preferences.set": {
+      "key": "selection.show_bounding_box",
+      "value": "not preferences.selection.show_bounding_box"
+    },
     "preferences.toggle_member": {
       "key": "brushes.persistent_libraries",
       "value": "panel.selected_library"

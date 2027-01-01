@@ -126,6 +126,9 @@ The angle, the factors and the axis are the page's, and `rx`, `ry` name the poin
 | verb | parameters | does nothing when |
 |---|---|---|
 | `scale_transform` | `sx`, `sy`, `rx`, `ry` numbers; `scale_strokes` flag, true; `scale_corners` flag, false; `wrap` flag, false | both factors are within 1e-9 of 1 |
+| `transform_box` | `matrix`, six numbers {a, b, c, d, e, f} of the page (missing or malformed: the identity) | the matrix is the identity within 1e-9, or nothing is selected that is not locked |
+| `set_text_frame` | `path`; `x`, `y`, `width`, `height`, the frame in the text's own coordinates. Not the selection: the text at `path`, or the one that a transformed element there holds | the width or the height is not above 0, or there is no text with a frame. A `path` that is missing or names nothing is refused |
+| `restore_drawn_shape`, `reset_box` | none | nothing selected has been transformed so, or has a turned box that can be made upright (BOX.md) |
 | `rotate_transform` | `angle` in degrees, a positive one turns against the clock as seen on the screen; `rx`, `ry` | the angle is smaller than 1e-9 |
 | `shear_transform` | `angle` in degrees; `axis`: `horizontal` (also when missing or no string), `vertical`, `custom`; `axis_angle` in degrees, for `custom`; `rx`, `ry`. Another word shears by nothing | the angle is smaller than 1e-9 |
 
@@ -138,6 +141,8 @@ Without a transform above the element, or when P has no inverse, that is M·T. T
 With `scale_strokes` false each stroke is made thinner so that it keeps its painted width: its stored width is divided by √|sx·sy|. With `scale_corners` false the corner radii of a rectangle, also deep in a group, are divided by |sx| and |sy|. Neither is done when a factor is 0.
 
 With `wrap` true the matrix is not written on the element: the element is put into a live element of kind `transformed` with P⁻¹·M·P as its `matrix` and the `scale_strokes` given, or, when it is such a wrapper itself, that joins its matrix (see LIVE.md). In a group with the transform (2,0,0,3,60,30), a scale by 2 and 0.5 about the point 120,75 of the page gives the `matrix` (2,0,0,0.5,−30,7.5). For a selected layer that stands among the layers this is done to each of its children. The matrices themselves are in EDITING.md.
+
+`transform_box` is what the box with handles does; BOX.md, *What it does to an element*, says how the matrix is shared between the wrapper's own. Locked elements are left out.
 
 ### Masks of the selection
 

@@ -16,6 +16,7 @@
 #   idle             → nothing happening; cursor shows arrow
 #   marquee          → dragging an empty-space rectangle to select within
 #   drag_move        → dragging a selected element
+#   box              → pressed on the box with handles (specification/BOX.md)
 #
 # Transitions are guarded on tool.selection.mode in each handler.
 
@@ -32,7 +33,7 @@ follows_modifiers: true
 state:
   mode:
     default: "idle"
-    enum: [idle, marquee, drag_move]
+    enum: [idle, marquee, drag_move, box]
   # Screen-space marquee track for the overlay rectangle.
   marquee_start_x: { default: 0 }
   marquee_start_y: { default: 0 }
@@ -89,6 +90,12 @@ state:
   # Was the button pressed with neither Shift nor Alt? A click then leaves
   # only the clicked element selected (on_mouseup).
   plain_press: { default: false }
+  # The box with handles (specification/BOX.md): what the pointer is over or has
+  # pressed, the name of a square, 'turn' or null; its pointer; and how the box
+  # lies while a drag goes on, else null.
+  box_hit: { default: null }
+  box_cursor: { default: null }
+  box_drawn: { default: null }
 
 handlers:
 
@@ -106,63 +113,82 @@ handlers:
     - set: { tool.selection.mode: "'idle'" }
     - set: { tool.selection.alt_preview: "false" }
     - set: { tool.selection.copied: "false" }
+    - set: { tool.selection.box_hit: "null" }
+    - set: { tool.selection.box_cursor: "null" }
+    - set: { tool.selection.box_drawn: "null" }
 
   on_mousedown:
     # For Escape: the press itself changes the selection.
     - "doc.selection.capture": {}
-    # While isolated (G11, STATUS-jas row 73), the hit is scoped to the
-    # innermost isolation entry: a click inside it selects the isolated
-    # container's CHILD, and a click outside it hits nothing (layers.yaml:
-    # "element selection constrained to the isolated container's
-    # descendants"). Not isolated, the root is null and the scan is the
-    # plain top-level one.
-    - let:
-        hit: "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
-      in:
-        - if: "hit == null"
-          then:
-            - if: "not event.modifiers.shift"
+    # A square of the box with handles, or the place beside a corner where one
+    # turns, goes before every element. Else the press does what it always did.
+    - "doc.box.probe_hit":
+        x: "event.doc_x"
+        y: "event.doc_y"
+        shift: "event.modifiers.shift"
+        shown: "preferences.selection.show_bounding_box"
+    - if: "tool.selection.box_hit != null"
+      then:
+        - set: { tool.selection.mode: "'box'" }
+        - set: { tool.selection.press_doc_x: "event.doc_x" }
+        - set: { tool.selection.press_doc_y: "event.doc_y" }
+        - set: { tool.selection.drag_start_x: "event.doc_x" }
+        - set: { tool.selection.drag_start_y: "event.doc_y" }
+        - set: { tool.selection.snapshotted: "false" }
+      else:
+        # While isolated (G11, STATUS-jas row 73), the hit is scoped to the
+        # innermost isolation entry: a click inside it selects the isolated
+        # container's CHILD, and a click outside it hits nothing (layers.yaml:
+        # "element selection constrained to the isolated container's
+        # descendants"). Not isolated, the root is null and the scan is the
+        # plain top-level one.
+        - let:
+            hit: "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
+          in:
+            - if: "hit == null"
               then:
-                - "doc.clear_selection": {}
-            - set: { tool.selection.mode: "'marquee'" }
-            - set: { tool.selection.marquee_start_x: "event.x" }
-            - set: { tool.selection.marquee_start_y: "event.y" }
-            - set: { tool.selection.marquee_end_x: "event.x" }
-            - set: { tool.selection.marquee_end_y: "event.y" }
-            - set: { tool.selection.doc_marquee_start_x: "event.doc_x" }
-            - set: { tool.selection.doc_marquee_start_y: "event.doc_y" }
-            - set: { tool.selection.doc_marquee_end_x: "event.doc_x" }
-            - set: { tool.selection.doc_marquee_end_y: "event.doc_y" }
-          else:
-            # Selection change happens immediately so the user sees
-            # the click highlight; doc.snapshot is deferred until
-            # there is an actual drag (first mousemove). That way a
-            # pure click does not push an undo entry, and the
-            # snapshot captures the post-set_selection state — undo
-            # of a click+drag keeps the dragged element selected.
-            - if: "event.modifiers.shift"
-              then:
-                - "doc.toggle_selection": "hit"
-              else:
-                # An element already selected keeps the others selected
-                # while the button is down, so that a drag moves them all.
-                # A click leaves it the only one, at the release.
-                - if: "not selection_contains(hit)"
+                - if: "not event.modifiers.shift"
                   then:
-                    - "doc.set_selection": { paths: [hit] }
-            - set: { tool.selection.mode: "'drag_move'" }
-            - set: { tool.selection.press_doc_x: "event.doc_x" }
-            - set: { tool.selection.press_doc_y: "event.doc_y" }
-            - set: { tool.selection.alt_preview: "false" }
-            - set: { tool.selection.drag_start_x: "event.doc_x" }
-            - set: { tool.selection.drag_start_y: "event.doc_y" }
-            # Capture Alt at press time — if the user releases Alt
-            # partway through the drag, the drag still "copies on
-            # first move" because they started the drag with Alt.
-            - set: { tool.selection.alt_held: "event.modifiers.alt" }
-            - set: { tool.selection.copied: "false" }
-            - set: { tool.selection.snapshotted: "false" }
-            - set: { tool.selection.plain_press: "not event.modifiers.shift and not event.modifiers.alt" }
+                    - "doc.clear_selection": {}
+                - set: { tool.selection.mode: "'marquee'" }
+                - set: { tool.selection.marquee_start_x: "event.x" }
+                - set: { tool.selection.marquee_start_y: "event.y" }
+                - set: { tool.selection.marquee_end_x: "event.x" }
+                - set: { tool.selection.marquee_end_y: "event.y" }
+                - set: { tool.selection.doc_marquee_start_x: "event.doc_x" }
+                - set: { tool.selection.doc_marquee_start_y: "event.doc_y" }
+                - set: { tool.selection.doc_marquee_end_x: "event.doc_x" }
+                - set: { tool.selection.doc_marquee_end_y: "event.doc_y" }
+              else:
+                # Selection change happens immediately so the user sees
+                # the click highlight; doc.snapshot is deferred until
+                # there is an actual drag (first mousemove). That way a
+                # pure click does not push an undo entry, and the
+                # snapshot captures the post-set_selection state — undo
+                # of a click+drag keeps the dragged element selected.
+                - if: "event.modifiers.shift"
+                  then:
+                    - "doc.toggle_selection": "hit"
+                  else:
+                    # An element already selected keeps the others selected
+                    # while the button is down, so that a drag moves them all.
+                    # A click leaves it the only one, at the release.
+                    - if: "not selection_contains(hit)"
+                      then:
+                        - "doc.set_selection": { paths: [hit] }
+                - set: { tool.selection.mode: "'drag_move'" }
+                - set: { tool.selection.press_doc_x: "event.doc_x" }
+                - set: { tool.selection.press_doc_y: "event.doc_y" }
+                - set: { tool.selection.alt_preview: "false" }
+                - set: { tool.selection.drag_start_x: "event.doc_x" }
+                - set: { tool.selection.drag_start_y: "event.doc_y" }
+                # Capture Alt at press time — if the user releases Alt
+                # partway through the drag, the drag still "copies on
+                # first move" because they started the drag with Alt.
+                - set: { tool.selection.alt_held: "event.modifiers.alt" }
+                - set: { tool.selection.copied: "false" }
+                - set: { tool.selection.snapshotted: "false" }
+                - set: { tool.selection.plain_press: "not event.modifiers.shift and not event.modifiers.alt" }
 
   on_dblclick:
     # G11 (STATUS-jas row 73). The two presses before a double-click have
@@ -172,6 +198,8 @@ handlers:
     # exit one level (layers.yaml: "Double-click an empty area of the canvas
     # exits one level"). On anything else, nothing. Layers are never entered
     # from the canvas: a layer is not hit, its child is.
+    # On a square of the box beside everything, nothing either: the hand was at
+    # the box, not at the empty canvas.
     - let:
         hit: "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
       in:
@@ -184,12 +212,41 @@ handlers:
                     params:
                       container_id: "'' + hit"
           else:
-            - if: "active_document.isolation_root != null"
+            - if: "active_document.isolation_root != null and tool.selection.box_hit == null"
               then:
                 - dispatch:
                     action: exit_isolation_mode
 
   on_mousemove:
+    # What a press would take of the box, for the pointer.
+    - if: "tool.selection.mode == 'idle'"
+      then:
+        - "doc.box.probe_hit":
+            x: "event.doc_x"
+            y: "event.doc_y"
+            shift: "event.modifiers.shift"
+            shown: "preferences.selection.show_bounding_box"
+    # Pulling a square, or turning: every move is worked out from the drawing as
+    # it was at the press, and the elements themselves change.
+    - if: "tool.selection.mode == 'box' and (tool.selection.snapshotted or event.doc_x != tool.selection.press_doc_x or event.doc_y != tool.selection.press_doc_y)"
+      then:
+        - if: "tool.selection.snapshotted"
+          then:
+            - "doc.preview.restore": {}
+          else:
+            - "doc.snapshot": {}
+            - "doc.preview.capture": {}
+            - set: { tool.selection.snapshotted: "true" }
+        - set: { tool.selection.drag_start_x: "event.doc_x" }
+        - set: { tool.selection.drag_start_y: "event.doc_y" }
+        - "doc.box.drag":
+            hit: "tool.selection.box_hit"
+            press_x: "tool.selection.press_doc_x"
+            press_y: "tool.selection.press_doc_y"
+            x: "event.doc_x"
+            y: "event.doc_y"
+            shift: "event.modifiers.shift"
+            alt: "event.modifiers.alt"
     - if: "tool.selection.mode == 'marquee'"
       then:
         - set: { tool.selection.marquee_end_x: "event.x" }
@@ -297,6 +354,31 @@ handlers:
             - set: { tool.selection.drag_start_y: "tool.selection.to_y" }
 
   on_mouseup:
+    # The keys held at the release count, at the place of the last move.
+    - if: "tool.selection.mode == 'box' and tool.selection.snapshotted"
+      then:
+        - "doc.preview.restore": {}
+        - "doc.box.drag":
+            hit: "tool.selection.box_hit"
+            press_x: "tool.selection.press_doc_x"
+            press_y: "tool.selection.press_doc_y"
+            x: "tool.selection.drag_start_x"
+            y: "tool.selection.drag_start_y"
+            shift: "event.modifiers.shift"
+            alt: "event.modifiers.alt"
+        - "doc.preview.clear": {}
+    # Beside a corner, where a drag turns, a click is a click like anywhere.
+    - if: "tool.selection.mode == 'box' and tool.selection.box_hit == 'turn' and not tool.selection.snapshotted"
+      then:
+        - let:
+            hit: "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
+          in:
+            - if: "hit == null"
+              then:
+                - "doc.clear_selection": {}
+              else:
+                - "doc.set_selection": { paths: [hit] }
+    - set: { tool.selection.box_drawn: "null" }
     # The marquee selects the elements its rectangle touches. While a group
     # is isolated (G11, STATUS-jas row 73), it selects among that group's
     # children only, the same scope as the click above: a child inside the
@@ -383,17 +465,22 @@ handlers:
         - set: { tool.selection.mode: "'idle'" }
         - set: { tool.selection.alt_preview: "false" }
         - set: { tool.selection.copied: "false" }
+        - set: { tool.selection.box_drawn: "null" }
 
 # Tool-overlay rendering. Mid-drag Alt-preview now creates a real
 # moving copy in the document (see on_mousemove (B) branch) instead
 # of a wireframe ghost — visual parity with the at-press copy path —
-# so only the marquee rect needs an overlay block here.
+# so only the marquee rect and the box with handles need an overlay here.
 overlay:
-  if: "tool.selection.mode == 'marquee'"
-  render:
-    type: rect
-    x: "min(tool.selection.marquee_start_x, tool.selection.marquee_end_x)"
-    y: "min(tool.selection.marquee_start_y, tool.selection.marquee_end_y)"
-    width: "abs(tool.selection.marquee_end_x - tool.selection.marquee_start_x)"
-    height: "abs(tool.selection.marquee_end_y - tool.selection.marquee_start_y)"
-    style: "stroke: #4a90d9; stroke-width: 1; stroke-dasharray: 4 4; fill: rgba(74,144,217,0.08);"
+  - if: "tool.selection.mode == 'marquee'"
+    render:
+      type: rect
+      x: "min(tool.selection.marquee_start_x, tool.selection.marquee_end_x)"
+      y: "min(tool.selection.marquee_start_y, tool.selection.marquee_end_y)"
+      width: "abs(tool.selection.marquee_end_x - tool.selection.marquee_start_x)"
+      height: "abs(tool.selection.marquee_end_y - tool.selection.marquee_start_y)"
+      style: "stroke: #4a90d9; stroke-width: 1; stroke-dasharray: 4 4; fill: rgba(74,144,217,0.08);"
+  - if: "preferences.selection.show_bounding_box and tool.selection.mode != 'marquee' and (tool.selection.mode != 'drag_move' or not tool.selection.snapshotted)"
+    render:
+      type: selection_box
+      drawn: "tool.selection.box_drawn"

@@ -751,6 +751,14 @@ pub(crate) fn make_keydown_handler(
                     );
                 }));
             }
+            Key::Character(ref c) if (c == "b" || c == "B") && cmd && mods.shift() => {
+                evt.prevent_default();
+                (act.borrow_mut())(Box::new(|st: &mut AppState| {
+                    crate::interpreter::renderer::dispatch_action(
+                        "toggle_bounding_box", &serde_json::Map::new(), st,
+                    );
+                }));
+            }
             // --- Tool shortcuts ---
             // The hardcoded per-tool arms were replaced by a single
             // bundle-driven fallback at the end of this match (§5 rec 3):

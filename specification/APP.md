@@ -164,6 +164,9 @@ DOM ids: the items of the YAML have their `id`. Separators, the titles of submen
 | `active_document.can_undo`, `can_redo` | of the document; while a text is typed, of the typing session |
 | `active_document.is_modified`, `has_filename` | as above |
 | `active_document.active_layer_locked` | the layer that takes new elements is locked |
+| `active_document.has_drawn_shape` | something selected was pulled, turned by the box or scaled, and its drawn shape can be restored (BOX.md) |
+| `active_document.has_turned_box` | the box of something selected is turned and can be made upright (BOX.md) |
+| `preferences` | the preferences as they are now (EFFECTS.md) |
 | `workspace.has_saved_layout` | the active workspace is not `Workspace` |
 | `panels.<id>` | the panel is on the screen, for each of the sixteen |
 | `panes.toolbar`, `panes.dock` | the pane is on the screen |
@@ -175,7 +178,8 @@ With no document the facts of `active_document` are false and 0. An item without
 - **While a text is typed,** Undo, Redo, Cut, Copy, Paste and Select All go to the text, as their keys would. Any other item works on the document (OP_LOG.md, *Gestures and live edits*).
 - **Cut** asks first when instances would lose their original (DIALOGS.md, *Questions before something is lost*).
 - **A panel of the Window menu** that is brought up is also scrolled into view in its dock.
-- **Simplify** (`menu_simplify`, the action `simplify`) stands in the Object menu between Show All and Make Instance, with a separator on each side. It can be chosen while something is selected. It opens no dialog: it works at once, with a precision of 0.5 pt (EDITING.md, *Simplify*).
+- **Restore Drawn Shape** and **Reset Bounding Box** in the Object menu, and **Show Bounding Box** in the View menu, are told in BOX.md.
+- **Simplify** (`menu_simplify`, the action `simplify`) stands in the Object menu between Show All and Restore Drawn Shape, with a separator on each side. It can be chosen while something is selected. It opens no dialog: it works at once, with a precision of 0.5 pt (EDITING.md, *Simplify*).
 - **Tile** ends a maximised canvas and counts 36 px for a collapsed dock (WORKSPACE.md).
 
 ### Submenus of the Window menu

@@ -1952,6 +1952,7 @@ pub(crate) mod tests {
         // What Shift and Alt do in a drag, tool by tool (specification/TOOLS.md).
         "shift_holds_to_45_degrees.json",
         "alt_draws_from_the_middle.json",
+        "box_with_handles.json",
         "alt_transforms_a_copy.json",
         "selection_click_and_escape.json",
         "draw_polygon.json",
@@ -8158,6 +8159,20 @@ pub(crate) mod tests {
         run_operation_fixture("operations/transform_scale_wrapped.json");
     }
 
+    /// Pulling and turning the box with handles (specification/BOX.md): one
+    /// drawn shape and one matrix, also over a turn by the Rotate tool.
+    #[test]
+    fn operation_transform_box() {
+        run_operation_fixture("operations/transform_box.json");
+    }
+
+    /// The frame of a text, Restore Drawn Shape and Reset Bounding Box
+    /// (specification/BOX.md).
+    #[test]
+    fn operation_box_commands() {
+        run_operation_fixture("operations/box_commands.json");
+    }
+
     #[test]
     fn operation_transform_rotate() {
         run_operation_fixture("operations/transform_rotate.json");
@@ -8186,6 +8201,8 @@ pub(crate) mod tests {
         for fixture in &[
             "operations/transform_scale.json",
             "operations/transform_scale_wrapped.json",
+            "operations/transform_box.json",
+            "operations/box_commands.json",
             "operations/transform_rotate.json",
             "operations/transform_shear.json",
             "operations/transform_copy.json",
@@ -11259,6 +11276,7 @@ pub(crate) mod tests {
             ("make_instance", "same"),
             ("new_symbol", "same"),
             ("place_instance", "same"),
+            ("reset_bounding_box", "a group's box is upright in its own coordinates, and stays (BOX.md)"),
         ];
 
         /// Wrap the element at `path` in a single-child group, marked so it can

@@ -1,0 +1,41 @@
+{
+  "_comment": [
+    "preferences.set: {key, value} (specification/EFFECTS.md, Preferences): the preference takes the value,",
+    "an expression, as a user override. Each case starts from no overrides; `overrides` is what is kept",
+    "afterwards. A value equal to the bundle's is kept nowhere, and a key the bundle does not declare, or",
+    "a value of another kind than its own, changes nothing."
+  ],
+  "cases": [
+    {"name": "a yes or no is turned over",
+     "effects": [{"preferences.set": {"key": "selection.show_bounding_box", "value": "not preferences.selection.show_bounding_box"}}],
+     "overrides": {"selection.show_bounding_box": false}},
+    {"name": "and back: the override is dropped",
+     "effects": [{"preferences.set": {"key": "selection.show_bounding_box", "value": "not preferences.selection.show_bounding_box"}},
+                 {"preferences.set": {"key": "selection.show_bounding_box", "value": "not preferences.selection.show_bounding_box"}}],
+     "overrides": {}},
+    {"name": "a bare value of the YAML",
+     "effects": [{"preferences.set": {"key": "selection.show_bounding_box", "value": false}}],
+     "overrides": {"selection.show_bounding_box": false}},
+    {"name": "a number",
+     "effects": [{"preferences.set": {"key": "viewport.fit_padding_px", "value": "12.5"}}],
+     "overrides": {"viewport.fit_padding_px": 12.5}},
+    {"name": "a text",
+     "effects": [{"preferences.set": {"key": "units.default", "value": "'mm'"}}],
+     "overrides": {"units.default": "mm"}},
+    {"name": "a number for a yes or no",
+     "effects": [{"preferences.set": {"key": "selection.show_bounding_box", "value": "1"}}],
+     "overrides": {}},
+    {"name": "a yes or no for a number",
+     "effects": [{"preferences.set": {"key": "viewport.fit_padding_px", "value": "true"}}],
+     "overrides": {}},
+    {"name": "a list is not set",
+     "effects": [{"preferences.set": {"key": "brushes.persistent_libraries", "value": "'x'"}}],
+     "overrides": {}},
+    {"name": "a key that is not declared",
+     "effects": [{"preferences.set": {"key": "selection.no_such_thing", "value": "true"}}],
+     "overrides": {}},
+    {"name": "no value",
+     "effects": [{"preferences.set": {"key": "units.default", "value": "state.no_such_thing"}}],
+     "overrides": {}}
+  ]
+}

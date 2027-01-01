@@ -1,0 +1,1012 @@
+[
+  {
+    "_doc": "The rect 24,24, 96 by 48 is selected, its corner at 120,72 pulled to 168,96: 1.5 and 1.5, the corner at 24,24 stays, the drawn numbers and the stroke too.",
+    "name": "box_corner_pulled",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 72
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 80,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 168,
+        "y": 96,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 168,
+        "y": 96
+      }
+    ],
+    "expected_json": "box_corner_pulled_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Pulled to 216,72 with Shift: 2 and 1 become 1.414214 both ways.",
+    "name": "box_corner_pulled_with_shift",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 72
+      },
+      {
+        "kind": "move",
+        "x": 216,
+        "y": 72,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 216,
+        "y": 72,
+        "shift": true
+      }
+    ],
+    "expected_json": "box_corner_pulled_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "With Alt the middle 72,48 stays: 24 to the right and 12 down on the corner is 1.5 both ways.",
+    "name": "box_corner_pulled_with_alt",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 72
+      },
+      {
+        "kind": "move",
+        "x": 144,
+        "y": 84,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 144,
+        "y": 84,
+        "alt": true
+      }
+    ],
+    "expected_json": "box_corner_pulled_with_alt_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The pull was free; Shift goes down before the button goes up.",
+    "name": "box_shift_at_the_release_counts",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 72
+      },
+      {
+        "kind": "move",
+        "x": 216,
+        "y": 72,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 216,
+        "y": 72,
+        "shift": true
+      }
+    ],
+    "expected_json": "box_shift_at_the_release_counts_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The right side: the way down does not count.",
+    "name": "box_side_pulled",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 48
+      },
+      {
+        "kind": "move",
+        "x": 168,
+        "y": 90,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 168,
+        "y": 90
+      }
+    ],
+    "expected_json": "box_side_pulled_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The right side goes to -24: the rect is mirrored, its left side stays at 24. The mirror stands in the outer transform, so that a gradient turns over too.",
+    "name": "box_side_pulled_past_the_other",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 48
+      },
+      {
+        "kind": "move",
+        "x": -24,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": -24,
+        "y": 48
+      }
+    ],
+    "expected_json": "box_side_pulled_past_the_other_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A second pull joins the first: one element round the rect, 1.5 times 2.",
+    "name": "box_pulled_twice",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 48
+      },
+      {
+        "kind": "move",
+        "x": 168,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 168,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 168,
+        "y": 48
+      },
+      {
+        "kind": "move",
+        "x": 312,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 312,
+        "y": 48
+      }
+    ],
+    "expected_json": "box_pulled_twice_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 2
+  },
+  {
+    "_doc": "Pulled in one go to twice the width and back to where it was: nothing has changed, and there is no step.",
+    "name": "box_pulled_and_pulled_back",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 48
+      },
+      {
+        "kind": "move",
+        "x": 216,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 120,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 120,
+        "y": 48
+      }
+    ],
+    "expected_json": "box_pulled_and_pulled_back_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "Escape in the middle of a pull.",
+    "name": "box_escape_puts_back",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 72
+      },
+      {
+        "kind": "move",
+        "x": 168,
+        "y": 96,
+        "dragging": true
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      },
+      {
+        "kind": "release",
+        "x": 168,
+        "y": 96
+      }
+    ],
+    "expected_json": "box_escape_puts_back_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "A click on a square changes neither the drawing nor the selection.",
+    "name": "box_a_click_on_a_square",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 123,
+        "y": 75
+      },
+      {
+        "kind": "release",
+        "x": 123,
+        "y": 75
+      }
+    ],
+    "expected_json": "box_a_click_on_a_square_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "A click where a drag would turn is a click like anywhere: here on nothing, and the selection is empty.",
+    "name": "box_a_click_beside_a_corner",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 132,
+        "y": 84
+      },
+      {
+        "kind": "release",
+        "x": 132,
+        "y": 84
+      }
+    ],
+    "expected_json": "box_a_click_beside_a_corner_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "From beside the corner at 120,24 round the middle 72,48. The way seen from there goes from 60,-30 to 30,60: a quarter with the clock.",
+    "name": "box_turned_beside_a_corner",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 132,
+        "y": 18
+      },
+      {
+        "kind": "move",
+        "x": 150,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 102,
+        "y": 108,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 102,
+        "y": 108
+      }
+    ],
+    "expected_json": "box_turned_beside_a_corner_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same to 90,110 with Shift: the angle goes to the nearest multiple of 45.",
+    "name": "box_turned_with_shift",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 132,
+        "y": 18
+      },
+      {
+        "kind": "move",
+        "x": 90,
+        "y": 110,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 90,
+        "y": 110,
+        "shift": true
+      }
+    ],
+    "expected_json": "box_turned_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "With Alt the original stays and a turned copy is selected.",
+    "name": "box_turned_with_alt_is_a_copy",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 132,
+        "y": 18
+      },
+      {
+        "kind": "move",
+        "x": 102,
+        "y": 108,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 102,
+        "y": 108,
+        "alt": true
+      }
+    ],
+    "expected_json": "box_turned_with_alt_is_a_copy_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Turned by a quarter, then the side that is now below is pulled 48 down: the rect is 144 long. The turn stands outside, the pull inside.",
+    "name": "box_turned_then_pulled",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 132,
+        "y": 18
+      },
+      {
+        "kind": "move",
+        "x": 102,
+        "y": 108,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 102,
+        "y": 108
+      },
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 96
+      },
+      {
+        "kind": "move",
+        "x": 72,
+        "y": 144,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 144
+      }
+    ],
+    "expected_json": "box_turned_then_pulled_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 2
+  },
+  {
+    "_doc": "The rect with the transform {0.8,0.6,-0.6,0.8,240,24}: its right side, middle 302.4,100.8, is pulled 38.4,28.8 along it, 48 more. It is still turned, and its gradient with it.",
+    "name": "box_a_turned_rect_gets_longer",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 264,
+        "y": 72
+      },
+      {
+        "kind": "release",
+        "x": 264,
+        "y": 72
+      },
+      {
+        "kind": "press",
+        "x": 302.4,
+        "y": 100.8
+      },
+      {
+        "kind": "move",
+        "x": 340.8,
+        "y": 129.6,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 340.8,
+        "y": 129.6
+      }
+    ],
+    "expected_json": "box_a_turned_rect_gets_longer_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A level line has a square at each end. Pulled from its right end, it stays level.",
+    "name": "box_level_line_pulled",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 300
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 300
+      },
+      {
+        "kind": "press",
+        "x": 120,
+        "y": 300
+      },
+      {
+        "kind": "move",
+        "x": 168,
+        "y": 330,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 168,
+        "y": 330
+      }
+    ],
+    "expected_json": "box_level_line_pulled_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The rounded rect, 84 by 42 with the radius 6, pulled to twice its width.",
+    "name": "box_round_corners_keep_their_radius",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 60,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 108,
+        "y": 201
+      },
+      {
+        "kind": "move",
+        "x": 192,
+        "y": 201,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 192,
+        "y": 201
+      }
+    ],
+    "expected_json": "box_round_corners_keep_their_radius_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A group is one thing: 75 by 60 becomes 150 by 60, its members keep their numbers.",
+    "name": "box_group_pulled",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 315,
+        "y": 195
+      },
+      {
+        "kind": "release",
+        "x": 315,
+        "y": 195
+      },
+      {
+        "kind": "press",
+        "x": 375,
+        "y": 210
+      },
+      {
+        "kind": "move",
+        "x": 450,
+        "y": 210,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 450,
+        "y": 210
+      }
+    ],
+    "expected_json": "box_group_pulled_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A text in a frame alone: its frame gets 48 wider, no element is put round it.",
+    "name": "box_frame_gets_room",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 220,
+        "y": 310
+      },
+      {
+        "kind": "release",
+        "x": 220,
+        "y": 310
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 320
+      },
+      {
+        "kind": "move",
+        "x": 348,
+        "y": 320,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 348,
+        "y": 320
+      }
+    ],
+    "expected_json": "box_frame_gets_room_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Its right side far past its left one: the frame stays 1 wide.",
+    "name": "box_frame_is_not_mirrored",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 220,
+        "y": 310
+      },
+      {
+        "kind": "release",
+        "x": 220,
+        "y": 310
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 320
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 320,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 320
+      }
+    ],
+    "expected_json": "box_frame_is_not_mirrored_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "With the ellipse selected too, the letters are scaled as all the rest. The box is 150..300 by 186..360; its right side goes 75 further.",
+    "name": "box_frame_with_another_is_scaled",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 220,
+        "y": 310
+      },
+      {
+        "kind": "release",
+        "x": 220,
+        "y": 310
+      },
+      {
+        "kind": "press",
+        "x": 198,
+        "y": 210,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 198,
+        "y": 210,
+        "shift": true
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 273
+      },
+      {
+        "kind": "move",
+        "x": 375,
+        "y": 273,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 375,
+        "y": 273
+      }
+    ],
+    "expected_json": "box_frame_with_another_is_scaled_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The rect and the turned one, box 24..316.8 by 24..120, turned from beside a corner by a quarter with Shift.",
+    "name": "box_several_turn_about_one_middle",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 264,
+        "y": 72,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 264,
+        "y": 72,
+        "shift": true
+      },
+      {
+        "kind": "press",
+        "x": 330,
+        "y": 14
+      },
+      {
+        "kind": "move",
+        "x": 230,
+        "y": 240,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 230,
+        "y": 240,
+        "shift": true
+      }
+    ],
+    "expected_json": "box_several_turn_about_one_middle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "At zoom 2 with the view at -20,-30 the corner 120,72 is seen at 220,114. Pulled by 96,48 pixels it goes 48,24 on the page.",
+    "name": "box_pulled_zoomed",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": -20.0,
+      "view_offset_y": -30.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 124,
+        "y": 66
+      },
+      {
+        "kind": "release",
+        "x": 124,
+        "y": 66
+      },
+      {
+        "kind": "press",
+        "x": 220,
+        "y": 114
+      },
+      {
+        "kind": "move",
+        "x": 316,
+        "y": 162,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 316,
+        "y": 162
+      }
+    ],
+    "expected_json": "box_pulled_zoomed_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Shift beside a corner does not turn: a marquee over the group adds it.",
+    "name": "box_shift_beside_a_corner_is_a_marquee",
+    "setup_svg": "box_shapes.svg",
+    "tool": "selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "release",
+        "x": 72,
+        "y": 48
+      },
+      {
+        "kind": "press",
+        "x": 126,
+        "y": 78,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 400,
+        "y": 250,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 400,
+        "y": 250,
+        "shift": true
+      }
+    ],
+    "expected_json": "box_shift_beside_a_corner_is_a_marquee_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  }
+]

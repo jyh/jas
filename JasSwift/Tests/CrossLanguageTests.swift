@@ -2164,6 +2164,10 @@ private func preservationPinReport(
 /// Route 4 slice 5: `scale_transform` with `wrap: true` wraps, absorbs a same-flag
 /// scale over a translation, and nests under a different flag.
 @Test func operationTransformScaleWrapped() throws { try runOperationFixture("transform_scale_wrapped.json") }
+/// Pulling and turning the box with handles (specification/BOX.md).
+@Test func operationTransformBox() throws { try runOperationFixture("transform_box.json") }
+/// The frame of a text, Restore Drawn Shape and Reset Bounding Box.
+@Test func operationBoxCommands() throws { try runOperationFixture("box_commands.json") }
 @Test func operationTransformRotate() throws { try runOperationFixture("transform_rotate.json") }
 @Test func operationTransformShear() throws { try runOperationFixture("transform_shear.json") }
 @Test func operationTransformCopy() throws { try runOperationFixture("transform_copy.json") }
@@ -5178,6 +5182,7 @@ private let gestureFixtures = [
     // What Shift and Alt do in a drag, tool by tool (specification/TOOLS.md).
     "shift_holds_to_45_degrees.json",
     "alt_draws_from_the_middle.json",
+    "box_with_handles.json",
     "alt_transforms_a_copy.json",
     "selection_click_and_escape.json",
     "draw_polygon.json",
@@ -7650,6 +7655,7 @@ private let seedExempt: [String: String] = [
     "make_instance": "same",
     "new_symbol": "same",
     "place_instance": "same",
+    "reset_bounding_box": "a group's box is upright in its own coordinates, and stays (BOX.md)",
 ]
 
 /// KNOWN disagreements, untriaged, pinned as QUESTIONS rather than answers.

@@ -171,9 +171,11 @@ A widget may have `start_timer: {id, delay_ms, effects}` on `mouse_down` and `ca
 
 `preferences.yaml` gives the plain values. What a person changes is kept apart and laid over them, key by key, and survives a restart. A value that is changed back to the plain one is dropped, so that a new version's plain value counts again.
 
-**`preferences.toggle_member: {key, value}`** is the one effect that changes a preference. `key` is a dotted name such as `brushes.persistent_libraries`, written plainly; if a list lies there, `value` is taken out of it if it is a member, and else added at the end. If there is no list, or `value` is null, nothing happens.
+**`preferences.set: {key, value}`** gives a preference a value. `key` is a dotted name such as `selection.show_bounding_box`, written plainly, `value` an expression. The value must be of the same kind as the plain one, a yes or no, a number or a text; else, or when `preferences.yaml` has no such key, nothing happens.
 
-The app itself uses only `viewport` and `brushes` of the preferences. The others are declared.
+**`preferences.toggle_member: {key, value}`** changes a list, such as `brushes.persistent_libraries`. If a list lies there, `value` is taken out of it if it is a member, and else added at the end. If there is no list, or `value` is null, nothing happens.
+
+The app itself uses only `viewport`, `brushes` and `selection` of the preferences. The others are declared.
 
 ## Libraries of swatches, brushes and gradients
 

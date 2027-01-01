@@ -773,6 +773,14 @@ fn run_one<'h>(
         return;
     }
 
+    // The preference at `key` takes `value`, an expression (EFFECTS.md).
+    if let Some(serde_json::Value::Object(args)) = effect.get("preferences.set") {
+        let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let value = resolve_value_or_expr(args.get("value"), store, ctx);
+        crate::interpreter::preferences::set(key, &value);
+        return;
+    }
+
     if let Some(serde_json::Value::Object(pairs)) = effect.get("set") {
         for (key, expr) in pairs {
             // A string is an expression; any other value is a bare YAML
@@ -2479,6 +2487,33 @@ fn run_doc_effect(
                     _ => None,
                 };
                 crate::interpreter::gradient_tool::drag_to(model, fill, handle, press, p, shift, reach);
+            }
+        }
+        "doc.box.probe_hit" => {
+            // The Selection tool's box with handles (BOX.md, *What a press
+            // takes*): what a press at the page point (x, y) would take, to
+            // tool.selection.box_hit, a square's name, `turn` or null, and the
+            // pointer for it to tool.selection.box_cursor.
+            if let serde_json::Value::Object(args) = spec {
+                let p = (eval_number(args.get("x"), store, ctx), eval_number(args.get("y"), store, ctx));
+                let shift = eval_bool(args.get("shift"), store, ctx);
+                let shape = eval_bool(args.get("shown"), store, ctx)
+                    .then(|| crate::document::box_tool::boxed(model.document())).flatten().map(|b| b.shape);
+                let hit = shape.and_then(|b| b.press(p, model.zoom_level, shift));
+                store.set_tool("selection", "box_hit", serde_json::json!(hit));
+                store.set_tool("selection", "box_cursor", serde_json::json!(shape.zip(hit).and_then(|(b, h)| b.cursor(h))));
+            }
+        }
+        "doc.box.drag" => {
+            // What a drag from the press to (x, y) does, onto the document as it
+            // was at the press; tool.selection.box_drawn is how the box lies.
+            if let serde_json::Value::Object(args) = spec {
+                let mut n = |k: &str| eval_number(args.get(k), store, ctx);
+                let (press, p) = ((n("press_x"), n("press_y")), (n("x"), n("y")));
+                let (shift, alt) = (eval_bool(args.get("shift"), store, ctx), eval_bool(args.get("alt"), store, ctx));
+                let hit = eval_string(args.get("hit"), store, ctx);
+                let drawn = crate::document::box_tool::drag(model, &hit, press, p, shift, alt);
+                store.set_tool("selection", "box_drawn", serde_json::json!(drawn));
             }
         }
         "doc.path.probe_partial_hit" => {
@@ -7586,7 +7621,7 @@ fn drag_to_scale_factors(
 /// cursor (the document is y-down and a positive θ turns counter-clockwise, so
 /// the selection follows the cursor). Shift snaps to the nearest 45° tick (a
 /// half rounds away from zero).
-fn drag_to_rotate_angle(
+pub(crate) fn drag_to_rotate_angle(
     px: f64, py: f64, cx: f64, cy: f64, rx: f64, ry: f64, shift: bool,
 ) -> f64 {
     // `atan2` in the y-down document grows CLOCKWISE on screen, and the angle

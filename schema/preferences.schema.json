@@ -35,6 +35,13 @@
             "snap_threshold_px": { "type": "number", "minimum": 0 }
           }
         },
+        "selection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "show_bounding_box": { "type": "boolean" }
+          }
+        },
         "grid": {
           "type": "object",
           "additionalProperties": false,

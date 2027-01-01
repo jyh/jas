@@ -322,8 +322,8 @@ pub(crate) fn MenuBarView(
                 }
                 "quit" => crate::interpreter::renderer::dispatch_action_and_show_dialogs(
                     "quit", &act.0, &app_for_menu, yaml_dialog_sig),
-                "promote_to_concept"
-                | "zoom_in" | "zoom_out" | "zoom_to_actual_size"
+                "promote_to_concept" | "restore_drawn_shape" | "reset_bounding_box"
+                | "toggle_bounding_box" | "zoom_in" | "zoom_out" | "zoom_to_actual_size"
                 | "fit_active_artboard" | "fit_all_artboards" | "fit_in_window" => {
                     let action = cmd.to_string();
                     (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
@@ -769,9 +769,9 @@ pub(crate) fn MenuBarView(
 /// menu ctx built in the other apps (Python `menu.menu._build_menu_ctx`).
 ///
 /// - `state.tab_count`: open tab count.
-/// - `active_document.*`: the 7 document predicates (selection, undo/redo,
+/// - `active_document.*`: the document predicates (selection, undo/redo,
 ///   modified, has_filename = filename does NOT start with "Untitled-",
-///   active_layer_locked).
+///   active_layer_locked / has_drawn_shape / has_turned_box).
 /// - `workspace.has_saved_layout`: active layout != the system "Workspace".
 /// - `panels.<id>`: panel_on_screen for all 16 Window-menu panel ids.
 /// - `panes.<id>`: is_pane_visible for toolbar / dock.
@@ -797,6 +797,8 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
                 // `Document::active_layer_locked` — the very function the
                 // refusal reads — so the menu and the code cannot disagree.
                 "active_layer_locked": doc.active_layer_locked(),
+                "has_drawn_shape": crate::document::box_tool::has_drawn_shape(doc),
+                "has_turned_box": crate::document::box_tool::has_turned_box(doc),
             })
         }
         None => serde_json::json!({
@@ -809,6 +811,8 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
             // No document: paste is already disabled by `state.tab_count > 0`,
             // and "the active layer of no document" is not locked.
             "active_layer_locked": false,
+            "has_drawn_shape": false,
+            "has_turned_box": false,
         }),
     };
 
@@ -856,6 +860,7 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
         },
         "panels": J::Object(panels),
         "panes": J::Object(panes),
+        "preferences": crate::interpreter::preferences::current(),
     })
 }
 

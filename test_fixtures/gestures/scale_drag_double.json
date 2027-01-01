@@ -30,5 +30,75 @@
   ],
   "expected_json": "scale_drag_double_expected.json",
   "expected_can_undo": true
+ },
+ {
+  "_doc": "The same drag with Scale Strokes & Effects unticked in the options of the tool: the element round the rect keeps the stroke as it is.",
+  "name": "scale_drag_with_scale_strokes_off",
+  "setup_svg": "rect_basic.svg",
+  "tool": "scale",
+  "app_state": {
+   "scale_strokes": false
+  },
+  "selection": [
+   [
+    0,
+    0
+   ]
+  ],
+  "events": [
+   {
+    "kind": "press",
+    "x": 72,
+    "y": 72
+   },
+   {
+    "kind": "move",
+    "x": 108,
+    "y": 108,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 108,
+    "y": 108
+   }
+  ],
+  "expected_json": "scale_drag_with_scale_strokes_off_expected.json",
+  "expected_can_undo": true
+ },
+ {
+  "_doc": "A rounded rect of 72 by 36 dragged from its corner to twice its size with Scale Corners ticked: its radii stay as they were drawn, 6, and so are seen as 12. Without the tick they would be halved.",
+  "name": "scale_drag_with_scale_corners_on",
+  "setup_svg": "rounded_rect_named.svg",
+  "tool": "scale",
+  "app_state": {
+   "scale_corners": true
+  },
+  "selection": [
+   [
+    0,
+    0
+   ]
+  ],
+  "events": [
+   {
+    "kind": "press",
+    "x": 72,
+    "y": 36
+   },
+   {
+    "kind": "move",
+    "x": 108,
+    "y": 54,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 108,
+    "y": 54
+   }
+  ],
+  "expected_json": "scale_drag_with_scale_corners_on_expected.json",
+  "expected_can_undo": true
  }
 ]

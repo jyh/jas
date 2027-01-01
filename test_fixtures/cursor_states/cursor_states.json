@@ -317,6 +317,27 @@
       "expected": "none"
     },
     {
+      "id": "selection_idle",
+      "tool": "selection",
+      "spec_cursor": "arrow",
+      "state": { "mode": "idle", "box_hit": null, "box_cursor": null },
+      "expected": "arrow"
+    },
+    {
+      "id": "selection_over_a_square",
+      "tool": "selection",
+      "spec_cursor": "arrow",
+      "state": { "mode": "idle", "box_hit": "se", "box_cursor": "nwse-resize" },
+      "expected": "nwse-resize"
+    },
+    {
+      "id": "selection_turning",
+      "tool": "selection",
+      "spec_cursor": "arrow",
+      "state": { "mode": "box", "box_hit": "turn", "box_cursor": "rotate" },
+      "expected": "rotate"
+    },
+    {
       "id": "static_rect",
       "tool": "rect",
       "spec_cursor": "crosshair",
@@ -414,6 +435,11 @@
       "web": "ns-resize",
       "macos": "ns_resize",
       "windows": "SizeNorthSouth"
+    },
+    "rotate": {
+      "web": "custom_svg",
+      "macos": "rotate",
+      "windows": "Hand"
     },
     "ew-resize": {
       "web": "ew-resize",

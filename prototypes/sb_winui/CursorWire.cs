@@ -39,6 +39,7 @@ internal static class CursorWire
             ["nesw-resize"] = "SizeNortheastSouthwest",
             ["ns-resize"] = "SizeNorthSouth",
             ["ew-resize"] = "SizeWestEast",
+            ["rotate"] = "Hand",
             ["text"] = "IBeam",
             ["ibeam"] = "IBeam",
             ["none"] = null,

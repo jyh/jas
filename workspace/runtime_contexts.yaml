@@ -11,6 +11,8 @@ runtime_contexts:
       any_modified: false
       has_selection: false
       selection_count: 0
+      has_drawn_shape: false
+      has_turned_box: false
       can_undo: false
       can_redo: false
       zoom_level: 1.0
@@ -84,6 +86,12 @@ runtime_contexts:
       selection_count:
         type: number
         description: "Number of selected objects"
+      has_drawn_shape:
+        type: bool
+        description: "Something selected, also inside a selected group or layer, has been pulled, turned or scaled and remembers the shape as it was drawn: Restore Drawn Shape has something to do"
+      has_turned_box:
+        type: bool
+        description: "A selected element has a turned box with handles that can be made upright: Reset Bounding Box has something to do"
       can_undo:
         type: bool
         description: "There is something to undo: in the text being typed while a typing session is open, else in the document"

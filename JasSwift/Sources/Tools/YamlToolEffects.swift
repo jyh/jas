@@ -1329,6 +1329,33 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
+    // doc.box.probe_hit: { x, y, shift, shown }. The Selection tool's box with
+    // handles (BOX.md, *What a press takes*): what a press at the page point
+    // would take, to tool.selection.box_hit, a square's name, `turn` or null,
+    // and the pointer for it to tool.selection.box_cursor.
+    effects["doc.box.probe_hit"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let p = (x: evalNumber(args["x"], store: store, ctx: ctx), y: evalNumber(args["y"], store: store, ctx: ctx))
+        let shape = evalBool(args["shown"], store: store, ctx: ctx) ? boxed(model.document)?.shape : nil
+        let hit = shape?.press(p, zoom: model.zoomLevel, shift: evalBool(args["shift"], store: store, ctx: ctx))
+        store.setTool("selection", "box_hit", hit)
+        store.setTool("selection", "box_cursor", hit.flatMap { shape?.cursor($0) })
+        return nil
+    }
+
+    // doc.box.drag: { hit, press_x, press_y, x, y, shift, alt }. What a drag
+    // from the press to (x, y) does, onto the document as it was at the press;
+    // tool.selection.box_drawn is how the box lies.
+    effects["doc.box.drag"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any],
+              case .string(let hit) = evalExprAsValue(args["hit"], store: store, ctx: ctx) else { return nil }
+        let n = { (k: String) in evalNumber(args[k], store: store, ctx: ctx) }
+        store.setTool("selection", "box_drawn", boxDrag(
+            model, hit: hit, press: (n("press_x"), n("press_y")), to: (n("x"), n("y")),
+            shift: evalBool(args["shift"], store: store, ctx: ctx), alt: evalBool(args["alt"], store: store, ctx: ctx)))
+        return nil
+    }
+
     // doc.path.probe_partial_hit — { x, y, hit_radius?, shift }. Hit
     // priority: handle on selected Path (→ "handle"), any unlocked CP
     // (→ "moving_pending" plus selection update), else "marquee".
@@ -3674,7 +3701,7 @@ func dragToScaleFactors(
 
 /// Convert drag inputs to a rotation angle (degrees) per
 /// ROTATE_TOOL.md §Gestures. Shift snaps to nearest 45 deg.
-private func dragToRotateAngle(
+func dragToRotateAngle(
     px: Double, py: Double, cx: Double, cy: Double,
     rx: Double, ry: Double, shift: Bool
 ) -> Double {

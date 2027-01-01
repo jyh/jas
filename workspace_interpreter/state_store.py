@@ -1109,11 +1109,28 @@ class StateStore:
         for p in key.split("."):
             current = current[p]
         new = [v for v in current if v != value] if value in current else current + [value]
-        if new == node:
+        self._write_preference(key, new, node)
+        return True
+
+    def set_preference(self, key: str, value) -> bool:
+        """Give the preference at ``key`` a value, as an override. Refuses
+        (False) a key the bundle does not declare, or a value of another kind
+        than its own: a yes or no, a number, or a text."""
+        node = _bundled_preferences()
+        for p in key.split("."):
+            node = node.get(p) if isinstance(node, dict) else None
+        kinds = (bool, (int, float), str)
+        kind = next((k for k in kinds if isinstance(node, k)), None)
+        if kind is None or next((k for k in kinds if isinstance(value, k)), None) is not kind:
+            return False
+        self._write_preference(key, value, node)
+        return True
+
+    def _write_preference(self, key: str, value, plain) -> None:
+        if value == plain:
             self._preference_overrides.pop(key, None)
         else:
-            self._preference_overrides[key] = new
-        return True
+            self._preference_overrides[key] = value
 
     def document(self) -> dict | None:
         """Return the live document tree, or None."""

@@ -2246,7 +2246,7 @@ func scaleElemStrokeWidth(_ elem: Element, _ factor: Double) -> Element {
 }
 
 /// Scale a rounded-rect's rx/ry (no-op on other element types).
-private func scaleElemCorners(_ elem: Element, _ sxAbs: Double, _ syAbs: Double) -> Element {
+func scaleElemCorners(_ elem: Element, _ sxAbs: Double, _ syAbs: Double) -> Element {
     switch elem {
     // A container's transform scales the rects under it. Mirrors Rust.
     case .group(let g): return .group(g.withChildren(g.children.map { scaleElemCorners($0, sxAbs, syAbs) }))
@@ -2968,6 +2968,21 @@ public func opApply(
             // Benign no-op: an identity transform succeeds by the S3 taxonomy.
             return nil
         }
+        targets = t
+    case "transform_box":
+        // nil: a matrix that changes nothing succeeds by the S3 taxonomy.
+        guard let t = transformBox(model, parseTransform(op["matrix"])) else { return nil }
+        targets = t
+    case "set_text_frame":
+        guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
+        guard model.document.tryGetElement(path) != nil else { return .missingTarget(id: String(describing: path)) }
+        let frame: BBox = (numField(op, "x"), numField(op, "y"), numField(op, "width"), numField(op, "height"))
+        guard frame.width > 0, frame.height > 0, setTextFrame(model, path, frame) else { return nil }
+    case "restore_drawn_shape":
+        guard let t = restoreDrawnShape(model) else { return nil }
+        targets = t
+    case "reset_box":
+        guard let t = resetBox(model) else { return nil }
         targets = t
     case "rotate_transform":
         let (changed, t) = applyRotate(

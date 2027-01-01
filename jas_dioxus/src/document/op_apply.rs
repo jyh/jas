@@ -2673,7 +2673,7 @@ fn scale_elem_stroke_width(elem: &mut crate::geometry::element::Element, factor:
 
 /// Scale a rounded-rect's rx/ry in place (no-op on other element types). Corner
 /// radii are only modeled on the RectElem variant.
-fn scale_elem_corners(elem: &mut crate::geometry::element::Element, sx_abs: f64, sy_abs: f64) {
+pub(crate) fn scale_elem_corners(elem: &mut crate::geometry::element::Element, sx_abs: f64, sy_abs: f64) {
     use crate::geometry::element::Element;
     // A container's transform scales the rects under it, so the factor reaches
     // them, as the stroke factor does.
@@ -3882,6 +3882,33 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
                 // Benign no-op: an identity transform is Ok by the S3 taxonomy.
                 return Ok(());
             }
+            targets = t;
+        }
+        "transform_box" => {
+            let Some(t) = crate::document::box_tool::transform_box(model, &parse_transform(op.get("matrix"))) else {
+                // Benign no-op: a matrix that changes nothing is Ok by the S3 taxonomy.
+                return Ok(());
+            };
+            targets = t;
+        }
+        "set_text_frame" => {
+            let Some(path) = parse_path(op.get("path")) else {
+                return Err(req_err(op, "path"));
+            };
+            if model.document().get_element(&path).is_none() {
+                return Err(OpError::MissingTarget { id: format!("{path:?}") });
+            }
+            let frame = (num_field(op, "x"), num_field(op, "y"), num_field(op, "width"), num_field(op, "height"));
+            if !(frame.2 > 0.0 && frame.3 > 0.0) || !crate::document::box_tool::set_text_frame(model, &path, frame) {
+                return Ok(());
+            }
+        }
+        "restore_drawn_shape" => {
+            let Some(t) = crate::document::box_tool::restore_drawn_shape(model) else { return Ok(()) };
+            targets = t;
+        }
+        "reset_box" => {
+            let Some(t) = crate::document::box_tool::reset_box(model) else { return Ok(()) };
             targets = t;
         }
         "rotate_transform" => {

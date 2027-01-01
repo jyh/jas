@@ -98,9 +98,31 @@ public enum Preferences {
         guard let defaults = at(bundled(), key) as? [Any],
               let now = at(current(), key) as? [Any] else { return false }
         let same = { (a: Any) in (a as AnyObject).isEqual(value) }
-        let next: [Any] = now.contains(where: same) ? now.filter { !same($0) } : now + [value]
+        write(key, now.contains(where: same) ? now.filter { !same($0) } : now + [value], plain: defaults)
+        return true
+    }
+
+    /// Give the preference at `key` a value, as an override. Refuses (false) a
+    /// key that the bundle does not declare, or a value of another kind than its
+    /// own: a yes or no, a number, or a text. Mirrors Rust `preferences::set`.
+    @discardableResult
+    public static func set(_ key: String, _ value: Any) -> Bool {
+        guard let plain = at(bundled(), key) else { return false }
+        let sameKind: Bool
+        if jsonBool(plain) != nil {
+            sameKind = jsonBool(value) != nil
+        } else if jsonNumber(plain) != nil {
+            sameKind = jsonBool(value) == nil && jsonNumber(value) != nil
+        } else {
+            sameKind = plain is String && value is String
+        }
+        if sameKind { write(key, value, plain: plain) }
+        return sameKind
+    }
+
+    private static func write(_ key: String, _ next: Any, plain: Any) {
         store.lock.lock()
-        if (next as NSArray).isEqual(to: defaults) {
+        if (next as AnyObject).isEqual(plain) {
             store.overrides.removeValue(forKey: key)
         } else {
             store.overrides[key] = next
@@ -108,6 +130,5 @@ public enum Preferences {
         store.lock.unlock()
         // Outside the lock: the save reads the overrides back.
         onChange?(exportOverrides())
-        return true
     }
 }

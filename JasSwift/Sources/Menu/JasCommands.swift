@@ -12,6 +12,21 @@ public struct FocusedHasSelectionKey: FocusedValueKey {
     public typealias Value = Bool
 }
 
+/// What the menu asks about the box with handles (``buildMenuContext``). A
+/// selection that changes from one element to another keeps `hasSelection`, so
+/// these say for themselves when the menu is to be asked again.
+public struct BoxFacts: Equatable {
+    let drawnShape: Bool, turnedBox: Bool, shown: Bool
+
+    init(_ doc: Document) {
+        (drawnShape, turnedBox, shown) = (hasDrawnShape(doc), hasTurnedBox(doc), showsBoundingBox())
+    }
+}
+
+public struct FocusedBoxFactsKey: FocusedValueKey {
+    public typealias Value = BoxFacts
+}
+
 public struct FocusedCanUndoKey: FocusedValueKey {
     public typealias Value = Bool
 }
@@ -63,6 +78,10 @@ public extension FocusedValues {
         get { self[FocusedHasSelectionKey.self] }
         set { self[FocusedHasSelectionKey.self] = newValue }
     }
+    var boxFacts: BoxFacts? {
+        get { self[FocusedBoxFactsKey.self] }
+        set { self[FocusedBoxFactsKey.self] = newValue }
+    }
     var canUndo: Bool? {
         get { self[FocusedCanUndoKey.self] }
         set { self[FocusedCanUndoKey.self] = newValue }
@@ -97,6 +116,7 @@ public extension FocusedValues {
 public struct JasCommands: Commands {
     @FocusedValue(\.jasModel) private var model
     @FocusedValue(\.hasSelection) private var hasSelection
+    @FocusedValue(\.boxFacts) private var boxFacts
     @FocusedValue(\.canUndo) private var canUndo
     @FocusedValue(\.canRedo) private var canRedo
     @FocusedValue(\.addCanvas) private var addCanvas
@@ -357,7 +377,11 @@ public struct JasCommands: Commands {
         // The Edit / Object model verbs run their declared action (`doc.op`,
         // or `doc.make_instance`), as the engine's door and the web menu do.
         case _ where MenuActions.yamlVerbs.contains(action):
-            if let model = model { LayersPanel.dispatchYamlAction(action, model: model) }
+            if let model = model {
+                LayersPanel.dispatchYamlAction(action, model: model)
+                // A preference is not the model's: the canvas and the menu look again.
+                if action == "toggle_bounding_box" { model.objectWillChange.send() }
+            }
         // View — the six zoom / fit verbs go through the ONE seam the canvas
         // keyboard chords and the toolbar double-click also use
         // (``ViewActions``), so all three surfaces agree with each other and
@@ -796,7 +820,7 @@ func panelKindForMenuId(_ id: String) -> PanelKind? {
 /// - `state.tab_count` — the open-document/tab count.
 /// - `active_document` — has_selection / selection_count / can_undo / can_redo /
 ///   is_modified / has_filename (has_filename = filename does NOT start with
-///   `Untitled-`) / active_layer_locked; all-false when no document is active.
+///   `Untitled-`) / active_layer_locked / has_drawn_shape / has_turned_box; all-false when no document is active.
 /// - `workspace.has_saved_layout` — the active layout is not the system
 ///   "Workspace" layout.
 /// - `panels` — `panelOnScreen(kind)` for each of the 14 ids (concepts → false).
@@ -821,6 +845,8 @@ func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
             // ``Document/activeLayerLocked`` — the very property the refusal
             // reads — so the menu and the code cannot disagree.
             "active_layer_locked": doc.activeLayerLocked,
+            "has_drawn_shape": hasDrawnShape(doc),
+            "has_turned_box": hasTurnedBox(doc),
         ]
     } else {
         activeDocument = [
@@ -830,6 +856,8 @@ func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
             // No document: paste is already disabled by `state.tab_count > 0`,
             // and "the active layer of no document" is not locked.
             "active_layer_locked": false,
+            "has_drawn_shape": false,
+            "has_turned_box": false,
         ]
     }
     var hasSavedLayout = false
@@ -861,5 +889,6 @@ func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
         "workspace": ["has_saved_layout": hasSavedLayout],
         "panels": panels,
         "panes": panes,
+        "preferences": Preferences.current() ?? [:],
     ]
 }
