@@ -1511,8 +1511,8 @@ fn draw_laid_out_runs(
         if d.rotate != 0.0 || (d.h, d.v) != (1.0, 1.0) {
             let _g = CtxSaveGuard::new(ctx);
             ctx.translate(e.x + d.x0, e.y + d.origin_y).ok();
-            ctx.rotate(d.rotate.to_radians()).ok();
             ctx.scale(d.h, d.v).ok();
+            ctx.rotate(d.rotate.to_radians()).ok();
             draw_text_line(ctx, 0.0, (d.x1 - d.x0) / d.h, d.y - d.origin_y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), base_alpha);
         } else {
             draw_text_line(ctx, e.x + d.x0, e.x + d.x1, e.y + d.y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), base_alpha);
@@ -1539,8 +1539,8 @@ fn draw_laid_out_runs(
                 // range's own scales hold still there too.
                 ctx.save();
                 ctx.translate(x, y).ok();
-                ctx.rotate(r.rotate.to_radians()).ok();
                 ctx.scale(r.h, r.v).ok();
+                ctx.rotate(r.rotate.to_radians()).ok();
                 paint_text(ctx, &r.text, 0.0, 0.0, eff_fill.as_ref(), eff_stroke.as_ref(), base_alpha);
                 ctx.restore();
             } else {
@@ -1628,11 +1628,11 @@ fn draw_segmented_text(
             if let Some(tr) = &t.transform {
                 ctx.transform(tr.a, tr.b, tr.c, tr.d, tr.e, tr.f).ok();
             }
-            if has_rotate {
-                ctx.rotate(rotate_rad).ok();
-            }
             if has_scale {
                 ctx.scale(h, v).ok();
+            }
+            if has_rotate {
+                ctx.rotate(rotate_rad).ok();
             }
             Some(guard)
         } else {

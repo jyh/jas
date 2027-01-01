@@ -563,10 +563,11 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
 }
 
 /// The frame of letters or of their line: moved to where they begin on the baseline,
-/// turned by `turn` degrees and then scaled.
+/// scaled, and in that turned by `turn` degrees, as a text's own scales go over
+/// its own turn.
 fn letter_frame(x: f64, y: f64, turn: f64, h: f64, v: f64) -> super::Transform {
     let (sin, cos) = turn.to_radians().sin_cos();
-    super::Transform { a: cos * h, b: sin * h, c: -sin * v, d: cos * v, e: x, f: y }
+    super::Transform { a: cos * h, b: sin * v, c: -sin * h, d: cos * v, e: x, f: y }
 }
 
 /// ⭐ NODE 27 (jas section 440): a flat text's baseline shift as

@@ -193,7 +193,7 @@ Lines, words and the places of letters are TEXT_LAYOUT.md's. This is how they ge
 
 **Superscript.** `super` draws at 0.7 of the size, 0.35 of the size higher; `sub` at 0.7, 0.2 lower; a number keeps the size and raises by so many points. A piece's own `baseline_shift` raises it further, and a piece with a `jas_script` stands by that alone, at its own size (TEXT.md).
 
-**Scaling.** `horizontal_scale` and `vertical_scale` stretch everything, strokes and underlines included, about the text's `x`, `y`. A value that is no number above 0 counts as 100. The scales of a piece take the place of the text's: each run of its letters is stretched about its own beginning on the baseline, with its strokes and its line, and turned after that.
+**Scaling.** `horizontal_scale` and `vertical_scale` stretch everything, strokes and underlines included, about the text's `x`, `y`. A value that is no number above 0 counts as 100. The scales of a piece take the place of the text's: each run of its letters is stretched about its own beginning on the baseline, with its strokes and its line. A turned letter is turned first, and stretched as it then lies.
 
 **Turned letters.** `rotate`, of the text or of a piece, turns each letter for itself about its own beginning on the baseline, clockwise on the screen. The line stays level, and the letters keep their advance.
 

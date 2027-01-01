@@ -429,8 +429,8 @@ private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
         let scale = ownScale(t)
         ctx.translateBy(x: x, y: v.y + 0.8 * v.fontSize + pieceDown(t, text: v.fontSize, lineDown: 0))
         applyTransform(ctx, t.transform)
-        ctx.rotate(by: (t.rotate ?? 0) * (Double.pi / 180))
         ctx.scaleBy(x: scale.h, y: scale.v)
+        ctx.rotate(by: (t.rotate ?? 0) * (Double.pi / 180))
         let decoFill = t.textDecoration != nil ? effFill : v.fill
         let decoStroke = t.textDecoration != nil ? effStroke : v.stroke
         let lines = linesWorn(v.textDecoration, t, size)
@@ -1424,12 +1424,12 @@ func movedRanges(
         let scale = ownScale(part.t)
         var tr = Transform.translate(penX, baselineY)
         if let own = part.t.transform { tr = tr.multiply(own) }
+        tr = tr.multiply(Transform(a: scale.h, b: 0, c: 0, d: scale.v, e: 0, f: 0))
         if let deg = part.t.rotate, deg != 0 {
             let rad = deg * (Double.pi / 180)
             let s = sin(rad), c = cos(rad)
             tr = tr.multiply(Transform(a: c, b: s, c: -s, d: c, e: 0, f: 0))
         }
-        tr = tr.multiply(Transform(a: scale.h, b: 0, c: 0, d: scale.v, e: 0, f: 0))
         var edges: [Double] = [0]
         edges.reserveCapacity(part.ws.count + 1)
         var acc = 0.0
@@ -2332,8 +2332,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 guard l.fill != nil || l.stroke != nil else { continue }
                 ctx.saveGState()
                 ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
-                ctx.rotate(by: l.angle)
                 ctx.scaleBy(x: l.h, y: l.v)
+                ctx.rotate(by: l.angle)
                 drawTextDecoration(ctx, rect: CGRect(x: 0, y: l.below - l.thick / 2, width: (l.x1 - l.x0) / l.h, height: l.thick), fill: l.fill, stroke: l.stroke)
                 ctx.restoreGState()
             }
@@ -2433,8 +2433,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                                                length: lastG.r.location + lastG.r.length - firstG.r.location)
                             ctx.saveGState()
                             ctx.translateBy(x: x, y: portionY)
-                            ctx.rotate(by: angle)
                             ctx.scaleBy(x: scale.h, y: scale.v)
+                            ctx.rotate(by: angle)
                             drawTextLine(ctx, piece.attributedSubstring(from: span), at: .zero, fill: effFill, stroke: effStroke)
                             ctx.restoreGState()
                         }
@@ -2488,8 +2488,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 guard l.fill != nil || l.stroke != nil else { continue }
                 ctx.saveGState()
                 ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
-                ctx.rotate(by: l.angle)
                 ctx.scaleBy(x: l.h, y: l.v)
+                ctx.rotate(by: l.angle)
                 drawTextDecoration(ctx, rect: CGRect(x: 0, y: l.below - l.thick / 2, width: (l.x1 - l.x0) / l.h, height: l.thick), fill: l.fill, stroke: l.stroke)
                 ctx.restoreGState()
             }
@@ -2528,8 +2528,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 let str = NSAttributedString(string: "-", attributes: hAttrs)
                 ctx.saveGState()
                 ctx.translateBy(x: hyphenX, y: baselineY + hDown)
-                ctx.rotate(by: hAngle)
                 ctx.scaleBy(x: hScale.h, y: hScale.v)
+                ctx.rotate(by: hAngle)
                 drawTextLine(ctx, str, at: .zero, fill: hFill, stroke: hStroke)
                 ctx.restoreGState()
             }
