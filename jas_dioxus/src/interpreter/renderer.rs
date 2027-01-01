@@ -2777,7 +2777,11 @@ fn run_yaml_effect(
     // user override: the shared runner's arm, which this runner never reached
     // (it hands the shared runner `doc.*` keys only), so the Brushes panel's
     // persistent-library toggle did nothing on the web until row 381.
-    if let Some(args) = eff.get("preferences.toggle_member").and_then(|v| v.as_object()) {
+    //
+    // preferences.set: { key, value } — the preference takes the value.
+    let writes = [("preferences.toggle_member", super::preferences::toggle_member as fn(&str, &serde_json::Value) -> bool),
+                  ("preferences.set", super::preferences::set)];
+    if let Some((args, write)) = writes.iter().find_map(|(k, f)| Some((eff.get(*k)?.as_object()?, f))) {
         let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
         let value = match args.get("value") {
             Some(serde_json::Value::String(e)) => super::effects::value_to_json(&super::expr::eval(e, &*eval_ctx)),
@@ -2785,7 +2789,7 @@ fn run_yaml_effect(
             None => serde_json::Value::Null,
         };
         if !key.is_empty() && !value.is_null() {
-            super::preferences::toggle_member(key, &value);
+            write(key, &value);
         }
         return deferred;
     }

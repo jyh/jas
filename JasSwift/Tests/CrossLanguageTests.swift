@@ -7655,6 +7655,7 @@ private let seedExempt: [String: String] = [
     "make_instance": "same",
     "new_symbol": "same",
     "place_instance": "same",
+    "reset_bounding_box": "a group's box is upright in its own coordinates, and stays (BOX.md)",
 ]
 
 /// KNOWN disagreements, untriaged, pinned as QUESTIONS rather than answers.

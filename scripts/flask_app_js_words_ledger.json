@@ -96,6 +96,7 @@
     "make_compound_shape",
     "open_menu",
     "pop",
+    "preferences.set",
     "preferences.toggle_member",
     "release_compound_shape",
     "release_transform",

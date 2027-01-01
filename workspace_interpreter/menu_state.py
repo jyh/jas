@@ -17,7 +17,9 @@ The context namespaces (the live renderers build these from real app state;
 the corpus seeds them directly):
   * ``state.tab_count``           — open-document count
   * ``active_document.{has_selection, selection_count, can_undo, can_redo,
-      is_modified, has_filename, active_layer_locked}``
+      is_modified, has_filename, active_layer_locked, has_drawn_shape,
+      has_turned_box}``
+  * ``preferences``               — the bundle's, with the user's overrides
   * ``workspace.has_saved_layout``
 
 ``active_layer_locked`` is the newest of these and the only one that greys an

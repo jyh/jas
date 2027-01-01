@@ -337,18 +337,23 @@ private func upright(_ elem: Element) -> Element? {
         func half(_ x: Double) -> PathCommand {
             .arcTo(rx: e.rx, ry: e.ry, rotation: 0, largeArc: false, sweep: true, x: x, y: e.cy)
         }
-        var p = Path(d: [.moveTo(e.cx + e.rx, e.cy), half(e.cx - e.rx), half(e.cx + e.rx), .closePath],
-                     fill: e.fill, stroke: e.stroke, opacity: e.opacity, transform: e.transform, locked: e.locked,
-                     visibility: e.visibility, blendMode: e.blendMode, mask: e.mask,
-                     fillGradient: e.fillGradient, strokeGradient: e.strokeGradient, name: e.name, id: e.id, fillRule: .nonzero)
-        p.toolOrigin = nil
-        round = .path(p)
+        round = .path(Path(d: [.moveTo(e.cx + e.rx, e.cy), half(e.cx - e.rx), half(e.cx + e.rx), .closePath],
+                           fill: e.fill, stroke: e.stroke, widthPoints: [], opacity: e.opacity, transform: e.transform,
+                           locked: e.locked, visibility: e.visibility, blendMode: e.blendMode, mask: e.mask,
+                           fillGradient: e.fillGradient, strokeGradient: e.strokeGradient,
+                           strokeBrush: nil, strokeBrushOverrides: nil, toolOrigin: nil,
+                           name: e.name, id: e.id, fillRule: .nonzero))
     }
     var out = mapElementGeometry(round, Transform())
     let old = gradientBBox(flat), new = gradientBBox(out)
     if let g = flat.fillGradient { out = withFillGradient(out, fillGradient: keptInPlace(g, old: old, new: new, through: m)) }
     if let g = flat.strokeGradient { out = withStrokeGradient(out, strokeGradient: keptInPlace(g, old: old, new: new, through: m)) }
     return out
+}
+
+/// Whether the Selection tool shows the box: View > Show Bounding Box.
+func showsBoundingBox() -> Bool {
+    jsonBool((Preferences.current()?["selection"] as? [String: Any])?["show_bounding_box"]) ?? true
 }
 
 /// Whether Reset Bounding Box would do something.

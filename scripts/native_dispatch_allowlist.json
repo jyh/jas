@@ -30,6 +30,20 @@
   },
   {
    "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "restore_drawn_shape",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "toggle_bounding_box",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "after the action's YAML has run: the canvas and the menu look again, since a preference is not the model's"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
    "action": "show_all",
    "sites": 1,
    "class": "OUT",

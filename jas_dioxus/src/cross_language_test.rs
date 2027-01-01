@@ -11242,6 +11242,7 @@ pub(crate) mod tests {
             ("make_instance", "same"),
             ("new_symbol", "same"),
             ("place_instance", "same"),
+            ("reset_bounding_box", "a group's box is upright in its own coordinates, and stays (BOX.md)"),
         ];
 
         /// Wrap the element at `path` in a single-child group, marked so it can

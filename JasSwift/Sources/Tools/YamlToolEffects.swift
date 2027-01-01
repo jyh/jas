@@ -1356,14 +1356,6 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
-    // Object > Restore Drawn Shape and Object > Reset Bounding Box.
-    for op in ["restore_drawn_shape", "reset_box"] {
-        effects["doc.\(op)"] = { _, _, _ in
-            opApply(model, Controller(model: model), ["op": op])
-            return nil
-        }
-    }
-
     // doc.path.probe_partial_hit — { x, y, hit_radius?, shift }. Hit
     // priority: handle on selected Path (→ "handle"), any unlocked CP
     // (→ "moving_pending" plus selection update), else "marquee".

@@ -698,7 +698,8 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
 /// and no panel visibility. So:
 ///
 /// * the **engine** supplies `active_document.{has_selection, selection_count,
-///   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
+///   can_undo, can_redo, is_modified, has_drawn_shape, has_turned_box}` and
+///   `preferences`, and **WINS** on them — a shell that could
 ///   assert `can_undo` would be holding document state, which is **BL1**;
 /// * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
 ///   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
@@ -749,7 +750,14 @@ pub unsafe extern "C" fn jas_menu_state(
     // The facts are `panel_scope::document_facts`, which every panel scope
     // carries too, so a menu item and a panel button cannot disagree.
     active.extend(crate::panel_scope::document_facts(&engine.model.borrow()));
+    {
+        use crate::document::box_tool::{has_drawn_shape, has_turned_box};
+        let model = engine.model.borrow();
+        active.insert("has_drawn_shape".into(), has_drawn_shape(model.document()).into());
+        active.insert("has_turned_box".into(), has_turned_box(model.document()).into());
+    }
     ctx.insert("active_document".into(), serde_json::Value::Object(active));
+    ctx.insert("preferences".into(), crate::interpreter::preferences::current());
     // The panes, once the engine holds a pane layout ([`jas_layout_load`]):
     // the layout's, and they win over the shell's, as the document facts do.
     let held_panes = engine.layout.borrow().as_ref()

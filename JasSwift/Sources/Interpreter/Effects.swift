@@ -365,6 +365,13 @@ private func runOne(
         }
         return
     }
+    // The preference at `key` takes `value`, an expression (EFFECTS.md).
+    if let args = effect["preferences.set"] as? [String: Any] {
+        if let key = args["key"] as? String, let value = valueToAny(evalExpr(args["value"], store: store, ctx: ctx)) {
+            Preferences.set(key, value)
+        }
+        return
+    }
     // set: { key: expr, ... }
     //
     // YAML authors target state scopes via dotted paths with optional

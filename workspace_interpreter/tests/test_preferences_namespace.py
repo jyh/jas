@@ -112,6 +112,22 @@ def test_the_preference_action_corpus_holds():
         assert got == want, case["name"]
 
 
+def test_a_preference_takes_a_value_of_its_own_kind():
+    """``preferences.set`` against test_fixtures/preferences/set.json, each case
+    on a fresh store."""
+    import json
+    import os
+    from workspace_interpreter.effects import run_effects
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "test_fixtures", "preferences/set.json")
+    with open(path, encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    assert len(cases) >= 8, "the fixture is not vacuous"
+    for case in cases:
+        store = StateStore()
+        run_effects(case["effects"], {}, store)
+        assert store._preference_overrides == case["overrides"], case["name"]
+
+
 def test_the_toggle_refuses_a_key_that_is_not_a_bundled_list():
     store = StateStore()
     before = store.eval_context()["preferences"]

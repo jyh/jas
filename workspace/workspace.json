@@ -420,6 +420,42 @@
         }
       ]
     },
+    "restore_drawn_shape": {
+      "description": "Object > Restore Drawn Shape (specification/BOX.md): every selected element that was pulled, turned or scaled, also inside a selected group, gives its place to the shape as it was drawn, with its middle where it is seen. One undo step; nothing to restore changes nothing.\n",
+      "category": "transform",
+      "effects": [
+        "snapshot",
+        {
+          "doc.op": {
+            "op": "restore_drawn_shape"
+          }
+        }
+      ]
+    },
+    "reset_bounding_box": {
+      "description": "Object > Reset Bounding Box (specification/BOX.md): the box with handles of each selected element is upright again, and the drawing does not change: the turn is worked into the shape's own numbers. One undo step; what is upright, or cannot hold a turn, stays as it is.\n",
+      "category": "transform",
+      "effects": [
+        "snapshot",
+        {
+          "doc.op": {
+            "op": "reset_box"
+          }
+        }
+      ]
+    },
+    "toggle_bounding_box": {
+      "description": "View > Show Bounding Box: show or hide the box with handles that the Selection tool draws round the selection (specification/BOX.md). A preference of the app, remembered across launches.\n",
+      "category": "view",
+      "effects": [
+        {
+          "preferences.set": {
+            "key": "selection.show_bounding_box",
+            "value": "not preferences.selection.show_bounding_box"
+          }
+        }
+      ]
+    },
     "zoom_in": {
       "description": "Zoom the canvas in by preferences.viewport.zoom_step (e.g. 100% -> 120%). When invoked from the keyboard or menu with no anchor params, the zoom centers on the viewport center. The Zoom tool's click and wheel handlers pass cursor coordinates so the zoom centers on the cursor instead. The zoom level is reflected in active_document.zoom_level and clamped to [preferences.viewport.min_zoom, preferences.viewport.max_zoom].\n",
       "category": "view",
@@ -10320,6 +10356,19 @@
         },
         "separator",
         {
+          "id": "menu_restore_drawn_shape",
+          "label": "Restore &Drawn Shape",
+          "action": "restore_drawn_shape",
+          "enabled_when": "active_document.has_drawn_shape"
+        },
+        {
+          "id": "menu_reset_bounding_box",
+          "label": "Reset &Bounding Box",
+          "action": "reset_bounding_box",
+          "enabled_when": "active_document.has_turned_box"
+        },
+        "separator",
+        {
           "id": "menu_make_instance",
           "label": "&Make Instance",
           "action": "make_instance",
@@ -10377,6 +10426,15 @@
           "label": "&Fit in Window",
           "action": "fit_in_window",
           "enabled_when": "state.tab_count > 0"
+        },
+        "separator",
+        {
+          "id": "menu_bounding_box",
+          "label": "Show &Bounding Box",
+          "action": "toggle_bounding_box",
+          "shortcut": "Ctrl+Shift+B",
+          "enabled_when": "state.tab_count > 0",
+          "checked_when": "preferences.selection.show_bounding_box"
         }
       ]
     },
@@ -11192,6 +11250,10 @@
     {
       "key": "Ctrl+1",
       "action": "zoom_to_actual_size"
+    },
+    {
+      "key": "Ctrl+Shift+B",
+      "action": "toggle_bounding_box"
     },
     {
       "key": "V",

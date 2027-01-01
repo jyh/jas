@@ -808,6 +808,17 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         store.toggle_preference_member(spec["key"], value_result.value)
         return None
 
+    # preferences.set: { key, value } — the preference at `key` (a literal
+    # dotted path) takes `value`, an expression.
+    if "preferences.set" in effect:
+        spec = effect["preferences.set"]
+        if isinstance(spec, dict) and isinstance(spec.get("key"), str):
+            value = spec.get("value")
+            if isinstance(value, str):
+                value = evaluate(value, store.eval_context(ctx)).value
+            store.set_preference(spec["key"], value)
+        return None
+
     # doc.set_artboard_options_field: { field, value }
     # — ARTBOARDS.md §Artboard Options Dialogue — Global section
     # Writes a document-wide artboard option

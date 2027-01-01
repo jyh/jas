@@ -341,6 +341,23 @@
       },
       "notes": "THE BARE-VERB LAW (STATUS-jas row 378): one case per bare verb the schema declares ($defs.effect's string enum; every runner derives the list from the schema and refuses a verb with no case). Four runners read it: the reference, the engine (run_batch with the production EngineHost), the web runner (run_yaml_effects_named) and the Mac's action route (LayersPanel.runEffectsForTest). Row 376's defect, the web dropping every bare verb its bare branch did not name, is the mutant it exists for."
     },
+    "test_fixtures/box_tool": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift",
+        "reference"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "the arithmetic of the box with handles; the law would restate workspace_interpreter/box_handles.py, which the reference arm runs",
+      "claim_style": {
+        "rust": "path literal (src/algorithms/box_handles.rs)",
+        "swift": "path literal (Tests/Algorithms/BoxHandlesTests.swift)",
+        "reference": "path literal (workspace_interpreter/tests/test_box_handles.py)"
+      },
+      "notes": "The Selection tool's box with handles (specification/BOX.md): which squares it shows and where, the pointer over each, what a press takes, what a pull does. What it writes into a document is in operations/transform_box.json, operations/box_commands.json and gestures/box_with_handles.json."
+    },
     "test_fixtures/gradient_tool": {
       "kind": "fixtures",
       "required_consumers": [
@@ -1127,11 +1144,11 @@
       "checker": null,
       "checker_gap": "None needed: each runner compares its open_libraries_at_launch with the authored list, and a second arm per runner reads its state defaults after an override.",
       "claim_style": {
-        "reference": "path reference (preferences/open_libraries_at_launch.json)",
-        "rust": "path reference (preferences/open_libraries_at_launch.json, include_str!)",
-        "swift": "path reference (preferences/open_libraries_at_launch.json)"
+        "reference": "path reference (preferences/open_libraries_at_launch.json, set.json)",
+        "rust": "path reference (preferences/open_libraries_at_launch.json, set.json, include_str!)",
+        "swift": "path reference (preferences/open_libraries_at_launch.json, set.json)"
       },
-      "notes": "STATUS-jas item 37, launch half: state.brushes_open_libraries initialised at startup from preferences.brushes.persistent_libraries (state.yaml)."
+      "notes": "row 37, launch half: state.brushes_open_libraries initialised at startup from preferences.brushes.persistent_libraries (state.yaml). set.json: what preferences.set keeps."
     },
     "test_fixtures/print": {
       "kind": "fixtures",

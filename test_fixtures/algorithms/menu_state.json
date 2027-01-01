@@ -14,7 +14,9 @@
           "can_redo": false,
           "is_modified": false,
           "has_filename": false,
-          "active_layer_locked": false
+          "active_layer_locked": false,
+          "has_drawn_shape": false,
+          "has_turned_box": false
         },
         "workspace": {
           "has_saved_layout": false
@@ -38,6 +40,11 @@
         "panes": {
           "toolbar": false,
           "dock": false
+        },
+        "preferences": {
+          "selection": {
+            "show_bounding_box": true
+          }
         }
       }
     },
@@ -297,6 +304,26 @@
           2,
           12
         ],
+        "action": "restore_drawn_shape",
+        "label": "Restore &Drawn Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
+        ],
+        "action": "reset_bounding_box",
+        "label": "Reset &Bounding Box",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          15
+        ],
         "action": "make_instance",
         "label": "&Make Instance",
         "enabled": false,
@@ -305,7 +332,7 @@
       {
         "path": [
           2,
-          13
+          16
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -371,6 +398,16 @@
         "label": "&Fit in Window",
         "enabled": false,
         "checked": null
+      },
+      {
+        "path": [
+          3,
+          7
+        ],
+        "action": "toggle_bounding_box",
+        "label": "Show &Bounding Box",
+        "enabled": false,
+        "checked": true
       },
       {
         "path": [
@@ -623,7 +660,9 @@
           "can_redo": false,
           "is_modified": false,
           "has_filename": false,
-          "active_layer_locked": false
+          "active_layer_locked": false,
+          "has_drawn_shape": false,
+          "has_turned_box": false
         },
         "workspace": {
           "has_saved_layout": false
@@ -647,6 +686,11 @@
         "panes": {
           "toolbar": false,
           "dock": true
+        },
+        "preferences": {
+          "selection": {
+            "show_bounding_box": false
+          }
         }
       }
     },
@@ -906,6 +950,26 @@
           2,
           12
         ],
+        "action": "restore_drawn_shape",
+        "label": "Restore &Drawn Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
+        ],
+        "action": "reset_bounding_box",
+        "label": "Reset &Bounding Box",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          15
+        ],
         "action": "make_instance",
         "label": "&Make Instance",
         "enabled": false,
@@ -914,7 +978,7 @@
       {
         "path": [
           2,
-          13
+          16
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -980,6 +1044,16 @@
         "label": "&Fit in Window",
         "enabled": true,
         "checked": null
+      },
+      {
+        "path": [
+          3,
+          7
+        ],
+        "action": "toggle_bounding_box",
+        "label": "Show &Bounding Box",
+        "enabled": true,
+        "checked": false
       },
       {
         "path": [
@@ -1232,7 +1306,9 @@
           "can_redo": false,
           "is_modified": true,
           "has_filename": true,
-          "active_layer_locked": false
+          "active_layer_locked": false,
+          "has_drawn_shape": true,
+          "has_turned_box": false
         },
         "workspace": {
           "has_saved_layout": true
@@ -1256,6 +1332,11 @@
         "panes": {
           "toolbar": true,
           "dock": false
+        },
+        "preferences": {
+          "selection": {
+            "show_bounding_box": true
+          }
         }
       }
     },
@@ -1515,6 +1596,26 @@
           2,
           12
         ],
+        "action": "restore_drawn_shape",
+        "label": "Restore &Drawn Shape",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
+        ],
+        "action": "reset_bounding_box",
+        "label": "Reset &Bounding Box",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          15
+        ],
         "action": "make_instance",
         "label": "&Make Instance",
         "enabled": true,
@@ -1523,7 +1624,7 @@
       {
         "path": [
           2,
-          13
+          16
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -1589,6 +1690,16 @@
         "label": "&Fit in Window",
         "enabled": true,
         "checked": null
+      },
+      {
+        "path": [
+          3,
+          7
+        ],
+        "action": "toggle_bounding_box",
+        "label": "Show &Bounding Box",
+        "enabled": true,
+        "checked": true
       },
       {
         "path": [
@@ -1841,7 +1952,9 @@
           "can_redo": true,
           "is_modified": false,
           "has_filename": true,
-          "active_layer_locked": false
+          "active_layer_locked": false,
+          "has_drawn_shape": false,
+          "has_turned_box": true
         },
         "workspace": {
           "has_saved_layout": false
@@ -1865,6 +1978,11 @@
         "panes": {
           "toolbar": true,
           "dock": true
+        },
+        "preferences": {
+          "selection": {
+            "show_bounding_box": true
+          }
         }
       }
     },
@@ -2124,6 +2242,26 @@
           2,
           12
         ],
+        "action": "restore_drawn_shape",
+        "label": "Restore &Drawn Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
+        ],
+        "action": "reset_bounding_box",
+        "label": "Reset &Bounding Box",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          15
+        ],
         "action": "make_instance",
         "label": "&Make Instance",
         "enabled": false,
@@ -2132,7 +2270,7 @@
       {
         "path": [
           2,
-          13
+          16
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -2198,6 +2336,16 @@
         "label": "&Fit in Window",
         "enabled": true,
         "checked": null
+      },
+      {
+        "path": [
+          3,
+          7
+        ],
+        "action": "toggle_bounding_box",
+        "label": "Show &Bounding Box",
+        "enabled": true,
+        "checked": true
       },
       {
         "path": [
@@ -2450,7 +2598,9 @@
           "can_redo": true,
           "is_modified": false,
           "has_filename": true,
-          "active_layer_locked": true
+          "active_layer_locked": true,
+          "has_drawn_shape": false,
+          "has_turned_box": false
         },
         "workspace": {
           "has_saved_layout": false
@@ -2474,6 +2624,11 @@
         "panes": {
           "toolbar": true,
           "dock": true
+        },
+        "preferences": {
+          "selection": {
+            "show_bounding_box": true
+          }
         }
       }
     },
@@ -2733,6 +2888,26 @@
           2,
           12
         ],
+        "action": "restore_drawn_shape",
+        "label": "Restore &Drawn Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
+        ],
+        "action": "reset_bounding_box",
+        "label": "Reset &Bounding Box",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          15
+        ],
         "action": "make_instance",
         "label": "&Make Instance",
         "enabled": false,
@@ -2741,7 +2916,7 @@
       {
         "path": [
           2,
-          13
+          16
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -2807,6 +2982,16 @@
         "label": "&Fit in Window",
         "enabled": true,
         "checked": null
+      },
+      {
+        "path": [
+          3,
+          7
+        ],
+        "action": "toggle_bounding_box",
+        "label": "Show &Bounding Box",
+        "enabled": true,
+        "checked": true
       },
       {
         "path": [

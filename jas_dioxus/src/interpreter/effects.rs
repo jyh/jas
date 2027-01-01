@@ -773,6 +773,14 @@ fn run_one<'h>(
         return;
     }
 
+    // The preference at `key` takes `value`, an expression (EFFECTS.md).
+    if let Some(serde_json::Value::Object(args)) = effect.get("preferences.set") {
+        let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let value = resolve_value_or_expr(args.get("value"), store, ctx);
+        crate::interpreter::preferences::set(key, &value);
+        return;
+    }
+
     if let Some(serde_json::Value::Object(pairs)) = effect.get("set") {
         for (key, expr) in pairs {
             // A string is an expression; any other value is a bare YAML
@@ -2507,10 +2515,6 @@ fn run_doc_effect(
                 let drawn = crate::document::box_tool::drag(model, &hit, press, p, shift, alt);
                 store.set_tool("selection", "box_drawn", serde_json::json!(drawn));
             }
-        }
-        // Object > Restore Drawn Shape and Object > Reset Bounding Box.
-        "doc.restore_drawn_shape" | "doc.reset_box" => {
-            let _ = crate::document::op_apply::op_apply(model, &serde_json::json!({ "op": &name[4..] }));
         }
         "doc.path.probe_partial_hit" => {
             // Partial Selection tool's press-time dispatcher. Hit-test

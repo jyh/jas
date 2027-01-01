@@ -34,6 +34,8 @@ struct CanvasRenderSignature: Equatable {
     // Chrome that rides on non-document state.
     let artboardsPanelSelection: [String]
     let keyObjectPath: [Int]?
+    /// View > Show Bounding Box, a preference of the app.
+    let showsBox: Bool
 
     init(model: Model, tool: Tool, artboardsPanelSelection: [String]) {
         self.modelId = ObjectIdentifier(model)
@@ -55,5 +57,6 @@ struct CanvasRenderSignature: Equatable {
             else { return nil }
             return arr
         }()
+        self.showsBox = showsBoundingBox()
     }
 }
