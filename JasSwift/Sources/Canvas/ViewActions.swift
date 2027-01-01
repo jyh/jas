@@ -38,7 +38,7 @@ import Foundation
 let artboardsPanelScope = "artboards_panel_content"
 
 public enum ViewActions {
-    /// The six verbs this seam owns — the View > Zoom / Fit group of
+    /// The verbs this seam owns — the View > Zoom / Fit group of
     /// `workspace/actions.yaml`. Named as data so a test can enumerate the
     /// route instead of trusting a list in prose.
     public static let names: [String] = [
@@ -48,9 +48,10 @@ public enum ViewActions {
         "fit_active_artboard",
         "fit_all_artboards",
         "fit_in_window",
+        "fit_selection",
     ]
 
-    /// True when `name` is one of the six verbs above.
+    /// True when `name` is one of the verbs above.
     public static func owns(_ name: String) -> Bool { names.contains(name) }
 
     /// Dispatch a View verb against `model` through the YAML action pipeline —

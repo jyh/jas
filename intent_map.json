@@ -255,6 +255,12 @@
         "doc.delete_artboard_by_id"
       ]
     },
+    "delete_hidden_layers": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.delete_at"
+      ]
+    },
     "delete_layer_orphan_confirm_ok": {
       "class": "journaling",
       "doc_verbs": [
@@ -426,6 +432,12 @@
       "class": "view",
       "doc_verbs": [
         "doc.zoom.fit_elements"
+      ]
+    },
+    "fit_selection": {
+      "class": "view",
+      "doc_verbs": [
+        "doc.zoom.fit_selection"
       ]
     },
     "flatten_artwork": {
@@ -717,6 +729,10 @@
       "doc_verbs": [
         "doc.paste"
       ]
+    },
+    "pick_color_from_screen": {
+      "class": "ui-state",
+      "doc_verbs": []
     },
     "place_concept_instance": {
       "class": "journaling",
@@ -1435,16 +1451,17 @@
       "doc.zoom.fit_all_artboards",
       "doc.zoom.fit_elements",
       "doc.zoom.fit_rect",
+      "doc.zoom.fit_selection",
       "doc.zoom.set"
     ],
     "by_class": {
       "doc-direct": 5,
-      "journaling": 71,
+      "journaling": 72,
       "native-intercept": 1,
       "preview": 5,
       "tool-lifecycle": 1,
-      "ui-state": 185,
-      "view": 6
+      "ui-state": 186,
+      "view": 7
     },
     "doc_verbs_outside_action_seam": [
       "doc.add_element",
@@ -1499,11 +1516,11 @@
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 71,
+    "journaling_actions": 72,
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 273,
+    "total_actions": 276,
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",
@@ -1557,6 +1574,7 @@
         "doc.zoom.fit_all_artboards",
         "doc.zoom.fit_elements",
         "doc.zoom.fit_rect",
+        "doc.zoom.fit_selection",
         "doc.zoom.set"
       ],
       "param_gated": [

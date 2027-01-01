@@ -2170,6 +2170,8 @@ fn draw_artboard_display_marks(ctx: &CanvasRenderingContext2d, doc: &Document) {
 /// panel isn't wired (e.g., Rust Phase C not yet landed). `generation`
 /// is the Model's modification generation, used to epoch the Phase-4c
 /// reference-geometry recompute cache (cleared whenever it changes).
+/// `drawing_only` stops after the elements: the picture without what the app
+/// draws around it.
 pub fn render(
     ctx: &CanvasRenderingContext2d,
     width: f64,
@@ -2182,6 +2184,7 @@ pub fn render(
     id_index: &IdIndex,
     generation: u64,
     zoom: f64,
+    drawing_only: bool,
 ) {
     // Install the brush registry for this render. Dropped on exit
     // (guard restores the prior value), so nested renders nest safely.
@@ -2245,6 +2248,8 @@ pub fn render(
     } else {
         draw_page_layers(ctx, target, doc);
     }
+
+    if drawing_only { return; }
 
     // Layer 4: fade overlay (dims regions outside any artboard).
     draw_fade_overlay(ctx, doc, width, height);
@@ -5123,7 +5128,7 @@ mod a7_knockout_pixel_tests {
             let idx = rebuild_id_index(&doc);
             render(
                 &ctx, 64.0, 64.0, &doc, &[], None, None,
-                &serde_json::json!({}), &idx, 1, 1.0,
+                &serde_json::json!({}), &idx, 1, 1.0, false,
             );
             if expect_hit {
                 let px = s.read_rgba(15, 15, 1, 1).expect("read_rgba");

@@ -1060,7 +1060,12 @@ private func packElement(_ elem: Element) -> MsgValue {
     // pair, and only when the layer has one: a colourless layer packs exactly
     // the slots it did before (the wire goldens stay byte-identical), and an
     // older reader ignores a trailing slot. Mirrors Rust's `pack_element`.
-    if case .layer(let l) = elem, let c = l.color { slots.append(.string(c)) }
+    // One that is not for print has a `false` after that slot, which is then
+    // there also without a colour.
+    if case .layer(let l) = elem {
+        if let c = l.color { slots.append(.string(c)) } else if !l.prints { slots.append(.nil) }
+        if !l.prints { slots.append(vbool(false)) }
+    }
     if let settings = textSettingsSlot(elem) { slots.append(settings) }
     if case .live(let v) = elem { slots += liveSlots(v) }
     return .array(slots)
@@ -1556,6 +1561,13 @@ private func layerColorSlot(_ arr: [MsgValue]) -> String? {
     return normalizeLayerColor(s)
 }
 
+/// The slot after it: `false` for a layer that is not for print.
+private func layerPrintsSlot(_ arr: [MsgValue]) -> Bool {
+    let pi = tagBaseArity(tagLayer) + tagExtLen(tagLayer) + 3
+    guard pi < arr.count, case .bool(false) = arr[pi] else { return true }
+    return false
+}
+
 /// A text, read outside `unpackElement` for the reason that
 /// ``unpackTransformed(_:name:id:transform:opacity:locked:visibility:blendMode:mask:)``
 /// is: what an arm of that function builds is in its frame at every level.
@@ -1652,7 +1664,7 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
                             blendMode: mode,
                             isolatedBlending: iso, knockoutGroup: ko,
                             mask: mask, id: id,
-                            color: layerColorSlot(arr)))
+                            color: layerColorSlot(arr), prints: layerPrintsSlot(arr)))
     case tagGroup:
         let children = try asArray(at(arr, 7)).map { try unpackElement($0) }
         let (iso, ko) = containerFlagSlots(arr, tagGroup)

@@ -845,6 +845,12 @@ public class Model: ObservableObject {
     /// workspace/layout.yaml's canvas_pane default_position.
     @Published public var viewportW: Double = 888.0
     @Published public var viewportH: Double = 900.0
+    /// True where a step of the view may glide: a window shows this model and
+    /// the system does not ask for less motion. The canvas says so.
+    public var mayGlide = false
+    /// The step that is gliding (`ViewGlide.swift`); `zoomLevel` and the
+    /// offsets hold what is shown.
+    var glide: ViewGlide?
     /// Live reference to the active in-place text-editing session, if
     /// any. TypeTool and TypeOnPathTool publish their session here
     /// while editing so the Character-panel write pipeline can route

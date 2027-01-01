@@ -756,7 +756,7 @@ fn dispatch_action_in_body(
 /// fallback (`{ target: artboard }` resolves to the literal string
 /// `"artboard"` rather than null). Mirrors the behavior in
 /// `build_mouse_event_handler`.
-fn resolve_dispatch_params(
+pub(crate) fn resolve_dispatch_params(
     raw: &serde_json::Map<String, serde_json::Value>,
     ctx: &serde_json::Value,
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -2177,6 +2177,7 @@ pub(crate) fn build_active_document_view(
             // The Brushes panel's two gates (W2b-18): nothing is selected.
             m.insert("selection_is_only_text".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_has_brushed_stroke".to_string(), serde_json::Value::Bool(false));
+            m.insert("selection_drawn_by_brushes".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_is_single_brushed_stroke".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_brush_library".to_string(), serde_json::Value::Null);
             m.insert("selection_brush_slug".to_string(), serde_json::Value::Null);
@@ -2184,6 +2185,8 @@ pub(crate) fn build_active_document_view(
             m.insert("selection_orphan_count".to_string(), serde_json::Value::from(0));
             // No document: a Layers delete strands nothing either (row 327).
             m.insert("layers_panel_selection_orphan_count".to_string(), serde_json::Value::from(0));
+            m.insert("hidden_layers".to_string(), serde_json::json!([]));
+            m.insert("hidden_layers_orphan_count".to_string(), serde_json::Value::from(0));
             // No document: no masters to count.
             m.insert("symbol_usage".to_string(), serde_json::json!({}));
             // No document: no recent colours (`active_document.recent_colors`).
@@ -2216,6 +2219,8 @@ pub(crate) fn build_active_document_view(
         st.artboards_panel_selection(),
         anchor.as_deref(),
     );
+    view["selection_drawn_by_brushes"] = crate::document::controller::selection_drawn_by_brushes(
+        tab.model.document(), &st.brush_libraries).into();
     // Over every open tab, not only the active one (`quit`'s question).
     view["any_modified"] = serde_json::Value::Bool(st.tabs.iter().any(|t| t.model.is_modified()));
     view
@@ -5653,6 +5658,11 @@ fn number_input_value(bind_expr: &str, min: f64, ctx: &serde_json::Value) -> Opt
     }
 }
 
+/// Whether `bind.disabled` greys a number or a length field.
+fn field_is_disabled(el: &serde_json::Value, ctx: &Scope) -> bool {
+    el["bind"]["disabled"].as_str().is_some_and(|e| expr::eval(e, ctx).to_bool())
+}
+
 fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
@@ -5670,6 +5680,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         None => "any".to_string(),
     };
     let style = build_style(el, ctx);
+    let disabled = field_is_disabled(el, ctx);
 
     let bind_expr = read_bind_value(el);
     let value = number_input_value(bind_expr, min, ctx);
@@ -5772,6 +5783,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 max: "{max}",
                 step: "{step_attr}",
                 value: "{shown}",
+                disabled: disabled,
                 // flex-shrink:0 — when the parent row sets `flex:1`
                 // on the slider, the slider's flex-grow eats remaining
                 // space but the default flex-shrink:1 on the
@@ -5798,6 +5810,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 max: "{max}",
                 step: "{step_attr}",
                 value: "{shown}",
+                disabled: disabled,
                 style: "min-width:0;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);{style}",
                 oninput: move |evt: Event<FormData>| {
                     // Same commit rule as the panel branch above and as
@@ -5861,6 +5874,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     let min_clamp = super::widget_commit::resolved_bound(el, "min", Some(&**ctx));
     let max_clamp = super::widget_commit::resolved_bound(el, "max", Some(&**ctx));
     let style = build_style(el, ctx);
+    let disabled = field_is_disabled(el, ctx);
 
     let bind_expr = el
         .get("bind")
@@ -5984,6 +5998,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 r#type: "text",
                 placeholder: "{placeholder}",
                 value: "{display_value}",
+                disabled: disabled,
                 style: "{length_input_style(&style)}",
                 onchange: move |evt: Event<FormData>| {
                     if let Some(ref h) = panel_handler { h.call(evt); }
@@ -6001,6 +6016,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 r#type: "text",
                 placeholder: "{placeholder}",
                 value: "{display_value}",
+                disabled: disabled,
                 readonly: true,
                 style: "{length_input_style(&style)}",
                 oninput: move |_evt: Event<FormData>| {
@@ -6623,7 +6639,8 @@ fn render_select_options(options: &serde_json::Value, current_value: &str) -> El
                     let value = option_text(&row["value"]).unwrap_or_default();
                     let label = row["label"].as_str().unwrap_or("").to_string();
                     let selected = value == current_value;
-                    rsx! { option { value: "{value}", selected: selected, "{label}" } }
+                    let grey = row["disabled"] == true;
+                    rsx! { option { value: "{value}", selected: selected, disabled: grey, "{label}" } }
                 }
             }
         }
@@ -9066,7 +9083,19 @@ fn layers_drop_mark<'a>(target: &Option<(Vec<usize>, crate::document::layers_dro
 /// that is absent from the new style stays from the old one (row 120).
 fn drop_line_style(top: bool, depth: usize) -> String {
     let (t, b) = if top { ("0", "auto") } else { ("auto", "0") };
-    format!("position:absolute;left:{}px;right:0;height:2px;top:{t};bottom:{b};pointer-events:none;background-color:var(--jas-accent,#3a7bd5);", 4 + depth * 16)
+    format!("position:absolute;left:{}px;right:0;height:2px;top:{t};bottom:{b};pointer-events:none;background-color:var(--jas-accent,#3a7bd5);", 40 + depth * 16)
+}
+
+/// The classes of a row's lock. The open lock of an unlocked row is blank until
+/// the pointer is over the row or the lock has the focus (LAYERS.md, *A row*);
+/// the rules stand in `app.rs`.
+fn lock_class(focusable: bool, locked: bool) -> &'static str {
+    match (focusable, locked) {
+        (true, true) => "jas-focusable",
+        (true, false) => "jas-focusable jas-open-lock",
+        (false, true) => "",
+        (false, false) => "jas-open-lock",
+    }
 }
 
 /// A flattened row from the document tree, ready for rendering.
@@ -9104,6 +9133,7 @@ struct TreeRow {
     type_value: &'static str,
     is_selected: bool,
     is_renaming: bool,
+    is_locked: bool, // by its own flag
     is_collapsed: bool,
     is_panel_selected: bool,
     layer_color: String,
@@ -9321,7 +9351,7 @@ fn tree_flatten_rc_children(
             display_name,
             is_named,
             is_selected,
-            is_renaming,
+            is_renaming, is_locked: child.locked(),
             is_collapsed,
             is_panel_selected,
             ancestor_only: false,
@@ -9394,7 +9424,7 @@ fn tree_flatten_layers(
             display_name,
             is_named,
             is_selected,
-            is_renaming,
+            is_renaming, is_locked: elem.locked(),
             is_collapsed,
             is_panel_selected,
             ancestor_only: false,
@@ -10039,6 +10069,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                         });
                     };
 
+                    // The shown rows in their order, for the ranges of Shift.
+                    let shown_paths: Vec<Vec<usize>> = rows.iter().map(|r| r.path.clone()).collect();
+                    let row_all_paths = shown_paths.clone();
                     let sel_path = row.path.clone();
                     let sel_app = app.clone();
                     let mut sel_rev = revision;
@@ -10046,14 +10079,20 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                         evt.stop_propagation();
                         let p = sel_path.clone();
                         let a = sel_app.clone();
-                        let meta = evt.data().modifiers().meta();
+                        let mods = evt.data().modifiers();
+                        let (shift, meta) = (mods.shift(), mods.meta() || mods.ctrl());
+                        let shown = shown_paths.clone();
                         spawn(async move {
                             use crate::document::{controller::Controller, document::ElementSelection};
 
                             // The row's own element, and Cmd puts it in or takes it out. What a
                             // container holds is selected with it and has no entry (§16.4).
                             if let Some(tab) = a.borrow_mut().tab_mut() {
-                                if meta {
+                                if shift {
+                                    let had: Vec<_> = tab.model.document().selection.iter().map(|es| es.path.clone()).collect();
+                                    let now = crate::algorithms::layers_filter::square_range(&shown, &had, &p);
+                                    Controller::set_selection(&mut tab.model, now.into_iter().map(ElementSelection::all).collect());
+                                } else if meta {
                                     Controller::toggle_selection(&mut tab.model, &p);
                                 } else {
                                     Controller::set_selection(&mut tab.model, vec![ElementSelection::all(p)]);
@@ -10073,8 +10112,6 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                     } else {
                         "background-color:transparent;"
                     };
-                    // Snapshot the current rows' ordered paths for shift-range selection
-                    let row_all_paths: Vec<Vec<usize>> = rows.iter().map(|r| r.path.clone()).collect();
                     let on_row_click = move |evt: Event<MouseData>| {
                         let p = row_path.clone();
                         let a = row_app.clone();
@@ -10321,6 +10358,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                     let eye_role = eye_name.as_ref().map(|_| "button");
                     let lock_role = lock_name.as_ref().map(|_| "button");
                     let twirl_role = twirl_name.as_ref().map(|_| "button");
+                    let lock_class = lock_class(lock_role.is_some(), row.is_locked);
                     // Row 347: each named one is a keyboard control too, by
                     // its own id (never `lp_row_`-prefixed: that prefix is
                     // the row's, and readers count rows by it).
@@ -10369,9 +10407,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                             if let Some(line) = drop_line {
                                 div { id: "lp_drop_line", style: "{line}" }
                             }
-                            // Indent
-                            span { style: "{indent_style}" }
-                            // Eye button
+                            // Eye button. It and the lock stand before the
+                            // indent, so that both are straight columns.
                             div {
                                 id: "{eye_dom_id}",
                                 class: eye_role.map(|_| "jas-focusable"),
@@ -10386,7 +10423,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                             // Lock button
                             div {
                                 id: "{lock_dom_id}",
-                                class: lock_role.map(|_| "jas-focusable"),
+                                class: lock_class,
                                 tabindex: lock_role.map(|_| "0"),
                                 style: "{btn_style}",
                                 role: lock_role,
@@ -10395,6 +10432,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                                 onkeydown: activate_on_enter_or_space(lock_dom_id.clone()),
                                 div { "aria-hidden": lock_role.map(|_| "true"), style: "width:100%;height:100%", dangerous_inner_html: "{lock_svg}" }
                             }
+                            // Indent
+                            span { style: "{indent_style}" }
                             // Twirl or gap
                             if row.is_container {
                                 {
@@ -12345,7 +12384,7 @@ mod tests {
                 common: named(Some("Layer 1")),
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })
         }
 
@@ -12463,7 +12502,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         st.tabs[st.active_tab].model.set_document_for_test(Document {
             layers: vec![layer],
@@ -12520,7 +12559,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         st.tabs[st.active_tab].model.set_document_for_test(Document {
             layers: vec![layer],
@@ -13257,7 +13296,7 @@ mod tests {
                     name: Some(name),
                     id: None,
                 },
-                color: None,
+                color: None, prints: true,
             })
         }).collect();
         let mut new_doc = st.tabs[st.active_tab].model.document().clone();
@@ -14205,7 +14244,7 @@ mod tests {
         let mk_layer = |name: &str| Element::Layer(LayerElem {
             children: Vec::new(), isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some(name.into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let group = Element::Group(GroupElem {
             children: vec![Rc::new(mk_layer("c1")), Rc::new(mk_layer("c2"))],
@@ -14581,17 +14620,17 @@ mod tests {
         let layer_a = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("A".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let child1 = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("c1".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let child2 = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("c2".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let group = Element::Group(GroupElem {
             children: vec![Rc::new(child1), Rc::new(child2)],
@@ -14601,7 +14640,7 @@ mod tests {
         let layer_b = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("B".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut new_doc = st.tabs[st.active_tab].model.document().clone();
         new_doc.layers = vec![layer_a, group, layer_b];
@@ -14935,7 +14974,7 @@ mod tests {
         let (top, bottom) = (drop_line_style(true, 1), drop_line_style(false, 1));
         assert_eq!(named(&top), named(&bottom), "a property that one state leaves out is kept from the other");
         assert!(top.contains(";top:0;bottom:auto;") && bottom.contains(";top:auto;bottom:0;"), "{top} | {bottom}");
-        assert!(top.contains("left:20px"), "{top}");
+        assert!(top.contains("left:56px"), "{top}");
     }
 
     #[test]
@@ -17104,7 +17143,7 @@ mod tests {
                         name: Some(name.into()),
                         id: None,
                     },
-                    color: None,
+                    color: None, prints: true,
                 })
             })
             .collect();
@@ -18528,6 +18567,154 @@ mod tests {
             .unwrap_or(serde_json::Value::Null)
     }
 
+    // ── test_fixtures/brush_panel/cases.json, read by the reference and Swift too ──
+
+    fn brush_panel_cases() -> serde_json::Value {
+        serde_json::from_str(include_str!(concat!("../../../test_fixtures/", "brush_panel/cases.json"))).unwrap()
+    }
+
+    fn brush_panel_libs(brushes: &serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"lib": {"name": "Lib", "brushes": brushes}})
+    }
+
+    #[test]
+    fn a_click_on_a_brush_picks_and_only_a_plain_one_paints() {
+        let corpus = brush_panel_cases();
+        let ws = super::super::workspace::Workspace::load().unwrap();
+        for tile in ["bp_tile_{{lib.id}}_{{brush.slug}}", "bp_row_{{lib.id}}_{{brush.slug}}"] {
+            let el = find_by_id(ws.data(), tile).unwrap();
+            for c in corpus["clicks"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let mut st = AppState::new();
+                st.brush_libraries = brush_panel_libs(&corpus["library"]);
+                st.tabs.push(crate::workspace::app_state::TabState::new());
+                st.tabs[0].model = crate::document::test_fixture::model_with(
+                    vec![crate::document::test_fixture::brushed_path(0.0, None)], &[0]);
+                let own = st.panel_state.entry("brushes_panel_content".into()).or_default();
+                own.insert("selected_library".into(), "lib".into());
+                own.insert("selected_brushes".into(), c["picked"].clone());
+                if let Some(shown) = c.get("shown") { own.insert("category_filter".into(), shown.clone()); }
+                let mut ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "brushes_panel_content").unwrap();
+                ctx["lib"] = serde_json::json!({"id": "lib"});
+                ctx["brush"] = corpus["library"].as_array().unwrap().iter().find(|b| b["slug"] == c["on"]).unwrap().clone();
+                let held = |k: &str| c["held"] == k;
+                super::merge_event_modifiers(&mut ctx, false, held("shift"), held("meta"), held("ctrl"));
+                super::run_click_behaviors(&super::resolve_click_behaviors(el, &ctx, "click"), &ctx, &mut st);
+                assert_eq!(brushes_panel_key(&st, "selected_brushes"), c["picks"], "{name}");
+                let on = c["paints"].as_bool().unwrap().then(|| format!("lib/{}", c["on"].as_str().unwrap()));
+                let worn = match st.tabs[0].model.document().get_element(&vec![0, 0]) {
+                    Some(crate::geometry::element::Element::Path(p)) => p.stroke_brush.clone(),
+                    _ => panic!("the line"),
+                };
+                assert_eq!(worn, on, "{name}: the selected line");
+                assert_eq!(super::build_appstate_ctx(&serde_json::Map::new(), &st)["state"]["stroke_brush"].as_str(), on.as_deref(), "{name}: new lines");
+                assert_eq!(st.tabs[0].model.can_undo(), on.is_some(), "{name}");
+                if on.is_some() {
+                    st.tabs[0].model.undo();
+                    assert!(!st.tabs[0].model.can_undo(), "{name}: one step");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_title_the_first_name_and_the_hint_of_the_brushes() {
+        let corpus = brush_panel_cases();
+        let ws = super::super::workspace::Workspace::load().unwrap();
+        let dialog = ws.dialog("brush_options").unwrap();
+        let ctx = |libs: serde_json::Value, param: serde_json::Value|
+            serde_json::json!({"data": {"brush_libraries": libs}, "param": param});
+        for c in corpus["names"].as_array().unwrap() {
+            let beside: Vec<_> = c["beside"].as_array().unwrap().iter()
+                .map(|n| serde_json::json!({"slug": n, "name": n})).collect();
+            let ctx = ctx(brush_panel_libs(&serde_json::json!(beside)), serde_json::json!({"library": "lib", "brush_slug": null}));
+            let got = super::super::expr::eval(dialog["init"]["brush_name"].as_str().unwrap(), &ctx);
+            assert_eq!(super::super::effects::value_to_json(&got), c["name"], "{c}");
+        }
+        for c in corpus["titles"].as_array().unwrap() {
+            let ctx = ctx(brush_panel_libs(&corpus["library"]),
+                          serde_json::json!({"library": "lib", "mode": c["mode"], "brush_slug": c["brush_slug"]}));
+            assert_eq!(super::super::dialog_state::dialog_title(dialog, "brush_options", &ctx), c["title"], "{c}");
+        }
+        let hint = find_by_id(ws.data(), "bp_none_shown").unwrap()["bind"]["visible"].as_str().unwrap();
+        for c in corpus["empty"].as_array().unwrap() {
+            let mut ctx = ctx(brush_panel_libs(&corpus["library"]), serde_json::json!({}));
+            let open: Vec<_> = c["open"].as_array().unwrap().iter().map(|i| serde_json::json!({"id": i})).collect();
+            ctx["panel"] = serde_json::json!({"category_filter": c["shown"], "open_libraries": open});
+            assert_eq!(super::super::expr::eval(hint, &ctx).to_bool(), c["says"].as_bool().unwrap(), "{c}");
+        }
+    }
+
+    #[test]
+    fn which_selections_their_brushes_draw() {
+        use crate::document::test_fixture::{brushed_path, model_with, rect};
+        use crate::geometry::element::{Color, CommonProps, Element, GroupElem, Stroke};
+        fn element(said: &serde_json::Value) -> Element {
+            match said {
+                serde_json::Value::Array(kids) => Element::Group(GroupElem {
+                    children: kids.iter().map(|k| std::rc::Rc::new(element(k))).collect(),
+                    isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+                }),
+                v if v == "rect" || v == "bare" => {
+                    let mut e = rect(0.0, 0.0, 10.0, 10.0);
+                    if let Element::Rect(r) = &mut e { r.stroke = (v == "rect").then(|| Stroke::new(Color::BLACK, 1.0)); }
+                    e
+                }
+                v => brushed_path(0.0, v.as_str()),
+            }
+        }
+        let corpus = brush_panel_cases();
+        for c in corpus["drawn"].as_array().unwrap() {
+            let mut kids: Vec<_> = c["selected"].as_array().unwrap().iter().map(element).collect();
+            let picked: Vec<usize> = (0..kids.len()).collect();
+            // A plain line that is not selected says nothing.
+            kids.push(brushed_path(0.0, None));
+            let mut st = AppState::new();
+            st.brush_libraries = brush_panel_libs(&corpus["library"]);
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+            st.tabs[0].model = model_with(kids, &picked);
+            assert_eq!(super::build_active_document_view(&st)["selection_drawn_by_brushes"], c["drawn"], "{c}");
+            // The engine's panels ask the same.
+            let mut store = crate::interpreter::state_store::StateStore::new();
+            store.set_data_path("brush_libraries", st.brush_libraries.clone());
+            assert_eq!(crate::document::controller::selection_drawn_by_brushes(
+                st.tabs[0].model.document(), &store.get_data_path("brush_libraries")), c["drawn"], "{c}");
+        }
+    }
+
+    /// Even Dash and Dash-Dot (PANELS.md): one step on a selected line, whatever
+    /// lengths it had, and the next line's with nothing selected.
+    #[test]
+    fn the_dash_presets_write_the_whole_pattern_in_one_step() {
+        let ws = super::super::workspace::Workspace::load().unwrap();
+        for (id, want) in [("stk_even_dash", vec![12.0, 12.0]), ("stk_dash_dot", vec![12.0, 6.0, 0.0, 6.0])] {
+            let button = find_by_id(ws.data(), id).unwrap();
+            for selected in [vec![0], vec![]] {
+                let mut line = crate::document::test_fixture::brushed_path(0.0, None);
+                if let crate::geometry::element::Element::Path(p) = &mut line {
+                    let s = p.stroke.as_mut().unwrap();
+                    (s.dash_pattern, s.dash_len) = ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 6);
+                }
+                let mut st = AppState::new();
+                st.tabs.push(crate::workspace::app_state::TabState::new());
+                st.tabs[0].model = crate::document::test_fixture::model_with(vec![line], &selected);
+                let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "stroke_panel_content").unwrap();
+                super::run_click_behaviors(&super::resolve_click_behaviors(button, &ctx, "click"), &ctx, &mut st);
+                let doc = st.tabs[0].model.document();
+                let worn = doc.get_element(&vec![0, 0]).unwrap().stroke().unwrap().dash_array().to_vec();
+                let next = st.tabs[0].model.default_stroke.unwrap().dash_array().to_vec();
+                assert_eq!(next, want, "{id} {selected:?}: the next line");
+                if selected.is_empty() {
+                    assert_eq!(worn, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "{id}");
+                } else {
+                    assert_eq!(worn, want, "{id}");
+                    st.tabs[0].model.undo();
+                    assert!(!st.tabs[0].model.can_undo(), "{id}: one step");
+                }
+            }
+        }
+    }
+
     /// The Delete Brush BODY button, driven the way a click drives it: the
     /// panel body's own context (`panel_body_eval_ctx_for`, the builder the dock
     /// renders with), the button's behaviors resolved from the bundle, then the
@@ -19202,7 +19389,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0])],
@@ -19246,7 +19433,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0])],
@@ -19667,7 +19854,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![Rc::new(group(named("Wheels"))), Rc::new(group(CommonProps::default()))],
             isolated_blending: false, knockout_group: false, common: named("Car"),
-            color: None,
+            color: None, prints: true,
         });
         let mut st = AppState::new();
         if st.tabs.is_empty() {
@@ -19752,7 +19939,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0]),
@@ -21196,7 +21383,8 @@ mod tile_and_cell_tests {
     #[test]
     fn a_list_that_is_not_visible_is_not_drawn() {
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
-        let lists = &ws.panel("brushes_panel_content").unwrap()["content"]["children"][0]["do"]["children"];
+        let lists = &ws.panel("brushes_panel_content").unwrap()["content"]["children"].as_array().unwrap().iter()
+            .find(|c| c["id"] == "bp_brush_tiles").unwrap()["do"]["children"];
         let drawn = |mode: &str| -> Vec<bool> {
             let ctx = json!({"panel": {"view_mode": mode}});
             lists.as_array().unwrap().iter().map(|l| {
@@ -22004,7 +22192,7 @@ mod unknown_effect_tests {
     /// saved. `disabled` is what the browser reads for the keys, the Tab order
     /// and a screen reader.
     #[test]
-    fn a_dimmed_text_button_is_disabled_for_the_keyboard_too() {
+    fn a_dimmed_button_or_number_field_is_disabled_for_the_keyboard_too() {
         use std::cell::RefCell;
         use std::rc::Rc;
         use dioxus::dioxus_core::{AttributeValue, ElementId, Template, VirtualDom, WriteMutations};
@@ -22035,7 +22223,7 @@ mod unknown_effect_tests {
         }
 
         #[derive(Clone, PartialEq, Props)]
-        struct ButtonProps { name: String, action: Option<String> }
+        struct ButtonProps { name: String, el: serde_json::Value }
 
         #[component]
         fn OneButton(props: ButtonProps) -> Element {
@@ -22049,24 +22237,25 @@ mod unknown_effect_tests {
                 panel_kind: None,
                 panel_menu: None,
             };
-            let mut el = json!({
-                "id": "b", "type": "button", "label": "Save",
-                "bind": { "disabled": "trim(dialog.name) == \"\"" }
-            });
-            if let Some(action) = &props.action {
-                el["action"] = json!(action);
-            }
-            render_el(&el, &Scope::from(json!({ "dialog": { "name": props.name } })), &rctx)
+            render_el(&props.el, &Scope::from(json!({ "dialog": { "name": props.name } })), &rctx)
         }
 
-        // The two shapes of the button: one that has an action, one that has none.
-        for action in [Some("save_workspace_confirm".to_string()), None] {
+        // The two shapes of the button, with an action and with none, and of the
+        // fields a person types numbers into, in a panel and in a dialog.
+        for (kind, action, value) in [
+            ("button", Some("save_workspace_confirm"), ""), ("button", None, ""),
+            ("number_input", None, "panel.n"), ("number_input", None, "dialog.n"),
+            ("length_input", None, "panel.n"), ("length_input", None, "dialog.n"),
+        ] {
+            let mut el = json!({ "id": "b", "type": kind, "label": "Save",
+                "bind": { "value": value, "disabled": "trim(dialog.name) == \"\"" } });
+            if let Some(action) = action { el["action"] = json!(action); }
             for (name, off) in [("", true), ("  ", true), ("Mine", false)] {
                 let mut dom = VirtualDom::new_with_props(
-                    OneButton, ButtonProps { name: name.to_string(), action: action.clone() });
+                    OneButton, ButtonProps { name: name.to_string(), el: el.clone() });
                 let mut written = Off::default();
                 dom.rebuild(&mut written);
-                assert_eq!(written.0, vec![off], "{name:?}, action {action:?}: `disabled` as written");
+                assert_eq!(written.0, vec![off], "{kind} {value} {action:?}, {name:?}: `disabled` as written");
             }
         }
     }

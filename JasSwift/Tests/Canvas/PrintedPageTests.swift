@@ -78,6 +78,34 @@ import Testing
     #expect(wrong.isEmpty, "\(wrong.count) wrong of \(compared):\n\(wrong.joined(separator: "\n"))")
 }
 
+/// EXPORT.md, What is drawn: hidden layers and layers that are not for print,
+/// looked for on the page as Quartz draws it.
+@MainActor @Test func printLayersSaysWhichLayersArePrinted() throws {
+    let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures")
+    let corpus = try #require(try JSONSerialization.jsonObject(
+        with: Data(contentsOf: fixtures.appendingPathComponent("print/which_layers.json"))) as? [String: Any])
+    let marks = try #require(corpus["marks"] as? [String: [String: Any]])
+    let svg = try String(contentsOf: fixtures.appendingPathComponent("svg/\(try #require(corpus["svg"] as? String))"), encoding: .utf8)
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count == 3)
+    for c in cases {
+        let which = try #require((c["print_layers"] as? String).flatMap(PrintLayers.init(rawValue:)))
+        let doc = svgToDocument(svg).replacing(printPreferences: PrintPreferences(printLayers: which))
+        let page = try overWhite { cg in
+            let file = try #require(CGDataProvider(data: documentToPdf(doc) as CFData))
+            let pdf = try #require(CGPDFDocument(file)?.page(at: 1))
+            cg.translateBy(x: 0, y: 300 - pdf.getBoxRect(.mediaBox).height)
+            cg.drawPDFPage(pdf)
+        }
+        let printed = try marks.filter { _, m in
+            let at = try #require(m["at"] as? [Int]), i = (at[1] * 300 + at[0]) * 4
+            return page[i..<(i + 3)].contains { $0 < 200 }
+        }
+        #expect(printed.keys.sorted() == c["printed"] as? [String], "\(which)")
+    }
+}
+
 func overWhite(_ draw: (CGContext) throws -> Void) throws -> [UInt8] {
     let n = 300, srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,

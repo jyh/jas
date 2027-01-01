@@ -658,8 +658,17 @@ fn pack_element(elem: &Element) -> Value {
     // the slots it did before (the wire goldens stay byte-identical), and an
     // older reader ignores a trailing slot. Mirrors the reference
     // `_pack_element` and JasSwift's `packElement`.
-    if let Element::Layer(LayerElem { color: Some(c), .. }) = elem {
-        slots.push(vstr(c));
+    // One that is not for print has a `false` after that slot, which is then
+    // there also without a colour.
+    if let Element::Layer(e) = elem {
+        match &e.color {
+            Some(c) => slots.push(vstr(c)),
+            None if !e.prints => slots.push(Value::Nil),
+            None => {}
+        }
+        if !e.prints {
+            slots.push(vbool(false));
+        }
     }
     slots.extend(text_settings_slot(elem));
     if let Element::Live(v) = elem {
@@ -804,6 +813,7 @@ fn with_gradient_slots(elem: Element, arr: &[Value], tag: i64) -> Element {
     // reads as no colour.
     if let Element::Layer(le) = &mut out {
         le.color = normalize_layer_color(arr.get(gi + 2).and_then(|v| v.as_str()));
+        le.prints = arr.get(gi + 3).and_then(|v| v.as_bool()) != Some(false);
     }
     if let Element::Live(v) = &mut out {
         with_live_slots(v, arr, gi + 2);
@@ -1284,7 +1294,7 @@ fn unpack_element(v: &Value) -> Result<Element, String> {
                 common,
                 isolated_blending: tolerant_bool(arr.get(base + EXT_ISOLATED_BLENDING)),
                 knockout_group: tolerant_bool(arr.get(base + EXT_KNOCKOUT_GROUP)),
-                color: None,
+                color: None, prints: true,
             })
         }
         TAG_GROUP => {
@@ -1787,7 +1797,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         Document { layers: vec![layer], selected_layer: 0, artboards: vec![], ..Document::default() }
     }
@@ -2082,7 +2092,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         Document { layers: vec![layer], selected_layer: 0, ..Document::default() }
     }
@@ -2159,7 +2169,7 @@ mod tests {
         let doc = Document {
             layers: vec![Element::Layer(LayerElem {
                 children: vec![], isolated_blending: false, knockout_group: false, common: lc,
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             ..Document::default()
@@ -2423,7 +2433,7 @@ mod tests {
         vec![
             Element::Layer(LayerElem {
                 children: vec![kid.clone()], common: common.clone(), isolated_blending: true,
-                knockout_group: true, color: Some(s("#4a90d9")),
+                knockout_group: true, color: Some(s("#4a90d9")), prints: false,
             }),
             Element::Group(GroupElem {
                 children: vec![kid.clone()], common: common.clone(), isolated_blending: true,

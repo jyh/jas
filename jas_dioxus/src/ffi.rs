@@ -2708,7 +2708,8 @@ pub unsafe extern "C" fn jas_dialog_open(e: *mut JasEngine, id: *const u8, id_le
 /// # The reply
 ///
 /// `{"open": false}` when no dialog is open. Otherwise `{"open": true, "id",
-/// "summary", "modal", "depth", "width", "plan"}`: `depth` is how many dialogs
+/// "summary", "title", "modal", "depth", "width", "plan"}`: `title` is what the
+/// title bar says ([`dialog_title`](crate::interpreter::dialog_state::dialog_title)), `depth` is how many dialogs
 /// are open (2 when the Color Picker sits over Layer Options), `width` is the
 /// dialog's declared width or null (the web sizes an undeclared one to its
 /// content), and `plan` is [`jas_panel_plan`]'s shape for the TOP dialog,
@@ -2745,6 +2746,7 @@ pub unsafe extern "C" fn jas_dialog_plan(e: *mut JasEngine, avail_w: i64, avail_
         "open": true,
         "id": id,
         "summary": def.get("summary").cloned().unwrap_or(serde_json::Value::Null),
+        "title": crate::interpreter::dialog_state::dialog_title(def, &id, &ctx),
         "modal": def.get("modal").cloned().unwrap_or(serde_json::Value::Bool(false)),
         "depth": depth,
         "width": def.get("width").cloned().unwrap_or(serde_json::Value::Null),
@@ -7450,8 +7452,10 @@ mod tests {
         assert_eq!(reply, "");
         assert!(err.contains(r#""panel_event":"NoDialog""#), "{err}");
         let _ = dispatch(e, r#"{"action":"open_layer_options","params":{"mode":"create"}}"#);
+        // A layer that is not shown has no preview: that switch is disabled then.
+        let _ = dialog_event(e, r#"{"widget":"lo_show","event":"click"}"#);
         let before = engine_of(e).store.borrow().eval_context();
-        let (reply, err) = dialog_event(e, r#"{"widget":"lo_template","event":"click"}"#);
+        let (reply, err) = dialog_event(e, r#"{"widget":"lo_preview","event":"click"}"#);
         assert_eq!(reply, "");
         assert!(err.contains(r#""panel_event":"Disabled""#), "{err}");
         let (reply, err) = dialog_event(e, "{not json");

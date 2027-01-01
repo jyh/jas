@@ -445,6 +445,10 @@ fn options_of(
         if let Some(g) = glyph {
             row["glyph"] = Value::String(g.to_string());
         }
+        // Shown grey, and no commit takes it (SCHEMA.md, `options`).
+        if item.get("disabled") == Some(&Value::Bool(true)) {
+            row["disabled"] = Value::Bool(true);
+        }
         // An option may name an icon (the orientation group); the plan's
         // `icons` map carries it (`icon_names`).
         if let Some(icon) = item.get("icon").and_then(Value::as_str).filter(|n| !n.contains("{{")) {

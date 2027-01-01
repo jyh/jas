@@ -1,0 +1,44 @@
+[
+  {
+    "_doc": "The first rect runs from red to blue. Alike is only the second: linear, two stops, each colour within 32 of its partner, though the stops stand elsewhere and the angle differs. Not alike: another second colour, three stops, a radial, and a plain red.",
+    "name": "magic_wand_takes_gradients_alike",
+    "setup_svg": "gradients_alike.svg",
+    "tool": "magic_wand",
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 30
+      },
+      {
+        "kind": "release",
+        "x": 30,
+        "y": 30
+      }
+    ],
+    "expected_json": "magic_wand_takes_gradients_alike_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "A plain red takes the other plain red, and no gradient that begins with red.",
+    "name": "magic_wand_parts_a_plain_color_from_a_gradient",
+    "setup_svg": "gradients_alike.svg",
+    "tool": "magic_wand",
+    "events": [
+      {
+        "kind": "press",
+        "x": 405,
+        "y": 30
+      },
+      {
+        "kind": "release",
+        "x": 405,
+        "y": 30
+      }
+    ],
+    "expected_json": "magic_wand_parts_a_plain_color_from_a_gradient_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  }
+]

@@ -20,6 +20,8 @@ runtime_contexts:
       layers_panel_selection_showing: []
       layers_panel_selection_in_order: []
       layers_panel_selection_outermost: []
+      hidden_layers: []
+      hidden_layers_orphan_count: 0
       layers_panel_selection_is_container: false
       layers_panel_selection_has_group: false
       layers_panel_selection_groupable: false
@@ -28,6 +30,7 @@ runtime_contexts:
       any_layer_unlocked: false
       selection_is_only_text: false
       selection_has_brushed_stroke: false
+      selection_drawn_by_brushes: false
       selection_is_single_brushed_stroke: false
       selection_brush_library: null
       selection_brush_slug: null
@@ -138,6 +141,15 @@ runtime_contexts:
           The same rows in document order, without those that stand in another
           of them: what a command acts on that takes a container with all it
           holds, so that nothing is done twice.
+      hidden_layers:
+        type: list
+        description: >
+          The layers whose own visibility is invisible, at any depth, as paths
+          in document order, without those that stand in another of them: what
+          Delete Hidden Layers deletes. The panel selection does not matter.
+      hidden_layers_orphan_count:
+        type: number
+        description: "How many live instances would lose their original if the hidden_layers were deleted"
       layers_panel_selection_is_container:
         type: bool
         description: "True when the sole selected layer item is a container (group or layer); a Transformed wrapper stays false until isolating one has a design of its own"
@@ -184,6 +196,14 @@ runtime_contexts:
           non-empty stroke_brush. Brush Options for Selection edits that one
           stroke's per-instance overrides, so a selection that also holds
           other elements does not qualify.
+      selection_drawn_by_brushes:
+        type: bool
+        description: >
+          True when something selected has a stroke and every such stroke is
+          drawn by its brush: each leaf, at any depth of a selected group, that
+          has a stroke is a path whose brush is found and has what it needs. A
+          brush passes over caps, joins, dashes, arrowheads, the alignment and
+          the profile, so the Stroke panel disables them then.
       selection_brush_library:
         type: string
         description: >
@@ -328,6 +348,19 @@ runtime_contexts:
           Index at which a newly created layer should be inserted —
           one above the topmost panel-selected layer, or the current
           layer count when nothing is selected.
+
+
+  host:
+    description: >
+      What the system or the browser that the app runs in lends it.
+    defaults:
+      picks_screen_color: false
+    properties:
+      picks_screen_color:
+        type: bool
+        description: >
+          It lends a picker for the color of any place on the screen. True on
+          the Mac; in a browser when it has the EyeDropper interface.
 
   workspace:
     description: >

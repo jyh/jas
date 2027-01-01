@@ -987,7 +987,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             store.apply_transform("shear", angle, axis, axis_angle, copy, journal, ref_point)
         return None
 
-    # doc.zoom.{apply,set,fit_rect,fit_elements,fit_all_artboards} — viewport
+    # doc.zoom.{apply,set,fit_rect,fit_elements,fit_selection,fit_all_artboards} — viewport
     # zoom and fit effects, mirroring Rust's `effects.rs` on the held Model.
     if "doc.zoom.apply" in effect:
         spec = effect["doc.zoom.apply"]
@@ -1027,6 +1027,15 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         if isinstance(spec, dict):
             eval_ctx = store.eval_context(ctx)
             store.apply_view("doc.zoom.fit_elements", {
+                "padding": _eval_number(spec.get("padding"), eval_ctx),
+            })
+        return None
+
+    if "doc.zoom.fit_selection" in effect:
+        spec = effect["doc.zoom.fit_selection"]
+        if isinstance(spec, dict):
+            eval_ctx = store.eval_context(ctx)
+            store.apply_view("doc.zoom.fit_selection", {
                 "padding": _eval_number(spec.get("padding"), eval_ctx),
             })
         return None
@@ -1970,7 +1979,14 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                         lo, hi = sorted([anchor, target])
                         new_list = list(range(lo, hi + 1))
                     else:
-                        new_list = [target]
+                        # The members in the order in which they are shown.
+                        order = _eval(spec.get("order", ""), store, ctx)
+                        order = order if isinstance(order, list) else []
+                        if cur_list and cur_list[0] in order and target in order:
+                            lo, hi = sorted([order.index(cur_list[0]), order.index(target)])
+                            new_list = order[lo:hi + 1]
+                        else:
+                            new_list = [target]
                 else:
                     new_list = [target]
                 store.set_panel(panel_id, list_field, new_list)

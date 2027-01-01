@@ -255,8 +255,9 @@ pub fn option_item(
 /// computed options (an expression), which have no declared rows.
 ///
 /// One row per offered item, in order: `{"kind": "option", "value": v,
-/// "label": s}` (plus `"glyph"` when declared) or `{"kind": "separator"}`. An
-/// item [`option_item`] cannot write is not offered. Pinned by
+/// "label": s}` (plus `"glyph"` when declared, and `"disabled": true` for one
+/// that is shown grey) or `{"kind": "separator"}`. An item [`option_item`]
+/// cannot write is not offered. Pinned by
 /// `test_fixtures/algorithms/option_rows.json`.
 pub fn option_rows(options: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
     use serde_json::{json, Value};
@@ -270,6 +271,9 @@ pub fn option_rows(options: &serde_json::Value) -> Option<Vec<serde_json::Value>
                 let mut row = json!({"kind": "option", "value": value, "label": label});
                 if let Some(g) = glyph {
                     row["glyph"] = Value::String(g.to_string());
+                }
+                if item.get("disabled") == Some(&Value::Bool(true)) {
+                    row["disabled"] = Value::Bool(true);
                 }
                 rows.push(row);
             }
@@ -328,10 +332,11 @@ pub fn parse_commit_with_ctx(
             }
         }
         "reference_point_widget" => REFERENCE_POINT_ANCHORS.contains(&text).then(|| Value::String(text.to_string())),
-        // A divider is not a row a commit can match (SCHEMA.md, `options`).
+        // A divider is not a row a commit can match, and a disabled option takes
+        // none (SCHEMA.md, `options`).
         "select" | "icon_select" | "icon_button_group" => match widget.get("options").and_then(option_rows) {
             Some(rows) => rows.into_iter().find_map(|r| {
-                (r["kind"] == "option" && option_text(&r["value"]).as_deref() == Some(text))
+                (r["kind"] == "option" && r["disabled"] != true && option_text(&r["value"]).as_deref() == Some(text))
                     .then(|| r["value"].clone())
             }),
             // Computed options: the shell offered what the expression produced.

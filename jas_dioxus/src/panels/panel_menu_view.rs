@@ -168,6 +168,16 @@ pub fn PanelMenuOverlay() -> Element {
                             if !enabled {
                                 return;
                             }
+                            // The browser's picker answers later, and only a
+                            // click may open it: here, not in the dispatch.
+                            match cmd {
+                                "pick_color_from_screen" => {
+                                    panel_menu.open.set(None);
+                                    crate::workspace::screen_color::pick(act.clone());
+                                    return;
+                                }
+                                _ => {}
+                            }
                             // The action may defer a dialog (its YAML's
                             // `open_dialog`): `act` runs synchronously,
                             // so take what it handed back and open it
@@ -202,13 +212,25 @@ pub fn PanelMenuOverlay() -> Element {
                 let checked = super::panel_menu::is_checked_from_yaml(content_id, cmd, &menu_ctx);
                 let prefix = if checked { "\u{2713} " } else { "    " };
                 let display = format!("{prefix}{label}");
+                let enabled = super::panel_menu::is_enabled_from_yaml(content_id, cmd, &menu_ctx);
+                let (color, cursor, opacity) = if enabled {
+                    (THEME_TEXT, "pointer", "1")
+                } else {
+                    (THEME_TEXT_HINT, "default", "0.5")
+                };
                 rsx! {
                     div {
                         class: "jas-menu-item",
-                        style: "padding:4px 24px 4px 8px; cursor:pointer; font-size:13px; color:{THEME_TEXT}; white-space:nowrap; border-radius:3px; margin:0 4px;",
+                        role: "menuitemcheckbox",
+                        "aria-checked": "{checked}",
+                        "aria-disabled": "{!enabled}",
+                        style: "padding:4px 24px 4px 8px; cursor:{cursor}; font-size:13px; color:{color}; opacity:{opacity}; white-space:nowrap; border-radius:3px; margin:0 4px;",
                         onmousedown: move |evt: Event<MouseData>| { evt.stop_propagation(); },
                         onclick: move |evt: Event<MouseData>| {
                             evt.stop_propagation();
+                            if !enabled {
+                                return;
+                            }
                             (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
                                 super::panel_dispatch(kind, cmd, addr, st);
                             }));
@@ -225,13 +247,25 @@ pub fn PanelMenuOverlay() -> Element {
                 let checked = super::panel_menu::is_checked_from_yaml(content_id, cmd, &menu_ctx);
                 let prefix = if checked { "\u{2713} " } else { "    " };
                 let display = format!("{prefix}{label}");
+                let enabled = super::panel_menu::is_enabled_from_yaml(content_id, cmd, &menu_ctx);
+                let (color, cursor, opacity) = if enabled {
+                    (THEME_TEXT, "pointer", "1")
+                } else {
+                    (THEME_TEXT_HINT, "default", "0.5")
+                };
                 rsx! {
                     div {
                         class: "jas-menu-item",
-                        style: "padding:4px 24px 4px 8px; cursor:pointer; font-size:13px; color:{THEME_TEXT}; white-space:nowrap; border-radius:3px; margin:0 4px;",
+                        role: "menuitemradio",
+                        "aria-checked": "{checked}",
+                        "aria-disabled": "{!enabled}",
+                        style: "padding:4px 24px 4px 8px; cursor:{cursor}; font-size:13px; color:{color}; opacity:{opacity}; white-space:nowrap; border-radius:3px; margin:0 4px;",
                         onmousedown: move |evt: Event<MouseData>| { evt.stop_propagation(); },
                         onclick: move |evt: Event<MouseData>| {
                             evt.stop_propagation();
+                            if !enabled {
+                                return;
+                            }
                             (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
                                 super::panel_dispatch(kind, cmd, addr, st);
                             }));

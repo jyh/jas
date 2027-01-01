@@ -187,9 +187,9 @@ With no document the facts of `active_document` are false and 0. An item without
 The button ≡ of a group opens the menu of its active panel, on the press. A collapsed group has none. The menu stands with its upper right corner at the pointer, is moved so far that it lies inside the window, and scrolls if it is higher than that. A press anywhere else closes it.
 
 - **Items act on the click**, that is on the release, and the menu closes.
-- A plain item has the role `menuitem` and `aria-disabled` `true` or `false`; one that is greyed does nothing. An item with a check mark and one with a list have neither.
+- A plain item has the role `menuitem` and `aria-disabled` `true` or `false`; one that is greyed does nothing. An item with a check mark has the role `menuitemcheckbox`, or `menuitemradio` where it is one choice of several, and `aria-checked` too; one with a list has none of them.
 - A label that depends on the panel's state takes the wording for "nothing known" when no document is open: the Layers menu then says Show All Layers, Preview All Layers and Unlock All Layers.
-- **An item with `checked_when`** has a check mark when that is true. On the page it can always be chosen: its `enabled_when` is not asked. Several items with one action are told apart by their `params`.
+- **An item with `checked_when`** has a check mark when that is true. Its `enabled_when` greys it like any other. Several items with one action are told apart by their `params`.
 - An item with `items_from` shows ▶ and opens its list beside it when the pointer comes over it: at the right if 200 px are free there, else at the left. The list is made anew each time, stays until the pointer goes to another item, and does not open when it is empty. Opened from elsewhere in the panel (the effect `open_menu`), it stands at the pointer, and an empty one says `(none)`.
 - Close … closes the panel (WORKSPACE.md).
 
@@ -256,6 +256,7 @@ The first of these that wants the key has it:
 | `d`; `x`; Shift+`x` | plain fill and stroke; changes which is on top; exchanges the two |
 | the letters of tools | take the tool |
 | the space bar, held | lends the Hand (TOOLS.md) |
+| `z`, held while the pointer is pressed | lends the Zoom tool (TOOLS.md) |
 
 - **Chords go by the character that the keyboard gives**, not by the place of the key. On a layout where Alt makes another sign out of 2, Ctrl+Alt+2 is not found. (For 0 the sign `º` is taken as well.)
 - Where the table names neither Shift nor Alt, a chord with a letter does the same with them: Ctrl+Shift+N is New.
@@ -323,4 +324,3 @@ jas has no passing messages yet. Where one is called for, the pages say so: EDIT
 | Save asks for a name when there is none | downloads under the name `Untitled-N.svg` |
 | Ctrl+Shift+S is Save As | Save |
 | Save As… under Appearance | is not shown |
-| `enabled_when` of a panel menu's item that can be checked | is not asked |

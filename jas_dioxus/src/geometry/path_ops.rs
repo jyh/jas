@@ -245,6 +245,45 @@ impl FlatPiece {
         out.extend(&self.cmds[last + 1..]);
         out
     }
+
+    /// Whether a line drawn between the points `lo` and `hi` of a closed piece runs along the
+    /// way over its start, and not along the one that does not cross it: the way that `drawn`
+    /// is nearer to, all its points taken together.
+    pub fn runs_over_start(&self, lo: usize, hi: usize, drawn: &[(f64, f64)]) -> bool {
+        if !matches!(self.cmds.last(), Some(PathCommand::ClosePath)) {
+            return false;
+        }
+        let from = |way: &[(f64, f64)]| -> f64 {
+            drawn.iter().map(|p| {
+                way.windows(2)
+                    .map(|w| closest_on_line(w[0].0, w[0].1, w[1].0, w[1].1, p.0, p.1).0)
+                    .fold(f64::INFINITY, f64::min)
+            }).sum()
+        };
+        let over: Vec<(f64, f64)> = self.points[hi..].iter().chain(&self.points[..=lo]).copied().collect();
+        from(&over) < from(&self.points[lo..=hi])
+    }
+
+    /// The closed piece with every command from the one its point `hi` is of, over the start, to
+    /// the one its point `lo` is of replaced by curves fitted to `through`. It begins where the
+    /// first of those commands began. For the rest see [`refit`](Self::refit).
+    pub fn refit_over_start(
+        &self,
+        (lo, hi): (usize, usize),
+        through: impl IntoIterator<Item = (f64, f64)>,
+        error: f64,
+        place: impl Fn((f64, f64)) -> (f64, f64),
+        back: impl Fn((f64, f64)) -> (f64, f64),
+    ) -> Vec<PathCommand> {
+        let (last, first) = (self.of[lo], self.of[hi]);
+        let (x, y) = cmd_endpoint(&self.cmds[first - 1]).unwrap_or_default();
+        // The same piece, begun there: what is replaced comes first, then what stays.
+        let mut turned = vec![PathCommand::MoveTo { x, y }, self.cmds[first]];
+        turned.extend(&self.cmds[last + 1..first]);
+        turned.push(PathCommand::ClosePath);
+        let turned = FlatPiece { of: vec![0, 1], points: Vec::new(), cmds: turned };
+        turned.refit((1, 1), through, error, place, back)
+    }
 }
 
 /// Split a cubic Bezier at parameter `t`, producing the two half

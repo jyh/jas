@@ -243,8 +243,8 @@ def option_rows(options) -> list[dict] | None:
     """How a literal ``options`` list reads (SCHEMA.md, ``options``).
 
     One row per offered item, in order: ``{"kind": "option", "value": v,
-    "label": s}`` (plus ``"glyph"`` when declared) or ``{"kind":
-    "separator"}``. A bare item is an option labelled by its own text; the
+    "label": s}`` (plus ``"glyph"`` when declared, and ``"disabled": True``
+    for one that is shown grey) or ``{"kind": "separator"}``. A bare item is an option labelled by its own text; the
     bare string ``separator`` is a divider; a map with no ``value`` cannot be
     written and is not offered. ``None`` for computed options (an expression),
     which have no declared rows.
@@ -267,6 +267,8 @@ def option_rows(options) -> list[dict] | None:
                    "label": label if isinstance(label, str) else str(value)}
             if isinstance(item.get("glyph"), str):
                 row["glyph"] = item["glyph"]
+            if item.get("disabled") is True:
+                row["disabled"] = True
             rows.append(row)
             continue
         if item is None:
@@ -331,9 +333,11 @@ def parse_commit(widget: dict, text: str, ctx: dict | None = None) -> tuple[bool
             # Computed options: the shell offered what the expression
             # produced, so the text is the value.
             return (True, text)
-        # A divider is not a row a commit can match (SCHEMA.md, `options`).
+        # A divider is not a row a commit can match, and a disabled option
+        # takes none (SCHEMA.md, `options`).
         for row in option_rows(options):
-            if row["kind"] == "option" and str(row["value"]) == text:
+            if (row["kind"] == "option" and not row.get("disabled")
+                    and str(row["value"]) == text):
                 return (True, row["value"])
         return refused
 

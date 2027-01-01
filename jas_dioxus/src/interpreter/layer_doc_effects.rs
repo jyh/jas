@@ -40,7 +40,7 @@ pub fn binding(name: &str, spec: &serde_json::Value, eval: &dyn Fn(&str) -> Valu
                 common: CommonProps { name: Some(name), ..Default::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             });
             serde_json::to_value(&layer).ok()
         }
@@ -188,7 +188,7 @@ fn normalize_path_markers(raw: &[serde_json::Value]) -> Vec<Vec<usize>> {
 }
 
 /// Write one dotted field of the layer at `path`, whatever holds it (`common.visibility`,
-/// `common.locked`, `common.opacity`, `name`, and the layer's own `color`,
+/// `common.locked`, `common.opacity`, `name`, `print`, and the layer's own `color`,
 /// row 53(b), read through `normalize_layer_color` so a non-colour writes
 /// nothing). A locked layer is locked by
 /// inheritance at read time, never by setting the flag on its contents.
@@ -219,6 +219,13 @@ fn set_field(model: &mut Model, path: &[usize], dotted: &str, value: &Value) {
         ("name", Value::Str(s)) => match elem {
             Element::Layer(le) => {
                 le.set_name(s.clone());
+                true
+            }
+            _ => false,
+        },
+        ("print", Value::Bool(b)) => match elem {
+            Element::Layer(le) => {
+                le.prints = *b;
                 true
             }
             _ => false,

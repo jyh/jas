@@ -9,7 +9,7 @@
 //! Cross-language parity is mechanical — the OCaml / Swift / Python
 //! ports of this module use the same logic.
 
-use crate::geometry::element::{BlendMode, Element, Fill, Stroke};
+use crate::geometry::element::{BlendMode, Color, Element, Gradient, GradientType, Stroke};
 
 /// The five-criterion configuration mirrors `state.magic_wand_*`.
 /// Each criterion has an enabled flag (true = participate in the
@@ -77,13 +77,13 @@ pub fn magic_wand_match(
         return false;
     }
     if cfg.fill_color
-        && !fill_color_matches(seed.fill(), candidate.fill(),
-                               cfg.fill_tolerance) {
+        && !paint_matches(Paint::fill(seed), Paint::fill(candidate),
+                          cfg.fill_tolerance) {
         return false;
     }
     if cfg.stroke_color
-        && !stroke_color_matches(seed.stroke(), candidate.stroke(),
-                                 cfg.stroke_tolerance) {
+        && !paint_matches(Paint::stroke(seed), Paint::stroke(candidate),
+                          cfg.stroke_tolerance) {
         return false;
     }
     if cfg.stroke_weight
@@ -103,32 +103,57 @@ pub fn magic_wand_match(
     true
 }
 
-/// Color similarity for a Fill: solid + solid → Euclidean distance
-/// ≤ tolerance; None + None → match; gradient/pattern (not yet
-/// modeled here) → never match. Spec edge case: gradient fills
-/// have a `Some(Fill)` with a representative `color` field — we
-/// treat any element whose `fill_gradient()` is set as "non-solid"
-/// upstream by inspecting the element directly. For this helper,
-/// having `Some(fill)` means "solid".
-fn fill_color_matches(seed: Option<&Fill>, cand: Option<&Fill>,
-                       tolerance: f64) -> bool {
+/// What a side of an element is painted with. A gradient covers the solid
+/// colour beneath it.
+enum Paint<'a> {
+    None,
+    Solid(Color),
+    Gradient(&'a Gradient),
+}
+
+impl<'a> Paint<'a> {
+    fn fill(e: &'a Element) -> Self {
+        Self::of(e.fill_gradient(), e.fill().map(|f| f.color))
+    }
+
+    fn stroke(e: &'a Element) -> Self {
+        Self::of(e.stroke_gradient(), e.stroke().map(|s| s.color))
+    }
+
+    fn of(gradient: Option<&'a Gradient>, solid: Option<Color>) -> Self {
+        gradient.map(Paint::Gradient).or(solid.map(Paint::Solid)).unwrap_or(Paint::None)
+    }
+}
+
+/// Two paints are alike when both are none; when both are solid and their
+/// colours lie within the tolerance; or when both are gradients of one type with
+/// as many stops, and each stop's colour, in the order of the stops, lies within
+/// the tolerance of the other's. Where the stops stand, their opacity and the
+/// angle do not count.
+fn paint_matches(seed: Paint, cand: Paint, tolerance: f64) -> bool {
+    let near = |a: Color, b: Color| rgb_distance(a.to_rgba(), b.to_rgba()) <= tolerance;
     match (seed, cand) {
-        (None, None) => true,
-        (Some(s), Some(c)) => rgb_distance(s.color.to_rgba(),
-                                           c.color.to_rgba()) <= tolerance,
+        (Paint::None, Paint::None) => true,
+        (Paint::Solid(s), Paint::Solid(c)) => near(s, c),
+        (Paint::Gradient(s), Paint::Gradient(c)) => {
+            let (s_colors, c_colors) = (gradient_colors(s), gradient_colors(c));
+            s.gtype == c.gtype
+                && s_colors.len() == c_colors.len()
+                && s_colors.into_iter().zip(c_colors).all(|(a, b)| near(a, b))
+        }
         _ => false,
     }
 }
 
-/// Color similarity for a Stroke: same shape as fill_color_matches.
-fn stroke_color_matches(seed: Option<&Stroke>, cand: Option<&Stroke>,
-                         tolerance: f64) -> bool {
-    match (seed, cand) {
-        (None, None) => true,
-        (Some(s), Some(c)) => rgb_distance(s.color.to_rgba(),
-                                           c.color.to_rgba()) <= tolerance,
-        _ => false,
+/// The colours of a gradient's stops, the first on the way first, or of a
+/// freeform's nodes.
+fn gradient_colors(g: &Gradient) -> Vec<Color> {
+    if g.gtype == GradientType::Freeform {
+        return g.nodes.iter().map(|n| n.color).collect();
     }
+    let mut stops: Vec<_> = g.stops.iter().collect();
+    stops.sort_by(|a, b| a.location.total_cmp(&b.location));
+    stops.into_iter().map(|s| s.color).collect()
 }
 
 /// Stroke-weight similarity. None + None matches; otherwise both
@@ -167,7 +192,7 @@ fn rgb_distance(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::element::{Color, CommonProps, RectElem};
+    use crate::geometry::element::{Color, CommonProps, Fill, RectElem};
     use crate::geometry::element::Visibility;
 
     fn make_rect(fill: Option<Fill>, stroke: Option<Stroke>,

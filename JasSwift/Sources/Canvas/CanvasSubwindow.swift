@@ -116,10 +116,26 @@ func withCanvasRefResolver<T>(_ resolver: ElementResolver, _ body: () throws -> 
 }
 
 private func lookupBrush(_ slug: String) -> [String: Any]? {
+    brush(slug, in: canvasBrushLibrariesSnapshot())
+}
+
+/// Whether the brush `slug` of `libs`, with `overrides` laid over it, draws a
+/// stroke itself: it is found, and is of a type a stroke is drawn with and has
+/// what that type needs. Otherwise the plain stroke is drawn (STROKES.md,
+/// *Brushes*).
+func brushDraws(_ libs: [String: Any], _ slug: String, overrides: String?) -> Bool {
+    guard let master = brush(slug, in: libs) else { return false }
+    let b = effectiveBrush(master: master, overrides: overrides)
+    return calligraphicFromJson(b) != nil || artFromJson(b, 1) != nil
+        || patternFromJson(b, 1) != nil || bristleFromJson(b, 1) != nil
+}
+
+/// The brush `slug` (`<library>/<brush>`) names in `libs`.
+private func brush(_ slug: String, in libs: [String: Any]) -> [String: Any]? {
     guard let sep = slug.firstIndex(of: "/") else { return nil }
     let libId = String(slug[..<sep])
     let brushSlug = String(slug[slug.index(after: sep)...])
-    guard let lib = canvasBrushLibrariesSnapshot()[libId] as? [String: Any],
+    guard let lib = libs[libId] as? [String: Any],
           let brushes = lib["brushes"] as? [[String: Any]] else {
         return nil
     }
@@ -3521,6 +3537,10 @@ class CanvasNSView: NSView {
     /// releases. nil when no Space-held pass-through is active. Per
     /// HAND_TOOL.md §Spacebar pass-through.
     var priorToolForSpacebar: Tool? = nil
+    /// The key that is down and has taken the Zoom tool (``KeyLoan``).
+    var keyLoan: KeyLoan? = nil
+    /// A frame of the view's glide is asked for.
+    private var glideFrameAsked = false
 
     // Tool system
     let tools: [Tool: CanvasTool] = createTools()
@@ -3960,6 +3980,124 @@ class CanvasNSView: NSView {
         ))
     }
 
+    /// The resolver that a paint of the document reads references through.
+    private func installCanvasRefResolver() {
+        if let model = controller?.model {
+            setCanvasRefResolver(IdIndexResolver(
+                index: model.idIndex,
+                identity: recomputeIdentity(owner: model.recomputeIdentity,
+                                            generation: model.generation)))
+            // Phase 4c: epoch the reference-geometry recompute cache off the
+            // Model's generation (cleared on any edit / undo / redo), so
+            // no-edit repaints reuse the cached target geometry. Per-app perf
+            // cache; no behavior change (gated by a per-hit assert that
+            // cached == fresh in LiveElement.swift).
+            setRecomputeCacheEpoch(owner: model.recomputeIdentity, generation: model.generation)
+        } else {
+            setCanvasRefResolver(RebuildResolver(document: document))
+        }
+    }
+
+    /// Layers 2 and 3: the picture itself, the artboards' fills and the elements.
+    /// `onPasteboard` says that the pasteboard lies under it already.
+    private func drawDrawing(_ ctx: CGContext, cullDirtyDoc: CGRect?, docToDevice: CGAffineTransform,
+                             onPasteboard: Bool = true) {
+        // Layer 2: artboard fills (list order, later wins overlaps).
+        drawArtboardFills(ctx, document)
+        // Layer 3: document element tree. In mask-isolation mode
+        // (OPACITY.md §Preview interactions), render only the mask
+        // subtree of the isolated element — everything else on the
+        // canvas is hidden until the user exits isolation.
+        // Culling is active only across this pass.
+        withCanvasCull(dirtyDoc: cullDirtyDoc, docToDevice: docToDevice) {
+            let isolationPath = controller?.model.maskIsolationPath
+            if let path = isolationPath,
+               let mask = document.getElement(path).mask {
+                drawElement(ctx, mask.subtreeElement)
+            } else {
+                // Row 192 B1 (OPACITY.md §Page-level items; the Rust walks'
+                // `emit_layers` / `draw_page_layers`): an isolated page draws its
+                // layers in ONE transparency layer, which composites onto the
+                // artboard fills once, so a blended layer never blends with them.
+                // Row 209 (AMENDMENT A7): a knockout page draws each top-level
+                // layer as one child of a knockout group (`drawKnockoutLayers`),
+                // inside the isolated layer when both are set.
+                let isolatedPage = document.documentSetup.pageIsolatedBlending
+                if isolatedPage { beginLayer(ctx) }
+                if document.documentSetup.pageKnockoutGroup {
+                    // B0 is what the target holds when the group opens: the
+                    // pasteboard and the artboard fills, re-emitted (CoreGraphics
+                    // cannot read the window's pixels back); transparent inside
+                    // the isolated layer.
+                    let view = CGAffineTransform(translationX: CGFloat(controller?.model.viewOffsetX ?? 0),
+                                                 y: CGFloat(controller?.model.viewOffsetY ?? 0))
+                        .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
+                                  y: CGFloat(controller?.model.zoomLevel ?? 1))
+                    let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
+                        if onPasteboard {
+                            c.saveGState()
+                            c.concatenate(view.inverted())
+                            c.setFillColor(canvasBackgroundColor)
+                            c.fill(bounds)
+                            c.restoreGState()
+                        }
+                        drawArtboardFills(c, document)
+                    }
+                    drawKnockoutLayers(ctx, document.layers, backdrop: backdrop)
+                } else {
+                    for layer in document.layers {
+                        drawElement(ctx, .layer(layer))
+                    }
+                }
+                if isolatedPage { ctx.endTransparencyLayer() }
+            }
+        }
+    }
+
+    /// The colour of the drawing at a point of the canvas: what the artboards and
+    /// the elements show there on white paper, without the handles, borders and
+    /// names around them. Nil where nothing is drawn. Twin of Rust's
+    /// `AppState::drawn_color_at`.
+    func drawnColor(at pt: NSPoint) -> Color? {
+        guard let model = controller?.model, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        let drawn = px.withUnsafeMutableBytes { bytes -> Bool in
+            guard let ctx = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                      bytesPerRow: 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            // The canvas counts downwards, and this one pixel of it is ours.
+            ctx.translateBy(x: 0, y: 1)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.translateBy(x: -floor(pt.x), y: -floor(pt.y))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            installCanvasBrushRegistry(from: model)
+            let prior = _currentRefResolver
+            defer { setCanvasRefResolver(prior) }
+            installCanvasRefResolver()
+            ctx.translateBy(x: CGFloat(model.viewOffsetX), y: CGFloat(model.viewOffsetY))
+            ctx.scaleBy(x: CGFloat(model.zoomLevel), y: CGFloat(model.zoomLevel))
+            drawDrawing(ctx, cullDirtyDoc: nil, docToDevice: ctx.ctm, onPasteboard: false)
+            return true
+        }
+        guard drawn, px[3] > 0 else { return nil }
+        let part = { (c: UInt8) in min(1, (Double(c) + 255 - Double(px[3])) / 255) }
+        return Color.rgb(r: part(px[0]), g: part(px[1]), b: part(px[2]), a: 1)
+    }
+
+    /// The Eyedropper's click with Shift and without Option: the colour of the
+    /// drawing at the point becomes the fill or the stroke, whichever is on top.
+    /// True when the press was that and no one else may have it.
+    private func pickDrawnColor(at pt: NSPoint, shift: Bool, alt: Bool) -> Bool {
+        guard currentTool == .eyedropper, shift, !alt, let model = controller?.model else { return false }
+        if let color = drawnColor(at: pt) {
+            ColorPanel.setActiveColor(color, model: model)
+            model.panelStateVersion &+= 1
+        }
+        return true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         // Brush registry for THIS paint, mirroring Rust's render(). Without
@@ -3973,6 +4111,7 @@ class CanvasNSView: NSView {
         // and pan. Per ZOOM_TOOL.md §Anchor and clamp math.
         ctx.setFillColor(canvasBackgroundColor)
         ctx.fill(bounds)
+        askForGlideFrame()
         // Sync model viewport size with the current canvas bounds.
         // First-time viewport syncs re-center on the active artboard
         // (the construction-time default 888x900 is replaced).
@@ -4065,68 +4204,8 @@ class CanvasNSView: NSView {
         // `do { }` and re-indenting them, and the visual result of this function
         // has no test. A latent hazard is not worth a blind edit to untested
         // paint code; it IS worth the next reader not having to re-derive this.
-        if let model = controller?.model {
-            setCanvasRefResolver(IdIndexResolver(
-                index: model.idIndex,
-                identity: recomputeIdentity(owner: model.recomputeIdentity,
-                                            generation: model.generation)))
-            // Phase 4c: epoch the reference-geometry recompute cache off the
-            // Model's generation (cleared on any edit / undo / redo), so
-            // no-edit repaints reuse the cached target geometry. Per-app perf
-            // cache; no behavior change (gated by a per-hit assert that
-            // cached == fresh in LiveElement.swift).
-            setRecomputeCacheEpoch(owner: model.recomputeIdentity, generation: model.generation)
-        } else {
-            setCanvasRefResolver(RebuildResolver(document: document))
-        }
-        // Layer 2: artboard fills (list order, later wins overlaps).
-        drawArtboardFills(ctx, document)
-        // Layer 3: document element tree. In mask-isolation mode
-        // (OPACITY.md §Preview interactions), render only the mask
-        // subtree of the isolated element — everything else on the
-        // canvas is hidden until the user exits isolation.
-        // Culling is active only across this pass.
-        withCanvasCull(dirtyDoc: cullDirtyDoc, docToDevice: docToDevice) {
-            let isolationPath = controller?.model.maskIsolationPath
-            if let path = isolationPath,
-               let mask = document.getElement(path).mask {
-                drawElement(ctx, mask.subtreeElement)
-            } else {
-                // Row 192 B1 (OPACITY.md §Page-level items; the Rust walks'
-                // `emit_layers` / `draw_page_layers`): an isolated page draws its
-                // layers in ONE transparency layer, which composites onto the
-                // artboard fills once, so a blended layer never blends with them.
-                // Row 209 (AMENDMENT A7): a knockout page draws each top-level
-                // layer as one child of a knockout group (`drawKnockoutLayers`),
-                // inside the isolated layer when both are set.
-                let isolatedPage = document.documentSetup.pageIsolatedBlending
-                if isolatedPage { beginLayer(ctx) }
-                if document.documentSetup.pageKnockoutGroup {
-                    // B0 is what the target holds when the group opens: the
-                    // pasteboard and the artboard fills, re-emitted (CoreGraphics
-                    // cannot read the window's pixels back); transparent inside
-                    // the isolated layer.
-                    let view = CGAffineTransform(translationX: CGFloat(controller?.model.viewOffsetX ?? 0),
-                                                 y: CGFloat(controller?.model.viewOffsetY ?? 0))
-                        .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
-                                  y: CGFloat(controller?.model.zoomLevel ?? 1))
-                    let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
-                        c.saveGState()
-                        c.concatenate(view.inverted())
-                        c.setFillColor(canvasBackgroundColor)
-                        c.fill(bounds)
-                        c.restoreGState()
-                        drawArtboardFills(c, document)
-                    }
-                    drawKnockoutLayers(ctx, document.layers, backdrop: backdrop)
-                } else {
-                    for layer in document.layers {
-                        drawElement(ctx, .layer(layer))
-                    }
-                }
-                if isolatedPage { ctx.endTransparencyLayer() }
-            }
-        }
+        installCanvasRefResolver()
+        drawDrawing(ctx, cullDirtyDoc: cullDirtyDoc, docToDevice: docToDevice)
         // Layer 4: fade overlay (dims regions outside any artboard).
         drawFadeOverlay(ctx, document, bounds: bounds)
         // Layer 5: artboard borders.
@@ -4472,7 +4551,13 @@ class CanvasNSView: NSView {
                         // is present (no store to observe).
                         // Space has lent the Hand: a tool's key does nothing until it is
                         // let go (HAND_TOOL.md, "Edge cases").
-                        if priorToolForSpacebar == nil { selectToolByYamlId(toolStr, fallback: tool) }
+                        // A key held down says itself again.
+                        if priorToolForSpacebar == nil, !event.isARepeat {
+                            // A key whose going up was not heard is up.
+                            giveBackKeyTool()
+                            keyLoan = KeyLoan(keyCode: event.keyCode, prior: currentTool, takes: tool)
+                            selectToolByYamlId(toolStr, fallback: tool)
+                        }
                         return
                     }
                 }
@@ -4529,9 +4614,40 @@ class CanvasNSView: NSView {
         return true
     }
 
+    /// The key that took the Zoom tool went up, or the canvas lost the keys
+    /// (nil): TOOLS.md, *The key Z lends the Zoom tool*. Twin of Rust
+    /// `AppState::give_back_key_tool`.
+    private func giveBackKeyTool(_ keyCode: UInt16? = nil) {
+        guard let loan = keyLoan, keyCode == nil || loan.keyCode == keyCode else { return }
+        keyLoan = nil
+        switch loan.ended(active: currentTool, spaceGivesBack: priorToolForSpacebar) {
+        case .stay: break
+        case .spaceGivesBack(let prior): priorToolForSpacebar = prior
+        case .comesBack(let prior): selectToolByYamlId(yamlToolString(prior), fallback: prior)
+        }
+    }
+
+    /// A step of the view that glides: each paint asks for the next frame.
+    private func askForGlideFrame() {
+        guard let model = controller?.model else { return }
+        model.mayGlide = window?.isVisible == true
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard model.isGliding, !glideFrameAsked else { return }
+        glideFrameAsked = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self, weak model] in
+            self?.glideFrameAsked = false
+            guard let model else { return }
+            // A canvas that is gone, or shows another document, paints no more frames.
+            guard let self, self.window != nil, self.controller?.model === model else { return model.finishGlide() }
+            model.stepGlide(now: CACurrentMediaTime() * 1000)
+            self.needsDisplay = true
+        }
+    }
+
     /// The keys go to another view of the window.
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
+        giveBackKeyTool()
         giveBackSpaceTool()
         return true
     }
@@ -4543,10 +4659,11 @@ class CanvasNSView: NSView {
         center.removeObserver(self, name: lost, object: nil)
         if let window { center.addObserver(self, selector: #selector(windowLostTheKeys), name: lost, object: window) }
     }
-    @objc private func windowLostTheKeys(_: Notification) { giveBackSpaceTool() }
+    @objc private func windowLostTheKeys(_: Notification) { giveBackKeyTool(); giveBackSpaceTool() }
 
     override func keyUp(with event: NSEvent) {
         if event.charactersIgnoringModifiers == " ", giveBackSpaceTool() { return }
+        giveBackKeyTool(event.keyCode)
         if let ctx = toolContext, activeTool.onKeyUp(ctx, keyCode: event.keyCode) {
             refreshCursorIfNeeded()
             return
@@ -4559,6 +4676,10 @@ class CanvasNSView: NSView {
         onFocus?()
         window?.makeFirstResponder(self)
         guard let ctx = toolContext else { return }
+        // A press is on the view as it will be, and the key that lent the tool
+        // has been used.
+        ctx.model.finishGlide()
+        keyLoan?.used = true
         let pt = convert(event.locationInWindow, from: nil)
         // The second press of a double-click is a press; the double itself is
         // held until its release (`CanvasClickOrder`, the grammar's order).
@@ -4582,6 +4703,7 @@ class CanvasNSView: NSView {
             ensureBlinkTimer()
             return
         }
+        if pickDrawnColor(at: pt, shift: shift, alt: alt) { return }
         if alignKeyObjectPressIntercept(model: ctx.model, store: ctx.model.stateStore,
                                         docX: docX, docY: docY, shift: shift, alt: alt) {
             ensureBlinkTimer()
@@ -4608,6 +4730,7 @@ class CanvasNSView: NSView {
     /// are bare `@Published` field writes, not bracketed ops.
     func applyNavIntent(_ intent: CanvasNavIntent) {
         guard let model = controller?.model else { return }
+        model.finishGlide()
         switch intent {
         case let .pan(dx, dy):
             let (ox, oy) = CanvasNavMath.pan(

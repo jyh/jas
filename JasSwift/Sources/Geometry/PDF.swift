@@ -1038,9 +1038,12 @@ private func elemKids(_ elem: Element) -> [Element] {
 /// printed).
 private func asPrinted(_ doc: Document) -> Document {
     let all = doc.printPreferences.printLayers == .all
+    let forPaper = doc.printPreferences.printLayers == .visiblePrintable
     func printed(_ elem: Element) -> Element {
         var shown = elem.visibility == .outline ? Visibility.preview : elem.visibility
         if case .layer = elem, all, shown == .invisible { shown = .preview }
+        // A layer that is not for print stays away with all it holds.
+        if case .layer(let l) = elem, forPaper, !l.prints { shown = .invisible }
         var out = shown == elem.visibility ? elem : elem.withVisibility(shown)
         switch out {
         case .layer(let l): out = .layer(l.withChildren(l.children.map(printed)))

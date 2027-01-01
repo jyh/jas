@@ -692,6 +692,11 @@ impl Maker {
         if self.random.chance(20) {
             l["color"] = json!("#ff8800");
         }
+        // Goes by what the layer holds and not by chance, so that the drawings
+        // behind the seeds stay as they are.
+        if l["children"].as_array().unwrap().len() % 3 == 2 {
+            l["prints"] = json!(false);
+        }
         if depth < 2 && self.random.chance(12) {
             let inner = self.layer(depth + 1);
             l["children"].as_array_mut().unwrap().push(inner);

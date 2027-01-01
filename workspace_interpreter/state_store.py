@@ -447,6 +447,8 @@ def _native_tree(elem):
     depth, not only at the top level (STATUS-jas row 75: a sublayer's Layer
     Options read ``common.locked`` as null). Copies; never mutates the store."""
     view = _native_view(elem)
+    if isinstance(view, dict) and view.get("kind") == "Layer":
+        view = {"print": True, **view}
     if isinstance(view, dict) and isinstance(view.get("children"), list):
         view = dict(view)
         view["children"] = [_native_tree(c) for c in view["children"]]
@@ -472,6 +474,21 @@ def _layer_facts(layers) -> dict:
         "any_layer_preview": any(v == "preview" for v in vis),
         "any_layer_unlocked": any(not l for l in locked),
     }
+
+
+def _hidden_layers(kids, at: tuple[int, ...] = ()) -> list[tuple[int, ...]]:
+    """``active_document.hidden_layers`` (runtime_contexts.yaml): the layers
+    whose own eye is closed, in document order, without what stands in another
+    of them. Mirrors Rust ``document_views::hidden_layers``."""
+    out: list[tuple[int, ...]] = []
+    for i, elem in enumerate(kids or ()):
+        elem = _native_view(elem)
+        kind = elem.get("kind") if isinstance(elem, dict) else None
+        if kind == "Layer" and (elem.get("common") or {}).get("visibility") == "invisible":
+            out.append((*at, i))
+        elif kind in ("Layer", "Group"):
+            out += _hidden_layers(elem.get("children"), (*at, i))
+    return out
 
 
 class StateStore:
@@ -1595,7 +1612,7 @@ class StateStore:
         self._render_held_document(model)
 
     def apply_view(self, verb: str, args: dict) -> None:
-        """Apply one of the five shipped ``doc.zoom.*`` view effects directly
+        """Apply one of the shipped ``doc.zoom.*`` view effects directly
         on the held Model.
 
         ``min_zoom`` / ``max_zoom`` are read from ``self.preferences()["viewport"]``
@@ -2050,6 +2067,13 @@ class StateStore:
             value = normalize_layer_color(value)
             if value is None:
                 return False
+        # A layer that is not for print says so; one that is says nothing.
+        if dotted_field == "print":
+            if elem.get("type", elem.get("kind")) not in ("layer", "Layer") or not isinstance(value, bool):
+                return False
+            if value:
+                elem.pop("print", None)
+                return True
         # A bridged element keeps its common props at its top level.
         if "type" in elem and "kind" not in elem and keys[0] == "common" \
                 and len(keys) == 2 and keys[1] in _BRIDGED_COMMON:
@@ -2148,6 +2172,7 @@ class StateStore:
         brush_facts = {
             "selection_is_only_text": self._selection_is_only_text(canvas_sel),
             "selection_has_brushed_stroke": len(brushed) > 0,
+            "selection_drawn_by_brushes": self._selection_drawn_by_brushes(canvas_sel),
             "selection_is_single_brushed_stroke": single_brushed,
             "selection_brush_library": brush_lib,
             "selection_brush_slug": brush_slug,
@@ -2239,6 +2264,8 @@ class StateStore:
                 "layers_panel_selection_outermost": _outermost_rows(showing),
                 # No document: nothing can be stranded (row 327).
                 "layers_panel_selection_orphan_count": 0,
+                "hidden_layers": [],
+                "hidden_layers_orphan_count": 0,
                 # No document: no item is a container, none is a group, and none is groupable.
                 "layers_panel_selection_is_container": False,
                 "layers_panel_selection_has_group": False,
@@ -2326,6 +2353,7 @@ class StateStore:
             from document.model import _fresh_filename
             filename = self._filename = _fresh_filename()
         has_filename = not filename.startswith("Untitled-")
+        hidden = _hidden_layers(layers)
         return {
             "top_level_layers": top_level_layers,
             "top_level_layer_paths": top_level_layer_paths,
@@ -2343,6 +2371,8 @@ class StateStore:
             # the predicate selection_orphan_count uses over the canvas one;
             # delete_layer_selection asks in its YAML when it is > 0.
             "layers_panel_selection_orphan_count": self._selection_orphan_count(sel_paths),
+            "hidden_layers": [Value.path(p) for p in hidden],
+            "hidden_layers_orphan_count": self._selection_orphan_count(hidden),
             **_layer_facts(layers),
             "has_selection": has_selection,
             "selection_count": selection_count,
@@ -2535,6 +2565,53 @@ class StateStore:
         elem = self.get_element(path) if self._document is not None else None
         brush = elem.get("stroke_brush") if isinstance(elem, dict) else None
         return isinstance(brush, str) and brush != ""
+
+    def _selection_drawn_by_brushes(self, canvas_sel: list[tuple[int, ...]]) -> bool:
+        """Something selected has a stroke, and each such stroke, at any depth
+        of a group, is a path's whose brush is found and has what it needs
+        (runtime_contexts.yaml)."""
+        import json
+
+        def leaves(elem: object) -> list[dict]:
+            if not isinstance(elem, dict):
+                return []
+            if elem.get("type") in ("group", "layer"):
+                return [k for c in elem.get("children") or [] for k in leaves(c)]
+            return [elem]
+
+        def has_stroke(leaf: dict) -> bool:
+            worn = [t["stroke"] if t.get("stroke") else leaf.get("stroke")
+                    for t in leaf.get("tspans") or []
+                    if isinstance(t, dict) and t.get("content")]
+            return any(worn or [leaf.get("stroke")])
+
+        def drawn(leaf: dict) -> bool:
+            slug = leaf.get("stroke_brush")
+            if leaf.get("type") != "path" or not isinstance(slug, str) or "/" not in slug:
+                return False
+            library, name = slug.split("/", 1)
+            libs = self.get_data_path("brush_libraries")
+            entry = libs.get(library) if isinstance(libs, dict) else None
+            brush = next((b for b in (entry or {}).get("brushes") or []
+                          if b.get("slug") == name), None)
+            if brush is None:
+                return False
+            try:
+                over = json.loads(leaf.get("stroke_brush_overrides") or "{}")
+            except ValueError:
+                over = {}
+            brush = {**brush, **(over if isinstance(over, dict) else {})}
+            art = {"art": brush.get("artwork"),
+                   "pattern": brush["tiles"].get("side") if isinstance(brush.get("tiles"), dict) else None}
+            if brush.get("type") in art:
+                need = art[brush["type"]]
+                return (isinstance(need, dict) and isinstance(need.get("polygons"), list)
+                        and all(isinstance(need.get(k), (int, float)) for k in ("width", "height")))
+            return brush.get("type") in ("calligraphic", "bristle")
+
+        stroked = [leaf for p in canvas_sel if self._document is not None
+                   for leaf in leaves(self.get_element(p)) if has_stroke(leaf)]
+        return bool(stroked) and all(drawn(leaf) for leaf in stroked)
 
     def _selection_is_only_text(self, canvas_sel: list[tuple[int, ...]]) -> bool:
         """Something is selected and every leaf of it, at any depth of a

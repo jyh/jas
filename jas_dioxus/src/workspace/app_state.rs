@@ -266,6 +266,16 @@ impl TabState {
     }
 }
 
+/// A tool's key that is down (TOOLS.md, *The key Z lends the Zoom tool*).
+pub(crate) struct KeyLoan {
+    /// The place of the key on the keyboard.
+    code: String,
+    /// The tool that was in use.
+    prior: ToolKind,
+    /// The pointer was pressed since.
+    used: bool,
+}
+
 /// Shared application state.
 pub(crate) struct AppState {
     pub(crate) tabs: Vec<TabState>,
@@ -275,6 +285,8 @@ pub(crate) struct AppState {
     /// releases. None when no Space-held pass-through is active. Per
     /// HAND_TOOL.md §Spacebar pass-through.
     pub(crate) prior_tool_for_spacebar: Option<ToolKind>,
+    /// The key that is down and has chosen a tool it can lend ([`KeyLoan`]).
+    pub(crate) key_loan: Option<KeyLoan>,
     pub(crate) app_config: super::workspace::AppConfig,
     pub(crate) workspace_layout: super::workspace::WorkspaceLayout,
     /// Which fill/stroke square is on top (active). true = fill, false = stroke.
@@ -731,6 +743,7 @@ impl AppState {
             active_tab,
             active_tool: ToolKind::Selection,
             prior_tool_for_spacebar: None,
+            key_loan: None,
             app_config,
             workspace_layout,
             fill_on_top: true,
@@ -1194,6 +1207,36 @@ impl AppState {
     pub(crate) fn give_back_space_tool(&mut self) -> bool {
         let Some(prior) = self.prior_tool_for_spacebar.take() else { return false };
         self.set_tool(prior);
+        true
+    }
+
+    /// A tool's own key goes down (TOOLS.md, *The key Z lends the Zoom tool*).
+    /// The caller has chosen the tool; `prior` is the one that was in use.
+    /// `code` is the place of the key, for with Alt it gives another letter.
+    pub(crate) fn key_took_tool(&mut self, code: &str, prior: ToolKind) {
+        self.key_loan = (self.active_tool == ToolKind::Zoom && prior != ToolKind::Zoom)
+            .then(|| KeyLoan { code: code.into(), prior, used: false });
+    }
+
+    /// The pointer was pressed while the key was down: the tool is only lent.
+    pub(crate) fn lent_key_is_used(&mut self) {
+        if let Some(loan) = &mut self.key_loan { loan.used = true; }
+    }
+
+    /// The key went up, or the window lost the keys (`None`). If the pointer was
+    /// pressed meanwhile the tool that was in use comes back; else the key was
+    /// tapped, and the tool stays chosen. True when a tool came back.
+    pub(crate) fn give_back_key_tool(&mut self, code: Option<&str>) -> bool {
+        if code.is_some_and(|c| self.key_loan.as_ref().is_none_or(|l| l.code != c)) { return false; }
+        let Some(loan) = self.key_loan.take() else { return false };
+        if !loan.used { return false; }
+        // The space bar has the Hand at the moment: what it gives back is that tool.
+        if self.prior_tool_for_spacebar == Some(ToolKind::Zoom) {
+            self.prior_tool_for_spacebar = Some(loan.prior);
+            return false;
+        }
+        if self.active_tool != ToolKind::Zoom { return false; }
+        self.set_tool(loan.prior);
         true
     }
 
@@ -1838,6 +1881,7 @@ impl AppState {
             tab.model.generation(),
             // The anchor squares are a fixed screen size (finding 9).
             tab.model.zoom_level,
+            false,
         );
         drop(ctx_guard);
 
@@ -1861,6 +1905,37 @@ impl AppState {
             tool.draw_overlay(&tab.model, &mut octx);
             octx.finish();
         }
+    }
+
+    /// The colour of the drawing at a point of the canvas, in its pixels: what
+    /// the artboards and the elements show there, without the handles, borders
+    /// and names around them. None where nothing is drawn.
+    pub(crate) fn drawn_color_at(&self, x: f64, y: f64) -> Option<Color> {
+        let document = web_sys::window()?.document()?;
+        let shown: HtmlCanvasElement = document.get_element_by_id("jas-canvas")?.unchecked_into();
+        let canvas: HtmlCanvasElement = document.create_element("canvas").ok()?.unchecked_into();
+        canvas.set_width(shown.width());
+        canvas.set_height(shown.height());
+        let ctx: CanvasRenderingContext2d = canvas.get_context("2d").ok()??.unchecked_into();
+        let tab = self.tab()?;
+        ctx.translate(tab.model.view_offset_x, tab.model.view_offset_y).ok()?;
+        ctx.scale(tab.model.zoom_level, tab.model.zoom_level).ok()?;
+        render::render(
+            &ctx,
+            canvas.width() as f64,
+            canvas.height() as f64,
+            tab.model.document(),
+            &[],
+            tab.model.mask_isolation_path.as_deref(),
+            None,
+            &self.brush_libraries,
+            tab.model.id_index(),
+            tab.model.generation(),
+            tab.model.zoom_level,
+            true,
+        );
+        let d = ctx.get_image_data(x.floor(), y.floor(), 1.0, 1.0).ok()?.data();
+        super::screen_color::on_white([d[0], d[1], d[2], d[3]])
     }
 
     /// Whether the first selected Text / TextPath has an empty
@@ -2613,6 +2688,56 @@ mod align_panel_state_tests {
         assert!(!st.align_panel.use_preview_bounds);
     }
 
+    /// TOOLS.md, *The key Z lends the Zoom tool*: the Mac's `KeyLoanTests`.
+    #[test]
+    fn z_lends_the_zoom_tool_when_the_pointer_is_pressed_meanwhile() {
+        fn down(st: &mut AppState) {
+            st.give_back_key_tool(None);
+            let prior = st.active_tool;
+            st.set_tool(ToolKind::Zoom);
+            st.key_took_tool("KeyZ", prior);
+        }
+        let mut st = AppState::new();
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Zoom, "a tap chooses it");
+
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(!st.give_back_key_tool(Some("KeyX")), "another key goes up");
+        assert_eq!(st.active_tool, ToolKind::Zoom);
+        assert!(st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Pen);
+        assert!(!st.give_back_key_tool(Some("KeyZ")), "once");
+
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(st.give_back_key_tool(None), "the window loses the keys");
+        assert_eq!(st.active_tool, ToolKind::Pen);
+
+        down(&mut st);
+        st.lent_key_is_used();
+        st.set_tool(ToolKind::Rect);
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Rect, "another tool was chosen meanwhile");
+
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        st.lent_key_is_used();
+        st.lend_hand_to_space();
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Hand, "Space has the Hand still");
+        assert!(st.give_back_space_tool());
+        assert_eq!(st.active_tool, ToolKind::Pen);
+
+        st.set_tool(ToolKind::Zoom);
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(!st.give_back_key_tool(Some("KeyZ")), "Zoom was in use already");
+    }
+
     /// Row 838, HAND_TOOL.md "Spacebar pass-through": the Mac's `SpaceHandTests`.
     #[test]
     fn space_lends_the_hand_and_gives_the_tool_back_once() {
@@ -2693,7 +2818,7 @@ mod align_panel_state_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let selection: Vec<ElementSelection> = selected.into_iter()
             .map(ElementSelection::all)
@@ -2982,7 +3107,7 @@ mod align_panel_state_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let selection: Vec<ElementSelection> = selected.into_iter()
             .map(ElementSelection::all)
@@ -3220,7 +3345,7 @@ mod ensure_paragraph_wrapper_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3288,7 +3413,7 @@ mod ensure_paragraph_wrapper_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3358,7 +3483,7 @@ mod oplog_bracket_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3529,7 +3654,7 @@ mod character_panel_apply_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -4671,7 +4796,7 @@ mod stroke_panel_apply_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5027,7 +5152,7 @@ mod stroke_panel_field_scope_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5499,7 +5624,7 @@ mod stroke_panel_field_scope_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5594,7 +5719,7 @@ mod stroke_panel_field_scope_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],

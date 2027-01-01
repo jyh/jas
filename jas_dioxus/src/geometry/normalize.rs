@@ -241,7 +241,7 @@ mod mask_normalize_and_ids_tests {
             layers: vec![Element::Layer(LayerElem {
                 children: vec![Rc::new(wrapped), Rc::new(comp)],
                 isolated_blending: false, knockout_group: false,
-                color: None, common: CommonProps::default(),
+                color: None, prints: true, common: CommonProps::default(),
             })],
             ..Document::default()
         });
@@ -405,7 +405,7 @@ mod mask_normalize_and_ids_tests {
             let payload = data[key].as_str().unwrap();
             // (i) empty target
             let empty_doc = Document {
-                layers: vec![Element::Layer(LayerElem {
+                layers: vec![Element::Layer(LayerElem { prints: true,
                     children: vec![],
                     isolated_blending: false,
                     knockout_group: false,
@@ -443,7 +443,7 @@ mod mask_normalize_and_ids_tests {
 
         // Control: plain shape with unused symbol brings no symbol.
         let empty_ctrl = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![],
                 isolated_blending: false,
                 knockout_group: false,
@@ -482,7 +482,7 @@ mod mask_normalize_and_ids_tests {
         // the referenced id into both an empty target and a target holding a
         // DIFFERENT element of that id inside a mask (is_the_documents walks masks).
         let empty_sym_doc = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![],
                 isolated_blending: false,
                 knockout_group: false,
@@ -532,7 +532,7 @@ mod mask_normalize_and_ids_tests {
             .expect("clipboard SVG for masked live copy");
         assert!(clip_svg.contains(r#"id="msym""#), "clipboard omitted mask symbol:\n{clip_svg}");
         let empty_clip_doc = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![],
                 isolated_blending: false,
                 knockout_group: false,
@@ -550,7 +550,7 @@ mod mask_normalize_and_ids_tests {
         // 10. Order 345(j): pasting a Layer whose id is named from inside a mask
         // with preserve_layers=false wraps the layer as a Group keeping that id.
         let empty_lyr_doc = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![],
                 isolated_blending: false,
                 knockout_group: false,

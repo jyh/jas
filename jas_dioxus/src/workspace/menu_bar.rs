@@ -324,7 +324,7 @@ pub(crate) fn MenuBarView(
                     "quit", &act.0, &app_for_menu, yaml_dialog_sig),
                 "promote_to_concept"
                 | "zoom_in" | "zoom_out" | "zoom_to_actual_size"
-                | "fit_active_artboard" | "fit_all_artboards" | "fit_in_window" => {
+                | "fit_active_artboard" | "fit_all_artboards" | "fit_in_window" | "fit_selection" => {
                     let action = cmd.to_string();
                     (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
                         let _ = crate::interpreter::renderer::dispatch_action(
@@ -1416,7 +1416,7 @@ mod tests {
                 common: CommonProps { locked: true, ..CommonProps::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })];
             let mut st_locked = AppState::new();
             if st_locked.tabs.is_empty() {

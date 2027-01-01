@@ -3680,7 +3680,7 @@ public func pathHandlePositions(_ d: [PathCommand], anchorIdx: Int)
 }
 
 /// Rotate the opposite handle to be collinear, preserving its distance from the anchor.
-private func reflectHandleKeepDistance(ax: Double, ay: Double,
+func reflectHandleKeepDistance(ax: Double, ay: Double,
                                        nhx: Double, nhy: Double,
                                        oppHx: Double, oppHy: Double) -> (Double, Double) {
     let dnx = nhx - ax, dny = nhy - ay
@@ -4918,6 +4918,9 @@ public struct Layer: Equatable {
     /// Group has no such field. Every codec reads through
     /// ``normalizeLayerColor(_:)``.
     public internal(set) var color: String?
+    /// Whether the layer, with all it holds, is meant for paper (DOCUMENT.md,
+    /// `print`). Layer Options writes it and the PDF writer heeds it.
+    public internal(set) var prints: Bool
 
     /// Convenience accessor that returns the empty string when the
     /// layer is unnamed. Most callers should use `name ?? ""` directly,
@@ -4933,7 +4936,8 @@ public struct Layer: Equatable {
                 knockoutGroup: Bool = false,
                 mask: Mask? = nil,
                 id: String? = nil,
-                color: String? = nil) {
+                color: String? = nil,
+                prints: Bool = true) {
         self.name = Layer.normalizedName(name)
         self.id = id
         self.children = children
@@ -4945,6 +4949,7 @@ public struct Layer: Equatable {
         self.knockoutGroup = knockoutGroup
         self.mask = mask
         self.color = color
+        self.prints = prints
     }
 
     public var bounds: BBox {
@@ -5089,6 +5094,11 @@ extension Layer {
     /// Clone-then-mutate the layer's own colour (STATUS-jas row 53(b)).
     public func withColor(_ color: String?) -> Layer {
         var v = self; v.color = color; return v
+    }
+
+    /// Clone-then-mutate whether the layer is meant for paper.
+    public func withPrints(_ prints: Bool) -> Layer {
+        var v = self; v.prints = prints; return v
     }
 }
 

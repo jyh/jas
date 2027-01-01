@@ -385,6 +385,7 @@ private func extendedElementFields(_ o: JsonObj, _ elem: Element) {
     // A layer's own colour (STATUS-jas row 53(b)), only when it has one,
     // which keeps every shipped golden byte-identical.
     if case .layer(let l) = elem, let c = l.color { o.str("color", c) }
+    if case .layer(let l) = elem, !l.prints { o.bool("print", false) }
     // The paint a live element holds itself, only when set.
     if case .live(let v) = elem {
         let own = v.ownPaint
@@ -1257,6 +1258,7 @@ private func applyExtendedElementFields(_ elem: Element, _ d: [String: Any]) -> 
     // A layer's own colour, clone-then-mutate like the flags above.
     if case .layer(var l) = e {
         l.color = normalizeLayerColor(d["color"] as? String)
+        l.prints = jsonBool(d["print"]) ?? true
         e = .layer(l)
     }
     return e
