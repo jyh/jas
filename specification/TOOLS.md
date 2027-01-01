@@ -313,12 +313,14 @@ Let p be the press, c the release, both in points of the document.
 
 *Example.* The same rect, dragged from (110, 45) to (110, 60): θ = −16.699244, the transform {0.957826, 0.287348, −0.287348, 0.957826, 15.461078, −15.343056}.
 
-**Shear.** Without Shift the line through r and p stays fixed, and all else slides parallel to it, the farther away the more. With a = p − r, len = |a| (at least 10⁻⁹) and the unit normal n = (−a.y, a.x)/len: the angle is atan(−((c − p)·n)/len), the axis `custom`, `axis_angle` = atan2(−a.y, a.x), all in degrees. So the point r + v goes by (v·n)·((c − p)·n)/len in the direction from r to p. With Shift, and dx, dy = c − p:
+**Shear.** Without Shift the line through r and p stays fixed, and all else slides parallel to it, the farther away the more. With a = p − r, len = |a| and the unit normal n = (−a.y, a.x)/len: the angle is atan(−((c − p)·n)/len), the axis `custom`, `axis_angle` = atan2(−a.y, a.x), all in degrees. So the point r + v goes by (v·n)·((c − p)·n)/len in the direction from r to p. With Shift, and dx, dy = c − p:
 
 - |dx| ≥ |dy|: `horizontal`, tan(angle) = −dx/(p.y − r.y);
-- else `vertical`, tan(angle) = −dy/(p.x − r.x). A divisor smaller than 10⁻⁹ counts as ±10⁻⁹.
+- else `vertical`, tan(angle) = −dy/(p.x − r.x).
 
-*Example.* The same rect. From (60, 20) to (80, 25) with Shift: {1, 0, −0.8, 1, 36, 0}. From (110, 70) to (130, 60) without: {1.128, 0.064, −0.256, 0.872, 3.84, 1.92}. A press on r itself shears nothing.
+*Example.* The same rect. From (60, 20) to (80, 25) with Shift: {1, 0, −0.8, 1, 36, 0}. From (110, 70) to (130, 60) without: {1.128, 0.064, −0.256, 0.872, 3.84, 1.92}.
+
+**What lies level with r does not slide,** and so a press there can lead nothing: with a divisor, or a len, smaller than 10⁻⁹ nothing is sheared, as Scale leaves a side alone. The nearer the press to that level, the steeper the shear; the angle goes to ±89.9°, as in the options dialog, and no farther. *Example.* The same rect with Shift: from (110, 45) to (130, 45) it stays as it is; from (110, 45.01) to (130, 45.01) the angle is −89.9.
 
 **In a turned or scaled group** the element goes where the ghost shows it. The numbers r, p and c are points of the page, and so the matrix made from them is one of the page; EDITING.md, *Scaling, rotating, shearing*, tells how it is taken into the coordinates of the element's parent. *Example.* The rect 10, 20, 100 by 50 in a group {0, 1, −1, 0, 300, 0} has its middle on the page at (255, 60). Dragged with Rotate from (300, 60) to (250, 60), it gets {−1, 0, 0, −1, 120, 90}, a half turn about its own middle.
 

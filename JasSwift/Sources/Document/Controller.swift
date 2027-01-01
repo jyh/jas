@@ -1742,6 +1742,10 @@ public class Controller {
     /// another compound: a group selected around a compound answers as its sole
     /// member would. A locked one, or one that stands in what is locked, is
     /// neither released nor expanded. Mirrors Rust `replace_selected_compounds`.
+    ///
+    /// A transformed element holds one child. In it one part stands where the
+    /// compound stood, and several stand there in a group; when there is none,
+    /// the transformed element goes too.
     private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]) {
         let doc = model.document
         var found: Set<ElementPath> = []
@@ -1759,14 +1763,32 @@ public class Controller {
             if !within, let elem = doc.tryGetElement(es.path) { collect(elem, es.path) }
         }
         guard !found.isEmpty else { return }
-        let paths = found.sorted { $0.lexicographicallyPrecedes($1) }
+        func isTransformed(_ path: ElementPath) -> Bool {
+            if case .live(.transformed)? = doc.tryGetElement(path) { return true }
+            return false
+        }
+        var paths = found.sorted { $0.lexicographicallyPrecedes($1) }
         var newDoc = doc
         var counts: [ElementPath: Int] = [:]
+        // Where the parts of each stand in a group of their own.
+        var grouped: Set<ElementPath> = []
         var steps: [PathRemap] = []
         // In reverse, so an earlier sibling's index stands.
-        for path in paths.reversed() {
+        for k in paths.indices.reversed() {
+            var path = paths[k]
             guard case .live(.compoundShape(let cs)) = newDoc.getElement(path) else { return }
             let parts = partsOf(cs)
+            if isTransformed(Array(path.dropLast())) {
+                if !parts.isEmpty {
+                    counts[path] = parts.count
+                    if parts.count > 1 { grouped.insert(path) }
+                    newDoc = newDoc.replaceElement(path, with: parts.count == 1 ? parts[0] : .group(Group(children: parts)))
+                    steps.append(.clearSubtree(path: path))
+                    continue
+                }
+                while path.count > 1, isTransformed(Array(path.dropLast())) { path.removeLast() }
+                paths[k] = path
+            }
             counts[path] = parts.count
             newDoc = newDoc.deleteElement(path).insertElements(parts, at: path)
             steps.append(.delete(delPath: path))
@@ -1785,10 +1807,12 @@ public class Controller {
             for earlier in paths[..<k] {
                 let d = earlier.count - 1
                 if path.count > d, path[..<d] == earlier[..<d], path[d] > earlier[d] {
-                    first[d] += counts[earlier]! - 1
+                    first[d] += (grouped.contains(earlier) ? 1 : counts[earlier]!) - 1
                 }
             }
-            selected += (0..<counts[path]!).map { ElementSelection.all(first.dropLast() + [first.last! + $0]) }
+            selected += (0..<counts[path]!).map {
+                ElementSelection.all(grouped.contains(path) ? first + [$0] : first.dropLast() + [first.last! + $0])
+            }
         }
         model.editDocument(newDoc.replacing(selection: selected), remap: .sequence(steps))
     }

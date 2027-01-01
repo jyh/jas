@@ -4,7 +4,7 @@
 use crate::compare::{Tolerance, documents, same};
 use crate::deed;
 use crate::drawing::{Path, as_json, has_a_row, ids, paths};
-use crate::found::{ENDLESS_BOOLEANS, Found};
+use crate::found::Found;
 use crate::laws::history::{Before, Deed, History};
 use crate::laws::{booleans, keys, locked, order, others, place};
 use crate::make_drawing::body;
@@ -28,15 +28,13 @@ pub struct Run {
     host: Host,
     history: History,
     clipboard: Option<String>,
-    /// Does also the steps that are known not to end.
-    pub waits: bool,
 }
 
 impl Run {
     pub fn new(doc: Document, in_app: bool) -> Self {
         let model = Model::new(doc, None);
         let host = if in_app { Host::App(Box::new(AppDriver::new(model))) } else { Host::Core(Box::new(model)) };
-        Run { host, history: History::default(), clipboard: None, waits: false }
+        Run { host, history: History::default(), clipboard: None }
     }
 
     fn model(&mut self) -> &mut Model {
@@ -59,9 +57,6 @@ impl Run {
     pub fn step(&mut self, step: &Value, found: &mut Found) {
         let first = found.breaks.len();
         let before = Before::of(self.model());
-        if !self.waits && does_not_end(step, &before.doc) {
-            return;
-        }
         match step["k"].as_str().unwrap_or("") {
             "sel" => self.select(&step["op"], &before, found),
             "undo" => {
@@ -271,14 +266,6 @@ impl Run {
             clipboard,
         }
     }
-}
-
-/// The step holds a boolean operation that is known not to end on this drawing.
-pub fn does_not_end(step: &Value, doc: &Document) -> bool {
-    let is_boolean = |name: &Value| name.as_str().is_some_and(|n| n.contains("boolean") || n.contains("compound"));
-    let is_one =
-        is_boolean(&step["action"]) || step["ops"].as_array().into_iter().flatten().any(|op| is_boolean(&op["op"]));
-    is_one && ENDLESS_BOOLEANS.iter().any(|(_, holds)| holds(doc, doc))
 }
 
 /// How often a deed was tried, and how often it changed something. What is

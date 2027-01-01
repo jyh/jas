@@ -1961,6 +1961,10 @@ impl Controller {
     /// The selection holds a compound THROUGH groups and layers, never into
     /// another compound: a group selected around a compound answers as its sole
     /// member would.
+    ///
+    /// A transformed element holds one child. In it one part stands where the
+    /// compound stood, and several stand there in a group; when there is none,
+    /// the transformed element goes too.
     fn replace_selected_compounds(
         model: &mut Model,
         parts_of: impl Fn(&crate::geometry::live::CompoundShape) -> Vec<Rc<Element>>,
@@ -1996,15 +2000,43 @@ impl Controller {
             return;
         }
 
+        let is_transformed = |path: &[usize]| {
+            matches!(doc.get_element(&path.to_vec()), Some(Element::Live(LiveVariant::Transformed(_))))
+        };
         let mut new_doc = doc.clone();
         let mut counts = vec![0usize; paths.len()];
+        // Where the parts of each stand in a group of their own.
+        let mut grouped = vec![false; paths.len()];
         let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
         // In reverse, so an earlier sibling's index stands.
-        for (path, count) in paths.iter().zip(&mut counts).rev() {
-            let parts = match new_doc.get_element(path) {
+        for (k, path) in paths.iter_mut().enumerate().rev() {
+            let mut parts = match new_doc.get_element(path) {
                 Some(Element::Live(LiveVariant::CompoundShape(cs))) => parts_of(cs),
                 _ => return,
             };
+            let count = &mut counts[k];
+            if is_transformed(&path[..path.len() - 1]) {
+                if !parts.is_empty() {
+                    *count = parts.len();
+                    grouped[k] = parts.len() > 1;
+                    let one = match parts.pop() {
+                        Some(only) if parts.is_empty() => (*only).clone(),
+                        last => Element::Group(GroupElem {
+                            children: parts.into_iter().chain(last).collect(),
+                            common: Default::default(),
+                            isolated_blending: false,
+                            knockout_group: false,
+                        }),
+                    };
+                    new_doc = new_doc.replace_element(path, one);
+                    steps.push(crate::document::op_apply::PathRemap::ClearSubtree { path: path.clone() });
+                    continue;
+                }
+                while path.len() > 1 && is_transformed(&path[..path.len() - 1]) {
+                    path.pop();
+                }
+            }
+            let path = &*path;
             let Some((last, parent)) = path.split_last() else { return };
             *count = parts.len();
             new_doc = new_doc.delete_element(path);
@@ -2023,15 +2055,18 @@ impl Controller {
         let mut selected = Vec::new();
         for (k, path) in paths.iter().enumerate() {
             let mut first: Vec<i64> = path.iter().map(|&i| i as i64).collect();
-            for (earlier, &n) in paths[..k].iter().zip(&counts) {
+            for (e, earlier) in paths[..k].iter().enumerate() {
                 let Some((last, parent)) = earlier.split_last() else { continue };
+                let n = if grouped[e] { 1 } else { counts[e] };
                 if path.starts_with(parent) && path.get(parent.len()).is_some_and(|i| i > last) {
                     first[parent.len()] += n as i64 - 1;
                 }
             }
             for j in 0..counts[k] {
                 let mut at: Vec<usize> = first.iter().map(|&i| i as usize).collect();
-                if let Some(last) = at.last_mut() {
+                if grouped[k] {
+                    at.push(j);
+                } else if let Some(last) = at.last_mut() {
                     *last += j;
                 }
                 if new_doc.get_element(&at).is_some() {
@@ -10292,6 +10327,22 @@ mod ungroup_all_preservation_tests {
             };
             Model::new(doc, None)
         };
+
+        // 0) A stroke that only a piece without letters has: the edit gives the
+        // text one, and the same edit once more finds nothing to change.
+        for letters in ["", "A"] {
+            let mut m = make_model(None, vec![
+                Tspan { id: 0, content: letters.into(), ..Tspan::default_tspan() },
+                Tspan { id: 1, stroke: Some(TspanStroke::Paint(s_blue_4_butt)), ..Tspan::default_tspan() },
+            ]);
+            let edit = |s: Option<Stroke>| s.or(Some(s_red_4_round)).map(|mut s| { s.linecap = LineCap::Square; s });
+            Controller::map_selection_stroke(&mut m, edit);
+            let once = m.document().clone();
+            let Element::Text(t) = once.get_element(&vec![0, 0]).unwrap() else { panic!() };
+            assert_eq!(t.stroke.map(|s| s.linecap), Some(LineCap::Square), "{letters:?}");
+            Controller::map_selection_stroke(&mut m, edit);
+            assert_eq!(m.document().layers, once.layers, "{letters:?}: the second time changes nothing");
+        }
 
         // 1) Summary & property-by-property Stroke panel summary.
         let m = make_model(

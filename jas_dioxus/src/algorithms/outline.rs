@@ -11,6 +11,15 @@ use crate::geometry::element::{path_pieces, PathCommand, Transform};
 
 pub type Pt = (f64, f64);
 
+/// Nearer than this two points are one in every number that jas writes.
+const HAIR: f64 = 1e-7;
+
+/// What reaches farther than this from the origin takes no part in a boolean
+/// operation. It is 350 metres. The operations tell places apart by hundredths
+/// and ten thousandths of a point, whatever the size; for two curves many
+/// millions of points long that is less than their numbers can hold together.
+pub(super) const REACH: f64 = 1e6;
+
 /// One side of a ring: from `a` to `b`, straight, or by the cubic curve with
 /// the two handles `h`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,11 +190,18 @@ impl Side {
         f(self.a) && f(self.b) && self.h.is_none_or(|(h, k)| f(h) && f(k))
     }
 
+    /// Whether the side lies where the arithmetic holds ([`REACH`]). What is no
+    /// number does not.
+    pub fn is_in_reach(&self) -> bool {
+        let f = |p: Pt| p.0.abs() <= REACH && p.1.abs() <= REACH;
+        f(self.a) && f(self.b) && self.h.is_none_or(|(h, k)| f(h) && f(k))
+    }
+
     /// So short that its two ends are one place in every number that jas
     /// writes. A round rect whose radius is half a side has such sides, by the
     /// rounding of its numbers.
     pub fn is_hair(&self) -> bool {
-        self.hull().size() < 1e-7
+        self.hull().size() < HAIR
     }
 
     /// A side without length: all its points are one.
@@ -219,10 +235,12 @@ impl Side {
         let on = |p: Pt| (dot(d, sub(p, self.a)) / l, 0.0);
         let line = Side::curve(on(self.a), on(h), on(k), on(self.b));
         let turns = line.turns(0);
-        // One that only stands still for a moment goes on the same way.
+        // One that only stands still for a moment goes on the same way, and one
+        // that stands still at an end, as at a corner of the Pen, turns there
+        // only by the rounding of its numbers: all of it up to the end is a hair.
         match turns[..] {
             [t, u] if (line.at(t).0 - line.at(u).0).abs() < 1e-6 => Vec::new(),
-            _ => turns,
+            _ => turns.into_iter().filter(|t| !line.part(0.0, *t).is_hair() && !line.part(*t, 1.0).is_hair()).collect(),
         }
     }
 
@@ -692,6 +710,9 @@ impl Outline {
     pub fn is_finite(&self) -> bool {
         self.sides().all(Side::is_finite)
     }
+    pub fn is_in_reach(&self) -> bool {
+        self.sides().all(Side::is_in_reach)
+    }
     pub fn is_straight(&self) -> bool {
         self.sides().all(Side::is_straight)
     }
@@ -907,6 +928,22 @@ mod tests {
         }
         let area = ring_area(&set[0]);
         assert!((area.abs() - std::f64::consts::PI * 100.0).abs() < 0.1, "{area}");
+    }
+
+    /// At a corner of the Pen both handles lie on the anchors, and the curve
+    /// stands still there. By rounding it seemed to turn just before its end.
+    #[test]
+    fn a_side_of_the_pen_does_not_fold_at_its_ends() {
+        for i in 0..2000 {
+            let (a, b) = ((15.0, 137.0), (i as f64 * 0.7 - 300.0, 198.0 + (i % 37) as f64));
+            assert!(Side::curve(a, a, b, b).folds().is_empty(), "{b:?}");
+        }
+        // One that does go past its end and back folds once.
+        let past = Side::curve((0.0, 0.0), (0.0, 0.0), (30.0, 40.0), (15.0, 20.0));
+        assert_eq!(past.folds().len(), 1);
+        // One that turns twice, each time level with its other end.
+        let twice = Side::curve((0.0, 0.0), (300.0, 0.0), (-200.0, 0.0), (100.0, 0.0));
+        assert_eq!(twice.folds().len(), 2);
     }
 
     /// Where halving a curve gives the same curve again, the search ends.
