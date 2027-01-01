@@ -10,10 +10,11 @@
 //!    So the ring goes round a point as often as the line comes near it anew:
 //!    at least once exactly where the tip has been.
 //! 3. The ring crosses itself. What it goes round at all is the area, and
-//!    `outline_boolean` finds the outline of that.
+//!    `outline_boolean` finds the outline of that. Idle anchors go.
 
 use super::outline::*;
 use super::outline_boolean::{with_net, Whose};
+use super::outline_tidy::without_idle;
 use crate::geometry::element::Transform;
 
 /// How far the outline may lie from the true one, for a tip that is not small.
@@ -85,7 +86,9 @@ pub fn swept(line: &[Side], tip: &Tip) -> Outline {
         return Outline::default();
     }
     let operand = [vec![ring]];
-    with_net(&operand, |net| net.region(&|c: &[bool]| c[0], Whose::All)).unwrap_or_default().outline()
+    let area = with_net(&operand, |net| net.region(&|c: &[bool]| c[0], Whose::All)).unwrap_or_default().outline();
+    // A place of the pointer in the middle of a straight stretch is no anchor.
+    Outline::even_odd(area.rings.iter().map(|r| without_idle(r)).collect())
 }
 
 /// The ring round the line that [`swept`] begins with.
