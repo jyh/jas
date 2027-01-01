@@ -54,7 +54,7 @@ public func stubMeasurer(_ size: Double) -> (String) -> Double {
 private func bucketRangeWidths(
     _ texts: [String],
     widths: [[Double]],
-    spacing: Double,
+    spacings: [Double],
     measurers: [((String) -> Double)]
 ) -> [(width: Double, after: Double)] {
     let whole = texts.joined()
@@ -71,7 +71,7 @@ private func bucketRangeWidths(
     }
     // Whole-text letter spacing less interior ends of face-joined virama pieces
     // (row 719 + row 710): one shared helper `shapedSpacingAfterRuns`.
-    let sp = shapedSpacingAfterRuns(texts, measurers, spacing: spacing)
+    let sp = shapedSpacingAfterRuns(texts, measurers, spacings: spacings)
     return Array(zip(out, sp))
 }
 
@@ -89,34 +89,47 @@ private func bucketRangeWidths(
 /// canvas draws a run with no size of its own at the element's SCALED size,
 /// so its widths are taken there too (a tspan's own size is not scaled), as
 /// Rust's shared plan takes them. The Type tool, which lays out with no
-/// shift, passes none. `spacing` is the uniform `.kern` advance the canvas
-/// draws every character with (tracking plus numeric kerning, in px), so a
-/// tracked line wraps and aligns at the width it is drawn at. `cased: false`
+/// shift, passes none. `spacing` and `kerning` are the text's tracking and its
+/// numeric kerning in px, the `.kern` the canvas draws the letters with where a
+/// range has none of its own, so a tracked line wraps and aligns at the width it
+/// is drawn at; a range's own scale is in its widths too. `cased: false`
 /// takes the words as they are in the document.
 /// Two neighbouring ranges of one face are set as one line by this platform, so
 /// they are measured as one.
-public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Double = 1.0, cased: Bool = true, spacing: Double = 0.0) -> [Double] {
-    var runs: [(face: RangeFace, text: String)] = []
+public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Double = 1.0, cased: Bool = true, spacing: Double = 0.0, kerning: Double = 0.0) -> [Double] {
+    var runs: [(face: RangeFace, text: String, spacing: Double, scale: Double)] = []
     for t in tspans where !t.content.isEmpty {
-        let face = RangeFace(t, family: element.fontFamily, size: element.fontSize * sizeScale, weight: element.fontWeight, style: element.fontStyle)
+        let face = RangeFace(t, of: element, sizeScale: sizeScale)
+        let own = pieceSpacing(t, size: face.size, tracking: spacing, kerning: kerning), scale = pieceScale(element, t).h
         let shown = cased ? applyTextTransform(t.textTransform ?? element.textTransform, t.fontVariant ?? element.fontVariant, t.content) : t.content
-        if let last = runs.last, last.face == face { runs[runs.count - 1].text += shown } else { runs.append((face, shown)) }
+        if let last = runs.last, last.face == face, last.spacing == own, last.scale == scale {
+            runs[runs.count - 1].text += shown
+        } else {
+            runs.append((face, shown, own, scale))
+        }
     }
     let texts = runs.map(\.text)
-    let measurers = runs.map { $0.face.measurer(ligatures: spacing == 0) }
-    let raw = zip(texts, measurers).map { letterWidths($0, $1) }
-    return bucketRangeWidths(texts, widths: raw, spacing: spacing, measurers: measurers).map { $0.width + $0.after }
+    let measurers = runs.map { $0.face.measurer(ligatures: $0.spacing == 0) }
+    let raw = zip(runs, measurers).map { run, measure in letterWidths(run.text, measure).map { $0 * run.scale } }
+    return bucketRangeWidths(texts, widths: raw, spacings: runs.map { $0.spacing * $0.scale }, measurers: measurers).map { $0.width + $0.after }
 }
 
 /// How wide each letter of a type on a path is, and the spacing after it, as the
 /// canvas draws them. Mirrors Rust `path_letter_widths`.
 public func pathLetterWidths(_ element: TextPath) -> [(width: Double, after: Double)] {
     let tspans = element.tspans
-    let spacing = letterSpacingPx(element.letterSpacing, element.kerning, fontSize: element.fontSize)
     let shown = tspans.map { applyTextTransform($0.textTransform ?? element.textTransform, $0.fontVariant ?? element.fontVariant, $0.content) }
     let measurers = tspans.map { RangeFace($0, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle).measurer() }
+    let spacings = pathSpacings(element)
     let raw = zip(shown, measurers).map { letterWidths($0, $1) }
-    return bucketRangeWidths(shown, widths: raw, spacing: spacing, measurers: measurers)
+    return bucketRangeWidths(shown, widths: raw, spacings: spacings, measurers: measurers)
+}
+
+/// What stands after each letter of every range of a type on a path.
+func pathSpacings(_ element: TextPath) -> [Double] {
+    let tracking = letterSpacingPx(element.letterSpacing, "", fontSize: element.fontSize)
+    let kerning = letterSpacingPx("", element.kerning, fontSize: element.fontSize)
+    return element.tspans.map { pieceSpacing($0, size: $0.fontSize ?? element.fontSize, tracking: tracking, kerning: kerning) }
 }
 
 /// The face a range is drawn in: its own, over its element's.
@@ -128,6 +141,14 @@ struct RangeFace: Equatable {
         self.size = t.fontSize ?? size
         self.weight = String(cssWeight(t.fontWeight ?? weight))
         italic = ["italic", "oblique"].contains(t.fontStyle ?? style)
+    }
+
+    /// The face of a range of a text that a baseline shift draws at `sizeScale` of its size.
+    init(_ t: Tspan, of v: Text, sizeScale: Double = 1) {
+        family = t.fontFamily ?? v.fontFamily
+        size = pieceSize(t, text: v.fontSize, drawn: v.fontSize * sizeScale)
+        weight = String(cssWeight(t.fontWeight ?? v.fontWeight))
+        italic = ["italic", "oblique"].contains(t.fontStyle ?? v.fontStyle)
     }
 
     var drawn: DrawnFace { resolveFace(family: family, weight: weight, italic: italic, size: size) }

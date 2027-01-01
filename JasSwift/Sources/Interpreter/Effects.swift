@@ -1932,6 +1932,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     let (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa):
         (String, Double, String, String, String, String, String, String,
          String, String, String, String, String)
+    let kerning: String, hScale: String, vScale: String
     switch elem {
     case .text(let te):
         elemFill = te.fill
@@ -1941,6 +1942,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
              te.textDecoration, te.textTransform, te.fontVariant,
              te.xmlLang, te.rotate, te.lineHeight, te.letterSpacing,
              te.baselineShift, te.aaMode)
+        (kerning, hScale, vScale) = (te.kerning, te.horizontalScale, te.verticalScale)
     case .textPath(let tp):
         elemFill = tp.fill
         elemStroke = tp.stroke
@@ -1949,6 +1951,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
              tp.textDecoration, tp.textTransform, tp.fontVariant,
              tp.xmlLang, tp.rotate, tp.lineHeight, tp.letterSpacing,
              tp.baselineShift, tp.aaMode)
+        (kerning, hScale, vScale) = (tp.kerning, tp.horizontalScale, tp.verticalScale)
     default:
         return t
     }
@@ -2004,14 +2007,35 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
         let elemLs = _parseEmValue(ls) ?? 0.0
         if abs(v - elemLs) < 1e-6 { letterSpacing = nil }
     }
+    // A piece that stands by itself (`jasScript`) says the same only where it
+    // would stand in the same place at the same size without it.
     var baselineShift = t.baselineShift
-    if let v = baselineShift {
+    if let script = t.jasScript, ["super", "sub", "none"].contains(script) {
+        if baselineShift == 0 { baselineShift = nil }
+        if script == "super" || script == "sub" {
+            if script == bs && fontSize == nil && baselineShift == nil { t.jasScript = nil }
+        } else if bs.isEmpty {
+            t.jasScript = nil
+        } else if let elemBs = _parsePtValue(bs), abs((baselineShift ?? 0) - elemBs) < 1e-6 {
+            t.jasScript = nil
+            baselineShift = nil
+        }
+    } else if let v = baselineShift {
         if let elemBs = _parsePtValue(bs) {
             if abs(v - elemBs) < 1e-6 { baselineShift = nil }
         } else if bs.isEmpty && v == 0.0 {
             baselineShift = nil
         }
     }
+    func auto(_ k: String) -> String { k == "Auto" ? "" : k }
+    if let k = t.jasKerningMode, auto(k) == auto(kerning) { t.jasKerningMode = nil }
+    func sameScale(_ own: Double?, _ text: String) -> Bool {
+        let said = text.isEmpty ? 100 : Double(text.trimmingCharacters(in: .whitespaces))
+        guard let own, let said else { return false }
+        return abs(own - said) < 1e-6
+    }
+    if sameScale(t.horizontalScale, hScale) { t.horizontalScale = nil }
+    if sameScale(t.verticalScale, vScale) { t.verticalScale = nil }
     var jasAaMode = t.jasAaMode
     if let v = jasAaMode {
         let elemAa = aa == "Sharp" ? "" : aa
@@ -2106,9 +2130,7 @@ func applyCharacterPanelToSelection(
     // A field owning no element attribute must not reach the document.
     guard let group = CharacterEditGroup.fromField(edited) else { return }
 
-    // While a text is being typed in, the press is for a part of it. A group no
-    // piece can hold writes nothing there, not even an undo step.
-    if controller.model.currentEditSession != nil && !group.writesTspanField { return }
+    // While a text is being typed in, the press is for a part of it.
     let typed = writeWhileTyping(controller) { piece, drawn in
         pressOnPiece(&piece, drawn: drawn, store: store, group: group)
     }
@@ -2788,47 +2810,16 @@ private func withHyphenationAttrs(
     minWord: Double?, minBefore: Double?, minAfter: Double?,
     limit: Double?, zone: Double?, bias: Double?, capitalized: Bool?
 ) -> Tspan {
-    Tspan(
-        id: t.id, content: t.content,
-        baselineShift: t.baselineShift, dx: t.dx,
-        fill: t.fill,
-        stroke: t.stroke,
-        fontFamily: t.fontFamily, fontSize: t.fontSize,
-        fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-        fontWeight: t.fontWeight,
-        jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-        jasRole: t.jasRole,
-        jasLeftIndent: t.jasLeftIndent, jasRightIndent: t.jasRightIndent,
-        jasHyphenate: hyphenate,
-        jasHangingPunctuation: t.jasHangingPunctuation,
-        jasListStyle: t.jasListStyle,
-        textAlign: t.textAlign, textAlignLast: t.textAlignLast,
-        textIndent: t.textIndent,
-        jasSpaceBefore: t.jasSpaceBefore, jasSpaceAfter: t.jasSpaceAfter,
-        jasWordSpacingMin: t.jasWordSpacingMin,
-        jasWordSpacingDesired: t.jasWordSpacingDesired,
-        jasWordSpacingMax: t.jasWordSpacingMax,
-        jasLetterSpacingMin: t.jasLetterSpacingMin,
-        jasLetterSpacingDesired: t.jasLetterSpacingDesired,
-        jasLetterSpacingMax: t.jasLetterSpacingMax,
-        jasGlyphScalingMin: t.jasGlyphScalingMin,
-        jasGlyphScalingDesired: t.jasGlyphScalingDesired,
-        jasGlyphScalingMax: t.jasGlyphScalingMax,
-        jasAutoLeading: t.jasAutoLeading,
-        jasSingleWordJustify: t.jasSingleWordJustify,
-        jasHyphenateMinWord: minWord,
-        jasHyphenateMinBefore: minBefore,
-        jasHyphenateMinAfter: minAfter,
-        jasHyphenateLimit: limit,
-        jasHyphenateZone: zone,
-        jasHyphenateBias: bias,
-        jasHyphenateCapitalized: capitalized,
-        letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-        rotate: t.rotate, styleName: t.styleName,
-        textDecoration: t.textDecoration, textRendering: t.textRendering,
-        textTransform: t.textTransform, transform: t.transform,
-        xmlLang: t.xmlLang)
+    var t = t
+    t.jasHyphenate = hyphenate
+    t.jasHyphenateMinWord = minWord
+    t.jasHyphenateMinBefore = minBefore
+    t.jasHyphenateMinAfter = minAfter
+    t.jasHyphenateLimit = limit
+    t.jasHyphenateZone = zone
+    t.jasHyphenateBias = bias
+    t.jasHyphenateCapitalized = capitalized
+    return t
 }
 
 /// Replace the 11 Justification-dialog attrs on a Tspan; preserve all
@@ -2840,43 +2831,13 @@ private func withJustificationAttrs(
     gsMin: Double?, gsDes: Double?, gsMax: Double?,
     autoLeading: Double?, swj: String?
 ) -> Tspan {
-    Tspan(
-        id: t.id, content: t.content,
-        baselineShift: t.baselineShift, dx: t.dx,
-        fill: t.fill,
-        stroke: t.stroke,
-        fontFamily: t.fontFamily, fontSize: t.fontSize,
-        fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-        fontWeight: t.fontWeight,
-        jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-        jasRole: t.jasRole,
-        jasLeftIndent: t.jasLeftIndent, jasRightIndent: t.jasRightIndent,
-        jasHyphenate: t.jasHyphenate,
-        jasHangingPunctuation: t.jasHangingPunctuation,
-        jasListStyle: t.jasListStyle,
-        textAlign: t.textAlign, textAlignLast: t.textAlignLast,
-        textIndent: t.textIndent,
-        jasSpaceBefore: t.jasSpaceBefore, jasSpaceAfter: t.jasSpaceAfter,
-        jasWordSpacingMin: wsMin, jasWordSpacingDesired: wsDes,
-        jasWordSpacingMax: wsMax,
-        jasLetterSpacingMin: lsMin, jasLetterSpacingDesired: lsDes,
-        jasLetterSpacingMax: lsMax,
-        jasGlyphScalingMin: gsMin, jasGlyphScalingDesired: gsDes,
-        jasGlyphScalingMax: gsMax,
-        jasAutoLeading: autoLeading, jasSingleWordJustify: swj,
-        jasHyphenateMinWord: t.jasHyphenateMinWord,
-        jasHyphenateMinBefore: t.jasHyphenateMinBefore,
-        jasHyphenateMinAfter: t.jasHyphenateMinAfter,
-        jasHyphenateLimit: t.jasHyphenateLimit,
-        jasHyphenateZone: t.jasHyphenateZone,
-        jasHyphenateBias: t.jasHyphenateBias,
-        jasHyphenateCapitalized: t.jasHyphenateCapitalized,
-        letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-        rotate: t.rotate, styleName: t.styleName,
-        textDecoration: t.textDecoration, textRendering: t.textRendering,
-        textTransform: t.textTransform, transform: t.transform,
-        xmlLang: t.xmlLang)
+    var t = t
+    (t.jasWordSpacingMin, t.jasWordSpacingDesired, t.jasWordSpacingMax) = (wsMin, wsDes, wsMax)
+    (t.jasLetterSpacingMin, t.jasLetterSpacingDesired, t.jasLetterSpacingMax) = (lsMin, lsDes, lsMax)
+    (t.jasGlyphScalingMin, t.jasGlyphScalingDesired, t.jasGlyphScalingMax) = (gsMin, gsDes, gsMax)
+    t.jasAutoLeading = autoLeading
+    t.jasSingleWordJustify = swj
+    return t
 }
 
 /// The payload the `notify_panel_state_changed` platform effect carries.

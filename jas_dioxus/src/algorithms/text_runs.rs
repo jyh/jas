@@ -36,6 +36,12 @@ pub struct TextRun {
     /// `rotate`, else the element's; 0 without either. A rotated run is ONE character, drawn in a
     /// frame rotated about its baseline origin (TSPAN.md "Rotation").
     pub rotate: f64,
+    /// Its range's share of the scales, as factors: the run is drawn scaled about its
+    /// beginning on its baseline, and turned after that.
+    pub h: f64,
+    pub v: f64,
+    /// What stands after each of its letters, its scale aside.
+    pub spacing: f64,
 }
 
 /// One laid-out line: its baseline (relative to the element's origin) and
@@ -82,7 +88,7 @@ pub fn line_runs(layout: &TextLayout, content: &str, ranges: &[(usize, usize)]) 
             // layout placed no glyph for (it should not happen) drops the run
             // rather than guess an x.
             if let Some(g) = glyphs.iter().find(|g| g.idx == s) {
-                runs.push(TextRun { text, x: g.x, tspan: ti, start: s, size: 0.0, dy: 0.0, rotate: 0.0 });
+                runs.push(TextRun { text, x: g.x, tspan: ti, start: s, size: 0.0, dy: 0.0, rotate: 0.0, h: 1.0, v: 1.0, spacing: 0.0 });
             }
         }
         RunLine { baseline_y: line.baseline_y, runs }
@@ -183,7 +189,7 @@ pub fn along_path<'a>(
         .iter()
         .map(|(_, _, text, _, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
         .collect();
-    let mut after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing).into_iter();
+    let mut after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, 1.0).into_iter();
     let mut items: Vec<(usize, String, RunFace<'a>, f64, f64, Vec<(f64, f64)>)> = Vec::new();
     let mut total_advance = 0.0;
     for (ti, t, shown, face, measure) in &parts {
@@ -191,7 +197,8 @@ pub fn along_path<'a>(
         let widths = letter_widths(shown, measure.as_ref());
         for (begins, letter) in crate::algorithms::text_layout::shaped_letters(shown, measure.as_ref()) {
             let (text, width) = (letter.to_string(), widths[begins]);
-            let spacing: f64 = after.by_ref().take(letter.chars().count()).sum();
+            let ends: f64 = after.by_ref().take(letter.chars().count()).sum();
+            let spacing = ends * run_spacing(t, face.size, spacing);
             total_advance += width + spacing;
             items.push((*ti, text, face.clone(), width, spacing, lines.clone()));
         }
@@ -210,10 +217,10 @@ pub fn along_path<'a>(
     Some(out)
 }
 
-/// The spacing after each letter of a type on a path (a mark is part of its letter).
-fn path_spacing(e: &crate::geometry::element::TextPathElem) -> f64 {
-    let em = |v: &str| crate::geometry::tspan::parse_em_as_thousandths(v).unwrap_or(0.0);
-    (em(&e.letter_spacing) + em(&e.kerning)) * e.font_size / 1000.0
+/// The tracking and the kerning of a type on a path in px.
+pub fn path_spacing(e: &crate::geometry::element::TextPathElem) -> [f64; 2] {
+    [&e.letter_spacing, &e.kerning]
+        .map(|v| crate::geometry::tspan::parse_em_as_thousandths(v).unwrap_or(0.0) * e.font_size / 1000.0)
 }
 
 /// The words of `e` as they are drawn: one width of [`path_letter_widths`] for each character.
@@ -230,15 +237,18 @@ pub fn path_letter_widths(
     let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
     let spacing = path_spacing(e);
     let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
-    let parts: Vec<(&str, Box<dyn Fn(&str) -> f64>)> = e.tspans.iter().zip(&shown).map(|(t, text)| {
-        (text.as_str(), measurer(&over(base.clone(), t)))
+    let parts: Vec<(&str, Box<dyn Fn(&str) -> f64>, f64)> = e.tspans.iter().zip(&shown).map(|(t, text)| {
+        let face = over(base.clone(), t);
+        (text.as_str(), measurer(&face), run_spacing(t, face.size, spacing))
     }).collect();
     let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = parts
         .iter()
-        .map(|(text, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
+        .map(|(text, m, _)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
         .collect();
-    let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing);
-    parts.iter().flat_map(|(text, m)| letter_widths(text, m.as_ref())).zip(after).collect()
+    let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, 1.0);
+    parts.iter()
+        .flat_map(|(text, m, spacing)| letter_widths(text, m.as_ref()).into_iter().map(move |w| (w, *spacing)))
+        .zip(after).map(|((w, spacing), ends)| (w, ends * spacing)).collect()
 }
 
 /// An element baseline shift as `(size_scale, y_shift)`, the flat path's
@@ -262,6 +272,11 @@ pub fn element_rotation(e: &crate::geometry::element::TextElem) -> Option<f64> {
     if e.rotate.is_empty() { Some(0.0) } else { e.rotate.trim().parse::<f64>().ok() }
 }
 
+/// The tracking and the kerning in px at `size`, one that does not read as none.
+fn spacings_px(e: &crate::geometry::element::TextElem, size: f64) -> [f64; 2] {
+    spacings(e).map(|n| n.unwrap_or(0.0) * size / 1000.0)
+}
+
 /// Tracking plus numeric kerning as one uniform advance in px at `size`, the
 /// flat path's and Swift's law (`canvas/render.rs`'s `letterSpacing`;
 /// `letterSpacingPx`): each is `Nem`, empty and a kerning word are 0. `None` when
@@ -280,13 +295,69 @@ fn spacings(e: &crate::geometry::element::TextElem) -> [Option<f64>; 2] {
 
 /// The face a tspan's run is measured and drawn in under a baseline shift's
 /// `scale`: [`tspan_face`], whose size falls back to the element's SCALED
-/// size; a tspan's own size is not scaled (Swift: `t.fontSize ?? effectiveFs`).
-fn run_face<'a>(
+/// size; a tspan's own size is not scaled (Swift: `t.fontSize ?? effectiveFs`), and one
+/// with a script of its own goes by that alone.
+pub fn run_face<'a>(
     e: &'a crate::geometry::element::TextElem,
     t: &'a crate::geometry::tspan::Tspan,
     scale: f64,
 ) -> RunFace<'a> {
-    RunFace { size: t.font_size.unwrap_or(e.font_size * scale), ..tspan_face(e, t) }
+    let size = match script(t) {
+        Some((k, _)) => t.font_size.unwrap_or(e.font_size) * k,
+        None => t.font_size.unwrap_or(e.font_size * scale),
+    };
+    RunFace { size, ..tspan_face(e, t) }
+}
+
+/// What a range's own `jas_script` makes of its size, and how far down it stands, in
+/// parts of that size: as the same word does for a whole text ([`baseline_shift`]).
+fn script(t: &crate::geometry::tspan::Tspan) -> Option<(f64, f64)> {
+    match t.jas_script.as_deref()? {
+        "super" => Some((0.7, -0.35)),
+        "sub" => Some((0.7, 0.2)),
+        "none" => Some((1.0, 0.0)),
+        _ => None,
+    }
+}
+
+/// How far below its line's baseline a range stands, `line_dy` being how far the text's
+/// own shift moved the line: its script undoes that.
+pub fn run_dy(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tspan, line_dy: f64) -> f64 {
+    script(t).map_or(0.0, |(_, down)| down * t.font_size.unwrap_or(e.font_size) - line_dy) - t.baseline_shift.unwrap_or(0.0)
+}
+
+/// A range's own scales as factors; 1 where it has none, or no number above 0.
+pub fn own_scale(t: &crate::geometry::tspan::Tspan) -> (f64, f64) {
+    let read = |v: Option<f64>| v.map(|v| if v.is_finite() && v > 0.0 { v / 100.0 } else { 1.0 });
+    (read(t.horizontal_scale).unwrap_or(1.0), read(t.vertical_scale).unwrap_or(1.0))
+}
+
+/// A range's share of the scales: its own take the place of the text's, which the
+/// whole drawing has.
+fn run_scale(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tspan) -> (f64, f64) {
+    let ((h, v), (eh, ev)) = (own_scale(t), letter_scale(e));
+    (if t.horizontal_scale.is_some() { h / eh } else { 1.0 }, if t.vertical_scale.is_some() { v / ev } else { 1.0 })
+}
+
+/// What stands after each letter of a range drawn at `size`: its own tracking and
+/// kerning, each in the place of the text's, whose two are `text` in px.
+pub fn run_spacing(t: &crate::geometry::tspan::Tspan, size: f64, text: [f64; 2]) -> f64 {
+    let kerning = t.jas_kerning_mode.as_deref().map(|k| crate::geometry::tspan::parse_kerning(k).unwrap_or(0.0) * size / 1000.0);
+    t.letter_spacing.map_or(text[0], |v| v * size) + kerning.unwrap_or(text[1])
+}
+
+/// The width of each character of `runs`, each run with its measurer, its horizontal
+/// scale and its spacing. A letter in two runs has the spacing of the one it ends in.
+fn widths_of(runs: &[(&str, &crate::algorithms::text_layout::Measurer<'_>, f64, f64)]) -> Vec<f64> {
+    let mut widths: Vec<f64> = runs.iter().flat_map(|(text, m, _, _)| letter_widths(text, m)).collect();
+    let own = || runs.iter().flat_map(|&(text, _, h, spacing)| text.chars().map(move |_| (h, spacing)));
+    if runs.iter().any(|r| r.3 != 0.0) {
+        let refs: Vec<_> = runs.iter().map(|&(text, m, _, _)| (text, m)).collect();
+        let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&refs, 1.0);
+        for ((w, ends), (_, spacing)) in widths.iter_mut().zip(after).zip(own()) { *w += ends * spacing; }
+    }
+    for (w, (h, _)) in widths.iter_mut().zip(own()) { *w *= h; }
+    widths
 }
 
 /// A list marker placed relative to the element's origin, drawn in the
@@ -323,8 +394,12 @@ pub struct Decoration {
     /// The glyph's angle in degrees (+ clockwise); 0 for an unturned stroke.
     pub rotate: f64,
     /// The baseline the stroke is offset from (its run's, after any shift):
-    /// the pivot's y when `rotate` is not 0.
+    /// the pivot's y when `rotate` is not 0, and where the scale holds still.
     pub origin_y: f64,
+    /// Its range's share of the scales. Where either is not 1 the line is drawn in a
+    /// frame of `rotate` and then this scale about `(x0, origin_y)`, `(x1 - x0) / h` long.
+    pub h: f64,
+    pub v: f64,
     /// The fill paint for this decoration line (row 624: the declaring
     /// tspan's effective fill when `t.text_decoration.is_some()`, else `e.fill`).
     pub fill: Option<crate::geometry::element::Fill>,
@@ -365,6 +440,7 @@ fn decorations(
     chars: &[char],
     ranges: &[(usize, usize)],
     scale: f64,
+    line_dy: f64,
     shifts: &[f64],
     element_angle: f64,
     measurers: &[Option<Box<dyn Fn(&str) -> f64>>],
@@ -395,14 +471,14 @@ fn decorations(
             // decorated characters of one size, shift, and decoration fill; a
             // change of any starts a new piece, and a turned letter is a piece
             // of its own, its marks with it.
-            type Piece = (f64, f64, f64, f64, f64, Option<crate::geometry::element::Fill>, Option<crate::geometry::element::Stroke>);
+            type Piece = (f64, f64, f64, f64, f64, (f64, f64), Option<crate::geometry::element::Fill>, Option<crate::geometry::element::Stroke>);
             let mut span: Option<Piece> = None;
             let close = |span: &mut Option<Piece>, out: &mut Vec<Decoration>| {
-                if let Some((x0, x1, size, rdy, angle, fill, stroke)) = span.take() {
+                if let Some((x0, x1, size, rdy, angle, (h, v), fill, stroke)) = span.take() {
                     let origin_y = line.baseline_y + rdy;
                     out.push(Decoration {
                         kind, x0: x0 + shift, x1: x1 + shift, y: origin_y + place(kind, size),
-                        thickness: (size * 0.07).max(1.0), rotate: angle, origin_y, fill, stroke,
+                        thickness: (size * 0.07).max(1.0), rotate: angle, origin_y, h, v, fill, stroke,
                     });
                 }
             };
@@ -416,7 +492,8 @@ fn decorations(
                     continue;
                 }
                 let size = t.map_or(e.font_size * scale, |t| run_face(e, &e.tspans[t], scale).size);
-                let rdy = t.map_or(0.0, |t| -e.tspans[t].baseline_shift.unwrap_or(0.0));
+                let rdy = t.map_or(0.0, |t| run_dy(e, &e.tspans[t], line_dy));
+                let hv = t.map_or((1.0, 1.0), |t| run_scale(e, &e.tspans[t]));
                 let angle = t.and_then(|t| e.tspans[t].rotate).unwrap_or(element_angle);
                 let deco_fill = t.map_or_else(
                     || e.fill.clone(),
@@ -438,12 +515,12 @@ fn decorations(
                     }
                 });
                 match &mut span {
-                    Some((_x0, x1, s, d, a, f, st)) if *a == angle && (angle == 0.0 || !begins[g.idx]) && *s == size && *d == rdy && *f == deco_fill && *st == deco_stroke => {
+                    Some((_x0, x1, s, d, a, sc, f, st)) if *a == angle && *sc == hv && (angle == 0.0 || !begins[g.idx]) && *s == size && *d == rdy && *f == deco_fill && *st == deco_stroke => {
                         *x1 = x1.max(g.right);
                     }
                     _ => {
                         close(&mut span, &mut out);
-                        span = Some((g.x, g.right, size, rdy, angle, deco_fill, deco_stroke));
+                        span = Some((g.x, g.right, size, rdy, angle, hv, deco_fill, deco_stroke));
                     }
                 }
             }
@@ -632,7 +709,7 @@ pub fn moved_ranges(
     let mut whole = String::new();
     for t in &e.tspans {
         if t.content.is_empty() { continue; }
-        let face = tspan_face(e, t);
+        let face = run_face(e, t, 1.0);
         let m = measurer(&face);
         let shown = cased(e, t);
         let ws = letter_widths(&shown, &*m);
@@ -643,26 +720,28 @@ pub fn moved_ranges(
         parts.push((t, at, end, face.size, dx_px, ws, width));
         at = end;
     }
-    let total: f64 = parts.iter().map(|(_, _, _, _, dx_px, _, width)| dx_px + width).sum();
+    let total: f64 = parts.iter().map(|(t, _, _, _, dx_px, _, width)| dx_px + width * own_scale(t).0).sum();
     let ends = crate::algorithms::text_layout::cluster_end_indices(&whole);
     let all: Vec<(usize, usize)> = std::iter::once(0).chain(ends.iter().copied()).zip(ends.iter().copied()).collect();
     let mut pen_x = e.anchor_shift(total);
     let mut out = Vec::with_capacity(parts.len());
     for (t, start, end, size, dx_px, ws, width) in parts {
         pen_x += dx_px;
-        let baseline_y = 0.8 * e.font_size - t.baseline_shift.unwrap_or(0.0);
+        let baseline_y = 0.8 * e.font_size + run_dy(e, t, 0.0);
+        let (h, v) = own_scale(t);
         let turn = t.rotate.unwrap_or(0.0).to_radians();
         let (sin, cos) = turn.sin_cos();
         let transform = Transform::translate(pen_x, baseline_y)
             .multiply(&t.transform.unwrap_or(Transform::IDENTITY))
-            .multiply(&Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 });
+            .multiply(&Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 })
+            .multiply(&Transform::scale(h, v));
         let mut edges = Vec::with_capacity(ws.len() + 1);
         edges.push(0.0);
         let mut acc = 0.0;
         for w in ws { acc += w; edges.push(acc); }
         let letters = all.iter().copied().filter(|&(from, to)| from < end && to > start).collect();
         out.push(MovedRange { start, end, size, transform, edges, letters });
-        pen_x += width;
+        pen_x += width * h;
     }
     out
 }
@@ -753,27 +832,19 @@ fn layout_as_drawn_with_case(
 ) -> TextLayout {
     let (scale, dy) = baseline_shift(e).unwrap_or((1.0, 0.0));
     let base = RunFace { size: e.font_size * scale, ..element_face(e) };
-    let spacing = spacings(e).into_iter().flatten().sum::<f64>() * base.size / 1000.0;
+    let text_spacing = spacings_px(e, base.size);
     let measure = measurer(&base);
     let shown: Vec<String> = e.tspans.iter().map(|t| if apply_case { cased(e, t) } else { t.content.clone() }).collect();
     let content = shown.concat();
-    let widths: Option<Vec<f64>> = (!e.render_is_flat() || spacing != 0.0).then(|| {
-        let parts: Vec<(&str, Box<dyn Fn(&str) -> f64>)> = e.tspans.iter().zip(&shown)
+    let widths: Option<Vec<f64>> = (!e.render_is_flat() || text_spacing != [0.0; 2]).then(|| {
+        let parts: Vec<(&str, Box<dyn Fn(&str) -> f64>, f64, f64)> = e.tspans.iter().zip(&shown)
             .filter(|(_, text)| !text.is_empty())
-            .map(|(t, text)| (text.as_str(), measurer(&run_face(e, t, scale))))
+            .map(|(t, text)| {
+                let face = run_face(e, t, scale);
+                (text.as_str(), measurer(&face), run_scale(e, t).0, run_spacing(t, face.size, text_spacing))
+            })
             .collect();
-        let mut raw: Vec<f64> = parts.iter().flat_map(|(text, m)| letter_widths(text, m.as_ref())).collect();
-        if spacing != 0.0 {
-            let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = parts
-                .iter()
-                .map(|(text, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
-                .collect();
-            let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing);
-            for (w, sp) in raw.iter_mut().zip(after) {
-                *w += sp;
-            }
-        }
-        raw
+        widths_of(&parts.iter().map(|(text, m, h, spacing)| (*text, m.as_ref() as _, *h, *spacing)).collect::<Vec<_>>())
     });
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(&e.tspans, &shown, &content, e.is_area_text());
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
@@ -785,7 +856,7 @@ fn layout_as_drawn_with_case(
         for (t, text) in e.tspans.iter().zip(&shown) {
             if text.is_empty() { continue; }
             let n = text.chars().count();
-            cum_dx += t.dx.unwrap_or(0.0) * tspan_face(e, t).size;
+            cum_dx += t.dx.unwrap_or(0.0) * run_face(e, t, 1.0).size;
             if cum_dx != 0.0 {
                 for g in &mut layout.glyphs[line.glyph_start..line.glyph_end] {
                     if g.idx >= at && g.idx < at + n {
@@ -918,9 +989,6 @@ pub struct RunsPlan {
     pub lines: Vec<RunLine>,
     pub markers: Vec<PlacedMarker>,
     pub decorations: Vec<Decoration>,
-    /// The uniform advance after every character (tracking plus numeric
-    /// kerning, in px), which every run draws with. 0 when neither is set.
-    pub letter_spacing: f64,
 }
 
 /// Whether a laid-out line's glue was stretched (or shrunk) away from the
@@ -998,7 +1066,7 @@ fn per_glyph(
 
 fn push_word(out: &mut Vec<TextRun>, text: String, start: usize, tspan: usize, glyphs: &[crate::algorithms::text_layout::Glyph]) {
     if let Some(g) = glyphs.iter().find(|g| g.idx == start) {
-        out.push(TextRun { text, x: g.x, tspan, start, size: 0.0, dy: 0.0, rotate: 0.0 });
+        out.push(TextRun { text, x: g.x, tspan, start, size: 0.0, dy: 0.0, rotate: 0.0, h: 1.0, v: 1.0, spacing: 0.0 });
     }
 }
 
@@ -1038,7 +1106,8 @@ pub fn plan(
     let (scale, dy) = baseline_shift(e)?;
     let element_angle = element_rotation(e)?;
     let base = RunFace { size: e.font_size * scale, ..element_face(e) };
-    let spacing = letter_spacing(e, base.size)?;
+    letter_spacing(e, base.size)?;
+    let text_spacing = spacings_px(e, base.size);
     let measure = measurer(&base)?;
     // Each tspan's characters as drawn: its case transform (its own over the
     // element's; small caps draws as uppercase), as Swift's per-run
@@ -1046,7 +1115,6 @@ pub fn plan(
     // `"SS"`). Both `ranges` and `segments` count the cased `shown` strings.
     let shown: Vec<String> = e.tspans.iter().map(|t| cased(e, t)).collect();
     let content: String = shown.concat();
-    let mut widths: Vec<f64> = Vec::with_capacity(content.chars().count());
     let mut tspan_measurers: Vec<Option<Box<dyn Fn(&str) -> f64>>> = Vec::with_capacity(e.tspans.len());
     for (t, text) in e.tspans.iter().zip(&shown) {
         if text.is_empty() {
@@ -1054,20 +1122,13 @@ pub fn plan(
             continue;
         }
         let m = measurer(&run_face(e, t, scale))?;
-        widths.extend(letter_widths(text, &*m));
         tspan_measurers.push(Some(m));
     }
-    if spacing != 0.0 {
-        let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = shown
-            .iter()
-            .zip(&tspan_measurers)
-            .filter_map(|(text, m)| m.as_ref().map(|m| (text.as_str(), m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>)))
-            .collect();
-        let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing);
-        for (w, sp) in widths.iter_mut().zip(after) {
-            *w += sp;
-        }
-    }
+    let own_spacing = |t: &crate::geometry::tspan::Tspan| run_spacing(t, run_face(e, t, scale).size, text_spacing);
+    let runs: Vec<_> = e.tspans.iter().zip(&shown).zip(&tspan_measurers)
+        .filter_map(|((t, text), m)| Some((text.as_str(), m.as_deref()? as _, run_scale(e, t).0, own_spacing(t))))
+        .collect();
+    let widths = widths_of(&runs);
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(
         &e.tspans, &shown, &content, e.is_area_text());
@@ -1098,14 +1159,17 @@ pub fn plan(
             let hyphen = glyphs.iter().rev().find(|g| g.idx >= line.end && !g.is_trailing_space);
             let owner = ranges.iter().position(|&(a, b)| a < line.end && line.end <= b);
             if let (Some(g), Some(t)) = (hyphen, owner) {
-                runs.runs.push(TextRun { text: "-".into(), x: g.x, tspan: t, start: line.end, size: 0.0, dy: 0.0, rotate: 0.0 });
+                runs.runs.push(TextRun { text: "-".into(), x: g.x, tspan: t, start: line.end, size: 0.0, dy: 0.0, rotate: 0.0, h: 1.0, v: 1.0, spacing: 0.0 });
             }
         }
         // Each run at its resolved size, on the shifted baseline, offset by
         // its tspan's own shift (unscaled, as Swift's `baselineOffset`).
         for r in &mut runs.runs {
-            r.size = run_face(e, &e.tspans[r.tspan], scale).size;
-            r.dy = -e.tspans[r.tspan].baseline_shift.unwrap_or(0.0);
+            let t = &e.tspans[r.tspan];
+            r.size = run_face(e, t, scale).size;
+            r.dy = run_dy(e, t, dy);
+            (r.h, r.v) = run_scale(e, t);
+            r.spacing = own_spacing(t);
             r.x += shift;
         }
         // A rotated tspan's runs, cut into one run per letter at the
@@ -1120,8 +1184,8 @@ pub fn plan(
         .into_iter()
         .map(|m| PlacedMarker { baseline_y: layout.lines[m.line].baseline_y, text: m.text, x: m.indent, size: base.size })
         .collect();
-    let decorations = decorations(e, &layout, &chars, &ranges, scale, &shifts, element_angle, &tspan_measurers);
-    Some(RunsPlan { lines, markers, decorations, letter_spacing: spacing })
+    let decorations = decorations(e, &layout, &chars, &ranges, scale, dy, &shifts, element_angle, &tspan_measurers);
+    Some(RunsPlan { lines, markers, decorations })
 }
 
 #[cfg(test)]
@@ -1147,8 +1211,9 @@ mod tests {
         assert_eq!((drawn.len(), drawn[0].text.as_str()), (5, "A"));
         for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
         assert_eq!(drawn.iter().map(|l| (l.width, l.spacing)).collect::<Vec<_>>(), widths);
-        // 15 and 22.5 pt: A is 0.65 - 0.05 of the size, and 0.1 of the text's own after it.
-        for (i, w) in [(0, 0.6 * 15.0), (4, 0.65 * 22.5)] { assert!((widths[i].0 - w).abs() < 1e-9 && (widths[i].1 - 1.5).abs() < 1e-9, "{widths:?}"); }
+        // 15 and 22.5 pt: A is 0.65 - 0.05 of the size, and 0.1 of the text's own after it,
+        // which the reader gives the larger range in its own em, four decimals long.
+        for (i, w) in [(0, 0.6 * 15.0), (4, 0.65 * 22.5)] { assert!((widths[i].0 - w).abs() < 1e-9 && (widths[i].1 - 1.5).abs() < 1e-3, "{widths:?}"); }
     }
 
     /// A mark that begins a range is still part of the letter before it: the letter is
@@ -1161,7 +1226,7 @@ mod tests {
         let drawn = along_path(&e, &|f| Some(fixed(f.size))).unwrap();
         let widths = path_letter_widths(&e, &|f| fixed(f.size));
         let edges: Vec<f64> = widths.iter().scan(0.0, |at, (w, after)| { let left = *at; *at += w + after; Some(left) }).collect();
-        assert_eq!(drawn.iter().map(|l| l.spacing).collect::<Vec<_>>(), [0.0, 7.5, 7.5, 7.5], "once after each letter, to the bit");
+        for (l, want) in drawn.iter().zip([0.0, 7.5, 7.5, 7.5]) { assert!((l.spacing - want).abs() < 1e-3, "once after each letter: {l:?}"); }
         for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
     }
 
@@ -1725,6 +1790,88 @@ mod tests {
         assert_eq!((none.lines[0].baseline_y, none.lines[0].runs[0].size), (16.0, 20.0));
     }
 
+    fn spacing(p: &RunsPlan) -> f64 { p.lines[0].runs[0].spacing }
+
+    /// The shared cases of how a piece is drawn (TEXT.md).
+    #[test]
+    fn a_piece_is_drawn_as_the_shared_cases_say() {
+        let data: serde_json::Value = serde_json::from_str(include_str!("../../../test_fixtures/text_pieces/looks.json")).unwrap();
+        let cases = data["cases"].as_array().unwrap();
+        assert!(cases.len() >= 24);
+        for c in cases {
+            let mut e = styled_area(2000.0);
+            let said = |k: &str| c["text"][k].as_str().unwrap_or("").to_string();
+            (e.baseline_shift, e.kerning, e.letter_spacing) = (said("baseline_shift"), said("jas_kerning_mode"), said("letter_spacing"));
+            (e.horizontal_scale, e.vertical_scale) = (said("horizontal_scale"), said("vertical_scale"));
+            let own = |k: &str| c["piece"][k].as_f64();
+            let t = crate::geometry::tspan::Tspan {
+                font_size: own("font_size"), baseline_shift: own("baseline_shift"), letter_spacing: own("letter_spacing"),
+                horizontal_scale: own("horizontal_scale"), vertical_scale: own("vertical_scale"),
+                jas_script: c["piece"]["jas_script"].as_str().map(String::from),
+                jas_kerning_mode: c["piece"]["jas_kerning_mode"].as_str().map(String::from),
+                ..Default::default()
+            };
+            let (scale, dy) = baseline_shift(&e).unwrap();
+            let size = run_face(&e, &t, scale).size;
+            let (h, v) = run_scale(&e, &t);
+            let got = [size, run_dy(&e, &t, dy), h, v, run_spacing(&t, size, spacings_px(&e, e.font_size * scale))];
+            for (key, got) in ["size", "down", "h", "v", "spacing"].into_iter().zip(got) {
+                let want = c[key].as_f64().unwrap();
+                assert!((got - want).abs() < 1e-9, "{}: {key} is {got}, want {want}", c["name"]);
+            }
+        }
+    }
+
+    /// The script, the scales and the spacing of a range are in its widths, in its runs
+    /// and in the line it wears, and the letters after it stand behind it.
+    #[test]
+    fn a_range_of_its_own_script_and_scales_is_laid_out_and_worn_so() {
+        use crate::geometry::tspan::Tspan;
+        let piece = |c: &str| Tspan { content: c.into(), ..Default::default() };
+        let mut e = styled_area(2000.0);
+        e.tspans = vec![
+            piece("ab"),
+            Tspan { jas_script: Some("super".into()), horizontal_scale: Some(200.0), vertical_scale: Some(50.0),
+                letter_spacing: Some(0.5), text_decoration: Some(vec!["underline".into()]), ..piece("cd") },
+            piece("ef"),
+        ];
+        // Half the size for each letter: 10 each, and in the range 7 and 7 of spacing, doubled.
+        let halves = |f: &RunFace| Some(fixed(f.size / 2.0));
+        let p = plan(&e, &halves).unwrap();
+        let runs = &p.lines[0].runs;
+        assert_eq!(runs.iter().map(|r| (r.text.as_str(), r.x)).collect::<Vec<_>>(), [("ab", 0.0), ("cd", 20.0), ("ef", 76.0)]);
+        assert_eq!((runs[1].size, runs[1].dy, runs[1].h, runs[1].v, runs[1].spacing), (14.0, -7.0, 2.0, 0.5, 7.0));
+        let line = &p.decorations[0];
+        assert_eq!((line.x0, line.x1, line.origin_y, line.h, line.v), (20.0, 76.0, 9.0, 2.0, 0.5));
+        assert!((line.y - (9.0 + 14.0 * 0.12)).abs() < 1e-9, "{}", line.y);
+        // A narrow box breaks where the widened letters no longer fit.
+        e.tspans[1].content = "c d".into();
+        e.width = 60.0;
+        assert_eq!(plan(&e, &halves).unwrap().lines.len(), 2);
+        // A moved text has the same piece, its frame scaled.
+        e.width = 0.0; e.height = 0.0;
+        e.tspans[0].dx = Some(0.0);
+        let moved = moved_ranges(&e, &|f| fixed(f.size / 2.0));
+        assert_eq!((moved[1].size, moved[1].transform.a, moved[1].transform.d, moved[1].transform.f), (14.0, 2.0, 0.5, 9.0));
+        assert_eq!(moved[2].transform.e, 20.0 + 3.0 * 7.0 * 2.0);
+    }
+
+    /// Along a path a range has its own spacing too.
+    #[test]
+    fn a_range_on_a_path_has_its_own_spacing() {
+        use crate::geometry::tspan::Tspan;
+        let mut e = crate::geometry::element::TextPathElem::from_string(
+            vec![crate::geometry::element::PathCommand::MoveTo { x: 0.0, y: 0.0 }, crate::geometry::element::PathCommand::LineTo { x: 500.0, y: 0.0 }],
+            "abcd", 0.0, "Helvetica", 20.0, "normal", "normal", "none", None, None, Default::default());
+        e.letter_spacing = "0.1em".into();
+        e.tspans = vec![Tspan { content: "ab".into(), jas_kerning_mode: Some("0.4em".into()), ..Default::default() },
+            Tspan { content: "cd".into(), letter_spacing: Some(0.0), ..Default::default() }];
+        let widths = path_letter_widths(&e, &|_| fixed(10.0));
+        assert_eq!(widths, [(10.0, 10.0), (10.0, 10.0), (10.0, 0.0), (10.0, 0.0)]);
+        let drawn = along_path(&e, &|_| Some(fixed(10.0))).unwrap();
+        assert_eq!(drawn.iter().map(|l| l.spacing).collect::<Vec<_>>(), [10.0, 10.0, 0.0, 0.0]);
+    }
+
     /// Tracking and numeric kerning (the flat path's and Swift's law: one
     /// uniform advance, (tracking + kerning) in em x the size, after every
     /// character) are IN the layout: each character's width carries it, so a
@@ -1738,17 +1885,17 @@ mod tests {
         e.kerning = "0.04em".into();
         let p = plan(&e, &faces(&seen)).unwrap();
         // 0.1 em at size 20 = 2 per character: plain 12, bold 22.
-        assert!((p.letter_spacing - 2.0).abs() < 1e-9, "{}", p.letter_spacing);
+        assert!((spacing(&p) - 2.0).abs() < 1e-9, "{}", spacing(&p));
         let got = shape(&p)[0].clone();
         assert_eq!(got.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["One fine day ", "extraordinarily patiently", " sat"]);
         assert!((got[1].1 - 156.0).abs() < 1e-9 && (got[2].1 - 706.0).abs() < 1e-9, "{got:?}");
         // A super shift scales the advance with the size.
         let mut sup = e.clone();
         sup.baseline_shift = "super".into();
-        assert!((plan(&sup, &faces(&seen)).unwrap().letter_spacing - 1.4).abs() < 1e-9);
+        assert!((plan(&sup, &faces(&seen)).unwrap().lines[0].runs[0].spacing - 1.4).abs() < 1e-9);
         // CONTROL: none set, no advance and the widths as measured.
         let none = plan(&styled_area(2000.0), &faces(&seen)).unwrap();
-        assert_eq!((none.letter_spacing, shape(&none)[0][1].1), (0.0, 130.0));
+        assert_eq!((spacing(&none), shape(&none)[0][1].1), (0.0, 130.0));
         // A value that does not read refuses the plan rather than guess.
         let mut bad = styled_area(2000.0);
         bad.kerning = "tight".into();
@@ -1758,7 +1905,7 @@ mod tests {
             let mut e = styled_area(2000.0);
             e.kerning = word.into();
             let p = plan(&e, &faces(&seen)).unwrap_or_else(|| panic!("{word} has a plan"));
-            assert_eq!((p.letter_spacing, shape(&p)), (0.0, shape(&none)), "{word}");
+            assert_eq!((spacing(&p), shape(&p)), (0.0, shape(&none)), "{word}");
         }
     }
 

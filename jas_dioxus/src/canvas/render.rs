@@ -1499,19 +1499,21 @@ fn draw_laid_out_runs(
         None
     };
     // Tracking and kerning: the plan's widths carry the advance, so every run
-    // draws with it, as the flat path sets `letterSpacing`.
-    let spaced = plan.letter_spacing != 0.0;
-    if spaced {
+    // draws with its own, as the flat path sets `letterSpacing`.
+    let mut spaced = 0.0;
+    let mut space = |px: f64| if px != spaced {
+        spaced = px;
         let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"),
-            &js_sys::JsString::from(format!("{}px", plan.letter_spacing).as_str()));
-    }
+            &js_sys::JsString::from(format!("{px}px").as_str()));
+    };
     let draw_deco = |ctx: &CanvasRenderingContext2d, d: &crate::algorithms::text_runs::Decoration| {
         if d.fill.is_none() && d.stroke.is_none() { return; }
-        if d.rotate != 0.0 {
+        if d.rotate != 0.0 || (d.h, d.v) != (1.0, 1.0) {
             let _g = CtxSaveGuard::new(ctx);
             ctx.translate(e.x + d.x0, e.y + d.origin_y).ok();
             ctx.rotate(d.rotate.to_radians()).ok();
-            draw_text_line(ctx, 0.0, d.x1 - d.x0, d.y - d.origin_y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), base_alpha);
+            ctx.scale(d.h, d.v).ok();
+            draw_text_line(ctx, 0.0, (d.x1 - d.x0) / d.h, d.y - d.origin_y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), base_alpha);
         } else {
             draw_text_line(ctx, e.x + d.x0, e.x + d.x1, e.y + d.y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), base_alpha);
         }
@@ -1531,11 +1533,14 @@ fn draw_laid_out_runs(
             let face = crate::algorithms::text_runs::tspan_face(e, &e.tspans[r.tspan]);
             ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: r.size, ..face }));
             let (x, y) = (e.x + r.x, e.y + line.baseline_y + r.dy);
-            if r.rotate != 0.0 {
-                // A rotated run is one glyph, turned about its baseline origin.
+            space(r.spacing);
+            if r.rotate != 0.0 || (r.h, r.v) != (1.0, 1.0) {
+                // A rotated run is one glyph, turned about its baseline origin; a
+                // range's own scales hold still there too.
                 ctx.save();
                 ctx.translate(x, y).ok();
                 ctx.rotate(r.rotate.to_radians()).ok();
+                ctx.scale(r.h, r.v).ok();
                 paint_text(ctx, &r.text, 0.0, 0.0, eff_fill.as_ref(), eff_stroke.as_ref(), base_alpha);
                 ctx.restore();
             } else {
@@ -1543,9 +1548,7 @@ fn draw_laid_out_runs(
             }
         }
     }
-    if spaced {
-        let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"), &js_sys::JsString::from("0px"));
-    }
+    space(0.0);
     for d in &plan.decorations {
         if d.kind == crate::algorithms::text_runs::DecorationKind::LineThrough {
             draw_deco(ctx, d);
@@ -1567,7 +1570,7 @@ fn draw_segmented_text(
     let baseline = e.y + e.font_size * 0.8;
     // Each tspan's canvas font and size, with the parent's fallbacks.
     let tspan_font = |t: &crate::geometry::tspan::Tspan| {
-        let f = crate::algorithms::text_runs::tspan_face(e, t);
+        let f = crate::algorithms::text_runs::run_face(e, t, 1.0);
         (crate::tools::text_measure::font_string(f.style, f.weight, f.size, f.family), f.size)
     };
     // The point-text anchor moves the whole line by its width, measured with
@@ -1579,7 +1582,7 @@ fn draw_segmented_text(
             .map(|t| {
                 let (font, size) = tspan_font(t);
                 t.dx.unwrap_or(0.0) * size
-                    + crate::tools::text_measure::make_measurer(&font, size)(&t.content)
+                    + crate::tools::text_measure::make_measurer(&font, size)(&t.content) * crate::algorithms::text_runs::own_scale(t).0
             })
             .sum();
         cx += e.anchor_shift(total);
@@ -1601,8 +1604,9 @@ fn draw_segmented_text(
         // baseline from the parent Text.
         let dx_px = t.dx.unwrap_or(0.0) * eff_size;
         cx += dx_px;
-        let baseline_shift = t.baseline_shift.unwrap_or(0.0);
-        let tspan_baseline = baseline - baseline_shift;
+        let tspan_baseline = baseline + crate::algorithms::text_runs::run_dy(e, t, 0.0);
+        let (h, v) = crate::algorithms::text_runs::own_scale(t);
+        let has_scale = (h, v) != (1.0, 1.0);
         let rotate_deg = t.rotate.unwrap_or(0.0);
         let rotate_rad = rotate_deg.to_radians();
         let has_transform = t.transform.is_some();
@@ -1617,8 +1621,8 @@ fn draw_segmented_text(
         let deco_fill = if t.text_decoration.is_some() { eff_fill.as_ref() } else { e.fill.as_ref() };
         let deco_stroke = if t.text_decoration.is_some() { eff_stroke.as_ref() } else { e.stroke.as_ref() };
         let worn = crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size);
-        let (x, y) = if has_rotate || has_transform { (0.0, 0.0) } else { (cx, tspan_baseline) };
-        let tspan_guard = if has_rotate || has_transform {
+        let (x, y) = if has_rotate || has_transform || has_scale { (0.0, 0.0) } else { (cx, tspan_baseline) };
+        let tspan_guard = if has_rotate || has_transform || has_scale {
             let guard = CtxSaveGuard::new(ctx);
             ctx.translate(cx, tspan_baseline).ok();
             if let Some(tr) = &t.transform {
@@ -1626,6 +1630,9 @@ fn draw_segmented_text(
             }
             if has_rotate {
                 ctx.rotate(rotate_rad).ok();
+            }
+            if has_scale {
+                ctx.scale(h, v).ok();
             }
             Some(guard)
         } else {
@@ -1645,7 +1652,7 @@ fn draw_segmented_text(
         // Pop the tspan frame here rather than at the loop-body end, so the
         // guarded span is exactly the former save/restore span.
         drop(tspan_guard);
-        cx += w;
+        cx += w * h;
     }
 }
 

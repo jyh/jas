@@ -413,7 +413,7 @@ private func drawTextDecoration(_ ctx: CGContext, rect: CGRect, fill: Fill?, str
 /// lines it wears in its frame. Mirrors Rust `emit_segmented_text`.
 private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
     let ranges = v.tspans.filter { !$0.content.isEmpty }.map { t in
-        let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
+        let size = pieceSize(t, text: v.fontSize), style = t.fontStyle ?? v.fontStyle
         let face = resolveFace(family: t.fontFamily ?? v.fontFamily, weight: t.fontWeight ?? v.fontWeight,
                                italic: style == "italic" || style == "oblique", size: size)
         let effFill = t.effectiveFill(v.fill)
@@ -422,13 +422,15 @@ private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
         let letters = CTLineCreateWithAttributedString(attrStr)
         return (t, size, effFill, effStroke, attrStr, CTLineGetTypographicBounds(letters, nil, nil, nil))
     }
-    var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.5 })
+    var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.5 * ownScale($1.0).h })
     for (t, size, effFill, effStroke, attrStr, width) in ranges {
         x += (t.dx ?? 0) * size
         ctx.saveGState()
-        ctx.translateBy(x: x, y: v.y + 0.8 * v.fontSize - (t.baselineShift ?? 0))
+        let scale = ownScale(t)
+        ctx.translateBy(x: x, y: v.y + 0.8 * v.fontSize + pieceDown(t, text: v.fontSize, lineDown: 0))
         applyTransform(ctx, t.transform)
         ctx.rotate(by: (t.rotate ?? 0) * (Double.pi / 180))
+        ctx.scaleBy(x: scale.h, y: scale.v)
         let decoFill = t.textDecoration != nil ? effFill : v.fill
         let decoStroke = t.textDecoration != nil ? effStroke : v.stroke
         let lines = linesWorn(v.textDecoration, t, size)
@@ -440,7 +442,7 @@ private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
             drawTextDecoration(ctx, rect: CGRect(x: 0, y: l.below - l.thick / 2, width: width, height: l.thick), fill: decoFill, stroke: decoStroke)
         }
         ctx.restoreGState()
-        x += width
+        x += width * scale.h
     }
 }
 
@@ -1279,7 +1281,7 @@ private func parseRotateDeg(_ s: String) -> Double {
 /// super: shrink 70% + shift up ~35% of fontSize. sub: shrink 70% +
 /// shift down ~20%. "Npt": shift up by N pt with full size. Empty:
 /// identity. yShift is positive-down (flipped NSView coords).
-private func parseBaselineShift(_ s: String, fontSize: Double) -> (Double, Double) {
+func parseBaselineShift(_ s: String, fontSize: Double) -> (Double, Double) {
     if s == "super" { return (0.7, -fontSize * 0.35) }
     if s == "sub"   { return (0.7,  fontSize * 0.2)  }
     if let pt = parsePt(s) { return (1.0, -pt) }
@@ -1393,7 +1395,7 @@ func movedRanges(
 ) -> [MovedRange] {
     var parts: [(t: Tspan, shown: String, size: Double, dxPx: Double, ws: [Double], width: Double)] = []
     for t in v.tspans where !t.content.isEmpty {
-        let size = t.fontSize ?? v.fontSize
+        let size = pieceSize(t, text: v.fontSize)
         let family = t.fontFamily ?? v.fontFamily
         let weight = t.fontWeight ?? v.fontWeight
         let style = t.fontStyle ?? v.fontStyle
@@ -1409,7 +1411,7 @@ func movedRanges(
     let whole = nonEmptyShown.joined()
     let rangeEdges = wholeRangeEdges(nonEmptyShown)
     let owners = wholeLetterOwners(whole)
-    let total = parts.reduce(0.0) { $0 + $1.dxPx + $1.width }
+    let total = parts.reduce(0.0) { $0 + $1.dxPx + $1.width * ownScale($1.t).h }
     var penX = v.anchorShift(total)
     var scalarPos = 0
     var out: [MovedRange] = []
@@ -1418,7 +1420,8 @@ func movedRanges(
         let start = rangeEdges[idx]
         let end = rangeEdges[idx + 1]
         penX += part.dxPx
-        let baselineY = 0.8 * v.fontSize - (part.t.baselineShift ?? 0)
+        let baselineY = 0.8 * v.fontSize + pieceDown(part.t, text: v.fontSize, lineDown: 0)
+        let scale = ownScale(part.t)
         var tr = Transform.translate(penX, baselineY)
         if let own = part.t.transform { tr = tr.multiply(own) }
         if let deg = part.t.rotate, deg != 0 {
@@ -1426,6 +1429,7 @@ func movedRanges(
             let s = sin(rad), c = cos(rad)
             tr = tr.multiply(Transform(a: c, b: s, c: -s, d: c, e: 0, f: 0))
         }
+        tr = tr.multiply(Transform(a: scale.h, b: 0, c: 0, d: scale.v, e: 0, f: 0))
         var edges: [Double] = [0]
         edges.reserveCapacity(part.ws.count + 1)
         var acc = 0.0
@@ -1453,7 +1457,7 @@ func movedRanges(
             start: start, end: end, size: part.size, transform: tr,
             edges: edges, letterEdges: letterStartX, pieces: pieces
         ))
-        penX += part.width
+        penX += part.width * scale.h
     }
     return out
 }
@@ -1534,7 +1538,8 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
     // Each character in its own tspan's font, as it is drawn.
     let widths = measurer != nil ? [] : textPerCharWidths(
         v.tspans, element: v, sizeScale: sizeScale, cased: cased,
-        spacing: letterSpacingPx(v.letterSpacing, v.kerning, fontSize: effectiveFs))
+        spacing: letterSpacingPx(v.letterSpacing, "", fontSize: effectiveFs),
+        kerning: letterSpacingPx("", v.kerning, fontSize: effectiveFs))
     var layout = layoutTextWithParagraphs(content, maxWidth: v.isAreaText ? v.width : 0, fontSize: textLeading(v, effectiveFs),
                                           paragraphs: paragraphs, measure: measure, perCharWidths: measurer != nil ? nil : widths)
     // Every baseline is 0.8 of the element's own size under its line's top,
@@ -1557,7 +1562,7 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
         let gs = layout.lines[0].glyphStart..<layout.lines[0].glyphEnd
         for (i, (t, text)) in zip(v.tspans, shown).enumerated() where !text.isEmpty {
             let from = rangeEdges[i], to = rangeEdges[i + 1]
-            cumDx += (t.dx ?? 0) * (t.fontSize ?? v.fontSize)
+            cumDx += (t.dx ?? 0) * pieceSize(t, text: v.fontSize)
             if cumDx != 0 {
                 for g in gs where layout.glyphs[g].idx >= from && layout.glyphs[g].idx < to {
                     layout.glyphs[g].x += cumDx
@@ -1583,18 +1588,22 @@ func rangeOfLineEnd(_ edges: [Int], _ lineEnd: Int) -> Int? {
 /// tspan keeps its own face/color without clipping trailing characters, and
 /// when `kernPx != 0`, `.kern` is applied once per whole-text `Character`
 /// (matching Rust and Python: 3 spacings on `xe` + bold `\u{0301}a`, whereas
-/// Chrome 159 breaks shaping at the font-weight change and adds 4).
+/// Chrome 159 breaks shaping at the font-weight change and adds 4). `kernPx` and
+/// `kerningPx` are the text's tracking and kerning; a letter has those of the range it
+/// ends in where that has its own.
 func styledLineAttributedString(
     _ v: Text,
     shown: [String],
     lineScalarRange: Range<Int>,
     effectiveFs: Double,
     parentItalicFlag: Bool,
-    kernPx: Double
+    kernPx: Double,
+    kerningPx: Double = 0
 ) -> NSAttributedString {
     let mutable = NSMutableAttributedString()
     var scalarPos = 0
-    var chunkEndsUtf16: [Int] = []
+    var chunkEndsUtf16: [Int] = [], chunkSpacings: [Double] = []
+    let lineDown = parseBaselineShift(v.baselineShift, fontSize: v.fontSize).1
     for (t, shownText) in zip(v.tspans, shown) {
         let scalarsInT = Array(shownText.unicodeScalars)
         let tStart = scalarPos
@@ -1605,26 +1614,27 @@ func styledLineAttributedString(
         if overlapStart >= overlapEnd { continue }
         let portion = String(String.UnicodeScalarView(scalarsInT[(overlapStart - tStart)..<(overlapEnd - tStart)]))
         let effFamily = t.fontFamily ?? v.fontFamily
-        let effSize = t.fontSize ?? effectiveFs
+        let effSize = pieceSize(t, text: v.fontSize, drawn: effectiveFs)
         let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" } ?? parentItalicFlag
         let runColor = letterColor(t.effectiveFill(v.fill))
         var pAttrs = resolveFace(family: effFamily, weight: t.fontWeight ?? v.fontWeight, italic: effItalic, size: effSize).attributes(runColor)
-        if let bs = t.baselineShift, bs != 0 {
-            // + is UP (CHARACTER.md). CoreText's offset is in TEXT
-            // space, which `textMatrix` (d = -1) flips against
-            // this y-down canvas, so the offset is negated; a
-            // positive one drew a raised range LOWERED.
-            pAttrs[.baselineOffset] = -bs as NSNumber
+        let down = pieceDown(t, text: v.fontSize, lineDown: lineDown)
+        if down != 0 {
+            // CoreText's offset is up in TEXT space, which `textMatrix`
+            // (d = -1) flips against this y-down canvas: so it is down here.
+            pAttrs[.baselineOffset] = down as NSNumber
         }
         mutable.append(NSAttributedString(string: portion, attributes: pAttrs))
         chunkEndsUtf16.append(mutable.length)
+        chunkSpacings.append(pieceSpacing(t, size: effSize, tracking: kernPx, kerning: kerningPx))
     }
-    if kernPx != 0, mutable.length > 0 {
+    if chunkSpacings.contains(where: { $0 != 0 }) {
         var utf16 = 0
         for ch in mutable.string {
             let len = ch.utf16.count
-            if characterGetsLetterSpacing(ch) {
-                let endUtf16 = utf16 + len
+            let endUtf16 = utf16 + len
+            let kernPx = chunkEndsUtf16.firstIndex { endUtf16 <= $0 }.map { chunkSpacings[$0] } ?? 0
+            if kernPx != 0, characterGetsLetterSpacing(ch) {
                 let splitAcrossTspan = chunkEndsUtf16.contains { $0 > utf16 && $0 < endUtf16 }
                 if splitAcrossTspan, let lastScalar = ch.unicodeScalars.last {
                     let lastLen = lastScalar.utf16.count
@@ -2194,7 +2204,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // offset the baseline; numeric "Npt" shifts up by N pt
         // without resizing. Empty = identity. Mirrors Rust / Python
         // / OCaml canvas.
-        let (sizeScale, _) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
+        let (sizeScale, lineDown) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
         let effectiveFs = v.fontSize * sizeScale
         let color = letterColor(v.fill)
         var attrs = resolveFace(family: v.fontFamily, weight: v.fontWeight,
@@ -2243,7 +2253,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let shapedBegins: [Bool]? = (rotRad != 0.0 || v.tspans.contains { ($0.rotate ?? 0) != 0 }) ? {
             var flags = Array(repeating: false, count: chars.count)
             for (i, (t, shownText)) in zip(v.tspans, drawn.shown).enumerated() {
-                let fm = RangeFace(t, family: v.fontFamily, size: effectiveFs, weight: v.fontWeight, style: v.fontStyle).measurer()
+                let fm = RangeFace(t, of: v, sizeScale: sizeScale).measurer()
                 let baseIdx = rangeEdges[i]
                 for (k, _) in shapedLetters(shownText, fm) where baseIdx + k < flags.count {
                     flags[baseIdx + k] = true
@@ -2251,6 +2261,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             }
             return flags
         }() : nil
+        let apart = v.tspans.contains { !$0.content.isEmpty && standsAlone($0) }
         for line in lay.lines {
             let segChars = chars[line.start..<line.end]
             let segStr = String(segChars)
@@ -2284,7 +2295,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     lineScalarRange: lineScalarStart..<lineScalarEnd,
                     effectiveFs: effectiveFs,
                     parentItalicFlag: parentItalicFlag,
-                    kernPx: kernPx
+                    kernPx: letterSpacingPx(v.letterSpacing, "", fontSize: effectiveFs),
+                    kerningPx: letterSpacingPx("", v.kerning, fontSize: effectiveFs)
                 )
             }()
             // Point-text anchor: the line starts `anchorShift(w)` left of
@@ -2294,6 +2306,9 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             // so every other text draws as before. Mirrors Rust's canvas.
             let anchorDx: Double = {
                 if v.textAnchor.isEmpty || v.isAreaText { return 0 }
+                if apart, line.glyphStart < line.glyphEnd {
+                    return v.anchorShift(lay.glyphs[line.glyphEnd - 1].right - lay.glyphs[line.glyphStart].x)
+                }
                 let drawn = lineStr.string.hasSuffix("\n")
                     ? lineStr.attributedSubstring(from: NSRange(location: 0, length: lineStr.length - 1))
                     : lineStr
@@ -2318,7 +2333,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 ctx.saveGState()
                 ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
                 ctx.rotate(by: l.angle)
-                drawTextDecoration(ctx, rect: CGRect(x: 0, y: l.below - l.thick / 2, width: l.x1 - l.x0, height: l.thick), fill: l.fill, stroke: l.stroke)
+                ctx.scaleBy(x: l.h, y: l.v)
+                drawTextDecoration(ctx, rect: CGRect(x: 0, y: l.below - l.thick / 2, width: (l.x1 - l.x0) / l.h, height: l.thick), fill: l.fill, stroke: l.stroke)
                 ctx.restoreGState()
             }
             // A TSPAN's own rotation, or the element's on STYLED text (TSPAN.md
@@ -2333,7 +2349,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             // (`text_runs::plan`: `word_runs`, then `per_glyph`).
             let rotatedTspan = styled
                 && (rotRad != 0.0 || v.tspans.contains { ($0.rotate ?? 0) != 0 })
-            if rotatedTspan || planStretched || hasTspanStroke || (styled && v.stroke != nil) {
+            if apart || rotatedTspan || planStretched || hasTspanStroke || (styled && v.stroke != nil) {
                 let glyphX = { (idx: Int) -> Double? in
                     lineGlyphs.first(where: { $0.idx == idx }).map { v.x + anchorDx + $0.x }
                 }
@@ -2355,7 +2371,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         attributedString: lineStr.attributedSubstring(from: NSRange(location: strPos, length: len)))
                     mPiece.removeAttribute(.baselineOffset, range: NSRange(location: 0, length: mPiece.length))
                     let piece: NSAttributedString = mPiece
-                    let portionY = baselineY - (t.baselineShift ?? 0)
+                    let portionY = baselineY + pieceDown(t, text: v.fontSize, lineDown: lineDown)
+                    let scale = pieceScale(v, t)
                     strPos += len
                     let angle = t.rotate.map { $0 * (Double.pi / 180) } ?? rotRad
                     let effFill = t.effectiveFill(v.fill)
@@ -2388,7 +2405,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         pieces = [glyphs[...]]
                     }
                     let faceMeasure: ((String) -> Double)? = angle != 0
-                        ? RangeFace(t, family: v.fontFamily, size: effectiveFs, weight: v.fontWeight, style: v.fontStyle).measurer()
+                        ? RangeFace(t, of: v, sizeScale: sizeScale).measurer()
                         : nil
                     for p in pieces {
                         guard let first = p.first, let last = p.last else { continue }
@@ -2396,7 +2413,11 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                             guard let x = glyphX(first.idx) else { continue }
                             let span = NSRange(location: first.r.location,
                                                length: last.r.location + last.r.length - first.r.location)
-                            drawTextLine(ctx, piece.attributedSubstring(from: span), at: CGPoint(x: x, y: portionY), fill: effFill, stroke: effStroke)
+                            ctx.saveGState()
+                            ctx.translateBy(x: x, y: portionY)
+                            ctx.scaleBy(x: scale.h, y: scale.v)
+                            drawTextLine(ctx, piece.attributedSubstring(from: span), at: .zero, fill: effFill, stroke: effStroke)
+                            ctx.restoreGState()
                             continue
                         }
                         let pieceText = p.map { ns.substring(with: $0.r) }.joined()
@@ -2413,6 +2434,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                             ctx.saveGState()
                             ctx.translateBy(x: x, y: portionY)
                             ctx.rotate(by: angle)
+                            ctx.scaleBy(x: scale.h, y: scale.v)
                             drawTextLine(ctx, piece.attributedSubstring(from: span), at: .zero, fill: effFill, stroke: effStroke)
                             ctx.restoreGState()
                         }
@@ -2467,7 +2489,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 ctx.saveGState()
                 ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
                 ctx.rotate(by: l.angle)
-                drawTextDecoration(ctx, rect: CGRect(x: 0, y: l.below - l.thick / 2, width: l.x1 - l.x0, height: l.thick), fill: l.fill, stroke: l.stroke)
+                ctx.scaleBy(x: l.h, y: l.v)
+                drawTextDecoration(ctx, rect: CGRect(x: 0, y: l.below - l.thick / 2, width: (l.x1 - l.x0) / l.h, height: l.thick), fill: l.fill, stroke: l.stroke)
                 ctx.restoreGState()
             }
             if line.trailingHyphen && (styled || rotRad == 0.0) {
@@ -2489,6 +2512,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 var hAngle = 0.0
                 var hFill = v.fill
                 var hStroke = v.stroke
+                var hDown = 0.0, hScale = (h: 1.0, v: 1.0)
                 if styled && lineStr.length > 0 {
                     hAttrs = lineStr.attributes(at: lineStr.length - 1, effectiveRange: nil)
                     if let i = rangeOfLineEnd(rangeEdges, line.end) {
@@ -2496,12 +2520,16 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         hAngle = t.rotate.map { $0 * (Double.pi / 180) } ?? rotRad
                         hFill = t.effectiveFill(v.fill)
                         hStroke = t.effectiveStroke(v.stroke)
+                        hDown = pieceDown(t, text: v.fontSize, lineDown: lineDown)
+                        hScale = pieceScale(v, t)
+                        hAttrs[.baselineOffset] = nil
                     }
                 }
                 let str = NSAttributedString(string: "-", attributes: hAttrs)
                 ctx.saveGState()
-                ctx.translateBy(x: hyphenX, y: baselineY)
+                ctx.translateBy(x: hyphenX, y: baselineY + hDown)
                 ctx.rotate(by: hAngle)
+                ctx.scaleBy(x: hScale.h, y: hScale.v)
                 drawTextLine(ctx, str, at: .zero, fill: hFill, stroke: hStroke)
                 ctx.restoreGState()
             }
@@ -2532,7 +2560,6 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         applyTransform(ctx, v.transform)
         let walk = PathWalk(v.d), total = walk.total, color = letterColor(v.fill)
         guard total > 0 else { break }
-        let spacing = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: v.fontSize)
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
         let ranges = v.tspans.map { applyTextTransform($0.textTransform ?? v.textTransform, $0.fontVariant ?? v.fontVariant, $0.content) }
@@ -2550,7 +2577,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         var letterW = Array(repeating: 0.0, count: wholePath.count)
         // Whole-text letter spacing less interior ends of face-joined virama
         // conjuncts (row 719 + row 710): one shared helper `shapedSpacingAfterRuns`.
-        let letterSp = shapedSpacingAfterRuns(ranges, measurers, spacing: spacing)
+        let letterSp = shapedSpacingAfterRuns(ranges, measurers, spacings: pathSpacings(v))
         var letterTspan = Array(repeating: 0, count: wholePath.count)
         var letterJoinNext = Array(repeating: false, count: wholePath.count)
         for i in v.tspans.indices {

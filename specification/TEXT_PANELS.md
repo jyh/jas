@@ -76,20 +76,22 @@ What is written is worked out **for each piece, on what this piece looks like**:
 | `underline`, `strikethrough` | the whole list: foreign words first, in their order, then `line-through`, then `underline`. `[]` in an underlined text switches the line off |
 | `anti_aliasing` | the word; `Sharp` in a text of another mode is `""` |
 | `no_break` | `jas_no_break` true, or null when switched off |
-| `kerning`, `vertical_scale`, `horizontal_scale` | **write nothing**, no undo step: a piece has no such value |
-| `superscript`, `subscript` | **on: no value.** A piece can only hold a number. Off, in a text that is `super` or `sub`: the piece gets `baseline_shift` 0 |
+| `kerning` | `jas_kerning_mode`: the same words as on an element; Auto is `""` |
+| `vertical_scale`, `horizontal_scale` | the numbers, with four decimals |
+| `superscript`, `subscript` switched on | `jas_script` `super` or `sub`, and a `baseline_shift` is taken away |
+| the same switched off, or a number in `baseline_shift` | `jas_script` `none` and the number, which for a button switched off is 0. In a text without a `baseline_shift` the `none` is then taken off as needless, and so is a number 0 everywhere |
 
-A `baseline_shift` of 0 on a piece of a `super` text gives no value either, nor does an unknown style name.
+An unknown style name gives no value.
 
-**"No value" is not "nothing".** Kerning and the two scales leave the pieces alone. The other fields that give no value still do the rest: the range is cut, what says the same as the text is taken off its pieces, and equal pieces are joined; if that changes something, it is an undo step.
+**"No value" is not "nothing".** A field that gives no value still does the rest: the range is cut, what says the same as the text is taken off its pieces, and equal pieces are joined; if that changes something, it is an undo step.
 
 *Examples.* The text `abcd`, Arial 12, range 1 to 3:
 
 | edits | pieces |
 |---|---|
-| `font_size` 18, `tracking` 50, `underline`, `superscript` | `a`; `bc` with `font_size` 18, `letter_spacing` 0.05, `text_decoration` `["underline"]`; `d` |
-| `underline`, `superscript`, in a text that is underlined and `super` | `a`; `bc` with `text_decoration` `[]`, `baseline_shift` 0; `d` |
-| `kerning` `Optical`, `horizontal_scale` 50 | `abcd` |
+| `font_size` 18, `tracking` 50, `underline`, `superscript` | `a`; `bc` with `font_size` 18, `letter_spacing` 0.05, `text_decoration` `["underline"]`, `jas_script` `super`; `d` |
+| `underline`, `superscript`, in a text that is underlined and `super` | `a`; `bc` with `text_decoration` `[]`, `jas_script` `none`; `d` |
+| `kerning` `Optical`, `horizontal_scale` 50 | `a`; `bc` with `jas_kerning_mode` `Optical`, `horizontal_scale` 50; `d` |
 
 With `ab` of 12 and `cd` of its own size 20, `font_size` 12 on 2 to 4 gives one piece `abcd` again.
 

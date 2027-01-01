@@ -2491,7 +2491,7 @@ def reset_character_panel(store: StateStore, controller) -> None:
     for all, none when nothing changes."""
     import dataclasses
 
-    from geometry.tspan import merge
+    from geometry.tspan import Tspan, merge
     from workspace_interpreter.character_law import (
         CHARACTER_DEFAULTS, CHARACTER_PANEL_FIELDS, PIECE_KEYS,
     )
@@ -2500,7 +2500,9 @@ def reset_character_panel(store: StateStore, controller) -> None:
         # The YAML's leading is a number; the law's own None means Auto.
         store.set_panel("character_panel_content", field,
                         14.4 if field == "leading" else default)
-    clear = {key: None for key in PIECE_KEYS.values()}
+    # The frozen app's piece, which this one borrows, has no scales.
+    has = {f.name for f in dataclasses.fields(Tspan)}
+    clear = {key: None for key in PIECE_KEYS.values() if key in has}
     plain = {k: v for k, v in CHARACTER_DEFAULTS.items() if k != "no_break"}
     _write_on_selected_texts(controller, lambda elem, _base: {
         **plain, "tspans": tuple(merge(
