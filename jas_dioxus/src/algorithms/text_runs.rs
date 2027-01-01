@@ -733,8 +733,8 @@ pub fn moved_ranges(
         let (sin, cos) = turn.sin_cos();
         let transform = Transform::translate(pen_x, baseline_y)
             .multiply(&t.transform.unwrap_or(Transform::IDENTITY))
-            .multiply(&Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 })
-            .multiply(&Transform::scale(h, v));
+            .multiply(&Transform::scale(h, v))
+            .multiply(&Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 });
         let mut edges = Vec::with_capacity(ws.len() + 1);
         edges.push(0.0);
         let mut acc = 0.0;

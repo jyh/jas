@@ -6038,7 +6038,7 @@ private func ourTspans(_ root: XMLElement) -> Bool {
         guard isNumber(c, "letter-spacing", "em"), isNumber(c, "line-height", ""),
               isNumber(c, "baseline-shift", "pt") || isNumber(c, "baseline-shift", "")
                   // The word that our own writer puts beside `jas:script`.
-                  || c.said("jas:script") == c.said("baseline-shift"),
+                  || ["super", "sub"].contains(c.said("jas:script")) && c.said("jas:script") == c.said("baseline-shift"),
               paintsAsWeDo(c), c.said("style").map(isOurTspanStyle) ?? true, c.said("class") == nil else { return false }
         return (c.said("stroke") != nil || !strokePropNames.contains { c.said($0) != nil })
             && !elements(c).contains { $0.tag == "tspan" || $0.tag == "a" }

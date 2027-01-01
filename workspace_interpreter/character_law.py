@@ -736,7 +736,7 @@ def _same_as_the_text(text: dict[str, Any], attr: str, own: Any) -> bool:
         return not own  # no text has it, so a piece says it or nothing
     word = text[attr]
     if attr == "kerning":
-        return own.replace("Auto", "") == word.replace("Auto", "")
+        return ("" if own == "Auto" else own) == ("" if word == "Auto" else word)
     if attr in _SCALES:
         said = _number_opt(word) if word else 100.0
         return said is not None and abs(own - said) < 1e-6

@@ -408,7 +408,7 @@ so round-trips are byte-stable:
   matrix), and `jas:style-name`, `jas:aa-mode`,
   `jas:kerning-mode`, `jas:fractional-widths`, `jas:no-break`,
   `jas:script`, `horizontal-scale` and `vertical-scale`. Until 2026-10-19 both active ports'
-  document writers and readers dropped all fourteen, in agreement,
+  document writers and readers dropped every one they knew, in agreement,
   so Save and Copy/Paste lost them. The guards are
   `every_tspan_field_survives_a_save_and_reopen` (Rust; its literal
   names every field, so a new field does not compile until it

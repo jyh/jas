@@ -85,8 +85,8 @@ What "the same as the text" means:
 
 | attribute | same when |
 |---|---|
-| words | equal; a decoration compares the words as a set, and the text's `none` counts as no word |
-| `font_size`, `line_height`, `letter_spacing`, `rotate`, `baseline_shift` | less than 0.000001 apart |
+| words | equal; a decoration compares the words as a set, and the text's `none` counts as no word; a kerning of `Auto` counts as an empty word |
+| `font_size`, `line_height`, `letter_spacing`, `rotate`, `baseline_shift`, `horizontal_scale`, `vertical_scale` | less than 0.000001 apart |
 | `line_height` | against 120 % of the text's size when the text has none |
 | `letter_spacing`, `rotate` | against 0 when the text has none |
 | `horizontal_scale`, `vertical_scale` | against 100 when the text has none |
@@ -195,7 +195,7 @@ The smaller size is that of the letters, the widths, letter spacing, list marker
 
 **`horizontal_scale`, `vertical_scale`** (percent) scale the whole drawing of the text, letters, spaces between lines, decoration, strokes and indents alike, about the point `x`, `y`. Lines are broken **before** the scale: an area text of 100 pt with a horizontal scale of 150 draws lines up to 150 wide, while its box stays 100. 0, negative and unreadable values count as 100.
 
-**The scales of a piece take the place of the text's**, each for itself: the piece is drawn as if the text had its scales. Each run of its letters is scaled about its beginning on the baseline, with its strokes and its decoration, and turned afterwards. The horizontal scale makes the letters and the spacing after them wider, and so counts where lines are broken; the vertical one moves no line. Since the whole drawing has the text's scales already, the piece's share is its own value divided by the text's.
+**The scales of a piece take the place of the text's**, each for itself: the piece is drawn as if the text had its scales. Each run of its letters is scaled about its beginning on the baseline, with its strokes and its decoration. As with the text's own scales, letters with a `rotate` are turned first and the turned letters are scaled: across and down the line, not along the letter. The horizontal scale makes the letters and the spacing after them wider, and so counts where lines are broken; the vertical one moves no line. Since the whole drawing has the text's scales already, the piece's share is its own value divided by the text's.
 
 *Example.* A text with a horizontal scale of 200 and in it a piece of 100: the piece's letters are measured at half their width, and come out at their plain width. Without a scale on the text, `ab` of 10 each with 150 is 30 wide.
 

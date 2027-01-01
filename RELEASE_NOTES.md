@@ -28,7 +28,7 @@ here.*
 
 **New in files:** a piece can say `jas:script="super"`, `"sub"` or `"none"`, and `horizontal-scale` and `vertical-scale`. The Character panel writes them on a selected part. A superscript made on a part of a text in the Mac app until now is a raise in points and stays one.
 
-**Pinned by:** `test_fixtures/text_pieces/looks.json` and twelve cases at the end of `test_fixtures/paint/text.json` in both apps, and `test_fixtures/character_apply/panel_presses.json`.
+**Pinned by:** `test_fixtures/text_pieces/looks.json` and thirteen cases at the end of `test_fixtures/paint/text.json` in both apps, and `test_fixtures/character_apply/panel_presses.json`.
 
 ## 2026-12-31 — No Break holds letters together, and a kerning word no longer costs a text its lines
 
