@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-31 — No Break holds letters together, and a kerning word no longer costs a text its lines
+
+**Old drawings look different where a piece of an area text has `jas:no-break="true"`**: a line no longer ends between two such letters, so the words of the piece go to the next line together. Until now the attribute was kept and did nothing. A piece longer than the line starts a line of its own and stands out of the box.
+
+**Also different, in the browser alone:** a text of several looks whose kerning is one of the words `Auto`, `Optical` or `Metrics` is drawn in its lines, as it is on the Mac. The words add no space.
+
+**Pinned by:** `test_fixtures/text_session/no_break_lines.json` in both apps, and `tracking_and_kerning_are_in_the_layout_and_the_draw` in `jas_dioxus/src/algorithms/text_runs.rs`.
+
 ## 2026-12-31 — Instances of hidden shapes and the underline of a text come back from a saved file
 
 **Drawings saved from now on.** Files saved before open and look as they did.

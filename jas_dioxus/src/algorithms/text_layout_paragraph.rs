@@ -156,6 +156,8 @@ fn build_segments_inner(
     // Track "current open segment" so multiple body tspans inside
     // one paragraph collapse into a single segment.
     let mut current: Option<ParagraphSegment> = None;
+    // The letters with No Break. Only area text has lines to break.
+    let mut no_break: Vec<(usize, usize)> = Vec::new();
     for (ti, t) in tspans.iter().enumerate() {
         let body_chars = shown
             .and_then(|s| s.get(ti))
@@ -214,8 +216,12 @@ fn build_segments_inner(
                 // pattern dictionary, breaking proper nouns reads
                 // poorly to most readers.
                 hyphenate_capitalized: t.jas_hyphenate_capitalized.unwrap_or(false),
+                no_break: Vec::new(),
             });
         } else {
+            if is_area && t.jas_no_break == Some(true) && body_chars > 0 {
+                no_break.push((cursor, cursor + body_chars));
+            }
             cursor += body_chars;
         }
     }
@@ -227,6 +233,15 @@ fn build_segments_inner(
         if seg.char_end > seg.char_start || (segs.is_empty() && total_chars == 0) {
             segs.push(seg);
         }
+    }
+    // Letters before the first marker are a paragraph without attributes.
+    let first = segs.first().map_or(total_chars, |s| s.char_start);
+    if no_break.first().is_some_and(|&(a, _)| a < first) {
+        segs.insert(0, ParagraphSegment { char_end: first, ..Default::default() });
+    }
+    for seg in &mut segs {
+        seg.no_break = no_break.iter().copied()
+            .filter(|&(a, b)| a < seg.char_end && b > seg.char_start).collect();
     }
     segs
 }
@@ -618,5 +633,53 @@ mod tests {
                              list_wrapper("num-decimal"), body("c")], 1000.0);
         assert_eq!(m.iter().map(|x| x.1.clone()).collect::<Vec<_>>(),
                    vec![marker_text("num-decimal", 1), marker_text("bullet-disc", 0), marker_text("num-decimal", 1)], "{m:?}");
+    }
+
+    /// `text_session/no_break_lines.json`: where lines end when letters have
+    /// No Break, from the pieces of an area text to its lines.
+    #[test]
+    fn no_line_ends_between_letters_with_no_break() {
+        use crate::algorithms::text_layout::layout_with_paragraphs;
+        let data: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "text_session/no_break_lines.json"))).unwrap();
+        let cases = data["cases"].as_array().unwrap();
+        assert!(cases.len() >= 18);
+        let mut wrong = vec![];
+        for c in cases {
+            let tspans: Vec<Tspan> = c["pieces"].as_array().unwrap().iter().map(|p| match p.get("marker") {
+                Some(m) => Tspan {
+                    jas_role: Some("paragraph".into()),
+                    text_align: m["align"].as_str().map(String::from),
+                    jas_hyphenate: m["hyphenate"].as_bool(),
+                    ..Tspan::default_tspan()
+                },
+                None => Tspan {
+                    content: p["text"].as_str().unwrap().into(),
+                    jas_no_break: p["held"].as_bool(),
+                    ..Tspan::default_tspan()
+                },
+            }).collect();
+            let content: String = tspans.iter().map(|t| t.content.as_str()).collect();
+            let segs = build_segments_from_text(&tspans, &content, true);
+            let l = layout_with_paragraphs(&content, c["width"].as_f64().unwrap(), 10.0, &segs,
+                                           &|s: &str| 10.0 * s.chars().count() as f64);
+            let letters: Vec<char> = content.chars().collect();
+            let mut got = serde_json::json!({
+                "lines": l.lines.iter().map(|x| [x.start, x.end]).collect::<Vec<_>>(),
+            });
+            let hyphens: Vec<usize> = (0..l.lines.len()).filter(|&i| l.lines[i].trailing_hyphen).collect();
+            if !hyphens.is_empty() { got["hyphens"] = serde_json::json!(hyphens); }
+            if c.get("rights").is_some() {
+                got["rights"] = l.lines.iter().map(|x| l.glyphs[x.glyph_start..x.glyph_end].iter()
+                    .filter(|g| letters.get(g.idx).is_some_and(|c| !c.is_whitespace()))
+                    .next_back().map_or(0.0, |g| (g.right * 1e6).round() / 1e6)).collect();
+            }
+            let want: serde_json::Map<_, _> = ["lines", "hyphens", "rights"].into_iter()
+                .filter_map(|k| Some((k.to_string(), c.get(k)?.clone()))).collect();
+            if got != serde_json::Value::Object(want.clone()) {
+                wrong.push(format!("{}\n   got  {got}\n   want {}", c["name"], serde_json::Value::Object(want)));
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 }

@@ -102,6 +102,7 @@
     "release_transform",
     "repeat_boolean_operation",
     "reset_boolean_panel",
+    "reset_character_panel",
     "reset_paragraph_panel",
     "select",
     "show_panel",

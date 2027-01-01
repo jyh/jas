@@ -44,7 +44,8 @@ A piece has an `id`, its `content`, and any of the attributes below. **null mean
 | `baseline_shift` | points, up is positive | **adds** to the raise of the whole text's lines, since that one moves the lines |
 | `dx` | em of the piece's own size | nothing: a step to the right before the piece |
 | `transform` | a transform | nothing: turns or scales the piece about its start |
-| `style_name`, `text_rendering`, `jas_kerning_mode`, `jas_no_break`, `jas_fractional_widths` | | stored, not used |
+| `jas_no_break` | true or false | nothing: no line ends between its letters (TEXT_LAYOUT.md, *Letters held together*) |
+| `style_name`, `text_rendering`, `jas_kerning_mode`, `jas_fractional_widths` | | stored, not used |
 | `jas_role` and the paragraph attributes | | see *Paragraphs* |
 
 On the element the same things are strings with units (DATA.md). A string is read as a number after its unit is taken off: `pt` from `line_height` and `baseline_shift`, `em` from `letter_spacing` and `jas_kerning_mode`; `rotate` and the two scales are bare numbers. `"14"` is therefore 14 pt, and `"14px"` or `"25%"` cannot be read. What a value that cannot be read does is at the end of this page.
@@ -195,7 +196,9 @@ The smaller size is that of the letters, the widths, letter spacing, list marker
 
 **`dx` and `transform` of a piece** count only in a **moved text**: a point text without a line end in which some piece has a `dx` or a `transform`, even one that changes nothing. In any other text both do nothing. See *How a moved text is drawn*.
 
-**`xml_lang`, `jas_aa_mode`, `text_rendering`, `jas_no_break`, `jas_fractional_widths`** are kept and change neither places nor the picture. The language does not change hyphenation either.
+**`jas_no_break`** counts where lines are broken: in area text. In a point text and on a path it changes nothing.
+
+**`xml_lang`, `jas_aa_mode`, `text_rendering`, `jas_fractional_widths`** are kept and change neither places nor the picture. The language does not change hyphenation either.
 
 **`text_anchor`** moves each line of a point text by its own width (TEXT_LAYOUT.md, *The anchor*).
 
@@ -226,7 +229,7 @@ What the text itself says of spacing, kerning, scales, `baseline_shift`, `rotate
 
 ### Values that cannot be read
 
-A `letter_spacing`, `jas_kerning_mode`, `baseline_shift`, `rotate` or scale of the text that cannot be read, `Optical` and `Metrics` among them, and a scale of 0 or less:
+A `letter_spacing`, `jas_kerning_mode`, `baseline_shift`, `rotate` or scale of the text that cannot be read, and a scale of 0 or less (the kerning words `Auto`, `Optical` and `Metrics`, in capitals or small letters, can be read: they add 0):
 
 - in a flat text counts as not there, and all else is drawn as usual;
 - in a text that is not flat, makes the whole text be **drawn** as a moved text is: all on one line, unwrapped, line ends as spaces, without what the text says of these fields. Its box and its caret stay those of the lines.

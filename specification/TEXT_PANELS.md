@@ -40,6 +40,7 @@ Numbers are written with **at most four decimals**, zeros at the end cut off, `-
 | `underline`, `strikethrough` | `text_decoration` | see below | |
 | `language` | `xml_lang` | the code | `(none)` |
 | `anti_aliasing` | `jas_aa_mode` | the word | `Sharp` |
+| `no_break` (only in the menu) | `jas_no_break` of **every piece**, for the text has none | true | false |
 
 Because of the four decimals a tracking of 7.77777 is stored as `"0.0078em"`, and a leading of 33.33333 as `"33.3333pt"`.
 
@@ -74,6 +75,7 @@ What is written is worked out **for each piece, on what this piece looks like**:
 | `style_name`, `all_caps`, `small_caps` | both attributes of the pair are written, then the needless ones taken off |
 | `underline`, `strikethrough` | the whole list: foreign words first, in their order, then `line-through`, then `underline`. `[]` in an underlined text switches the line off |
 | `anti_aliasing` | the word; `Sharp` in a text of another mode is `""` |
+| `no_break` | `jas_no_break` true, or null when switched off |
 | `kerning`, `vertical_scale`, `horizontal_scale` | **write nothing**, no undo step: a piece has no such value |
 | `superscript`, `subscript` | **on: no value.** A piece can only hold a number. Off, in a text that is `super` or `sub`: the piece gets `baseline_shift` 0 |
 
@@ -99,7 +101,7 @@ With `ab` of 12 and `cd` of its own size 20, `font_size` 12 on 2 to 4 gives one 
 
 ### What the fields show
 
-**Nothing being edited:** what the selected texts share, as the elements have it; their pieces are not looked at. Each field goes by itself: where the texts differ it is blank, and the others show their value. **A button is on only when all of them have it.** Entries of the selection that are no text (a rect, a group) are passed over. If none is a text, or nothing is selected, the panel's own state is shown: at first the values of `character.yaml` (`sans-serif`, `Regular`, 12, 14.4, `Auto`, 0, 100, `en`, `Sharp`), later what was last set in the panel.
+**Nothing being edited:** what the selected texts share, as the elements have it; their pieces are not looked at (but for No Break, which only pieces have). Each field goes by itself: where the texts differ it is blank, and the others show their value. **A button is on only when all of them have it.** Entries of the selection that are no text (a rect, a group) are passed over. If none is a text, or nothing is selected, the panel's own state is shown: at first the values of `character.yaml` (`sans-serif`, `Regular`, 12, 14.4, `Auto`, 0, 100, `en`, `Sharp`), later what was last set in the panel.
 
 **A range:** each field shows the value on which all pieces with letters in the range agree, else it is blank. **The buttons are never blank: a button is on only when all pieces have it.** What is compared, here and between texts, is the value as shown, not the attribute: `bold` and `700` agree as `Bold`, and two automatic leadings of different sizes disagree.
 
@@ -121,6 +123,9 @@ How an attribute is shown (a piece's own leading, tracking in em, shift and rota
 | `underline`, `strikethrough` | whether the word is in the list |
 | `language` | the code, `""` for none |
 | `anti_aliasing` | the word, `Sharp` for none |
+| `no_break` | whether every piece with letters says it; an empty text does not |
+
+**An automatic value stands in parentheses**: a leading that is 1.2 · size, as `(14.4 pt)`, and the kerning `(Auto)`. By this rule a leading that somebody wrote as exactly 1.2 · size looks automatic too. A value typed with one pair of parentheses around it is taken without them. Values that are only the plain ones, such as a tracking of 0, stand bare.
 
 **A press on a button writes the opposite of what it shows.** So Underline on a range in which only some letters are underlined underlines all; pressed again it takes the line from all. It is the same with several texts: an underlined and a plain one, in either order, both get the line, and both lose it at the next press. Without a selected text the panel's own state is turned round.
 
@@ -130,8 +135,9 @@ How an attribute is shown (a piece's own leading, tracking in em, shift and rota
 
 The panel is `character_panel_content`; a widget's id is its field with `ch_` before it. Which values they offer and their limits are in the YAML. Beyond that:
 
-- **Kerning is a plain number field.** It refuses `Auto`, `Optical`, `Metrics` and empty text, whatever `character.yaml` says of a combo box; 0 is the way back to automatic. Since the value of a text is a string, the field shows 0 for it.
-- **Leading** takes units (`10mm`) and can be emptied; the other number fields cannot. A leading of 0 is written as `"0pt"`.
+- **Size, leading and tracking have a list of common values** beside the field; every other number can be typed as before. Size and leading: 6, 8, 9, 10, 11, 12, 14, 18, 24, 36, 48, 60, 72, and for the leading `Auto` above them, which is the field emptied. Tracking: −100, −75, −50, −25, −10, 0, 10, 25, 50, 75, 100, 200. A pick is the same as the value typed.
+- **Kerning** is a field for words and numbers with the list `Auto`, `Optical`, `Metrics`. A number is in thousandths of em. Empty text is refused, and 0 and any other word are automatic. The three words are told apart in the document and in files but **drawn alike**, with the kerning that the font itself has; jas does not work out a kerning from the shapes of the letters.
+- **Leading** takes units (`10mm`) and can be emptied; the number fields cannot. A leading of 0 is written as `"0pt"`.
 - Size is held to 1 to 1296, the scales to 1 to 10000; kerning, tracking, shift and rotation have no limits.
 - **A blank field that is left as it is writes nothing**, and one that is blank cannot be emptied: a leading that differs is made automatic by typing a number and then emptying the field. A value typed into a blank field goes to all.
 
@@ -141,6 +147,16 @@ The panel is `character_panel_content`; a widget's id is its field with `ch_` be
 |---|---|
 | Show Snap to Glyph Options | shows or hides the rows of the Snap boxes: `snap_to_glyph_visible`, a matter of the panel alone |
 | All Caps, Small Caps, Superscript, Subscript | the same as the buttons, with the same check marks; on a range and at a caret too |
+| No Break | switches No Break for the letters, with a check mark when all have it: on a text, a range, or for the letters typed next. No line ends between held letters (TEXT_LAYOUT.md, *Letters held together*) |
+| Reset Panel | gives the letters all the plain values, see below |
+
+**Reset Panel** makes the letters what a text is about which the panel says nothing: `sans-serif`, Regular, 12, automatic leading and kerning, tracking 0, scales 100, no shift and no turn, no capitals, no lines, no language, `Sharp`, breaking allowed. The panel's own values become those of `character.yaml`; what the Snap to Glyph boxes say stays.
+
+- **On a selected text** all these attributes of the element become plain, and those of its pieces go. Colour, ids, `dx`, `transform` and the paragraphs stay. One undo step for all texts; none when nothing changes.
+- **On a range** each piece gets the plain values where the text says something else. Kerning and the two scales stay, as they belong to the whole text.
+- **At a caret** they wait for the letters typed next.
+
+*Example.* A text of Arial 18, underlined, with `a` and a bold `bc` of size 30: Reset Panel gives one piece `abc` in `sans-serif` 12. On the range 0 to 1 instead: `a` with `font_family` `sans-serif`, `font_size` 12, `line_height` 14.4 and `text_decoration` `[]`; `bc` as before.
 
 ## The Paragraph panel
 
@@ -176,6 +192,7 @@ Only the attribute of the edited field is written; the others stay as each parag
 - **For point text** an alignment also writes the element's `text_anchor`: Center `middle`, Right `end`, all others empty (start). The anchor of an area text stays as it is, and a `text_path` gets only the marker's value.
 - **Bullets and numbers share one attribute.** A bullet style replaces a number style and the other way round, and None in either list takes away **whatever** style there is, also the other's.
 - Numbers are written as they are, not rounded. Out of the limits they are brought to the nearest limit. The fields take bare numbers, no units.
+- **Each number field has a list of common values:** the left and right indent 0, 9, 18, 27, 36, 72; the first-line indent −36, −18, 0, 9, 18, 27, 36; the spaces before and after 0, 3, 6, 9, 12, 18, 24.
 
 *Example.* An area text whose marker has `jas_left_indent` 9 and `jas_auto_leading` 150, and a point text `xyz` with the anchor `end` and no marker, both selected. Bullets Disc, then Numbered list Decimal, then Space before 6: the first marker has 9, 150, `num-decimal` and 6; the second text gets a marker (id 1) with `num-decimal` and 6, its anchor stays. Then Align Right: `text_align` `right` on both markers.
 
@@ -191,14 +208,14 @@ Every marker of the selected texts counts as one paragraph, and a text without a
 - **Where the list style or Hyphenate differs**, there is no blank. The panel shows what it held after the last edit made in it, and the plain value if there was none. A press on Hyphenate writes the opposite of that: it turns it on in all paragraphs when the box is empty, and off in all when it is ticked.
 - The list fields show the style in the list it belongs to and None in the other. A style that begins neither with `bullet-` nor with `num-` shows None in both.
 
-**What is greyed.** `text_selected` is true when any entry of the selection is a `text` or `text_path`; other elements in the selection do not matter. `area_text_selected` is true when there is one and **every** selected text is area text; a `text_path` never is. The four Justify buttons, the three indents and Hyphenate need the second, all others the first. A press on a greyed one does nothing. What stands in the document stays: a text that had an indent keeps it when it becomes point text.
+**What is greyed.** `text_selected` is true when any entry of the selection is a `text` or `text_path`; other elements in the selection do not matter. `area_text_selected` is true when there is one and **every** selected text is area text; a `text_path` never is. The four Justify buttons, the three indents, Hyphenate and the menu's Hanging Punctuation need the second, all others in the panel the first. A press on a greyed one does nothing. What stands in the document stays: a text that had an indent keeps it when it becomes point text.
 
 ### The menu
 
-- **Hanging Punctuation** turns round what all paragraphs agree on (false when they differ) and writes it on every marker. It is never greyed, whatever the YAML's comments say of point text; there it is written and has little to show.
+- **Hanging Punctuation** turns round what all paragraphs agree on (false when they differ) and writes it on every marker. It is grey while `area_text_selected` is false: only a text with a frame has an edge to hang over.
 - **Justification…** and **Hyphenation…** open the dialogs below, also with nothing selected.
 - **Reset Panel** takes all the attributes of the table above off every marker, at once and in one undo step, and empties the anchor of point texts. A text without a marker gets an empty one. **What only the dialogs set stays**: `jas_auto_leading`, the word, letter and glyph spacing, the hyphenation limits.
-- Without a selected text Hanging Punctuation and Reset Panel change nothing.
+- Without a selected text Reset Panel changes nothing.
 
 ## The dialogs Justification and Hyphenation
 

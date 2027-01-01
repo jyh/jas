@@ -31,7 +31,7 @@ public enum BaselineField { case number, superscript, subscript_ }
 public enum CharacterGroupKind {
     case fontFamily, style, fontSize, leading, kerning, tracking
     case verticalScale, horizontalScale, baselineShift, rotation
-    case textCase, decoration, language, aaMode
+    case textCase, decoration, language, aaMode, noBreak
 }
 
 /// The character attributes ONE Character-panel field owns.
@@ -53,7 +53,7 @@ public enum CharacterGroupKind {
 /// user committed, because that is what decides where the OTHER fields of
 /// the group are read from: the committed one comes from panel state, its
 /// siblings from THE ELEMENT (see `characterWithGroup`). The remaining
-/// eleven groups have one field each, so there is nothing to tag.
+/// twelve groups have one field each, so there is nothing to tag.
 ///
 /// The two glyph scales are deliberately SEPARATE groups (as the Stroke
 /// law's two arrowhead scales are), and `.fontSize` owns only the size —
@@ -78,6 +78,8 @@ public enum CharacterEditGroup: Equatable {
     case decoration(DecorationField)
     case language
     case aaMode
+    /// No Break. A text has no such attribute: only its pieces hold it.
+    case noBreak
 
     /// Map a Character-panel field key to the group it owns. `nil` means the
     /// key owns no element attribute, so editing it writes nothing to the
@@ -108,6 +110,7 @@ public enum CharacterEditGroup: Equatable {
         case "strikethrough": return .decoration(.strikethrough)
         case "language": return .language
         case "anti_aliasing": return .aaMode
+        case "no_break": return .noBreak
         // The seven snap_* flags and the section-visibility flags are
         // UI-only state: toggling one must not push an undo step that
         // changes nothing.
@@ -132,6 +135,7 @@ public enum CharacterEditGroup: Equatable {
         case .decoration: return .decoration
         case .language: return .language
         case .aaMode: return .aaMode
+        case .noBreak: return .noBreak
         }
     }
 
@@ -174,6 +178,9 @@ public struct CharacterAttrs: Equatable {
     public var horizontalScale: String
     public var verticalScale: String
     public var kerning: String
+    /// Whether every piece with letters has No Break; the element itself has
+    /// no such attribute.
+    public var noBreak: Bool
 
     public init(fontFamily: String, fontSize: Double, fontWeight: String,
                 fontStyle: String, textDecoration: String,
@@ -181,7 +188,7 @@ public struct CharacterAttrs: Equatable {
                 baselineShift: String, lineHeight: String,
                 letterSpacing: String, xmlLang: String, aaMode: String,
                 rotate: String, horizontalScale: String,
-                verticalScale: String, kerning: String) {
+                verticalScale: String, kerning: String, noBreak: Bool = false) {
         self.fontFamily = fontFamily; self.fontSize = fontSize
         self.fontWeight = fontWeight; self.fontStyle = fontStyle
         self.textDecoration = textDecoration
@@ -191,7 +198,15 @@ public struct CharacterAttrs: Equatable {
         self.aaMode = aaMode; self.rotate = rotate
         self.horizontalScale = horizontalScale
         self.verticalScale = verticalScale; self.kerning = kerning
+        self.noBreak = noBreak
     }
+
+    /// The attributes of a text about which the panel says nothing.
+    static let plain = CharacterAttrs(
+        fontFamily: "sans-serif", fontSize: 12, fontWeight: "normal", fontStyle: "normal",
+        textDecoration: "", textTransform: "", fontVariant: "", baselineShift: "", lineHeight: "",
+        letterSpacing: "", xmlLang: "", aaMode: "", rotate: "", horizontalScale: "",
+        verticalScale: "", kerning: "")
 
     /// The character attributes of a Text / TextPath element, or `nil` for
     /// any other element kind.
@@ -207,7 +222,8 @@ public struct CharacterAttrs: Equatable {
                       letterSpacing: t.letterSpacing, xmlLang: t.xmlLang,
                       aaMode: t.aaMode, rotate: t.rotate,
                       horizontalScale: t.horizontalScale,
-                      verticalScale: t.verticalScale, kerning: t.kerning)
+                      verticalScale: t.verticalScale, kerning: t.kerning,
+                      noBreak: everyLetterHeld(t.tspans))
         case .textPath(let tp):
             self.init(fontFamily: tp.fontFamily, fontSize: tp.fontSize,
                       fontWeight: tp.fontWeight, fontStyle: tp.fontStyle,
@@ -219,14 +235,15 @@ public struct CharacterAttrs: Equatable {
                       letterSpacing: tp.letterSpacing, xmlLang: tp.xmlLang,
                       aaMode: tp.aaMode, rotate: tp.rotate,
                       horizontalScale: tp.horizontalScale,
-                      verticalScale: tp.verticalScale, kerning: tp.kerning)
+                      verticalScale: tp.verticalScale, kerning: tp.kerning,
+                      noBreak: everyLetterHeld(tp.tspans))
         default:
             return nil
         }
     }
 
     /// The attribute dict `Controller.setSelectionTextAttributes` consumes.
-    /// Every key is present, so the caller decides scope by choosing WHICH
+    /// Every attribute of an element is present (No Break is none), so the caller decides scope by choosing WHICH
     /// attributes to hand over — see `characterAttrsForGroup`.
     public var asAttrDict: [String: Any] {
         [
@@ -250,6 +267,12 @@ public struct CharacterAttrs: Equatable {
     }
 }
 
+/// Whether all letters have No Break: what a whole text shows of it.
+func everyLetterHeld(_ pieces: [Tspan]) -> Bool {
+    let letters = pieces.filter { !$0.content.isEmpty }
+    return !letters.isEmpty && letters.allSatisfy { $0.jasNoBreak == true }
+}
+
 /// The element attribute keys each group writes. Used to narrow a full
 /// attribute dict down to the edited group, and stated here (not inferred)
 /// so it can be checked against the reference's `CHARACTER_GROUP_ATTRS`.
@@ -269,6 +292,7 @@ public func characterGroupAttrKeys(_ group: CharacterEditGroup) -> [String] {
     case .decoration: return ["text_decoration"]
     case .language: return ["xml_lang"]
     case .aaMode: return ["aa_mode"]
+    case .noBreak: return ["no_break"]
     }
 }
 
@@ -295,7 +319,7 @@ public let characterPanelDefaults: [String: Any] = [
     "all_caps": false, "small_caps": false,
     "superscript": false, "subscript": false,
     "underline": false, "strikethrough": false,
-    "language": "en", "anti_aliasing": "Sharp",
+    "language": "en", "anti_aliasing": "Sharp", "no_break": false,
     // `leading` is deliberately absent: no committed leading means the
     // LEADING group takes the element's own Auto value.
 ]
@@ -507,6 +531,8 @@ public func characterWithGroup(
     case .aaMode:
         let aa = charStr(store, "anti_aliasing")
         c.aaMode = (aa == "Sharp" || aa.isEmpty) ? "" : aa
+    case .noBreak:
+        c.noBreak = charFlag(store, "no_break")
     }
     return c
 }
@@ -553,6 +579,7 @@ func attrsOver(_ base: CharacterAttrs, _ t: Tspan) -> CharacterAttrs {
     if let v = t.rotate { a.rotate = word(v, "") }
     if let v = t.xmlLang { a.xmlLang = v }
     if let v = t.jasAaMode { a.aaMode = v }
+    if let v = t.jasNoBreak { a.noBreak = v }
     return a
 }
 
@@ -589,8 +616,50 @@ func pressOnPiece(_ t: inout Tspan, drawn: CharacterAttrs, store: StateStore,
         t.textDecoration = a.textDecoration.split(whereSeparator: { $0.isWhitespace }).map(String.init)
     case .language: t.xmlLang = a.xmlLang
     case .aaMode: t.jasAaMode = a.aaMode
+    case .noBreak: t.jasNoBreak = a.noBreak
     case .kerning, .verticalScale, .horizontalScale: break
     }
+}
+
+/// Reset Panel on a piece: every value the panel can write on it, plain. As
+/// after a press, `identityOmitTspan` takes out what is the text's.
+func makePlainPiece(_ t: inout Tspan) {
+    t.fontFamily = "sans-serif"
+    t.fontSize = 12
+    t.fontWeight = "normal"
+    t.fontStyle = "normal"
+    t.textDecoration = []
+    t.textTransform = ""
+    t.fontVariant = ""
+    t.baselineShift = 0
+    t.lineHeight = 12 * 1.2
+    t.letterSpacing = 0
+    t.rotate = 0
+    t.xmlLang = ""
+    t.jasAaMode = ""
+    t.jasNoBreak = false
+}
+
+/// `pieces` without what the panel can write on a piece, equal ones joined.
+func piecesWithoutCharacterSettings(_ pieces: [Tspan]) -> [Tspan] {
+    mergeTspans(pieces.map { piece in
+        var t = piece
+        t.fontFamily = nil
+        t.fontSize = nil
+        t.fontWeight = nil
+        t.fontStyle = nil
+        t.textDecoration = nil
+        t.textTransform = nil
+        t.fontVariant = nil
+        t.baselineShift = nil
+        t.lineHeight = nil
+        t.letterSpacing = nil
+        t.rotate = nil
+        t.xmlLang = nil
+        t.jasAaMode = nil
+        t.jasNoBreak = nil
+        return t
+    })
 }
 
 /// The piece a letter typed at `at` becomes part of, as
@@ -778,6 +847,7 @@ func shownValues(_ a: CharacterAttrs) -> [String: AnyHashable] {
         "kerning": kerningDisplay,
         "language": a.xmlLang,
         "anti_aliasing": aaDisplay,
+        "no_break": a.noBreak,
     ]
 }
 

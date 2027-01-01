@@ -8,12 +8,9 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 
 | No. | Wanted | Today | Asked in |
 |---|---|---|---|
-| 1 | **Character:** Reset Panel, No Break and Fractional Widths in the panel's menu | not in the menu | CHARACTER.md |
+| 1 | **Character:** Fractional Widths in the panel's menu | not in the menu | CHARACTER.md |
 | 2 | The whole panel grey while no text is selected | its fields stay live | CHARACTER.md |
-| 3 | Lists of common values for size, leading and tracking; Auto, Optical and Metrics by name for the kerning | plain fields; the kerning is a number | CHARACTER.md |
-| 4 | **Paragraph:** lists of common values for the five number fields | plain fields | PARAGRAPH.md |
-| 5 | Hanging Punctuation grey for a text without a box | always live | PARAGRAPH.md |
-| 6 | **Align:** a list of common values for the spacing | a plain field | ALIGN.md |
+| 3 | **Optical kerning** worked out from the shapes of the letters | the word is kept and drawn like Auto | CHARACTER.md |
 | 9 | **Gradient:** Add to Swatches puts the gradient into the library | the button does nothing | GRADIENT.md |
 | 10 | An angle goes round: 370 is stored as 10 | the field stops at −180 and 180, and 370 is stored as 180 | GRADIENT.md |
 | 11 | Within, Along and Across grey while the fill is edited; Within works | never grey for that; Within does nothing | GRADIENT.md |
@@ -67,7 +64,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 71 | Superscript and Subscript on a part of a text | nothing happens | CHARACTER.md |
 | 72 | Kerning and the two scales on a part of a text | they belong to the whole text | CHARACTER.md |
 | 73 | Snap to Glyph on the canvas, with a menu on selected text | the buttons in the panel do nothing | CHARACTER.md |
-| 74 | An automatic value in parentheses, "(14.4 pt)" | the bare number | CHARACTER.md, PARAGRAPH.md |
 | 75 | Tab stops, drop caps, styles of paragraphs, a list that goes on counting, a choice of how lines are broken | none | PARAGRAPH.md |
 | 76 | Digits of other scripts in numbered lists | European digits | PARAGRAPH.md |
 

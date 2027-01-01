@@ -6115,7 +6115,8 @@ mod tests {
     /// tool's double-click or an opener action performs), a `dialog_event`
     /// (`jas_dialog_event`, addressed by [`dialog_address_path`]), or a
     /// `panel_menu` click (`{"panel", "address"}`: the one row of that panel's
-    /// menu the address names, sent as `{"panel", "menu_index"}`), after any
+    /// menu the address names, sent as `{"panel", "menu_index"}`; with `"grey":
+    /// true` the row must be grey, and is not pressed), after any
     /// `panel_state` seed (a panel's own state, as a tile click leaves it). Then:
     /// `expected_dialog` is the dialog open AFTER the last step (`null` for
     /// none; `state` is a subset), `expected_state` a subset of the globals,
@@ -6217,6 +6218,16 @@ mod tests {
                         step_failed = true;
                         break;
                     }
+                    // `grey`: the row cannot be chosen now, and is not pressed.
+                    let rows: serde_json::Value = serde_json::from_str(
+                        &take(unsafe { jas_panel_menu(e, pid.as_ptr(), pid.len()) })).unwrap_or_default();
+                    let grey = rows[hits[0]]["enabled"] == false;
+                    if grey != (pm["grey"] == true) {
+                        failures.push(format!("{name}: the row {address:?} of {pid} is not as grey as the corpus says"));
+                        step_failed = true;
+                        break;
+                    }
+                    if grey { continue; }
                     let msg = serde_json::json!({"panel": pid, "menu_index": hits[0]}).to_string();
                     let (reply, err) = dispatch(e, &msg);
                     if reply.is_empty() {
