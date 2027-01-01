@@ -250,7 +250,7 @@ A text that begins as a drawing (`<?xml` or an `svg` element, after blanks) is r
 
 ## References and symbols
 
-An absent target is never refused here: it does nothing. The refusals are only those of the parameters, all of them required, in the order given. New references go on top of the layer `selected_layer`, whether or not it is locked, and are selected; without a layer nothing happens. (What the button Place Instance should do with a locked layer is in LIVE.md, *Symbols and masters*.) LIVE.md says what a reference shows, EDITING.md the depth of these edits.
+An absent target is never refused here: it does nothing. The refusals are only those of the parameters, all of them required unless the table says otherwise, in the order given. New references go on top of the layer `selected_layer`, whether or not it is locked, and are selected; without a layer nothing happens. (What the button Place Instance should do with a locked layer is in LIVE.md, *Symbols and masters*.) LIVE.md says what a reference shows, EDITING.md the depth of these edits.
 
 | verb | parameters | effect |
 |---|---|---|
@@ -259,6 +259,7 @@ An absent target is never refused here: it does nothing. The refusals are only t
 | `place_instance` | `master_id`, `ref_id` | a new `reference` to `master_id` is added; the master need not exist |
 | `redefine` | `master_id`, `path`, `ref_id` | the element becomes the master `master_id` in place of the old one, its own id lost, and at its place stands a `reference`. The selection as for `make_symbol`. Without such a master, nothing |
 | `detach` | `path` | the `reference` is replaced by a copy of what it shows, which has no id and no longer follows the master; nothing for other elements |
+| `duplicate_symbol` | `master_id`, `new_id`; `name` may be left out | a copy of the master, with the id `new_id` and the name `name`, no other ids, right after it among the `symbols`; without such a master, nothing |
 | `delete_symbol` | `master_id` | the master goes; references to it stay and show nothing |
 | `set_instance_transform` | `path`, `transform` | writes the `instance_transform` of a `reference`. An object with `a` to `f`; one that is missing is **0**. Anything but an object is `BadParamType`; on other elements nothing |
 

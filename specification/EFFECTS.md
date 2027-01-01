@@ -93,7 +93,7 @@ In a tool a key may have `tool.id.`, `panel.` (the panel in front), `dialog.` or
 
 **`let: {name: value, …}`** binds names for the effects that follow **in the same list** and in the lists inside them. Each name sees those bound before it. When the list ends they are gone. They hide the names of the scope. A tool may also write `let` with `in: [effects]`, which binds them for that inner list alone; the app does not carry out `in`.
 
-**`as: name`** beside an effect binds what the effect gives back in the same way: the new layer of `doc.create_layer`, the copy of `doc.clone_at`, the element taken out by `doc.delete_at`, the new master's id of `doc.new_symbol` (null if nothing was made).
+**`as: name`** beside an effect binds what the effect gives back in the same way: the new layer of `doc.create_layer`, the copy of `doc.clone_at`, the element taken out by `doc.delete_at`, the new master's id of `doc.new_symbol` and `doc.duplicate_symbol` (null if nothing was made).
 
 **`if: {condition, then, else}`** runs one of two lists. The condition is a string with an expression; anything else in its place counts as false. A missing list is empty. A tool may write `if: condition` with `then` and `else` beside it; the app does not know that form and does nothing.
 
@@ -224,7 +224,7 @@ In every case a file `<id>.json`, the library as indented JSON, is handed to the
 | `doc.promote_to_gradient`, `doc.demote_to_solid: {fill_on_top}` | see PANELS.md. `fill_on_top` must be a bool, else nothing happens |
 | `doc.scale.apply`, `doc.rotate.apply`, `doc.shear.apply` | see TOOLS.md |
 | `doc.paste: {text, offset, preserve_layers}`, `doc.copy_selection_to_clipboard` | see CLIPBOARD.md |
-| `doc.new_symbol`, `doc.make_instance: {offset}`, `doc.place_instance: {master, offset}`, `doc.delete_symbol: {master}`, `doc.place_concept_instance: {concept}`, `doc.set_concept_param: {name, value}`, `doc.apply_concept_operation: {op_id}`, `doc.promote_to_concept` | see LIVE.md |
+| `doc.new_symbol`, `doc.make_instance: {offset}`, `doc.place_instance: {master, offset}`, `doc.delete_symbol: {master}`, `doc.redefine_symbol: {master}`, `doc.duplicate_symbol: {master}`, `doc.detach_instances`, `doc.place_concept_instance: {concept}`, `doc.set_concept_param: {name, value}`, `doc.apply_concept_operation: {op_id}`, `doc.promote_to_concept` | see LIVE.md |
 | `doc.set_editing_target: {mask}`, `doc.toggle_mask_isolation` | see PANELS.md; no undo step |
 | `doc.create_artboard`, `doc.duplicate_artboard: {id, offset_x, offset_y, among}`, `doc.delete_artboard_by_id`, `doc.set_artboard_field: {id, field, value, max_length}`, `doc.set_artboard_options_field: {field, value}`, `doc.move_artboards_up`, `doc.move_artboards_down` | see ARTBOARDS_PRINT.md. `among` is the list of the artboards that are duplicated together: the artwork of all of them comes with the first, once. A text longer than `max_length` characters is cut there |
 | `doc.set_document_setup_field`, `doc.set_print_preferences_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_graphics_field`, `doc.set_color_management_field`, `doc.set_advanced_field`: `{field, value}`, and `doc.set_output_ink_field: {index, field, value}` | one field of the document's print settings; `field` is written plainly. An unknown field or a value of the wrong type does nothing (see ARTBOARDS_PRINT.md) |

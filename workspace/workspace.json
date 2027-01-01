@@ -7737,6 +7737,58 @@
         }
       ]
     },
+    "redefine_symbol": {
+      "description": "Make the one wholly selected canvas element the new definition of the panel-selected master, and leave an instance of it in the element's place, so the canvas looks unchanged there; every other instance shows the new drawing, its middle where the old one's middle was. The symbol keeps its name, and the new instance the element's id, or one minted by the initiator (value-in-op). Enabled only when the master is one of active_document.redefinable_symbols: an element that is no layer and does not draw the master itself. Otherwise nothing happens. Single undo op.\n",
+      "category": "symbols",
+      "enabled_when": "mem(panel.selected_symbol, active_document.redefinable_symbols)",
+      "effects": [
+        "snapshot",
+        {
+          "doc.redefine_symbol": {
+            "master": "panel.selected_symbol"
+          }
+        }
+      ]
+    },
+    "duplicate_symbol": {
+      "description": "Add a copy of the panel-selected master right after it, named as the panel shows the master with \"copy\" after it, and panel-select the copy. Its id is minted by the initiator (value-in-op); nothing else in it has an id, and it has no instances. A selected id that names no master copies nothing. Single undo op.\n",
+      "category": "symbols",
+      "enabled_when": "panel.selected_symbol != null",
+      "effects": [
+        "snapshot",
+        {
+          "doc.duplicate_symbol": {
+            "master": "panel.selected_symbol"
+          },
+          "as": "copy"
+        },
+        {
+          "if": {
+            "condition": "copy != null",
+            "then": [
+              {
+                "set_panel_state": {
+                  "panel": "symbols",
+                  "key": "selected_symbol",
+                  "value": "copy"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "detach_instances": {
+      "description": "Turn every wholly selected instance that shows something into an ordinary drawing that looks the same and no longer follows its master. Each keeps the instance's id, so what referred to the instance still shows it; the selection stays. Other selected elements stay as they are. Single undo op.\n",
+      "category": "symbols",
+      "enabled_when": "active_document.selected_instances > 0",
+      "effects": [
+        "snapshot",
+        {
+          "doc.detach_instances": {}
+        }
+      ]
+    },
     "delete_symbol_action": {
       "description": "Delete the panel-selected master from the master store (SYMBOLS.md \u00a77 Delete Symbol). Reference-aware: when the master still has live instances (its count in active_document.symbol_usage is above 0), nothing is deleted yet and the delete_symbol_orphan_confirm dialog opens with that count and the master's id; its Delete button (delete_symbol_orphan_confirm_ok) deletes that master and Cancel changes nothing. With no instances the master is deleted at once and the panel selection clears. The master's instances are never touched: they stay in place, resolving to nothing, and undo brings the master back. A selected id that names no master deletes nothing. Enabled only when a master is panel-selected. Single undo op.\n",
       "category": "symbols",
@@ -8831,6 +8883,18 @@
     "symbol_place": {
       "viewbox": "0 0 16 16",
       "svg": "<path d=\"M6,1 L10,5 L6,9 L2,5 Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <line x1=\"12\" y1=\"8\" x2=\"12\" y2=\"14\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/> <path d=\"M10,12 L12,14 L14,12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n"
+    },
+    "symbol_redefine": {
+      "viewbox": "0 0 16 16",
+      "svg": "<path d=\"M6,2 L10,6 L6,10 L2,6 Z\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <line x1=\"14.5\" y1=\"14.5\" x2=\"10\" y2=\"10\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/> <path d=\"M10,13 L10,10 L13,10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n"
+    },
+    "symbol_duplicate": {
+      "viewbox": "0 0 16 16",
+      "svg": "<path d=\"M6,2 L10,6 L6,10 L2,6 Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <path d=\"M10,14 L14,10 L11.5,7.5 M10,14 L7.5,11.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n"
+    },
+    "symbol_detach": {
+      "viewbox": "0 0 16 16",
+      "svg": "<path d=\"M8,3 L13,8 L8,13 L3,8 Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <line x1=\"2.5\" y1=\"13.5\" x2=\"13.5\" y2=\"2.5\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/>\n"
     },
     "artboard_options": {
       "viewbox": "0 0 16 16",
@@ -10854,6 +10918,8 @@
         "selection_orphan_count": 0,
         "layers_panel_selection_orphan_count": 0,
         "symbol_usage": {},
+        "redefinable_symbols": [],
+        "selected_instances": 0,
         "document_setup": {},
         "print_preferences": {},
         "artboards_count": 0,
@@ -11001,6 +11067,14 @@
         "symbol_usage": {
           "type": "object",
           "description": "Every symbol master's id mapped to how many live references (instances) target it (SYMBOLS.md \u00a78): its reverse-dependency count in the dependency index, 0 for a master no instance uses. Every master in the store is present, so `symbol_usage[id] > 0` reads a number for any master that exists. Empty when there are no masters. delete_symbol_action asks before it empties an instance.\n"
+        },
+        "redefinable_symbols": {
+          "type": "list",
+          "description": "The ids of the masters that Redefine Symbol can give the selected canvas element to, in the order of the document: every master the element does not show itself, directly or through other instances. Empty unless exactly one element, wholly selected and no layer, is the canvas selection.\n"
+        },
+        "selected_instances": {
+          "type": "int",
+          "description": "How many wholly selected canvas elements are live references that show something: what Detach Instance would detach.\n"
         },
         "document_setup": {
           "type": "object",
@@ -24297,7 +24371,7 @@
       "id": "symbols_panel_content",
       "type": "panel",
       "summary": "Symbols",
-      "description": "Symbols panel \u2014 the document's library of reusable master definitions (SYMBOLS.md \u00a78, P3 first slice). A symbol is an off-canvas master element stored in the document's master store; every place on the canvas that uses it is an instance (a lightweight reference that resolves to the master's geometry at paint time). Editing a master once updates every instance, so symbols are the document's mechanism for \"draw once, reuse many\".\nThis first slice is a TEXT LIST modeled directly on the Artboards panel \u2014 a scrolling foreach over document-derived master data, one row per master, plus a small footer of actions. Thumbnails, rename, redefine-from-UI, duplicate, and drag-to-place are deferred to a later slice.\n=== Row Layout ===\nEach row is laid out left to right as:\nSYMBOL_NAME \u2014 SYMBOL_USAGE_COUNT\nSYMBOL_NAME is the master's user-visible name (its common.name). Masters promoted from an already-named element keep that name; masters with no name fall back to a derived \"Symbol N\" label computed positionally by the view-builder, so every row always shows something readable. Click selects the row as the sole panel-selected master.\nSYMBOL_USAGE_COUNT is the number of live instances of that master in the document \u2014 the length of the master's reverse-dependency list (rdeps) in the dependency index. It is a derived, read-only value that updates whenever instances are placed, detached, or deleted. It doubles as the safe-delete signal: a non-zero count means deleting the master would leave instances empty (see Delete below).\n=== Panel Selection ===\nPanel-selection is a single master id (or none). Clicking a row replaces the selection with that master. Clicking empty panel area (below the last row) is a no-op. The selection keys on the stable master id, so it survives list reordering and the placing or deleting of instances. The panel-selected master is the target of Place Instance and Delete.\n=== Actions (footer) ===\nNEW_SYMBOL_BUTTON promotes the current canvas selection to a master: the selected element moves off-canvas into the master store and an instance of it is left in its place, so the canvas looks unchanged. Enabled only when exactly one whole canvas element is selected (active_document.selection_count == 1); a fresh master id and instance id are minted by the initiator and carried in the operation (value-in-op), never minted inside the shared core.\nPLACE_INSTANCE_BUTTON appends a new instance of the panel-selected master to the active layer and selects it. Enabled only when a master is panel-selected. A fresh instance id is minted by the initiator.\nDELETE_SYMBOL_BUTTON removes the panel-selected master from the master store. Enabled only when a master is panel-selected. It is reference-aware: when the master still has live instances (usage count > 0) it first opens a confirmation warning that says how many instances will be left empty; confirming deletes the master (the orphaned instances resolve to nothing until undone). When the master has no instances it deletes silently. Deleting a master never touches its instances \u2014 they are left in place and become recoverable via undo.\n=== Deferrals (this slice) ===\nThumbnail previews, inline rename, Redefine from the panel, Duplicate, drag-to-place onto the canvas, multi-select, and reordering are all deferred. Their underlying operations exist in the shared core but are not surfaced here yet.\n",
+      "description": "Symbols panel \u2014 the document's library of reusable master definitions (SYMBOLS.md \u00a78). A symbol is an off-canvas master element stored in the document's master store; every place on the canvas that uses it is an instance (a lightweight reference that resolves to the master's geometry at paint time). Editing a master once updates every instance, so symbols are the document's mechanism for \"draw once, reuse many\".\nIt is a list modeled on the Artboards panel: a scrolling foreach over document-derived master data, one row per master, plus a footer of actions. Rename and drag-to-place are deferred to a later slice.\n=== Row Layout ===\nEach row is laid out left to right as:\nSYMBOL_PICTURE \u2014 SYMBOL_NAME \u2014 SYMBOL_USAGE_COUNT\nSYMBOL_PICTURE is the master on a white square, as in a row of the Layers panel, with the instances inside the master drawn too.\nSYMBOL_NAME is the master's user-visible name (its common.name). Masters promoted from an already-named element keep that name; masters with no name fall back to a derived \"Symbol N\" label computed positionally by the view-builder, so every row always shows something readable.\nA click anywhere in the row selects it as the sole panel-selected master.\nSYMBOL_USAGE_COUNT is the number of live instances of that master in the document \u2014 the length of the master's reverse-dependency list (rdeps) in the dependency index. It is a derived, read-only value that updates whenever instances are placed, detached, or deleted. It doubles as the safe-delete signal: a non-zero count means deleting the master would leave instances empty (see Delete below).\n=== Panel Selection ===\nPanel-selection is a single master id (or none). Clicking a row replaces the selection with that master. Clicking empty panel area (below the last row) is a no-op. The selection keys on the stable master id, so it survives list reordering and the placing or deleting of instances. The panel-selected master is the target of Place Instance, Redefine, Duplicate and Delete.\n=== Actions (footer) ===\nNEW_SYMBOL_BUTTON promotes the current canvas selection to a master: the selected element moves off-canvas into the master store and an instance of it is left in its place, so the canvas looks unchanged. Enabled only when exactly one whole canvas element is selected (active_document.selection_count == 1); a fresh master id and instance id are minted by the initiator and carried in the operation (value-in-op), never minted inside the shared core.\nPLACE_INSTANCE_BUTTON appends a new instance of the panel-selected master to the active layer and selects it. Enabled only when a master is panel-selected. A fresh instance id is minted by the initiator.\nREDEFINE_SYMBOL_BUTTON makes the one selected canvas element the new definition of the panel-selected master and leaves an instance in its place. Enabled only when the master's id is in active_document.redefinable_symbols.\nDUPLICATE_SYMBOL_BUTTON adds a copy of the panel-selected master after it and panel-selects the copy. Enabled only when a master is panel-selected.\nDETACH_INSTANCE_BUTTON turns every selected instance into an ordinary drawing that looks the same. Enabled only when an instance that shows something is selected (active_document.selected_instances > 0).\nDELETE_SYMBOL_BUTTON removes the panel-selected master from the master store. Enabled only when a master is panel-selected. It is reference-aware: when the master still has live instances (usage count > 0) it first opens a confirmation warning that says how many instances will be left empty; confirming deletes the master (the orphaned instances resolve to nothing until undone). When the master has no instances it deletes silently. Deleting a master never touches its instances \u2014 they are left in place and become recoverable via undo.\n=== Deferrals (this slice) ===\nInline rename, drag-to-place onto the canvas, multi-select, and reordering are deferred.\n",
       "state": {
         "selected_symbol": {
           "type": "string",
@@ -24321,6 +24395,24 @@
           "action": "place_instance",
           "enabled_when": "panel.selected_symbol != null",
           "description": "Place a new instance of the panel-selected master"
+        },
+        {
+          "label": "Redefine Symbol",
+          "action": "redefine_symbol",
+          "enabled_when": "mem(panel.selected_symbol, active_document.redefinable_symbols)",
+          "description": "Make the selected canvas element the new definition of the panel-selected master"
+        },
+        {
+          "label": "Duplicate Symbol",
+          "action": "duplicate_symbol",
+          "enabled_when": "panel.selected_symbol != null",
+          "description": "Add a copy of the panel-selected master"
+        },
+        {
+          "label": "Detach Instance",
+          "action": "detach_instances",
+          "enabled_when": "active_document.selected_instances > 0",
+          "description": "Turn the selected instances into ordinary drawings that look the same"
         },
         {
           "label": "Delete Symbol",
@@ -24362,7 +24454,9 @@
               "as": "sym"
             },
             "do": {
+              "id": "sym_row_{{sym.id}}",
               "type": "container",
+              "summary": "{{sym.name}}",
               "layout": "row",
               "style": {
                 "height": 24,
@@ -24373,7 +24467,27 @@
               "bind": {
                 "background": "if sym.id == panel.selected_symbol then theme.colors.selection else 'transparent'"
               },
+              "behavior": [
+                {
+                  "event": "click",
+                  "action": "symbols_panel_select",
+                  "params": {
+                    "symbol_id": "sym.id"
+                  }
+                }
+              ],
               "children": [
+                {
+                  "id": "sym_preview",
+                  "type": "element_preview",
+                  "description": "24px square picture of the master, as the Layers row's lp_preview, with the instances inside the master drawn as what they refer to. Decoration: the name beside it names the row.\n",
+                  "style": {
+                    "size": 24
+                  },
+                  "bind": {
+                    "symbol": "sym.id"
+                  }
+                },
                 {
                   "id": "sym_name",
                   "type": "text",
@@ -24385,16 +24499,7 @@
                     "overflow": "hidden",
                     "text_overflow": "ellipsis",
                     "white_space": "nowrap"
-                  },
-                  "behavior": [
-                    {
-                      "event": "click",
-                      "action": "symbols_panel_select",
-                      "params": {
-                        "symbol_id": "sym.id"
-                      }
-                    }
-                  ]
+                  }
                 },
                 {
                   "id": "sym_usage",
@@ -24405,16 +24510,7 @@
                     "text_align": "right",
                     "font_size": 11,
                     "color": "{{theme.colors.text_dim}}"
-                  },
-                  "behavior": [
-                    {
-                      "event": "click",
-                      "action": "symbols_panel_select",
-                      "params": {
-                        "symbol_id": "sym.id"
-                      }
-                    }
-                  ]
+                  }
                 }
               ]
             }
@@ -24468,6 +24564,63 @@
                   {
                     "event": "click",
                     "action": "place_instance"
+                  }
+                ]
+              },
+              {
+                "id": "sym_redefine",
+                "type": "icon_button",
+                "icon": "symbol_redefine",
+                "summary": "Redefine Symbol",
+                "description": "Make the selected canvas element the new definition of the panel-selected master",
+                "style": {
+                  "size": 16
+                },
+                "bind": {
+                  "disabled": "not mem(panel.selected_symbol, active_document.redefinable_symbols)"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "redefine_symbol"
+                  }
+                ]
+              },
+              {
+                "id": "sym_duplicate",
+                "type": "icon_button",
+                "icon": "symbol_duplicate",
+                "summary": "Duplicate Symbol",
+                "description": "Add a copy of the panel-selected master",
+                "style": {
+                  "size": 16
+                },
+                "bind": {
+                  "disabled": "panel.selected_symbol == null"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "duplicate_symbol"
+                  }
+                ]
+              },
+              {
+                "id": "sym_detach",
+                "type": "icon_button",
+                "icon": "symbol_detach",
+                "summary": "Detach Instance",
+                "description": "Turn the selected instances into ordinary drawings that look the same",
+                "style": {
+                  "size": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selected_instances == 0"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "detach_instances"
                   }
                 ]
               },

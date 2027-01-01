@@ -361,11 +361,17 @@ ARTBOARDS_PRINT.md has the selection, the actions and the names. For the panel:
 
 ## The Symbols panel
 
-LIVE.md, *Symbols and masters*, has the operations. A row shows the name and the number of instances. A click selects the master; the choice goes by id.
+LIVE.md, *Symbols and masters*, has the operations. A row shows a picture of the master, its name and the number of instances. A click anywhere in the row selects the master; the choice goes by id.
+
+- **The picture** is that of a row in the Layers panel (CANVAS.md, *Thumbnails*), with two differences: an instance inside the master shows what it refers to, and a master that is hidden itself is shown, as its instances are. A master without extent has an empty square.
 
 - **New Symbol** needs exactly one selected element, wholly selected. The new master becomes the selected one in the panel, the instance stays selected on the canvas. It works on a layer too, and an instance then stands among the layers.
+- **Redefine Symbol** needs a selected master and exactly one selected element, wholly selected, that is no layer. The element becomes the master, and an instance of it stands in its place, so there the page looks the same. All other instances show the new drawing, with its middle where the middle of the old one was. The symbol keeps its name, and no name if it had none. It is disabled when the element shows the master itself, directly or through other instances: the symbol would have to contain itself.
+- **Duplicate Symbol** needs a selected master. The copy stands right after it, without instances, with the name as the panel showed it and `copy` after it: `Star copy`, `Symbol 2 copy`. The copy becomes the selected master.
+- **Detach Instance** needs at least one instance, wholly selected on the canvas, that shows something. Every such instance becomes an ordinary drawing that looks the same (LIVE.md, *Detaching*) and stays selected; other selected elements stay as they are. The master need not be selected in the panel.
 - **Place Instance** and **Delete Symbol** need a selected master. Delete asks first when there are instances; afterwards no master is selected.
-- Undo takes the master away again but leaves its id selected in the panel. Place Instance would then place an instance that shows nothing.
+- Each is one undo step. All are in the panel's menu, and as buttons at its foot.
+- Undo takes the master away again but leaves its id selected in the panel. Place Instance would then place an instance that shows nothing; Redefine, Duplicate and Delete do nothing.
 
 ## The Concepts panel
 

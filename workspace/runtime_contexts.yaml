@@ -37,6 +37,8 @@ runtime_contexts:
       selection_orphan_count: 0
       layers_panel_selection_orphan_count: 0
       symbol_usage: {}
+      redefinable_symbols: []
+      selected_instances: 0
       document_setup: {}
       print_preferences: {}
       artboards_count: 0
@@ -247,6 +249,19 @@ runtime_contexts:
           master in the store is present, so `symbol_usage[id] > 0` reads a
           number for any master that exists. Empty when there are no masters.
           delete_symbol_action asks before it empties an instance.
+      redefinable_symbols:
+        type: list
+        description: >
+          The ids of the masters that Redefine Symbol can give the selected
+          canvas element to, in the order of the document: every master the
+          element does not show itself, directly or through other instances.
+          Empty unless exactly one element, wholly selected and no layer, is
+          the canvas selection.
+      selected_instances:
+        type: int
+        description: >
+          How many wholly selected canvas elements are live references that
+          show something: what Detach Instance would detach.
       document_setup:
         type: object
         description: >

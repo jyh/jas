@@ -302,6 +302,8 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `any_layer_visible`, `any_layer_preview`, `any_layer_unlocked` | over the top-level layers, and groups that stand among them, which `top_level_layers` leaves out: one is not `invisible`, one is `preview`, one is not locked |
 | `element_tree` | every element, one row each, topmost first and each container before what it holds. A row has `path` (a plain **list** of numbers), `depth`, `id`, `name` (empty for none), `type`, `type_label`, `name_or_type`, `visibility`, `locked`, `is_container`, `element_selected` (it or a container of it is selected) and `ancestor_layer_color` (the colour of the nearest layer, for a layer its own; empty if that has none) |
 | `symbols` | the masters in the order of the document: `id`, `name` (or `Symbol N`, N its place from 1), `usage_count` |
+| `redefinable_symbols` | the ids of the masters that Redefine Symbol can give the selected element to (PANELS.md, *The Symbols panel*), in the order of the document; empty unless exactly one element that is no layer is selected whole |
+| `selected_instances` | how many wholly selected elements are references that show something |
 | `symbol_usage` | from a master's id to the number of its instances; an object without members if there are none |
 | `selected_concept` | when exactly one concept instance is selected: `concept_id`, `name`, `params` (`name`, `value`, and `min`, `max` where declared), `operations` (`id`, `label`, `description`), `violations` (`id`, `message`); else null |
 | `artboards` | in their order: `id`, `name`, `number` from 1, `x`, `y`, `width`, `height`, `fill`, the three marks, `video_ruler_pixel_aspect_ratio` |

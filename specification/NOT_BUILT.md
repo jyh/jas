@@ -78,7 +78,7 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 83 | Outline Stroke, the stroke as a shape of its own | none | `DASH_ALIGN.md` at the root |
 | 84 | The Boolean operations Outline and Trap | none | BOOLEAN.md |
 | 85 | Effects that stay live, such as a shadow | none | BOOLEAN.md, SCALE_TOOL.md |
-| 86 | **Symbols:** pictures of the masters, Redefine, Duplicate and Detach in the panel; a change to a part of one instance | a list of names; New, Place and Delete | `SYMBOLS.md` at the root |
+| 86 | **Symbols:** a change to a part of one instance | an instance shows its master whole, in its own paint or the master's | `SYMBOLS.md` at the root |
 
 ## Layers, artboards, pages and print
 
