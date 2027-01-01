@@ -291,6 +291,7 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            "layers_hidden_and_not_for_print",
             # Row 564. `kept_looks` has artboards, which this writer has never
             # written; its elements are in the survival matrix below.
             "kept_live",
@@ -339,6 +340,7 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            "layers_hidden_and_not_for_print",
             # Row 564: what a file keeps beyond shape and paint.
             "kept_looks", "kept_live",
         ]
@@ -383,6 +385,7 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            "layers_hidden_and_not_for_print",
             "kept_live", "kept_looks",
         ]
         for name in names:
@@ -811,6 +814,11 @@ class CrossLanguageTest(absltest.TestCase):
         # unparsable value (dropped, the layer kept). Mirrors Rust
         # `svg_parse_layer_color` and Swift `svgParseLayerColor`.
         _assert_svg_parse(self, "layer_color")
+
+    def test_svg_parse_layers_hidden_and_not_for_print(self):
+        """Layers with a closed eye and with ``jas:layer-print="false"``, one of
+        them with a colour as well, so that the session file has both slots."""
+        _assert_svg_parse(self, "layers_hidden_and_not_for_print")
 
     def test_svg_parse_symbols_basic(self):
         # The <defs> master (id="m1") imports into doc.symbols (NOT layers);

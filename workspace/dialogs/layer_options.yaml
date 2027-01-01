@@ -24,10 +24,9 @@ layer_options:
       If the current color does not match any preset, the dropdown
       displays "Custom." If a custom color matches a preset, the
       dropdown switches to that preset name.
-    - Row: empty (col-3) + Template checkbox (col-3, disabled) + Lock
-      checkbox (col-3)
+    - Row: empty (col-3) + Lock checkbox (col-3)
     - Row: empty (col-3) + Show checkbox (col-3) + Print checkbox
-      (col-3, disabled)
+      (col-3)
     - Row: empty (col-3) + Preview checkbox (col-3, disabled when Show
       unchecked) + Dim Images to checkbox with percentage input (col-3)
     - Bottom: Cancel button + OK button (right-aligned)
@@ -54,12 +53,12 @@ layer_options:
     color_preset:
       type: enum
       values: [light_blue, red, green, blue, yellow, magenta, cyan, light_gray, dark_green, custom]
-      default: light_blue
-      description: "Selected color preset, or 'custom' if no preset matches"
-    template:
-      type: bool
-      default: false
-      description: "Template flag (not implemented)"
+      # Worked out from the colour, so the list names the colour that is
+      # there also after the Color Picker has changed it. hex() because a
+      # colour never equals a text.
+      get: "if hex(color) == '4a90d9' then 'light_blue' else if hex(color) == 'd94a4a' then 'red' else if hex(color) == '4ad94a' then 'green' else if hex(color) == '4a4ad9' then 'blue' else if hex(color) == 'd9d94a' then 'yellow' else if hex(color) == 'd94ad9' then 'magenta' else if hex(color) == '4ad9d9' then 'cyan' else if hex(color) == 'b0b0b0' then 'light_gray' else if hex(color) == '2a7a2a' then 'dark_green' else 'custom'"
+      set: "fun p -> color <- if p == 'light_blue' then '#4a90d9' else if p == 'red' then '#d94a4a' else if p == 'green' then '#4ad94a' else if p == 'blue' then '#4a4ad9' else if p == 'yellow' then '#d9d94a' else if p == 'magenta' then '#d94ad9' else if p == 'cyan' then '#4ad9d9' else if p == 'light_gray' then '#b0b0b0' else if p == 'dark_green' then '#2a7a2a' else color"
+      description: "The preset that the colour is, or 'custom' when it is none"
     lock:
       type: bool
       default: false
@@ -75,7 +74,7 @@ layer_options:
     print:
       type: bool
       default: true
-      description: "Include in prints (not implemented)"
+      description: "Whether the layer is meant for paper (EXPORT.md, What is drawn)"
     dim_images:
       type: bool
       default: false
@@ -92,16 +91,14 @@ layer_options:
   # (found by expected_dialog, 2026-10-13). The colour IS stored on the
   # layer (STATUS-jas row 53(b)), and open_layer_options passes it;
   # with none passed (an open with no document) the declared default
-  # #4a90d9 is kept. color_preset is derived from it through hex()
-  # (a #rrggbb read from context is a COLOR, which never equals a
-  # string literal), 'custom' for a colour that is no preset.
+  # #4a90d9 is kept.
   init:
     name: "param.name"
     lock: "param.lock"
     show: "param.show"
     preview: "param.preview"
+    print: "param.print"
     color: "if param.color then param.color else '#4a90d9'"
-    color_preset: "if hex((if param.color then param.color else '#4a90d9')) == '4a90d9' then 'light_blue' else if hex((if param.color then param.color else '#4a90d9')) == 'd94a4a' then 'red' else if hex((if param.color then param.color else '#4a90d9')) == '4ad94a' then 'green' else if hex((if param.color then param.color else '#4a90d9')) == '4a4ad9' then 'blue' else if hex((if param.color then param.color else '#4a90d9')) == 'd9d94a' then 'yellow' else if hex((if param.color then param.color else '#4a90d9')) == 'd94ad9' then 'magenta' else if hex((if param.color then param.color else '#4a90d9')) == '4ad9d9' then 'cyan' else if hex((if param.color then param.color else '#4a90d9')) == 'b0b0b0' then 'light_gray' else if hex((if param.color then param.color else '#4a90d9')) == '2a7a2a' then 'dark_green' else 'custom'"
   content:
     type: container
     layout: column
@@ -148,19 +145,9 @@ layer_options:
                   - { label: "Cyan",        value: cyan }
                   - { label: "Light Gray",  value: light_gray }
                   - { label: "Dark Green",  value: dark_green }
-                  - { label: "Custom",      value: custom }
+                  - { label: "Custom",      value: custom, disabled: true }
                 bind:
                   value: "dialog.color_preset"
-                behavior:
-                  - event: change
-                    description: >
-                      When a preset is selected, update dialog.color to
-                      the preset's hex value. The "Custom" option is
-                      display-only and cannot be selected by the user;
-                      it appears automatically when the swatch color
-                      does not match any preset.
-                    effects:
-                      - set: { dialog.color: "if dialog.color_preset == 'light_blue' then '#4a90d9' else if dialog.color_preset == 'red' then '#d94a4a' else if dialog.color_preset == 'green' then '#4ad94a' else if dialog.color_preset == 'blue' then '#4a4ad9' else if dialog.color_preset == 'yellow' then '#d9d94a' else if dialog.color_preset == 'magenta' then '#d94ad9' else if dialog.color_preset == 'cyan' then '#4ad9d9' else if dialog.color_preset == 'light_gray' then '#b0b0b0' else if dialog.color_preset == 'dark_green' then '#2a7a2a' else dialog.color" }
           - type: col
             col: 3
             children:
@@ -176,21 +163,12 @@ layer_options:
                     action: open_color_picker
                     params: { target: '"dialog.color"', color: "dialog.color" }
 
-      # Template + Lock
+      # Lock
       - type: row
         children:
           - type: col
             col: 3
             children: []
-          - type: col
-            col: 3
-            children:
-              - id: lo_template
-                type: toggle
-                label: "Template"
-                bind:
-                  checked: "dialog.template"
-                  disabled: "true"
           - type: col
             col: 3
             children:
@@ -222,7 +200,6 @@ layer_options:
                 label: "Print"
                 bind:
                   checked: "dialog.print"
-                  disabled: "true"
 
       # Preview (alone on its own row so it lines up with the Show /
       # Print row above)
@@ -294,4 +271,5 @@ layer_options:
               lock: "dialog.lock"
               show: "dialog.show"
               preview: "dialog.preview"
+              print: "dialog.print"
               color: "dialog.color"

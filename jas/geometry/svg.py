@@ -236,6 +236,12 @@ def _layer_color_attr(color: str | None) -> str:
     return f' jas:layer-color="{_escape_xml(color)}"' if color is not None else ""
 
 
+def _layer_attrs(layer: Layer) -> str:
+    """What a layer alone has: its colour, and ``jas:layer-print`` when it is
+    not meant for paper. Mirrors Rust's ``layer_attrs``."""
+    return _layer_color_attr(layer.color) + ("" if layer.prints else ' jas:layer-print="false"')
+
+
 # An attribute value is double-quoted, so double quotes must be escaped too.
 # Carriage returns must be written as `&#13;`, because XML 1.0 §2.11 normalizes
 # raw CR / CRLF to LF on read.
@@ -1228,7 +1234,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case Layer(children=children, name=name, opacity=opacity,
                    transform=transform, id=eid):
             label = f' inkscape:label="{_escape_xml(name)}"' if name else ""
-            lines = [f'{indent}<g inkscape:groupmode="layer"{label}{_opacity_attr(opacity)}{_transform_attr(transform)}{_id_lock_attrs(eid, elem.locked)}{_container_blend_attrs(elem.isolated_blending, elem.knockout_group)}{_layer_color_attr(elem.color)}>']
+            lines = [f'{indent}<g inkscape:groupmode="layer"{label}{_opacity_attr(opacity)}{_transform_attr(transform)}{_id_lock_attrs(eid, elem.locked)}{_container_blend_attrs(elem.isolated_blending, elem.knockout_group)}{_layer_attrs(elem)}>']
             for child in children:
                 lines.append(_element_svg(child, indent + "  "))
             lines.append(f'{indent}</g>')
@@ -5349,7 +5355,8 @@ def _parse_element_body_with_obb(
         return (Layer(children=tuple(children), name=label or "",
                       opacity=opacity, transform=transform, id=eid,
                       locked=locked, isolated_blending=iso, knockout_group=ko,
-                      color=normalize_layer_color(_jas_get(node, "layer-color"))),
+                      color=normalize_layer_color(_jas_get(node, "layer-color")),
+                      prints=_jas_get(node, "layer-print") != "false"),
                 own_obb)
     return (Group(children=tuple(children),
                   opacity=opacity, transform=transform,

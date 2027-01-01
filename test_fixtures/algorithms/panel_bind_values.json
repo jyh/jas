@@ -4230,6 +4230,26 @@
         "key": "bind.type_filter",
         "type": "list",
         "value": "[path,text]"
+      },
+      {
+        "path": [
+          4,
+          2
+        ],
+        "id": "lp_new_group_btn",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          4,
+          3
+        ],
+        "id": "lp_delete_btn",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       }
     ]
   },
@@ -4495,7 +4515,7 @@
         "path": [
           3,
           0,
-          1
+          0
         ],
         "id": "lp_eye",
         "key": "bind.icon",
@@ -4506,7 +4526,7 @@
         "path": [
           3,
           0,
-          2
+          1
         ],
         "id": "lp_lock",
         "key": "bind.icon",
@@ -4647,7 +4667,7 @@
         "path": [
           3,
           1,
-          1
+          0
         ],
         "id": "lp_eye",
         "key": "bind.icon",
@@ -4658,7 +4678,7 @@
         "path": [
           3,
           1,
-          2
+          1
         ],
         "id": "lp_lock",
         "key": "bind.icon",
@@ -4799,7 +4819,7 @@
         "path": [
           3,
           2,
-          1
+          0
         ],
         "id": "lp_eye",
         "key": "bind.icon",
@@ -4810,7 +4830,7 @@
         "path": [
           3,
           2,
-          2
+          1
         ],
         "id": "lp_lock",
         "key": "bind.icon",
@@ -4951,7 +4971,7 @@
         "path": [
           3,
           3,
-          1
+          0
         ],
         "id": "lp_eye",
         "key": "bind.icon",
@@ -4962,7 +4982,7 @@
         "path": [
           3,
           3,
-          2
+          1
         ],
         "id": "lp_lock",
         "key": "bind.icon",
@@ -5103,7 +5123,7 @@
         "path": [
           3,
           4,
-          1
+          0
         ],
         "id": "lp_eye",
         "key": "bind.icon",
@@ -5114,7 +5134,7 @@
         "path": [
           3,
           4,
-          2
+          1
         ],
         "id": "lp_lock",
         "key": "bind.icon",
@@ -5230,6 +5250,26 @@
         "key": "bind.border",
         "type": "string",
         "value": "1px solid "
+      },
+      {
+        "path": [
+          4,
+          2
+        ],
+        "id": "lp_new_group_btn",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          4,
+          3
+        ],
+        "id": "lp_delete_btn",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       }
     ]
   },

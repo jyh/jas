@@ -450,7 +450,7 @@ class BinaryKeepsEveryFieldTest(absltest.TestCase):
             stroke_brush_overrides='{"angle":30}',
             # the containers
             children=(kid,), isolated_blending=True, knockout_group=True,
-            color="#4a90d9",
+            color="#4a90d9", prints=False,
             # a text
             content="hi", tspans=(Tspan(**words),), start_offset=9.0,
             font_family="Arial", font_size=12.0, font_weight="bold",

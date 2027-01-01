@@ -2553,13 +2553,19 @@
       ]
     },
     "delete_layer_orphan_confirm_ok": {
-      "description": "Confirm the reference-aware Layers-panel delete (warn-then-orphan) from the delete_layer_orphan_confirm dialog. The panel delete entry points open this dialog only when deleting the panel selection would orphan one or more live instances; clicking Delete here commits that delete.\nThis is a DISTINCT action id from delete_layer_selection, whose own effects ask first, so confirming does not ask again (no recursion). The effects are delete_layer_selection's delete branch (snapshot, then delete each panel-selected path in reverse order, then clear the panel selection) PLUS close the dialog. The panel selection is preserved across opening the dialog (opening it does not clear layers_panel_selection), so this operates on exactly the elements the user was about to delete. Cancel uses dismiss_dialog (no snapshot, no delete).\n",
+      "description": "Confirm the reference-aware Layers-panel delete (warn-then-orphan) from the delete_layer_orphan_confirm dialog. The panel delete entry points open this dialog only when deleting the panel selection would orphan one or more live instances; clicking Delete here commits that delete.\nThis is a DISTINCT action id from delete_layer_selection, whose own effects ask first, so confirming does not ask again (no recursion). The effects are delete_layer_selection's delete branch (snapshot, then delete each panel-selected path in reverse order, then clear the panel selection) PLUS close the dialog. The panel selection is preserved across opening the dialog (opening it does not clear layers_panel_selection), so this operates on exactly the elements the user was about to delete. Cancel uses dismiss_dialog (no snapshot, no delete). With hidden_layers true it is Delete Hidden Layers that has asked, and its layers go; the panel selection then keeps the rows that are left.\n",
       "category": "dialog",
+      "params": {
+        "hidden_layers": {
+          "type": "bool",
+          "default": false
+        }
+      },
       "effects": [
         "snapshot",
         {
           "foreach": {
-            "source": "reverse(active_document.layers_panel_selection_in_order)",
+            "source": "reverse(if param.hidden_layers == true then active_document.hidden_layers else active_document.layers_panel_selection_in_order)",
             "as": "p"
           },
           "do": [
@@ -2569,12 +2575,57 @@
           ]
         },
         {
-          "set_panel_state": {
-            "key": "layers_panel_selection",
-            "value": "[]"
+          "if": {
+            "condition": "param.hidden_layers != true",
+            "then": [
+              {
+                "set_panel_state": {
+                  "key": "layers_panel_selection",
+                  "value": "[]"
+                }
+              }
+            ]
           }
         },
         "close_dialog"
+      ]
+    },
+    "delete_hidden_layers": {
+      "description": "Delete every layer whose own visibility is invisible, at any depth, with all it holds, as one undo step (active_document.hidden_layers, walked backwards so that no layer still to go has moved). It does not go by the panel selection, which keeps the rows that are left. Hidden groups and other hidden elements stay. When a live instance would lose its original (active_document.hidden_layers_orphan_count) nothing is deleted yet and delete_layer_orphan_confirm asks, as for delete_layer_selection; its Delete then deletes these.\n",
+      "category": "layers",
+      "tier": 3,
+      "enabled_when": "active_document.hidden_layers.length > 0 and filter(active_document.hidden_layers, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length",
+      "effects": [
+        {
+          "if": {
+            "condition": "active_document.hidden_layers_orphan_count > 0",
+            "then": [
+              {
+                "open_dialog": {
+                  "id": "delete_layer_orphan_confirm",
+                  "params": {
+                    "count": "active_document.hidden_layers_orphan_count",
+                    "hidden_layers": "true"
+                  }
+                }
+              }
+            ],
+            "else": [
+              "snapshot",
+              {
+                "foreach": {
+                  "source": "reverse(active_document.hidden_layers)",
+                  "as": "p"
+                },
+                "do": [
+                  {
+                    "doc.delete_at": "p"
+                  }
+                ]
+              }
+            ]
+          }
+        }
       ]
     },
     "duplicate_layer_selection": {
@@ -3503,6 +3554,7 @@
               "lock": "if layer_elem != null then layer_elem.common.locked else false",
               "show": "layer_elem == null or layer_elem.common.visibility != 'invisible'",
               "preview": "layer_elem == null or layer_elem.common.visibility == 'preview'",
+              "print": "layer_elem == null or layer_elem.print",
               "color": "if layer_elem != null\n  then (if layer_elem.color then layer_elem.color else '#4a90d9')\n  else ['#4a90d9', '#d94a4a', '#4ad94a', '#4a4ad9', '#d9d94a', '#d94ad9', '#4ad9d9', '#b0b0b0', '#2a7a2a'][mod(active_document.top_level_layers.length, 9)]\n"
             }
           }
@@ -3533,10 +3585,20 @@
         },
         "preview": {
           "type": "bool"
+        },
+        "print": {
+          "type": "bool",
+          "default": true,
+          "description": "Whether the layer is meant for paper; true when it is not passed."
         }
       },
       "effects": [
         "snapshot",
+        {
+          "let": {
+            "target_print": "param.print != false"
+          }
+        },
         {
           "let": {
             "target_visibility": "if not param.show then 'invisible' else if param.preview then 'preview' else 'outline'\n"
@@ -3552,7 +3614,8 @@
                   "fields": {
                     "name": "param.name",
                     "common.locked": "param.lock",
-                    "common.visibility": "target_visibility"
+                    "common.visibility": "target_visibility",
+                    "print": "target_print"
                   }
                 }
               },
@@ -3596,7 +3659,8 @@
                   "path": "path(insert_index)",
                   "fields": {
                     "common.locked": "param.lock",
-                    "common.visibility": "target_visibility"
+                    "common.visibility": "target_visibility",
+                    "print": "target_print"
                   }
                 }
               },
@@ -8762,6 +8826,14 @@
       "viewbox": "0 0 16 16",
       "svg": "<rect x=\"2\" y=\"4\" width=\"12\" height=\"8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"miter\"/>\n"
     },
+    "layer_new": {
+      "viewbox": "0 0 16 16",
+      "svg": "<path d=\"M6.5,2 L11,4.5 L6.5,7 L2,4.5 Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <path d=\"M2,8 L6.5,10.5 L8.5,9.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9\" y1=\"12\" x2=\"15\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n"
+    },
+    "group_new": {
+      "viewbox": "0 0 16 16",
+      "svg": "<path d=\"M2,4 L2,2 L4,2 M9,2 L11,2 L11,4 M4,11 L2,11 L2,9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <rect x=\"4.5\" y=\"4.5\" width=\"4\" height=\"4\" fill=\"currentColor\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9\" y1=\"12\" x2=\"15\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n"
+    },
     "trash": {
       "viewbox": "0 0 16 16",
       "svg": "<line x1=\"2\" y1=\"4\" x2=\"14\" y2=\"4\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/> <line x1=\"6\" y1=\"2\" x2=\"10\" y2=\"2\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/> <path d=\"M4,4 L4.5,13 L11.5,13 L12,4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <line x1=\"7\" y1=\"7\" x2=\"7\" y2=\"11\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/> <line x1=\"9\" y1=\"7\" x2=\"9\" y2=\"11\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"/>\n"
@@ -10743,6 +10815,8 @@
         "layers_panel_selection_showing": [],
         "layers_panel_selection_in_order": [],
         "layers_panel_selection_outermost": [],
+        "hidden_layers": [],
+        "hidden_layers_orphan_count": 0,
         "layers_panel_selection_is_container": false,
         "layers_panel_selection_has_group": false,
         "layers_panel_selection_groupable": false,
@@ -10837,6 +10911,14 @@
         "layers_panel_selection_outermost": {
           "type": "list",
           "description": "The same rows in document order, without those that stand in another of them: what a command acts on that takes a container with all it holds, so that nothing is done twice.\n"
+        },
+        "hidden_layers": {
+          "type": "list",
+          "description": "The layers whose own visibility is invisible, at any depth, as paths in document order, without those that stand in another of them: what Delete Hidden Layers deletes. The panel selection does not matter.\n"
+        },
+        "hidden_layers_orphan_count": {
+          "type": "number",
+          "description": "How many live instances would lose their original if the hidden_layers were deleted"
         },
         "layers_panel_selection_is_container": {
           "type": "bool",
@@ -18690,6 +18772,35 @@
           "enabled_when": "active_document.layers_panel_selection_groupable",
           "description": "Wrap the panel-selected elements in a new group"
         },
+        {
+          "label": "Duplicate",
+          "action": "duplicate_layer_selection",
+          "enabled_when": "active_document.layers_panel_selection_count > 0",
+          "description": "Put a copy of each panel-selected element directly above it"
+        },
+        {
+          "label": "Delete Selection",
+          "action": "delete_layer_selection",
+          "enabled_when": "active_document.layers_panel_selection_count > 0 and filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length",
+          "description": "Delete the panel-selected elements with all they hold"
+        },
+        {
+          "label": "Delete Hidden Layers",
+          "action": "delete_hidden_layers",
+          "enabled_when": "active_document.hidden_layers.length > 0 and filter(active_document.hidden_layers, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length",
+          "description": "Delete every layer that is hidden, with all it holds"
+        },
+        "separator",
+        {
+          "label": "Options for Layer...",
+          "action": "open_layer_options",
+          "params": {
+            "mode": "edit",
+            "layer_id": "let ls = filter(active_document.element_tree, fun r -> r.type == 'layer' and mem(as_path(r.path), active_document.layers_panel_selection_in_order)) in '' + as_path(ls[0].path)"
+          },
+          "enabled_when": "any(tree_rows_at(active_document.element_tree, active_document.layers_panel_selection_in_order), fun r -> r.type == 'layer')",
+          "description": "Open the Layer Options dialog for the topmost selected layer"
+        },
         "separator",
         {
           "label": "{{if active_document.any_layer_visible then 'Hide All Layers' else 'Show All Layers'}}",
@@ -19081,12 +19192,6 @@
               ],
               "children": [
                 {
-                  "type": "spacer",
-                  "style": {
-                    "width": "{{node.depth * 16}}"
-                  }
-                },
-                {
                   "id": "lp_eye",
                   "type": "icon_button",
                   "bind": {
@@ -19134,6 +19239,12 @@
                       }
                     }
                   ]
+                },
+                {
+                  "type": "spacer",
+                  "style": {
+                    "width": "{{node.depth * 16}}"
+                  }
                 },
                 {
                   "id": "lp_twirl",
@@ -19352,6 +19463,75 @@
               {
                 "key": "Escape",
                 "action": "{{if panel.renaming_element != null then 'cancel_rename' else 'exit_isolation_mode'}}"
+              }
+            ]
+          },
+          {
+            "id": "lp_buttons",
+            "type": "container",
+            "layout": "row",
+            "style": {
+              "padding": "2 6",
+              "gap": 6,
+              "alignment": "center"
+            },
+            "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
+              {
+                "id": "lp_new_layer_btn",
+                "type": "icon_button",
+                "icon": "layer_new",
+                "summary": "New Layer",
+                "style": {
+                  "size": 18
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "new_layer"
+                  }
+                ]
+              },
+              {
+                "id": "lp_new_group_btn",
+                "type": "icon_button",
+                "icon": "group_new",
+                "summary": "New Group",
+                "style": {
+                  "size": 18
+                },
+                "bind": {
+                  "disabled": "not active_document.layers_panel_selection_groupable"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "new_group"
+                  }
+                ]
+              },
+              {
+                "id": "lp_delete_btn",
+                "type": "icon_button",
+                "icon": "trash",
+                "summary": "Delete Selection",
+                "style": {
+                  "size": 18
+                },
+                "bind": {
+                  "disabled": "not (active_document.layers_panel_selection_count > 0 and filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length)"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "delete_layer_selection"
+                  }
+                ]
               }
             ]
           }
@@ -34749,6 +34929,10 @@
       "params": {
         "count": {
           "type": "number"
+        },
+        "hidden_layers": {
+          "type": "bool",
+          "default": false
         }
       },
       "content": {
@@ -34788,7 +34972,10 @@
                 "type": "button",
                 "label": "Delete",
                 "variant": "primary",
-                "action": "delete_layer_orphan_confirm_ok"
+                "action": "delete_layer_orphan_confirm_ok",
+                "params": {
+                  "hidden_layers": "param.hidden_layers"
+                }
               }
             ]
           }
@@ -36163,7 +36350,7 @@
     },
     "layer_options": {
       "summary": "Layer Options",
-      "description": "Modal dialog for editing or creating a layer. Supports two modes, determined by the param.mode parameter:\nEdit mode (param.mode == \"edit\"): Opened by double-clicking a layer row's options area or choosing \"Options for Layer...\" from the panel menu or context menu. All fields are populated from the layer's current properties. OK updates the layer in place.\nCreate mode (param.mode == \"create\"): Opened by choosing \"New Layer...\" from the panel menu. Name defaults to \"Layer N\" (skipping numbers already in use). Color defaults to the next color in the nine-color preset cycle. OK creates a new layer inserted above the topmost panel-selected layer, or at the top of the stack if nothing is panel-selected.\nLayout (top to bottom): - Name: label (col-3) + text input (col-9) - Color: label (col-3) + dropdown of 9 preset colors plus \"Custom\"\n  display-only label (col-6) + color swatch that opens Color Picker\n  (col-3). When a preset is selected, the swatch updates to match.\n  If the current color does not match any preset, the dropdown\n  displays \"Custom.\" If a custom color matches a preset, the\n  dropdown switches to that preset name.\n- Row: empty (col-3) + Template checkbox (col-3, disabled) + Lock\n  checkbox (col-3)\n- Row: empty (col-3) + Show checkbox (col-3) + Print checkbox\n  (col-3, disabled)\n- Row: empty (col-3) + Preview checkbox (col-3, disabled when Show\n  unchecked) + Dim Images to checkbox with percentage input (col-3)\n- Bottom: Cancel button + OK button (right-aligned)\nVisibility mapping: The Show and Preview checkboxes map to the three-state visibility model: - Show unchecked -> invisible (Preview is disabled) - Show checked + Preview checked -> preview - Show checked + Preview unchecked -> outline\n",
+      "description": "Modal dialog for editing or creating a layer. Supports two modes, determined by the param.mode parameter:\nEdit mode (param.mode == \"edit\"): Opened by double-clicking a layer row's options area or choosing \"Options for Layer...\" from the panel menu or context menu. All fields are populated from the layer's current properties. OK updates the layer in place.\nCreate mode (param.mode == \"create\"): Opened by choosing \"New Layer...\" from the panel menu. Name defaults to \"Layer N\" (skipping numbers already in use). Color defaults to the next color in the nine-color preset cycle. OK creates a new layer inserted above the topmost panel-selected layer, or at the top of the stack if nothing is panel-selected.\nLayout (top to bottom): - Name: label (col-3) + text input (col-9) - Color: label (col-3) + dropdown of 9 preset colors plus \"Custom\"\n  display-only label (col-6) + color swatch that opens Color Picker\n  (col-3). When a preset is selected, the swatch updates to match.\n  If the current color does not match any preset, the dropdown\n  displays \"Custom.\" If a custom color matches a preset, the\n  dropdown switches to that preset name.\n- Row: empty (col-3) + Lock checkbox (col-3) - Row: empty (col-3) + Show checkbox (col-3) + Print checkbox\n  (col-3)\n- Row: empty (col-3) + Preview checkbox (col-3, disabled when Show\n  unchecked) + Dim Images to checkbox with percentage input (col-3)\n- Bottom: Cancel button + OK button (right-aligned)\nVisibility mapping: The Show and Preview checkboxes map to the three-state visibility model: - Show unchecked -> invisible (Preview is disabled) - Show checked + Preview checked -> preview - Show checked + Preview unchecked -> outline\n",
       "modal": true,
       "width": 340,
       "params": {
@@ -36204,13 +36391,9 @@
             "dark_green",
             "custom"
           ],
-          "default": "light_blue",
-          "description": "Selected color preset, or 'custom' if no preset matches"
-        },
-        "template": {
-          "type": "bool",
-          "default": false,
-          "description": "Template flag (not implemented)"
+          "get": "if hex(color) == '4a90d9' then 'light_blue' else if hex(color) == 'd94a4a' then 'red' else if hex(color) == '4ad94a' then 'green' else if hex(color) == '4a4ad9' then 'blue' else if hex(color) == 'd9d94a' then 'yellow' else if hex(color) == 'd94ad9' then 'magenta' else if hex(color) == '4ad9d9' then 'cyan' else if hex(color) == 'b0b0b0' then 'light_gray' else if hex(color) == '2a7a2a' then 'dark_green' else 'custom'",
+          "set": "fun p -> color <- if p == 'light_blue' then '#4a90d9' else if p == 'red' then '#d94a4a' else if p == 'green' then '#4ad94a' else if p == 'blue' then '#4a4ad9' else if p == 'yellow' then '#d9d94a' else if p == 'magenta' then '#d94ad9' else if p == 'cyan' then '#4ad9d9' else if p == 'light_gray' then '#b0b0b0' else if p == 'dark_green' then '#2a7a2a' else color",
+          "description": "The preset that the colour is, or 'custom' when it is none"
         },
         "lock": {
           "type": "bool",
@@ -36230,7 +36413,7 @@
         "print": {
           "type": "bool",
           "default": true,
-          "description": "Include in prints (not implemented)"
+          "description": "Whether the layer is meant for paper (EXPORT.md, What is drawn)"
         },
         "dim_images": {
           "type": "bool",
@@ -36250,8 +36433,8 @@
         "lock": "param.lock",
         "show": "param.show",
         "preview": "param.preview",
-        "color": "if param.color then param.color else '#4a90d9'",
-        "color_preset": "if hex((if param.color then param.color else '#4a90d9')) == '4a90d9' then 'light_blue' else if hex((if param.color then param.color else '#4a90d9')) == 'd94a4a' then 'red' else if hex((if param.color then param.color else '#4a90d9')) == '4ad94a' then 'green' else if hex((if param.color then param.color else '#4a90d9')) == '4a4ad9' then 'blue' else if hex((if param.color then param.color else '#4a90d9')) == 'd9d94a' then 'yellow' else if hex((if param.color then param.color else '#4a90d9')) == 'd94ad9' then 'magenta' else if hex((if param.color then param.color else '#4a90d9')) == '4ad9d9' then 'cyan' else if hex((if param.color then param.color else '#4a90d9')) == 'b0b0b0' then 'light_gray' else if hex((if param.color then param.color else '#4a90d9')) == '2a7a2a' then 'dark_green' else 'custom'"
+        "print": "param.print",
+        "color": "if param.color then param.color else '#4a90d9'"
       },
       "content": {
         "type": "container",
@@ -36357,25 +36540,13 @@
                       },
                       {
                         "label": "Custom",
-                        "value": "custom"
+                        "value": "custom",
+                        "disabled": true
                       }
                     ],
                     "bind": {
                       "value": "dialog.color_preset"
-                    },
-                    "behavior": [
-                      {
-                        "event": "change",
-                        "description": "When a preset is selected, update dialog.color to the preset's hex value. The \"Custom\" option is display-only and cannot be selected by the user; it appears automatically when the swatch color does not match any preset.\n",
-                        "effects": [
-                          {
-                            "set": {
-                              "dialog.color": "if dialog.color_preset == 'light_blue' then '#4a90d9' else if dialog.color_preset == 'red' then '#d94a4a' else if dialog.color_preset == 'green' then '#4ad94a' else if dialog.color_preset == 'blue' then '#4a4ad9' else if dialog.color_preset == 'yellow' then '#d9d94a' else if dialog.color_preset == 'magenta' then '#d94ad9' else if dialog.color_preset == 'cyan' then '#4ad9d9' else if dialog.color_preset == 'light_gray' then '#b0b0b0' else if dialog.color_preset == 'dark_green' then '#2a7a2a' else dialog.color"
-                            }
-                          }
-                        ]
-                      }
-                    ]
+                    }
                   }
                 ]
               },
@@ -36416,21 +36587,6 @@
                 "type": "col",
                 "col": 3,
                 "children": []
-              },
-              {
-                "type": "col",
-                "col": 3,
-                "children": [
-                  {
-                    "id": "lo_template",
-                    "type": "toggle",
-                    "label": "Template",
-                    "bind": {
-                      "checked": "dialog.template",
-                      "disabled": "true"
-                    }
-                  }
-                ]
               },
               {
                 "type": "col",
@@ -36479,8 +36635,7 @@
                     "type": "toggle",
                     "label": "Print",
                     "bind": {
-                      "checked": "dialog.print",
-                      "disabled": "true"
+                      "checked": "dialog.print"
                     }
                   }
                 ]
@@ -36601,6 +36756,7 @@
                   "lock": "dialog.lock",
                   "show": "dialog.show",
                   "preview": "dialog.preview",
+                  "print": "dialog.print",
                   "color": "dialog.color"
                 }
               }

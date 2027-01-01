@@ -16,32 +16,11 @@ pub fn menu_items() -> Vec<PanelMenuItem> {
     super::panel_menu::menu_items_from_yaml("layers_panel_content")
 }
 
-/// Dispatch a menu command for the Layers panel.
+/// Run a menu row the generic way: its YAML action, with its params, in this
+/// panel's scope. No list of commands stands here: a row that is in the menu
+/// and not in such a list does nothing.
 pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) -> Vec<serde_json::Value> {
-    match cmd {
-        "close_panel" => crate::workspace::layout_apply::layout_apply(
-            &mut state.workspace_layout,
-            &crate::workspace::layout_apply::op_close_panel(addr),
-        ),
-        // Forward Layers-panel hamburger-menu commands to the YAML
-        // actions catalog (workspace/actions.yaml). The actions
-        // exist there but the dispatch path used to stub them out
-        // with an eprintln, so clicking "New Layer" did nothing.
-        "new_layer"
-        | "new_group"
-        | "toggle_all_layers_visibility"
-        | "toggle_all_layers_outline"
-        | "toggle_all_layers_lock"
-        | "enter_isolation_mode"
-        | "exit_isolation_mode"
-        | "flatten_artwork"
-        | "collect_in_new_layer" => {
-            let params = serde_json::Map::new();
-            return crate::interpreter::renderer::dispatch_action(cmd, &params, state);
-        }
-        _ => {}
-    }
-    Vec::new()
+    super::panel_menu::dispatch_yaml_menu("layers_panel_content", cmd, addr, state)
 }
 
 #[cfg(test)]

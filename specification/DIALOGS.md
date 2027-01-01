@@ -123,7 +123,7 @@ Both follow the pointer while the button is held.
 
 The action `open_layer_options` opens it with `mode` and `layer_id`, a tree path as text or null.
 
-- **`create`**: empty name, unlocked, shown, preview. The colour is one of the nine presets in the order of the list, by the number of top layers modulo 9, counted from 0. In a document with one layer that is the second, red `#d94a4a`.
+- **`create`**: empty name, unlocked, shown, printed, preview. The colour is one of the nine presets in the order of the list, by the number of top layers modulo 9, counted from 0. In a document with one layer that is the second, red `#d94a4a`.
 - **`edit`**: the values of the layer. No name shows as empty, no colour as `#4a90d9`. Show is off when it is hidden, Preview when it is shown as outline.
 
 | Preset | Colour | Preset | Colour | Preset | Colour |
@@ -132,11 +132,11 @@ The action `open_layer_options` opens it with `mode` and `layer_id`, a tree path
 | `red` | `#d94a4a` | `yellow` | `#d9d94a` | `light_gray` | `#b0b0b0` |
 | `green` | `#4ad94a` | `magenta` | `#d94ad9` | `dark_green` | `#2a7a2a` |
 
-A colour that is none of these opens as `custom`. Picking a preset sets the colour; picking `custom` keeps it. Changing the colour with the picker leaves the name of the preset standing.
+The list always names the colour that is there: the preset, or `custom` for a colour that is none of these, also after the picker has changed it. Picking a preset sets the colour. `custom` cannot be picked.
 
-Preview is greyed out while Show is off. Template and Print are always greyed out. Dim Images and its percentage can be set and are kept nowhere.
+Preview is greyed out while Show is off. **Print** says whether the layer is meant for paper (EXPORT.md, *What is drawn*). For a drawing to trace over that should not be printed, Print off and Lock do the work. Dim Images and its percentage can be set and are kept nowhere.
 
-**OK** in `create` puts a new, empty layer at `active_document.new_layer_insert_index` (LAYERS.md); in `edit` it writes the same to the layer, wherever that stands. It writes name, lock, colour, and visibility: `invisible` without Show, `preview` with Show and Preview, `outline` with Show alone. The name is stored as typed, blanks and the empty text too. One undo step. The new layer does not become the selected one.
+**OK** in `create` puts a new, empty layer at `active_document.new_layer_insert_index` (LAYERS.md); in `edit` it writes the same to the layer, wherever that stands. It writes name, lock, print, colour, and visibility: `invisible` without Show, `preview` with Show and Preview, `outline` with Show alone. The name is stored as typed, blanks and the empty text too. One undo step. The new layer does not become the selected one.
 
 ## Swatch Options
 
@@ -210,6 +210,6 @@ They open by a double click on the slot of the tool in use (TOOLS.md). OK stores
 
 - **Brush Options** says that `instance_edit` lies over the element's own values; it starts from the brush alone.
 - **Swatch Options** has a Preview tick; it changes nothing.
-- **Layer Options** offers Template, Print and Dim Images; no layer keeps them.
+- **Layer Options** offers Dim Images; no layer keeps it.
 - **Save Appearance As** says that it saves; it does not.
 - `save_swatch_library_confirm` closes the dialog twice in its effects; the second has nothing to close.

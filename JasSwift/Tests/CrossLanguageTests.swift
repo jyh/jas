@@ -105,6 +105,7 @@ private func assertSvgRoundtrip(_ name: String) {
         "line_width_profile",
         // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
         "layer_color",
+        "layers_hidden_and_not_for_print",
         // G1: paint arriving by CSS class re-exports as attributes and reads
         // back to the same document. Mirrors the Rust registration.
         "css_class_paint", "css_class_paint_inlined",
@@ -377,6 +378,7 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 /// value (dropped, the layer kept). Mirrors Rust `svg_parse_layer_color` and
 /// the reference's `test_svg_parse_layer_color`.
 @Test func svgParseLayerColor() { assertSvgParse("layer_color") }
+@Test func svgParseLayersHiddenAndNotForPrint() { assertSvgParse("layers_hidden_and_not_for_print") }
 /// Unique-id invariant on import (REFERENCE_GRAPH.md §2.5): two rects share
 /// id="dup"; after dedupe the first keeps it and the second has no id.
 @Test func svgParseDupIdImport() { assertSvgParse("dup_id_import") }
@@ -579,6 +581,7 @@ private func assertJsonRoundtrip(_ name: String) {
         "line_width_profile",
         // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
         "layer_color",
+        "layers_hidden_and_not_for_print",
         // Row 564: what a file keeps beyond shape and paint.
         "kept_looks", "kept_live",
     ]
@@ -635,6 +638,7 @@ private func readFixtureData(_ path: String) -> Data {
         "line_width_profile",
         // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
         "layer_color",
+        "layers_hidden_and_not_for_print",
         // Row 564, and 565: `kept_looks` has artboards and their options.
         "kept_looks", "kept_live",
     ]

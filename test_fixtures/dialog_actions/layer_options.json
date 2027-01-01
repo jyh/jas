@@ -164,5 +164,234 @@
     "expected_dialog": null,
     "expected_json": "layer_options_edit_ok_on_a_colourless_layer_writes_the_default_expected.json",
     "expected_can_undo": true
+  },
+  {
+    "name": "layer_options_edit_opens_with_the_print_switch_and_custom_for_a_colour_that_is_no_preset",
+    "setup_svg": "layers_hidden_and_not_for_print.svg",
+    "note": "The layer Notes is not for print: Print stands off. Its colour is the default one.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "1"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "layer_options",
+      "state": {
+        "name": "Notes",
+        "print": false,
+        "color_preset": "light_blue"
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "layer_options_the_preset_follows_the_colour",
+    "setup_svg": "layer_color.svg",
+    "note": "The layer Upper has #ff8000, which is no preset, so the list reads Custom. A pick writes the colour.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "layer_options",
+      "state": {
+        "color": "#ff8000",
+        "color_preset": "custom",
+        "print": true
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "layer_options_a_pick_of_a_preset_writes_the_colour",
+    "setup_svg": "layer_color.svg",
+    "note": "From Custom to Yellow: the colour is that preset's, and the list reads it.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "lo_color_preset"
+          },
+          "event": "change",
+          "value": "yellow"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "layer_options",
+      "state": {
+        "color": "#d9d94a",
+        "color_preset": "yellow"
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "layer_options_print_off_is_stored_with_the_layer",
+    "setup_svg": "multi_layer.svg",
+    "note": "Print switched off in the dialog and OK: the layer is not for print (EXPORT.md, What is drawn). One undo step.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "1"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "lo_print"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "layer_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_json": "layer_options_print_off_is_stored_with_the_layer_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "layer_options_print_on_again",
+    "setup_svg": "layers_hidden_and_not_for_print.svg",
+    "note": "Notes becomes a layer for print again.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "1"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "lo_print"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "layer_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_json": "layer_options_print_on_again_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "layer_options_of_a_layer_in_a_layer",
+    "setup_svg": "layers_hidden_and_not_for_print.svg",
+    "note": "Older stands in the layer Old and is for print: Print stands on, as for a top layer.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2.1"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "layer_options",
+      "state": {
+        "name": "Older",
+        "print": true,
+        "color": "#4a90d9"
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "layer_options_of_a_layer_in_a_layer_keeps_what_it_stored",
+    "setup_svg": "layers_hidden_and_not_for_print.svg",
+    "note": "Print off and magenta written on Older, then the dialog opened on it again: it reads both back.",
+    "actions": [
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2.1"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "lo_print"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "lo_color_preset"
+          },
+          "event": "change",
+          "value": "magenta"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "action": "layer_options_confirm",
+            "label": "OK"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "action": "open_layer_options",
+        "params": {
+          "mode": "edit",
+          "layer_id": "2.1"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "layer_options",
+      "state": {
+        "name": "Older",
+        "print": false,
+        "color": "#d94ad9",
+        "color_preset": "magenta"
+      }
+    },
+    "expected_can_undo": true
   }
 ]

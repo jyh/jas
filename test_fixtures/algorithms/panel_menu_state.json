@@ -2109,7 +2109,72 @@
           "layers_panel_selection_groupable": true,
           "any_layer_visible": true,
           "any_layer_preview": true,
-          "any_layer_unlocked": true
+          "any_layer_unlocked": true,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                0,
+                1
+              ]
+            }
+          ],
+          "layers_panel_selection_in_order": [
+            {
+              "__path__": [
+                0,
+                1
+              ]
+            }
+          ],
+          "top_level_layer_paths": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "hidden_layers": [],
+          "element_tree": [
+            {
+              "path": {
+                "__path__": [
+                  1
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  1
+                ]
+              },
+              "type": "group"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  0
+                ]
+              },
+              "type": "rectangle"
+            }
+          ]
         }
       }
     },
@@ -2137,7 +2202,47 @@
       {
         "path": [
           0,
+          2
+        ],
+        "action": "duplicate_layer_selection",
+        "label": "Duplicate",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
           3
+        ],
+        "action": "delete_layer_selection",
+        "label": "Delete Selection",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "delete_hidden_layers",
+        "label": "Delete Hidden Layers",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          6
+        ],
+        "action": "open_layer_options",
+        "label": "Options for Layer...",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          8
         ],
         "action": "toggle_all_layers_visibility",
         "label": "Hide All Layers",
@@ -2147,7 +2252,7 @@
       {
         "path": [
           0,
-          4
+          9
         ],
         "action": "toggle_all_layers_outline",
         "label": "Outline All Layers",
@@ -2157,7 +2262,7 @@
       {
         "path": [
           0,
-          5
+          10
         ],
         "action": "toggle_all_layers_lock",
         "label": "Lock All Layers",
@@ -2167,7 +2272,7 @@
       {
         "path": [
           0,
-          7
+          12
         ],
         "action": "enter_isolation_mode",
         "label": "Enter Isolation Mode",
@@ -2177,7 +2282,7 @@
       {
         "path": [
           0,
-          8
+          13
         ],
         "action": "exit_isolation_mode",
         "label": "Exit Isolation Mode",
@@ -2187,7 +2292,7 @@
       {
         "path": [
           0,
-          10
+          15
         ],
         "action": "flatten_artwork",
         "label": "Flatten Artwork",
@@ -2197,7 +2302,7 @@
       {
         "path": [
           0,
-          11
+          16
         ],
         "action": "collect_in_new_layer",
         "label": "Collect in New Layer",
@@ -2207,7 +2312,7 @@
       {
         "path": [
           0,
-          13
+          18
         ],
         "action": "close_panel",
         "label": "Close Layers",
@@ -2232,7 +2337,83 @@
           "layers_panel_selection_groupable": true,
           "any_layer_visible": false,
           "any_layer_preview": false,
-          "any_layer_unlocked": false
+          "any_layer_unlocked": false,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                0,
+                1
+              ]
+            }
+          ],
+          "layers_panel_selection_in_order": [
+            {
+              "__path__": [
+                0,
+                1
+              ]
+            }
+          ],
+          "top_level_layer_paths": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "hidden_layers": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "element_tree": [
+            {
+              "path": {
+                "__path__": [
+                  1
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  1
+                ]
+              },
+              "type": "group"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  0
+                ]
+              },
+              "type": "rectangle"
+            }
+          ]
         }
       }
     },
@@ -2260,7 +2441,47 @@
       {
         "path": [
           0,
+          2
+        ],
+        "action": "duplicate_layer_selection",
+        "label": "Duplicate",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
           3
+        ],
+        "action": "delete_layer_selection",
+        "label": "Delete Selection",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "delete_hidden_layers",
+        "label": "Delete Hidden Layers",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          6
+        ],
+        "action": "open_layer_options",
+        "label": "Options for Layer...",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          8
         ],
         "action": "toggle_all_layers_visibility",
         "label": "Show All Layers",
@@ -2270,7 +2491,7 @@
       {
         "path": [
           0,
-          4
+          9
         ],
         "action": "toggle_all_layers_outline",
         "label": "Preview All Layers",
@@ -2280,7 +2501,7 @@
       {
         "path": [
           0,
-          5
+          10
         ],
         "action": "toggle_all_layers_lock",
         "label": "Unlock All Layers",
@@ -2290,7 +2511,7 @@
       {
         "path": [
           0,
-          7
+          12
         ],
         "action": "enter_isolation_mode",
         "label": "Enter Isolation Mode",
@@ -2300,7 +2521,7 @@
       {
         "path": [
           0,
-          8
+          13
         ],
         "action": "exit_isolation_mode",
         "label": "Exit Isolation Mode",
@@ -2310,7 +2531,7 @@
       {
         "path": [
           0,
-          10
+          15
         ],
         "action": "flatten_artwork",
         "label": "Flatten Artwork",
@@ -2320,7 +2541,7 @@
       {
         "path": [
           0,
-          11
+          16
         ],
         "action": "collect_in_new_layer",
         "label": "Collect in New Layer",
@@ -2330,7 +2551,7 @@
       {
         "path": [
           0,
-          13
+          18
         ],
         "action": "close_panel",
         "label": "Close Layers",
@@ -2361,7 +2582,84 @@
           "layers_panel_selection_groupable": true,
           "any_layer_visible": true,
           "any_layer_preview": true,
-          "any_layer_unlocked": true
+          "any_layer_unlocked": true,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                0,
+                0
+              ]
+            },
+            {
+              "__path__": [
+                0,
+                1
+              ]
+            }
+          ],
+          "layers_panel_selection_in_order": [
+            {
+              "__path__": [
+                0,
+                0
+              ]
+            },
+            {
+              "__path__": [
+                0,
+                1
+              ]
+            }
+          ],
+          "top_level_layer_paths": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "hidden_layers": [],
+          "element_tree": [
+            {
+              "path": {
+                "__path__": [
+                  1
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  1
+                ]
+              },
+              "type": "group"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  0
+                ]
+              },
+              "type": "rectangle"
+            }
+          ]
         }
       }
     },
@@ -2389,7 +2687,47 @@
       {
         "path": [
           0,
+          2
+        ],
+        "action": "duplicate_layer_selection",
+        "label": "Duplicate",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
           3
+        ],
+        "action": "delete_layer_selection",
+        "label": "Delete Selection",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "delete_hidden_layers",
+        "label": "Delete Hidden Layers",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          6
+        ],
+        "action": "open_layer_options",
+        "label": "Options for Layer...",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          8
         ],
         "action": "toggle_all_layers_visibility",
         "label": "Hide All Layers",
@@ -2399,7 +2737,7 @@
       {
         "path": [
           0,
-          4
+          9
         ],
         "action": "toggle_all_layers_outline",
         "label": "Outline All Layers",
@@ -2409,7 +2747,7 @@
       {
         "path": [
           0,
-          5
+          10
         ],
         "action": "toggle_all_layers_lock",
         "label": "Lock All Layers",
@@ -2419,7 +2757,7 @@
       {
         "path": [
           0,
-          7
+          12
         ],
         "action": "enter_isolation_mode",
         "label": "Enter Isolation Mode",
@@ -2429,7 +2767,7 @@
       {
         "path": [
           0,
-          8
+          13
         ],
         "action": "exit_isolation_mode",
         "label": "Exit Isolation Mode",
@@ -2439,7 +2777,7 @@
       {
         "path": [
           0,
-          10
+          15
         ],
         "action": "flatten_artwork",
         "label": "Flatten Artwork",
@@ -2449,7 +2787,7 @@
       {
         "path": [
           0,
-          11
+          16
         ],
         "action": "collect_in_new_layer",
         "label": "Collect in New Layer",
@@ -2459,7 +2797,689 @@
       {
         "path": [
           0,
+          18
+        ],
+        "action": "close_panel",
+        "label": "Close Layers",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
+    "name": "layers_one_of_two_selected_and_the_other_hidden",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "layers_panel_content",
+      "ctx": {
+        "panel": {
+          "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 1,
+          "layers_panel_selection_is_container": true,
+          "layers_panel_selection_has_group": false,
+          "layers_panel_selection_groupable": false,
+          "any_layer_visible": true,
+          "any_layer_preview": true,
+          "any_layer_unlocked": true,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "layers_panel_selection_in_order": [
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "top_level_layer_paths": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "hidden_layers": [
+            {
+              "__path__": [
+                0
+              ]
+            }
+          ],
+          "element_tree": [
+            {
+              "path": {
+                "__path__": [
+                  1
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  1
+                ]
+              },
+              "type": "group"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  0
+                ]
+              },
+              "type": "rectangle"
+            }
+          ]
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "new_layer",
+        "label": "New Layer...",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "new_group",
+        "label": "New Group",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          2
+        ],
+        "action": "duplicate_layer_selection",
+        "label": "Duplicate",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          3
+        ],
+        "action": "delete_layer_selection",
+        "label": "Delete Selection",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "delete_hidden_layers",
+        "label": "Delete Hidden Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          6
+        ],
+        "action": "open_layer_options",
+        "label": "Options for Layer...",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          8
+        ],
+        "action": "toggle_all_layers_visibility",
+        "label": "Hide All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "toggle_all_layers_outline",
+        "label": "Outline All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          10
+        ],
+        "action": "toggle_all_layers_lock",
+        "label": "Lock All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          12
+        ],
+        "action": "enter_isolation_mode",
+        "label": "Enter Isolation Mode",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
           13
+        ],
+        "action": "exit_isolation_mode",
+        "label": "Exit Isolation Mode",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          15
+        ],
+        "action": "flatten_artwork",
+        "label": "Flatten Artwork",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          16
+        ],
+        "action": "collect_in_new_layer",
+        "label": "Collect in New Layer",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          18
+        ],
+        "action": "close_panel",
+        "label": "Close Layers",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
+    "name": "layers_every_layer_selected_so_none_can_be_deleted",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "layers_panel_content",
+      "ctx": {
+        "panel": {
+          "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 2,
+          "layers_panel_selection_is_container": false,
+          "layers_panel_selection_has_group": false,
+          "layers_panel_selection_groupable": false,
+          "any_layer_visible": true,
+          "any_layer_preview": true,
+          "any_layer_unlocked": true,
+          "layers_panel_selection_showing": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "layers_panel_selection_in_order": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "top_level_layer_paths": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "hidden_layers": [],
+          "element_tree": [
+            {
+              "path": {
+                "__path__": [
+                  1
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  1
+                ]
+              },
+              "type": "group"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  0
+                ]
+              },
+              "type": "rectangle"
+            }
+          ]
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "new_layer",
+        "label": "New Layer...",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "new_group",
+        "label": "New Group",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          2
+        ],
+        "action": "duplicate_layer_selection",
+        "label": "Duplicate",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          3
+        ],
+        "action": "delete_layer_selection",
+        "label": "Delete Selection",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "delete_hidden_layers",
+        "label": "Delete Hidden Layers",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          6
+        ],
+        "action": "open_layer_options",
+        "label": "Options for Layer...",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          8
+        ],
+        "action": "toggle_all_layers_visibility",
+        "label": "Hide All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "toggle_all_layers_outline",
+        "label": "Outline All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          10
+        ],
+        "action": "toggle_all_layers_lock",
+        "label": "Lock All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          12
+        ],
+        "action": "enter_isolation_mode",
+        "label": "Enter Isolation Mode",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          13
+        ],
+        "action": "exit_isolation_mode",
+        "label": "Exit Isolation Mode",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          15
+        ],
+        "action": "flatten_artwork",
+        "label": "Flatten Artwork",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          16
+        ],
+        "action": "collect_in_new_layer",
+        "label": "Collect in New Layer",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          18
+        ],
+        "action": "close_panel",
+        "label": "Close Layers",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
+    "name": "layers_nothing_selected",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "layers_panel_content",
+      "ctx": {
+        "panel": {
+          "isolation_stack": []
+        },
+        "active_document": {
+          "layers_panel_selection_count": 0,
+          "layers_panel_selection_is_container": false,
+          "layers_panel_selection_has_group": false,
+          "layers_panel_selection_groupable": false,
+          "any_layer_visible": true,
+          "any_layer_preview": true,
+          "any_layer_unlocked": true,
+          "layers_panel_selection_showing": [],
+          "layers_panel_selection_in_order": [],
+          "top_level_layer_paths": [
+            {
+              "__path__": [
+                0
+              ]
+            },
+            {
+              "__path__": [
+                1
+              ]
+            }
+          ],
+          "hidden_layers": [],
+          "element_tree": [
+            {
+              "path": {
+                "__path__": [
+                  1
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0
+                ]
+              },
+              "type": "layer"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  1
+                ]
+              },
+              "type": "group"
+            },
+            {
+              "path": {
+                "__path__": [
+                  0,
+                  0
+                ]
+              },
+              "type": "rectangle"
+            }
+          ]
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "new_layer",
+        "label": "New Layer...",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "new_group",
+        "label": "New Group",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          2
+        ],
+        "action": "duplicate_layer_selection",
+        "label": "Duplicate",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          3
+        ],
+        "action": "delete_layer_selection",
+        "label": "Delete Selection",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "delete_hidden_layers",
+        "label": "Delete Hidden Layers",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          6
+        ],
+        "action": "open_layer_options",
+        "label": "Options for Layer...",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          8
+        ],
+        "action": "toggle_all_layers_visibility",
+        "label": "Hide All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "toggle_all_layers_outline",
+        "label": "Outline All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          10
+        ],
+        "action": "toggle_all_layers_lock",
+        "label": "Lock All Layers",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          12
+        ],
+        "action": "enter_isolation_mode",
+        "label": "Enter Isolation Mode",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          13
+        ],
+        "action": "exit_isolation_mode",
+        "label": "Exit Isolation Mode",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          15
+        ],
+        "action": "flatten_artwork",
+        "label": "Flatten Artwork",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          16
+        ],
+        "action": "collect_in_new_layer",
+        "label": "Collect in New Layer",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          18
         ],
         "action": "close_panel",
         "label": "Close Layers",

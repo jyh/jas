@@ -249,5 +249,6 @@
     "expected_json": "duplicate_layer_selection_of_a_layer_has_no_ids_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
-  }
+  },
+  {"_doc": "Delete Hidden Layers: the layers whose own eye is closed go, at any depth, with all they hold. The hidden group stays, the visible layer that is not for print stays, and of the selected rows the hidden layer leaves the selection, while the group after it is followed to its new place.", "name": "delete_hidden_layers_takes_the_layers_whose_eye_is_closed", "setup_svg": "layers_hidden_and_not_for_print.svg", "layers_panel_selection": [[0, 1], [0, 2], [1]], "actions": [{"action": "delete_hidden_layers", "params": {}}], "expected_json": "delete_hidden_layers_takes_the_layers_whose_eye_is_closed_expected.json", "expected_panel_scope": {"layers_panel_content": {"layers_panel_selection": [{"__path__": [0, 1]}, {"__path__": [1]}]}}, "expected_can_undo": true, "expected_can_redo": false}
 ]

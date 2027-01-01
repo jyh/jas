@@ -132,6 +132,7 @@ pub(crate) mod tests {
             "line_width_profile",
             // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            "layers_hidden_and_not_for_print",
         ];
         for name in &names {
             let json1 = read_fixture(&format!("expected/{}.json", name));
@@ -192,6 +193,7 @@ pub(crate) mod tests {
             "line_width_profile",
             // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            "layers_hidden_and_not_for_print",
         ];
         for name in &names {
             let json1 = read_fixture(&format!("expected/{}.json", name));
@@ -385,6 +387,7 @@ pub(crate) mod tests {
             "line_width_profile",
             // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            "layers_hidden_and_not_for_print",
         ];
         for name in &names {
             let svg = read_fixture(&format!("svg/{}.svg", name));
@@ -438,6 +441,7 @@ pub(crate) mod tests {
             "line_width_profile",
             // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            "layers_hidden_and_not_for_print",
             // G1: a document whose paint arrives by CSS class re-exports it as
             // attributes, and that export reads back to the same document.
             "css_class_paint", "css_class_paint_inlined",
@@ -858,6 +862,13 @@ pub(crate) mod tests {
     #[test]
     fn svg_parse_layer_color() {
         assert_svg_parse("layer_color");
+    }
+
+    /// Layers with a closed eye and with `jas:layer-print="false"`, one of them
+    /// with a colour as well, so that the session file has both slots.
+    #[test]
+    fn svg_parse_layers_hidden_and_not_for_print() {
+        assert_svg_parse("layers_hidden_and_not_for_print");
     }
 
     #[test]
@@ -6369,7 +6380,7 @@ pub(crate) mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         crate::document::document::Document {
             layers: vec![layer], artboards: vec![], ..Default::default()
@@ -6409,7 +6420,7 @@ pub(crate) mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         crate::document::document::Document {
             layers: vec![layer], artboards: vec![], ..Default::default()
@@ -7189,7 +7200,7 @@ pub(crate) mod tests {
                     common: CommonProps { name: Some("L1".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 })],
                 selected_layer: 0,
                 selection: sel,
@@ -7490,7 +7501,7 @@ pub(crate) mod tests {
                     common: CommonProps { name: Some("L1".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 })],
                 selected_layer: 0,
                 selection: sel,
@@ -10187,7 +10198,7 @@ pub(crate) mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps { name: Some("L".into()), ..Default::default() },
-                color: None,
+                color: None, prints: true,
             });
             let mut model = Model::default();
             model.set_document_for_test(Document {
@@ -10755,7 +10766,7 @@ pub(crate) mod tests {
             common: lc,
             isolated_blending: true,
             knockout_group: true,
-            color: Some("#4a90d9".into()),
+            color: Some("#4a90d9".into()), prints: false,
         })];
         d
     }
@@ -10947,7 +10958,7 @@ pub(crate) mod tests {
         let c = CommonProps::default;
         vec![
             Element::Layer(LayerElem { children: vec![], isolated_blending: false,
-                                       knockout_group: false, common: c(), color: None }),
+                                       knockout_group: false, common: c(), color: None, prints: true }),
             Element::Group(GroupElem { children: vec![], isolated_blending: false,
                                        knockout_group: false, common: c() }),
             Element::Line(LineElem { x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0, stroke: None,
@@ -11012,7 +11023,7 @@ pub(crate) mod tests {
             children: kids.into_iter().map(std::rc::Rc::new).collect(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = |kids: Vec<Element>| Document {
             // No page: the default one's id is another at every run.
@@ -11049,7 +11060,7 @@ pub(crate) mod tests {
         let layer = |kid: &Element| Document {
             layers: vec![Element::Layer(LayerElem {
                 children: vec![std::rc::Rc::new(kid.clone())], isolated_blending: false,
-                knockout_group: false, common: CommonProps::default(), color: None })],
+                knockout_group: false, common: CommonProps::default(), color: None, prints: true })],
             ..Document::default()
         };
         for plain in wire_live_elements() {
@@ -11184,7 +11195,7 @@ pub(crate) mod tests {
             common: lc,
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })];
 
         let svg = document_to_svg(&doc);

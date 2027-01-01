@@ -12068,23 +12068,6 @@
           0,
           0
         ],
-        "type": "spacer",
-        "id": "",
-        "kind": "spacer",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "width"
-        ]
-      },
-      {
-        "path": [
-          3,
-          0,
-          1
-        ],
         "type": "icon_button",
         "id": "lp_eye",
         "kind": "icon_button",
@@ -12102,7 +12085,7 @@
         "path": [
           3,
           0,
-          2
+          1
         ],
         "type": "icon_button",
         "id": "lp_lock",
@@ -12115,6 +12098,23 @@
         ],
         "style": [
           "size"
+        ]
+      },
+      {
+        "path": [
+          3,
+          0,
+          2
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "width"
         ]
       },
       {
@@ -12268,23 +12268,6 @@
           1,
           0
         ],
-        "type": "spacer",
-        "id": "",
-        "kind": "spacer",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "width"
-        ]
-      },
-      {
-        "path": [
-          3,
-          1,
-          1
-        ],
         "type": "icon_button",
         "id": "lp_eye",
         "kind": "icon_button",
@@ -12302,7 +12285,7 @@
         "path": [
           3,
           1,
-          2
+          1
         ],
         "type": "icon_button",
         "id": "lp_lock",
@@ -12315,6 +12298,23 @@
         ],
         "style": [
           "size"
+        ]
+      },
+      {
+        "path": [
+          3,
+          1,
+          2
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "width"
         ]
       },
       {
@@ -12468,23 +12468,6 @@
           2,
           0
         ],
-        "type": "spacer",
-        "id": "",
-        "kind": "spacer",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "width"
-        ]
-      },
-      {
-        "path": [
-          3,
-          2,
-          1
-        ],
         "type": "icon_button",
         "id": "lp_eye",
         "kind": "icon_button",
@@ -12502,7 +12485,7 @@
         "path": [
           3,
           2,
-          2
+          1
         ],
         "type": "icon_button",
         "id": "lp_lock",
@@ -12515,6 +12498,23 @@
         ],
         "style": [
           "size"
+        ]
+      },
+      {
+        "path": [
+          3,
+          2,
+          2
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "width"
         ]
       },
       {
@@ -12668,23 +12668,6 @@
           3,
           0
         ],
-        "type": "spacer",
-        "id": "",
-        "kind": "spacer",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "width"
-        ]
-      },
-      {
-        "path": [
-          3,
-          3,
-          1
-        ],
         "type": "icon_button",
         "id": "lp_eye",
         "kind": "icon_button",
@@ -12702,7 +12685,7 @@
         "path": [
           3,
           3,
-          2
+          1
         ],
         "type": "icon_button",
         "id": "lp_lock",
@@ -12715,6 +12698,23 @@
         ],
         "style": [
           "size"
+        ]
+      },
+      {
+        "path": [
+          3,
+          3,
+          2
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "width"
         ]
       },
       {
@@ -12868,23 +12868,6 @@
           4,
           0
         ],
-        "type": "spacer",
-        "id": "",
-        "kind": "spacer",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": [
-          "width"
-        ]
-      },
-      {
-        "path": [
-          3,
-          4,
-          1
-        ],
         "type": "icon_button",
         "id": "lp_eye",
         "kind": "icon_button",
@@ -12902,7 +12885,7 @@
         "path": [
           3,
           4,
-          2
+          1
         ],
         "type": "icon_button",
         "id": "lp_lock",
@@ -12915,6 +12898,23 @@
         ],
         "style": [
           "size"
+        ]
+      },
+      {
+        "path": [
+          3,
+          4,
+          2
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "width"
         ]
       },
       {
@@ -13038,6 +13038,91 @@
         "style": [
           "height",
           "width"
+        ]
+      },
+      {
+        "path": [
+          4
+        ],
+        "type": "container",
+        "id": "lp_buttons",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "type": "icon_button",
+        "id": "lp_new_layer_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          2
+        ],
+        "type": "icon_button",
+        "id": "lp_new_group_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          3
+        ],
+        "type": "icon_button",
+        "id": "lp_delete_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
         ]
       }
     ]

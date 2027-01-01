@@ -66,7 +66,8 @@ where x, y is the artboard's corner (with `ignore_artboards` the corner of the b
 The elements are drawn as on the canvas, from the bottom up, with fills, gradients, strokes, arrowheads, brushes, masks, blend modes, opacity and the live elements' results. The page's two switches `page_isolated_blending` and `page_knockout_group` count, the second also with text that is not simple. These things are different:
 
 - **The ground.** An artboard with a colour has it on the whole page as far as the bleed. A `transparent` one, or one whose `fill` is no colour, has nothing: the paper is seen. Where something in the drawing is blended with what is beneath, white is laid under everything first, so that it blends with paper. With `ignore_artboards` each artboard's rectangle has its own colour.
-- **Hidden layers.** With `print_layers` `all` hidden layers, also nested ones, are printed. Any other hidden element stays away, and a hidden group in a layer too. `visible` and `visible_printable` do the same as each other: what is hidden is not printed.
+- **Hidden layers.** With `print_layers` `all` hidden layers, also nested ones, are printed. Any other hidden element stays away, and a hidden group in a layer too. With the other two what is hidden is not printed.
+- **Layers that are not for print** (Print is off in Layer Options, LAYERS.md) stay away with all they hold when `print_layers` is `visible_printable`, wherever they stand. `visible` and `all` print them.
 - **Outline** visibility counts as preview: the elements are printed with their real paint.
 - **Never printed:** the marks of the selection, handles, artboards' names, borders and centre marks, cross hairs and safe areas, the fade outside the artboards, the bleed's line, the dimming around an isolated layer, an isolated view of a mask, a dialog's preview, a caret.
 - **A stroke of width 0** prints nothing. Nor does the canvas show it (CANVAS.md).

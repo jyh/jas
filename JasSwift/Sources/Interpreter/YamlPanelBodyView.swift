@@ -4256,6 +4256,10 @@ struct ElementThumbnail: View {
     }
 }
 
+/// Whether a row's lock is drawn: a closed one always, an open one under the
+/// pointer or with the focus (LAYERS.md, A row).
+func lockShows(locked: Bool, hovered: Bool, focused: Bool) -> Bool { locked || hovered || focused }
+
 /// Flat row descriptor used when rendering the tree. Pre-computing this
 /// list lets us apply filters (search, type, isolation) without recursive
 /// SwiftUI views.
@@ -4390,6 +4394,8 @@ struct TreeViewContent: View {
     /// this the field appears, looks editable, and swallows every keystroke
     /// because focus is still on the tree.
     @FocusState private var renameFieldFocused: Bool
+    /// The row whose lock has the keyboard's focus.
+    @FocusState private var focusedLock: ElementPath?
     @State private var editingName: String = ""
     /// The row under a drag of rows of this tree, and where they would land.
     @State private var dropMark: LayersPanel.DropMark? = nil
@@ -4696,6 +4702,23 @@ struct TreeViewContent: View {
         }
     }
 
+    /// The square: this element alone; with Cmd or Ctrl it comes in or goes
+    /// out; with Shift the rows shown from the one last selected to this one.
+    private func handleSquareTap(path: ElementPath) {
+        let keys = modifierFlags
+        let had = model.document.selection
+        let now: Selection
+        if keys.contains(.shift) {
+            now = layersSquareRange(applyFilters(flatten(model.document)).map(\.path),
+                                    selected: had.map(\.path), clicked: path).map { ElementSelection.all($0) }
+        } else if keys.contains(.command) || keys.contains(.control) {
+            now = had.contains { $0.path == path } ? had.filter { $0.path != path } : had + [.all(path)]
+        } else {
+            now = [.all(path)]
+        }
+        Controller(model: model).setSelection(now)
+    }
+
     private func handleEyeTap(path: ElementPath) {
         LayersPanel.eyeClick(path: path, option: modifierFlags.contains(.option), model: model)
     }
@@ -4722,9 +4745,8 @@ struct TreeViewContent: View {
         let vis = elem.visibility
         let locked = elem.isLocked
         HStack(spacing: 2) {
-            if row.depth > 0 {
-                Spacer().frame(width: CGFloat(row.depth * 16))
-            }
+            // The eye and the lock stand before the indent, so that both are
+            // straight columns whatever the depth (LAYERS.md, A row).
             // Row 353: the eye, lock and twirl take keyboard focus and Space
             // (`buttonKeyPress`), and stay Texts with a tap gesture. A
             // SwiftUI Button takes the mouse-down, so a row drag that starts
@@ -4750,12 +4772,20 @@ struct TreeViewContent: View {
                 .treeRowButton(btn[0]) { handleEyeTap(path: path) }
                 .buttonKeyPress { handleEyeTap(path: path) }
                 .fifoTarget("layers_eye_" + path.map(String.init).joined(separator: "_"))
-            // Lock
+            // Lock. The open one of an unlocked row is blank until the pointer
+            // is over the row or the lock has the focus; its place takes the
+            // press all the same.
             SwiftUI.Text(locked ? "\u{1F512}" : "\u{1F513}")
+                .opacity(lockShows(locked: locked, hovered: hoveredRow == path, focused: focusedLock == path) ? 1 : 0)
                 .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
                 .onTapGesture { toggleLock() }
                 .treeRowButton(btn[1]) { toggleLock() }
                 .buttonKeyPress { toggleLock() }
+                .focused($focusedLock, equals: path)
+            if row.depth > 0 {
+                Spacer().frame(width: CGFloat(row.depth * 16))
+            }
             // Twirl or gap
             if row.isContainer {
                 let isColl = collapsed.contains(path)
@@ -4851,16 +4881,7 @@ struct TreeViewContent: View {
                 .accessibilityElement(children: .ignore)
                 .modifier(YamlElementView.YamlAxLabelModifier(label: ax.square))
                 .onTapGesture {
-                    // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
-                    // Copy-with-selection so the row click carries the FULL
-                    // document forward (symbols / documentSetup /
-                    // printPreferences included) rather than defaulting away
-                    // the fields the designated initializer does not name — the
-                    // class of drop the `.selection` intent teeth catch.
-                    model.setDocumentUnbracketed(
-                        model.document.replacing(
-                            selection: [ElementSelection.all(path)]),
-                        intent: .selection)
+                    handleSquareTap(path: path)
                 }
         }
         .frame(height: 24)
@@ -4922,7 +4943,7 @@ struct TreeViewContent: View {
                 if mark.over == row.path { Rectangle().strokeBorder(SwiftUI.Color.blue, lineWidth: 2) }
             } else if lineAt == row.path {
                 Rectangle().fill(SwiftUI.Color.blue).frame(height: 2)
-                    .padding(.leading, CGFloat(4 + mark.landing.parent.count * 16 - isolationDepth * 16))
+                    .padding(.leading, CGFloat(40 + mark.landing.parent.count * 16 - isolationDepth * 16))
                     .frame(maxHeight: .infinity, alignment: mark.landing.zone == .before ? .top : .bottom)
             }
         }

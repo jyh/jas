@@ -74,6 +74,7 @@ Layers and groups have in addition:
 | `isolated_blending` | `jas:isolated-blending="true"`, and `isolation: isolate` in `style` for others | true |
 | `knockout_group` | `jas:knockout-group="true"` | true |
 | `color` of a layer | `jas:layer-color="#ff8800"`, in small letters | it has one of this form, `#` and six hexadecimal digits; any other string is dropped |
+| `print` of a layer | `jas:layer-print="false"` | false |
 
 An element has one `style` attribute at most; its declarations are joined with `; `.
 
@@ -83,7 +84,7 @@ An element has one `style` attribute at most; its declarations are joined with `
 - `jas:visibility` counts only as `outline`. With `display="none"` beside it the element is invisible.
 - `isolated_blending` is true if either `jas:isolated-blending` is `true` or the style says `isolate`.
 - These attributes, and `jas:tool-origin`, are read on an element of any kind, also in a file that jas did not write.
-- `jas:layer-color` counts only on a `g` that is marked as a layer, and only in the form above: `#f80`, `red` and `#ff880080` are no colour.
+- `jas:layer-color` counts only on a `g` that is marked as a layer, and only in the form above: `#f80`, `red` and `#ff880080` are no colour. `jas:layer-print` counts only there too, and only as exactly `false`.
 - An empty name, id or `jas:stroke-brush` is null; an empty `jas:tool-origin` stays an empty string.
 - None of jas's own attributes is inherited, and none counts in a style.
 

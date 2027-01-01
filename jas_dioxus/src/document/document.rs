@@ -267,7 +267,7 @@ impl Default for Document {
                 },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             symbols: Vec::new(),
             selected_layer: 0,
@@ -854,7 +854,7 @@ mod tests {
                 name: Some(name.to_string()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         })
     }
 
@@ -1202,7 +1202,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Document {
             layers: vec![layer],
@@ -1341,7 +1341,7 @@ mod tests {
                 common: CommonProps { name: Some("L1".into()), ..Default::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             selection: vec![
                 ElementSelection::all(vec![0, 0]),
@@ -1361,14 +1361,14 @@ mod tests {
                     common: CommonProps { name: Some("L1".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 }),
                 Element::Layer(LayerElem {
                     children: vec![Rc::new(r1.clone())],
                     common: CommonProps { name: Some("L2".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 }),
             ],
             selected_layer: 1,
@@ -1401,7 +1401,7 @@ mod tests {
                 common: CommonProps { name: Some("L1".into()), ..Default::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             ..Document::default()
         };

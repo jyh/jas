@@ -32,7 +32,7 @@ What the fields mean is in DOCUMENT.md, LIVE.md, TEXT.md, ARTBOARDS_PRINT.md and
 
 | `type` | its own keys |
 |---|---|
-| `layer` | `children`, `color?` |
+| `layer` | `children`, `color?`, `print?`=true |
 | `group` | `children` |
 | `rect` | `x`, `y`, `width`, `height`, `rx`, `ry`, paint |
 | `ellipse` | `cx`, `cy`, `rx`, `ry`, paint |

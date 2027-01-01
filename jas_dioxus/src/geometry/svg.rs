@@ -597,6 +597,13 @@ fn container_blend_attrs(isolated_blending: bool, knockout_group: bool) -> Strin
     s
 }
 
+/// What a layer alone has: its colour, and `jas:layer-print` when it is not
+/// meant for paper.
+fn layer_attrs(e: &LayerElem) -> String {
+    let print = if e.prints { "" } else { " jas:layer-print=\"false\"" };
+    layer_color_attr(&e.color) + print
+}
+
 /// A layer's own colour (STATUS-jas row 53(b)) as `jas:layer-color`, only
 /// when it has one. Other SVG editors ignore the attribute, so the colour
 /// survives a jas round trip and not a foreign save. Mirrors the reference
@@ -2433,7 +2440,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 indent, id_lock_attrs(&e.common.id, e.common.locked), name_attr(&e.common.name),
                 opacity_attr(e.common.opacity), transform_attr(&e.common.transform),
                 container_blend_attrs(e.isolated_blending, e.knockout_group),
-                layer_color_attr(&e.color),
+                layer_attrs(e),
             )];
             let child_indent = format!("{}  ", indent);
             for child in &e.children {
@@ -2954,7 +2961,7 @@ pub fn document_to_svg(doc: &Document) -> String {
                 common: CommonProps::default(),
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             };
             lines.push(element_svg(&Element::Layer(around), "  "));
         }
@@ -7782,6 +7789,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                             children, common, isolated_blending: iso, knockout_group: ko,
                             color: normalize_layer_color(
                                 node.attrs.get("jas:layer-color").map(|s| s.as_str())),
+                            prints: node.attrs.get("jas:layer-print").is_none_or(|v| v != "false"),
                         })
                     } else {
                         Element::Group(GroupElem {
@@ -16472,7 +16480,7 @@ fn try_svg_to_document_with_sheet(
                     isolated_blending: g.isolated_blending,
                     knockout_group: g.knockout_group,
                     // A Group carries no colour; a promoted layer has none.
-                    color: None,
+                    color: None, prints: true,
                 }));
             }
             _ => {
@@ -16486,7 +16494,7 @@ fn try_svg_to_document_with_sheet(
                         common: CommonProps::default(),
                         isolated_blending: false,
                         knockout_group: false,
-                        color: None,
+                        color: None, prints: true,
                     }));
                 } else if let Some(Element::Layer(le)) = layers.last_mut() {
                     le.children.push(Rc::new(elem));
@@ -16506,7 +16514,7 @@ fn try_svg_to_document_with_sheet(
                 common: CommonProps { opacity: root_opacity, ..CommonProps::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })];
         }
     }
@@ -19911,7 +19919,7 @@ mod tests {
                     name: Some("Layer".to_string()),
                     ..Default::default()
                 },
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: vec![],
@@ -24967,7 +24975,7 @@ mod clip_path_and_mask_save_tests {
             unlink_transform: Some(Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 7.5, f: 15.0 }),
         };
         let doc = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![
                     Rc::new(Element::Rect(RectElem {
                         x: 0.0, y: 0.0, width: 90.0, height: 90.0, rx: 0.0, ry: 0.0,
@@ -25916,7 +25924,7 @@ mod clip_path_and_mask_save_tests {
         });
         sing.transform = Some(Transform { a: 0.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 });
         let sing_doc = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![
                     Rc::new(Element::Rect(RectElem {
                         x: 0.0, y: 0.0, width: 15.0, height: 9.0, rx: 0.0, ry: 0.0,

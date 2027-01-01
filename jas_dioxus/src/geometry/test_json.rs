@@ -849,6 +849,9 @@ fn extended_element_fields(o: &mut JsonObj, elem: &Element) {
     if let Element::Layer(LayerElem { color: Some(c), .. }) = elem {
         o.str_val("color", c);
     }
+    if matches!(elem, Element::Layer(LayerElem { prints: false, .. })) {
+        o.bool_val("print", false);
+    }
     // The paint a live element holds itself, only when set.
     if let Element::Live(v) = elem {
         let (fill, stroke) = v.own_paint();
@@ -1763,6 +1766,7 @@ fn apply_extended_element_fields(elem: &mut Element, v: &serde_json::Value) {
             e.isolated_blending = v["isolated_blending"].as_bool().unwrap_or(false);
             e.knockout_group = v["knockout_group"].as_bool().unwrap_or(false);
             e.color = normalize_layer_color(v["color"].as_str());
+            e.prints = v["print"].as_bool().unwrap_or(true);
         }
         _ => {}
     }
@@ -1993,7 +1997,7 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
                 .iter().map(|c| std::rc::Rc::new(parse_element(c))).collect();
             // common.name was already populated by parse_common from the
             // top-level "name" field — Layer no longer reads name itself.
-            Element::Layer(LayerElem { children, common, isolated_blending: false, knockout_group: false, color: None })
+            Element::Layer(LayerElem { children, common, isolated_blending: false, knockout_group: false, color: None, prints: true })
         },
         "live" => {
             let kind = v["kind"].as_str().unwrap_or("");
@@ -2467,7 +2471,7 @@ mod tests {
             common: CommonProps::default(),
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })];
         let json = document_to_test_json(&doc);
         assert!(json.contains("\"type\":\"ellipse\""),
@@ -2576,7 +2580,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             });
             let doc = Document {
                 layers: vec![layer], selected_layer: 0, ..Document::default()
@@ -2742,7 +2746,7 @@ mod tests {
                     common: CommonProps::default(),
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 })],
                 selected_layer: 0,
                 selection: Vec::new(),
@@ -3308,7 +3312,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, ..Document::default() };
 

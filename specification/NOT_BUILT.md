@@ -36,12 +36,7 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 33 | A new artboard stands above the selected one and has the size of the topmost | it stands at the end and has the size of the selected one | ARTBOARDS.md |
 | 34 | The preset in the dialog follows width and height | it opens at Custom | ARTBOARDS.md |
 | 35 | Another size in the dialog keeps the chosen reference point in its place | the artboard grows from its top left corner | ARTBOARDS.md |
-| 36 | **Layers:** Duplicate, Delete Selection, Delete Hidden Layers and Options in the panel's menu | not there; three are in the menu of the right button | LAYERS.md |
 | 37 | New Layer asks first, with the next colour proposed | a layer at once, without a colour | LAYERS.md |
-| 38 | No lock picture on an unlocked row; eyes and locks in straight columns | a pale open lock; they move in with the depth | LAYERS.md |
-| 39 | Layer Options: the list of colours follows the colour that was picked | it is right only on opening | LAYERS.md |
-| 40 | Template and Print of a layer | both boxes are grey | LAYERS.md |
-| 41 | Shift click on the square that selects a row's artwork takes in the rows between | it is a plain click | LAYERS.md |
 | 42 | **Save Workspace As** opens with the arrangement's name filled in | empty | `WORKSPACE.md` at the root |
 
 ## Tools
@@ -95,7 +90,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 
 | No. | Wanted | Today | Asked in |
 |---|---|---|---|
-| 87 | Three buttons under the list of the Layers panel | none | LAYERS.md |
 | 88 | Isolation hides the other layers and brings them back | it dims them | LAYERS.md |
 | 89 | Dim Images is kept with the layer | the box is not kept | LAYERS.md |
 | 90 | **Artboards panel:** the arrow keys move the selection; rows are dragged to another place, several together | neither; the buttons Up and Down move rows | ARTBOARDS.md |
