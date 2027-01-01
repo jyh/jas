@@ -1795,7 +1795,7 @@ mod tests {
     /// The shared cases of how a piece is drawn (TEXT.md).
     #[test]
     fn a_piece_is_drawn_as_the_shared_cases_say() {
-        let data: serde_json::Value = serde_json::from_str(include_str!("../../../test_fixtures/text_pieces/looks.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_str(include_str!(concat!("../../../test_fixtures/", "text_pieces/looks.json"))).unwrap();
         let cases = data["cases"].as_array().unwrap();
         assert!(cases.len() >= 24);
         for c in cases {
