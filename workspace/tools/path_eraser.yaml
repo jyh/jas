@@ -27,6 +27,8 @@ state:
   erasing: { default: false }
   last_x: { default: 0 }
   last_y: { default: 0 }
+  # Whether the pointer has been over the canvas since the tool was taken.
+  has_hovered: { default: false }
 
 handlers:
 
@@ -61,6 +63,7 @@ handlers:
             y: "event.doc_y"
     - set: { tool.path_eraser.last_x: "event.doc_x" }
     - set: { tool.path_eraser.last_y: "event.doc_y" }
+    - set: { tool.path_eraser.has_hovered: "true" }
 
   on_mouseup:
     - set: { tool.path_eraser.erasing: false }
@@ -73,3 +76,15 @@ handlers:
           then:
             - "doc.snapshot.restore": {}
         - set: { tool.path_eraser.erasing: false }
+
+# What a press here would erase: the box that reaches 2 pt to each side of the
+# pointer (doc.path.erase_at_rect), at the size it has on the screen.
+overlay:
+  if: "tool.path_eraser.has_hovered"
+  render:
+    type: rect
+    x: "(tool.path_eraser.last_x - 2) * active_document.zoom_level + active_document.view_offset_x"
+    y: "(tool.path_eraser.last_y - 2) * active_document.zoom_level + active_document.view_offset_y"
+    width: "4 * active_document.zoom_level"
+    height: "4 * active_document.zoom_level"
+    style: "stroke: #666666; stroke-width: 1; fill: none;"

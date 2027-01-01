@@ -460,6 +460,21 @@
       },
       "notes": "The canvas-tool-seam corpus (press/move/release through YamlTool). Goldens and setup SVGs claimed transitively."
     },
+    "test_fixtures/tool_overlays": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "what is asked is where a tool's overlay draws and where it does not; the painters are the ports' own, so there is no output that a script could read",
+      "claim_style": {
+        "rust": "path literals (src/tools/overlay_corpus_test.rs)",
+        "swift": "path literals (Tests/Tools/YamlToolOverlayTests.swift toolOverlayCorpus)"
+      },
+      "notes": "What a tool draws over the drawing after some events: places with ink and places without. Setup SVGs are claimed transitively via setup_svg."
+    },
     "test_fixtures/keys": {
       "kind": "fixtures",
       "required_consumers": [

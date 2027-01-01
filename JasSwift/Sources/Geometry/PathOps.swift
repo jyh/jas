@@ -257,6 +257,37 @@ struct FlatPiece {
         }
         return Array(cmds[..<first]) + curves + Array(cmds[(last + 1)...])
     }
+
+    /// Whether a line drawn between the points `lo` and `hi` of a closed piece runs along the
+    /// way over its start, and not along the one that does not cross it: the way that `drawn`
+    /// is nearer to, all its points taken together. Twin of Rust `runs_over_start`.
+    func runsOverStart(_ lo: Int, _ hi: Int, drawn: [(Double, Double)]) -> Bool {
+        guard case .closePath? = cmds.last else { return false }
+        func from(_ way: [(Double, Double)]) -> Double {
+            drawn.map { p in
+                zip(way, way.dropFirst())
+                    .map { closestOnLine($0.0, $0.1, $1.0, $1.1, p.0, p.1).0 }.min() ?? .infinity
+            }.reduce(0, +)
+        }
+        return from(Array(points[hi...]) + points[...lo]) < from(Array(points[lo...hi]))
+    }
+
+    /// The closed piece with every command from the one its point `hi` is of, over the start, to
+    /// the one its point `lo` is of replaced by curves fitted to `through`. It begins where the
+    /// first of those commands began. For the rest see ``refit``.
+    func refitOverStart(
+        lo: Int, hi: Int, through: [(Double, Double)], error: Double,
+        place: ((Double, Double)) -> (Double, Double),
+        back: ((Double, Double)) -> (Double, Double)
+    ) -> [PathCommand] {
+        let last = of[lo], first = of[hi]
+        let start = cmdEndpoint(cmds[first - 1]) ?? (0, 0)
+        // The same piece, begun there: what is replaced comes first, then what stays.
+        let turned = FlatPiece(
+            cmds: [.moveTo(start.0, start.1), cmds[first]] + cmds[(last + 1)..<first] + [.closePath],
+            points: [], of: [0, 1])
+        return turned.refit(from: 1, to: 1, through: through, error: error, place: place, back: back)
+    }
 }
 
 /// The pieces of `d`, each flattened by itself. `place` says where a point of the path is

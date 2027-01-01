@@ -74,7 +74,7 @@ fn overlay_of(t: &dyn CanvasTool, m: &Model) -> Vec<Command> {
 
 /// ⭐ EVERY WORKSPACE OVERLAY, DRIVEN THROUGH THE REAL SEAM.
 ///
-/// Eighteen of the twenty tools that declare an overlay emit a real display
+/// Twenty-two of the twenty-four tools that declare an overlay emit a real display
 /// list from a hover and a drag. The list is pinned BY NAME: a tool that goes
 /// dark fails here, which is the regression this node could otherwise
 /// introduce invisibly (the old signature could only be watched by eye, in a
@@ -91,7 +91,7 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
         .filter(|id| !tool(id).spec().overlay.is_empty())
         .cloned()
         .collect();
-    assert_eq!(ids.len(), 21, "the workspace's overlay tools: {ids:?}");
+    assert_eq!(ids.len(), 24, "the workspace's overlay tools: {ids:?}");
 
     let mut drew: Vec<String> = Vec::new();
     let mut dark: Vec<String> = Vec::new();
@@ -127,7 +127,7 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
         t.on_move(&mut m, 60.0, 90.0, false, false, true);
         let dragged = overlay_of(&t, &m);
 
-        // ⛔ AND NEITHER PASS MAY LEAK A FRAME. ⚠️ FOR THESE TWENTY-ONE THIS IS A
+        // ⛔ AND NEITHER PASS MAY LEAK A FRAME. ⚠️ FOR THESE TOOLS THIS IS A
         // TRIPWIRE, NOT A PROOF: no YAML overlay opens a frame at all, so it
         // asserts 0 == 0 and a mutant that gutted `finish()` survived it. The
         // arm below is the one that actually loads it -- `type_tool` and
@@ -150,9 +150,9 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
     assert_eq!(
         drew,
         ["artboard", "blob_brush", "ellipse", "gradient", "interior_selection", "lasso",
-         "line", "paintbrush", "partial_selection", "pen", "pencil",
+         "line", "paintbrush", "partial_selection", "path_eraser", "pen", "pencil",
          "polygon", "rect", "rotate", "rounded_rect", "scale", "selection",
-         "shear", "star", "zoom"],
+         "shear", "smooth", "star", "zoom"],
         "the overlays that reach the seam",
     );
 
@@ -171,7 +171,9 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
     // reading blamed the guard; twice the mutant said otherwise.) An APP-level
     // cache no gesture sets is what it wants. Pinned so that if it ever starts
     // drawing, this arm says so rather than quietly widening.
-    assert_eq!(dark, ["eyedropper"], "the overlays still dark");
+    // `anchor_point` shows the handles of a path's anchor, and this document has
+    // no path; `overlay_corpus_test` has one.
+    assert_eq!(dark, ["anchor_point", "eyedropper"], "the overlays still dark");
 }
 
 /// ⭐ THE PICTURE ITSELF, not merely that something was drawn: the selection
@@ -465,4 +467,35 @@ fn a_dragged_artboard_has_an_outline_only_when_it_does_not_move_live() {
         assert_eq!(outlines, if live { vec![] } else { vec![(60.0, 40.0)] }, "moving live: {live}");
         assert_eq!(m.document().artboards[0].x, if live { 60.0 } else { 0.0 }, "control: the artboard itself, {live}");
     }
+}
+
+/// Alt acts on a side that is being dragged as soon as the key goes down, and
+/// lets go of it as soon as it goes up: the pointer has not moved. Swift:
+/// `altResizesAnArtboardByItsMiddleAtTheKey`.
+#[test]
+fn alt_resizes_an_artboard_by_its_middle_at_the_key() {
+    let mut m = model_with_a_selected_rect();
+    let mut doc = m.document().clone();
+    let mut a = crate::document::artboard::Artboard::default_with_id("A".into());
+    (a.x, a.y, a.width, a.height) = (100.0, 100.0, 200.0, 200.0);
+    doc.artboards = vec![a];
+    doc.artboard_options.update_while_dragging = true;
+    m.with_txn(|mm| mm.set_document(doc));
+    (m.zoom_level, m.view_offset_x, m.view_offset_y) = (2.0, -50.0, 30.0);
+    let mut t = tool("artboard");
+    t.activate(&mut m);
+    t.set_document_facts(&serde_json::json!({"artboards_panel_selection_ids": ["A"]}));
+    // The middle of the right side, 300, 200 on the page, pulled to 320.
+    t.on_press(&mut m, 550.0, 430.0, false, false);
+    t.on_move(&mut m, 590.0, 430.0, false, false, true);
+    let side = |m: &Model| (m.document().artboards[0].x, m.document().artboards[0].width);
+    assert_eq!(side(&m), (100.0, 220.0));
+    let (x, y, dragging) = t.move_to_repeat(false, true).expect("the tool follows the keys");
+    t.on_move(&mut m, x, y, false, true, dragging);
+    assert_eq!(side(&m), (80.0, 240.0), "the middle stays");
+    let (x, y, dragging) = t.move_to_repeat(false, false).unwrap();
+    t.on_move(&mut m, x, y, false, false, dragging);
+    assert_eq!(side(&m), (100.0, 220.0), "the left side stays");
+    t.on_release(&mut m, 590.0, 430.0, false, false);
+    assert_eq!(side(&m), (100.0, 220.0));
 }

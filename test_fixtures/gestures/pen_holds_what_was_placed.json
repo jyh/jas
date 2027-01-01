@@ -1,0 +1,558 @@
+[
+  {
+    "_doc": "The first anchor, at 100,100, was pulled out to 150,100. A press on that handle and a drag to 150,150 turn it: the handle opposite, which the open start of a path does not draw, turns too and keeps its length. The path has two anchors, not three.",
+    "name": "pen_moves_an_earlier_handle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 150,
+        "y": 100,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 150,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 150,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 150,
+        "y": 150,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 150,
+        "y": 150
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "pen_moves_an_earlier_handle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The handle that comes INTO the second anchor, at 150,200, is pulled to 200,150. The one that goes out of it, 50 long, turns to 200,250, and the third anchor is reached from there.",
+    "name": "pen_moves_the_handle_before_an_anchor",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "move",
+        "x": 250,
+        "y": 200,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 250,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 150,
+        "y": 200
+      },
+      {
+        "kind": "move",
+        "x": 200,
+        "y": 150,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 150
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "pen_moves_the_handle_before_an_anchor_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The last anchor, at 200,200, is held and pulled with Shift by 60 and 10: it goes level to 260,200. The next one, pressed with Shift at 270,290, goes straight below it to 260,290, and not below its old place.",
+    "name": "pen_shift_holds_a_taken_anchor_and_the_next",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "move",
+        "x": 260,
+        "y": 210,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 260,
+        "y": 210,
+        "shift": true
+      },
+      {
+        "kind": "press",
+        "x": 270,
+        "y": 290,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 270,
+        "y": 290,
+        "shift": true
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "pen_shift_holds_a_taken_anchor_and_the_next_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The handle at 150,100 is pulled with Shift to 110,190: it goes to 100,190, straight below its anchor, and the opposite one straight above.",
+    "name": "pen_shift_holds_a_taken_handle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 150,
+        "y": 100,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 150,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 150,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 110,
+        "y": 190,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 110,
+        "y": 190,
+        "shift": true
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "pen_shift_holds_a_taken_handle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A press 3 pixels beside the first of two anchors would close the path; the SECOND of three is held and goes 20 to the right and 10 down with both its handles, as far as the pointer went, not to the pointer.",
+    "name": "pen_moves_an_earlier_anchor",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "move",
+        "x": 230,
+        "y": 200,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 230,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 203,
+        "y": 200
+      },
+      {
+        "kind": "move",
+        "x": 223,
+        "y": 210,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 223,
+        "y": 210
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "pen_moves_an_earlier_anchor_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A press on the second anchor that wavers by 3 pixels: it stays where it was, and no anchor is added.",
+    "name": "pen_a_wavering_press_moves_nothing",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "move",
+        "x": 203,
+        "y": 200,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 203,
+        "y": 200
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "pen_a_wavering_press_moves_nothing_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A double click places the third anchor and ends the path: its second press takes hold of the anchor that the first has placed, and nothing is dropped.",
+    "name": "pen_double_click_keeps_every_anchor",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "double_click",
+        "x": 300,
+        "y": 100
+      }
+    ],
+    "expected_json": "pen_double_click_keeps_every_anchor_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The second press of the double click is 9 pixels beside the first and places an anchor of its own: that one is dropped.",
+    "name": "pen_double_click_with_two_places_keeps_the_first",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "press",
+        "x": 309,
+        "y": 100
+      },
+      {
+        "kind": "release",
+        "x": 309,
+        "y": 100
+      },
+      {
+        "kind": "double_click",
+        "x": 309,
+        "y": 100
+      }
+    ],
+    "expected_json": "pen_double_click_with_two_places_keeps_the_first_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "At 400 % a press 9 pixels, 2.25 points, beside the second anchor places a third; one 8 pixels beside the third takes hold of it, and a drag of 40 pixels moves it by 10 points.",
+    "name": "pen_reaches_8_pixels_at_400_percent",
+    "setup_svg": "empty_layer.svg",
+    "tool": "pen",
+    "view": {
+      "zoom_level": 4.0,
+      "view_offset_x": 0.0,
+      "view_offset_y": 0.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 400,
+        "y": 400
+      },
+      {
+        "kind": "release",
+        "x": 400,
+        "y": 400
+      },
+      {
+        "kind": "press",
+        "x": 800,
+        "y": 800
+      },
+      {
+        "kind": "release",
+        "x": 800,
+        "y": 800
+      },
+      {
+        "kind": "press",
+        "x": 809,
+        "y": 800
+      },
+      {
+        "kind": "release",
+        "x": 809,
+        "y": 800
+      },
+      {
+        "kind": "press",
+        "x": 817,
+        "y": 800
+      },
+      {
+        "kind": "move",
+        "x": 857,
+        "y": 800,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 857,
+        "y": 800
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "pen_reaches_8_pixels_at_400_percent_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

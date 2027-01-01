@@ -69,7 +69,7 @@ From P to Q, element type `line`, when the drag is longer than 2 px. **Shift** h
 
 ## Pen
 
-A press places an **anchor** at the pointer, in pt. Nothing is in the document until the path is finished; Undo during it does not take an anchor back.
+A press places an **anchor** at the pointer, in pt, or takes hold of one that was placed earlier. Nothing is in the document until the path is finished; Undo during it does not take an anchor back.
 
 | what the person does | what happens |
 |---|---|
@@ -77,10 +77,21 @@ A press places an **anchor** at the pointer, in pt. Nothing is in the document u
 | move with the button down | the outgoing handle is at the pointer h, the incoming one at 2a − h. **There is no least distance**: any move while the button is down does this |
 | release | the anchor is done. The next press places the next one |
 | press within 8 px of the first anchor (≤ 8), with two or more anchors placed | the path is closed and finished. A drag after this press does nothing |
-| the same with only one anchor | simply a second anchor |
-| double click | the last anchor, that of its second press, is dropped; then the path is finished open if two or more are left, else thrown away |
+| else, press within 8 px of a handle or an anchor placed earlier (≤ 8) | no new anchor: that one is held |
+| move by more than 3 px with it held | it moves with the pointer, by as much as the pointer has gone since the press; from then on every move counts, also one back to the press |
+| double click | if its second press placed an anchor, which happens only when nothing placed earlier is within 8 px of it, that anchor is dropped; then the path is finished open if two or more are left, else thrown away |
 | Escape, Enter | finished open with two or more anchors, else thrown away |
 | another tool | the same |
+
+**What is held.** Of all handles and anchors within reach the nearest; of equally near ones a handle before an anchor, and the one placed later before the earlier; of one anchor the outgoing handle before the incoming. A handle within 0.01 of its anchor is none.
+- An anchor takes both its handles along.
+- A handle turns the one opposite: it stays on the line through the anchor, on the other side, and keeps its own length, as in a finished path (DOCUMENT.md).
+- **Shift** holds the way of an anchor to steps of 45°, and a handle to steps of 45° about its anchor. A later anchor placed with Shift is held about the last one where it is now.
+- So two anchors nearer than 8 px to each other cannot be placed; nearer ones come by a drag, or at a greater zoom.
+
+*Example.* The anchor 100, 100 has its handles at 150, 100 and 50, 100. The first is pressed and dragged to 100, 130: the handles are at 100, 130 and 100, 50.
+
+**What is seen.** Every handle of the unfinished path, all the time. While no button is down, a ring marks the handle or anchor that a press would take, or the first anchor when a press would close the path; when a press would take something, no next curve is drawn.
 
 **The path.** `M a₀`, then for each next anchor always a `C` with the outgoing handle of the one before, the incoming handle of this one, and the anchor; also between two corners, where the handles lie on the anchors. Closing adds one `C` from the last anchor to the first, and `Z`.
 
@@ -130,7 +141,7 @@ e is compared with a squared distance: an error of 4 allows 2 pt.
 
 ## Paintbrush
 
-It takes its points as the pencil does, the repeated last one included, and fits them with an e that comes from the option Fidelity f: **0.5 for f = 1, else 2.5·(f − 1)**. The usual 3 gives 5.
+It takes its points as the pencil does, the repeated last one included, but a move that goes nowhere adds none, and fits them with an e that comes from the option Fidelity f: **0.5 for f = 1, else 2.5·(f − 1)**. The usual 3 gives 5.
 
 **Its paint is not that of the other tools:**
 
@@ -142,7 +153,7 @@ It takes its points as the pencil does, the repeated last one included, and fits
 | `stroke_brush` | `state.stroke_brush`, if not empty |
 | `stroke_brush_overrides` | `state.stroke_brush_overrides`, if not empty |
 
-**Alt at the release** closes the path with a bare `Z`, without a further curve. The overlay shows this with a dashed line. A click leaves a dot, as with the pencil.
+**Alt at the release** closes the path with a bare `Z`, without a further curve. The overlay shows this with a dashed line, as soon as the key goes down and until it goes up. A click leaves a dot, as with the pencil.
 
 **Keep Selected** (`paintbrush_keep_selected`, on at first): with it the new path alone is selected; without it the selection stays what it was.
 
@@ -158,10 +169,14 @@ This happens when **Alt is held at the press** and `paintbrush_edit_selected_pat
 
 *The release* takes the point nearest to the last pointer, now only in the piece that was pressed. If it is further away than `paintbrush_edit_within`, or if both points belong to the same command, nothing changes and there is no step.
 
-*The change.* Let the earlier of the two points belong to command i and the later to command j; i is at least 1, so the `M` is never replaced. If the person went against the path, the drawn points are turned round. Then:
+*The change.* Let the earlier of the two points belong to command i and the later to command j; if i would be the `M`, it is the command after it, so the `M` is never replaced. In a closed piece the change may go over the start instead (below, *Over the start*, where i may be the `M`). If the person went against the path, the drawn points are turned round. Then:
 1. the points to fit are: where command i starts (mapped to the document), then all drawn points, with the last one twice as always (after turning round, the first twice);
 2. they are fitted with the e above;
 3. the curves are mapped back by the inverse of the path's frame, and stand in place of the commands i to j.
+
+*Over the start.* In a piece that ends with a `Z` there are two ways from the one point to the other: the one that does not cross the start, and the one over it. **The person redraws the way that they draw along:** for each way the distances of all drawn points (without the repeated last one) from the straight lines between its flat points are added up, and the way with the smaller sum is replaced; when they are equal, the one that does not cross the start. When it is the way over the start, the commands from j to the end, the `Z` and the commands up to i are replaced, by one run of curves fitted as above from where command j starts to the last drawn point (when command i is the `M`, nothing after it is replaced). **The piece then begins where command j started,** with its new curves first and what stayed after them, and it is closed as before.
+
+*Example.* A circle of four curves begins at its top. A line drawn from its upper left over the top to its upper right replaces the upper left and the upper right quarter, and the path then begins at the left. A line drawn the other way, round the bottom, replaces all four, though that is the longer way.
 
 Everything else stays, also a `Z`, the paint, the id, the selection with its entry as it was. Alt at the release does not close a redrawn path. One step.
 
@@ -215,7 +230,7 @@ Escape or another tool: nothing is painted or erased.
 
 ## Smooth
 
-It works at the press and again at every move with the button down (not at the release), on the paths that have an entry of their own in the selection. Left out are paths that are locked, themselves or by what they stand in (for the latter not so yet: EDITING.md, *Locked elements*), those whose frame cannot be turned back, and paths inside a selected group. The radius is **100 pt**, whatever the zoom.
+It works at the press and again at every move with the button down (not at the release), on the paths that have an entry of their own in the selection. Left out are paths that are locked, themselves or by what they stand in (for the latter not so yet: EDITING.md, *Locked elements*), those whose frame cannot be turned back, and paths inside a selected group. The radius is **100 pt**, whatever the zoom. A thin grey circle round the pointer shows it.
 
 At each of these moments, for each path, for each piece:
 1. Of its flat points (as above, *Redrawing*), mapped to the document, find the first and the last that are at most 100 pt from the pointer. None: the piece stays.
@@ -228,7 +243,7 @@ Paint, id, `Z` and selection stay. All of one drag is one step. Escape and anoth
 
 ## Path eraser
 
-**The box.** At the press it reaches 2 pt around the pointer to each side. At a move it is the box around the previous and the present pointer position, 2 pt larger on each side; so a long slanted move erases the whole rectangle. The release does nothing more.
+**The box.** At the press it reaches 2 pt around the pointer to each side. At a move it is the box around the previous and the present pointer position, 2 pt larger on each side; so a long slanted move erases the whole rectangle. The release does nothing more. A thin grey square of 4 pt round the pointer shows what a press there reaches.
 
 **What it reaches.** Every `path`, at any depth of groups, selected or not. Not: other types; what is in a transformed element; anything locked, or in a locked group or layer; anything hidden, or in a hidden group or layer; a path whose frame cannot be turned back. A path is met where it is drawn, with all transforms.
 
@@ -299,7 +314,7 @@ Afterwards the path is selected whole; its entry goes to the end of the selectio
 
 ### Anchor point (convert)
 
-The press looks for what is **less than 8 px** away: first handles, in all paths, undermost first, anchor by anchor, the incoming before the outgoing (a handle within 0.01 of its anchor is none); then, if there is none, anchors in the same order. The first one found is taken. Nothing is seen to change until **the release**, which decides:
+The press looks for what is **less than 8 px** away: first handles, in all paths, undermost first, anchor by anchor, the incoming before the outgoing (a handle within 0.01 of its anchor is none); then, if there is none, anchors in the same order. The first one found is taken. **The path shows all the time what a release at the pointer would give**, always reckoned from the path at the press, so nothing adds up. While the button is down, the handles of the anchor that is held are drawn too. The release decides:
 
 | taken | drag from press to release | result |
 |---|---|---|
@@ -318,7 +333,7 @@ When a corner becomes smooth:
 
 **Shift at the release** holds the handle to steps of 45° about its anchor, on the page: a handle that was taken as in the Partial Selection tool (TOOLS.md), one pulled out of an anchor with the pointer h itself held about a.
 
-Escape or another tool before the release: nothing. The selection stays.
+Escape or another tool before the release: the path is again what it was at the press, and there is no step. The selection stays.
 
 *Examples.* `M 0 0 L 100 0 L 100 100`, from 100, 0 to 130, 10: `C 0 0, 70 −10, 100 0 C 130 10, 100 100, 100 100`. The closed square of 100, from 0, 0 to 10, −10: `M 0 0 C 10 −10, 100 0, 100 0 L 100 100 L 0 100 C 0 100, −10 10, 0 0 Z`.
 
@@ -332,6 +347,8 @@ The points of a drag and the pen's anchors are held in named buffers, which are 
 | `anchor.push {buffer, x, y}`, `anchor.pop`, `anchor.clear`, `anchor_buffer_length(name)` | a corner is added, the last one goes, all go, count |
 | `anchor.set_last_out {buffer, hx, hy}` | the last anchor's outgoing handle there, its incoming one opposite |
 | `anchor_buffer_close_hit(name, x, y, r)` | true with two or more anchors and x, y at most r from the first |
+| `anchor_buffer_hit(name, x, y, r)` | true with a handle or an anchor at most r from x, y |
+| `anchor.take {buffer, x, y, radius}`, `anchor.move_taken {buffer, x, y, shift}` | what is there is held (*Pen*, *What is held*); it moves by as much as x, y is from there, and the place of the last anchor goes into `last_x`, `last_y` of the tool that the buffer is named for |
 | `doc.add_path_from_buffer` | fits the points: `fit_error` (4 if missing), `close`, `keep_selected` (only false leaves the selection as it was); nothing with fewer than two points. Only when `stroke_brush` is given at all, even null, does the stroke follow the paintbrush's rules |
 
 ## Recognising shapes

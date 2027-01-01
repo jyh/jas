@@ -23807,6 +23807,7 @@
       "cursor": "crosshair",
       "menu_label": "Anchor Point Tool",
       "shortcut": "C",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -23855,6 +23856,9 @@
         },
         "from_y": {
           "default": 0
+        },
+        "moved": {
+          "default": false
         }
       },
       "handlers": {
@@ -23863,12 +23867,33 @@
             "set": {
               "tool.anchor_point.mode": "'idle'"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
           }
         ],
         "on_leave": [
           {
+            "if": "tool.anchor_point.moved",
+            "then": [
+              {
+                "doc.preview.clear": {}
+              },
+              {
+                "doc.snapshot.restore": {}
+              }
+            ]
+          },
+          {
             "set": {
               "tool.anchor_point.mode": "'idle'"
+            }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
             }
           }
         ],
@@ -23889,12 +23914,111 @@
             "set": {
               "tool.anchor_point.press_y": "event.doc_y"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
+          }
+        ],
+        "on_mousemove": [
+          {
+            "if": "tool.anchor_point.mode != 'idle'",
+            "then": [
+              {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.restore": {}
+                  }
+                ],
+                "else": [
+                  {
+                    "doc.snapshot": {}
+                  },
+                  {
+                    "doc.preview.capture": {}
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.moved": "true"
+                    }
+                  }
+                ]
+              },
+              {
+                "set": {
+                  "tool.anchor_point.from_x": "tool.anchor_point.press_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.anchor_point.from_y": "tool.anchor_point.press_y"
+                }
+              },
+              {
+                "if": "tool.anchor_point.mode == 'pressed_handle'",
+                "then": [
+                  {
+                    "set": {
+                      "tool.anchor_point.to_x": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_x + tool.anchor_point.anchor_x - tool.anchor_point.handle_x\n     + hold_45_x(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.to_y": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_y + tool.anchor_point.anchor_y - tool.anchor_point.handle_y\n     + hold_45_y(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_y"
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "set": {
+                      "tool.anchor_point.to_x": "if event.modifiers.shift then tool.anchor_point.anchor_x + hold_45_x(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.to_y": "if event.modifiers.shift then tool.anchor_point.anchor_y + hold_45_y(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_y"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_x": "tool.anchor_point.press_x + tool.anchor_point.to_x - event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_y": "tool.anchor_point.press_y + tool.anchor_point.to_y - event.doc_y"
+                    }
+                  }
+                ]
+              },
+              {
+                "doc.path.commit_anchor_edit": {
+                  "origin_x": "tool.anchor_point.from_x",
+                  "origin_y": "tool.anchor_point.from_y",
+                  "target_x": "tool.anchor_point.to_x",
+                  "target_y": "tool.anchor_point.to_y"
+                }
+              }
+            ]
           }
         ],
         "on_mouseup": [
           {
             "if": "tool.anchor_point.mode != 'idle'",
             "then": [
+              {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.restore": {}
+                  },
+                  {
+                    "doc.preview.clear": {}
+                  }
+                ]
+              },
               {
                 "set": {
                   "tool.anchor_point.from_x": "tool.anchor_point.press_x"
@@ -23956,6 +24080,11 @@
             "set": {
               "tool.anchor_point.mode": "'idle'"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
           }
         ],
         "on_keydown": [
@@ -23963,13 +24092,35 @@
             "if": "event.key == 'Escape'",
             "then": [
               {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.clear": {}
+                  },
+                  {
+                    "doc.snapshot.restore": {}
+                  }
+                ]
+              },
+              {
                 "set": {
                   "tool.anchor_point.mode": "'idle'"
+                }
+              },
+              {
+                "set": {
+                  "tool.anchor_point.moved": "false"
                 }
               }
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.anchor_point.mode != 'idle'",
+        "render": {
+          "type": "anchor_point_handles"
+        }
       }
     },
     "artboard": {
@@ -23982,6 +24133,7 @@
         "Delete",
         "Backspace"
       ],
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -26272,6 +26424,7 @@
       "menu_label": "Paintbrush Tool",
       "shortcut": "B",
       "tool_options_dialog": "paintbrush_tool_options",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -26289,6 +26442,12 @@
         },
         "alt_held": {
           "default": false
+        },
+        "last_x": {
+          "default": 0
+        },
+        "last_y": {
+          "default": 0
         }
       },
       "handlers": {
@@ -26318,6 +26477,11 @@
         ],
         "on_mousedown": [
           {
+            "set": {
+              "tool.paintbrush.alt_held": "event.modifiers.alt"
+            }
+          },
+          {
             "if": "not active_document.drawing_refused || (event.modifiers.alt && state.paintbrush_edit_selected_paths)",
             "then": [
               {
@@ -26333,6 +26497,16 @@
                   "buffer": "paintbrush",
                   "x": "event.doc_x",
                   "y": "event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_y": "event.doc_y"
                 }
               },
               {
@@ -26389,13 +26563,23 @@
             }
           },
           {
-            "if": "tool.paintbrush.mode == 'drawing' || tool.paintbrush.mode == 'edit'",
+            "if": "(tool.paintbrush.mode == 'drawing' || tool.paintbrush.mode == 'edit') and (event.doc_x != tool.paintbrush.last_x or event.doc_y != tool.paintbrush.last_y)",
             "then": [
               {
                 "buffer.push": {
                   "buffer": "paintbrush",
                   "x": "event.doc_x",
                   "y": "event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_y": "event.doc_y"
                 }
               }
             ]
@@ -27058,6 +27242,9 @@
         },
         "last_y": {
           "default": 0
+        },
+        "has_hovered": {
+          "default": false
         }
       },
       "handlers": {
@@ -27134,6 +27321,11 @@
             "set": {
               "tool.path_eraser.last_y": "event.doc_y"
             }
+          },
+          {
+            "set": {
+              "tool.path_eraser.has_hovered": "true"
+            }
           }
         ],
         "on_mouseup": [
@@ -27163,6 +27355,17 @@
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.path_eraser.has_hovered",
+        "render": {
+          "type": "rect",
+          "x": "(tool.path_eraser.last_x - 2) * active_document.zoom_level + active_document.view_offset_x",
+          "y": "(tool.path_eraser.last_y - 2) * active_document.zoom_level + active_document.view_offset_y",
+          "width": "4 * active_document.zoom_level",
+          "height": "4 * active_document.zoom_level",
+          "style": "stroke: #666666; stroke-width: 1; fill: none;"
+        }
       }
     },
     "pen": {
@@ -27177,7 +27380,9 @@
           "enum": [
             "idle",
             "placing",
-            "dragging"
+            "dragging",
+            "taken",
+            "moving"
           ]
         },
         "mouse_x": {
@@ -27203,6 +27408,12 @@
         },
         "next_y": {
           "default": 0
+        },
+        "placed": {
+          "default": false
+        },
+        "would_take": {
+          "default": false
         }
       },
       "handlers": {
@@ -27299,48 +27510,98 @@
                     "set": {
                       "tool.pen.mode": "'idle'"
                     }
+                  },
+                  {
+                    "set": {
+                      "tool.pen.placed": "false"
+                    }
                   }
                 ],
                 "else": [
                   {
-                    "if": "anchor_buffer_length('pen') == 0",
+                    "set": {
+                      "tool.pen.would_take": "false"
+                    }
+                  },
+                  {
+                    "if": "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
                     "then": [
                       {
-                        "doc.snapshot": {}
+                        "anchor.take": {
+                          "buffer": "pen",
+                          "x": "event.doc_x",
+                          "y": "event.doc_y",
+                          "radius": "8 / active_document.zoom_level"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_x": "event.doc_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_y": "event.doc_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.mode": "'taken'"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.placed": "false"
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "if": "anchor_buffer_length('pen') == 0",
+                        "then": [
+                          {
+                            "doc.snapshot": {}
+                          }
+                        ]
+                      },
+                      {
+                        "anchor.push": {
+                          "buffer": "pen",
+                          "x": "tool.pen.next_x",
+                          "y": "tool.pen.next_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.last_x": "tool.pen.next_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.last_y": "tool.pen.next_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_x": "event.doc_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_y": "event.doc_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.mode": "'dragging'"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.placed": "true"
+                        }
                       }
                     ]
-                  },
-                  {
-                    "anchor.push": {
-                      "buffer": "pen",
-                      "x": "tool.pen.next_x",
-                      "y": "tool.pen.next_y"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.last_x": "tool.pen.next_x"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.last_y": "tool.pen.next_y"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.press_x": "event.doc_x"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.press_y": "event.doc_y"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.mode": "'dragging'"
-                    }
                   }
                 ]
               }
@@ -27367,12 +27628,17 @@
           },
           {
             "set": {
-              "tool.pen.mouse_x": "if anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_x else tool.pen.next_x"
+              "tool.pen.would_take": "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)"
             }
           },
           {
             "set": {
-              "tool.pen.mouse_y": "if anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_y else tool.pen.next_y"
+              "tool.pen.mouse_x": "if tool.pen.would_take or anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_x else tool.pen.next_x"
+            }
+          },
+          {
+            "set": {
+              "tool.pen.mouse_y": "if tool.pen.would_take or anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_y else tool.pen.next_y"
             }
           },
           {
@@ -27386,11 +27652,34 @@
                 }
               }
             ]
+          },
+          {
+            "if": "tool.pen.mode == 'taken' and hypot(event.doc_x - tool.pen.press_x, event.doc_y - tool.pen.press_y) * active_document.zoom_level > 3",
+            "then": [
+              {
+                "set": {
+                  "tool.pen.mode": "'moving'"
+                }
+              }
+            ]
+          },
+          {
+            "if": "tool.pen.mode == 'moving'",
+            "then": [
+              {
+                "anchor.move_taken": {
+                  "buffer": "pen",
+                  "x": "event.doc_x",
+                  "y": "event.doc_y",
+                  "shift": "event.modifiers.shift"
+                }
+              }
+            ]
           }
         ],
         "on_mouseup": [
           {
-            "if": "tool.pen.mode == 'dragging'",
+            "if": "tool.pen.mode != 'idle'",
             "then": [
               {
                 "set": {
@@ -27402,9 +27691,14 @@
         ],
         "on_dblclick": [
           {
-            "anchor.pop": {
-              "buffer": "pen"
-            }
+            "if": "tool.pen.placed",
+            "then": [
+              {
+                "anchor.pop": {
+                  "buffer": "pen"
+                }
+              }
+            ]
           },
           {
             "if": "anchor_buffer_length('pen') >= 2",
@@ -27485,6 +27779,7 @@
           "mouse_x": "tool.pen.mouse_x",
           "mouse_y": "tool.pen.mouse_y",
           "close_radius": "8",
+          "take_radius": "if tool.pen.would_take then 8 else 0",
           "placing": "tool.pen.mode == 'placing'",
           "path_color": "#0078FF",
           "preview_color": "#646464",
@@ -29735,6 +30030,15 @@
       "state": {
         "smoothing": {
           "default": false
+        },
+        "hover_x": {
+          "default": 0
+        },
+        "hover_y": {
+          "default": 0
+        },
+        "has_hovered": {
+          "default": false
         }
       },
       "handlers": {
@@ -29770,6 +30074,21 @@
         ],
         "on_mousemove": [
           {
+            "set": {
+              "tool.smooth.hover_x": "event.doc_x"
+            }
+          },
+          {
+            "set": {
+              "tool.smooth.hover_y": "event.doc_y"
+            }
+          },
+          {
+            "set": {
+              "tool.smooth.has_hovered": "true"
+            }
+          },
+          {
             "if": "tool.smooth.smoothing",
             "then": [
               {
@@ -29800,6 +30119,17 @@
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.smooth.has_hovered",
+        "render": {
+          "type": "ellipse",
+          "cx": "tool.smooth.hover_x * active_document.zoom_level + active_document.view_offset_x",
+          "cy": "tool.smooth.hover_y * active_document.zoom_level + active_document.view_offset_y",
+          "rx": "100 * active_document.zoom_level",
+          "ry": "100 * active_document.zoom_level",
+          "style": "stroke: #666666; stroke-width: 1; fill: none;"
+        }
       }
     },
     "star": {

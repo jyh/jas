@@ -545,7 +545,7 @@ fn color_arg(val: &Value) -> String {
 /// to the last bit, and the two parts of a slanting one are equal but for their
 /// signs, so nothing is lost to a sine. Exactly between two steps the level or
 /// the upright one wins. Swift `hold45`, the reference's `_hold_45`.
-fn hold_45(dx: f64, dy: f64) -> (f64, f64) {
+pub(crate) fn hold_45(dx: f64, dy: f64) -> (f64, f64) {
     let (a, b) = (dx.abs(), dy.abs());
     let half_step = std::f64::consts::SQRT_2 - 1.0; // the tangent of 22.5 degrees
     if b <= a * half_step {
@@ -1462,6 +1462,21 @@ fn eval_func(
                 _ => return Value::Number(0.0),
             };
             Value::Number(super::anchor_buffers::length(&name) as f64)
+        }
+
+        // anchor_buffer_hit("<name>", x, y, radius) -> bool
+        // Whether a handle or an anchor of the buffer lies within `radius`
+        // of (x, y): what a press of the Pen takes hold of.
+        "anchor_buffer_hit" => {
+            if args.len() != 4 {
+                return Value::Bool(false);
+            }
+            let mut v = args.iter().map(|a| eval_inner(a, ctx, scope, store_cb));
+            match (v.next(), v.next(), v.next(), v.next()) {
+                (Some(Value::Str(name)), Some(Value::Number(x)), Some(Value::Number(y)), Some(Value::Number(r))) =>
+                    Value::Bool(super::anchor_buffers::hit(&name, x, y, r).is_some()),
+                _ => Value::Bool(false),
+            }
         }
 
         // anchor_buffer_close_hit("<name>", x, y, radius) -> bool

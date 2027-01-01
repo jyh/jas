@@ -3185,7 +3185,7 @@ pub fn path_handle_positions(
 }
 
 /// Rotate the opposite handle to be collinear, preserving its distance.
-fn reflect_handle_keep_distance(
+pub(crate) fn reflect_handle_keep_distance(
     ax: f64, ay: f64,
     new_hx: f64, new_hy: f64,
     opp_hx: f64, opp_hy: f64,
