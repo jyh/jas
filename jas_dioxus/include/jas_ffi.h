@@ -521,7 +521,8 @@ struct JasBytes jas_menu_structure(void);
  * and no panel visibility. So:
  *
  * * the **engine** supplies `active_document.{has_selection, selection_count,
- *   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
+ *   can_undo, can_redo, is_modified, has_drawn_shape, has_turned_box}` and
+ *   `preferences`, and **WINS** on them — a shell that could
  *   assert `can_undo` would be holding document state, which is **BL1**;
  * * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
  *   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
