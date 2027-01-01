@@ -2087,6 +2087,9 @@ pub(crate) mod tests {
         // field-list test (`assert_only_d_changed`) still passes: they graft
         // the source's `d` onto the output and never look at it.
         "blob_transform_merge.json",
+        // Strokes that bend: a loop over a moved blob with a slanted tip, one
+        // alone, and the eraser along a wave. Their outlines are curves.
+        "blob_keeps_its_curves.json",
         // YAML coverage census, NOT_YET_BUILT tools (2026-10-10): the first
         // gesture case for five tools that need no prior selection.
         "pencil_drag.json",

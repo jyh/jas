@@ -111,11 +111,22 @@ pub fn way_round(line: &[Side], tip: &Tip) -> Option<Ring> {
     };
     let sides: Vec<Side> = line
         .iter()
+        .map(straightened)
         .map(|s| Side { a: round(s.a), h: s.h.map(|(h, k)| (round(h), round(k))), b: round(s.b) })
         .collect();
     let pen = Pen { r: rx, flat, near: HAIR.min(ry / 50.0) };
     let ring = pen.ring(&pen.legs(&sides));
     Some(ring.iter().map(|s| s.mapped(&to_page)).collect())
+}
+
+/// A curve that goes straight from end to end as the straight side it is.
+fn straightened(s: &Side) -> Side {
+    let Some((h, k)) = s.h else { return *s };
+    let Some(way) = unit(sub(s.b, s.a)) else { return *s };
+    let (p, q) = (sub(h, s.a), sub(k, s.a));
+    let beside = cross(way, p).abs().max(cross(way, q).abs());
+    let (on, then) = (dot(way, p), dot(way, q));
+    if beside < 1e-6 && 0.0 <= on && on <= then && then <= dist(s.a, s.b) { Side::line(s.a, s.b) } else { *s }
 }
 
 /// The way a side goes at `t`. Where it stands still, the way it goes on, or

@@ -3075,112 +3075,68 @@ private func blobBrushEffectiveTip(
     return (sizeOut, angleOut, roundnessOut)
 }
 
-/// Generate a 16-segment polygon ring approximating an ellipse
-/// centered at (cx, cy) with horizontal axis = size/2, vertical
-/// axis = size × roundness/100 / 2, rotated by `angleDeg`.
-private func blobBrushOvalRing(
-    cx: Double, cy: Double,
-    size: Double, angleDeg: Double, roundnessPct: Double
-) -> BoolRing {
-    let segments = 16
-    let rx = size * 0.5
-    let ry = size * (roundnessPct / 100.0) * 0.5
-    let rad = angleDeg * (Double.pi / 180)
-    let cs = cos(rad), sn = sin(rad)
-    var out: BoolRing = []
-    out.reserveCapacity(segments)
-    for i in 0..<segments {
-        let t = 2.0 * .pi * Double(i) / Double(segments)
-        let lx = rx * cos(t)
-        let ly = ry * sin(t)
-        let x = cx + lx * cs - ly * sn
-        let y = cy + lx * sn + ly * cs
-        out.append((x, y))
-    }
-    return out
+/// The tip as the sweep takes it.
+private func blobBrushTip(store: StateStore, ctx: [String: Any]) -> BrushTip {
+    let (size, angle, roundness) = blobBrushEffectiveTip(store: store, ctx: ctx)
+    return BrushTip(rx: size / 2.0, ry: size * roundness / 200.0, turned: angle * (Double.pi / 180))
 }
 
-/// Arc-length resample a point sequence at uniform `spacing`
-/// intervals, interpolating between input points so consecutive
-/// output dabs are at most `spacing` apart regardless of input
-/// density. Always keeps the first and last points.
-private func blobBrushArcLengthSubsample(
-    _ points: [(Double, Double)], spacing: Double
-) -> [(Double, Double)] {
-    if points.count < 2 || spacing <= 0 { return points }
-    var out: [(Double, Double)] = [points[0]]
-    var remaining = spacing
-    for i in 0..<(points.count - 1) {
-        let (ax, ay) = points[i]
-        let (bx, by) = points[i + 1]
-        let dx = bx - ax
-        let dy = by - ay
-        let segLen = (dx * dx + dy * dy).squareRoot()
-        if segLen <= 0 { continue }
-        var tAt = 0.0
-        while tAt + remaining <= segLen {
-            tAt += remaining
-            let t = tAt / segLen
-            out.append((ax + dx * t, ay + dy * t))
-            remaining = spacing
-        }
-        remaining -= segLen - tAt
-    }
-    if let tail = points.last,
-       let lastOut = out.last,
-       (lastOut.0, lastOut.1) != tail {
-        out.append(tail)
-    }
-    return out
-}
-
-/// Build the swept region from buffer points and tip params.
-/// Subsamples the buffer at ½ × min tip dimension, places an oval
-/// at each sample, and unites the ovals, neighbours first, so that a
-/// long stroke does not read all of its area again at every oval.
-func blobBrushSweepRegion(
-    _ points: [(Double, Double)],
-    tip: (Double, Double, Double)
-) -> BoolPolygonSet {
-    unionOfNeighbours(blobBrushSweepOvals(points, tip: tip), booleanUnion)
-}
-
-/// The ovals of `blobBrushSweepRegion`, in the order of the stroke.
-func blobBrushSweepOvals(
-    _ points: [(Double, Double)],
-    tip: (Double, Double, Double)
-) -> [BoolPolygonSet] {
-    let (size, angle, roundness) = tip
-    let minDim = min(size, size * roundness / 100.0)
-    let spacing = max(minDim * 0.5, 0.5)
-    let samples = blobBrushArcLengthSubsample(points, spacing: spacing)
-    return samples.map { cx, cy in
-        [blobBrushOvalRing(cx: cx, cy: cy,
-                           size: size, angleDeg: angle, roundnessPct: roundness)]
-    }
-}
-
-/// The drag a painted blob follows: `points` smoothed by the curve fitter, with
-/// `error` as for the Paintbrush, and flattened again (BLOB_BRUSH_TOOL.md
-/// §Fidelity). A drag of two places or fewer has nothing to smooth.
-private func blobBrushSmoothed(
-    _ points: [(Double, Double)], error: Double
-) -> [(Double, Double)] {
-    let steps = 20
+/// The line through the places of a drag, smoothed by the curve fitter when
+/// painting, with the `error` of the Paintbrush. A drag of two places or fewer
+/// has nothing to smooth; one of a single place is a click.
+func blobBrushLine(_ points: [(Double, Double)], error: Double) -> [OutlineSide] {
     var places: [(Double, Double)] = []
     for p in points where places.last.map({ $0 != p }) ?? true { places.append(p) }
-    if places.count < 3 || error <= 0 { return points }
-    var out = [places[0]]
-    for s in fitCurve(points: places, error: error) {
-        for i in 1...steps {
-            let t = Double(i) / Double(steps)
-            let u = 1.0 - t
-            let a = u * u * u, b = 3.0 * u * u * t, c = 3.0 * u * t * t, d = t * t * t
-            out.append((a * s.p1x + b * s.c1x + c * s.c2x + d * s.p2x,
-                        a * s.p1y + b * s.c1y + c * s.c2y + d * s.p2y))
+    if places.count == 1 { return [.line(places[0], places[0])] }
+    if places.count > 2 && error > 0 {
+        return fitCurveSteady(points: places, error: error).map {
+            .curve(($0.p1x, $0.p1y), ($0.c1x, $0.c1y), ($0.c2x, $0.c2y), ($0.p2x, $0.p2y))
         }
     }
-    return out
+    return zip(places, places.dropFirst()).map { .line($0, $1) }
+}
+
+/// What a stroke does to a blob: the blob is operand 0, the stroke operand 1.
+/// nil when they have no area in common.
+private func blobBrushMet(
+    _ blob: Outline, _ stroke: Outline, _ whose: WhoseAnchors, _ keep: ([Bool]) -> Bool
+) -> ResultRegion? {
+    guard let b = blob.bounds, let s = stroke.bounds, b.meets(s) else { return nil }
+    let met: ResultRegion?? = withNet([[blob], [stroke]]) { net -> ResultRegion?? in
+        guard let both = net.region({ $0[0] && $0[1] }, .all) else { return nil }
+        if both.isEmpty { return .some(nil) }
+        return net.region(keep, whose).map { .some($0) }
+    }
+    return met ?? nil
+}
+
+/// A region of the page in the numbers of the blob that was operand 0 in it:
+/// `own` is its outline there, `toPage` what it wears. A side that is still
+/// whole and where it was keeps the blob's own numbers to the last digit.
+private func blobBrushOwnPath(_ region: ResultRegion, _ own: Outline, _ toPage: Transform?) -> [PathCommand]? {
+    guard let t = toPage else { return region.outline.toPath() }
+    guard let back = t.inverse() else { return nil }
+    let rings = region.rings.map { ring -> OutlineRing in
+        let olds = ring.map { s -> OutlineSide? in
+            for o in s.sources where o.operand == 0 {
+                let side = own.rings[o.ring][o.index].part(o.t0, o.t1)
+                if side.mapped(t) == s.side { return side }
+            }
+            return nil
+        }
+        let n = ring.count
+        // An anchor is where the old side beside it has it.
+        func anchor(_ i: Int) -> Pt {
+            let a = ring[i].side.a
+            return olds[i]?.a ?? olds[(i + n - 1) % n]?.b ?? back.applyPoint(a.0, a.1)
+        }
+        return (0..<n).map { i in
+            let side = olds[i] ?? ring[i].side.mapped(back)
+            guard let (h, k) = side.h else { return .line(anchor(i), anchor((i + 1) % n)) }
+            return .curve(anchor(i), h, k, anchor((i + 1) % n))
+        }
+    }
+    return Outline.evenOdd(rings).toPath()
 }
 
 /// Compare two Fill values for merge purposes per BLOB_BRUSH_TOOL.md
@@ -3213,8 +3169,7 @@ private func blobBrushCommitPainting(
     let points = pointBuffersPoints(buffer)
     if points.count < 2 { return }
 
-    let tip = blobBrushEffectiveTip(store: store, ctx: ctx)
-    let swept = blobBrushSweepRegion(blobBrushSmoothed(points, error: fidelityEpsilon), tip: tip)
+    let swept = sweptArea(blobBrushLine(points, error: fidelityEpsilon), blobBrushTip(store: store, ctx: ctx))
     if swept.isEmpty || model.drawingRefused { return }
 
     // Resolve fill from state.fill_color.
@@ -3230,7 +3185,7 @@ private func blobBrushCommitPainting(
     // While a mask is edited the blob goes into it, as any drawn element, and
     // joins no blob of the drawing.
     if Controller(model: model).addToEditedMask(.path(Path(
-        d: polygonSetToPath(swept), fill: newFill, stroke: nil,
+        d: swept.toPath(), fill: newFill, stroke: nil,
         toolOrigin: "blob_brush", fillRule: FillRule(boolResultFillRule))), drawn: true) { return }
 
     // Find matching existing blob-brush elements in top-level layers'
@@ -3240,6 +3195,9 @@ private func blobBrushCommitPainting(
     let selectedPaths = Set(doc.selection.map { $0.path })
     var matches: [ElementPath] = []
     var unified = swept
+    // The outline of the last joined blob in its own numbers, and the union
+    // with it: what the 1 -> 1 arm below writes back.
+    var joined: (Outline, ResultRegion)?
     for (li, layer) in doc.layers.enumerated() {
         // No layer that is locked or not seen is painted into.
         if doc.effectiveLocked([li]) || doc.effectiveVisibility([li]) == .invisible { continue }
@@ -3264,25 +3222,16 @@ private func blobBrushCommitPainting(
             // there is nothing to paint into, and the n == 1 arm below could
             // not write the result back into its space anyway — the inverse
             // that maps the unified doc-space region into local coordinates
-            // does not exist. Skipping is the only answer that leaves the
-            // document unchanged instead of guessing at one.
-            //
-            // NO FIXTURE SEPARATES THIS GUARD, matching Rust's note at the
-            // twin site: `transformPolygonSet` maps a singular source onto a
-            // zero-area figure and `booleanIntersect` reports empty for that,
-            // so the loop `continue`s one line later anyway. The guard makes
-            // the skip a stated RULE rather than a consequence of the boolean
-            // layer's treatment of degenerate input.
-            let existing: BoolPolygonSet
+            // does not exist.
+            let own = Outline(path: pe.d, rule: BoolFillRule(pe.fillRule))
+            var existing = own
             if let t = accumulatedTransform(doc, path, includeOwn: true) {
                 if t.inverse() == nil { continue }
-                existing = transformPolygonSet(pathToPolygonSet(pe.d), t)
-            } else {
-                existing = pathToPolygonSet(pe.d)
+                existing = own.mapped(t)
             }
-            // Cheap reject: skip if no spatial overlap.
-            if booleanIntersect(unified, existing).isEmpty { continue }
-            unified = booleanUnion(unified, existing)
+            guard let grown = blobBrushMet(existing, unified, .all, { $0[0] || $0[1] }) else { continue }
+            unified = grown.outline
+            joined = (own, grown)
             matches.append(path)
         }
     }
@@ -3304,9 +3253,7 @@ private func blobBrushCommitPainting(
     // arm below: the n == 1 arm keeps the source element, hence the source's
     // `transform`, so its `d` must be expressed in the source's LOCAL space;
     // the n == 0 and n >= 2 arms build a transform-less element, whose local
-    // space is its layer's. The emptiness guard reads the document-space set,
-    // which is the one that decides whether anything was painted at all.
-    if polygonSetToPath(unified).isEmpty { return }
+    // space is its layer's.
     // THE CARDINALITY LAW (JYH, ratified 2026-07-26): "Identity survives a
     // one-to-one edit. It does not survive a change in cardinality." The arm
     // is chosen by the MATCH COUNT, and Rust's blob_brush_commit_painting
@@ -3348,20 +3295,16 @@ private func blobBrushCommitPainting(
         // `continue`d past every singular source), and is written as an abort
         // rather than a force-unwrap so that a future change to that loop
         // degrades into a no-op edit instead of a crash in the tool.
-        let local: BoolPolygonSet
-        if let t = accumulatedTransform(doc, matches[0], includeOwn: true) {
-            guard let inv = t.inverse() else { return }
-            local = transformPolygonSet(unified, inv)
-        } else {
-            local = unified
-        }
-        // `rings: .regenerated` — T1's RING TERM. `local` came out of
-        // `booleanUnion` above, so the rings this arm writes are MACHINE-WOUND,
+        guard let (own, grown) = joined,
+              let d = blobBrushOwnPath(grown, own, accumulatedTransform(doc, matches[0], includeOwn: true))
+        else { return }
+        // `rings: .regenerated` — T1's RING TERM. `d` came out of
+        // the union above, so the rings this arm writes are MACHINE-WOUND,
         // not the artist's, and `fillRule` is therefore a field this edit
         // SPEAKS TO. Carrying the source's rule here is OVER-preservation,
         // which the law forbids in the same breath as under-preservation.
         // Everything else still travels, because the arm is 1 -> 1.
-        newElem = pathWithCommands(src, polygonSetToPath(local),
+        newElem = pathWithCommands(src, d,
                                    identity: .sameElement, rings: .regenerated)
     } else {
         // 0 -> 1 (a brand-new blob) and N -> 1 with N >= 2 (a merge) both build
@@ -3459,7 +3402,7 @@ private func blobBrushCommitPainting(
         // `transform`. So the element's local space is its layer's, and the
         // document-space union is written into that (`inserted`, below).
         newElem = Path(
-            d: polygonSetToPath(unified),
+            d: unified.toPath(),
             fill: newFill, stroke: nil,
             widthPoints: [],
             opacity: opacity,
@@ -3471,11 +3414,11 @@ private func blobBrushCommitPainting(
             name: name,
             id: freshId,
             // T1's RING TERM, as on the 1 -> 1 arm above: `unified` is a
-            // machine-wound polygon set (the swept dabs on the 0 -> 1 arm, the
+            // machine-wound outline (the sweep on the 0 -> 1 arm, the
             // union with the sources on the N -> 1 arm), so the
             // generated-rings constant is stamped. This used to be a literal
             // `.nonzero` — "parity, not preference", as the comment here
-            // conceded — which fills exactly the holes `booleanUnion` can wind.
+            // conceded — which fills exactly the holes that a union can wind.
             fillRule: FillRule(boolResultFillRule)
         )
     }
@@ -3532,8 +3475,7 @@ private func blobBrushCommitErasing(
     let points = pointBuffersPoints(buffer)
     if points.count < 2 { return }
 
-    let tip = blobBrushEffectiveTip(store: store, ctx: ctx)
-    let swept = blobBrushSweepRegion(points, tip: tip)
+    let swept = sweptArea(blobBrushLine(points, error: 0), blobBrushTip(store: store, ctx: ctx))
     if swept.isEmpty { return }
 
     let doc = model.document
@@ -3545,7 +3487,7 @@ private func blobBrushCommitErasing(
         var sweptThere = swept
         if let frame = model.seenMaskFrame(at) {
             guard let inv = frame.inverse() else { return }
-            sweptThere = transformPolygonSet(swept, inv)
+            sweptThere = swept.mapped(inv)
         }
         let inside = Document(layers: [Layer(children: [mask.subtreeElement])], selectedLayer: 0, selection: [])
         let left = blobsWithout(inside, sweptThere).0.layers[0].children[0]
@@ -3574,7 +3516,7 @@ private func takesChildren(_ element: Element) -> Bool {
 
 /// `doc` with the area `swept` of the page taken out of its blobs, and the
 /// paths of those of which nothing is left, the last first.
-private func blobsWithout(_ doc: Document, _ swept: BoolPolygonSet) -> (Document, [ElementPath]) {
+private func blobsWithout(_ doc: Document, _ swept: Outline) -> (Document, [ElementPath]) {
     var newDoc = doc
     var deleted: [ElementPath] = []
     // Iterate in reverse so deletions don't invalidate earlier indices. Blobs
@@ -3591,19 +3533,16 @@ private func blobsWithout(_ doc: Document, _ swept: BoolPolygonSet) -> (Document
     }
     let found = doc.layers.enumerated().flatMap { blobs($1.children, [$0]) }
     for (path, pe) in found.reversed() {
-        // The sweep is on the PAGE, `d` in the element's own space: the
-        // sweep is taken into that space, so it erases the ink where it is
-        // seen, and the outline it does not touch keeps its numbers. A
-        // frame with no inverse draws nothing there is to erase.
-        var swept = swept
-        if let t = accumulatedTransform(doc, path, includeOwn: true) {
-            guard let inv = t.inverse() else { continue }
-            swept = transformPolygonSet(swept, inv)
-        }
-        let existing = pathToPolygonSet(pe.d)
-        if booleanIntersect(existing, swept).isEmpty { continue }
-        let remainder = booleanSubtract(existing, swept)
-        let newD = polygonSetToPath(remainder)
+        // The sweep is on the PAGE, `d` in the element's own space: the blob
+        // is taken to the page, so the ink goes where it is seen, and what is
+        // left of it back into its own numbers. A frame with no inverse draws
+        // nothing there is to erase.
+        let toPage = accumulatedTransform(doc, path, includeOwn: true)
+        if let t = toPage, t.inverse() == nil { continue }
+        let own = Outline(path: pe.d, rule: BoolFillRule(pe.fillRule))
+        let seen = toPage.map { own.mapped($0) } ?? own
+        guard let left = blobBrushMet(seen, swept, .one(0), { $0[0] && !$0[1] }),
+              let newD = blobBrushOwnPath(left, own, toPage) else { continue }
         if newD.isEmpty {
             newDoc = newDoc.deleteElement(path)
             deleted.append(path)
@@ -3615,7 +3554,7 @@ private func blobsWithout(_ doc: Document, _ swept: BoolPolygonSet) -> (Document
             // pathology §3.1 exists to stop.
             //
             // `rings: .regenerated` — T1's RING TERM, and this is the arm
-            // where the failure mode bites hardest: `booleanSubtract` can
+            // where the failure mode bites hardest: a subtraction can
             // punch a HOLE ring into the source, and a carried `.nonzero`
             // declaration over machine-wound rings fills exactly that hole
             // back in — the artist erases a doughnut and sees a disc.
