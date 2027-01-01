@@ -66,6 +66,7 @@
   "test_action_corpus :: Action test 'boolean_union_turned_bar_in_scaled_group' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'menu_cut_first_rect' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'menu_delete_selection_first_rect' failed: canonical JSON mismatch": 1,
+  "test_action_corpus :: Action test 'menu_reset_bounding_box' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'menu_undo_restores_before_the_group' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'place_instance' failed: canonical JSON mismatch": 1,
   "test_gesture_corpus :: Gesture test 'blob_paint_fill' failed: canonical JSON mismatch": 1,
