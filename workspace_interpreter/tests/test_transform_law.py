@@ -475,6 +475,25 @@ def test_t2_shift_shear_drag_follows_cursor_all_sides(press, cursor, want_axis):
     assert y == pytest.approx(cursor[1])
 
 
+# (t3) What lies level with the pivot does not slide, so a press there leads
+# nothing; one nearly level leads no steeper than the options dialog takes.
+@pytest.mark.parametrize(
+    "press,cursor,shift,want",
+    [
+        ((40.0, 0.0), (80.0, 0.0), True, 0.0),
+        ((0.0, 40.0), (0.0, 80.0), True, 0.0),
+        ((0.0, 0.0), (0.0, 40.0), False, 0.0),
+        ((40.0, 1.5e-9), (80.0, 0.0), True, -89.9),
+        ((40.0, 0.01), (80.0, 0.01), True, -89.9),
+        ((40.0, -0.01), (80.0, -0.01), True, 89.9),
+        ((40.0, 5.0), (80.0, 5.0), True, math.degrees(math.atan(-8.0))),
+    ],
+)
+def test_t3_shear_drag_level_with_the_pivot(press, cursor, shift, want):
+    angle, _, _ = drag_to_shear_params(*press, *cursor, 0.0, 0.0, shift)
+    assert angle == pytest.approx(want)
+
+
 # (u) Unjournaled doc.rotate.apply with copy: true duplicates and re-renders.
 def test_u_preview_rotate_copy_duplicates_and_rerenders():
     store = _store_with([_rect()])

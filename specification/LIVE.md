@@ -37,7 +37,7 @@ The operands are the `children`, the undermost first. Each gives its outline, pu
 | `union`, `intersection`, `exclude` | what the operation of that name makes of them all at once (BOOLEAN.md) |
 | `subtract_front` | the union of the others, less the topmost operand. The anchors of all of them, the topmost too, stay as in a result of several operands |
 
-One operand gives itself; none gives nothing. An operand that gives nothing takes part as an empty area. **Inside a compound shape there are no lines:** an open path or polyline without a fill counts as closed by a straight side, and a `line` or a `text` gives nothing. A text on a path gives the outline of its path. (The panel puts none of these in by themselves: BOOLEAN.md, *Compound shapes from the panel*.)
+One operand gives itself; none gives nothing. An operand that gives nothing takes part as an empty area, and so does one that reaches too far for a boolean operation (BOOLEAN.md, *Which elements take part*). **Inside a compound shape there are no lines:** an open path or polyline without a fill counts as closed by a straight side, and a `line` or a `text` gives nothing. A text on a path gives the outline of its path. (The panel puts none of these in by themselves: BOOLEAN.md, *Compound shapes from the panel*.)
 
 **A drawing made by an older jas** has the compound shape as it was stored, so it is worked out by these rules as soon as it is opened: curves are true curves, and round corners are there. Nothing is asked and nothing in the file changes.
 
@@ -51,7 +51,7 @@ One operand gives itself; none gives nothing. An operand that gives nothing take
 
 **Release** and **Expand** reach every compound shape in the selection, also through selected groups and layers.
 
-> **Not so yet (bug 62).** When the compound shape is the child of a transformed element, selected as `[…, 0]`, its shapes are gone, or stand in the group or layer that comes next.
+**Inside a transformed element,** where the compound shape is selected as `[…, 0]`, the transformed element stays with its matrix and its looks, and what comes out keeps its size and its place. It has room for one child: a single element takes the compound's place there, and several stand there in a plain group, `[…, 0, 0]`, `[…, 0, 1]` and so on. When nothing comes out, the transformed element goes too, with every transformed element right around it.
 
 **Release** puts the operands back in the compound's place, in their order. The compound's transform is composed outside each operand's own. Its opacity is handed on to them where that is exact, and what is lost of its look is told, as by Ungroup (not so yet: EDITING.md, *Ungrouping*). Each keeps its own paint, id and name; the compound's paint, name and id are gone. All operands become selected.
 

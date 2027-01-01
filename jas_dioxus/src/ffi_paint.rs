@@ -2570,14 +2570,15 @@ mod tests {
         // `a_moved_rect_with_blobs_in_its_mask` (a rect, paths, a mask of two paths).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
         // ⛔ 170 → 171 (2026-12-31): `a_curve_and_a_turned_curve` (two stroked paths, one in a turned group).
+        // 171 → 172 (the same day): `compounds_in_scaled_shapes` (compound shapes of rects in scaled shapes, and beside them).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        // ⛔ 171 → 172 (2026-12-31): `closed_paths_to_redraw` (three stroked paths).
-        // ⛔ 172 → 173 (2026-12-31): `gradients_alike` (seven rects, for the Magic Wand).
+        // ⛔ 172 → 173 (2026-12-31): `closed_paths_to_redraw` (three stroked paths).
+        // ⛔ 173 → 174 (2026-12-31): `gradients_alike` (seven rects, for the Magic Wand).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        // ⛔ 173 → 175 (2026-12-31): `layers_hidden_and_not_for_print` (rects, some in hidden layers) and
+        // ⛔ 174 → 176 (2026-12-31): `layers_hidden_and_not_for_print` (rects, some in hidden layers) and
         // `hidden_layer_with_an_original` (a rect in a hidden layer and an instance of it).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        assert_eq!(total, 175, "the fixture corpus changed size");
+        assert_eq!(total, 176, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2789,6 +2790,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 175, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 176, "the whole corpus presents");
     }
 }

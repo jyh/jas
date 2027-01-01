@@ -273,8 +273,6 @@ The `g` form can say every reference and always comes back as one. A `use` is re
 
 > **Not so yet (bug 53).** An instance of a group that stands among the layers comes back as a plain copy, or not at all when nothing in the group can be seen.
 
-> **Not so yet (bug 67).** Inside a compound shape an instance of a hidden shape comes back hidden.
-
 ### Generated shapes
 
 `data-jas-concept` (needed) is the concept's id, `data-jas-params` its parameters as JSON; if that cannot be read, there are none. Then the own paint. Inside, for others, the drawn outline as one even-odd `path`.
@@ -298,9 +296,7 @@ M is the shape's `matrix`, W its own `transform`.
 
 **Reading.** M comes from `data-jas-matrix`, W from `data-jas-own-transform`; the `transform` attribute is ignored when `data-jas-matrix` can be read, and else is M; without either, M changes nothing. The child is the one in the hidden source, or, without one, the only child. With no child or several it is an ordinary group. `data-jas-scale-strokes` counts only as `true`.
 
-A transformed shape without an id takes over its child's id when it is read, and the child then has none.
-
-> **Not so yet (bug 59).** So an instance of the child comes back as one of the wrapper, and is `invisible` when the wrapper is.
+A transformed shape without an id whose child has one gets `data-jas-child-keeps-id="true"`. Without that attribute, as in files of an older jas, the transformed shape takes over the child's id when it is read, and the child then has none.
 
 ## Artboards and page settings
 

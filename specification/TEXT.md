@@ -99,6 +99,7 @@ A fill chosen for a range of letters in an editing session keeps each piece's op
 ### A setting for the whole text
 
 - **Fill or stroke** given to a whole text takes the pieces' own value of that paint away and joins them.
+- **One property of the stroke**, set in the Stroke panel (a cap, the dashes, a profile), goes to the text's stroke and to each piece's own. When neither the text nor a piece with letters has a stroke, the text gets one.
 - **Swapping** fill and stroke swaps what each piece wears. Paint that is then equal to the text's is taken off. A piece's stroke never has arrowheads.
 - What the Character panel does to a whole text is in TEXT_PANELS.md.
 - **Dragging a corner of the text's box** scales the text's `font_size` (DOCUMENT.md, *Moving chosen control points*), not the `font_size` of a piece.
@@ -190,8 +191,6 @@ The smaller size is that of the letters, the widths, letter spacing, list marker
 
 - The line goes with its letters: up with a piece's `baseline_shift`, turned with a turned letter, along the widened spaces of a justified line. It does not run under the spaces at which a line wrapped, nor under an added hyphen.
 - **Its paint is that of whoever says it**: the piece's when the piece has a `text_decoration` of its own, else the text's, also under pieces of another colour.
-
-  > **Not so yet (bug 63).** When every piece has a `text_decoration` of its own, the file does not say the text's, and it comes back as `none`. That is seen when a piece gives up its own.
 - With a fill alone it is a plain bar in that fill. With a stroke it is a rectangle of that thickness, filled and stroked like a letter.
 - Underlines are painted before the letters of the text, lines through after them (in a moved text piece by piece).
 

@@ -122,28 +122,24 @@ def drag_to_shear_params(
 
     Mirrors Rust's ``drag_to_shear_params`` line for line.
     """
-    dx = cx - px
-    dy = cy - py
+    def angle(slid: float, arm: float) -> float:
+        # What lies level with the reference point does not slide at all, so a
+        # press there can lead nothing. The nearer to it, the steeper: no
+        # steeper than the options dialog takes.
+        if abs(arm) < 1e-9:
+            return 0.0
+        return min(max(math.degrees(math.atan(-slid / arm)), -89.9), 89.9)
 
+    dx, dy = cx - px, cy - py
+    ax, ay = px - rx, py - ry
     if shift:
+        # Along the axis nearer to the motion. The sign of (press - ref) stays,
+        # so the pressed point follows the cursor on both sides of it.
         if abs(dx) >= abs(dy):
-            dy_ref = py - ry
-            denom = -max(-dy_ref, 1e-9) if dy_ref < 0.0 else max(dy_ref, 1e-9)
-            k = -dx / denom
-            return (math.degrees(math.atan(k)), "horizontal", 0.0)
-        dx_ref = px - rx
-        denom = -max(-dx_ref, 1e-9) if dx_ref < 0.0 else max(dx_ref, 1e-9)
-        k = -dy / denom
-        return (math.degrees(math.atan(k)), "vertical", 0.0)
-
-    ax = px - rx
-    ay = py - ry
-    axis_len = max(math.hypot(ax, ay), 1e-9)
-    axis_unit_x = ax / axis_len
-    axis_unit_y = ay / axis_len
-    perp_x = -axis_unit_y
-    perp_y = axis_unit_x
-    perp_dist = dx * perp_x + dy * perp_y
-    k = -perp_dist / axis_len
-    axis_angle_deg = math.degrees(math.atan2(-ay, ax))
-    return (math.degrees(math.atan(k)), "custom", axis_angle_deg)
+            return (angle(dx, ay), "horizontal", 0.0)
+        return (angle(dy, ax), "vertical", 0.0)
+    # Along the line from ref to press; across it (rotated +90 deg) is (-y, x).
+    length = math.sqrt(ax * ax + ay * ay)
+    unit = max(length, 1e-9)
+    slid = dx * (-ay / unit) + dy * (ax / unit)
+    return (angle(slid, length), "custom", math.degrees(math.atan2(-ay, ax)))

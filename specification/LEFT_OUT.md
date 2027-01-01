@@ -151,8 +151,6 @@ These go by the letters that are left after white space has been folded, as in S
 
 - **A second or later number** in the lists `x`, `y`, `dx`, `dy` of a `text` or `tspan`, if the element has a character for it and no inner tspan says its own. The numbers go to the characters that are left after folding, one each, Unicode code point by code point; spaces count, and so do the letters of inner tspans, whose own lists win for their letters. `x`: always. `dx`, `dy`: if the number is not 0. `y`: if it differs from the `y` in force, or a `dy` other than 0 came between, or the line is turned; two values in different units differ, but `40` and `40px` are the same. In a `textPath` a `y` list is nothing. A number for a combining accent (below) is nothing in `x` and `y`; in `dx` and `dy` it counts if a visible letter follows before the next new place.
 - **`dx`** other than 0 on a tspan that does not begin a line. The first letter of the text and a tspan with `x` begin one. In a text of jas's own (SVG_TEXT.md) a single `dx` in em is read and not reported.
-
-  > **Not so yet (bug 65).** In a text of jas's own with several lines or a box, or on a path, it is reported, though it is read.
 - **`y`** without `x` on a tspan inside a turned line: a browser begins a new line there, jas does not.
 - **`x`** on a tspan in a `textPath` behind other letters of that path.
 

@@ -208,9 +208,6 @@ fn element_expected(element: &mut Value, ids: &mut HashSet<String>) {
     if e["common"]["mask"].is_object() {
         element_expected(&mut e["common"]["mask"]["subtree"], ids);
     }
-    if live == "transformed" {
-        id_from_child(element);
-    }
 }
 
 fn text_expected(e: &mut Value) {
@@ -245,23 +242,6 @@ fn text_expected(e: &mut Value) {
             piece["text_transform"] = json!("none");
         }
     }
-}
-
-/// A transformed element without an id takes its child's when it is read; of
-/// several, one in the other, the outermost ends with the first there is.
-fn id_from_child(element: &mut Value) {
-    fn take(e: &mut Value) {
-        if e["common"]["id"].is_null() {
-            e["common"]["id"] = body_mut(&mut e["child"])["common"]["id"].take();
-        }
-    }
-    let e = body_mut(element);
-    if e["kind"] != json!("transformed") {
-        return;
-    }
-    id_from_child(&mut e["child"]);
-    take(e);
-    id_from_child(&mut e["child"]);
 }
 
 /// jas says of its own file that it left something out. That is right of an

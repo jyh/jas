@@ -705,7 +705,7 @@ impl Document {
     /// slice 3b). Twin: JasSwift `Document.deletionTarget`.
     pub fn deletion_target(&self, path: &ElementPath) -> ElementPath {
         let mut p = path.clone();
-        while p.len() > 2 {
+        while p.len() > 1 {
             let parent = p[..p.len() - 1].to_vec();
             if matches!(self.get_element(&parent),
                         Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(_)))) {

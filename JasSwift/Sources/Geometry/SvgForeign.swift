@@ -3355,7 +3355,7 @@ private func hoistLegacyTransformedIds(_ root: XMLElement) {
     for nd in post.reversed() {
         guard nd.tag.utf8.elementsEqual("g".utf8),
               nd.said("data-jas-live")?.utf8.elementsEqual("transformed".utf8) == true,
-              nd.said("id") == nil else { continue }
+              nd.said("id") == nil, nd.said(svgChildKeepsId) == nil else { continue }
         let src = elements(nd).first {
             $0.tag.utf8.elementsEqual("g".utf8)
                 && $0.said("data-jas-transformed-source")?.utf8.elementsEqual("true".utf8) == true
@@ -6341,9 +6341,9 @@ private enum TextSegment {
 /// The line of a whole text that the writer said round the ranges with none of
 /// their own (`joinRanges`) is the text's again, and those ranges stand beside the
 /// others. Anything else is left as it is: a letter outside the ranges, a range that
-/// says nothing of a line, two different lines, or a line from outside. Mirrors Rust
-/// `take_line_up`.
-private func takeLineUp(_ node: XMLElement, _ here: inout Above) {
+/// says nothing of a line, two different lines, or a line from outside (`hasLine`).
+/// The open notice asks it too, before `isOurText`. Mirrors Rust `take_line_up`.
+func takeLineUp(_ node: XMLElement, hasLine: Bool) -> String? {
     let property = lineName
     func hasLetters(_ e: XMLElement) -> Bool {
         (e.children ?? []).contains {
@@ -6352,25 +6352,25 @@ private func takeLineUp(_ node: XMLElement, _ here: inout Above) {
     }
     let only = elements(node)
     let holder = only.count == 1 && only[0].tag == "textPath" && !hasLetters(node) ? only[0] : node
-    if hasLetters(holder) || trimSvgWs(here.named[property] ?? "none") != "none" { return }
+    if hasLetters(holder) || hasLine { return nil }
     var line: String?
     var kids: [XMLElement] = []
     for c in elements(holder) {
-        guard c.tag == "tspan", let said = c.said(property) else { return }
+        guard c.tag == "tspan", let said = c.said(property) else { return nil }
         let inner = elements(c)
         if inner.isEmpty || (c.attributes?.count ?? 0) > 1 {
             kids.append(c)
             continue
         }
         guard !hasLetters(c), line == nil || line == said,
-              inner.allSatisfy({ $0.tag == "tspan" && $0.said(property) == nil }) else { return }
+              inner.allSatisfy({ $0.tag == "tspan" && $0.said(property) == nil }) else { return nil }
         line = said
         kids += inner
     }
-    guard let line else { return }
+    guard let line else { return nil }
     for k in kids { k.detach() }
     holder.setChildren(kids)
-    here.named[property] = line
+    return line
 }
 
 private func settleText(_ node: XMLElement, _ above: Above) {
@@ -6380,7 +6380,8 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let placed = node.said(svgLinesMark) != nil
     node.say(svgLinesMark, nil)
     if placed { takePlacesAway(node) }
-    takeLineUp(node, &here)
+    let hasLine = trimSvgWs(here.named[lineName] ?? "none") != "none"
+    if let line = takeLineUp(node, hasLine: hasLine) { here.named[lineName] = line }
     let linksWithTp = textPathLinksSet(node)
     let hasTp = linksWithTp.contains(ObjectIdentifier(node))
     // It gives letters a place only there.

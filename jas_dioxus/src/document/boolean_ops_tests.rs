@@ -287,6 +287,38 @@ fn a_text_above_changes_neither_paint_nor_name_and_is_told() {
     assert_eq!((a.changed, a.told), (false, Some(Told::Texts(2))));
 }
 
+/// A million points is as far as an operation goes. What reaches
+/// farther stays as it is, and jas says so.
+#[test]
+fn what_reaches_too_far_takes_no_part_and_is_told() {
+    let (a, b) = (|| rect(0.0, 0.0, 10.0, 10.0), || rect(5.0, 0.0, 10.0, 10.0));
+    let sheared = |k: f64| with(disc(0.0, 0.0, 5.0), |c| c.transform = Some(Transform { a: 1.0, b: 0.0, c: k, d: 1.0, e: 0.0, f: 0.0 }));
+    for far in [sheared(1e9), rect(0.0, 0.0, 2e6, 5.0), rect(1e17, 0.0, 5e16, 5.0), rect(0.0, 0.0, 1e300, 1e300)] {
+        for op in ["union", "intersection", "exclude", "divide", "trim", "merge"] {
+            let r = run(op, vec![a(), b(), far.clone()]);
+            assert_eq!((r.changed, r.told), (true, Some(Told::Far(1))), "{op}");
+            assert!(kids(&r.doc).contains(&far), "{op}");
+        }
+        let r = run("union", vec![a(), far.clone()]);
+        assert_eq!((r.changed, r.told), (false, Some(Told::Far(1))));
+        let r = run("subtract_front", vec![a(), far.clone()]);
+        assert_eq!((r.changed, r.told), (false, Some(Told::CannotCut("far"))));
+    }
+    // A line is a line first: Union never speaks of one, and it cannot cut.
+    let far_line = || line(0.0, 5.0, 2e6, 5.0);
+    for (op, told) in [("divide", Some(Told::Far(1))), ("union", None)] {
+        let r = run(op, vec![a(), b(), far_line()]);
+        assert_eq!((r.changed, r.told), (true, told), "{op}");
+    }
+    let r = run("subtract_front", vec![a(), far_line()]);
+    assert_eq!((r.changed, r.told), (false, Some(Told::CannotCut("line"))));
+    // Up to there it is like any other.
+    for near in [sheared(1e5), rect(0.0, 0.0, 9e5, 5.0)] {
+        let r = run("union", vec![a(), near]);
+        assert_eq!((r.changed, r.told), (true, None));
+    }
+}
+
 #[test]
 fn a_line_that_union_leaves_alone_is_not_told() {
     let a = run("union", vec![rect(0.0, 0.0, 10.0, 10.0), line(0.0, 5.0, 90.0, 5.0), rect(5.0, 0.0, 10.0, 10.0)]);

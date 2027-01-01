@@ -20,6 +20,7 @@ use crate::geometry::element::*;
 use crate::geometry::live::{ConceptDef, ElementRef, ElementResolver, GeneratedElem, LiveVariant, RecordedElem, ReferenceElem, TransformedElem, VisitSet};
 use crate::geometry::test_json;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------
@@ -154,8 +155,8 @@ pub(super) fn visibility(node: &XmlNode) -> Visibility {
 /// would have to look up.
 struct Originals {
     index: IdIndex,
-    /// The hidden ones among the layers. The index leaves out what stands there.
-    hidden_layers: Vec<String>,
+    /// The hidden ones, wherever they stand: the index does not know them all.
+    hidden: HashSet<String>,
     /// The originals being written, so one that holds its own copy ends.
     inside: Vec<ElementRef>,
 }
@@ -245,6 +246,19 @@ fn drawn_for_transformed_off(t: &TransformedElem) -> Option<Element> {
     Some(mapped)
 }
 
+/// The attribute of a transformed element without an id whose child has one.
+/// Files from before it say such an id for the transformed element itself.
+pub(super) const CHILD_KEEPS_ID: &str = "data-jas-child-keeps-id";
+
+fn child_keeps_id(t: &TransformedElem) -> bool {
+    t.common.id.is_none() && t.child.common().id.is_some()
+}
+
+/// [`CHILD_KEEPS_ID`] where it is needed.
+pub(super) fn child_id_attr(t: &TransformedElem) -> String {
+    if child_keeps_id(t) { format!(" {CHILD_KEEPS_ID}=\"true\"") } else { String::new() }
+}
+
 /// Emit a Scale Strokes OFF `TransformedElem` (Row 594): the outer `<g>` holds
 /// ONLY the wrapper's own transform `W` (never `M`, which would scale strokes
 /// in foreign viewers), the visible mapped child as drawn, and a hidden
@@ -278,8 +292,9 @@ pub(super) fn transformed_off(t: &TransformedElem, common: &str, indent: &str) -
         None => String::new(),
     };
     let mut lines = vec![format!(
-        "{indent}<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"{}\"{own}{common}>",
+        "{indent}<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"{}\"{own}{}{common}>",
         matrix_value(&t.matrix),
+        child_id_attr(t),
     )];
     if let Some(d) = emit_drawn(&drawn_indent) {
         lines.push(d);
@@ -297,11 +312,19 @@ pub(super) struct OriginalsScope(Option<Originals>);
 
 impl OriginalsScope {
     pub(super) fn enter(doc: &crate::document::document::Document) -> Self {
-        let hidden_layers = doc.layers.iter()
-            .filter(|l| l.visibility() == Visibility::Invisible)
-            .filter_map(|l| l.common().id.clone())
-            .collect();
-        let now = Originals { index: rebuild_id_index(doc), hidden_layers, inside: Vec::new() };
+        let mut hidden = HashSet::new();
+        let mut left: Vec<&Element> = doc.layers.iter().chain(&doc.symbols).collect();
+        while let Some(e) = left.pop() {
+            if e.visibility() == Visibility::Invisible {
+                hidden.extend(e.common().id.clone());
+            }
+            match e {
+                Element::Live(LiveVariant::CompoundShape(cs)) => left.extend(cs.operands.iter().map(|o| &**o)),
+                Element::Live(LiveVariant::Transformed(t)) => left.push(&t.child),
+                _ => left.extend(e.children().unwrap_or(&[]).iter().map(|c| &**c)),
+            }
+        }
+        let now = Originals { index: rebuild_id_index(doc), hidden, inside: Vec::new() };
         OriginalsScope(ORIGINALS.with(|o| o.replace(Some(now))))
     }
 }
@@ -413,7 +436,7 @@ fn use_says_it(r: &ReferenceElem) -> bool {
         && r.stroke.is_none()
         && r.transform.is_none()
         && Lookup.resolve(&r.target).is_none_or(|o| o.visibility() != Visibility::Invisible)
-        && !ORIGINALS.with(|o| o.borrow().as_ref().is_some_and(|o| o.hidden_layers.contains(&r.target.0)))
+        && !ORIGINALS.with(|o| o.borrow().as_ref().is_some_and(|o| o.hidden.contains(&r.target.0)))
 }
 
 /// A live copy no `<use>` can say. `None` for any other.

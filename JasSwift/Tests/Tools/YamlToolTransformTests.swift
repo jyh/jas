@@ -315,6 +315,35 @@ private func asDouble(_ v: Any) -> Double? {
     #expect(model.canUndo)
 }
 
+/// What lies level with the fixed point does not slide, so a press there leads
+/// nothing; one nearly level slides no more than by 89.9 degrees, as in the
+/// options dialog. It was a shape stretched billions of times.
+@Test func shearParityPressLevelWithTheFixedPointDoesNotTearTheShape() throws {
+    // press, release, shift, and how wide the rect of 100 by 40 is then.
+    let steep = 40.0 * tan(89.9 * (Double.pi / 180))
+    let cases: [((Double, Double), (Double, Double), Bool, Double)] = [
+        ((90, 20), (130, 20), true, 100),
+        ((90, 20.000_000_001_5), (130, 20), true, 100 + steep),
+        ((90, 20.01), (130, 20.01), true, 100 + steep),
+        ((50, 20), (50, 60), false, 100),
+        ((90, 25), (130, 25), true, 100 + 40 * 8),
+    ]
+    for (press, to, shift, wide) in cases {
+        let tool = try #require(shearTool())
+        let model = transformNonsquareModel()
+        let ctx = makeCtx(model: model)
+        tool.onPress(ctx, x: 50, y: 20, shift: false, alt: false)
+        tool.onRelease(ctx, x: 50, y: 20, shift: false, alt: false)
+        tool.onPress(ctx, x: press.0, y: press.1, shift: shift, alt: false)
+        tool.onMove(ctx, x: to.0, y: to.1, shift: shift, alt: false, dragging: true)
+        tool.onRelease(ctx, x: to.0, y: to.1, shift: shift, alt: false)
+        let bbox = selectionTransformedBbox(model, [0, 0])
+        #expect(abs(bbox.width - wide) < 1e-3 * wide, "\(press): \(bbox.width), not \(wide)")
+        #expect(abs(bbox.height - 40) < 1e-6)
+        #expect(model.canUndo == (wide > 100))
+    }
+}
+
 @Test func shearParitySubthresholdDragDoesNotTransform() throws {
     let tool = try #require(shearTool())
     let model = transformNonsquareModel()

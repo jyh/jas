@@ -1901,37 +1901,10 @@ private func drawBBoxGhost(
             if shift { theta = (theta / 45.0).rounded() * 45.0 }
             return TransformApply.rotateMatrix(thetaDeg: theta, rx: rx, ry: ry)
         case "shear":
-            let dx = cx - px
-            let dy = cy - py
-            if shift {
-                if abs(dx) >= abs(dy) {
-                    let dyRef = py - ry
-                    let denom = dyRef < 0 ? -max(-dyRef, 1e-9) : max(dyRef, 1e-9)
-                    let k = -dx / denom
-                    return TransformApply.shearMatrix(
-                        angleDeg: atan(k) * (180 / Double.pi),
-                        axis: "horizontal", axisAngleDeg: 0, rx: rx, ry: ry)
-                } else {
-                    let dxRef = px - rx
-                    let denom = dxRef < 0 ? -max(-dxRef, 1e-9) : max(dxRef, 1e-9)
-                    let k = -dy / denom
-                    return TransformApply.shearMatrix(
-                        angleDeg: atan(k) * (180 / Double.pi),
-                        axis: "vertical", axisAngleDeg: 0, rx: rx, ry: ry)
-                }
-            }
-            let ax = px - rx
-            let ay = py - ry
-            let axisLen = max(sqrt(ax * ax + ay * ay), 1e-9)
-            let perpX = -ay / axisLen
-            let perpY = ax / axisLen
-            let perpDist = (cx - px) * perpX + (cy - py) * perpY
-            let k = -perpDist / axisLen
-            let axisAngleDeg = atan2(-ay, ax) * (180 / Double.pi)
+            let (angle, axis, axisAngle) = dragToShearParams(
+                px: px, py: py, cx: cx, cy: cy, rx: rx, ry: ry, shift: shift)
             return TransformApply.shearMatrix(
-                angleDeg: atan(k) * (180 / Double.pi),
-                axis: "custom", axisAngleDeg: axisAngleDeg,
-                rx: rx, ry: ry)
+                angleDeg: angle, axis: axis, axisAngleDeg: axisAngle, rx: rx, ry: ry)
         default:
             return Transform.identity
         }
