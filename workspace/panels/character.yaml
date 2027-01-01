@@ -305,7 +305,7 @@ content:
                 - 72
               bind:
                 value: "panel.leading"
-                automatic: "abs(panel.leading - panel.font_size * 1.2) < 0.000001"
+                automatic: "panel.leading > panel.font_size * 1.2 - 0.000001 and panel.leading < panel.font_size * 1.2 + 0.000001"
 
     # ── Kerning (col-2/4) + Tracking (col-2/4) ────────────────
     - type: row

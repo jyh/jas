@@ -88,7 +88,8 @@ private func field() -> [String: Any] {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures/widget_events/automatic_value.json"))
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures")
+        .appendingPathComponent("widget_events/automatic_value.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     for c in try #require(fixture["shown"] as? [[String: Any]]) {
         let widget = try #require(c["widget"] as? [String: Any])
