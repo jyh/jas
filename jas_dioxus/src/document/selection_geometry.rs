@@ -108,7 +108,9 @@ pub fn selection_handle_rects_at_zoom(
 /// a shape that was pulled keeps its marks on its points.
 fn mark_points(elem: &Element, resolver: &dyn ElementResolver) -> Vec<(f64, f64)> {
     let (mut shape, mut through) = (elem, Transform::IDENTITY);
-    while let Element::Live(LiveVariant::Transformed(t)) = shape {
+    while let Element::Live(LiveVariant::Transformed(t)) = shape
+        && reaches_in(t)
+    {
         through = through.multiply(&t.child_to_wrapper());
         shape = &t.child;
     }
@@ -125,12 +127,14 @@ fn mark_points(elem: &Element, resolver: &dyn ElementResolver) -> Vec<(f64, f64)
 /// through it. Round an instance or another live element, and pressed flat, it
 /// is one element with the four corners of its box.
 pub fn reaches_in(t: &TransformedElem) -> bool {
-    let mut shape = &*t.child;
-    while let Element::Live(LiveVariant::Transformed(inner)) = shape {
-        shape = &inner.child;
+    if t.common.transform.unwrap_or_default().multiply(&t.matrix).inverse().is_none() {
+        return false;
     }
-    let frame = t.common.transform.unwrap_or_default().multiply(&t.matrix);
-    !matches!(shape, Element::Live(_)) && frame.inverse().is_some()
+    match &*t.child {
+        Element::Live(LiveVariant::Transformed(inner)) => reaches_in(inner),
+        Element::Live(_) => false,
+        _ => true,
+    }
 }
 
 /// The path of what the transformed elements at `path` hold: the first thing
@@ -149,10 +153,14 @@ pub fn drawn_path(doc: &Document, path: &[usize]) -> Vec<usize> {
     at
 }
 
-/// `selection` with each transformed element replaced by what it holds, for the
-/// tools that choose single points: those are the drawn shape's.
-pub fn reaching_in(doc: &Document, selection: &Selection) -> Selection {
-    selection.iter().map(|es| ElementSelection { path: drawn_path(doc, &es.path), kind: es.kind.clone() }).collect()
+/// `selection` for a Shift press or marquee that met the elements at `met`: an
+/// entry of a transformed element that holds one of them becomes that one's, so
+/// that its points can be toggled. All other entries stay as they are.
+pub fn reaching_in(doc: &Document, selection: &Selection, met: &[Vec<usize>]) -> Selection {
+    selection.iter().map(|es| {
+        let path = drawn_path(doc, &es.path);
+        if met.contains(&path) { ElementSelection { path, kind: es.kind.clone() } } else { es.clone() }
+    }).collect()
 }
 
 /// The other way: the outermost transformed element whose drawn shape stands at

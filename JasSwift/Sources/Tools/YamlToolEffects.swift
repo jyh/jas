@@ -2616,7 +2616,7 @@ private func pathProbePartialHit(
             // drops an empty transaction compares the selection too. Twin of
             // Rust `path_probe_partial_hit`.
             if shift {
-                var sel = Array(pointsReached(model.document, model.document.selection))
+                var sel = Array(pointsReached(model.document, model.document.selection, met: [path]))
                 if let pos = sel.firstIndex(where: { $0.path == path }) {
                     let elem = model.document.getElement(path)
                     let total = elem.controlPointCount

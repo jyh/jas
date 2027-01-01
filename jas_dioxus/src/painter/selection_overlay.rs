@@ -350,6 +350,27 @@ mod tests {
         assert_eq!(centres(wrap(group(vec![triangle]), Transform::scale(2.0, 3.0), None, false)).len(), 4);
     }
 
+    /// A shape pressed flat keeps the corners of its box, also inside a pulled
+    /// one; and a Shift press changes the entry that it met and no other. Twin
+    /// of Swift `aFlatShapeIsNotReachedAndShiftLeavesOtherEntriesAlone`.
+    #[test]
+    fn a_flat_shape_is_not_reached_and_shift_leaves_other_entries_alone() {
+        use crate::document::selection_geometry::{drawn_path, reaching_in};
+        use crate::geometry::element::Transform;
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let wrap = |child: Element, m: Transform| Element::Live(LiveVariant::Transformed(TransformedElem::new(std::rc::Rc::new(child), m, false)));
+        let flat = Transform::scale(0.0, 1.0);
+        let m = model_with(vec![
+            wrap(wrap(rect(0.0, 0.0, 10.0, 10.0), flat), Transform::scale(2.0, 2.0)),
+            wrap(group(vec![rect(0.0, 0.0, 10.0, 10.0)]), Transform::scale(2.0, 2.0)),
+            wrap(rect(0.0, 0.0, 10.0, 10.0), Transform::scale(2.0, 2.0)),
+        ], &[0, 1, 2]);
+        let doc = m.document();
+        assert_eq!(drawn_path(doc, &[0, 0]), vec![0, 0], "flat inside: one element");
+        let paths: Vec<_> = reaching_in(doc, &doc.selection, &[vec![0, 2, 0]]).into_iter().map(|es| es.path).collect();
+        assert_eq!(paths, vec![vec![0, 0], vec![0, 1], vec![0, 2, 0]]);
+    }
+
     /// A selected GROUP is one box around its contents, with no squares.
     #[test]
     fn a_selected_group_is_one_box_and_no_squares() {

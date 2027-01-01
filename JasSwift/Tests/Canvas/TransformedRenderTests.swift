@@ -440,6 +440,21 @@ private func wrappedChildModel() -> Model {
     #expect(centres(wrap(.group(Group(children: [triangle])), .scale(2, 3), nil, false)).count == 4)
 }
 
+/// A shape pressed flat keeps the corners of its box, also inside a pulled one;
+/// and a Shift press changes the entry that it met and no other. Twin of Rust
+/// `a_flat_shape_is_not_reached_and_shift_leaves_other_entries_alone`.
+@Test func aFlatShapeIsNotReachedAndShiftLeavesOtherEntriesAlone() {
+    func wrap(_ child: Element, _ m: Transform) -> Element {
+        .live(.transformed(TransformedElem(child: child, matrix: m, scaleStrokes: false)))
+    }
+    let rect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10))
+    let doc = Document(layers: [Layer(name: "L", children: [
+        wrap(wrap(rect, .scale(0, 1)), .scale(2, 2)), wrap(.group(Group(children: [rect])), .scale(2, 2)), wrap(rect, .scale(2, 2)),
+    ])], selectedLayer: 0, selection: [.all([0, 0]), .all([0, 1]), .all([0, 2])])
+    #expect(drawnPath(doc, [0, 0]) == [0, 0], "flat inside: one element")
+    #expect(Set(pointsReached(doc, doc.selection, met: [[0, 2, 0]]).map(\.path)) == [[0, 0], [0, 1], [0, 2, 0]])
+}
+
 /// DELETING A WRAPPED CHILD DELETES ITS WRAPPER: a wrapper never loses its
 /// child. Selecting the wrapper AND its child is one deletion. Twin of Rust
 /// `deleting_a_wrapped_child_deletes_its_wrapper`.

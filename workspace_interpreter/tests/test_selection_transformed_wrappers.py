@@ -21,6 +21,7 @@ if _JAS_DIR not in sys.path:
 
 from algorithms.magic_wand import MagicWandConfig
 from document.controller import Controller
+from document.document import ElementSelection
 from document.model import Model
 from geometry.element import Color, Fill, Rect
 from geometry.svg import svg_to_document
@@ -74,6 +75,16 @@ def test_partial_marquee_cases_over_transformed_hidden_locked():
             key=lambda item: item["path"],
         )
         assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_a_shift_marquee_toggles_the_points_of_a_wrapper_selected_whole():
+    """Its entry becomes the drawn shape's; another wrapper's entry stays."""
+    doc = _setup_doc(_load_fixture())
+    model = Model(dataclasses.replace(
+        doc, selection=frozenset({ElementSelection.all((0, 2, 0)), ElementSelection.all((0, 3))})))
+    Controller(model).partial_select_rect(118, 28, 8, 18, extend=True)
+    paths = {es.path for es in model.document.selection}
+    assert (0, 3) in paths and (0, 2) not in paths, paths
 
 
 def test_group_marquee_cases_over_transformed_hidden_locked():

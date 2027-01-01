@@ -207,7 +207,8 @@ private func sameKind(_ a: Element?, _ b: Element?) -> Bool {
     }
 }
 
-/// Write `new`, the selection taking its elements whole.
+/// Write `new`, the selection taking its elements whole, and keeping the points
+/// that were chosen inside them.
 private func write(_ model: Model, _ new: [Written]) -> [String] {
     let targets = selectionToIds(model.document)
     var doc = model.document
@@ -217,8 +218,8 @@ private func write(_ model: Model, _ new: [Written]) -> [String] {
     let now = PathRemap.sequence(steps)
     doc = doc.replacing(selection: doc.selection.compactMap { es in
         if paths.contains(es.path) { return .all(es.path) }
-        guard let path = now.mapPath(es.path) else { return nil }
-        let same = sameKind(model.document.tryGetElement(es.path), doc.tryGetElement(path))
+        guard let path = now.mapPath(es.path), let become = doc.tryGetElement(path) else { return nil }
+        let same = sameKind(model.document.tryGetElement(es.path), become)
         return same ? ElementSelection(path: path, kind: es.kind) : .all(path)
     })
     if steps.isEmpty { model.editDocument(doc) } else { model.editDocument(doc, remap: .sequence(steps)) }

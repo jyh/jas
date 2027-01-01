@@ -648,7 +648,7 @@ public class Controller {
         for (li, layer) in doc.layers.enumerated() {
             check([li], .layer(layer), .preview, nil)
         }
-        let finalSel = extend ? toggleSelection(reachingIn ? pointsReached(doc, doc.selection) : doc.selection, selection) : selection
+        let finalSel = extend ? toggleSelection(reachingIn ? pointsReached(doc, doc.selection, met: selection.map(\.path)) : doc.selection, selection) : selection
         // Selection-only: a non-undoable write (OP_LOG.md §7/§8).
         model.setDocumentUnbracketed(doc.replacing(selection: finalSel), intent: .selection)
     }
@@ -737,7 +737,7 @@ public class Controller {
             return elementIntersectsPolygonWith(elem, poly, resolver)
         }
         selectRecursive(model, reachingIn: true, leafHandler: { [self] path, elem, vis, parent in
-            // A wrapper that is one leaf (`reachesIn`) follows the same
+            // A wrapper that is one leaf (not `reachesIn`) follows the same
             // selectableUnitHits rule as selectFlat (row 879): if no free,
             // visible leaf inside intersects the marquee, neither its body nor
             // its raw bounding-box corners may be selected.

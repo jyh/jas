@@ -5634,7 +5634,7 @@ fn path_probe_partial_hit(
             if shift {
                 use crate::document::document::{SelectionKind, SortedCps, ElementSelection};
                 let doc = model.document();
-                let mut sel = reaching_in(doc, &doc.selection);
+                let mut sel = reaching_in(doc, &doc.selection, std::slice::from_ref(&path));
                 if let Some(pos) = sel.iter().position(|es| es.path == path) {
                     let es = &sel[pos];
                     let total = model.document().get_element(&path)
@@ -14105,9 +14105,8 @@ mod tests {
             "the in-handle moved (10,0) locally: {:?}", d[1]);
     }
 
-    /// The Anchor Point tool reaches a Transformed wrapper's child only while
-    /// the wrapper is the innermost isolation entry (the `cp_recursive` rule),
-    /// under the frame W·M. The wrapper scales the corner path by (2,3), so
+    /// The Anchor Point tool reaches a Transformed wrapper's child, entered or
+    /// not, under the frame W·M. The wrapper scales the corner path by (2,3), so
     /// the corner (30,30) is drawn at (60,90).
     #[test]
     fn the_anchor_point_tool_reaches_a_wrapped_path() {
@@ -14173,8 +14172,7 @@ mod tests {
         assert_eq!(d, vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 60.0, y: 0.0 }]);
     }
 
-    /// Delete reaches a Transformed wrapper's child only while isolated into
-    /// it. The wrapper scales the corner path by (2,3): corner drawn at (60,90).
+    /// Delete reaches a Transformed wrapper's child without entering it. The wrapper scales the corner path by (2,3): corner drawn at (60,90).
     #[test]
     fn the_delete_anchor_point_tool_reaches_a_wrapped_path() {
         use crate::geometry::live::{LiveVariant, TransformedElem};
@@ -14279,8 +14277,7 @@ mod tests {
         assert!(s3_marquee(&mut model, 10.0, 10.0, 20.0, 20.0).is_empty(), "the local body draws nothing");
     }
 
-    /// The marquee reaches a Transformed wrapper's child only while isolated
-    /// into it. The wrapper scales a rect (2,2,10x10) by (2,3), so its corner 2
+    /// The marquee reaches a Transformed wrapper's child, entered or not. The wrapper scales a rect (2,2,10x10) by (2,3), so its corner 2
     /// (local 12,12) is drawn at (24,36).
     #[test]
     fn the_marquee_reaches_a_wrapped_childs_corner() {

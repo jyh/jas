@@ -124,6 +124,35 @@
     "expected_undo_steps": 1
   },
   {
+    "_doc": "The pulled rect is selected whole. A Shift click on its last corner takes this one away: the other three of the drawn rect are chosen.",
+    "name": "pulled_corner_taken_away_with_shift",
+    "setup_svg": "transformed_wrapper.svg",
+    "tool": "partial_selection",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 45,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 30,
+        "y": 45,
+        "shift": true
+      }
+    ],
+    "expected_json": "pulled_corner_taken_away_with_shift_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
     "_doc": "Add Anchor Point in the middle of the curve as it is seen.",
     "name": "pulled_anchor_added",
     "setup_svg": "pulled_curve.svg",

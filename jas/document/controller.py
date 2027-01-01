@@ -1329,11 +1329,23 @@ class Controller:
         """Whether the tools that choose single points go through *t*: when it
         holds a drawn shape, a text or a group, and a move can be turned back
         through it. Mirrors Rust ``selection_geometry::reaches_in``."""
-        shape: Element = t.child
-        while isinstance(shape, TransformedElem):
-            shape = shape.child
-        frame = (t.transform or Transform()).multiply(t.matrix)
-        return not isinstance(shape, LiveElement) and frame.inverse() is not None
+        if (t.transform or Transform()).multiply(t.matrix).inverse() is None:
+            return False
+        if isinstance(t.child, TransformedElem):
+            return Controller._reaches_in(t.child)
+        return not isinstance(t.child, LiveElement)
+
+    def _points_reached(self, doc: Document, met: set[ElementPath]) -> Selection:
+        """The selection for a Shift marquee that met *met*: an entry of a
+        transformed element that holds one of them becomes that one's. Mirrors
+        Rust ``selection_geometry::reaching_in``."""
+        out = []
+        for es in doc.selection:
+            path, elem = es.path, doc.get_element_opt(es.path)
+            while isinstance(elem, TransformedElem) and self._reaches_in(elem):
+                path, elem = path + (0,), elem.child
+            out.append(replace(es, path=path) if path in met else es)
+        return frozenset(out)
 
     def _select_recursive(
         self,
@@ -1383,7 +1395,8 @@ class Controller:
 
         new_sel = frozenset(entries)
         if extend:
-            new_sel = self._toggle_selection(doc.selection, new_sel)
+            was = self._points_reached(doc, {es.path for es in entries}) if reaching_in else doc.selection
+            new_sel = self._toggle_selection(was, new_sel)
         # Selection-only: a non-undoable write (OP_LOG.md §7/§8).
         self._model.set_document_unbracketed(replace(doc, selection=new_sel))
 

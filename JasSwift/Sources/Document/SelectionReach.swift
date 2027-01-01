@@ -8,7 +8,7 @@
 /// a shape that was pulled keeps its marks on its points.
 func markPoints(_ elem: Element, _ resolver: ElementResolver) -> [(Double, Double)] {
     var shape = elem, through = Transform()
-    while case .live(.transformed(let t)) = shape {
+    while case .live(.transformed(let t)) = shape, reachesIn(t) {
         through = through.multiply(t.childToWrapper)
         shape = t.child
     }
@@ -25,10 +25,12 @@ func markPoints(_ elem: Element, _ resolver: ElementResolver) -> [(Double, Doubl
 /// through it. Round an instance or another live element, and pressed flat, it
 /// is one element with the four corners of its box.
 func reachesIn(_ t: TransformedElem) -> Bool {
-    var shape = t.child
-    while case .live(.transformed(let inner)) = shape { shape = inner.child }
-    if case .live = shape { return false }
-    return (t.transform ?? Transform()).multiply(t.matrix).inverse() != nil
+    guard (t.transform ?? Transform()).multiply(t.matrix).inverse() != nil else { return false }
+    switch t.child {
+    case .live(.transformed(let inner)): return reachesIn(inner)
+    case .live: return false
+    default: return true
+    }
 }
 
 /// The path of what the transformed elements at `path` hold: the first thing
@@ -43,10 +45,14 @@ func drawnPath(_ doc: Document, _ path: ElementPath) -> ElementPath {
     return at
 }
 
-/// `selection` with each transformed element replaced by what it holds, for the
-/// tools that choose single points.
-func pointsReached(_ doc: Document, _ selection: Selection) -> Selection {
-    selection.map { ElementSelection(path: drawnPath(doc, $0.path), kind: $0.kind) }
+/// `selection` for a Shift press or marquee that met the elements at `met`: an
+/// entry of a transformed element that holds one of them becomes that one's, so
+/// that its points can be toggled. All other entries stay as they are.
+func pointsReached(_ doc: Document, _ selection: Selection, met: [ElementPath]) -> Selection {
+    selection.map { es in
+        let path = drawnPath(doc, es.path)
+        return met.contains(path) ? ElementSelection(path: path, kind: es.kind) : es
+    }
 }
 
 /// The other way: the outermost transformed element whose drawn shape stands at

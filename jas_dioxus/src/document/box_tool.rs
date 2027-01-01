@@ -254,6 +254,7 @@ fn write(model: &mut Model, new: Vec<(ElementPath, Element, Vec<PathRemap>)>) ->
             return Some(ElementSelection::all(es.path.clone()));
         }
         let path = now.map_path(&es.path)?;
+        doc.get_element(&path)?;
         let was = model.document().get_element(&es.path).map(std::mem::discriminant);
         let same = was == doc.get_element(&path).map(std::mem::discriminant);
         Some(if same { ElementSelection { path, kind: es.kind.clone() } } else { ElementSelection::all(path) })

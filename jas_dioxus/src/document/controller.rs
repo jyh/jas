@@ -698,7 +698,7 @@ impl Controller {
             }
         };
         select_recursive(model, |path, elem, vis, parent| {
-            // A wrapper that is one leaf (`reaches_in`) follows the same
+            // A wrapper that is one leaf (not `reaches_in`) follows the same
             // selectable_unit_hits rule as select_flat (row 879): if no free,
             // visible leaf inside intersects the marquee, neither its body nor
             // its raw bounding-box corners may be selected.
@@ -3122,7 +3122,8 @@ fn select_recursive(
         check(&mut entries, &vec![li], layer, Visibility::Preview, None, &leaf_handler);
     }
     let new_sel = if extend {
-        toggle_selection(&crate::document::selection_geometry::reaching_in(&doc, &doc.selection), &entries)
+        let met: Vec<Vec<usize>> = entries.iter().map(|es| es.path.clone()).collect();
+        toggle_selection(&crate::document::selection_geometry::reaching_in(&doc, &doc.selection, &met), &entries)
     } else {
         entries
     };
