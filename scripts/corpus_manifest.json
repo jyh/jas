@@ -817,6 +817,22 @@
       },
       "notes": "Row 607 PR B: external SVG <mask> import (userSpaceOnUse, objectBoundingBox, maskUnits crop region, mask-type=alpha, inline style, group/layer, clip+mask ordering)."
     },
+    "test_fixtures/text_pieces": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "the reference interpreter draws no text; the law is at what size and where a piece is drawn, which only a port can show",
+      "claim_style": {
+        "rust": "path literal (src/algorithms/text_runs.rs, a_piece_is_drawn_as_the_shared_cases_say)",
+        "swift": "path literal (Tests/Canvas/TextPiecesTests.swift aPieceIsDrawnAsTheSharedCasesSay)"
+      },
+      "notes": "What a piece of a text says of its own script, scales, tracking and kerning against what the text says of them (specification/TEXT.md): the size it is drawn at, how far below the baseline, its share of the scales, the spacing after its letters."
+    },
     "test_fixtures/text_session": {
       "kind": "fixtures",
       "required_consumers": [
