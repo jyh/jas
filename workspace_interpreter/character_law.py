@@ -769,9 +769,13 @@ def text_reset(
     base: dict[str, Any] | None, pieces: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Reset Panel on a whole text: plain attributes, and pieces that hold
-    nothing of what the panel writes."""
+    nothing of what the panel writes. A decoration ``none`` stays: it says the
+    same as the empty one."""
     mine = set(PIECE_KEYS.values())
-    return dict(CHARACTER_DEFAULTS), joined_pieces(
+    plain = dict(CHARACTER_DEFAULTS)
+    if (base or {}).get("text_decoration") == "none":
+        plain["text_decoration"] = "none"
+    return plain, joined_pieces(
         [{k: v for k, v in p.items() if k not in mine} for p in pieces])
 
 

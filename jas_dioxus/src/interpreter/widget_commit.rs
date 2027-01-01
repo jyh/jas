@@ -295,7 +295,7 @@ pub fn automatic_text(widget: &serde_json::Value, text: String, ctx: &serde_json
 /// The text such a field commits for what is in it: without one pair of
 /// parentheses around it. On every other widget the text itself.
 pub fn without_automatic<'a>(widget: &serde_json::Value, text: &'a str) -> &'a str {
-    if widget.get("bind").and_then(|b| b.get("automatic")).is_none() { return text; }
+    if widget.get("bind").and_then(|b| b.get("automatic")).is_none_or(serde_json::Value::is_null) { return text; }
     text.trim().strip_prefix('(').and_then(|t| t.strip_suffix(')')).unwrap_or(text)
 }
 

@@ -2185,7 +2185,12 @@ public func resetCharacterPanel(store: StateStore, controller: Controller) {
         store.setPanel(pid, key, value)
     }
     if writeWhileTyping(controller, write: { piece, _ in makePlainPiece(&piece) }) { return }
-    controller.setSelectionTextAttributes(perElement: { _ in CharacterAttrs.plain.asAttrDict },
+    controller.setSelectionTextAttributes(perElement: { elem in
+        var plain = CharacterAttrs.plain
+        // `none`, as a file says it, is no line either: it stays.
+        if CharacterAttrs(element: elem)?.textDecoration == "none" { plain.textDecoration = "none" }
+        return plain.asAttrDict
+    },
                                           pieces: piecesWithoutCharacterSettings)
 }
 

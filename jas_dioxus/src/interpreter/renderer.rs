@@ -5865,13 +5865,9 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     let app = rctx.app.clone();
     let mut revision = rctx.revision;
 
-    // Identity-coupled key forces remount when the underlying pt value
-    // changes (clamp-on-commit, external writes), pulling the displayed
-    // string back in lockstep — same trick `render_number_input` uses.
-    let key_value = pt_value
-        .map(|n| format!("{n:.6}"))
-        .unwrap_or_else(|| "null".into());
-    let key = format!("{id}-{key_value}");
+    // Keyed by what it shows, so that a new value reaches a field that was typed
+    // in; the parentheses of an automatic value come and go with the same number.
+    let key = format!("{id}-{}-{display_value}", pt_value.map_or("null".to_string(), |v| format!("{v:.6}")));
     let el_for_parse = el.clone();
 
     // Prebuild the per-frame closure inputs so the handler doesn't
@@ -6884,6 +6880,9 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
             onchange: move |evt: Event<FormData>| commit.call(evt),
         }
     };
+    if !has_options(el) {
+        return rsx! { span { style: "display:inline-flex;align-items:stretch;max-width:100%;box-sizing:border-box;{style}", {field} } };
+    }
     with_option_list(field, el, &ax_name, disabled, &style, commit)
 }
 

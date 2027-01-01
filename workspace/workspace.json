@@ -15121,7 +15121,7 @@
                     ],
                     "bind": {
                       "value": "panel.leading",
-                      "automatic": "panel.leading > panel.font_size * 1.2 - 0.000001 and panel.leading < panel.font_size * 1.2 + 0.000001"
+                      "automatic": "panel.font_size != null and panel.leading > panel.font_size * 1.2 - 0.000001 and panel.leading < panel.font_size * 1.2 + 0.000001"
                     }
                   }
                 ]

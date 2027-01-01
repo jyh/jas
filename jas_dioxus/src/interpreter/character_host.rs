@@ -1018,7 +1018,10 @@ pub fn apply_to_selection(
 /// Returns whether a text was there.
 pub fn reset_selection(model: &mut crate::document::model::Model) -> bool {
     write_on_selected_texts(model, |attrs, pieces| {
+        // `none`, as a file says it, is no line either: it stays.
+        let no_line = attrs.text_decoration == "none";
         *attrs = plain_attrs();
+        if no_line { attrs.text_decoration = "none".into(); }
         for t in pieces.iter_mut() {
             t.font_family = None;
             t.font_size = None;

@@ -19,6 +19,7 @@
     {"name": "a lone parenthesis", "widget": {"type": "combo_box", "bind": {"automatic": "true"}}, "text": "(", "expect": "("},
     {"name": "nothing between them", "widget": {"type": "combo_box", "bind": {"automatic": "true"}}, "text": "()"},
     {"name": "a field without it keeps them", "widget": {"type": "combo_box", "bind": {"value": "panel.kerning"}}, "text": "(Auto)", "expect": "(Auto)"},
+    {"name": "an empty one is none", "widget": {"type": "combo_box", "bind": {"automatic": null}}, "text": "(Auto)", "expect": "(Auto)"},
     {"name": "a length without it refuses them", "widget": {"type": "length_input", "unit": "pt", "bind": {"value": "panel.leading"}}, "text": "(20)"}
   ]
 }

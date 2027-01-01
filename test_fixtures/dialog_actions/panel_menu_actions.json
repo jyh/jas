@@ -898,6 +898,25 @@
     "expected_can_undo": true
   },
   {
+    "name": "reset_character_panel_on_a_plain_text_is_no_step",
+    "setup_svg": "setup_text_hello.svg",
+    "note": "TEXT_PANELS.md, Reset Panel: no undo step when nothing changes.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "character_panel_content",
+          "address": {
+            "action": "reset_character_panel"
+          }
+        }
+      }
+    ],
+    "expected_can_undo": false
+  },
+  {
     "name": "repeat_boolean_operation_reapplies_the_remembered_union",
     "setup_svg": "overlapping_rects.svg",
     "note": "boolean.yaml menu Repeat Boolean Operation; actions.yaml repeat_boolean_operation fires the operation state.last_boolean_op names on the current selection. With 'union' remembered, Select All then Repeat must leave exactly the document the action corpus pins for a union of the same two rects, so the golden is that file, not a copy (flask STATUS 547 finding F: the engine refused the row).",
