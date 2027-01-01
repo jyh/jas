@@ -156,7 +156,7 @@ fn the_probe_can_see_growth_at_all() {
 /// bigger" is the claim that makes picking one a dead end, and a claim that
 /// closes off an option should be the one that is checked.
 #[test]
-fn the_colour_panel_is_the_largest_and_layers_is_ten() {
+fn the_colour_panel_is_the_largest_and_layers_is_fifteen() {
     const PANELS: [&str; 16] = [
         "align_panel_content", "artboards_panel_content", "boolean_panel_content",
         "brushes_panel_content", "character_panel_content", "color_panel_content",
@@ -182,12 +182,12 @@ fn the_colour_panel_is_the_largest_and_layers_is_ten() {
     // A loop that iterated nothing would pass every assertion inside it.
     assert_eq!(checked, 16, "every panel in the workspace was examined");
 
-    // 10, not the golden's 19: that 19 is an isolation_stack of three.
+    // The panel without its rows; five of these are the foot with its three buttons.
     let layers = records(
         "layers_panel_content",
         &serde_json::json!({ "panel": { "isolation_stack": [] } }),
     );
-    assert_eq!(layers, 10, "layers' static size, document-independent");
+    assert_eq!(layers, 15, "layers' static size, document-independent");
     assert!(
         layers < colour,
         "layers ({layers}) is SMALLER than the colour panel ({colour}), \
