@@ -2148,6 +2148,7 @@ class StateStore:
         brush_facts = {
             "selection_is_only_text": self._selection_is_only_text(canvas_sel),
             "selection_has_brushed_stroke": len(brushed) > 0,
+            "selection_drawn_by_brushes": self._selection_drawn_by_brushes(canvas_sel),
             "selection_is_single_brushed_stroke": single_brushed,
             "selection_brush_library": brush_lib,
             "selection_brush_slug": brush_slug,
@@ -2535,6 +2536,53 @@ class StateStore:
         elem = self.get_element(path) if self._document is not None else None
         brush = elem.get("stroke_brush") if isinstance(elem, dict) else None
         return isinstance(brush, str) and brush != ""
+
+    def _selection_drawn_by_brushes(self, canvas_sel: list[tuple[int, ...]]) -> bool:
+        """Something selected has a stroke, and each such stroke, at any depth
+        of a group, is a path's whose brush is found and has what it needs
+        (runtime_contexts.yaml)."""
+        import json
+
+        def leaves(elem: object) -> list[dict]:
+            if not isinstance(elem, dict):
+                return []
+            if elem.get("type") in ("group", "layer"):
+                return [k for c in elem.get("children") or [] for k in leaves(c)]
+            return [elem]
+
+        def has_stroke(leaf: dict) -> bool:
+            worn = [t["stroke"] if t.get("stroke") else leaf.get("stroke")
+                    for t in leaf.get("tspans") or []
+                    if isinstance(t, dict) and t.get("content")]
+            return any(worn or [leaf.get("stroke")])
+
+        def drawn(leaf: dict) -> bool:
+            slug = leaf.get("stroke_brush")
+            if leaf.get("type") != "path" or not isinstance(slug, str) or "/" not in slug:
+                return False
+            library, name = slug.split("/", 1)
+            libs = self.get_data_path("brush_libraries")
+            entry = libs.get(library) if isinstance(libs, dict) else None
+            brush = next((b for b in (entry or {}).get("brushes") or []
+                          if b.get("slug") == name), None)
+            if brush is None:
+                return False
+            try:
+                over = json.loads(leaf.get("stroke_brush_overrides") or "{}")
+            except ValueError:
+                over = {}
+            brush = {**brush, **(over if isinstance(over, dict) else {})}
+            art = {"art": brush.get("artwork"),
+                   "pattern": brush["tiles"].get("side") if isinstance(brush.get("tiles"), dict) else None}
+            if brush.get("type") in art:
+                need = art[brush["type"]]
+                return (isinstance(need, dict) and isinstance(need.get("polygons"), list)
+                        and all(isinstance(need.get(k), (int, float)) for k in ("width", "height")))
+            return brush.get("type") in ("calligraphic", "bristle")
+
+        stroked = [leaf for p in canvas_sel if self._document is not None
+                   for leaf in leaves(self.get_element(p)) if has_stroke(leaf)]
+        return bool(stroked) and all(drawn(leaf) for leaf in stroked)
 
     def _selection_is_only_text(self, canvas_sel: list[tuple[int, ...]]) -> bool:
         """Something is selected and every leaf of it, at any depth of a

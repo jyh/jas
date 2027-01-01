@@ -673,6 +673,94 @@
     ]
   },
   {
+    "name": "stroke_selection_drawn_by_a_brush",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "stroke_panel_content",
+      "ctx": {
+        "panel": {
+          "cap": "round",
+          "join": "bevel"
+        },
+        "active_document": {
+          "selection_drawn_by_brushes": true
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "set_stroke_cap",
+        "label": "Butt Cap",
+        "enabled": false,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "set_stroke_cap",
+        "label": "Round Cap",
+        "enabled": false,
+        "checked": true
+      },
+      {
+        "path": [
+          0,
+          2
+        ],
+        "action": "set_stroke_cap",
+        "label": "Square Cap",
+        "enabled": false,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "set_stroke_join",
+        "label": "Miter Join",
+        "enabled": false,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          5
+        ],
+        "action": "set_stroke_join",
+        "label": "Round Join",
+        "enabled": false,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          6
+        ],
+        "action": "set_stroke_join",
+        "label": "Bevel Join",
+        "enabled": false,
+        "checked": true
+      },
+      {
+        "path": [
+          0,
+          8
+        ],
+        "action": "close_panel",
+        "label": "Close Stroke",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
     "name": "swatches_thumbnail_medium",
     "function": "panel_menu_state",
     "args": {

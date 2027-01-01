@@ -184,6 +184,7 @@ public func buildActiveDocumentView(
             "any_layer_unlocked": false,
             "selection_is_only_text": false,
             "selection_has_brushed_stroke": false,
+            "selection_drawn_by_brushes": false,
             "selection_is_single_brushed_stroke": false,
             "selection_brush_library": NSNull(),
             "selection_brush_slug": NSNull(),
@@ -441,6 +442,9 @@ public func buildActiveDocumentView(
         // Rust's `document_views::brushed_stroke_facts`.
         "selection_is_only_text": selectionIsOnlyText(m.document),
         "selection_has_brushed_stroke": brushedCount > 0,
+        "selection_drawn_by_brushes": selectionDrawnByBrushes(
+            m.document, m.stateStore.getDataPath("brush_libraries") as? [String: Any]
+                ?? WorkspaceData.load()?.brushLibraries() ?? [:]),
         "selection_is_single_brushed_stroke": m.document.selection.count == 1 && brushedCount == 1,
         "selection_brush_library": brushLibrary,
         "selection_brush_slug": brushSlug,

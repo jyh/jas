@@ -28,6 +28,7 @@ runtime_contexts:
       any_layer_unlocked: false
       selection_is_only_text: false
       selection_has_brushed_stroke: false
+      selection_drawn_by_brushes: false
       selection_is_single_brushed_stroke: false
       selection_brush_library: null
       selection_brush_slug: null
@@ -184,6 +185,14 @@ runtime_contexts:
           non-empty stroke_brush. Brush Options for Selection edits that one
           stroke's per-instance overrides, so a selection that also holds
           other elements does not qualify.
+      selection_drawn_by_brushes:
+        type: bool
+        description: >
+          True when something selected has a stroke and every such stroke is
+          drawn by its brush: each leaf, at any depth of a selected group, that
+          has a stroke is a path whose brush is found and has what it needs. A
+          brush passes over caps, joins, dashes, arrowheads, the alignment and
+          the profile, so the Stroke panel disables them then.
       selection_brush_library:
         type: string
         description: >

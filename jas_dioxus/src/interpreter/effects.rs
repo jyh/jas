@@ -490,7 +490,16 @@ fn apply_select(spec: &serde_json::Map<String, serde_json::Value>, ctx: &serde_j
         },
         "extend" => match (cur.first().and_then(|a| a.as_i64()), target.as_i64()) {
             (Some(a), Some(t)) => (a.min(t)..=a.max(t)).map(|i| serde_json::json!(i)).collect(),
-            _ => vec![target],
+            _ => {
+                // The members in the order in which they are shown (`order`).
+                let order = value_to_json(&eval_expr(str_of("order"), store, ctx));
+                let order = order.as_array().map(Vec::as_slice).unwrap_or_default();
+                let at = |v: &serde_json::Value| order.iter().position(|o| o == v);
+                match (cur.first().and_then(at), at(&target)) {
+                    (Some(a), Some(t)) => order[a.min(t)..=a.max(t)].to_vec(),
+                    _ => vec![target],
+                }
+            }
         },
         _ => vec![target],
     };

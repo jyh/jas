@@ -119,6 +119,9 @@ enum WidgetEvent {
         /// scope's own names, never a store namespace.
         var dispatch: ((_ action: String, _ params: [String: Any],
                         _ ctx: [String: Any]) -> Void)? = nil
+        /// The document whose undo steps the effects make, when `snapshot`
+        /// among them asks for one (``inOneStepIfAsked(_:model:_:)``).
+        var steps: Model? = nil
     }
 
     static func commit(
@@ -600,8 +603,9 @@ enum WidgetEvent {
                 // produced, so the text is the value.
                 return (true, text)
             }
-            // A divider is not a row a commit can match (SCHEMA.md, `options`).
-            for row in rows where !row.isDivider {
+            // A divider is not a row a commit can match, and a disabled option
+            // takes none (SCHEMA.md, `options`).
+            for row in rows where !row.isDivider && !row.disabled {
                 if let value = row.value, optionText(value) == text {
                     return (true, value)
                 }
@@ -631,12 +635,15 @@ enum WidgetEvent {
         let value: Any?
         let label: String
         let glyph: String?
+        /// Shown grey: no commit takes it.
+        var disabled = false
 
         /// The row in the shared corpus's form (`option_rows.json`).
         func asJSON() -> [String: Any] {
             if isDivider { return ["kind": "separator"] }
             var d: [String: Any] = ["kind": "option", "value": value ?? NSNull(), "label": label]
             if let g = glyph { d["glyph"] = g }
+            if disabled { d["disabled"] = true }
             return d
         }
     }
@@ -667,7 +674,8 @@ enum WidgetEvent {
                 let text = optionText(v)
                 rows.append(OptionRow(isDivider: false, value: v,
                                       label: o["label"] as? String ?? text,
-                                      glyph: o["glyph"] as? String))
+                                      glyph: o["glyph"] as? String,
+                                      disabled: jsonBool(o["disabled"]) ?? false))
                 continue
             }
             if item is NSNull { continue }
@@ -925,8 +933,10 @@ enum WidgetEvent {
                 continue
             }
             if let effects = b["effects"] as? [Any] {
-                runEffects(effects, ctx: ctx, store: store, actions: actions,
-                           dialogs: dialogs, platformEffects: platformEffects, model: model)
+                inOneStepIfAsked(effects, model: model ?? host.steps) {
+                    runEffects(effects, ctx: ctx, store: store, actions: actions,
+                               dialogs: dialogs, platformEffects: platformEffects, model: model)
+                }
             }
             if let action = b["action"] as? String {
                 let params = b["params"] as? [String: Any] ?? [:]
@@ -1180,4 +1190,15 @@ extension WidgetEvent {
 private func gestureNumber(_ value: Any?) -> Double? {
     guard let n = value as? NSNumber, !n.isBool else { return nil }
     return n.doubleValue
+}
+
+/// Runs `run`, the effects of an action or of a widget's behavior, as one undo
+/// step when they hold `snapshot`. The panels' own table gives that name no
+/// handler that opens a step, for each of its handlers brackets its own write;
+/// the brackets inside join this one.
+func inOneStepIfAsked(_ effects: [Any], model: Model?, _ run: () -> Void) {
+    let asked = effects.contains {
+        $0 as? String == "snapshot" || ($0 as? [String: Any])?["snapshot"] != nil
+    }
+    if asked, let model { model.withTxn(run) } else { run() }
 }

@@ -34,9 +34,28 @@ pub fn register_brush_libraries(libs: serde_json::Value) -> BrushLibsGuard {
 /// The installed brush `slug` (`<library>/<brush>`) names. None where there is
 /// none, and then the plain stroke is drawn (BRUSHES.md §Selection model).
 pub(crate) fn lookup_brush(slug: &str) -> Option<serde_json::Value> {
+    INSTALLED.with(|c| brush_in(&c.borrow(), slug).cloned())
+}
+
+/// The brush `slug` (`<library>/<brush>`) names in `libs`.
+fn brush_in<'a>(libs: &'a serde_json::Value, slug: &str) -> Option<&'a serde_json::Value> {
     let (library, brush) = slug.split_once('/')?;
-    INSTALLED.with(|c| c.borrow().get(library)?.get("brushes")?.as_array()?.iter()
-        .find(|b| b.get("slug").and_then(|v| v.as_str()) == Some(brush)).cloned())
+    libs.get(library)?.get("brushes")?.as_array()?.iter()
+        .find(|b| b.get("slug").and_then(|v| v.as_str()) == Some(brush))
+}
+
+/// Whether the brush `slug` of `libs`, with `overrides` laid over it, draws a
+/// stroke itself: it is found, and is of a type a stroke is drawn with and has
+/// what that type needs. Otherwise the plain stroke is drawn (STROKES.md,
+/// *Brushes*).
+pub(crate) fn brush_draws(libs: &serde_json::Value, slug: &str, overrides: Option<&str>) -> bool {
+    brush_in(libs, slug).is_some_and(|master| {
+        let brush = effective_brush(master, overrides);
+        calligraphic_from_json(&brush).is_some()
+            || art_from_json(&brush, 1.0).is_some()
+            || pattern_from_json(&brush, 1.0).is_some()
+            || bristle_from_json(&brush, 1.0).is_some()
+    })
 }
 
 /// A calligraphic brush's angle, roundness and size.

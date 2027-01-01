@@ -116,10 +116,26 @@ func withCanvasRefResolver<T>(_ resolver: ElementResolver, _ body: () throws -> 
 }
 
 private func lookupBrush(_ slug: String) -> [String: Any]? {
+    brush(slug, in: canvasBrushLibrariesSnapshot())
+}
+
+/// Whether the brush `slug` of `libs`, with `overrides` laid over it, draws a
+/// stroke itself: it is found, and is of a type a stroke is drawn with and has
+/// what that type needs. Otherwise the plain stroke is drawn (STROKES.md,
+/// *Brushes*).
+func brushDraws(_ libs: [String: Any], _ slug: String, overrides: String?) -> Bool {
+    guard let master = brush(slug, in: libs) else { return false }
+    let b = effectiveBrush(master: master, overrides: overrides)
+    return calligraphicFromJson(b) != nil || artFromJson(b, 1) != nil
+        || patternFromJson(b, 1) != nil || bristleFromJson(b, 1) != nil
+}
+
+/// The brush `slug` (`<library>/<brush>`) names in `libs`.
+private func brush(_ slug: String, in libs: [String: Any]) -> [String: Any]? {
     guard let sep = slug.firstIndex(of: "/") else { return nil }
     let libId = String(slug[..<sep])
     let brushSlug = String(slug[slug.index(after: sep)...])
-    guard let lib = canvasBrushLibrariesSnapshot()[libId] as? [String: Any],
+    guard let lib = libs[libId] as? [String: Any],
           let brushes = lib["brushes"] as? [[String: Any]] else {
         return nil
     }

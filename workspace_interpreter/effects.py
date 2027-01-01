@@ -1979,7 +1979,14 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                         lo, hi = sorted([anchor, target])
                         new_list = list(range(lo, hi + 1))
                     else:
-                        new_list = [target]
+                        # The members in the order in which they are shown.
+                        order = _eval(spec.get("order", ""), store, ctx)
+                        order = order if isinstance(order, list) else []
+                        if cur_list and cur_list[0] in order and target in order:
+                            lo, hi = sorted([order.index(cur_list[0]), order.index(target)])
+                            new_list = order[lo:hi + 1]
+                        else:
+                            new_list = [target]
                 else:
                     new_list = [target]
                 store.set_panel(panel_id, list_field, new_list)

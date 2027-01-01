@@ -142,10 +142,10 @@ Most writes are simply kept: no type is checked, a key that is not declared is k
 - With `flip: field` as well, the bool `field` of the member found is turned over and the member stays; if none is found nothing happens.
 - Without `panel` the panel is the one the action was pressed in, or whose menu it was picked from; if there is none, nothing happens. `panel.type_filter` is always that of the Layers panel.
 
-**`select: {target, list, scope, scope_value, mode}`** is a click on a tile. `list` and `scope` are keys of the panel in which the click happened, written plainly; `target` and `scope_value` are expressions.
+**`select: {target, list, scope, scope_value, mode, order}`** is a click on a tile. `list` and `scope` are keys of the panel in which the click happened, written plainly; `target`, `scope_value` and `order` are expressions.
 
 - If `scope` does not hold `scope_value` yet, it is written, and the list becomes `[target]` whatever the mode: a selection never spans two libraries.
-- `mode: single` makes the list `[target]`. `toggle` takes `target` out if it is there, else adds it at the end. `extend` makes it all whole numbers between the first member of the list and `target`, both included; with an empty list, or where the members are not numbers (brushes are selected by slug), it makes `[target]`. `auto` is `extend` with Shift held, `toggle` with Ctrl or Command, else `single`.
+- `mode: single` makes the list `[target]`. `toggle` takes `target` out if it is there, else adds it at the end. `extend` makes it all whole numbers between the first member of the list and `target`, both included. With `order`, the list of all members as they are shown (brushes are selected by slug), it makes it the part of `order` between the two, both included, in that order. With an empty list, or where one of the two is no number and not in `order`, it makes `[target]`. `auto` is `extend` with Shift held, `toggle` with Ctrl or Command, else `single`.
 
 ## Dialogs
 

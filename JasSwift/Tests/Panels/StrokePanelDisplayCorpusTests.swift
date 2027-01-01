@@ -457,3 +457,22 @@ private func findWidget(_ node: Any, _ id: String) -> [String: Any]? {
     #expect(["start_arrowhead_scale", "end_arrowhead_scale"].map { jsonNumber(s.getPanel("stroke", $0)) } == [150, 100])
     #expect(s.get("stroke_start_arrowhead") as? String == "none")
 }
+
+/// Even Dash and Dash-Dot (PANELS.md, The Stroke panel): one step on a selected
+/// line, whatever lengths it had, and the next line's with nothing selected.
+@Test func theDashPresetsWriteTheWholePatternInOneStep() throws {
+    let own = try map(try displayCorpus()["own"]), had = [1.0, 2, 3, 4, 5, 6]
+    for (id, want) in [("stk_even_dash", [12.0, 12]), ("stk_dash_dot", [12.0, 6, 0, 6])] {
+        for selected in [true, false] {
+            let rig = try DisplayRig(own: own, strokes: [["dash": had]], globals: false)
+            if selected { rig.select(0) }
+            #expect(try rig.press(id, id) == [])
+            #expect(rig.model.defaultStroke?.dashPattern == want, "\(id): the next line")
+            #expect(try rig.stroke(0).dashPattern == (selected ? want : had), "\(id)")
+            if selected {
+                rig.model.undo()
+                #expect(try rig.stroke(0).dashPattern == had && !rig.model.canUndo, "\(id): one step")
+            }
+        }
+    }
+}

@@ -544,6 +544,18 @@ icons:
       <circle cx="9"  cy="11" r="1.2" fill="currentColor"/>
       <circle cx="14" cy="11" r="1.2" fill="currentColor"/>
 
+  dash_even:
+    viewbox: "0 0 16 16"
+    svg: >
+      <line x1="1" y1="8" x2="6" y2="8" stroke="currentColor" stroke-width="2.5" stroke-linecap="butt"/>
+      <line x1="10" y1="8" x2="15" y2="8" stroke="currentColor" stroke-width="2.5" stroke-linecap="butt"/>
+
+  dash_dot:
+    viewbox: "0 0 16 16"
+    svg: >
+      <line x1="1" y1="8" x2="8" y2="8" stroke="currentColor" stroke-width="2.5" stroke-linecap="butt"/>
+      <circle cx="12.5" cy="8" r="1.6" fill="currentColor"/>
+
   arrow_tip_at_end:
     viewbox: "0 0 16 16"
     svg: >

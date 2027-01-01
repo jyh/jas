@@ -6762,7 +6762,7 @@
       ]
     },
     "blob_brush_tool_options_confirm": {
-      "description": "Commit the Blob Brush Tool Options dialog. Writes the six per-document options to state.blob_brush_* and closes the dialog. See BLOB_BRUSH_TOOL.md \u00a7Tool options.\n",
+      "description": "Commit the Blob Brush Tool Options dialog. Writes its per-document options to state.blob_brush_* and closes the dialog. See BLOB_BRUSH_TOOL.md \u00a7Tool options.\n",
       "category": "brushes",
       "params": {
         "fidelity": {
@@ -6777,11 +6777,44 @@
         "size": {
           "type": "number"
         },
+        "size_variation_mode": {
+          "type": "string"
+        },
+        "size_variation_min": {
+          "type": "number",
+          "optional": true
+        },
+        "size_variation_max": {
+          "type": "number",
+          "optional": true
+        },
         "angle": {
           "type": "number"
         },
+        "angle_variation_mode": {
+          "type": "string"
+        },
+        "angle_variation_min": {
+          "type": "number",
+          "optional": true
+        },
+        "angle_variation_max": {
+          "type": "number",
+          "optional": true
+        },
         "roundness": {
           "type": "number"
+        },
+        "roundness_variation_mode": {
+          "type": "string"
+        },
+        "roundness_variation_min": {
+          "type": "number",
+          "optional": true
+        },
+        "roundness_variation_max": {
+          "type": "number",
+          "optional": true
         }
       },
       "effects": [
@@ -6791,8 +6824,17 @@
             "blob_brush_keep_selected": "param.keep_selected",
             "blob_brush_merge_only_with_selection": "param.merge_only_with_selection",
             "blob_brush_size": "param.size",
+            "blob_brush_size_variation_mode": "param.size_variation_mode",
+            "blob_brush_size_variation_min": "param.size_variation_min",
+            "blob_brush_size_variation_max": "param.size_variation_max",
             "blob_brush_angle": "param.angle",
-            "blob_brush_roundness": "param.roundness"
+            "blob_brush_angle_variation_mode": "param.angle_variation_mode",
+            "blob_brush_angle_variation_min": "param.angle_variation_min",
+            "blob_brush_angle_variation_max": "param.angle_variation_max",
+            "blob_brush_roundness": "param.roundness",
+            "blob_brush_roundness_variation_mode": "param.roundness_variation_mode",
+            "blob_brush_roundness_variation_min": "param.roundness_variation_min",
+            "blob_brush_roundness_variation_max": "param.roundness_variation_max"
           }
         },
         {
@@ -6810,8 +6852,17 @@
             "dialog.keep_selected": false,
             "dialog.merge_only_with_selection": false,
             "dialog.size": 10,
+            "dialog.size_variation_mode": "\"fixed\"",
+            "dialog.size_variation_min": null,
+            "dialog.size_variation_max": null,
             "dialog.angle": 0,
-            "dialog.roundness": 100
+            "dialog.angle_variation_mode": "\"fixed\"",
+            "dialog.angle_variation_min": null,
+            "dialog.angle_variation_max": null,
+            "dialog.roundness": 100,
+            "dialog.roundness_variation_mode": "\"fixed\"",
+            "dialog.roundness_variation_min": null,
+            "dialog.roundness_variation_max": null
           }
         }
       ]
@@ -8314,6 +8365,14 @@
     "dash_align_anchors": {
       "viewbox": "0 0 16 16",
       "svg": "<line x1=\"1\" y1=\"6\" x2=\"5\" y2=\"6\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"butt\"/> <line x1=\"7\" y1=\"6\" x2=\"11\" y2=\"6\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"butt\"/> <line x1=\"13\" y1=\"6\" x2=\"15\" y2=\"6\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"butt\"/> <circle cx=\"3\"  cy=\"11\" r=\"1.2\" fill=\"currentColor\"/> <circle cx=\"9\"  cy=\"11\" r=\"1.2\" fill=\"currentColor\"/> <circle cx=\"14\" cy=\"11\" r=\"1.2\" fill=\"currentColor\"/>\n"
+    },
+    "dash_even": {
+      "viewbox": "0 0 16 16",
+      "svg": "<line x1=\"1\" y1=\"8\" x2=\"6\" y2=\"8\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"butt\"/> <line x1=\"10\" y1=\"8\" x2=\"15\" y2=\"8\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"butt\"/>\n"
+    },
+    "dash_dot": {
+      "viewbox": "0 0 16 16",
+      "svg": "<line x1=\"1\" y1=\"8\" x2=\"8\" y2=\"8\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"butt\"/> <circle cx=\"12.5\" cy=\"8\" r=\"1.6\" fill=\"currentColor\"/>\n"
     },
     "arrow_tip_at_end": {
       "viewbox": "0 0 16 16",
@@ -10692,6 +10751,7 @@
         "any_layer_unlocked": false,
         "selection_is_only_text": false,
         "selection_has_brushed_stroke": false,
+        "selection_drawn_by_brushes": false,
         "selection_is_single_brushed_stroke": false,
         "selection_brush_library": null,
         "selection_brush_slug": null,
@@ -10813,6 +10873,10 @@
         "selection_is_single_brushed_stroke": {
           "type": "bool",
           "description": "True when exactly one element is canvas-selected and it carries a non-empty stroke_brush. Brush Options for Selection edits that one stroke's per-instance overrides, so a selection that also holds other elements does not qualify.\n"
+        },
+        "selection_drawn_by_brushes": {
+          "type": "bool",
+          "description": "True when something selected has a stroke and every such stroke is drawn by its brush: each leaf, at any depth of a selected group, that has a stroke is a path whose brush is found and has what it needs. A brush passes over caps, joins, dashes, arrowheads, the alignment and the profile, so the Stroke panel disables them then.\n"
         },
         "selection_brush_library": {
           "type": "string",
@@ -11747,6 +11811,57 @@
       "type": "number",
       "default": 100,
       "description": "Default tip aspect ratio (percent: 100 = circle; lower = narrower oval). Consulted only when no Calligraphic brush is active.\n"
+    },
+    "blob_brush_size_variation_mode": {
+      "type": "string",
+      "default": "fixed",
+      "description": "How the tip's size varies along a stroke (fixed / random / pressure / tilt / bearing / rotation), as a brush's own size_variation does. Kept and shown in the options; no mode but fixed changes the picture.\n"
+    },
+    "blob_brush_size_variation_min": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Least size of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_size_variation_max": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Greatest size of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_angle_variation_mode": {
+      "type": "string",
+      "default": "fixed",
+      "description": "How the tip's angle varies along a stroke (fixed / random / pressure / tilt / bearing / rotation), as a brush's own angle_variation does. Kept and shown in the options; no mode but fixed changes the picture.\n"
+    },
+    "blob_brush_angle_variation_min": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Least angle of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_angle_variation_max": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Greatest angle of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_roundness_variation_mode": {
+      "type": "string",
+      "default": "fixed",
+      "description": "How the tip's roundness varies along a stroke (fixed / random / pressure / tilt / bearing / rotation), as a brush's own roundness_variation does. Kept and shown in the options; no mode but fixed changes the picture.\n"
+    },
+    "blob_brush_roundness_variation_min": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Least roundness of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_roundness_variation_max": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Greatest roundness of a random variation, in percent of the base; null for none."
     },
     "magic_wand_fill_color": {
       "type": "bool",
@@ -13945,7 +14060,7 @@
             "mode": "create"
           },
           "enabled_when": "active_document.has_selection",
-          "description": "Open the Brush Options dialog in create mode with the canvas selection's geometry pre-filled as the new brush's artwork. OK appends a new brush to the selected library.\n"
+          "description": "Open the Brush Options dialog in create mode. OK appends a new brush to the selected library.\n"
         },
         {
           "label": "Duplicate Brush",
@@ -14129,11 +14244,24 @@
         },
         "children": [
           {
+            "id": "bp_none_shown",
+            "type": "text",
+            "content": "No brushes match current filter",
+            "style": {
+              "font_size": 11,
+              "padding": "4 2",
+              "color": "{{theme.colors.text_dim}}"
+            },
+            "bind": {
+              "visible": "any(panel.open_libraries, fun lib -> any(data.brush_libraries[lib.id].brushes, fun b -> true)) and not any(panel.open_libraries, fun lib -> any(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)))"
+            }
+          },
+          {
             "id": "bp_brush_tiles",
             "type": "container",
             "layout": "column",
             "summary": "Brush libraries",
-            "description": "Scrollable area of collapsible library sections. Each section is a disclosure (triangle + name); expanding renders the library's brushes as tiles. Tile size and view mode are controlled by panel.thumbnail_size / panel.view_mode.\nSingle-click a tile to select it, set state.stroke_brush, and apply jas:stroke-brush to the canvas selection. Double-click opens Brush Options in library_edit mode.\n",
+            "description": "Scrollable area of collapsible library sections. Each section is a disclosure (triangle + name); expanding renders the library's brushes as tiles. Tile size and view mode are controlled by panel.thumbnail_size / panel.view_mode.\nSingle-click a tile to select it, set state.stroke_brush, and apply jas:stroke-brush to the canvas selection. With Shift, Ctrl or Command held a click only selects. Double-click opens Brush Options in library_edit mode.\n",
             "style": {
               "flex": 1,
               "overflow_y": "auto"
@@ -14213,9 +14341,16 @@
                               "list": "selected_brushes",
                               "scope": "selected_library",
                               "scope_value": "lib.id",
-                              "mode": "auto"
+                              "mode": "auto",
+                              "order": "map(filter(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)), fun b -> b.slug)"
                             }
-                          },
+                          }
+                        ]
+                      },
+                      {
+                        "event": "click",
+                        "condition": "not (event.shift or event.ctrl or event.meta)",
+                        "effects": [
                           {
                             "set": {
                               "stroke_brush": "lib.id + \"/\" + brush.slug"
@@ -14303,9 +14438,16 @@
                               "list": "selected_brushes",
                               "scope": "selected_library",
                               "scope_value": "lib.id",
-                              "mode": "auto"
+                              "mode": "auto",
+                              "order": "map(filter(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)), fun b -> b.slug)"
                             }
-                          },
+                          }
+                        ]
+                      },
+                      {
+                        "event": "click",
+                        "condition": "not (event.shift or event.ctrl or event.meta)",
+                        "effects": [
                           {
                             "set": {
                               "stroke_brush": "lib.id + \"/\" + brush.slug"
@@ -21293,7 +21435,7 @@
       "id": "stroke_panel_content",
       "type": "panel",
       "summary": "Stroke",
-      "description": "Stroke attribute controls for the selected path(s). The panel provides controls for stroke weight, endpoint cap style, corner join style with miter limit, stroke alignment relative to the path, dashed line patterns, arrowheads with independent start/end shape and scale, arrow alignment mode, and variable-width stroke profiles.\nLayout (top to bottom):\nRow 1 \u2014 Weight. A label and a number input for the stroke weight in points. Accepts any non-negative value including decimals.\nRow 2 \u2014 Cap. Three mutually exclusive icon toggle buttons for line endpoint style: butt (flat at the endpoint), round (semicircular beyond the endpoint), and square (extends beyond the endpoint by half the stroke width). Default is butt.\nRow 3 \u2014 Corner. Three mutually exclusive icon toggle buttons for line join style: miter (sharp corner), round (circular arc), and bevel (flat diagonal). Followed by a miter limit label and numeric input. The miter limit controls when a miter join auto-converts to bevel on acute angles; the value is the ratio of miter length to stroke width. Default miter limit is 10. The miter limit field is disabled when the join style is round or bevel.\nRow 4 \u2014 Align Stroke. Three mutually exclusive icon toggle buttons controlling where the stroke is drawn relative to the path: center (stroke straddles the path, the default), inside (stroke drawn inside closed paths), or outside (stroke drawn outside closed paths). Inside and outside behave the same as center on open paths.\nRow 5 \u2014 Dashed Line. A checkbox to enable dashing, plus two mutually-exclusive icon buttons that select how the dash pattern is applied to the path: preserve (the default \u2014 dashes lay out by exact length along the path; corners and ends fall wherever the math lands) and align-to-anchors (per-segment dash/gap lengths flex slightly so a dash is centered on every anchor, and a full dash sits at each open path end). The full algorithm and persistence model are documented in DASH_ALIGN.md.\nRow 6 \u2014 Dash/gap pattern. Six numeric inputs arranged as three dash/gap pairs. Pair 1 defaults to 12pt/12pt. Pairs 2 and 3 default to blank (unused \u2014 not part of the pattern). A value of 0 in a dash position produces a zero-length segment (a dot with round caps). The effective dash array is built left to right from non-blank pairs. All six fields are disabled (grayed out) when the dashed line checkbox is unchecked. The values persist and reappear when re-checked.\nRow 7 \u2014 Arrowheads. A label, two dropdowns (start and end) selecting from 15 arrowhead shapes, and a swap button that exchanges start and end arrowhead selections (both shape and scale). Both dropdowns share the same shape list. The renderer flips the shape based on which end it is placed on.\nArrowhead shapes: none (default), simple_arrow (filled triangle), open_arrow (unfilled triangle), closed_arrow (filled triangle with bar at base), stealth_arrow (sharp swept-back chevron, filled), barbed_arrow (curved swept-back, filled), half_arrow_upper (upper half of filled triangle), half_arrow_lower (lower half of filled triangle), circle (filled), open_circle (outline), square (filled), open_square (outline), diamond (filled diamond/rhombus), open_diamond (outline diamond), slash (perpendicular line across the path).\nRow 8 \u2014 Scale. A label, two editable combo boxes (start and end) for arrowhead scale as a percentage, and a link/unlink toggle button (chain icon). Preset dropdown values: 50%, 75%, 100%, 150%, 200%, 300%, 400%. The user can also type any positive value (minimum 1%). Default is 100%. Scale is relative to the stroke weight. When the link button is active, changing either scale updates both. Default is unlinked.\nRow 9 \u2014 Arrow Align. A label and two mutually exclusive icon toggle buttons: tip-at-end (the arrowhead tip sits exactly at the path endpoint; the body extends inward along the path) and center-at-end (the arrowhead center sits at the path endpoint; the tip extends beyond). Default is tip-at-end.\nRow 10 \u2014 Profile. A dropdown selecting a variable-width stroke profile, plus flip and reset buttons. Profiles: uniform (constant width, the default), taper_both (tapers at both ends), taper_start (tapers at start), taper_end (tapers at end), bulge (wider in the middle), pinch (narrower in the middle). Flip mirrors the profile along the path. Reset restores uniform.\n",
+      "description": "Stroke attribute controls for the selected path(s). The panel provides controls for stroke weight, endpoint cap style, corner join style with miter limit, stroke alignment relative to the path, dashed line patterns, arrowheads with independent start/end shape and scale, arrow alignment mode, and variable-width stroke profiles.\nLayout (top to bottom):\nRow 1 \u2014 Weight. A label and a number input for the stroke weight in points. Accepts any non-negative value including decimals.\nRow 2 \u2014 Cap. Three mutually exclusive icon toggle buttons for line endpoint style: butt (flat at the endpoint), round (semicircular beyond the endpoint), and square (extends beyond the endpoint by half the stroke width). Default is butt.\nRow 3 \u2014 Corner. Three mutually exclusive icon toggle buttons for line join style: miter (sharp corner), round (circular arc), and bevel (flat diagonal). Followed by a miter limit label and numeric input. The miter limit controls when a miter join auto-converts to bevel on acute angles; the value is the ratio of miter length to stroke width. Default miter limit is 10. The miter limit field is disabled when the join style is round or bevel.\nRow 4 \u2014 Align Stroke. Three mutually exclusive icon toggle buttons controlling where the stroke is drawn relative to the path: center (stroke straddles the path, the default), inside (stroke drawn inside closed paths), or outside (stroke drawn outside closed paths). Inside and outside behave the same as center on open paths.\nRow 5 \u2014 Dashed Line. A checkbox to enable dashing, plus two mutually-exclusive icon buttons that select how the dash pattern is applied to the path: preserve (the default \u2014 dashes lay out by exact length along the path; corners and ends fall wherever the math lands) and align-to-anchors (per-segment dash/gap lengths flex slightly so a dash is centered on every anchor, and a full dash sits at each open path end). The full algorithm and persistence model are documented in DASH_ALIGN.md. Two more buttons turn dashing on with set lengths: an even dash and a dash-dot.\nRow 6 \u2014 Dash/gap pattern. Six numeric inputs arranged as three dash/gap pairs. Pair 1 defaults to 12pt/12pt. Pairs 2 and 3 default to blank (unused \u2014 not part of the pattern). A value of 0 in a dash position produces a zero-length segment (a dot with round caps). The effective dash array is built left to right from non-blank pairs. All six fields are disabled (grayed out) when the dashed line checkbox is unchecked. The values persist and reappear when re-checked.\nRow 7 \u2014 Arrowheads. A label, two dropdowns (start and end) selecting from 15 arrowhead shapes, and a swap button that exchanges start and end arrowhead selections (both shape and scale). Both dropdowns share the same shape list. The renderer flips the shape based on which end it is placed on.\nArrowhead shapes: none (default), simple_arrow (filled triangle), open_arrow (unfilled triangle), closed_arrow (filled triangle with bar at base), stealth_arrow (sharp swept-back chevron, filled), barbed_arrow (curved swept-back, filled), half_arrow_upper (upper half of filled triangle), half_arrow_lower (lower half of filled triangle), circle (filled), open_circle (outline), square (filled), open_square (outline), diamond (filled diamond/rhombus), open_diamond (outline diamond), slash (perpendicular line across the path).\nRow 8 \u2014 Scale. A label, two editable combo boxes (start and end) for arrowhead scale as a percentage, and a link/unlink toggle button (chain icon). Preset dropdown values: 50%, 75%, 100%, 150%, 200%, 300%, 400%. The user can also type any positive value (minimum 1%). Default is 100%. Scale is relative to the stroke weight. When the link button is active, changing either scale updates both. Default is unlinked.\nRow 9 \u2014 Arrow Align. A label and two mutually exclusive icon toggle buttons: tip-at-end (the arrowhead tip sits exactly at the path endpoint; the body extends inward along the path) and center-at-end (the arrowhead center sits at the path endpoint; the tip extends beyond). Default is tip-at-end.\nWhile every stroke of the selection is drawn by its brush, all that a brush passes over is disabled: everything here but the weight (specification/PANELS.md, The Stroke panel, With a brush).\nRow 10 \u2014 Profile. A dropdown selecting a variable-width stroke profile, plus flip and reset buttons. Profiles: uniform (constant width, the default), taper_both (tapers at both ends), taper_start (tapers at start), taper_end (tapers at end), bulge (wider in the middle), pinch (narrower in the middle). Flip mirrors the profile along the path. Reset restores uniform.\n",
       "state": {
         "weight": {
           "type": "number",
@@ -21496,7 +21638,8 @@
           "params": {
             "cap": "butt"
           },
-          "checked_when": "panel.cap == \"butt\""
+          "checked_when": "panel.cap == \"butt\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         {
           "label": "Round Cap",
@@ -21504,7 +21647,8 @@
           "params": {
             "cap": "round"
           },
-          "checked_when": "panel.cap == \"round\""
+          "checked_when": "panel.cap == \"round\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         {
           "label": "Square Cap",
@@ -21512,7 +21656,8 @@
           "params": {
             "cap": "square"
           },
-          "checked_when": "panel.cap == \"square\""
+          "checked_when": "panel.cap == \"square\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         "separator",
         {
@@ -21521,7 +21666,8 @@
           "params": {
             "join": "miter"
           },
-          "checked_when": "panel.join == \"miter\""
+          "checked_when": "panel.join == \"miter\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         {
           "label": "Round Join",
@@ -21529,7 +21675,8 @@
           "params": {
             "join": "round"
           },
-          "checked_when": "panel.join == \"round\""
+          "checked_when": "panel.join == \"round\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         {
           "label": "Bevel Join",
@@ -21537,7 +21684,8 @@
           "params": {
             "join": "bevel"
           },
-          "checked_when": "panel.join == \"bevel\""
+          "checked_when": "panel.join == \"bevel\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         "separator",
         {
@@ -21615,7 +21763,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.cap == \"butt\""
+                  "checked": "panel.cap == \"butt\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21646,7 +21795,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.cap == \"round\""
+                  "checked": "panel.cap == \"round\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21677,7 +21827,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.cap == \"square\""
+                  "checked": "panel.cap == \"square\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21727,7 +21878,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.join == \"miter\""
+                  "checked": "panel.join == \"miter\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21758,7 +21910,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.join == \"round\""
+                  "checked": "panel.join == \"round\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21789,7 +21942,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.join == \"bevel\""
+                  "checked": "panel.join == \"bevel\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21830,7 +21984,7 @@
                 },
                 "bind": {
                   "value": "panel.miter_limit",
-                  "disabled": "panel.join != \"miter\" or state.stroke_brush != null"
+                  "disabled": "panel.join != \"miter\" or active_document.selection_drawn_by_brushes"
                 }
               }
             ]
@@ -21862,7 +22016,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.align_stroke == \"center\""
+                  "checked": "panel.align_stroke == \"center\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21893,7 +22048,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.align_stroke == \"inside\""
+                  "checked": "panel.align_stroke == \"inside\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21924,7 +22080,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.align_stroke == \"outside\""
+                  "checked": "panel.align_stroke == \"outside\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21962,7 +22119,8 @@
                 "description": "Enable dashed stroke. When unchecked, the dash/gap fields are disabled but retain their values.",
                 "label": "Dashed Line",
                 "bind": {
-                  "checked": "panel.dashed"
+                  "checked": "panel.dashed",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21998,7 +22156,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "checked": "not panel.dash_align_anchors"
+                  "checked": "not panel.dash_align_anchors",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22029,7 +22188,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "checked": "panel.dash_align_anchors"
+                  "checked": "panel.dash_align_anchors",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22044,6 +22204,154 @@
                       {
                         "set": {
                           "stroke_dash_align_anchors": true
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "stk_even_dash",
+                "type": "icon_button",
+                "icon": "dash_even",
+                "summary": "Even Dash",
+                "description": "Turn dashing on with one pair, 12 and 12. The other two pairs are cleared.\n",
+                "style": {
+                  "size": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selection_drawn_by_brushes"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "effects": [
+                      "snapshot",
+                      {
+                        "set_panel_state": {
+                          "key": "dashed",
+                          "value": true
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_1",
+                          "value": 12
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_1",
+                          "value": 12
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_2",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_2",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_3",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_3",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set": {
+                          "stroke_dashed": true,
+                          "stroke_dash_1": 12,
+                          "stroke_gap_1": 12,
+                          "stroke_dash_2": null,
+                          "stroke_gap_2": null,
+                          "stroke_dash_3": null,
+                          "stroke_gap_3": null
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "stk_dash_dot",
+                "type": "icon_button",
+                "icon": "dash_dot",
+                "summary": "Dash-Dot",
+                "description": "Turn dashing on with a dash of 12 and one of 0, a gap of 6 after each. The dash of 0 is a dot with round caps. The third pair is cleared.\n",
+                "style": {
+                  "size": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selection_drawn_by_brushes"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "effects": [
+                      "snapshot",
+                      {
+                        "set_panel_state": {
+                          "key": "dashed",
+                          "value": true
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_1",
+                          "value": 12
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_1",
+                          "value": 6
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_2",
+                          "value": 0
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_2",
+                          "value": 6
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_3",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_3",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set": {
+                          "stroke_dashed": true,
+                          "stroke_dash_1": 12,
+                          "stroke_gap_1": 6,
+                          "stroke_dash_2": 0,
+                          "stroke_gap_2": 6,
+                          "stroke_dash_3": null,
+                          "stroke_gap_3": null
                         }
                       }
                     ]
@@ -22081,7 +22389,7 @@
                     },
                     "bind": {
                       "value": "panel.dash_1",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22116,7 +22424,7 @@
                     },
                     "bind": {
                       "value": "panel.gap_1",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22152,7 +22460,7 @@
                     },
                     "bind": {
                       "value": "panel.dash_2",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22188,7 +22496,7 @@
                     },
                     "bind": {
                       "value": "panel.gap_2",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22224,7 +22532,7 @@
                     },
                     "bind": {
                       "value": "panel.dash_3",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22260,7 +22568,7 @@
                     },
                     "bind": {
                       "value": "panel.gap_3",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22365,7 +22673,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.start_arrowhead"
+                  "value": "panel.start_arrowhead",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 }
               },
               {
@@ -22439,7 +22748,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.end_arrowhead"
+                  "value": "panel.end_arrowhead",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 }
               },
               {
@@ -22451,6 +22761,9 @@
                 "style": {
                   "size": 16,
                   "min_width": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22519,7 +22832,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.start_arrowhead_scale"
+                  "value": "panel.start_arrowhead_scale",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22587,7 +22901,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.end_arrowhead_scale"
+                  "value": "panel.end_arrowhead_scale",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22626,7 +22941,8 @@
                   "min_width": 16
                 },
                 "bind": {
-                  "checked": "panel.link_arrowhead_scale"
+                  "checked": "panel.link_arrowhead_scale",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22676,7 +22992,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.arrow_align == \"tip_at_end\""
+                  "checked": "panel.arrow_align == \"tip_at_end\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22707,7 +23024,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.arrow_align == \"center_at_end\""
+                  "checked": "panel.arrow_align == \"center_at_end\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22782,7 +23100,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.profile"
+                  "value": "panel.profile",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 }
               },
               {
@@ -22795,7 +23114,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "checked": "panel.profile_flipped"
+                  "checked": "panel.profile_flipped",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22824,6 +23144,9 @@
                 "description": "Reset the stroke profile to uniform and clear the flipped state.",
                 "style": {
                   "size": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -31775,7 +32098,7 @@
     },
     "blob_brush_tool_options": {
       "summary": "Blob Brush Tool Options",
-      "description": "Modal dialog opened by double-clicking the Blob Brush icon in the toolbar. Edits six per-document options that drive the Blob Brush tool's sweep and commit behaviour:\n- Fidelity: 5-stop slider (Accurate \u2194 Smooth) driving the\n  RDP simplification epsilon at commit. Tick 1 = 0.5,\n  tick 3 (default) = 5.0, tick 5 = 10.0. See\n  BLOB_BRUSH_TOOL.md \u00a7Fidelity \u2192 simplification tolerance\n  mapping.\n- Keep Selected: when on, the new / merged element becomes\n  the canvas selection after commit. Default false.\n- Merge Only with Selection: when on, painting-mode sweeps\n  merge only with existing Blob Brush elements in the\n  selection; erasing-mode is unaffected.\n- Size / Angle / Roundness: default tip shape values used\n  when no Calligraphic brush is active. Each is a\n  variation_widget template invocation, identical in shape to\n  the Brush Options dialog's three: a base combo bound to\n  dialog.<name>, a mode select bound to\n  dialog.<name>_variation_mode offering fixed / random /\n  pressure / tilt / bearing / rotation, and a min/max pair\n  bound to dialog.<name>_variation_min and\n  dialog.<name>_variation_max that appears only\n  in random mode. When a Calligraphic brush IS active in the\n  Brushes panel, each row is disabled (bind.disabled on the\n  row container) with a \"(set by active brush)\" hint above \u2014\n  the brush's own values take precedence. See \u00a7Runtime tip\n  resolution.\n\n  NOT YET EXPRESSIBLE: suppressing the Rotation option for\n  size and roundness alone. variation_widget offers the same\n  six modes at every invocation and declares no per-option\n  disable parameter; adding one is a widget-vocabulary change,\n  not a spec change, so the option is listed here rather than\n  claimed in the widget. Choosing Rotation for size or\n  roundness resolves through the same path as the other live\n  input modes.\n\nReset restores defaults without committing. Cancel discards edits. OK writes all six values to state.blob_brush_*. See BLOB_BRUSH_TOOL.md.\n",
+      "description": "Modal dialog opened by double-clicking the Blob Brush icon in the toolbar. Edits the per-document options that drive the Blob Brush tool's sweep and commit behaviour:\n- Fidelity: 5-stop slider (Accurate \u2194 Smooth) driving the\n  RDP simplification epsilon at commit. Tick 1 = 0.5,\n  tick 3 (default) = 5.0, tick 5 = 10.0. See\n  BLOB_BRUSH_TOOL.md \u00a7Fidelity \u2192 simplification tolerance\n  mapping.\n- Keep Selected: when on, the new / merged element becomes\n  the canvas selection after commit. Default false.\n- Merge Only with Selection: when on, painting-mode sweeps\n  merge only with existing Blob Brush elements in the\n  selection; erasing-mode is unaffected.\n- Size / Angle / Roundness: default tip shape values used\n  when no Calligraphic brush is active. Each is a\n  variation_widget template invocation, identical in shape to\n  the Brush Options dialog's three: a base combo bound to\n  dialog.<name>, a mode select bound to\n  dialog.<name>_variation_mode offering fixed / random /\n  pressure / tilt / bearing / rotation, and a min/max pair\n  bound to dialog.<name>_variation_min and\n  dialog.<name>_variation_max that appears only\n  in random mode. When a Calligraphic brush IS active in the\n  Brushes panel, each row is disabled (bind.disabled on the\n  row container) with a \"(set by active brush)\" hint above \u2014\n  the brush's own values take precedence. See \u00a7Runtime tip\n  resolution.\n\n  Only an angle can follow the turn of the pen, so Rotation is\n  disabled for Size and Roundness (the template's rotation_off).\n\nReset restores defaults without committing. Cancel discards edits. OK writes every value to state.blob_brush_*. See BLOB_BRUSH_TOOL.md.\n",
       "modal": true,
       "width": 520,
       "params": {},
@@ -31867,8 +32190,17 @@
         "keep_selected": "state.blob_brush_keep_selected",
         "merge_only_with_selection": "state.blob_brush_merge_only_with_selection",
         "size": "state.blob_brush_size",
+        "size_variation_mode": "state.blob_brush_size_variation_mode",
+        "size_variation_min": "state.blob_brush_size_variation_min",
+        "size_variation_max": "state.blob_brush_size_variation_max",
         "angle": "state.blob_brush_angle",
-        "roundness": "state.blob_brush_roundness"
+        "angle_variation_mode": "state.blob_brush_angle_variation_mode",
+        "angle_variation_min": "state.blob_brush_angle_variation_min",
+        "angle_variation_max": "state.blob_brush_angle_variation_max",
+        "roundness": "state.blob_brush_roundness",
+        "roundness_variation_mode": "state.blob_brush_roundness_variation_mode",
+        "roundness_variation_min": "state.blob_brush_roundness_variation_min",
+        "roundness_variation_max": "state.blob_brush_roundness_variation_max"
       },
       "content": {
         "type": "container",
@@ -32084,7 +32416,8 @@
                               {
                                 "label": "Rotation",
                                 "value": "rotation",
-                                "status": "pending_stylus"
+                                "status": "pending_stylus",
+                                "disabled": true
                               }
                             ],
                             "style": {
@@ -32233,7 +32566,8 @@
                               {
                                 "label": "Rotation",
                                 "value": "rotation",
-                                "status": "pending_stylus"
+                                "status": "pending_stylus",
+                                "disabled": false
                               }
                             ],
                             "style": {
@@ -32382,7 +32716,8 @@
                               {
                                 "label": "Rotation",
                                 "value": "rotation",
-                                "status": "pending_stylus"
+                                "status": "pending_stylus",
+                                "disabled": true
                               }
                             ],
                             "style": {
@@ -32500,8 +32835,17 @@
                       "keep_selected": "dialog.keep_selected",
                       "merge_only_with_selection": "dialog.merge_only_with_selection",
                       "size": "dialog.size",
+                      "size_variation_mode": "dialog.size_variation_mode",
+                      "size_variation_min": "dialog.size_variation_min",
+                      "size_variation_max": "dialog.size_variation_max",
                       "angle": "dialog.angle",
-                      "roundness": "dialog.roundness"
+                      "angle_variation_mode": "dialog.angle_variation_mode",
+                      "angle_variation_min": "dialog.angle_variation_min",
+                      "angle_variation_max": "dialog.angle_variation_max",
+                      "roundness": "dialog.roundness",
+                      "roundness_variation_mode": "dialog.roundness_variation_mode",
+                      "roundness_variation_min": "dialog.roundness_variation_min",
+                      "roundness_variation_max": "dialog.roundness_variation_max"
                     }
                   }
                 ]
@@ -32772,6 +33116,7 @@
     },
     "brush_options": {
       "summary": "Brush Options",
+      "title": "{{if param.mode == 'create' then 'New Brush' else if filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name == null or filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name == '' then '' else filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name + ' Options' + (if param.mode == 'instance_edit' then ' \u2014 This Stroke Only' else '')}}",
       "description": "Modal dialog for creating, editing, or per-instance overriding a brush. Three modes selected by param.mode:\ncreate \u2014 opened by NEW_BRUSH_BUTTON or the New Brush menu item. BRUSH_TYPE_RADIO is enabled; the user picks a type and configures the per-type body. OK appends a new brush to the selected library in panel.selected_library.\nlibrary_edit \u2014 opened by double-click on a brush tile or the Brush Options... menu item. BRUSH_TYPE_RADIO is disabled; the body shows the selected brush's parameters seeded from data.brush_libraries[param.library].brushes[param.index]. OK mutates the master brush in place and prompts the Apply to Strokes confirm sub-dialog.\ninstance_edit \u2014 opened by BRUSH_OPTIONS_FOR_SELECTION_BUTTON. BRUSH_TYPE_RADIO is disabled; the body is seeded from the selected element's stroke_brush_overrides layered over the master brush. OK writes stroke_brush_overrides on the selected element. No Apply to Strokes prompt.\nPhase 1 ships the Calligraphic body only. Scatter, Art, Pattern, and Bristle bodies follow as their data models and renderers land. See transcripts/BRUSH_OPTIONS_DIALOG.md.\n",
       "modal": true,
       "width": 440,
@@ -32879,7 +33224,7 @@
         }
       },
       "init": {
-        "brush_name": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name else dialog.brush_name",
+        "brush_name": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name else if data.brush_libraries[param.library] == null then dialog.brush_name else filter(map(range(1, data.brush_libraries[param.library].brushes.length + 2), fun n -> \"Brush \" + n), fun t -> not any(data.brush_libraries[param.library].brushes, fun b -> b.name == t))[0]",
         "brush_type": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].type else dialog.brush_type",
         "angle": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].angle else dialog.angle",
         "angle_variation_mode": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].angle_variation.mode else dialog.angle_variation_mode",
@@ -33154,7 +33499,8 @@
                       {
                         "label": "Rotation",
                         "value": "rotation",
-                        "status": "pending_stylus"
+                        "status": "pending_stylus",
+                        "disabled": false
                       }
                     ],
                     "style": {
@@ -33289,7 +33635,8 @@
                       {
                         "label": "Rotation",
                         "value": "rotation",
-                        "status": "pending_stylus"
+                        "status": "pending_stylus",
+                        "disabled": false
                       }
                     ],
                     "style": {
@@ -33424,7 +33771,8 @@
                       {
                         "label": "Rotation",
                         "value": "rotation",
-                        "status": "pending_stylus"
+                        "status": "pending_stylus",
+                        "disabled": false
                       }
                     ],
                     "style": {
@@ -44595,6 +44943,10 @@
         "base_unit": {
           "type": "string",
           "default": ""
+        },
+        "rotation_off": {
+          "type": "bool",
+          "default": false
         }
       },
       "content": {
@@ -44667,7 +45019,8 @@
               {
                 "label": "Rotation",
                 "value": "rotation",
-                "status": "pending_stylus"
+                "status": "pending_stylus",
+                "disabled": "${rotation_off}"
               }
             ],
             "style": {

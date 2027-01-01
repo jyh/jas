@@ -15,6 +15,10 @@
     "summary": {
       "type": "string"
     },
+    "title": {
+      "type": "string",
+      "description": "The title bar's text, with expressions in the scope of the dialog's body; `summary` stands in when it is absent or comes out empty."
+    },
     "description": {
       "type": "string"
     },

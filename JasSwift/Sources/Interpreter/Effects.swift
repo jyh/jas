@@ -2992,7 +2992,14 @@ public func applySelectEffect(_ spec: [String: Any], ctx: [String: Any], store: 
             let lo = min(a, t), hi = max(a, t)
             newList = (lo...hi).map { $0 as Any }
         } else {
-            newList = [target as Any]
+            // The members in the order in which they are shown (`order`).
+            let order = valueToAny(evalExpr(spec["order"], store: store, ctx: ctx)) as? [Any] ?? []
+            func place(_ v: Any?) -> Int? { order.firstIndex { anyEqual($0, v) } }
+            if let anchor = curList.first, let a = place(anchor), let t = place(target) {
+                newList = Array(order[min(a, t)...max(a, t)])
+            } else {
+                newList = [target as Any]
+            }
         }
     default: newList = [target as Any]
     }

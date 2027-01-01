@@ -14,8 +14,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 4 | **Paragraph:** lists of common values for the five number fields | plain fields | PARAGRAPH.md |
 | 5 | Hanging Punctuation grey for a text without a box | always live | PARAGRAPH.md |
 | 6 | **Align:** a list of common values for the spacing | a plain field | ALIGN.md |
-| 7 | **Stroke:** two buttons that turn dashing on with set values, an even dash and a dash-dot | none | STROKE.md |
-| 8 | With a brush on the stroke, cap, join, dashes, arrowheads and profile all grey | a brush greys none of them | STROKE.md, BRUSHES.md |
 | 9 | **Gradient:** Add to Swatches puts the gradient into the library | the button does nothing | GRADIENT.md |
 | 10 | An angle goes round: 370 is stored as 10 | the field stops at −180 and 180, and 370 is stored as 180 | GRADIENT.md |
 | 11 | Within, Along and Across grey while the fill is edited; Within works | never grey for that; Within does nothing | GRADIENT.md |
@@ -32,10 +30,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 22 | A global swatch: change it, and all that wears it changes; spot colours | both boxes are grey | SWATCHES.md |
 | 23 | **Boolean:** the four menu items about compound shapes grey when they cannot act | always live | BOOLEAN.md |
 | 24 | A Defaults button in Boolean Options | none | BOOLEAN.md |
-| 26 | **Brushes:** "No brushes match current filter" in an empty panel | an empty panel | BRUSHES.md |
-| 27 | Shift and Command clicks only pick brushes | every click paints the selection too | BRUSHES.md |
-| 28 | The dialog's title names the brush or its type; a new brush has a name to begin with | "Brush Options"; no name, so OK is grey | BRUSH_OPTIONS_DIALOG.md |
-| 29 | In the choices for size and roundness Rotation is grey; OK keeps every setting of the tip | it can be chosen; only the plain numbers are kept | BLOB_BRUSH_TOOL.md |
 | 30 | **Artboards:** the arrows grey at the ends of the list | grey only with nothing selected | ARTBOARDS.md, which also has an example against it |
 | 31 | Delete Empty Artboards grey when there is none | always live | ARTBOARDS.md |
 | 32 | Artboard Options opens the topmost of several selected | the one that was clicked first | ARTBOARDS.md |

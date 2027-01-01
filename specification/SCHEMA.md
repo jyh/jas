@@ -283,6 +283,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `element_selection` | the selected paths, as **paths**, not ids |
 | `selection_has_compound_shape` | whether one of the selected elements is itself a compound shape |
 | `selection_has_brushed_stroke`, `selection_is_single_brushed_stroke` | whether a selected path has a brush (what lies in a selected group does not count); whether exactly one element is selected and has one |
+| `selection_drawn_by_brushes` | whether something selected has a stroke and each such stroke is drawn by its brush: the leaf, at any depth of a group, is a path whose brush is found and has what it needs (STROKES.md, *Brushes*). An element without a stroke does not count |
 | `selection_brush_library`, `selection_brush_slug` | the brush of that single one, split at the first `/`; null otherwise |
 | `selection_orphan_count` | how many instances would lose their master if the selection were deleted (see LIVE.md) |
 | `top_level_layers` | for each layer from the undermost up: `kind` (`Layer`), `name`, `common` with `visibility`, `locked`, `opacity`, `path`, `color` (null for none), and `children`. A child has `kind` (its type label), `name`, `common` with `visibility` and `locked`, and its own `children` |

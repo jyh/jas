@@ -183,7 +183,7 @@ struct PanelWidgetEvents {
             self.writeBind(scope: scope, key: key, value: value, global: global)
         }, dispatch: { action, params, ctx in
             self.dispatch(action, params, ctx) { told = store.getDialogId() }
-        })
+        }, steps: model)
         let result = event(host, panel, ws)
         if let id = dialogBefore, store.getDialogId() == id, let onDialogWrite = onDialogWrite {
             for (key, value) in store.getDialogState() where !heard.contains(key)
@@ -564,10 +564,7 @@ func dispatchPanelAction(
         // action of several writes was a step for each: Swap Arrowheads was
         // four. The brackets inside join this one, and a run that changed
         // nothing leaves no step (``Model/commitTxn()``).
-        let oneStep = effects.contains {
-            $0 as? String == "snapshot" || ($0 as? [String: Any])?["snapshot"] != nil
-        }
-        if oneStep { model.withTxn(run) } else { run() }
+        inOneStepIfAsked(effects, model: model, run)
     }
     // Bridge a store-level dialog transition to the SwiftUI
     // overlay — without this, open_dialog effects from widget
