@@ -698,19 +698,12 @@ impl Controller {
             }
         };
         select_recursive(model, |path, elem, vis, parent| {
-            // A non-isolated TransformedElem wrapper follows the same
+            // A wrapper that is one leaf (`reaches_in`) follows the same
             // selectable_unit_hits rule as select_flat (row 879): if no free,
             // visible leaf inside intersects the marquee, neither its body nor
             // its raw bounding-box corners may be selected.
-            let is_wrapper = matches!(
-                elem,
-                Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
-            );
-            let body_hit = if is_wrapper {
-                selectable_unit_hits(elem, vis, parent, &body_pred)
-            } else {
-                body_pred(elem, parent)
-            };
+            let is_wrapper = matches!(elem, Element::Live(crate::geometry::live::LiveVariant::Transformed(_)));
+            let body_hit = if is_wrapper { selectable_unit_hits(elem, vis, parent, &body_pred) } else { body_pred(elem, parent) };
             if is_wrapper && !body_hit {
                 return None;
             }
@@ -3089,7 +3082,6 @@ fn select_recursive(
         elem: &Element,
         ancestor_vis: Visibility,
         frame: Option<Transform>,
-        isolated: Option<&[usize]>,
         leaf_handler: Handler,
     ) {
         if elem.locked() {
@@ -3100,12 +3092,12 @@ fn select_recursive(
             return;
         }
         if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem
-            && isolated == Some(path.as_slice())
+            && crate::document::selection_geometry::reaches_in(t)
         {
             let mut child_path = path.clone();
             child_path.push(0);
             check(entries, &child_path, &t.child, effective,
-                compose(frame, elem.child_frame_transform()), isolated, leaf_handler);
+                compose(frame, elem.child_frame_transform()), leaf_handler);
             return;
         }
         if elem.is_group_or_layer() {
@@ -3114,7 +3106,7 @@ fn select_recursive(
                 for (i, child) in children.iter().enumerate() {
                     let mut child_path = path.clone();
                     child_path.push(i);
-                    check(entries, &child_path, child, effective, child_frame, isolated, leaf_handler);
+                    check(entries, &child_path, child, effective, child_frame, leaf_handler);
                 }
             }
             return;
@@ -3125,13 +3117,12 @@ fn select_recursive(
     }
 
     let doc = model.document().clone();
-    let isolated = model.isolation_stack.last().cloned();
     let mut entries: Selection = Vec::new();
     for (li, layer) in doc.layers.iter().enumerate() {
-        check(&mut entries, &vec![li], layer, Visibility::Preview, None, isolated.as_deref(), &leaf_handler);
+        check(&mut entries, &vec![li], layer, Visibility::Preview, None, &leaf_handler);
     }
     let new_sel = if extend {
-        toggle_selection(&doc.selection, &entries)
+        toggle_selection(&crate::document::selection_geometry::reaching_in(&doc, &doc.selection), &entries)
     } else {
         entries
     };

@@ -128,7 +128,7 @@ The Partial Selection tool's marquee goes down to **every unlocked, visible leaf
 2. If none is in it, but the leaf meets the rectangle by the rules above, it gets a partial entry **without points**.
 3. Else it is not taken.
 
-Even all points together make a partial entry, not a whole one. Text and live elements offer the corners of their painted box. A transformed element is one leaf with its box's four corners; only when a person works inside it is its child asked, as `[…, 0]`. A leaf whose frame has no inverse is not taken. With Shift the result is toggled as told above.
+Even all points together make a partial entry, not a whole one. Text and live elements offer the corners of their painted box. Through a transformed element the marquee goes to what it holds, as `[…, 0]`, whether a person has entered it or not: a shape that was pulled at its box still has its points. Only round an instance or another live element, and pressed flat, is it one leaf with its box's four corners. A leaf whose frame has no inverse is not taken. With Shift the result is toggled as told above.
 
 *Example.* The rect 20, 20, 20 by 20 and a marquee from 10, 10 to 30, 30: partial with the point 0. A marquee from 25, 10 to 35, 30 meets only its top edge: partial without points.
 

@@ -1725,9 +1725,15 @@ fn draw_partial_selection_overlay(
     let zoom = model.zoom_level;
     let offx = model.view_offset_x;
     let offy = model.view_offset_y;
-    let to_vp = |x: f64, y: f64| (x * zoom + offx, y * zoom + offy);
     for es in &doc.selection {
-        if let Some(Element::Path(pe)) = doc.get_element(&es.path) {
+        // A selected transformed element stands for the path it holds.
+        let path = crate::document::selection_geometry::drawn_path(doc, &es.path);
+        if let Some(Element::Path(pe)) = doc.get_element(&path) {
+            let frame = crate::document::evaluated_bounds::accumulated_transform(doc, &path, true).unwrap_or_default();
+            let to_vp = |x: f64, y: f64| {
+                let (x, y) = frame.apply_point(x, y);
+                (x * zoom + offx, y * zoom + offy)
+            };
             let anchors = control_points(&Element::Path(pe.clone()));
             for (ai, &(ax, ay)) in anchors.iter().enumerate() {
                 let (h_in, h_out) = path_handle_positions(&pe.d, ai);

@@ -416,6 +416,30 @@ private func wrappedChildModel() -> Model {
     #expect(selectionOutlineScale(doc, [0, 0, 0]) == 6.0.squareRoot(), "the pen counter-scales W·M")
 }
 
+/// A pulled and turned shape, selected whole, keeps its squares on its own
+/// POINTS, also when the Scale tool had wrapped it before; round a group the
+/// squares are the corners of the box. Twin of Rust
+/// `a_pulled_shapes_squares_sit_on_its_points`.
+@Test func aPulledShapesSquaresSitOnItsPoints() {
+    func wrap(_ child: Element, _ m: Transform, _ own: Transform?, _ strokes: Bool) -> Element {
+        var w = TransformedElem(child: child, matrix: m, scaleStrokes: strokes)
+        w.transform = own
+        return .live(.transformed(w))
+    }
+    func centres(_ e: Element) -> [[Double]] {
+        let doc = Document(layers: [Layer(name: "L", children: [e])], selectedLayer: 0, selection: [.all([0, 0])])
+        let half = handleDrawSize / 2
+        return selectionHandleRects(doc, [0, 0]).map { [(Double($0.minX) + half).rounded(), (Double($0.minY) + half).rounded()] }
+    }
+    let triangle = Element.polygon(Polygon(points: [(0, 0), (10, 0), (0, 10)]))
+    // Twice as wide and three times as high, a quarter turn, then moved.
+    let turned = Transform(a: 0, b: 1, c: -1, d: 0, e: 50, f: 7)
+    let want: [[Double]] = [[50, 7], [50, 27], [20, 7]]
+    #expect(centres(wrap(triangle, .scale(2, 3), turned, false)) == want)
+    #expect(centres(wrap(wrap(triangle, .scale(2, 1), nil, true), .scale(1, 3), turned, false)) == want)
+    #expect(centres(wrap(.group(Group(children: [triangle])), .scale(2, 3), nil, false)).count == 4)
+}
+
 /// DELETING A WRAPPED CHILD DELETES ITS WRAPPER: a wrapper never loses its
 /// child. Selecting the wrapper AND its child is one deletion. Twin of Rust
 /// `deleting_a_wrapped_child_deletes_its_wrapper`.

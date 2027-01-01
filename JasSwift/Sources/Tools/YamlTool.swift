@@ -1413,12 +1413,17 @@ private func drawPartialSelectionOverlay(
 
     // Anchor + handle markers on every selected Path.
     for es in model.document.selection {
-        guard case .path(let pe) = model.document.getElement(es.path) else { continue }
-        let anchors = Element.path(pe).controlPointPositions
+        // A selected transformed element stands for the path it holds.
+        let path = drawnPath(model.document, es.path)
+        guard case .path(let pe) = model.document.getElement(path) else { continue }
+        // Each where it is drawn, through the path's full frame.
+        let frame = accumulatedTransform(model.document, path, includeOwn: true) ?? Transform()
+        let anchors = Element.path(pe).controlPointPositions.map { frame.applyPoint($0.0, $0.1) }
         for (ai, pt) in anchors.enumerated() {
             let vax = pt.0 * z + ox
             let vay = pt.1 * z + oy
-            let (hIn, hOut) = pathHandlePositions(pe.d, anchorIdx: ai)
+            let (ownIn, ownOut) = pathHandlePositions(pe.d, anchorIdx: ai)
+            let hIn = ownIn.map { frame.applyPoint($0.0, $0.1) }, hOut = ownOut.map { frame.applyPoint($0.0, $0.1) }
             if let h = hIn {
                 let vhx = h.0 * z + ox
                 let vhy = h.1 * z + oy

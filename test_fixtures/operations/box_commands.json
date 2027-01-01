@@ -543,5 +543,24 @@
       }
     ],
     "expected_json": "box_reset_an_upright_one_expected.json"
+  },
+  {
+    "_doc": "Restore Drawn Shape with the drawn rect itself selected, inside its transformed element: the rect comes back, and stays selected at its new place.",
+    "name": "restored_when_the_shape_in_it_is_chosen",
+    "setup_svg": "transformed_wrapper.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "op": "restore_drawn_shape"
+      }
+    ],
+    "expected_json": "box_restored_when_the_shape_in_it_is_chosen_expected.json"
   }
 ]
