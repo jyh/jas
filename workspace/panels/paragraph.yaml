@@ -317,7 +317,7 @@ content:
               description: "Left indent in points; range 0–1296."
               min: 0
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
               options:
                 - 0
                 - 9
@@ -342,7 +342,7 @@ content:
               description: "Right indent in points; range 0–1296."
               min: 0
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
               options:
                 - 0
                 - 9
@@ -373,7 +373,7 @@ content:
                 hanging indent). Range −1296 to +1296.
               min: -1296
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
               options:
                 - -36
                 - -18
@@ -404,7 +404,7 @@ content:
                 first paragraph in a text element). Points; range 0–1296.
               min: 0
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
               options:
                 - 0
                 - 3
@@ -430,7 +430,7 @@ content:
               description: "Vertical space below each paragraph in points; range 0–1296."
               min: 0
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
               options:
                 - 0
                 - 3

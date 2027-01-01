@@ -1752,7 +1752,7 @@ struct YamlElementView: View {
         // through cmyk()/hsb()/rgb() — losing precision and visibly
         // shifting the color. Buffering commits only on actual
         // user input (Enter / blur after typing).
-        withOptionMenu(BufferedTextField(
+        withPanelLook(BufferedTextField(
             placeholder: "",
             // Same number → string rule the expression language uses (and so
             // the same string jas_dioxus's `value: "{value}"` renders from an
@@ -1767,10 +1767,9 @@ struct YamlElementView: View {
                 // param editor) has only its behavior.
                 widgetEvents?.commit(element, text: newVal)
             }
-        )
-            .modifier(PanelFieldLook())
+        ))
             .frame(maxWidth: fillsParent || plannedWidth != nil ? .infinity
-                   : inDialog ? styleDimension((element["style"] as? [String: Any])?["width"], context) ?? 60 : 45))
+                   : inDialog ? styleDimension((element["style"] as? [String: Any])?["width"], context) ?? 60 : 45)
             .disabled(evalBindDisabled())
             // Let the typed text follow the window color scheme, which now
             // tracks the active appearance (JasApp .preferredColorScheme): the
@@ -1877,13 +1876,12 @@ struct YamlElementView: View {
         // A blank entry clears a nullable field and is refused otherwise;
         // a refused entry writes nothing, and the remount on the next
         // write redisplays the prior value.
-        withOptionMenu(BufferedTextField(
+        withPanelLook(BufferedTextField(
             placeholder: placeholder,
             externalValue: displayValue,
             commit: { newVal in widgetEvents?.commit(element, text: newVal) }
         )
-            .id(stableId)
-            .modifier(PanelFieldLook()))
+            .id(stableId))
             .disabled(evalBindDisabled())
             // Text follows the window color scheme (see renderNumberInput):
             // legible on the light field under a light theme and the dark field
@@ -3449,18 +3447,26 @@ struct YamlElementView: View {
         }
     }
 
-    /// A number or length field with its menu of proposals beside it, as one
-    /// accessibility element, like the combo box; a field without `options` alone.
+    /// A number or length field as it looks in a panel. With `options` its menu of
+    /// proposals stands beside it in the same border, both as one accessibility
+    /// element, like the combo box.
     @ViewBuilder
-    private func withOptionMenu<Field: View>(_ field: Field) -> some View {
+    private func withPanelLook<Field: View>(_ field: Field) -> some View {
         let entries = pickerEntries(element["options"])
         if entries.isEmpty {
-            field
+            field.modifier(PanelFieldLook())
         } else {
-            HStack(spacing: 2) {
-                field.modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
+            HStack(spacing: 0) {
+                field
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .padding(.leading, 3)
+                    .padding(.vertical, 3)
+                    .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
                 optionMenu(entries, color: theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary)
             }
+                .overlay(RoundedRectangle(cornerRadius: 3)
+                    .stroke(SwiftUI.Color(white: 0.33), lineWidth: 1))
                 .accessibilityElement(children: .contain)
         }
     }

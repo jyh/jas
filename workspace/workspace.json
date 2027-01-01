@@ -21081,7 +21081,7 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
                     "options": [
                       0,
@@ -21122,7 +21122,7 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
                     "options": [
                       0,
@@ -21168,7 +21168,7 @@
                     "min": -1296,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
                     "options": [
                       -36,
@@ -21215,7 +21215,7 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
                     "options": [
                       0,
@@ -21257,7 +21257,7 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
                     "options": [
                       0,
