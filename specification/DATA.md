@@ -86,6 +86,7 @@ On the element:
 
 - strings: `font_family`, `font_weight`, `font_style`, `font_variant`, `style_name`, `text_transform`, `text_rendering`, `xml_lang`, `jas_aa_mode`, `jas_kerning_mode`; a list: `text_decoration`;
 - numbers: `font_size`, `line_height`, `baseline_shift` in points, `dx` and `letter_spacing` in em of the piece's size, `rotate` in degrees; `transform`; true or false: `jas_fractional_widths`, `jas_no_break`;
+- there only when the piece says it, never null: `jas_script` (a word), `horizontal_scale` and `vertical_scale` (numbers, in percent);
 - for the paragraph that it opens: `jas_role`, `text_align`, `text_align_last`, `text_indent`, `jas_left_indent`, `jas_right_indent`, `jas_space_before`, `jas_space_after`, `jas_auto_leading`, `jas_list_style`, `jas_hanging_punctuation`, `jas_single_word_justify`, `jas_hyphenate`, `jas_hyphenate_min_word`, `jas_hyphenate_min_before`, `jas_hyphenate_min_after`, `jas_hyphenate_limit`, `jas_hyphenate_zone`, `jas_hyphenate_bias`, `jas_hyphenate_capitalized`, and `jas_word_spacing_…`, `jas_letter_spacing_…`, `jas_glyph_scaling_…`, each with `min`, `desired` and `max`.
 
 In a saved file the same things have the names of SVG attributes: `jas_left_indent` is `jas:left-indent` (SVG_TEXT.md).

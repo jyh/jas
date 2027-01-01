@@ -95,9 +95,9 @@ An unknown style name gives no value.
 
 With `ab` of 12 and `cd` of its own size 20, `font_size` 12 on 2 to 4 gives one piece `abcd` again.
 
-**At a bare caret** the same is worked out on the piece that a typed letter would join, with what is pending already, and waits. Again kerning and the scales do nothing. A field that gives no value does start a pending style, an empty one: the letters typed next are cut out, and what says the same as the text is taken off them.
+**At a bare caret** the same is worked out on the piece that a typed letter would join, with what is pending already, and waits. A field that gives no value does start a pending style, an empty one: the letters typed next are cut out, and what says the same as the text is taken off them.
 
-*Example.* The text is `normal` in weight; `ab` is plain, `cd` says `normal` of its own. Superscript on the range 1 to 3 gives `abc` plain and `d` with `normal`. Superscript at caret 3, then `x`: `ab`; `c` with `normal`; `x` plain; `d` with `normal`. With kerning in place of Superscript the range stays as it was, and the `x` joins `c`.
+*Example.* The text is `normal` in weight; `ab` is plain, `cd` says `normal` of its own. A style name the panel does not know gives no value: on the range 1 to 3 it leaves `abc` plain and `d` with `normal`; at caret 3, and then `x` typed: `ab`; `c` with `normal`; `x` plain; `d` with `normal`. Superscript at caret 3, then `x`, gives the same pieces, and `x` has `jas_script` `super`.
 
 *Another.* `ab`, plain, the caret between them; Bold, then `x` and `y` typed, then Italic, then `z` typed: `a`; `xy` with `font_weight` `bold`; `z` with `font_style` `italic`; `b`. The panel shows `Italic`.
 
@@ -109,7 +109,7 @@ With `ab` of 12 and `cd` of its own size 20, `font_size` 12 on 2 to 4 gives one 
 
 **A caret:** what the next letter will look like: the piece it would join, and the pending style over it.
 
-How an attribute is shown (a piece's own leading, tracking in em, shift and rotation are first rounded to four decimals, its size is not):
+How an attribute is shown (a piece's own leading, tracking in em, shift, rotation and scales are first rounded to four decimals, its size is not):
 
 | field | shown |
 |---|---|
@@ -120,7 +120,7 @@ How an attribute is shown (a piece's own leading, tracking in em, shift and rota
 | `vertical_scale`, `horizontal_scale` | the number; 100 when empty or not to be read |
 | `baseline_shift` | the number of a pt value, bare numbers too; 0 for `super`, `sub` and what cannot be read |
 | `character_rotation` | the number, else 0 |
-| `superscript`, `subscript` | whether the attribute is `super`, `sub`. On a piece with a shift of its own both are off |
+| `superscript`, `subscript` | whether the attribute is `super`, `sub`. On a piece `jas_script` is asked first: with `super` or `sub` that button is on and `baseline_shift` shows 0, whatever number stands beside it; with `none`, or with a number alone, both are off and the number is shown |
 | `all_caps`, `small_caps` | whether `text_transform` is `uppercase`; whether `font_variant` is `small-caps` |
 | `underline`, `strikethrough` | whether the word is in the list |
 | `language` | the code, `""` for none |
