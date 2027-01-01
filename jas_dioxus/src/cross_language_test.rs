@@ -2120,6 +2120,8 @@ pub(crate) mod tests {
         "anchor_point_press_smooth_collapses.json",
         "anchor_point_shows_as_it_goes.json",
         "pen_holds_what_was_placed.json",
+        "arrow_keys_change_the_points.json",
+        "magic_wand_gradients.json",
         "paintbrush_edit_over_the_start.json",
         "smooth_zigzag.json",
         "smooth_zigzag_in_scaled_group.json",

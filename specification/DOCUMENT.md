@@ -272,7 +272,7 @@ Here a child that shows nothing (an empty group, a reference without a target) d
 
 *Examples.* The rect 0, 0, 10 by 20 with the transform {0.6, 0.8, −0.8, 0.6, 0, 0} in a layer with {2, 0, 0, 2, 10, 0}: −22, 0, 44, 40. A group holding a rect 50, 50, 10 by 10 and a dangling reference: evaluated box 50, 50, 10, 10, but painted box 0, 0, 60, 60.
 
-The box of the **selection** is the smallest box around the evaluated boxes of its entries. The box of the **document** (Fit in Window) is the smallest box around the painted boxes of all layers, live elements followed, each through its layer's transform; hidden elements count.
+The box of the **selection** is the smallest box around the evaluated boxes of its entries. The box of the **document** (Fit in Window) is the smallest box around the painted boxes of all layers, live elements followed, each through its layer's transform; hidden elements count. Zoom to Selection frames the painted boxes of the selected elements; those that show nothing do not count there.
 
 ## Length and places along a path
 

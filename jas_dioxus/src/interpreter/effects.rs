@@ -747,6 +747,16 @@ fn run_one<'h>(
         .find(|(k, _)| k.starts_with("doc."))
     {
         match model.as_deref_mut() {
+            // A step of the view starts from where the last one leads, and
+            // glides there from what is shown when it says so.
+            Some(m) if name.starts_with("doc.zoom.") || name == "doc.pan.apply" => {
+                let shown = m.view();
+                m.finish_glide();
+                run_doc_effect(name, spec, ctx, store, m, dialogs, report);
+                if eval_bool(spec.get("glide"), store, ctx) {
+                    m.glide_from(shown);
+                }
+            }
             Some(m) => run_doc_effect(name, spec, ctx, store, m, dialogs, report),
             None => report.unhandled.push(Unhandled::NoModel(name.clone())),
         }
@@ -3021,6 +3031,15 @@ fn run_doc_effect(
                 }
             }
         }
+        "doc.zoom.fit_selection" => {
+            // Fit the box around what is selected. Used by fit_selection.
+            if let serde_json::Value::Object(args) = spec {
+                let padding = eval_number(args.get("padding"), store, ctx);
+                if let Some((x, y, w, h)) = model.document().selection_bounds() {
+                    fit_box_into_viewport(model, x, y, w, h, padding);
+                }
+            }
+        }
         "doc.zoom.fit_all_artboards" => {
             // Fit the union of all artboard rectangles into the
             // visible canvas area with padding. The
@@ -4003,6 +4022,20 @@ pub(crate) fn fit_rect_into_viewport(
     padding: f64,
 ) {
     if rect_w <= 0.0 || rect_h <= 0.0 { return; }
+    fit_box_into_viewport(model, rect_x, rect_y, rect_w, rect_h, padding);
+}
+
+/// [`fit_rect_into_viewport`] for a box that may be flat: one without a width or
+/// without a height is fitted by the other, and a point comes to the middle at
+/// the zoom there is.
+fn fit_box_into_viewport(
+    model: &mut Model,
+    rect_x: f64,
+    rect_y: f64,
+    rect_w: f64,
+    rect_h: f64,
+    padding: f64,
+) {
     let vw = model.viewport_w;
     let vh = model.viewport_h;
     if vw <= 0.0 || vh <= 0.0 { return; }
@@ -4011,7 +4044,9 @@ pub(crate) fn fit_rect_into_viewport(
     if avail_w <= 0.0 || avail_h <= 0.0 { return; }
     let min_zoom = read_pref_number(&serde_json::Value::Null, "min_zoom", 0.1);
     let max_zoom = read_pref_number(&serde_json::Value::Null, "max_zoom", 64.0);
-    let z = (avail_w / rect_w).min(avail_h / rect_h).clamp(min_zoom, max_zoom);
+    let fit = |avail: f64, size: f64| if size > 0.0 { avail / size } else { f64::INFINITY };
+    let z = fit(avail_w, rect_w).min(fit(avail_h, rect_h));
+    let z = if z.is_finite() { z.clamp(min_zoom, max_zoom) } else { model.zoom_level };
     // Center the rect in the viewport.
     let rect_cx = rect_x + rect_w / 2.0;
     let rect_cy = rect_y + rect_h / 2.0;
@@ -10703,6 +10738,40 @@ mod tests {
         assert!((model.zoom_level - 3.8).abs() < 1e-12, "z = {}", model.zoom_level);
         assert!((model.view_offset_x - 20.0).abs() < 1e-12);
         assert!((model.view_offset_y - 110.0).abs() < 1e-12);
+    }
+
+    /// Zoom to Selection on a flat box: the side there is decides, and a point
+    /// comes to the middle at the zoom there is. Swift's `zoomToAFlatSelection`.
+    #[test]
+    fn zoom_to_a_flat_selection() {
+        for ((x2, y2), want) in [
+            ((500.0, 400.0), (560.0 / 300.0, 400.0 - 500.0 * (560.0 / 300.0), 300.0 - 250.0 * (560.0 / 300.0))),
+            ((500.0, 100.0), (4.0, 400.0 - 2000.0, 300.0 - 400.0)),
+        ] {
+            let mut model = Model::default();
+            (model.viewport_w, model.viewport_h, model.zoom_level) = (800.0, 600.0, 4.0);
+            let mut doc = model.document().clone();
+            doc.layers = vec![Element::Layer(LayerElem {
+                children: vec![std::rc::Rc::new(Element::Line(LineElem {
+                    x1: 500.0, y1: 100.0, x2, y2,
+                    stroke: None,
+                    width_points: Vec::new(),
+                    common: CommonProps::default(),
+                    stroke_gradient: None,
+                }))],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps::default(),
+            })];
+            doc.selection = vec![ElementSelection::all(vec![0, 0])];
+            model.set_document_for_test(doc);
+            run_effects(&[serde_json::json!({ "doc.zoom.fit_selection": { "padding": 20 } })],
+                &serde_json::json!({}), &mut StateStore::new(), Some(&mut model), None, None, None);
+            let got = (model.zoom_level, model.view_offset_x, model.view_offset_y);
+            assert!((got.0 - want.0).abs() < 1e-9 && (got.1 - want.1).abs() < 1e-9 && (got.2 - want.2).abs() < 1e-9,
+                "{got:?} for {want:?}");
+        }
     }
 
     /// F13 — CHARACTERISATION, NOT ENDORSEMENT. **BANKED FOR JYH.**

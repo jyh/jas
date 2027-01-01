@@ -329,6 +329,19 @@ runtime_contexts:
           one above the topmost panel-selected layer, or the current
           layer count when nothing is selected.
 
+
+  host:
+    description: >
+      What the system or the browser that the app runs in lends it.
+    defaults:
+      picks_screen_color: false
+    properties:
+      picks_screen_color:
+        type: bool
+        description: >
+          It lends a picker for the color of any place on the screen. True on
+          the Mac; in a browser when it has the EyeDropper interface.
+
   workspace:
     description: >
       Properties of the workspace layout system, managed by the layout

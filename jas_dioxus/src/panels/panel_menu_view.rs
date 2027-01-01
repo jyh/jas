@@ -168,6 +168,16 @@ pub fn PanelMenuOverlay() -> Element {
                             if !enabled {
                                 return;
                             }
+                            // The browser's picker answers later, and only a
+                            // click may open it: here, not in the dispatch.
+                            match cmd {
+                                "pick_color_from_screen" => {
+                                    panel_menu.open.set(None);
+                                    crate::workspace::screen_color::pick(act.clone());
+                                    return;
+                                }
+                                _ => {}
+                            }
                             // The action may defer a dialog (its YAML's
                             // `open_dialog`): `act` runs synchronously,
                             // so take what it handed back and open it

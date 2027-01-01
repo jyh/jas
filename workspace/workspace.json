@@ -440,7 +440,8 @@
           "doc.zoom.apply": {
             "factor": "preferences.viewport.zoom_step",
             "anchor_x": "param.anchor_x",
-            "anchor_y": "param.anchor_y"
+            "anchor_y": "param.anchor_y",
+            "glide": true
           }
         }
       ]
@@ -465,7 +466,8 @@
           "doc.zoom.apply": {
             "factor": "1.0 / preferences.viewport.zoom_step",
             "anchor_x": "param.anchor_x",
-            "anchor_y": "param.anchor_y"
+            "anchor_y": "param.anchor_y",
+            "glide": true
           }
         }
       ]
@@ -478,7 +480,8 @@
       "effects": [
         {
           "doc.zoom.set": {
-            "level": 1.0
+            "level": 1.0,
+            "glide": true
           }
         }
       ]
@@ -491,7 +494,8 @@
       "effects": [
         {
           "doc.zoom.fit_elements": {
-            "padding": "preferences.viewport.fit_padding_px"
+            "padding": "preferences.viewport.fit_padding_px",
+            "glide": true
           }
         }
       ]
@@ -508,7 +512,22 @@
             "rect_y": "active_document.current_artboard.y",
             "rect_w": "active_document.current_artboard.width",
             "rect_h": "active_document.current_artboard.height",
-            "padding": "preferences.viewport.fit_padding_px"
+            "padding": "preferences.viewport.fit_padding_px",
+            "glide": true
+          }
+        }
+      ]
+    },
+    "fit_selection": {
+      "description": "Adjust zoom and pan so the box around everything that is selected, as it is painted, fits the visible canvas area with preferences.viewport.fit_padding_px screen-space padding. A box with no height or no width is fitted by the other one; a point is brought to the middle and the zoom stays.\n",
+      "category": "view",
+      "tier": 3,
+      "enabled_when": "active_document.has_selection",
+      "effects": [
+        {
+          "doc.zoom.fit_selection": {
+            "padding": "preferences.viewport.fit_padding_px",
+            "glide": true
           }
         }
       ]
@@ -521,7 +540,8 @@
       "effects": [
         {
           "doc.zoom.fit_all_artboards": {
-            "padding": "preferences.viewport.fit_padding_px"
+            "padding": "preferences.viewport.fit_padding_px",
+            "glide": true
           }
         }
       ]
@@ -835,6 +855,16 @@
             "unique": true,
             "max_length": 10
           }
+        }
+      ]
+    },
+    "pick_color_from_screen": {
+      "description": "Let the person pick the color of any place on the screen, also outside the window, with the picker that the system or the browser lends. What is picked is chosen as set_active_color chooses a color; a pick that is broken off changes nothing. Where none is lent (host.picks_screen_color is false) the menu row is disabled.\n",
+      "category": "fill_stroke",
+      "native": "the system's or the browser's own color picker for the screen; what it gives runs set_active_color",
+      "effects": [
+        {
+          "log": "pick_color_from_screen: show the system's screen color picker"
         }
       ]
     },
@@ -10377,6 +10407,12 @@
           "label": "&Fit in Window",
           "action": "fit_in_window",
           "enabled_when": "state.tab_count > 0"
+        },
+        {
+          "id": "menu_fit_selection",
+          "label": "&Zoom to Selection",
+          "action": "fit_selection",
+          "enabled_when": "active_document.has_selection"
         }
       ]
     },
@@ -10847,6 +10883,18 @@
         "new_layer_insert_index": {
           "type": "number",
           "description": "Index at which a newly created layer should be inserted \u2014 one above the topmost panel-selected layer, or the current layer count when nothing is selected.\n"
+        }
+      }
+    },
+    "host": {
+      "description": "What the system or the browser that the app runs in lends it.\n",
+      "defaults": {
+        "picks_screen_color": false
+      },
+      "properties": {
+        "picks_screen_color": {
+          "type": "bool",
+          "description": "It lends a picker for the color of any place on the screen. True on the Mac; in a browser when it has the EyeDropper interface.\n"
         }
       }
     },
@@ -15668,6 +15716,11 @@
           "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null"
         },
         "separator",
+        {
+          "label": "Pick from Screen...",
+          "action": "pick_color_from_screen",
+          "enabled_when": "host.picks_screen_color"
+        },
         {
           "label": "Create New Swatch...",
           "enabled_when": "false",
@@ -27941,6 +27994,11 @@
       "menu_label": "Polygon Tool",
       "shortcut": "Shift+G",
       "follows_modifiers": true,
+      "claims_keys": [
+        "ArrowUp",
+        "ArrowDown"
+      ],
+      "claims_keys_if": "tool.polygon.mode == 'drawing'",
       "state": {
         "mode": {
           "default": "idle",
@@ -27967,17 +28025,11 @@
         "doc_start_y": {
           "default": 0
         },
-        "side_x1": {
-          "default": 0
+        "sides": {
+          "default": 5
         },
-        "side_y1": {
-          "default": 0
-        },
-        "side_x2": {
-          "default": 0
-        },
-        "side_y2": {
-          "default": 0
+        "alt": {
+          "default": false
         },
         "doc_side_x1": {
           "default": 0
@@ -28044,22 +28096,7 @@
               },
               {
                 "set": {
-                  "tool.polygon.side_x1": "event.x"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_y1": "event.y"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_x2": "event.x"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_y2": "event.y"
+                  "tool.polygon.alt": "event.modifiers.alt"
                 }
               },
               {
@@ -28098,22 +28135,7 @@
               },
               {
                 "set": {
-                  "tool.polygon.side_x1": "if event.modifiers.alt then tool.polygon.cur_x else tool.polygon.start_x"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_y1": "if event.modifiers.alt then tool.polygon.cur_y else tool.polygon.start_y"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_x2": "if event.modifiers.alt then tool.polygon.start_x + (tool.polygon.cur_x - tool.polygon.start_x) * cos(72) - (tool.polygon.cur_y - tool.polygon.start_y) * sin(72) else tool.polygon.cur_x"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_y2": "if event.modifiers.alt then tool.polygon.start_y + (tool.polygon.cur_x - tool.polygon.start_x) * sin(72) + (tool.polygon.cur_y - tool.polygon.start_y) * cos(72) else tool.polygon.cur_y"
+                  "tool.polygon.alt": "event.modifiers.alt"
                 }
               }
             ]
@@ -28155,12 +28177,12 @@
               },
               {
                 "set": {
-                  "tool.polygon.doc_side_x2": "if event.modifiers.alt then tool.polygon.doc_start_x + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * cos(72) - (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * sin(72) else tool.polygon.doc_cur_x"
+                  "tool.polygon.doc_side_x2": "if event.modifiers.alt then tool.polygon.doc_start_x + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * cos(360 / tool.polygon.sides) - (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * sin(360 / tool.polygon.sides) else tool.polygon.doc_cur_x"
                 }
               },
               {
                 "set": {
-                  "tool.polygon.doc_side_y2": "if event.modifiers.alt then tool.polygon.doc_start_y + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * sin(72) + (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * cos(72) else tool.polygon.doc_cur_y"
+                  "tool.polygon.doc_side_y2": "if event.modifiers.alt then tool.polygon.doc_start_y + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * sin(360 / tool.polygon.sides) + (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * cos(360 / tool.polygon.sides) else tool.polygon.doc_cur_y"
                 }
               },
               {
@@ -28177,7 +28199,7 @@
                         "y1": "tool.polygon.doc_side_y1",
                         "x2": "tool.polygon.doc_side_x2",
                         "y2": "tool.polygon.doc_side_y2",
-                        "sides": "5"
+                        "sides": "tool.polygon.sides"
                       }
                     }
                   }
@@ -28192,6 +28214,26 @@
           }
         ],
         "on_keydown": [
+          {
+            "if": "event.key == 'ArrowUp' and tool.polygon.mode == 'drawing'",
+            "then": [
+              {
+                "set": {
+                  "tool.polygon.sides": "min(tool.polygon.sides + 1, 100)"
+                }
+              }
+            ]
+          },
+          {
+            "if": "event.key == 'ArrowDown' and tool.polygon.mode == 'drawing'",
+            "then": [
+              {
+                "set": {
+                  "tool.polygon.sides": "max(tool.polygon.sides - 1, 3)"
+                }
+              }
+            ]
+          },
           {
             "if": "event.key == 'Escape'",
             "then": [
@@ -28208,11 +28250,11 @@
         "if": "tool.polygon.mode == 'drawing'",
         "render": {
           "type": "polygon",
-          "x1": "tool.polygon.side_x1",
-          "y1": "tool.polygon.side_y1",
-          "x2": "tool.polygon.side_x2",
-          "y2": "tool.polygon.side_y2",
-          "sides": "5",
+          "x1": "if tool.polygon.alt then tool.polygon.cur_x else tool.polygon.start_x",
+          "y1": "if tool.polygon.alt then tool.polygon.cur_y else tool.polygon.start_y",
+          "x2": "if tool.polygon.alt then tool.polygon.start_x + (tool.polygon.cur_x - tool.polygon.start_x) * cos(360 / tool.polygon.sides) - (tool.polygon.cur_y - tool.polygon.start_y) * sin(360 / tool.polygon.sides) else tool.polygon.cur_x",
+          "y2": "if tool.polygon.alt then tool.polygon.start_y + (tool.polygon.cur_x - tool.polygon.start_x) * sin(360 / tool.polygon.sides) + (tool.polygon.cur_y - tool.polygon.start_y) * cos(360 / tool.polygon.sides) else tool.polygon.cur_y",
+          "sides": "tool.polygon.sides",
           "style": "stroke: rgb(100,100,100); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
         }
       }
@@ -30138,6 +30180,11 @@
       "menu_label": "Star Tool",
       "shortcut": "Shift+K",
       "follows_modifiers": true,
+      "claims_keys": [
+        "ArrowUp",
+        "ArrowDown"
+      ],
+      "claims_keys_if": "tool.star.mode == 'drawing'",
       "state": {
         "mode": {
           "default": "idle",
@@ -30169,6 +30216,9 @@
         },
         "from_y": {
           "default": 0
+        },
+        "points": {
+          "default": 5
         }
       },
       "handlers": {
@@ -30290,7 +30340,7 @@
                         "y1": "if event.modifiers.alt then 2 * tool.star.doc_start_y - event.doc_y else tool.star.doc_start_y",
                         "x2": "event.doc_x",
                         "y2": "event.doc_y",
-                        "points": "5"
+                        "points": "tool.star.points"
                       }
                     }
                   }
@@ -30305,6 +30355,26 @@
           }
         ],
         "on_keydown": [
+          {
+            "if": "event.key == 'ArrowUp' and tool.star.mode == 'drawing'",
+            "then": [
+              {
+                "set": {
+                  "tool.star.points": "min(tool.star.points + 1, 100)"
+                }
+              }
+            ]
+          },
+          {
+            "if": "event.key == 'ArrowDown' and tool.star.mode == 'drawing'",
+            "then": [
+              {
+                "set": {
+                  "tool.star.points": "max(tool.star.points - 1, 3)"
+                }
+              }
+            ]
+          },
           {
             "if": "event.key == 'Escape'",
             "then": [
@@ -30325,7 +30395,7 @@
           "y1": "tool.star.from_y",
           "x2": "tool.star.cur_x",
           "y2": "tool.star.cur_y",
-          "points": "5",
+          "points": "tool.star.points",
           "style": "stroke: rgb(100,100,100); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
         }
       }

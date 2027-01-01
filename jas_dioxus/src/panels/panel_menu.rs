@@ -513,6 +513,10 @@ pub fn panel_menu_ctx(
     ctx.insert("preferences".into(), preferences);
     ctx.insert("state".into(), J::Object(state));
     ctx.insert("active_document".into(), active_document);
+    // What the browser lends (`runtime_contexts.yaml`).
+    ctx.insert("host".into(), serde_json::json!({
+        "picks_screen_color": crate::workspace::screen_color::can_pick(),
+    }));
     // The data namespace, read from the app's own libraries (the store the
     // library effects write), so an `items_from` source such as
     // `keys(data.brush_libraries)` lists what is there now, a saved library

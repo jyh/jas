@@ -335,6 +335,10 @@ VERB_TABLE = {
         "journals": "never", "note": "view state only (zoom/pan)",
         "evidence": ["effects.rs `\"doc.zoom.fit_elements\" =>`"],
     },
+    "doc.zoom.fit_selection": {
+        "journals": "never", "note": "view state only (zoom/pan)",
+        "evidence": ["effects.rs `\"doc.zoom.fit_selection\" =>`"],
+    },
     "doc.zoom.fit_all_artboards": {
         "journals": "never", "note": "view state only (zoom/pan)",
         "evidence": ["effects.rs `\"doc.zoom.fit_all_artboards\" =>`"],

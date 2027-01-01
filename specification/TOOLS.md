@@ -97,10 +97,12 @@ Changing the selection alone, the view and the tool's state is never a step. A g
 
 1. **Escape and Enter both reach the tool as the key `Escape`.** A waiting pick of a gradient stop goes first, then a text being typed. After the tool, Escape alone also leaves the editing of a mask.
 2. A bare `Shift`, `Alt`, `Control` or `Meta` goes to the tool when it goes down and up, under these names. **When the tool has `follows_modifiers: true` and Shift or Alt has changed, its last move then runs once more,** at the same place and with the keys as they are now. Before the first event of the pointer there is nothing to run.
-3. The keys in the tool's `claims_keys` go to the tool, not to the app. Only the Artboard tool has some: `Delete` and `Backspace`.
+3. The keys in the tool's `claims_keys` go to the tool, not to the app: `Delete` and `Backspace` to the Artboard tool, `ArrowUp` and `ArrowDown` to the Polygon and the Star. With `claims_keys_if`, an expression over the tool's state, they do so only while it is true: the arrow keys while a shape is being drawn, so that before and after it they nudge the selection.
 4. Every other key is a shortcut of the app (`shortcuts.yaml`): it does not reach the tool.
 
 **The space bar lends the Hand tool.** While it is down, the pointer works the Hand; when it goes up, or the window loses the keyboard, the tool that was in use comes back. The lent tool is not taken anew: `on_leave` of the tool before runs (so a drag in the middle ends as told above), but no state is reset and no `on_enter` runs. Repeats of the held key count for nothing, and a tool's letter does nothing while the Hand is lent. Nothing is lent when the Hand is in use already, or while a text or a field has the keyboard.
+
+**The key Z lends the Zoom tool.** The key takes the tool at once. If the pointer is pressed before the key goes up, the tool was only lent: when it goes up, or the window loses the keyboard, the tool that was in use comes back, unless another one was chosen meanwhile. If it is not pressed, the key was tapped, and the Zoom tool stays. Repeats of the held key count for nothing. Letting go of Z in the middle of a drag ends it as when another tool is taken. When the space bar has the Hand at that moment, the Hand stays, and what the space bar gives back is the tool that was in use before Z.
 
 ## The wheel
 
@@ -278,13 +280,15 @@ A candidate must fulfil **every criterion that is switched on** in the Magic Wan
 
 | criterion (`magic_wand_…`) | plain | fulfilled when |
 |---|---|---|
-| `fill_color`, `fill_tolerance` | on, 32 | √(Δr² + Δg² + Δb²) ≤ the tolerance, the parts from 0 to 255 and not rounded; or neither has a fill. One with and one without: no |
+| `fill_color`, `fill_tolerance` | on, 32 | √(Δr² + Δg² + Δb²) ≤ the tolerance, the parts from 0 to 255 and not rounded; or neither has a fill. One with and one without: no. Gradients: below |
 | `stroke_color`, `stroke_tolerance` | on, 32 | the same for the strokes |
 | `stroke_weight`, `stroke_weight_tolerance` | on, 5 | the widths differ by at most this many points; or neither has a stroke |
 | `opacity`, `opacity_tolerance` | on, 5 | 100·\|the difference of the elements' opacities\| ≤ the tolerance |
 | `blending_mode` | off | the same mode |
 
-The opacity of a paint, gradients and the opacity of groups are not looked at; an element with a gradient is compared by the solid paint beneath. The numbers are compared as they come out of the machine: opacity 0.95 against 1 gives a hair more than 5 and does not match.
+**Two gradients are alike** when they have the same type (linear, radial, freeform) and the same number of stops, and the colours of the first stops along the way, of the second, and so on (of a freeform gradient the nodes, in their order), each lie within the tolerance as above. Where the stops stand, their opacity and the angle are not compared. A gradient and a plain colour are never alike.
+
+The opacity of a paint and the opacity of groups are not looked at. The numbers are compared as they come out of the machine: opacity 0.95 against 1 gives a hair more than 5 and does not match.
 
 | mode | when | selection afterwards |
 |---|---|---|
@@ -437,6 +441,8 @@ It works on the press; one press is one undo step.
 **A click takes a sample** from the leaf under the pointer, at any depth; from a locked one too, never from a hidden one or a group. `doc.eyedropper.sample: {source}` puts into `state.eyedropper_cache`: the fill and the stroke with their gradients, the opacity, the mode, the brush of a path and the width points of a line or path. **If anything is selected, it gets the sample at once.** On empty canvas nothing happens and the old sample stays.
 
 **Alt+click gives the sample** to what a plain click would take there, a whole group for instance (`doc.eyedropper.apply_loaded: {target}`). The selection does not matter and does not change. Where nothing, or something locked, is hit, nothing happens. With no sample yet, Alt+click takes one.
+
+**Shift+click takes a colour:** the one that the drawing shows at the point, whatever makes it: a place in a gradient, a letter, two shapes with an opacity over each other, the paper of an artboard. It becomes the fill or the stroke, whichever is on top, just as a colour chosen in the Color panel does (PANELS.md, *Choosing a colour*); the sample stays as it was. The drawing is the artboards and the elements, as they are drawn in the view of now; the handles, the borders, the names and the dimming beside the artboards are not. What lies off every artboard and lets something through is seen on white. Where nothing is drawn, nothing happens. With Alt, Shift counts for nothing. For a colour outside the drawing there is Pick from Screen in the menu of the Color panel.
 
 **Escape** forgets the sample.
 

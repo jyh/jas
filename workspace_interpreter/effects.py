@@ -987,7 +987,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             store.apply_transform("shear", angle, axis, axis_angle, copy, journal, ref_point)
         return None
 
-    # doc.zoom.{apply,set,fit_rect,fit_elements,fit_all_artboards} — viewport
+    # doc.zoom.{apply,set,fit_rect,fit_elements,fit_selection,fit_all_artboards} — viewport
     # zoom and fit effects, mirroring Rust's `effects.rs` on the held Model.
     if "doc.zoom.apply" in effect:
         spec = effect["doc.zoom.apply"]
@@ -1027,6 +1027,15 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         if isinstance(spec, dict):
             eval_ctx = store.eval_context(ctx)
             store.apply_view("doc.zoom.fit_elements", {
+                "padding": _eval_number(spec.get("padding"), eval_ctx),
+            })
+        return None
+
+    if "doc.zoom.fit_selection" in effect:
+        spec = effect["doc.zoom.fit_selection"]
+        if isinstance(spec, dict):
+            eval_ctx = store.eval_context(ctx)
+            store.apply_view("doc.zoom.fit_selection", {
                 "padding": _eval_number(spec.get("padding"), eval_ctx),
             })
         return None

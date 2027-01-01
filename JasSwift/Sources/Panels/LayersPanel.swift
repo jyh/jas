@@ -1392,7 +1392,8 @@ public enum LayersPanel {
         for key in ["doc.zoom.apply", "doc.zoom.set", "doc.zoom.set_full",
                     "doc.zoom.scrubby", "doc.zoom.fit_rect",
                     "doc.zoom.fit_marquee", "doc.zoom.fit_elements",
-                    "doc.zoom.fit_all_artboards", "doc.pan.apply"] {
+                    "doc.zoom.fit_all_artboards", "doc.zoom.fit_selection",
+                    "doc.pan.apply"] {
             guard let handler = toolViewEffects[key] else {
                 assertionFailure("view effect '\(key)' vanished from the tool table")
                 continue

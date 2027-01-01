@@ -256,6 +256,7 @@ The first of these that wants the key has it:
 | `d`; `x`; Shift+`x` | plain fill and stroke; changes which is on top; exchanges the two |
 | the letters of tools | take the tool |
 | the space bar, held | lends the Hand (TOOLS.md) |
+| `z`, held while the pointer is pressed | lends the Zoom tool (TOOLS.md) |
 
 - **Chords go by the character that the keyboard gives**, not by the place of the key. On a layout where Alt makes another sign out of 2, Ctrl+Alt+2 is not found. (For 0 the sign `º` is taken as well.)
 - Where the table names neither Shift nor Alt, a chord with a letter does the same with them: Ctrl+Shift+N is New.

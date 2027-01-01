@@ -44,24 +44,24 @@ An element is made only when the box is **more than 1 px wide and more than 1 px
 
 ## Polygon
 
-Five corners, element type `polygon`. The drag must be longer than 2 px (√(dx²+dy²) > 2). **The drag is the first side**, not the radius:
+Element type `polygon` with n corners: **5 when the tool is taken. While the shape is being drawn, the up arrow gives it one corner more and the down arrow one less,** from 3 to 100, each time the key goes down and at its repeats; the shape follows at once, with the pointer at rest. The number stays for the shapes that are drawn next, until another tool is taken. The drag must be longer than 2 px (√(dx²+dy²) > 2). **The drag is the first side**, not the radius:
 
-- s = |PQ|, d = s / (2·tan 36°), r = s / (2·sin 36°);
+- s = |PQ|, d = s / (2·tan(180°/n)), r = s / (2·sin(180°/n));
 - centre c = ( (Px+Qx)/2 − d·(Qy−Py)/s, (Py+Qy)/2 + d·(Qx−Px)/s );
 - θ₀ = atan2(Py − cy, Px − cx);
-- corner k = c + r·(cos(θ₀ + 72°·k), sin(θ₀ + 72°·k)), k = 0 … 4.
+- corner k = c + r·(cos(θ₀ + 360°/n·k), sin(θ₀ + 360°/n·k)), k = 0 … n − 1.
 
-The first corner is P, the second Q. A drag to the right makes a polygon that hangs below it. *Example.* 0, 0 to 40, 0: the corners 0,0 – 40,0 – 52.36068,38.042261 – 20,61.553671 – −12.36068,38.042261.
+The first corner is P, the second Q. A drag to the right makes a polygon that hangs below it. *Example.* With five corners, 0, 0 to 40, 0: the corners 0,0 – 40,0 – 52.36068,38.042261 – 20,61.553671 – −12.36068,38.042261.
 
-**Shift** holds this side to steps of 45° about P. **With Alt** P is the middle and Q the first corner: r = |PQ|, θ₀ is the direction from P to Q, and corner k is as above about c = P. With both, Q is held about P first; so a drag straight up makes a pentagon that stands upright. *Example.* 100, 80 to 100, 40 with Alt begins 100,40 – 138.042261,67.63932 – 123.51141,112.36068.
+**Shift** holds this side to steps of 45° about P. **With Alt** P is the middle and Q the first corner: r = |PQ|, θ₀ is the direction from P to Q, and corner k is as above about c = P. With both, Q is held about P first; so a drag straight up makes a pentagon that stands upright. *Example.* With five corners, 100, 80 to 100, 40 with Alt begins 100,40 – 138.042261,67.63932 – 123.51141,112.36068.
 
 ## Star
 
-Element type `polygon` with ten points. The box of the drag must be more than 1 px wide and high. Shift has no effect: a star always stands upright. With Alt the box has its middle at the press, as that of a rectangle. With c the box's middle and rx, ry half its width and height, point k (0 … 9) lies at the angle −90° + 36°·k:
+Element type `polygon` with 2n corners, for n points: 5 when the tool is taken, more and fewer by the arrow keys as for the polygon. The box of the drag must be more than 1 px wide and high. Shift has no effect: a star always stands upright. With Alt the box has its middle at the press, as that of a rectangle. With c the box's middle and rx, ry half its width and height, corner k (0 … 2n − 1) lies at the angle −90° + 180°/n·k:
 
 (cx + f·rx·cos, cy + f·ry·sin), with f = 1 for even k and f = 0.4 for odd k.
 
-The first point is the one at the top. *Example.* 0, 0 to 100, 50 begins 50,0 – 61.755705,16.90983 – 97.552826,17.274575.
+The first corner is the point at the top. *Example.* With five points, 0, 0 to 100, 50 begins 50,0 – 61.755705,16.90983 – 97.552826,17.274575.
 
 ## Line
 

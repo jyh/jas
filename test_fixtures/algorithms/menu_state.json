@@ -374,6 +374,16 @@
       },
       {
         "path": [
+          3,
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
           4,
           0,
           0
@@ -983,6 +993,16 @@
       },
       {
         "path": [
+          3,
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
           4,
           0,
           0
@@ -1587,6 +1607,16 @@
         ],
         "action": "fit_in_window",
         "label": "&Fit in Window",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          3,
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
         "enabled": true,
         "checked": null
       },
@@ -2201,6 +2231,16 @@
       },
       {
         "path": [
+          3,
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
           4,
           0,
           0
@@ -2805,6 +2845,16 @@
         ],
         "action": "fit_in_window",
         "label": "&Fit in Window",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          3,
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
         "enabled": true,
         "checked": null
       },

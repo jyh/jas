@@ -155,6 +155,7 @@
       "doc.zoom.fit_all_artboards": "swift_platform_table",
       "doc.zoom.fit_elements": "swift_platform_table",
       "doc.zoom.fit_rect": "swift_platform_table",
+      "doc.zoom.fit_selection": "swift_platform_table",
       "doc.zoom.set": "swift_platform_table",
       "expand_compound_shape": "swift_platform_table",
       "geometry.export_pdf": "swift_platform_table",
@@ -427,23 +428,32 @@
     "doc.zoom.apply": {
       "factor": "preferences.viewport.zoom_step",
       "anchor_x": "param.anchor_x",
-      "anchor_y": "param.anchor_y"
+      "anchor_y": "param.anchor_y",
+      "glide": true
     },
     "doc.zoom.fit_all_artboards": {
-      "padding": "preferences.viewport.fit_padding_px"
+      "padding": "preferences.viewport.fit_padding_px",
+      "glide": true
     },
     "doc.zoom.fit_elements": {
-      "padding": "preferences.viewport.fit_padding_px"
+      "padding": "preferences.viewport.fit_padding_px",
+      "glide": true
     },
     "doc.zoom.fit_rect": {
       "rect_x": "active_document.current_artboard.x",
       "rect_y": "active_document.current_artboard.y",
       "rect_w": "active_document.current_artboard.width",
       "rect_h": "active_document.current_artboard.height",
-      "padding": "preferences.viewport.fit_padding_px"
+      "padding": "preferences.viewport.fit_padding_px",
+      "glide": true
+    },
+    "doc.zoom.fit_selection": {
+      "padding": "preferences.viewport.fit_padding_px",
+      "glide": true
     },
     "doc.zoom.set": {
-      "level": 1.0
+      "level": 1.0,
+      "glide": true
     },
     "expand_compound_shape": true,
     "geometry.export_pdf": {},

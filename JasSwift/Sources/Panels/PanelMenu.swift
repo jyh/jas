@@ -432,6 +432,8 @@ public func panelMenuContext(_ contentId: String, layout: WorkspaceLayout,
         layersPanelSelection: layersPanelSelection(model: model),
         artboardsPanelSelection: artboardsPanelSelection(model: model)
     )
+    // What the system lends (`runtime_contexts.yaml`).
+    ctx["host"] = ["picks_screen_color": true]
     // `selection_has_mask` and its siblings sit at TOP level, as the body's
     // context places them, so `enabled_when: "!selection_has_mask"` reads the
     // same key from both surfaces.

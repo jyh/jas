@@ -549,6 +549,11 @@ pub struct Model {
     /// canvas_pane default_position width/height.
     pub viewport_w: f64,
     pub viewport_h: f64,
+    /// True where a step of the view may glide: a window shows this model and
+    /// the system does not ask for less motion. The host says so.
+    pub may_glide: bool,
+    /// The step that is gliding; `zoom_level` and the offsets hold what is shown.
+    glide: Option<crate::document::view_glide::Glide>,
 }
 
 impl Default for Model {
@@ -597,6 +602,8 @@ impl Default for Model {
             view_offset_y: 0.0,
             viewport_w: 888.0,
             viewport_h: 900.0,
+            may_glide: false,
+            glide: None,
         }
     }
 }
@@ -668,7 +675,54 @@ impl Model {
             view_offset_y: 0.0,
             viewport_w: 888.0,
             viewport_h: 900.0,
+            may_glide: false,
+            glide: None,
         }
+    }
+
+    /// The view that is shown.
+    pub fn view(&self) -> crate::document::view_glide::View {
+        crate::document::view_glide::View { zoom: self.zoom_level, x: self.view_offset_x, y: self.view_offset_y }
+    }
+
+    fn show_view(&mut self, v: crate::document::view_glide::View) {
+        (self.zoom_level, self.view_offset_x, self.view_offset_y) = (v.zoom, v.x, v.y);
+    }
+
+    /// A step that glides is at its end now. Whoever reads or changes the view
+    /// next starts from there: a press, a scroll, the next step.
+    pub fn finish_glide(&mut self) {
+        if let Some(g) = self.glide.take() {
+            self.show_view(g.to);
+        }
+    }
+
+    /// The view has been changed at one stroke; let it glide there from `shown`,
+    /// the view before, where it may.
+    pub fn glide_from(&mut self, shown: crate::document::view_glide::View) {
+        let to = self.view();
+        if self.may_glide && shown != to && shown.zoom > 0.0 && to.zoom > 0.0 {
+            self.glide = Some(crate::document::view_glide::Glide { from: shown, to, begun: None });
+            self.show_view(shown);
+        }
+    }
+
+    /// True while a step is gliding.
+    pub fn is_gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    /// One frame of the glide, at the time `now` in milliseconds. False when it
+    /// has come to its end.
+    pub fn step_glide(&mut self, now: f64) -> bool {
+        let Some(g) = self.glide.as_mut() else { return false };
+        let t = (now - *g.begun.get_or_insert(now)) / crate::document::view_glide::GLIDE_MS;
+        let (from, to) = (g.from, g.to);
+        self.show_view(crate::document::view_glide::on_the_way(from, to, t));
+        if t >= 1.0 {
+            self.glide = None;
+        }
+        t < 1.0
     }
 
     /// Center the canvas view on the current artboard using the
@@ -2301,6 +2355,52 @@ impl Model {
 mod tests {
     use super::*;
     use crate::geometry::element::*;
+    use crate::document::view_glide::View;
+
+    /// A step of the view glides where it may: from what is shown to where the
+    /// step leads, the same point under the anchor all the way. Swift's
+    /// `aStepOfTheViewGlidesToItsEnd`.
+    #[test]
+    fn a_step_of_the_view_glides_to_its_end() {
+        let (a, b) = (View { zoom: 1.0, x: 10.0, y: 20.0 }, View { zoom: 4.0, x: -290.0, y: -580.0 });
+        let mut m = Model::default();
+        let step = |m: &mut Model| {
+            let shown = m.view();
+            m.finish_glide();
+            m.show_view(b);
+            m.glide_from(shown);
+        };
+        m.show_view(a);
+        step(&mut m);
+        assert_eq!((m.view(), m.is_gliding()), (b, false), "no window: at once");
+
+        m.may_glide = true;
+        m.show_view(a);
+        step(&mut m);
+        assert_eq!((m.view(), m.is_gliding()), (a, true), "nothing has moved yet");
+        assert!(m.step_glide(5000.0));
+        assert_eq!(m.view(), a, "the first frame is the start of its clock");
+        // Half the time is seven eighths of the way: 4 to the 7/8.
+        assert!(m.step_glide(5080.0));
+        let v = m.view();
+        assert!((v.zoom - 4f64.powf(0.875)).abs() < 1e-12, "{v:?}");
+        // Both views show the point (100, 200) at (110, 220).
+        assert!((100.0 * v.zoom + v.x - 110.0).abs() < 1e-9 && (200.0 * v.zoom + v.y - 220.0).abs() < 1e-9, "{v:?}");
+        // The next step starts at the goal, and glides from what is shown.
+        step(&mut m);
+        assert_eq!(m.view(), v);
+        m.finish_glide();
+        assert_eq!((m.view(), m.is_gliding()), (b, false), "a press: at the end now");
+        // The end is exact, and a step that only moves glides too.
+        m.show_view(View { x: 0.0, ..b });
+        step(&mut m);
+        assert!(m.step_glide(0.0) && m.step_glide(80.0));
+        assert!((m.view().x + 290.0 * 0.875).abs() < 1e-9 && m.view().zoom == 4.0, "{:?}", m.view());
+        assert!(!m.step_glide(161.0) && !m.step_glide(200.0));
+        assert_eq!((m.view(), m.is_gliding()), (b, false));
+        step(&mut m);
+        assert!(!m.is_gliding(), "a step that leads nowhere");
+    }
 
     /// Row 186: Escape exits isolation first, then mask-editing, then nothing.
     #[test]

@@ -76,13 +76,15 @@ public func magicWandMatch(
     if !anyEnabled { return false }
 
     if config.fillColor
-        && !mwFillColorMatches(seed.fill, candidate.fill,
-                               tolerance: config.fillTolerance) {
+        && !mwPaintMatches(MwPaint(seed.fillGradient, seed.fill?.color),
+                           MwPaint(candidate.fillGradient, candidate.fill?.color),
+                           tolerance: config.fillTolerance) {
         return false
     }
     if config.strokeColor
-        && !mwStrokeColorMatches(seed.stroke, candidate.stroke,
-                                 tolerance: config.strokeTolerance) {
+        && !mwPaintMatches(MwPaint(seed.strokeGradient, seed.stroke?.color),
+                           MwPaint(candidate.strokeGradient, candidate.stroke?.color),
+                           tolerance: config.strokeTolerance) {
         return false
     }
     if config.strokeWeight
@@ -130,24 +132,40 @@ public func mwElementOpacity(_ e: Element) -> Double {
 
 // MARK: - Per-criterion helpers
 
-private func mwFillColorMatches(_ seed: Fill?, _ cand: Fill?,
-                                 tolerance: Double) -> Bool {
+/// What a side of an element is painted with. A gradient covers the solid
+/// colour beneath it. Twin of Rust `Paint`.
+private enum MwPaint {
+    case none, solid(Color), gradient(Gradient)
+
+    init(_ gradient: Gradient?, _ solid: Color?) {
+        self = gradient.map(MwPaint.gradient) ?? solid.map(MwPaint.solid) ?? .none
+    }
+}
+
+/// Two paints are alike when both are none; when both are solid and their
+/// colours lie within the tolerance; or when both are gradients of one type with
+/// as many stops, and each stop's colour, in the order of the stops, lies within
+/// the tolerance of the other's. Where the stops stand, their opacity and the
+/// angle do not count. Twin of Rust `paint_matches`.
+private func mwPaintMatches(_ seed: MwPaint, _ cand: MwPaint, tolerance: Double) -> Bool {
+    func near(_ a: Color, _ b: Color) -> Bool { mwRgbDistance(a.toRgba(), b.toRgba()) <= tolerance }
     switch (seed, cand) {
-    case (nil, nil): return true
-    case (.some(let s), .some(let c)):
-        return mwRgbDistance(s.color.toRgba(), c.color.toRgba()) <= tolerance
+    case (.none, .none): return true
+    case (.solid(let s), .solid(let c)): return near(s, c)
+    case (.gradient(let s), .gradient(let c)):
+        let (sColors, cColors) = (mwGradientColors(s), mwGradientColors(c))
+        return s.type == c.type && sColors.count == cColors.count
+            && zip(sColors, cColors).allSatisfy { near($0, $1) }
     default: return false
     }
 }
 
-private func mwStrokeColorMatches(_ seed: Stroke?, _ cand: Stroke?,
-                                   tolerance: Double) -> Bool {
-    switch (seed, cand) {
-    case (nil, nil): return true
-    case (.some(let s), .some(let c)):
-        return mwRgbDistance(s.color.toRgba(), c.color.toRgba()) <= tolerance
-    default: return false
-    }
+/// The colours of a gradient's stops, the first on the way first, or of a
+/// freeform's nodes.
+private func mwGradientColors(_ g: Gradient) -> [Color] {
+    if g.type == .freeform { return g.nodes.map { Color.fromHex($0.color) ?? .black } }
+    let stops = g.stops.enumerated().sorted { ($0.element.location, $0.offset) < ($1.element.location, $1.offset) }
+    return stops.map(\.element.color).map { Color.fromHex($0) ?? .black }
 }
 
 private func mwStrokeWeightMatches(_ seed: Stroke?, _ cand: Stroke?,

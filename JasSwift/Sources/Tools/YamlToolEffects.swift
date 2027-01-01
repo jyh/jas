@@ -1227,6 +1227,17 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
+    // doc.zoom.fit_selection — fit the box around what is selected.
+    effects["doc.zoom.fit_selection"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let padding = evalNumber(args["padding"], store: store, ctx: ctx)
+        if let b = model.document.selectionBounds {
+            fitBoxIntoViewport(model: model, x: b.x, y: b.y,
+                               w: b.width, h: b.height, padding: padding)
+        }
+        return nil
+    }
+
     // doc.zoom.fit_all_artboards — fit the union of all artboard
     // rectangles with padding.
     effects["doc.zoom.fit_all_artboards"] = { spec, ctx, store in
@@ -1704,6 +1715,19 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // are shared with the Layers panel's table (`layersStackEffects`).
     effects.merge(layersStackEffects(model: model)) { mine, _ in mine }
 
+    // A step of the view starts from where the last one leads, and glides
+    // there from what is shown when it says so.
+    for (name, run) in effects where name.hasPrefix("doc.zoom.") || name == "doc.pan.apply" {
+        effects[name] = { spec, ctx, store in
+            let shown = model.view
+            model.finishGlide()
+            let result = run(spec, ctx, store)
+            if evalBool((spec as? [String: Any])?["glide"], store: store, ctx: ctx) {
+                model.glide(from: shown)
+            }
+            return result
+        }
+    }
     return effects
 }
 
@@ -3965,6 +3989,14 @@ internal func readToolZoomState(_ store: StateStore, _ key: String, default defa
 internal func fitRectIntoViewport(model: Model, x: Double, y: Double,
                                   w: Double, h: Double, padding: Double) {
     if w <= 0 || h <= 0 { return }
+    fitBoxIntoViewport(model: model, x: x, y: y, w: w, h: h, padding: padding)
+}
+
+/// `fitRectIntoViewport` for a box that may be flat: one without a width or
+/// without a height is fitted by the other, and a point comes to the middle at
+/// the zoom there is.
+private func fitBoxIntoViewport(model: Model, x: Double, y: Double,
+                                w: Double, h: Double, padding: Double) {
     let vw = model.viewportW
     let vh = model.viewportH
     if vw <= 0 || vh <= 0 { return }
@@ -3973,7 +4005,8 @@ internal func fitRectIntoViewport(model: Model, x: Double, y: Double,
     if availW <= 0 || availH <= 0 { return }
     let minZoom = readPrefNumber("min_zoom", default: 0.1)
     let maxZoom = readPrefNumber("max_zoom", default: 64.0)
-    let z = min(max(min(availW / w, availH / h), minZoom), maxZoom)
+    let fit = min(w > 0 ? availW / w : .infinity, h > 0 ? availH / h : .infinity)
+    let z = fit.isFinite ? min(max(fit, minZoom), maxZoom) : model.zoomLevel
     let rectCx = x + w / 2.0
     let rectCy = y + h / 2.0
     model.zoomLevel = z

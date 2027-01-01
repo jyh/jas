@@ -708,6 +708,7 @@ actions:
           factor: "preferences.viewport.zoom_step"
           anchor_x: "param.anchor_x"
           anchor_y: "param.anchor_y"
+          glide: true
   zoom_out:
     description: >
       Zoom the canvas out by 1 / preferences.viewport.zoom_step (e.g.
@@ -724,6 +725,7 @@ actions:
           factor: "1.0 / preferences.viewport.zoom_step"
           anchor_x: "param.anchor_x"
           anchor_y: "param.anchor_y"
+          glide: true
   zoom_to_actual_size:
     description: >
       Set zoom to 1.0 (100%), anchored at the viewport center: the
@@ -745,6 +747,7 @@ actions:
     effects:
       - "doc.zoom.set":
           level: 1.0
+          glide: true
   fit_in_window:
     description: >
       Adjust zoom and pan so the bounding box of all elements in the
@@ -766,6 +769,7 @@ actions:
     effects:
       - "doc.zoom.fit_elements":
           padding: "preferences.viewport.fit_padding_px"
+          glide: true
   fit_active_artboard:
     description: >
       Adjust zoom and pan so the current artboard's rectangle fits the
@@ -785,6 +789,21 @@ actions:
           rect_w: "active_document.current_artboard.width"
           rect_h: "active_document.current_artboard.height"
           padding: "preferences.viewport.fit_padding_px"
+          glide: true
+  fit_selection:
+    description: >
+      Adjust zoom and pan so the box around everything that is selected,
+      as it is painted, fits the visible canvas area with
+      preferences.viewport.fit_padding_px screen-space padding. A box
+      with no height or no width is fitted by the other one; a point is
+      brought to the middle and the zoom stays.
+    category: view
+    tier: 3
+    enabled_when: "active_document.has_selection"
+    effects:
+      - "doc.zoom.fit_selection":
+          padding: "preferences.viewport.fit_padding_px"
+          glide: true
   fit_all_artboards:
     description: >
       Adjust zoom and pan so the union of all artboard rectangles fits
@@ -796,6 +815,7 @@ actions:
     effects:
       - "doc.zoom.fit_all_artboards":
           padding: "preferences.viewport.fit_padding_px"
+          glide: true
 
   # ── Tool ──────────────────────────────────────────────────
   select_tool:
@@ -962,6 +982,17 @@ actions:
             - set: { stroke_color: "param.color" }
       - list_push: { target: "active_document.recent_colors", value: "param.color", unique: true, max_length: 10 }
 
+  pick_color_from_screen:
+    description: >
+      Let the person pick the color of any place on the screen, also outside
+      the window, with the picker that the system or the browser lends. What
+      is picked is chosen as set_active_color chooses a color; a pick that is
+      broken off changes nothing. Where none is lent (host.picks_screen_color
+      is false) the menu row is disabled.
+    category: fill_stroke
+    native: "the system's or the browser's own color picker for the screen; what it gives runs set_active_color"
+    effects:
+      - log: "pick_color_from_screen: show the system's screen color picker"
   set_active_color_none:
     description: >
       Set the active attribute (fill or stroke, determined by fill_on_top)
