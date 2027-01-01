@@ -2266,31 +2266,9 @@ fn draw_bbox_ghost(
             transform_apply::rotate_matrix(theta_deg, rx, ry)
         }
         "shear" => {
-            let dx = cx - px;
-            let dy = cy - py;
-            if shift {
-                if dx.abs() >= dy.abs() {
-                    let dy_ref = py - ry;
-                    let denom = if dy_ref < 0.0 { -(-dy_ref).max(1e-9) } else { dy_ref.max(1e-9) };
-                    let k = -dx / denom;
-                    transform_apply::shear_matrix(k.atan().to_degrees(), "horizontal", 0.0, rx, ry)
-                } else {
-                    let dx_ref = px - rx;
-                    let denom = if dx_ref < 0.0 { -(-dx_ref).max(1e-9) } else { dx_ref.max(1e-9) };
-                    let k = -dy / denom;
-                    transform_apply::shear_matrix(k.atan().to_degrees(), "vertical", 0.0, rx, ry)
-                }
-            } else {
-                let ax = px - rx;
-                let ay = py - ry;
-                let axis_len = (ax * ax + ay * ay).sqrt().max(1e-9);
-                let perp_x = -ay / axis_len;
-                let perp_y = ax / axis_len;
-                let perp_dist = (cx - px) * perp_x + (cy - py) * perp_y;
-                let k = -perp_dist / axis_len;
-                let axis_angle_deg = (-ay).atan2(ax).to_degrees();
-                transform_apply::shear_matrix(k.atan().to_degrees(), "custom", axis_angle_deg, rx, ry)
-            }
+            let (angle, axis, axis_angle) =
+                crate::interpreter::effects::drag_to_shear_params(px, py, cx, cy, rx, ry, shift);
+            transform_apply::shear_matrix(angle, &axis, axis_angle, rx, ry)
         }
         _ => Transform::IDENTITY,
     };
@@ -2490,9 +2468,9 @@ const HOLLOW_ARROW_PLUS_CSS: &str = "url(\"data:image/svg+xml;utf8,\
 /// hotspot.
 const ROTATE_CSS: &str = "url(\"data:image/svg+xml;utf8,\
     <svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22' stroke-linecap='round'>\
-    <path d='M4,15 A7.5,7.5 0 0 1 18,15 M1.5,11.5 L4,15.5 L7.5,12.5 M14.5,12.5 L18,15.5 L20.5,11.5' \
+    <path d='M4,15 A7.5,7.5 0 1 1 18,15 M1.5,11.5 L4,15.5 L7.5,12.5 M14.5,12.5 L18,15.5 L20.5,11.5' \
     fill='none' stroke='white' stroke-width='4'/>\
-    <path d='M4,15 A7.5,7.5 0 0 1 18,15 M1.5,11.5 L4,15.5 L7.5,12.5 M14.5,12.5 L18,15.5 L20.5,11.5' \
+    <path d='M4,15 A7.5,7.5 0 1 1 18,15 M1.5,11.5 L4,15.5 L7.5,12.5 M14.5,12.5 L18,15.5 L20.5,11.5' \
     fill='none' stroke='black' stroke-width='1.6'/>\
     </svg>\") 11 11, default";
 
@@ -6670,6 +6648,33 @@ mod tests {
             "horizontal shear about the centre must push min_x to ~-20, got {min_x}",
         );
         assert!(model.can_undo(), "the journaled shear commit must be undoable");
+    }
+
+    /// What lies level with the fixed point does not slide, so a press there
+    /// leads nothing; one nearly level slides no more than by 89.9 degrees, as
+    /// in the options dialog. It was a shape stretched billions of times.
+    #[test]
+    fn shear_parity_a_press_level_with_the_fixed_point_does_not_tear_the_shape() {
+        // press, release, shift, and how wide the rect of 100 by 40 is then.
+        let steep = 40.0 * 89.9_f64.to_radians().tan();
+        for (press, to, shift, wide) in [
+            ((90.0, 20.0), (130.0, 20.0), true, 100.0),
+            ((90.0, 20.000_000_001_5), (130.0, 20.0), true, 100.0 + steep),
+            ((90.0, 20.01), (130.0, 20.01), true, 100.0 + steep),
+            ((50.0, 20.0), (50.0, 60.0), false, 100.0),
+            ((90.0, 25.0), (130.0, 25.0), true, 100.0 + 40.0 * 8.0),
+        ] {
+            let Some(mut tool) = shear_yaml_tool() else { return };
+            let mut model = transform_nonsquare_model();
+            tool.on_press(&mut model, 50.0, 20.0, false, false);
+            tool.on_release(&mut model, 50.0, 20.0, false, false);
+            tool.on_press(&mut model, press.0, press.1, shift, false);
+            tool.on_move(&mut model, to.0, to.1, shift, false, true);
+            tool.on_release(&mut model, to.0, to.1, shift, false);
+            let (_, _, w, h) = selection_transformed_bbox(&model, &[0, 0]);
+            assert!((w - wide).abs() < 1e-3 * wide && (h - 40.0).abs() < 1e-6, "{press:?}: {w} by {h}, not {wide}");
+            assert_eq!(model.can_undo(), wide > 100.0, "{press:?}");
+        }
     }
 
     #[test]

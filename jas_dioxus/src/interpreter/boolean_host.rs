@@ -304,6 +304,9 @@ mod tests {
             (Told::CannotCut("nothing"), "Nothing was changed: an element that shows nothing cannot cut."),
             (Told::Texts(1), "A text cannot be joined or cut. It was left as it was."),
             (Told::Texts(3), "Texts cannot be joined or cut. They were left as they were."),
+            (Told::CannotCut("far"), "Nothing was changed: an element that reaches farther than a million points cannot cut."),
+            (Told::Far(1), "What reaches farther than a million points cannot be joined or cut. One element was left as it was."),
+            (Told::Far(2), "What reaches farther than a million points cannot be joined or cut. Several elements were left as they were."),
             (Told::Lines(1), "A line cannot be part of a compound shape. It was left as it was."),
             (Told::Lines(2), "Lines cannot be part of a compound shape. They were left as they were."),
         ] {

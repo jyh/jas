@@ -3,13 +3,13 @@ boolean_left_out_notice:
   description: >
     Notice shown after a boolean operation, or a try to make a compound
     shape, that left something out: the cutter cannot cut, and nothing was
-    changed; texts were left as they were; or lines were left out of a
-    compound shape. The operation is done already, or does not take place,
+    changed; texts, or shapes that reach too far, were left as they were; or
+    lines were left out of a compound shape. The operation is done already, or does not take place,
     and the notice is no undo step. See specification/DIALOGS.md, Notices.
 
     All visible words live here. The app passes `what` was left out
-    (cutter_text, cutter_line, cutter_locked, cutter_nothing, texts or
-    lines) and whether there were `many`.
+    (cutter_text, cutter_line, cutter_locked, cutter_far, cutter_nothing,
+    texts, far or lines) and whether there were `many`.
   modal: true
   width: 420
   params:
@@ -22,8 +22,10 @@ boolean_left_out_notice:
       if param.what == 'cutter_text' then 'Nothing was changed: a text cannot cut.'
       else if param.what == 'cutter_line' then 'Nothing was changed: a line cannot cut.'
       else if param.what == 'cutter_locked' then 'Nothing was changed: a locked element cannot be used up.'
+      else if param.what == 'cutter_far' then 'Nothing was changed: an element that reaches farther than a million points cannot cut.'
       else if param.what == 'cutter_nothing' then 'Nothing was changed: an element that shows nothing cannot cut.'
       else if param.what == 'texts' then (if param.many then 'Texts cannot be joined or cut. They were left as they were.' else 'A text cannot be joined or cut. It was left as it was.')
+      else if param.what == 'far' then (if param.many then 'What reaches farther than a million points cannot be joined or cut. Several elements were left as they were.' else 'What reaches farther than a million points cannot be joined or cut. One element was left as it was.')
       else (if param.many then 'Lines cannot be part of a compound shape. They were left as they were.' else 'A line cannot be part of a compound shape. It was left as it was.')
   content:
     type: container

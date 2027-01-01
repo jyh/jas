@@ -127,6 +127,7 @@ The angle, the factors and the axis are the page's, and `rx`, `ry` name the poin
 |---|---|---|
 | `scale_transform` | `sx`, `sy`, `rx`, `ry` numbers; `scale_strokes` flag, true; `scale_corners` flag, false; `wrap` flag, false | both factors are within 1e-9 of 1 |
 | `transform_box` | `matrix`, six numbers {a, b, c, d, e, f} of the page (missing or malformed: the identity) | the matrix is the identity within 1e-9, or nothing is selected that is not locked |
+| `set_text_frame` | `path`; `x`, `y`, `width`, `height`, the frame in the text's own coordinates. Not the selection: the text at `path`, or the one that a transformed element there holds | the width or the height is not above 0, or there is no text with a frame. A `path` that is missing or names nothing is refused |
 | `restore_drawn_shape`, `reset_box` | none | nothing selected has been transformed so, or has a turned box that can be made upright (BOX.md) |
 | `rotate_transform` | `angle` in degrees, a positive one turns against the clock as seen on the screen; `rx`, `ry` | the angle is smaller than 1e-9 |
 | `shear_transform` | `angle` in degrees; `axis`: `horizontal` (also when missing or no string), `vertical`, `custom`; `axis_angle` in degrees, for `custom`; `rx`, `ry`. Another word shears by nothing | the angle is smaller than 1e-9 |
@@ -182,8 +183,6 @@ The checks run `parent_path`, then `element`. The form of `element` is **not** t
 
 - An empty list does nothing. Paths that name nothing are passed over; when none is left, `MissingTarget`. An element inside another listed one is not taken out of it. The child of a transformed element stands for the whole of it; an element deeper in it counts as itself, and the group is made in there when it is the topmost.
 - One element is enough. The group's children stand in the order of the document. The group stands where the topmost of them stood, in that one's container; elements from other containers come to it.
-
-  > **Not so yet (bug 60).** When the transformed element stands among the layers and the path names its child, here and in `wrap_in_layer`, it stays where it was as well: its ids stand twice, and the selection can lead to nothing.
 - The group has no name, no transform, and the `id` if it is a string, also `""`. The selection follows into the group; the group is not selected.
 - Layers can be wrapped as well; the group then stands among the layers.
 

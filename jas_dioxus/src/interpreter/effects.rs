@@ -7647,42 +7647,31 @@ pub(crate) fn drag_to_rotate_angle(
 /// When Shift is held, the axis is constrained to whichever of
 /// horizontal / vertical the press → cursor motion is closer to;
 /// the axis_angle is unused for those two cases.
-fn drag_to_shear_params(
+pub(crate) fn drag_to_shear_params(
     px: f64, py: f64, cx: f64, cy: f64, rx: f64, ry: f64, shift: bool,
 ) -> (f64, String, f64) {
-    let dx = cx - px;
-    let dy = cy - py;
-
+    // What lies level with the reference point does not slide at all, so a
+    // press there can lead nothing. The nearer to it, the steeper: no steeper
+    // than the options dialog takes.
+    let angle = |slid: f64, arm: f64| {
+        if arm.abs() < 1e-9 { 0.0 } else { (-slid / arm).atan().to_degrees().clamp(-89.9, 89.9) }
+    };
+    let (dx, dy) = (cx - px, cy - py);
+    let (ax, ay) = (px - rx, py - ry);
     if shift {
-        // Constrain to horizontal or vertical based on dominant
-        // motion; preserve the sign of (press - ref) so the pressed
-        // point tracks the cursor on both sides of the reference.
-        if dx.abs() >= dy.abs() {
-            let dy_ref = py - ry;
-            let denom = if dy_ref < 0.0 { -(-dy_ref).max(1e-9) } else { dy_ref.max(1e-9) };
-            let k = -dx / denom;
-            return (k.atan().to_degrees(), "horizontal".to_string(), 0.0);
+        // Along the axis nearer to the motion. The sign of (press - ref) stays,
+        // so the pressed point follows the cursor on both sides of it.
+        return if dx.abs() >= dy.abs() {
+            (angle(dx, ay), "horizontal".to_string(), 0.0)
         } else {
-            let dx_ref = px - rx;
-            let denom = if dx_ref < 0.0 { -(-dx_ref).max(1e-9) } else { dx_ref.max(1e-9) };
-            let k = -dy / denom;
-            return (k.atan().to_degrees(), "vertical".to_string(), 0.0);
-        }
+            (angle(dy, ax), "vertical".to_string(), 0.0)
+        };
     }
-
-    // Custom-axis: axis = press − ref.
-    let ax = px - rx;
-    let ay = py - ry;
-    let axis_len = (ax * ax + ay * ay).sqrt().max(1e-9);
-    let axis_unit_x = ax / axis_len;
-    let axis_unit_y = ay / axis_len;
-    // Perpendicular (rotated +90°): (-y, x).
-    let perp_x = -axis_unit_y;
-    let perp_y = axis_unit_x;
-    let perp_dist = (cx - px) * perp_x + (cy - py) * perp_y;
-    let k = -perp_dist / axis_len;
-    let axis_angle_deg = (-ay).atan2(ax).to_degrees();
-    (k.atan().to_degrees(), "custom".to_string(), axis_angle_deg)
+    // Along the line from ref to press; across it (rotated +90°) is (-y, x).
+    let len = (ax * ax + ay * ay).sqrt();
+    let unit = len.max(1e-9);
+    let slid = dx * (-ay / unit) + dy * (ax / unit);
+    (angle(slid, len), "custom".to_string(), (-ay).atan2(ax).to_degrees())
 }
 
 /// Resolve `state.scale_strokes` / `state.scale_corners` to their boolean

@@ -1,0 +1,55 @@
+{
+  "app": false,
+  "choice": 1798749025039801,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Text": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "font_family": "a",
+                "font_size": 1.0,
+                "font_style": "normal",
+                "font_weight": "normal",
+                "height": 0.0,
+                "text_decoration": "underline",
+                "tspans": [
+                  {
+                    "content": "a"
+                  },
+                  {
+                    "content": "a",
+                    "dx": 0.5,
+                    "text_decoration": []
+                  }
+                ],
+                "width": 0.0,
+                "x": 0.0,
+                "y": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": []
+}

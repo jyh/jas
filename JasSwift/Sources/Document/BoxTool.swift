@@ -274,6 +274,22 @@ private func wearsAGroup(_ worn: TransformedElem, _ mode: BlendMode) -> Bool {
     worn.mask != nil || mode != .normal && (worn.opacity < 1 || worn.blendMode != .normal)
 }
 
+/// What a wrapper under `above` wore, without its transform, and its mask where
+/// it was seen.
+private func unmoved(_ w: TransformedElem, _ above: Transform) -> TransformedElem {
+    var out = w
+    out.transform = nil
+    guard let mask = w.mask else { return out }
+    if mask.linked {
+        let there = above.multiply(w.transform ?? Transform())
+        if there != Transform() { out.mask = mask.withSubtree(mask.subtreeElement.withTransformPremultiplied(there)) }
+    } else {
+        out.mask = Mask(subtreeElement: mask.subtreeElement, clip: mask.clip, invert: mask.invert, disabled: mask.disabled,
+                        linked: false, unlinkTransform: above.multiply(mask.unlinkTransform ?? Transform()))
+    }
+    return out
+}
+
 /// `t`'s drawn shape, wearing what the wrappers wore, with its middle where it
 /// was seen; and how the paths follow.
 private func restored(_ t: TransformedElem, _ path: ElementPath, _ doc: Document) -> Written {
@@ -289,10 +305,12 @@ private func restored(_ t: TransformedElem, _ path: ElementPath, _ doc: Document
         let now = through.applyPoint(x, y), was = before.applyPoint(x, y)
         out = EditClipboard.translateElement(out, dx: now.0 - was.0, dy: now.1 - was.1)
     }
-    var worn = [t], inner = t.child
-    while case .live(.transformed(let u)) = inner {
-        worn.append(u)
-        inner = u.child
+    // What each wrapper wore, and what lay above it.
+    var worn: [TransformedElem] = [], next: TransformedElem? = t, above = Transform()
+    while let u = next {
+        worn.append(unmoved(u, above))
+        above = above.multiply(u.transform ?? Transform()).multiply(u.matrix)
+        if case .live(.transformed(let v)) = u.child { next = v } else { next = nil }
     }
     var steps: [PathRemap] = []
     for (deep, w) in worn.enumerated().reversed() {

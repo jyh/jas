@@ -30,7 +30,7 @@ These are read for every text, whoever wrote it. Inheritance has been applied be
 | `font_family` | `font-family` | `sans-serif` |
 | `font_size` | `font-size`, × 0.75 and the user unit | 12 |
 | `font_weight`, `font_style` | `font-weight`, `font-style`, the word as it stands | `normal` |
-| `text_decoration` | the words of `text-decoration`, without `none`, sorted by the alphabet | empty |
+| `text_decoration` | the words of `jas:text-decoration`, else of `text-decoration`, without `none`, sorted by the alphabet | empty |
 | `text_transform`, `font_variant` | the word | null |
 | `line_height` | `line-height` as `22.5pt` | null |
 | `letter_spacing` | `letter-spacing` as `0.1em` | null |
@@ -280,7 +280,7 @@ One piece without attributes is written as bare content. Otherwise each piece is
 - A `fill` of opacity 1 says `fill-opacity="1"` if the text's fill is translucent.
 - A `stroke` says its colour, width and mitre limit as always. Where the text's stroke has something that the piece's has not, the plain value must be said, since the piece would take it over: `stroke-linecap="butt"`, `stroke-linejoin="miter"`, `stroke-opacity="1"`, `stroke-dasharray="none"`, `stroke-dashoffset="0"`, `jas:stroke-align="center"`, `data-jas-dash-align-anchors="false"`. Arrowheads are not written.
 - An empty decoration is `text-decoration="none"`; an empty `text_transform` is written `none`.
-- **If the text has a decoration and some piece has one of its own**, the `text` does not say it, since SVG would draw it through every piece. Instead each row of neighbouring pieces without their own stands in `<tspan text-decoration="underline">…</tspan>`.
+- **If the text has a decoration and some piece has one of its own**, the `text` does not say it, since SVG would draw it through every piece. Instead each row of neighbouring pieces without their own stands in `<tspan text-decoration="underline">…</tspan>`. If every piece has one of its own, the `text` says its decoration as `jas:text-decoration="underline"`, which only jas reads.
 
 *Example.* An underlined text with the pieces `a` (no decoration, that is an empty list) and `b` (null): `<tspan text-decoration="none">a</tspan><tspan text-decoration="underline"><tspan>b</tspan></tspan>`.
 

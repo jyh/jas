@@ -333,6 +333,24 @@ fn wears_a_group(worn: &CommonProps, mode: BlendMode) -> bool {
     worn.mask.is_some() || mode != BlendMode::Normal && (worn.opacity < 1.0 || worn.mode != BlendMode::Normal)
 }
 
+/// What a wrapper under `above` wore, without its transform, and its mask where
+/// it was seen.
+fn unmoved(worn: &CommonProps, above: &Transform) -> CommonProps {
+    let mut out = CommonProps { transform: None, ..worn.clone() };
+    if let Some(mask) = out.mask.as_deref_mut() {
+        if mask.linked {
+            let there = above.multiply(&worn.transform.unwrap_or_default());
+            if there != Transform::IDENTITY {
+                let own = mask.subtree.common_mut();
+                own.transform = Some(own.transform.map_or(there, |t| there.multiply(&t)));
+            }
+        } else {
+            mask.unlink_transform = Some(above.multiply(&mask.unlink_transform.unwrap_or_default()));
+        }
+    }
+    out
+}
+
 /// `t`'s drawn shape, wearing what the wrappers wore, with its middle where it
 /// was seen; and how the paths follow.
 fn restored(t: &TransformedElem, path: &ElementPath, doc: &Document) -> (Element, Vec<PathRemap>) {
@@ -348,18 +366,21 @@ fn restored(t: &TransformedElem, path: &ElementPath, doc: &Document) -> (Element
         let (is, was) = (through.apply_point(middle.0, middle.1), before.apply_point(middle.0, middle.1));
         out = translate_element(&out, is.0 - was.0, is.1 - was.1);
     }
-    let (mut worn, mut at, mut inner) = (vec![&t.common], path.clone(), &*t.child);
-    while let Element::Live(LiveVariant::Transformed(u)) = inner {
-        worn.push(&u.common);
-        inner = &u.child;
+    // What each wrapper wore, and what lay above it.
+    let (mut worn, mut at, mut next) = (Vec::new(), path.clone(), Some(t));
+    let mut above = Transform::IDENTITY;
+    while let Some(u) = next {
+        worn.push(unmoved(&u.common, &above));
+        above = above.multiply(&u.common.transform.unwrap_or_default()).multiply(&u.matrix);
+        next = if let Element::Live(LiveVariant::Transformed(v)) = &*u.child { Some(v) } else { None };
     }
     at.extend(std::iter::repeat_n(0, worn.len() - 1));
     let mut steps = Vec::new();
-    for common in worn.into_iter().rev() {
+    for common in worn.iter().rev() {
         if !wears_a_group(common, out.common().mode) {
             steps.push(PathRemap::UnpackGroup { path: at.clone(), child_count: 1 });
         }
-        out = wearing(&CommonProps { transform: None, ..common.clone() }, out);
+        out = wearing(common, out);
         at.pop();
     }
     (out, steps)

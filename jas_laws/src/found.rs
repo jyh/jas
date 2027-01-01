@@ -1,11 +1,10 @@
 //! What the laws have found, and how often each was asked.
 
 use crate::compare::Difference;
-use crate::drawing::{any, any_in, has_a_curve_there_and_back, is_far_out, is_locked, targets};
+use crate::drawing::{any, any_in, is_locked, targets};
 use jas_dioxus::document::document::Document;
-use jas_dioxus::geometry::element::{Element, PathCommand, Visibility};
+use jas_dioxus::geometry::element::{Element, PathCommand};
 use jas_dioxus::geometry::live::LiveVariant;
-use jas_dioxus::geometry::tspan::Tspan;
 use std::collections::BTreeMap;
 
 /// One break of a law.
@@ -62,14 +61,6 @@ pub fn circumstances(before: &Document, after: &Document) -> Vec<&'static str> {
     CIRCUMSTANCES.iter().filter(|(_, holds)| holds(before, after)).map(|(name, _)| *name).collect()
 }
 
-/// With these a boolean operation or a compound shape does not end. A hunt that
-/// waits for them finds nothing else, so `Run::step` passes them over, except in
-/// a case that says `"waits": true`: that of the line in `KNOWN.tsv`.
-pub const ENDLESS_BOOLEANS: &[(&str, Holds)] = &[
-    ("a curve runs back along itself", |before, _| has_a_curve_there_and_back(before)),
-    ("something is stretched ten million times", |before, _| is_far_out(before)),
-];
-
 type Holds = fn(&Document, &Document) -> bool;
 
 /// What an entry of `KNOWN.tsv` may ask for besides the words of the break, so
@@ -82,27 +73,6 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
             .iter()
             .any(|e| matches!(e, Element::Group(_)) && e.common().id.as_ref().is_some_and(|id| wanted.contains(id)))
     }),
-    ("a scaled element stands bare among the layers", |before, _| {
-        before.layers.iter().any(|e| matches!(e, Element::Live(LiveVariant::Transformed(_))))
-    }),
-    ("an instance of what stands in a hidden scaled element", |_, after| {
-        let wanted = targets(after);
-        any_in(after, &|e| match e {
-            Element::Live(LiveVariant::Transformed(t)) => {
-                e.common().visibility == Visibility::Invisible
-                    && any(&t.child, &|x| x.common().id.as_ref().is_some_and(|id| wanted.contains(id)))
-            }
-            _ => false,
-        })
-    }),
-    ("an instance stands in its own original", |_, after| {
-        any_in(after, &|e| match &e.common().id {
-            Some(id) => any(e, &|x| matches!(x, Element::Live(LiveVariant::Reference(r)) if r.target.0 == *id)),
-            None => false,
-        })
-    }),
-    ENDLESS_BOOLEANS[0],
-    ENDLESS_BOOLEANS[1],
     ("an arc in a path", |_, after| {
         let has_arc = |d: &[PathCommand]| d.iter().any(|c| matches!(c, PathCommand::ArcTo { .. }));
         any_in(after, &|e| match e {
@@ -115,35 +85,6 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
         before.selection.iter().any(|s| {
             let holds_locked = |e: &Element| any(e, &|x| x.common().locked);
             is_locked(before, &s.path) || before.get_element(&s.path).is_some_and(holds_locked)
-        })
-    }),
-    ("every piece of an underlined text says its own line", |before, after| {
-        let says_own = |line: &str, pieces: &[Tspan]| {
-            line != "none"
-                && !line.is_empty()
-                && pieces.iter().all(|t| t.text_decoration.is_some() || t.content.is_empty())
-        };
-        let holds = |e: &Element| match e {
-            Element::Text(t) => says_own(&t.text_decoration, &t.tspans),
-            Element::TextPath(t) => says_own(&t.text_decoration, &t.tspans),
-            _ => false,
-        };
-        any_in(before, &holds) || any_in(after, &holds)
-    }),
-    ("a piece of a text is moved along its line", |_, after| {
-        let is_moved = |pieces: &[Tspan]| pieces.iter().any(|t| t.dx.is_some_and(|dx| dx != 0.0));
-        any_in(after, &|e| match e {
-            Element::Text(t) => is_moved(&t.tspans),
-            Element::TextPath(t) => is_moved(&t.tspans),
-            _ => false,
-        })
-    }),
-    ("a piece of a text without letters has a stroke", |before, _| {
-        let has_empty = |pieces: &[Tspan]| pieces.iter().any(|t| t.content.is_empty() && t.stroke.is_some());
-        any_in(before, &|e| match e {
-            Element::Text(t) => has_empty(&t.tspans),
-            Element::TextPath(t) => has_empty(&t.tspans),
-            _ => false,
         })
     }),
     ("a generated element is made from what it stands in", |before, _| {
@@ -160,20 +101,5 @@ pub const CIRCUMSTANCES: &[(&str, Holds)] = &[
         let is_wanted = |x: &Element| x.common().id.as_ref().is_some_and(|id| wanted.contains(id));
         let holds = |e: &Element| matches!(e, Element::Live(LiveVariant::Transformed(t)) if any(&t.child, &is_wanted));
         before.selection.iter().filter_map(|s| before.get_element(&s.path)).any(|e| any(e, &holds))
-    }),
-    ("an instance of a hidden shape in a compound shape", |_, after| {
-        let wanted = targets(after);
-        let is_hidden = |x: &Element| {
-            x.common().visibility == Visibility::Invisible
-                && x.common().id.as_ref().is_some_and(|id| wanted.contains(id))
-        };
-        any_in(after, &|e| matches!(e, Element::Live(LiveVariant::CompoundShape(_))) && any(e, &is_hidden))
-    }),
-    ("what stands in a scaled element was selected", |before, _| {
-        before.selection.iter().any(|s| {
-            (1..s.path.len()).any(|n| {
-                matches!(before.get_element(&s.path[..n].to_vec()), Some(Element::Live(LiveVariant::Transformed(_))))
-            })
-        })
     }),
 ];

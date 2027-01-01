@@ -769,7 +769,7 @@ pub(crate) fn MenuBarView(
 /// menu ctx built in the other apps (Python `menu.menu._build_menu_ctx`).
 ///
 /// - `state.tab_count`: open tab count.
-/// - `active_document.*`: the 7 document predicates (selection, undo/redo,
+/// - `active_document.*`: the document predicates (selection, undo/redo,
 ///   modified, has_filename = filename does NOT start with "Untitled-",
 ///   active_layer_locked / has_drawn_shape / has_turned_box).
 /// - `workspace.has_saved_layout`: active layout != the system "Workspace".

@@ -15,9 +15,19 @@
             "visibility": "Preview"
           }
         }
+      },
+      {
+        "Layer": {
+          "children": [],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
       }
     ],
-    "selected_layer": 0,
+    "selected_layer": 1,
     "selection": [],
     "settings": [],
     "symbols": []

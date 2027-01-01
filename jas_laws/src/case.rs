@@ -2,8 +2,8 @@
 //!
 //! A case is JSON, so that it can be written down, made smaller and asked again:
 //! `drawing` and `steps` as the makers make them, `app` true when it runs in
-//! the app without a window, `choice`, a number by which some laws choose what
-//! they try, and `waits` true when known endless steps are to be done too.
+//! the app without a window, and `choice`, a number by which some laws choose what
+//! they try.
 
 use crate::compare::same;
 use crate::deed::restart_ids;
@@ -134,7 +134,6 @@ fn ask_with(case: &mut Value, found: &mut Found, next: &mut NextSteps) {
     let caught = catch_unwind(AssertUnwindSafe(|| {
         saving::check(&doc, found);
         let mut run = Run::new(doc.clone(), case["app"] == json!(true));
-        run.waits = case["waits"] == json!(true);
         while next(&mut run, case, found) {
             last_seen = run.document();
         }

@@ -1,0 +1,112 @@
+{
+  "app": true,
+  "choice": 0,
+  "drawing": {
+    "artboards": [
+      null
+    ],
+    "layers": [
+      {
+        "Layer": {
+          "children": [
+            {
+              "Rect": {
+                "common": {
+                  "locked": false,
+                  "opacity": 1.0,
+                  "visibility": "Preview"
+                },
+                "x": 0.0,
+                "y": 0.0,
+                "width": 100.0,
+                "height": 100.0,
+                "rx": 0.0,
+                "ry": 0.0
+              }
+            }
+          ],
+          "common": {
+            "locked": false,
+            "opacity": 1.0,
+            "visibility": "Preview"
+          }
+        }
+      }
+    ],
+    "selected_layer": 0,
+    "selection": [],
+    "settings": [],
+    "symbols": []
+  },
+  "steps": [
+    {
+      "k": "tool",
+      "tool": "pen",
+      "events": [
+        {
+          "kind": "press",
+          "x": 15.0,
+          "y": 137.0,
+          "shift": false,
+          "alt": false
+        },
+        {
+          "kind": "release",
+          "x": 15.0,
+          "y": 137.0,
+          "shift": false,
+          "alt": false
+        },
+        {
+          "kind": "press",
+          "x": 242.0,
+          "y": 198.0,
+          "shift": false,
+          "alt": false
+        },
+        {
+          "kind": "release",
+          "x": 242.0,
+          "y": 198.0,
+          "shift": false,
+          "alt": false
+        },
+        {
+          "kind": "press",
+          "x": 15.0,
+          "y": 137.0,
+          "shift": false,
+          "alt": false
+        },
+        {
+          "kind": "release",
+          "x": 15.0,
+          "y": 137.0,
+          "shift": false,
+          "alt": false
+        }
+      ]
+    },
+    {
+      "k": "sel",
+      "op": {
+        "op": "x_select_paths",
+        "paths": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "k": "act",
+      "action": "boolean_union",
+      "params": {}
+    }
+  ]
+}

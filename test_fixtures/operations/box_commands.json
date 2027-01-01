@@ -305,6 +305,40 @@
     "expected_json": "box_restored_after_the_scale_tool_expected.json"
   },
   {
+    "_doc": "The mask was made when the rect was turned already, so it hangs on the transformed element. It stays where it is seen, in a group round the rect.",
+    "name": "restored_with_a_mask_on_the_turned_shape",
+    "setup_svg": "box_shapes.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "transform_box",
+        "matrix": [
+          0.8,
+          0.6,
+          -0.6,
+          0.8,
+          43.2,
+          -33.6
+        ]
+      },
+      {
+        "op": "make_mask",
+        "clip": true,
+        "invert": false
+      },
+      {
+        "op": "restore_drawn_shape"
+      }
+    ],
+    "expected_json": "box_restored_with_a_mask_on_the_turned_shape_expected.json"
+  },
+  {
     "_doc": "Nothing to take away: nothing happens.",
     "name": "restored_where_nothing_was_done",
     "setup_svg": "box_shapes.svg",

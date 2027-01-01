@@ -5119,6 +5119,38 @@ mod scale_wrap_corpus_tests {
         );
     }
 
+    /// A transformed element among the layers goes into the group whole, as one
+    /// inside a layer does, when the path names its child. (No such case on the
+    /// Mac: nothing but a layer stands among its layers.)
+    #[test]
+    fn wrapping_the_child_of_a_bare_transformed_element_takes_the_whole_of_it() {
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::Model;
+        use crate::geometry::element::{Element, Transform};
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use std::rc::Rc;
+
+        for op in [serde_json::json!({"op": "wrap_in_group", "paths": [[0], [1, 0]]}), serde_json::json!({"op": "wrap_in_layer", "paths": [[0], [1, 0]], "name": "L"})] {
+            let mut model = Model::new(Document::default(), None);
+            let mut child = crate::geometry::element::empty_text_elem(0.0, 0.0, 10.0, 10.0);
+            child.common.id = Some("c".into());
+            let bare = Element::Live(LiveVariant::Transformed(TransformedElem::new(
+                Rc::new(Element::Text(child)), Transform::scale(2.0, 2.0), true)));
+            let mut doc = model.document().clone();
+            doc.layers.truncate(1);
+            doc.layers.push(bare.clone());
+            doc.selection = vec![ElementSelection::all(vec![1, 0])];
+            model.edit_document(doc.clone());
+            super::op_apply(&mut model, &op).unwrap();
+            let got = model.document();
+            assert_eq!(got.layers.len(), 1, "{op}: nothing is left behind");
+            assert_eq!(got.layers[0].children().unwrap()[1].as_ref(), &bare, "{op}: the whole of it");
+            for s in &got.selection {
+                assert!(got.get_element(&s.path).is_some(), "{op}: {:?} is there", s.path);
+            }
+        }
+    }
+
     #[test]
     fn wrap_in_layer_of_transformed_child_remaps_following_sibling_focus() {
         use crate::document::document::Document;

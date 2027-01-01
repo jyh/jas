@@ -263,21 +263,22 @@ fn canvas_cursor_css(st: &AppState) -> String {
     yaml_cursor_to_css(&raw).to_string()
 }
 
-/// Put it on the canvas, if it is another one than the last.
+/// Put it on the canvas, if that shows another one. A render writes the style
+/// too, so the style itself is asked, as the browser gave it back last time.
 fn show_canvas_cursor(css: &str) {
     use wasm_bindgen::JsCast;
     thread_local! {
-        static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
-    }
-    if SHOWN.with(|s| *s.borrow() == css) {
-        return;
+        static SHOWN: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
     }
     let canvas = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("jas-canvas"))
         .and_then(|c| c.dyn_into::<web_sys::HtmlElement>().ok());
-    if let Some(canvas) = canvas {
-        let _ = canvas.style().set_property("cursor", css);
-        SHOWN.with(|s| *s.borrow_mut() = css.to_string());
+    let Some(canvas) = canvas else { return };
+    let now = || canvas.style().get_property_value("cursor").unwrap_or_default();
+    if SHOWN.with(|s| *s.borrow() == (css.to_string(), now())) {
+        return;
     }
+    let _ = canvas.style().set_property("cursor", css);
+    SHOWN.with(|s| *s.borrow_mut() = (css.to_string(), now()));
 }
 
 /// One move of the pointer, handed to the tool in use.
