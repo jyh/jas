@@ -3,7 +3,7 @@
     "name": "blob_paint_fill",
     "setup_svg": "empty_layer.svg",
     "tool": "blob_brush",
-    "app_state": { "fill_color": "#ff0000", "blob_brush_size": 10.0 },
+    "app_state": { "fill_color": "#ff0000", "blob_brush_size": 10.0, "blob_brush_fidelity": 3 },
     "events": [
       {"kind": "press", "x": 50, "y": 50},
       {"kind": "move", "x": 65, "y": 50, "dragging": true},

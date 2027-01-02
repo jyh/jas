@@ -350,7 +350,7 @@ These six can be checked by a machine. Everything is measured in the coordinates
 
 ## The arithmetic on polygons
 
-**Only the Blob Brush uses this** (TOOLS_DRAWING.md, *The blob brush*). Nothing else on this page does, and compound shapes do not. It knows straight sides only.
+**Nothing that jas offers uses this any more.** The operations above, compound shapes and the Blob Brush keep their curves. Both apps still have it, and the shared cases in `test_fixtures/algorithms/boolean.json` hold them to it. One thing of it shows: a ring of straight sides that comes out of an operation begins and runs as its steps 5 and 6 tell. It knows straight sides only.
 
 It has four functions of two areas a and b: union, intersect, subtract (a less b) and exclude. b is read by the even-odd rule, a by that or by the nonzero rule. Results are read by the even-odd rule. A path handed to it is first made straight: each piece is a ring, `C` and `Q` are cut into 20 equal steps of t, `S`, `T` and `A` count as straight lines to their ends, what follows a `Z` without an `M` begins where the closed piece began, and a piece of fewer than three points gives no ring.
 

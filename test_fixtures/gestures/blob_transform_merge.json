@@ -5,7 +5,7 @@
     "tool": "blob_brush",
     "app_state": {
       "fill_color": "#ff0000",
-      "blob_brush_size": 10.0,
+      "blob_brush_size": 10.0, "blob_brush_fidelity": 3,
       "blob_brush_merge_only_with_selection": false
     },
     "events": [

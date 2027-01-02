@@ -6,7 +6,7 @@ use crate::deed;
 use crate::drawing::{Path, as_json, has_a_row, ids, paths};
 use crate::found::Found;
 use crate::laws::history::{Before, Deed, History};
-use crate::laws::{booleans, keys, locked, order, others, place};
+use crate::laws::{blob, booleans, keys, locked, order, others, place};
 use crate::make_drawing::body;
 use crate::make_steps::Sight;
 use jas_dioxus::app_driver::AppDriver;
@@ -205,6 +205,10 @@ impl Run {
         model.zoom_level = 1.0;
         model.view_offset_x = 0.0;
         model.view_offset_y = 0.0;
+        let blob_state = (kind == "blob_brush").then(|| blob::state(&step["events"], &before.doc));
+        if let Some(state) = &blob_state {
+            tool.sync_global_state(state);
+        }
         tool.activate(model);
         for event in step["events"].as_array().into_iter().flatten() {
             let (x, y) = (event["x"].as_f64().unwrap_or(0.0), event["y"].as_f64().unwrap_or(0.0));
@@ -232,6 +236,9 @@ impl Run {
         order::check(&name, &before.doc, &after, found);
         locked::check_tool(kind, &before.doc, &after, found);
         keys::check(kind, &step["events"], &before.doc, &after, found);
+        if let Some(state) = &blob_state {
+            blob::check(&step["events"], state, &before.doc, &after, found);
+        }
         let allow = |d: &mut Deed| {
             d.may_only_select = true;
             d.selects_first = kind.ends_with("selection");

@@ -190,27 +190,28 @@ It paints an area, not a stroke: a filled path marked with `tool_origin` `blob_b
 
 **The mark stays.** It decides which paths later strokes join and the eraser reaches. No menu, panel or tool takes it off.
 
-**The tip** is an oval: `blob_brush_size` (10 pt at first), `blob_brush_angle` (0°) and `blob_brush_roundness` (100 %). It is a ring of 16 points; with rx = size/2 and ry = size·roundness/200, point i is for φ = 22.5°·i
-
-(cx + rx·cos φ·cos α − ry·sin φ·sin α, cy + rx·cos φ·sin α + ry·sin φ·cos α), α the angle, positive clockwise on the screen.
+**The tip** is an oval: `blob_brush_size` (10 pt at first), `blob_brush_angle` (0°) and `blob_brush_roundness` (100 %). Half its length is rx = size/2, half its width ry = size·roundness/200, and it is turned by the angle, positive clockwise on the screen. A tip with rx or ry under 0.005 pt covers nothing: nothing is painted or erased. Nor is anything by a stroke that reaches farther than an operation does (BOOLEAN.md: a million points from the origin; with a roundness under 3 %, somewhat less far).
 
 The brush chosen in the Brushes panel changes nothing here, whatever the YAML says.
 
-**The sweep.** g = half the smaller of size and size·roundness/100, but at least 0.5 pt.
-1. The press gives the first point. A move gives one only if it is at least g from the last one kept. The release always gives one.
-2. When painting, the line through these points is smoothed, as told next. When erasing it stays as it is.
-3. Along the line, places are taken at 0, g, 2g, 3g … of its length, running on across the corners, and its last point if the last place is not exactly there.
-4. The rings at these places are united (BOOLEAN.md, *The arithmetic on polygons*, which holds for the whole of this tool): the first with the second, the third with the fourth and so on, one left over at the end going on as it is; then these areas again in pairs, until one is left. So most unions are of small areas, and a long stroke does not hold the app. A click gives one ring: with one place, the ring's own points in their order.
+**The sweep** is the area that the tip covers on its way along the line: every point that lies in the tip at some place of the line.
+1. The press gives the first point. A move gives one only if it is at least g from the last one kept, g being half the smaller of size and size·roundness/100, but at least 0.5 pt. The release always gives one. Points that repeat the one before are left out.
+2. When painting, the line through these points is smoothed, as told next. When erasing it is straight from point to point.
+3. The outline of the sweep is made of curves and straight sides. It lies nowhere further from the true one than 0.03 pt, and with a tip of ry under 1 pt than 0.03·ry; an arc round an end or a corner is made of curves of a quarter turn or less, as an ellipse is, which stray by 0.0003·rx.
 
-**Fidelity** (`blob_brush_fidelity`, 1 to 5, at first 3) says how much a painted drag is smoothed. Points that repeat the one before are left out. If three or more remain, they are fitted (*Curve fitting*) with the same e as the paintbrush's: 0.5 for 1, else 2.5·(f − 1). The line is then the first point and, for each curve, its 20 points at t = 1/20, 2/20 … 1. So the middle of the stroke strays from the pointer's way by at most √e: 0.7 pt at 1, 2.2 at 3, 3.2 at 5. The outline itself is not smoothed: the stroke keeps its width and a dot stays round.
+So a stroke has round ends and round outer corners, by the shape of the tip, and its width between them. Where it runs over itself the area is one, and what it runs round stays free: a hole. Where it turns more sharply than the tip is wide, the inner side has a corner.
+
+**The outline has few anchors.** They stand where an end or a corner begins and ends, and between, in equal parts, where it is more than a quarter turn; where the outline crosses itself; and along a curved side as many as the curves need to stay within that distance. A straight stretch has none between its ends, however many points the pointer gave. Where exactly the anchors of a curved side stand is free.
+
+**Fidelity** (`blob_brush_fidelity`, 1 to 5, at first 3) says how much a painted drag is smoothed. If three or more points remain, they are fitted (*Curve fitting*) with the same e as the paintbrush's: 0.5 for 1, else 2.5·(f − 1). One thing differs, as in Simplify (EDITING.md, *Fitting cubics to a stretch*): D counts as 0 when it is at most 10⁻¹²·c₀₀·c₁₁, for three points in one line have such a D, and dividing by it can throw the line far beyond its ends. The line is then these curves. So the middle of the stroke strays from the pointer's way by at most √e at the points: 0.7 pt at 1, 2.2 at 3, 3.2 at 5. The outline itself is not smoothed: the stroke keeps its width and a dot stays round.
 
 **Painting.** The new fill is `state.fill_color` with opacity 1, or none if that is null. While a mask is being edited whose subtree is a container, the sweep goes to the end of that subtree as a new path, and nothing is joined. Otherwise the sweep is joined with blobs that are there. Every direct child of every layer that is neither locked nor hidden is looked at, layer by layer, from the undermost up. A child joins if:
 - it is a `path` with `tool_origin` `blob_brush`;
 - it has a fill, and so has the new one, with the same colour (as `#rrggbb`) and the same opacity (to 10⁻⁹; so only opaque fills join);
 - with `blob_brush_merge_only_with_selection`, it has an entry of its own in the selection;
-- the area so far and the child's area have something in common (their intersection is not empty). The child's area is taken where it is seen, through its own transform and its layer's.
+- the area so far and the child's area have something in common, more than a touch (BOOLEAN.md, *How near is touching*). The child's area is taken by its own `fill_rule` and where it is seen, through its own transform and its layer's.
 
-The area then grows by the child, **and the next child is compared with the grown area**. But no child is looked at twice: a blob that only touches a later one is not joined. A child that is locked itself is not joined (not so yet: EDITING.md, *Locked elements*); whether it is hidden is not asked. Blobs in groups never join.
+The area then grows by the child, as Union does it (BOOLEAN.md) with the child as the lower operand, **and the next child is compared with the grown area**. But no child is looked at twice: a blob that only touches a later one is not joined. A child that is locked itself is not joined (not so yet: EDITING.md, *Locked elements*); whether it is hidden is not asked. Blobs in groups never join.
 
 | children joined | result |
 |---|---|
@@ -218,13 +219,15 @@ The area then grows by the child, **and the next child is compared with the grow
 | one | that element stays where it is with its id, stroke, transform and everything; only `d` is new (mapped back through its transform and its layer's), and `fill_rule` |
 | two or more | all go. A new path with a fresh id stands in the place of the lowest one, without a stroke or a transform. Opacity, mode, visibility, lock and mask are kept where all of them agree, else plain; the name, if all that have one agree |
 
-`d` is written with `M`, `L` … `Z` for each ring, `fill_rule` is `evenodd`. One step.
+`d` is written with `M`, then `L` and `C`, and `Z` for each ring, `fill_rule` is `evenodd`. One step.
+
+**What the stroke does not touch stays.** Every anchor and every side of a blob that lies outside the sweep keeps its place, and in the one that stays where it is, its numbers to the last digit. A side that the stroke crosses is cut there and is the same curve up to the cut. A stroke that lies all inside a blob leaves its outline as it was.
 
 **Keep Selected** (`blob_brush_keep_selected`, off at first): with it the new path, or the blob that grew or came of the joining, alone is selected afterwards. Without it the selection stays what it was, except that entries of joined elements that are gone fall away. When instances lose their original by the joining, jas says so at the end of the stroke, and they are selected (not so yet: LIVE.md, *What depends on what*).
 
-*Example.* A click at 50, 50 with the plain tip: `M 55 50 L 54.619398 51.913417 L 53.535534 53.535534 …`, sixteen points, clockwise on the screen.
+*Examples.* A click at 50, 50 with the plain tip is an ellipse of four curves: `M 55 50 C 55 52.761424 52.761424 55 50 55 C …`, its anchors 55,50 50,55 45,50 50,45, clockwise on the screen. A drag from 50, 50 to 100, 50 is a shape of six anchors: two straight sides from x = 50 to 100 at y = 45 and 55, and at each end a half circle of two curves.
 
-**Erasing.** Alt at the press makes the whole gesture an erasing one, whatever happens to Alt later. The sweep is taken away from every blob path that it meets, at any depth of groups, **of any colour**, also from hidden ones and in a hidden layer, but not from what is locked, itself or by what it stands in (not so yet: EDITING.md, *Locked elements*). It is taken away where the blob is seen: the area is mapped into the blob's own coordinates through the inverse of all its transforms, so the parts of `d` that it does not touch keep their numbers. A blob whose frame cannot be turned back is left alone. What is left stays one element with everything it had, however many rings it now has (`fill_rule` `evenodd`); with nothing left it is deleted. Paths that no blob brush made are untouched. If nothing is met, there is no step. The active layer does not matter. While a mask is being edited whose subtree is a container, all this holds for the blobs in that subtree, and those of the drawing are left alone.
+**Erasing.** Alt at the press makes the whole gesture an erasing one, whatever happens to Alt later. The sweep is taken away from every blob path that it meets, at any depth of groups, **of any colour**, also from hidden ones and in a hidden layer, but not from what is locked, itself or by what it stands in (not so yet: EDITING.md, *Locked elements*). It is taken away where the blob is seen, through all its transforms, as Subtract Front does it (BOOLEAN.md), and the parts of `d` that it does not touch keep their numbers. A blob that it only touches is not met. A blob whose frame cannot be turned back is left alone. What is left stays one element with everything it had, however many rings it now has (`fill_rule` `evenodd`); with nothing left it is deleted. Paths that no blob brush made are untouched. If nothing is met, there is no step. The active layer does not matter. While a mask is being edited whose subtree is a container, all this holds for the blobs in that subtree, and those of the drawing are left alone.
 
 Escape or another tool: nothing is painted or erased.
 
