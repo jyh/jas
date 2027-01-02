@@ -6089,7 +6089,8 @@ internal sealed unsafe class Canvas : IDisposable
         _report($"PANEL MENU RAN {runHead} outcome={(channel.Length == 0 ? "changed" : "unchanged")} "
               + $"changed-rows={changedRows} doc-changed={(docChanged ? "true" : "false")} "
               + $"channel={(channel.Length == 0 ? "(clear)" : channel)} {Tids()}");
-        return docChanged;
+        // Enter Isolation Mode fades the rest and leaves the document as it was.
+        return PanelWire.PanelEventRepaints(docChanged, channel);
     }
 
     /// <summary>
