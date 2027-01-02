@@ -734,6 +734,56 @@
     "expected_undo_steps": 1
   },
   {
+    "_doc": "The first rect lies from 99,99 to 189,159. Its lower right corner is pulled to 215,190, then the upper right one by 6 and 4: it does not catch on the place where it was itself, though that is nearer than 8.",
+    "name": "snap_partial_selection_twice",
+    "setup_svg": "snapping.svg",
+    "tool": "partial_selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 189,
+        "y": 159
+      },
+      {
+        "kind": "move",
+        "x": 200,
+        "y": 175,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 215,
+        "y": 190,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 215,
+        "y": 190
+      },
+      {
+        "kind": "press",
+        "x": 189,
+        "y": 99
+      },
+      {
+        "kind": "move",
+        "x": 195,
+        "y": 103,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 195,
+        "y": 103
+      }
+    ],
+    "expected_json": "snap_partial_selection_twice_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 2
+  },
+  {
     "_doc": "The first artboard lies from 0,0 to 180,150, the second from 120,0 to 300,150. A rect is drawn from the left edge of the second to the lower right corner of the first.",
     "name": "snap_draw_on_the_page",
     "setup_svg": "two_overlapping_artboards.svg",

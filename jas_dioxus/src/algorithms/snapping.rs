@@ -121,7 +121,7 @@ pub fn catch(around: &Around, moved: &Moved, way: Option<Way>, reach: f64) -> Op
             let far = dx.hypot(dy);
             let on_the_way = way.is_none_or(|Way { along: (ax, ay) }| {
                 let long = ax.hypot(ay);
-                long > SAME && (dx * ay - dy * ax).abs() / long <= ON && ((ax + dx) * ax + (ay + dy) * ay) > 0.0
+                long > SAME && (dx * ay - dy * ax).abs() / long <= ON && ((ax + dx) * ax + (ay + dy) * ay) > SAME
             });
             if far <= reach + SAME && on_the_way && best.is_none_or(|(least, _)| far <= least + SAME) {
                 best = Some((far, q));

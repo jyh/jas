@@ -38,12 +38,30 @@ struct View {
 
 /// The drawing after a drag through these places of the page, at 4 dots and more from each other.
 fn drag(doc: &Document, tool: &str, view: &View, way: &[Point], shift: bool, snapping: Option<Snapping>) -> Document {
-    let mut model = Model::new(doc.clone(), None);
+    let mut tool = build_gesture_tool(tool);
+    tool.activate(&mut Model::new(doc.clone(), None));
+    if snapping.is_some() {
+        // The same tool has just made the same drag, with the artboards elsewhere. What it saw
+        // then is of no use now.
+        let mut before = doc.clone();
+        before.artboards.iter_mut().for_each(|a| (a.x, a.y) = (a.x + 13.0, a.y + 11.0));
+        go(&mut tool, before, view, way, shift, snapping);
+    }
+    go(&mut tool, doc.clone(), view, way, shift, snapping)
+}
+
+fn go(
+    tool: &mut dyn CanvasTool,
+    doc: Document,
+    view: &View,
+    way: &[Point],
+    shift: bool,
+    snapping: Option<Snapping>,
+) -> Document {
+    let mut model = Model::new(doc, None);
     (model.zoom_level, model.view_offset_x, model.view_offset_y) = (view.zoom, 0.0, 0.0);
     (model.viewport_w, model.viewport_h) = (900.0, 700.0);
     model.snapping = snapping;
-    let mut tool = build_gesture_tool(tool);
-    tool.activate(&mut model);
     let on_screen = |p: &Point| (p.0 * view.zoom, p.1 * view.zoom);
     let (x, y) = on_screen(&way[0]);
     tool.on_press(&mut model, x, y, false, false);
@@ -53,7 +71,6 @@ fn drag(doc: &Document, tool: &str, view: &View, way: &[Point], shift: bool, sna
     }
     let (x, y) = on_screen(way.last().unwrap());
     tool.on_release(&mut model, x, y, shift, false);
-    tool.deactivate(&mut model);
     model.document().clone()
 }
 

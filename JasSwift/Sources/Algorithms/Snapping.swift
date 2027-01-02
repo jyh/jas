@@ -117,7 +117,7 @@ func snapCatch(_ around: SnapAround, _ moved: SnapMoved, way: BoxPoint?, reach: 
             let far = hypot(dx, dy)
             let onTheWay = way.map { a in
                 let long = hypot(a.x, a.y)
-                return long > same && abs(dx * a.y - dy * a.x) / long <= on && (a.x + dx) * a.x + (a.y + dy) * a.y > 0
+                return long > same && abs(dx * a.y - dy * a.x) / long <= on && (a.x + dx) * a.x + (a.y + dy) * a.y > same
             } ?? true
             if far <= reach + same, onTheWay, best.map({ far <= $0.far + same }) ?? true { best = (far, q) }
         }

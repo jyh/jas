@@ -85,8 +85,10 @@ impl Snap {
         }
     }
 
+    /// What was around is forgotten too: until the next drag anything may change.
     pub fn end(&mut self) {
         self.gesture = None;
+        self.known = None;
         self.marks.clear();
     }
 

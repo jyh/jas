@@ -60,8 +60,10 @@ struct SnapHost {
 
     mutating func handled(_ model: Model) { gesture?.generation = model.generation }
 
+    /// What was around is forgotten too: until the next drag anything may change.
     mutating func end() {
         gesture = nil
+        known = nil
         marks = []
     }
 

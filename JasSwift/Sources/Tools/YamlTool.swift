@@ -612,6 +612,7 @@ final class YamlTool: CanvasTool {
             ],
         ]
         dispatch("on_keydown", payload: payload, model: ctx.model)
+        if key == "Escape" { snap.end() }
         ctx.requestUpdate()
         return true
     }

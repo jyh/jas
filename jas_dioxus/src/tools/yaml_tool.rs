@@ -643,6 +643,9 @@ impl CanvasTool for YamlTool {
             },
         });
         self.dispatch("on_keydown", payload, model);
+        if key == "Escape" {
+            self.snap.end();
+        }
         true
     }
 
@@ -2877,6 +2880,27 @@ mod tests {
         let mut other = tool_of("lasso");
         other.on_move(&mut model, 5.0, 6.0, false, false, false);
         assert_eq!(other.move_to_repeat(false, false, on), None);
+    }
+
+    /// Every drag looks around anew: a second one of the same shape catches on
+    /// things where they are now. And Escape takes the pink lines away.
+    #[test]
+    fn the_second_drag_looks_around_anew() {
+        let (mut tool, mut model) = (tool_of("selection"), two_rects());
+        tool.activate(&mut model);
+        tool.on_press(&mut model, 320.0, 315.0, false, false);
+        tool.on_move(&mut model, 123.0, 515.0, false, false, true);
+        tool.on_release(&mut model, 123.0, 515.0, false, false);
+        assert_eq!(left(&model), 100.0);
+        Controller::set_selection(&mut model, vec![crate::document::document::ElementSelection::all(vec![0, 0])]);
+        crate::document::op_apply::op_apply(&mut model, &serde_json::json!({"op": "move_selection", "dx": 50.0, "dy": 0.0}));
+        tool.on_press(&mut model, 120.0, 515.0, false, false);
+        tool.on_move(&mut model, 173.0, 415.0, false, false, true);
+        assert_eq!(left(&model), 150.0);
+        assert!(!tool.snap.shown().is_empty());
+        tool.on_key_event(&mut model, "Escape", KeyMods::default());
+        assert!(tool.snap.shown().is_empty());
+        assert_eq!(left(&model), 100.0);
     }
 
     /// An arrow key in the middle of a drag moves the shape too; what the drag

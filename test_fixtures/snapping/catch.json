@@ -730,6 +730,28 @@
    "expected": null
   },
   {
+   "name": "nor onto a point there, though rounding leaves a rest of the way",
+   "things": [],
+   "points": [
+    [
+     1.4,
+     50
+    ]
+   ],
+   "moved": {
+    "point": [
+     6.699999999999999,
+     50
+    ]
+   },
+   "way": [
+    5.3,
+    0
+   ],
+   "reach": 8,
+   "expected": null
+  },
+  {
    "name": "a point that lies on the way, not a nearer one beside it",
    "things": [],
    "points": [

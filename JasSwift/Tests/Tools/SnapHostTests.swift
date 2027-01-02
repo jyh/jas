@@ -60,6 +60,24 @@ private func left(_ model: Model) -> Double { model.document.getElement([0, 1]).
     #expect(other.moveToRepeat(shift: false, alt: false, snapping: on) == nil)
 }
 
+/// Every drag looks around anew: a second one of the same shape catches on things
+/// where they are now. And Escape takes the pink lines away.
+@Test func theSecondDragLooksAroundAnew() throws {
+    let tool = try toolOf("selection"), (model, ctx) = twoRects()
+    tool.activate(ctx)
+    tool.onPress(ctx, x: 320, y: 315, shift: false, alt: false)
+    tool.onMove(ctx, x: 123, y: 515, shift: false, alt: false, dragging: true)
+    tool.onRelease(ctx, x: 123, y: 515, shift: false, alt: false)
+    #expect(left(model) == 100)
+    Controller(model: model).setSelection([.all([0, 0])])
+    opApply(model, Controller(model: model), ["op": "move_selection", "dx": 50.0, "dy": 0.0])
+    tool.onPress(ctx, x: 120, y: 515, shift: false, alt: false)
+    tool.onMove(ctx, x: 173, y: 415, shift: false, alt: false, dragging: true)
+    #expect(left(model) == 150 && !tool.snap.marks.isEmpty)
+    _ = tool.onKeyEvent(ctx, "Escape", KeyMods())
+    #expect(left(model) == 100 && tool.snap.marks.isEmpty)
+}
+
 @Test func somethingElseThatMovesTheShapeEndsTheCatching() throws {
     let tool = try toolOf("selection"), (model, ctx) = twoRects()
     tool.activate(ctx)
