@@ -1597,8 +1597,8 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Report($"RUSTFAIL LOGO {ex.GetType().Name}: {ex.Message}"); }
     }
 
-    private CanvasCursorHost? _canvasCursorHost;
-    private CanvasCursorHost? _hitShieldCursorHost;
+    private readonly CanvasCursorHost _canvasCursorHost;
+    private readonly CanvasCursorHost _hitShieldCursorHost;
 
     /// <summary>
     /// Row 528: wrap <c>Canvas</c> and <c>HitShield</c> in thin
@@ -1606,41 +1606,36 @@ public sealed partial class MainWindow : Window
     /// root grid so the shell can set <c>ProtectedCursor</c> for the active
     /// tool without changing layout or z-order.
     /// </summary>
-    private void InstallCanvasCursorHosts()
+    // ⛔ Asked of Root, never of `child.Parent`: in this window's constructor
+    // that still says null. Asked so, no host was ever made, no tool had its
+    // cursor, and the canvas pane's frame lay over the drawing.
+    private CanvasCursorHost WrapInCursorHost(FrameworkElement child)
     {
-        _canvasCursorHost = WrapInCursorHost(Canvas);
-        _hitShieldCursorHost = WrapInCursorHost(HitShield);
-    }
-
-    private static CanvasCursorHost? WrapInCursorHost(FrameworkElement child)
-    {
-        if (child.Parent is not Grid parent) { return null; }
-        var index = parent.Children.IndexOf(child);
-        if (index < 0) { return null; }
-        var row = Grid.GetRow(child);
-        var col = Grid.GetColumn(child);
+        var index = Root.Children.IndexOf(child);
+        if (index < 0) { throw new InvalidOperationException($"{child.Name} does not stand in the window's grid"); }
         var host = new CanvasCursorHost();
-        Grid.SetRow(host, row);
-        Grid.SetColumn(host, col);
-        parent.Children.RemoveAt(index);
+        Grid.SetRow(host, Grid.GetRow(child));
+        Grid.SetColumn(host, Grid.GetColumn(child));
+        Root.Children.RemoveAt(index);
         Grid.SetRow(child, 0);
         Grid.SetColumn(child, 0);
         host.Children.Add(child);
-        parent.Children.Insert(index, host);
+        Root.Children.Insert(index, host);
         return host;
     }
 
     private void OnCursorChanged(string cursor)
     {
-        _canvasCursorHost?.SetCursorName(cursor);
-        _hitShieldCursorHost?.SetCursorName(cursor);
+        _canvasCursorHost.SetCursorName(cursor);
+        _hitShieldCursorHost.SetCursorName(cursor);
     }
 
     public MainWindow()
     {
         InitializeComponent();
         PaintParts();
-        InstallCanvasCursorHosts();
+        _canvasCursorHost = WrapInCursorHost(Canvas);
+        _hitShieldCursorHost = WrapInCursorHost(HitShield);
         _dock = new PaneView(this, PaneHost, PaneScroll, PaneAvailW, PaneFirstPanelId);
         _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true, ownName: "Toolbar");
         _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0, ownName: "Document tabs");
