@@ -55,7 +55,7 @@ pub fn field_data_uri(h: f64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::interpreter::color_util::rgb_to_hsb;
 
@@ -68,7 +68,7 @@ mod tests {
     }
 
     /// The pixels of a BMP data URI, top row first, as (r, g, b), with its size.
-    fn decode(uri: &str) -> (usize, usize, Vec<Vec<(u8, u8, u8)>>) {
+    pub(crate) fn decode(uri: &str) -> (usize, usize, Vec<Vec<(u8, u8, u8)>>) {
         let b64 = uri.strip_prefix("data:image/bmp;base64,").expect("a BMP data URI");
         let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut bytes = Vec::new();

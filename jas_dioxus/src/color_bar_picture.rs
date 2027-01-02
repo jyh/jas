@@ -28,12 +28,12 @@ fn build() -> String {
 
 /// A `width` × `height` 24-bit BMP as a data URI, each pixel `pixel(u, v)` at
 /// its top-left corner normalized (`u = x / width`, `v = y / height`, from the
-/// top-left). Shared with [`crate::color_picker_picture`]. `width * 3` must be
-/// a multiple of 4, since rows carry no padding.
+/// top-left). Shared with [`crate::color_picker_picture`].
 pub(crate) fn bmp_data_uri(width: usize, height: usize, pixel: impl Fn(f64, f64) -> (u8, u8, u8)) -> String {
-    debug_assert_eq!(width * 3 % 4, 0, "BMP rows here carry no padding");
     // BMP: 54-byte header + W*H*3 pixel data
-    let pixel_data_size = width * 3 * height;
+    // A row of a BMP is a multiple of four bytes long.
+    let padding = (4 - width * 3 % 4) % 4;
+    let pixel_data_size = (width * 3 + padding) * height;
     let file_size = 54 + pixel_data_size;
 
     let mut bmp = Vec::with_capacity(file_size);
@@ -58,6 +58,7 @@ pub(crate) fn bmp_data_uri(width: usize, height: usize, pixel: impl Fn(f64, f64)
             // BMP pixel order is BGR
             bmp.extend_from_slice(&[b, g, r]);
         }
+        bmp.extend_from_slice(&[0u8; 3][..padding]);
     }
 
     format!("data:image/bmp;base64,{}", base64(&bmp))

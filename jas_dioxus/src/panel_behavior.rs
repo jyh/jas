@@ -1132,7 +1132,7 @@ fn run_widget_behavior_in(
         let value = widget_commit::parse_commit_with_ctx(node, text, Some(scope)).ok_or_else(|| Refusal::new("BadValue", ev.widget.clone()))?;
         return run_batch(panel_id, &bind_write(node, spec, panel_id), value_event(ev, value), scope, store, model, actions, dialogs, host);
     }
-    if INPUT_KINDS.contains(&kind) && COMMIT_EVENTS.contains(&ev.event.as_str()) {
+    if (INPUT_KINDS.contains(&kind) || kind == "page_preview") && COMMIT_EVENTS.contains(&ev.event.as_str()) {
         return commit_value(panel_id, spec, node, ev, scope, store, model, actions, dialogs,
                             host);
     }
@@ -1177,6 +1177,9 @@ fn run_widget_behavior_in(
             }
         }
         event
+    } else if let ("drag_end", Some(place @ Value::Number(_))) = (ev.event.as_str(), &ev.value) {
+        // Rows that are let go: `event.value` is how many rows stand above the place.
+        value_event(ev, place.clone())
     } else {
         ev.modifiers.clone()
     };

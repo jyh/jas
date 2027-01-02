@@ -24,7 +24,7 @@ type ToolSlot = Option<(usize, Box<dyn crate::tools::tool::CanvasTool>)>;
 const OWN_PANEL_KEYS: &[(&str, &[&str])] = &[
     ("layers_panel_content", &["layers_panel_selection", "collapsed_paths", "renaming_element",
                                "solo_path", "solo_saved"]),
-    ("artboards_panel_content", &["artboards_panel_selection", "panel_selection_anchor", "renaming_artboard"]),
+    ("artboards_panel_content", &["artboards_panel_selection", "panel_selection_anchor", "renaming_artboard", "renaming_on_canvas"]),
     ("align_panel_content", &["key_object_path"]),
 ];
 

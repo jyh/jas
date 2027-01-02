@@ -933,12 +933,13 @@ public sealed partial class MainWindow
                     // web's `render_placeholder` draws it, `[summary]`, with its
                     // `bind.checked` highlight, `bind.disabled` dim and declared
                     // click (ApplyLeafValues). Generic: no widget id is read.
-                    // A `page_preview` (Print's picture of the page) is one too until
-                    // the engine sends its picture.
                     case "placeholder":
-                    case "page_preview":
                         placeholders++;
                         el = BuildPlaceholder(leaf);
+                        break;
+
+                    case "page_preview":
+                        el = new PagePreview(leaf.Id, leaf.Literal("summary") ?? "", _paneInkBrush, _paneMutedBrush, sheet => SendPane(leaf.Id, "commit", sheet, leaf.Path));
                         break;
 
                     // A `spacer` is layout-only flex: the plan already gave it
@@ -2339,6 +2340,7 @@ public sealed partial class MainWindow
             // plan order rather than keeping its last z (jas's #768 review).
             else { el.ClearValue(Microsoft.UI.Xaml.Controls.Canvas.ZIndexProperty); }
             if (el is IPictureTile pictured) { ShowPicture(pictured, leaf); }
+            if (el is PagePreview page) { page.Show(PageWire.Read(leaf.Shown), leaf.Shown("picture"), _w.Report); }
             // Finding 13, step 4: a picker surface whose picture moved (the field
             // at a new hue, or none off H mode) is redrawn in place, with no rebuild.
             if (el is ColorBarSurface surface && surface.Tag is ColorBarState grip && grip.Picture != leaf.Shown("picture"))
@@ -2366,6 +2368,8 @@ public sealed partial class MainWindow
 
                 case GradientSliderSurface slider when leaf.Type == "gradient_slider":
                     DrawGradientSlider(slider, leaf);
+                    // No shape has this gradient yet (WIDGET_EVENTS.md).
+                    slider.Surface.Opacity = leaf.Value("bind.pale") == "true" ? 0.5 : 1;
                     break;
 
                 case SwatchTile tile when leaf.Type == "gradient_tile":
@@ -2570,8 +2574,9 @@ public sealed partial class MainWindow
                 // `BuildToggle` makes.
                 case ToggleButton toggle:
                     off = off || !PanelWire.Addressable(leaf.Id, leaf.Path);
-                    toggle.Tag = on;
-                    toggle.IsChecked = on;
+                    // Neither on nor off, with a dash: what it tells of differs.
+                    toggle.Tag = leaf.Shown("differs") == "true" ? null : on;
+                    toggle.IsChecked = toggle.Tag as bool?;
                     toggle.IsEnabled = !off;
                     toggle.Opacity = pale;
                     break;
@@ -2990,7 +2995,7 @@ public sealed partial class MainWindow
             var id = leaf.Id;
             box.Click += (_, _) =>
             {
-                box.IsChecked = box.Tag is true;
+                box.IsChecked = box.Tag as bool?;
                 SendPane(id, "click", null, leaf.Path);
             };
             return box;
@@ -3184,16 +3189,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
-                using (var writer = new Windows.Storage.Streams.DataWriter(stream))
-                {
-                    writer.WriteBytes(picture);
-                    await writer.StoreAsync();
-                    writer.DetachStream();
-                }
-                stream.Seek(0);
-                var source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
-                await source.SetSourceAsync(stream);
+                var source = await PagePreview.Decoded(picture);
                 if (build != _paneBuild) { return; }
                 // A newer picture (the field at a new hue) replaced this one while
                 // it loaded: drop it, so the last plan's picture is the one drawn.
