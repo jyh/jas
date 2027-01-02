@@ -794,7 +794,7 @@ public struct ContentView: View {
             return ["workspace": wsFacts]
         }
         let store = model.stateStore
-        let abPanel = store.getPanelState("artboards")
+        let abPanel = store.artboardsPanelState()
         let abSel = (abPanel["artboards_panel_selection"] as? [Any])?
             .compactMap { $0 as? String } ?? []
         let activeDoc = buildActiveDocumentView(

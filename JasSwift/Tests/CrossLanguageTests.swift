@@ -1809,6 +1809,7 @@ private func preservationPinReport(
 // P2 — artboard reorder / field setters (5 verbs).
 @Test func operationArtboardSetFieldBatch() throws { try runOperationFixture("artboard_set_field_batch.json") }
 @Test func operationArtboardReorder() throws { try runOperationFixture("artboard_reorder.json") }
+@Test func operationArtboardRearrange() throws { try runOperationFixture("artboard_rearrange.json") }
 @Test func operationArtboardDelete() throws { try runOperationFixture("artboard_delete.json") }
 
 // P3 — artboard create / duplicate (value-in-op ids).

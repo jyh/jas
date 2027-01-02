@@ -32,6 +32,7 @@ EXPECTED_PER_DOCUMENT_KEYS: frozenset[str] = frozenset({
     "panels/artboards_panel_content/state/artboards_panel_selection",
     "panels/artboards_panel_content/state/panel_selection_anchor",
     "panels/artboards_panel_content/state/renaming_artboard",
+    "panels/artboards_panel_content/state/renaming_on_canvas",
 })
 
 

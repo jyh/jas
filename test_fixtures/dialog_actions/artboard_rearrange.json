@@ -1,0 +1,104 @@
+[
+  {
+    "name": "rearrange_dialog_opens_with_the_square_root",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "note": "The least whole number whose square is not less than 4.",
+    "actions": [
+      {
+        "action": "rearrange_artboards",
+        "params": {}
+      }
+    ],
+    "expected_dialog": {
+      "id": "rearrange_artboards",
+      "state": {
+        "layout": "grid_by_row",
+        "columns": 2,
+        "direction": "ltr",
+        "spacing": 20,
+        "artwork": true
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "rearrange_dialog_ok_lays_them_out",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "note": "One row, from right to left, 10 apart: 0; -250; -380; -450.",
+    "actions": [
+      {
+        "action": "rearrange_artboards",
+        "params": {}
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ra_layout"
+          },
+          "event": "commit",
+          "value": "row"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ra_direction"
+          },
+          "event": "commit",
+          "value": "rtl"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ra_spacing"
+          },
+          "event": "commit",
+          "value": "10"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ra_ok"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_json": "rearrange_dialog_ok_lays_them_out_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "rearrange_dialog_cancel_leaves_them",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "actions": [
+      {
+        "action": "rearrange_artboards",
+        "params": {}
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ra_direction"
+          },
+          "event": "commit",
+          "value": "rtl"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ra_cancel"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  }
+]

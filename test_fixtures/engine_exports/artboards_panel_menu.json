@@ -73,7 +73,7 @@
   {
     "action": "rearrange_artboards",
     "checked": null,
-    "enabled": false,
+    "enabled": true,
     "id": null,
     "index": 9,
     "kind": "item",
@@ -84,16 +84,29 @@
     "kind": "separator"
   },
   {
-    "action": "reset_artboards_panel",
-    "checked": null,
+    "action": "toggle_artboard_move_artwork",
+    "checked": true,
     "enabled": true,
     "id": null,
     "index": 11,
     "kind": "item",
-    "label": "Reset Panel"
+    "label": "Move Artwork with Artboard"
   },
   {
     "index": 12,
+    "kind": "separator"
+  },
+  {
+    "action": "reset_artboards_panel",
+    "checked": null,
+    "enabled": true,
+    "id": null,
+    "index": 13,
+    "kind": "item",
+    "label": "Reset Panel"
+  },
+  {
+    "index": 14,
     "kind": "separator"
   },
   {
@@ -101,7 +114,7 @@
     "checked": null,
     "enabled": true,
     "id": null,
-    "index": 13,
+    "index": 15,
     "kind": "item",
     "label": "Close Artboards"
   }

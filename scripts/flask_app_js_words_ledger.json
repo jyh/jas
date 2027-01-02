@@ -37,6 +37,7 @@
     "distribute_vertical_spacing",
     "doc.apply_concept_operation",
     "doc.clone_at",
+    "doc.convert_to_artboards",
     "doc.create_artboard",
     "doc.create_layer",
     "doc.delete_artboard_by_id",

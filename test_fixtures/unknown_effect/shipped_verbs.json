@@ -18,13 +18,15 @@
     "swift_layout_native": "the Mac's interpreter and its tables hold no pane or dock layout. The Mac does a panel menu's close_panel natively, by command name (each panel's dispatch, through layoutApply); named layouts, the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children have no Swift implementation (git grep of each quoted verb in JasSwift/Sources, row 381)",
     "swift_appearance_unbuilt": "the Mac has no appearance (theme) store: git grep finds neither quoted verb in JasSwift/Sources (row 381)",
     "engine_layout_door": "the engine runs the `layout: {op: ...}` verbs on the layout its door lends (layout_apply), and close_panel only for a panel menu's item, on the panel that door names (EngineHost::for_panel_menu, row 205); the census drives the action door with no panel, where close_panel has no target and is refused by name. Named layouts (save, load, delete, revert, reset_layout), the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children (create_child, remove_child) have no engine arm: the shell holds them (row 385)",
-    "engine_appearance_unbuilt": "the engine holds no appearance (theme): no arm in panel_behavior or the shared runner (row 385)"
+    "engine_appearance_unbuilt": "the engine holds no appearance (theme): no arm in panel_behavior or the shared runner (row 385)",
+    "reference_painted_box_unbuilt": "the reference does not reckon where an element is painted with its stroke (Convert to Artboards makes an artboard of just that box, ARTBOARDS_PRINT.md); the two apps do, and hold each other to the same boxes"
   },
   "not_run": {
     "reference": {
       "close_panel": "host_layout",
       "create_child": "host_layout",
       "delete_layout": "host_layout",
+      "doc.convert_to_artboards": "reference_painted_box_unbuilt",
       "doc.outline_stroke": "reference_outline_unbuilt",
       "geometry.export_pdf": "host_file",
       "layout": "host_layout",
@@ -110,6 +112,7 @@
       "distribute_vertical_spacing": "swift_platform_table",
       "doc.apply_concept_operation": "swift_platform_table",
       "doc.clone_at": "swift_platform_table",
+      "doc.convert_to_artboards": "swift_platform_table",
       "doc.create_artboard": "swift_platform_table",
       "doc.create_layer": "swift_platform_table",
       "doc.delete_artboard_by_id": "swift_platform_table",
@@ -127,10 +130,10 @@
       "doc.new_symbol": "swift_platform_table",
       "doc.op": "swift_platform_table",
       "doc.outline_stroke": "swift_platform_table",
+      "doc.paragraph_dialog.preview": "swift_platform_table",
       "doc.paste": "swift_platform_table",
       "doc.place_concept_instance": "swift_platform_table",
       "doc.place_instance": "swift_platform_table",
-      "doc.paragraph_dialog.preview": "swift_platform_table",
       "doc.preview.clear": "swift_platform_table",
       "doc.preview.restore": "swift_platform_table",
       "doc.promote_to_concept": "swift_platform_table",
@@ -276,6 +279,7 @@
       "op_id": "param.op_id"
     },
     "doc.clone_at": "p",
+    "doc.convert_to_artboards": {},
     "doc.create_artboard": {
       "width": "active_document.current_artboard.width",
       "height": "active_document.current_artboard.height",

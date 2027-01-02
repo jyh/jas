@@ -1,0 +1,264 @@
+[
+  {
+    "name": "rearrange_grid_by_row",
+    "_doc": "Sizes 120 by 60, 240 by 60, 120 by 90 and 60 by 60: they come to 0,0; 140,0; 0,80; 140,80, each element that lies wholly on one goes along, in a group and in a turned layer too; what lies between them stays.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": 20
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_grid_by_row_expected.json"
+  },
+  {
+    "name": "rearrange_grid_by_column",
+    "_doc": "By columns the list goes down first: 0,0; 0,110; 260,0; 260,110.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_column",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": 20
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_grid_by_column_expected.json"
+  },
+  {
+    "name": "rearrange_right_to_left",
+    "_doc": "The second column stands to the left of the first: -260,0 and -260,80.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": "rtl",
+            "spacing": 20
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_right_to_left_expected.json"
+  },
+  {
+    "name": "rearrange_in_one_row",
+    "_doc": "The columns do not count: 0, 140, 400, 540 across.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "row",
+            "columns": 3,
+            "direction": "ltr",
+            "spacing": 20
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_in_one_row_expected.json"
+  },
+  {
+    "name": "rearrange_in_one_column",
+    "_doc": "0, 80, 160, 270 down.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "column",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": 20.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_in_one_column_expected.json"
+  },
+  {
+    "name": "rearrange_leaves_the_artwork",
+    "_doc": "Without the artwork only the artboards move.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": 20,
+            "artwork": false
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_leaves_the_artwork_expected.json"
+  },
+  {
+    "name": "rearrange_more_columns_than_artboards",
+    "_doc": "Nine columns are a single row; by columns they leave five empty.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 9,
+            "direction": "ltr",
+            "spacing": 20
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_column",
+            "columns": 9.0,
+            "direction": "ltr",
+            "spacing": 20
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_more_columns_than_artboards_expected.json"
+  },
+  {
+    "name": "rearrange_where_they_stand_changes_nothing",
+    "_doc": "The second time they stand there already.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": 20
+          }
+        ]
+      },
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": 20
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_where_they_stand_changes_nothing_expected.json"
+  },
+  {
+    "name": "rearrange_refuses_what_it_cannot_read",
+    "_doc": "A layout that is none, no whole number of columns, a gap below nothing; nothing moves.",
+    "setup_svg": "four_artboards_with_artwork.svg",
+    "txns": [
+      {
+        "name": "rearrange_artboards",
+        "ops": [
+          {
+            "op": "rearrange_artboards",
+            "layout": "spiral",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": 20,
+            "expected_error": "BadParamType"
+          },
+          {
+            "op": "rearrange_artboards",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": 20,
+            "expected_error": "MissingParam"
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 0,
+            "direction": "ltr",
+            "spacing": 20,
+            "expected_error": "BadParamType"
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 1.5,
+            "direction": "ltr",
+            "spacing": 20,
+            "expected_error": "BadParamType"
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "direction": "ltr",
+            "spacing": 20,
+            "expected_error": "MissingParam"
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": "ltr",
+            "spacing": -1,
+            "expected_error": "BadParamType"
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": "ltr",
+            "expected_error": "MissingParam"
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": "up",
+            "spacing": 20,
+            "expected_error": "BadParamType"
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": 5,
+            "spacing": 20,
+            "expected_error": "BadParamType"
+          }
+        ]
+      }
+    ],
+    "expected_json": "rearrange_refuses_what_it_cannot_read_expected.json"
+  }
+]

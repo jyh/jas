@@ -1296,7 +1296,13 @@
           "artboards_panel_selection_ids": [
             "ab-1"
           ],
-          "artboards_count": 2
+          "artboards_count": 2,
+          "deletable_empty_artboard_ids": [
+            "ab-2"
+          ]
+        },
+        "state": {
+          "artboard_move_artwork": true
         }
       }
     },
@@ -1378,13 +1384,23 @@
         ],
         "action": "rearrange_artboards",
         "label": "Rearrange...",
-        "enabled": false,
+        "enabled": true,
         "checked": null
       },
       {
         "path": [
           0,
           11
+        ],
+        "action": "toggle_artboard_move_artwork",
+        "label": "Move Artwork with Artboard",
+        "enabled": true,
+        "checked": true
+      },
+      {
+        "path": [
+          0,
+          13
         ],
         "action": "reset_artboards_panel",
         "label": "Reset Panel",
@@ -1394,7 +1410,7 @@
       {
         "path": [
           0,
-          13
+          15
         ],
         "action": "close_panel",
         "label": "Close Artboards",
@@ -1415,7 +1431,11 @@
             "ab-1",
             "ab-2"
           ],
-          "artboards_count": 2
+          "artboards_count": 2,
+          "deletable_empty_artboard_ids": []
+        },
+        "state": {
+          "artboard_move_artwork": false
         }
       }
     },
@@ -1467,7 +1487,7 @@
         ],
         "action": "delete_empty_artboards",
         "label": "Delete Empty Artboards",
-        "enabled": true,
+        "enabled": false,
         "checked": null
       },
       {
@@ -1497,13 +1517,23 @@
         ],
         "action": "rearrange_artboards",
         "label": "Rearrange...",
-        "enabled": false,
+        "enabled": true,
         "checked": null
       },
       {
         "path": [
           0,
           11
+        ],
+        "action": "toggle_artboard_move_artwork",
+        "label": "Move Artwork with Artboard",
+        "enabled": true,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          13
         ],
         "action": "reset_artboards_panel",
         "label": "Reset Panel",
@@ -1513,7 +1543,7 @@
       {
         "path": [
           0,
-          13
+          15
         ],
         "action": "close_panel",
         "label": "Close Artboards",

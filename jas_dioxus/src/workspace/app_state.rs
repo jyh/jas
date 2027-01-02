@@ -137,6 +137,8 @@ pub(crate) struct TabPanelView {
     pub(crate) layers_context_menu: Option<(f64, f64, Vec<usize>)>,
     /// Id of the artboard currently being renamed inline, or None.
     pub(crate) artboards_renaming: Option<String>,
+    /// Id of the artboard whose name is being changed in a field on the canvas.
+    pub(crate) artboards_renaming_on_canvas: Option<String>,
     /// The Layers solo's soloed row (`panel.solo_path`), as the YAML wrote it;
     /// None reads as null. An eye's second Option-click on it restores
     /// `layers_solo_saved` (actions.yaml `solo_element_visibility`).
@@ -350,6 +352,8 @@ pub(crate) struct AppState {
     pub(crate) layers_drag_target: Option<(Vec<usize>, crate::document::layers_drop::Landing)>,
     /// Row the layers-panel press started on (set on mousedown).
     pub(crate) layers_drag_source: Option<Vec<usize>>,
+    /// The drag of a row in another panel's list (the Artboards panel).
+    pub(crate) row_drag: Option<crate::interpreter::row_drag::RowDrag>,
     /// Layers panel search query (case-insensitive name filter).
     pub(crate) layers_search_query: String,
     /// Isolation mode stack. Each entry is the path of a container that
@@ -771,6 +775,7 @@ impl AppState {
             swatches_panel: SwatchesPanelState::default(),
             layers_drag_target: None,
             layers_drag_source: None,
+            row_drag: None,
             layers_search_query: String::new(),
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
@@ -1105,6 +1110,11 @@ impl AppState {
     /// The artboard being renamed inline in the ACTIVE document, by id.
     pub(crate) fn artboards_renaming(&self) -> Option<String> {
         self.tabs.get(self.active_tab)?.panel_view.artboards_renaming.clone()
+    }
+
+    /// The artboard whose name is being changed on the canvas of the ACTIVE document.
+    pub(crate) fn artboards_renaming_on_canvas(&self) -> Option<String> {
+        self.tabs.get(self.active_tab)?.panel_view.artboards_renaming_on_canvas.clone()
     }
 
     /// The ACTIVE document's panel display state, to change (`None` with no

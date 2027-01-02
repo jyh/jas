@@ -150,6 +150,11 @@ VERB_TABLE = {
         "journals": "always", "op": "move_artboards_down",
         "evidence": ["artboard_effects.rs `\"doc.move_artboards_up\" | \"doc.move_artboards_down\" =>`", "op_apply.rs `\"move_artboards_down\" =>`"],
     },
+    "doc.convert_to_artboards": {
+        # One create_artboard and one delete_at for each element converted.
+        "journals": "always", "op": "create_artboard",
+        "evidence": ["artboard_effects.rs `fn convert`", "op_apply.rs `\"create_artboard\" =>`", "op_apply.rs `\"delete_at\" =>`"],
+    },
     "doc.delete_at": {
         "journals": "always", "op": "delete_at",
         "evidence": ["layer_doc_effects.rs `\"doc.delete_at\" =>`", "op_apply.rs `\"delete_at\" =>`"],

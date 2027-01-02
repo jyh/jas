@@ -554,6 +554,25 @@ def apply_move_artboards(model: Model, ids: list[str], down: bool) -> bool:
     return True
 
 
+def apply_move_artboards_to(model: Model, ids: list[str], index: int) -> bool:
+    """Move the artboards ``ids``, in the order they stand in, to the place before
+    the artboard at ``index`` of the list as it is; the list's length is the end
+    (ARTBOARDS.md, Reordering). An id that names none is passed over. ``False``
+    when nothing moves or ``index`` is no place. Mirrors the Rust
+    ``move_artboards_to``."""
+    import dataclasses
+    abs_ = model.document.artboards
+    if not 0 <= index <= len(abs_):
+        return False
+    moved = (tuple(a for a in abs_[:index] if a.id not in ids)
+             + tuple(a for a in abs_ if a.id in ids)
+             + tuple(a for a in abs_[index:] if a.id not in ids))
+    if [a.id for a in moved] == [a.id for a in abs_]:
+        return False
+    model.document = dataclasses.replace(model.document, artboards=moved)
+    return True
+
+
 def apply_create_artboard(model: Model, id: str, fields: Any) -> None:
     """Append a new artboard with the GIVEN (already-minted) ``id``, applying the
     RESOLVED ``fields`` overrides. ``id`` is taken VERBATIM — no minting, no
@@ -2842,6 +2861,31 @@ def op_apply(model: Model, op: dict) -> None:
         if not apply_move_artboards(model, ids, down=True):
             return
         targets = ids
+    elif name == "move_artboards_to":
+        # The Artboards panel's drop. A missing index is skipped.
+        ids, index = str_list_field(op, "ids"), op.get("index")
+        if not isinstance(index, int) or isinstance(index, bool) or not apply_move_artboards_to(model, ids, index):
+            return
+        targets = ids
+    elif name == "rearrange_artboards":
+        # The OK of the dialog Rearrange All Artboards. A bad field is skipped.
+        from document.artboard_artwork import rearranged, with_artboards_moved
+        def number(key, least):
+            v = op.get(key)
+            return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= least else None
+        columns, spacing, direction = number("columns", 1), number("spacing", 0), op.get("direction", "ltr")
+        if columns is None or columns != int(columns) or spacing is None or direction not in ("ltr", "rtl"):
+            return
+        boards = model.document.artboards
+        places = rearranged(boards, op.get("layout"), int(columns), direction == "rtl", spacing)
+        if places is None:
+            return
+        way = lambda a, b: 0.0 if abs(b - a) < 1e-9 else b - a
+        by = {a.id: (way(a.x, x), way(a.y, y)) for a, (x, y) in zip(boards, places)}
+        if all(d == (0.0, 0.0) for d in by.values()):
+            return
+        targets = [a.id for a in boards]
+        model.document = with_artboards_moved(model.document, by, op.get("artwork") is not False)
     elif name == "create_artboard":
         # P3 VALUE-IN-OP: read the already-minted id VERBATIM (never mint).
         ab_id = str_field(op, "id")

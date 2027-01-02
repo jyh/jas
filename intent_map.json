@@ -56,6 +56,14 @@
         "doc.set_artboard_options_field"
       ]
     },
+    "artboards_nav_down": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "artboards_nav_up": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "artboards_panel_select": {
       "class": "ui-state",
       "doc_verbs": []
@@ -206,8 +214,10 @@
       ]
     },
     "convert_to_artboards": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.convert_to_artboards"
+      ]
     },
     "copy": {
       "class": "ui-state",
@@ -598,6 +608,12 @@
         "doc.move_artboards_up"
       ]
     },
+    "move_artboards_to": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
+    },
     "new_artboard": {
       "class": "journaling",
       "doc_verbs": [
@@ -804,6 +820,12 @@
     "rearrange_artboards": {
       "class": "ui-state",
       "doc_verbs": []
+    },
+    "rearrange_artboards_confirm": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "redefine_symbol": {
       "class": "journaling",
@@ -1258,6 +1280,10 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "toggle_artboard_move_artwork": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "toggle_artboard_orientation": {
       "class": "ui-state",
       "doc_verbs": []
@@ -1431,11 +1457,12 @@
   },
   "generated_from": "workspace/workspace.json",
   "generator": "scripts/gen_intent_map.py",
-  "scope_note": "ACTION seam (dispatch_action) ONLY. 51 doc.* effect verbs -- including every DRAWING verb -- are reachable only from tool/panel/dialog YAML and are NOT in this map. An AI tool schema derived from this map alone would omit drawing entirely. See INTENT_MAP.md.",
+  "scope_note": "ACTION seam (dispatch_action) ONLY. 52 doc.* effect verbs -- including every DRAWING verb -- are reachable only from tool/panel/dialog YAML and are NOT in this map. An AI tool schema derived from this map alone would omit drawing entirely. See INTENT_MAP.md.",
   "summary": {
     "action_seam_doc_verbs": [
       "doc.apply_concept_operation",
       "doc.clone_at",
+      "doc.convert_to_artboards",
       "doc.create_artboard",
       "doc.create_layer",
       "doc.delete_artboard_by_id",
@@ -1492,11 +1519,11 @@
     ],
     "by_class": {
       "doc-direct": 5,
-      "journaling": 76,
+      "journaling": 79,
       "native-intercept": 1,
       "preview": 5,
       "tool-lifecycle": 1,
-      "ui-state": 188,
+      "ui-state": 190,
       "view": 7
     },
     "doc_verbs_outside_action_seam": [
@@ -1513,6 +1540,7 @@
       "doc.artboard.move_commit",
       "doc.artboard.probe_hit",
       "doc.artboard.probe_hover",
+      "doc.artboard.rename_on_canvas",
       "doc.artboard.resize_apply",
       "doc.artboard.resize_commit",
       "doc.blob_brush.commit_erasing",
@@ -1552,14 +1580,15 @@
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 76,
+    "journaling_actions": 79,
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 282,
+    "total_actions": 287,
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",
+        "doc.convert_to_artboards",
         "doc.copy_selection",
         "doc.create_artboard",
         "doc.delete_artboard_by_id",

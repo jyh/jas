@@ -6201,6 +6201,7 @@ mod tests {
         "dialog_actions/paragraph_dialogs.json",
         "dialog_actions/brush_options.json",
         "dialog_actions/artboard_options.json",
+        "dialog_actions/artboard_rearrange.json",
         "dialog_actions/document_setup.json",
         "dialog_actions/print.json",
         "dialog_actions/panel_menu_actions.json",
@@ -12477,32 +12478,6 @@ mod tests {
         let (_r, err) = pick(e, "click", "path");
         assert_eq!(err, refusal("WrongEvent", "lp_filter_button"));
         assert_eq!(filter(e), serde_json::json!([]), "no refusal wrote anything");
-        unsafe { jas_engine_free(e) };
-    }
-
-    /// **D6/D7.** A log-only action is a stub for work a platform supplies, and
-    /// it is refused as one, by the shared batch runner both doors use. Its
-    /// example was `sym_new` until W2b-17 hosted the Symbols verbs, then the
-    /// Brushes library button until STATUS-jas row 8 wired it to `open_menu`.
-    /// No ENABLED widget dispatches a log-only action since (Rearrange's is
-    /// `disabled: true` and reads `Disabled`), so the stub is driven through
-    /// the panel-menu door: Artboards ▸ Convert to Artboards, its index read
-    /// from the bundle.
-    #[test]
-    fn a_log_only_panel_action_is_refused_by_name() {
-        use crate::panel_behavior::test_fixture::misaligned;
-        let _counters = crate::ffi_instr::test_lock::lock();
-        let ws = Workspace::load().expect("workspace");
-        let menu = ws.panel_menu("artboards_panel_content");
-        let at = menu.iter().position(|m| m.get("action").and_then(|a| a.as_str()) == Some("convert_to_artboards"))
-            .expect("the Artboards menu carries Convert to Artboards");
-        let logged = ws.actions().get("convert_to_artboards").and_then(|a| a["effects"][0]["log"].as_str())
-            .expect("convert_to_artboards is still a log-only stub; pick another")
-            .to_string();
-        let e = engine_with(misaligned(&[0]));
-        let (reply, err) = dispatch(e, &format!(r#"{{"panel":"artboards_panel_content","menu_index":{at}}}"#));
-        assert_eq!(reply, "");
-        assert_eq!(err, refusal("PlatformEffect", &format!("Logged:{logged}")));
         unsafe { jas_engine_free(e) };
     }
 

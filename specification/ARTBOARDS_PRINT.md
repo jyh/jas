@@ -40,6 +40,8 @@ They read their parameters as OP_LOG.md says. The `id` of `create_artboard` and 
 
 **`move_artboards_up`** and **`move_artboards_down`** `ids`. Up means one place nearer to the beginning of the list. Up goes through the list from the second to the last, and each named artboard changes places with the one before it, unless that one is named too. Down goes from the last but one to the first and looks at the one after. So a block of neighbours moves as one, and at the end of the list stays. Of 1 2 3 4 5 with 1, 3 and 5 named, up gives 1 3 2 5 4. Never refused: unknown ids, no ids, nothing that can move all do nothing.
 
+**`move_artboards_to`** `ids`, `index`. The named artboards go together, in the order of the list and not in that of `ids`, to one place. `index` counts the list as it is: so many artboards stand above the place, 0 at the top, all of them at the end. Of 1 2 3 4 5 with 5 and 1 named, 3 gives 2 3 1 5 4. An id that is not there is passed over, and a place beside its own block moves nothing. An `index` greater than the number of artboards is refused (`MissingTarget`), and so is one that is missing or no whole number from 0 up. The panel's drag uses it (PANELS.md).
+
 **`set_artboard_field`** `id`, `field`, `value`. Checked in this order: the three are there and `id` and `field` are texts; there is such an artboard (`MissingTarget`); `field` is one of the table, without `id`, and `value` has its type (`BadParamType`). The first artboard with the id is changed.
 
 **`set_artboard_options_field`** `field`, `value`. One of the two options and a flag; anything else is `BadParamType`.
@@ -63,8 +65,10 @@ They read their parameters as OP_LOG.md says. The `id` of `create_artboard` and 
 | `new_artboard` | always | an artboard of the size of the current one, with the next name; 20 to the right of and 20 below the current one when something is selected in the panel, else at 0,0. All other fields are plain. Without any artboard: 612 by 792 at 0,0 |
 | `duplicate_artboards` | something is selected | each selected one copied with the artwork on it, 20 right and 20 down of its original, with the next free name; the copies go to the end of the list in the order in which the originals were selected. The originals stay selected |
 | `delete_artboards` | at least one is selected, and not all | the selected ones go; the panel's selection is empty afterwards |
-| `delete_empty_artboards` | | see below |
-| `move_artboard_up`, `move_artboard_down` | something is selected | as the operations |
+| `delete_empty_artboards` | there is one that can go | see below |
+| `move_artboard_up`, `move_artboard_down` | a selected one can move that way | as the operations |
+| `convert_to_artboards` | an element is selected on the canvas | see below |
+| `rearrange_artboards` | there are two or more | opens the dialog Rearrange All Artboards, see below |
 | `confirm_artboard_rename` | while renaming | writes the typed name, see below |
 
 That the last one cannot be deleted is held by the menu item and the button, which are greyed out. The keys of the panel are in PANELS.md, *The Artboards panel*, and APP.md, *Keys on the page*.
@@ -77,13 +81,32 @@ That the last one cannot be deleted is held by the menu item and the button, whi
 
 **Deleting empty artboards.** An artboard is empty when no direct child of any layer overlaps it. The child's box is its geometric box, without the stroke, on the page, that is under its own transform and its layer's. Boxes that only touch do not overlap: with an artboard from 0 to 200, a rectangle that begins at 200 leaves it empty. If all are empty the first of the list stays. Afterwards the panel's selection is empty. When nothing can be deleted there is no undo step.
 
-Rearranging artboards and turning elements into artboards stand greyed out in the menu and do nothing.
+**Converting elements to artboards.** Each element of the selection becomes an artboard that covers exactly its painted box on the page, strokes and transforms included, not rounded; the element itself is deleted. An element inside another selected one goes with that one. Passed over, and left selected, are layers, what is locked, itself or by what it stands in, and what has no width or no height. The new artboards go to the end of the list from the undermost element up; each has the next free name `Artboard N`, all else plain. They are then the ones selected in the panel, the first being the anchor. It is one undo step, and none when nothing could be converted.
+
+*Example.* A rect at 10, 20 of 100 by 50 with a stroke of 4, and over it an ellipse from 200, 200 to 260, 240 without one, in a document with one artboard. They become Artboard 2 at 8, 18 of 104 by 54 and Artboard 3 at 200, 200 of 60 by 40.
+
+**Rearranging all artboards.** The dialog lays them out anew in the order of the list. The first stays where it is.
+
+| field | |
+|---|---|
+| Layout (`layout`) | Grid by Row (`grid_by_row`, at the start), Grid by Column (`grid_by_column`), Arrange by Row (`row`): all in one row, Arrange by Column (`column`): all in one column |
+| Columns (`columns`) | a whole number from 1; at the start the least whole number whose square is not less than the number of artboards. Greyed out in the last two layouts |
+| Direction (`direction`) | Left to Right (`ltr`, at the start) or Right to Left (`rtl`) |
+| Spacing (`spacing`) | the gap between columns and between rows, in points, not less than 0; 20 at the start |
+| Move Artwork with Artboard (`artwork`) | on at the start |
+
+- By rows, place i of the list (from 0) is in column i mod c and row ⌊i/c⌋, with c columns. By columns there are r = ⌈n/c⌉ rows, and it is in column ⌊i/r⌋ and row i mod r; the last columns may then stay empty.
+- A column is as wide as its widest artboard, a row as high as its highest. Each artboard stands at the top left of its cell. From right to left each column stands to the left of the one before it.
+- With the artwork, an element that lies wholly on exactly one artboard goes as far as that one. Which elements these are is asked before anything moves, as for a drag of the Artboard tool (TOOLS.md, *Dragging*), groups, masks and locked elements likewise.
+- OK is one operation, `rearrange_artboards {layout, columns, direction, spacing, artwork}`, and one undo step; none when every artboard already stands there. Cancel leaves all as it was. The values are not kept for the next time.
+
+*Example.* Four artboards of 100 by 50, 200 by 50, 100 by 80 and 50 by 50, the first at 0, 0; Grid by Row, 2 columns, spacing 20. They come to 0, 0; 120, 0; 0, 70; 120, 70. From right to left the second stands at −220, 0 and the fourth at −220, 70.
 
 ## The Artboard Options dialog
 
 It opens for one artboard and works on copies; only OK writes. OK is one undo step for all fields together, none when nothing has changed.
 
-- **Preset** always opens as Custom, whatever the size. Picking one sets width and height; Custom changes nothing. Typing a size afterwards leaves the picked name standing.
+- **Preset** is told by width and height, whatever changed them: 612 by 792 is Letter, and a typed 1000 by 1000 becomes Square. A difference under 0.01 does not count, for a file keeps four decimals of a pixel. Every other size is Custom, a preset turned on its side too. Picking a preset sets width and height; picking Custom changes nothing.
 
 | preset | size | preset | size |
 |---|---|---|---|
@@ -94,7 +117,7 @@ It opens for one artboard and works on copies; only OK writes. OK is one undo st
 | `a3` | 841.89 × 1190.55 | `custom` | |
 | `hd1080` | 1920 × 1080 | | |
 
-- **Width and height** are at least 1: a smaller number becomes 1.
+- **Width and height** are at least 1: a smaller number becomes 1. **The reference point stays in its place,** whether a size is typed, comes from the chain or from a preset: the stored x grows by the point's part of (old width − new width), y likewise. *Example.* 612 by 792 at 0,0 with the plain `center`: a typed width of 500 moves the artboard to 56,0, and the centre stays at 306,396. With `bottom_right` it goes to 112,0, with `top_left` it stays at 0,0.
 - **The chain** is off whenever the dialog opens. Switching it on keeps the ratio width / height of that moment. While it is on, a typed width sets the height to width / ratio, a typed height the width to height · ratio. A preset does not ask the chain, nor does it change the ratio. With 225 by 150 the ratio is 1.5, and a typed width of 100 gives a height of 66.666667.
 - **X and Y** are shown for the reference point, one of nine (`top_left` to `bottom_right`; plain `center`), which the panel remembers: shown X is x plus 0, half the width or the width, shown Y is y plus 0, half the height or the height. What is typed is converted back. An artboard at 300,0 of 225 by 150 shows 412.5 and 75 for `center`.
 - **Orientation** shows portrait when height ≥ width. Pressing the other one exchanges width and height and turns the rectangle about the reference point: x grows by the point's part of (width − height) before the exchange, y by its part of (height − width). Pressing the one that is shown does nothing.

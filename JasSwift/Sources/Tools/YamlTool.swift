@@ -238,6 +238,8 @@ let bridgedStateKeys: [String] = [
     // The stroke Weight, which the Paintbrush paints with when its brush has
     // no size of its own. The host lays the live Weight over the default.
     "stroke_width",
+    // Whether the Artboard tool takes the elements along.
+    "artboard_move_artwork",
     // The Eyedropper's options (state.eyedropper_*). `eyedropper_cache` is
     // NOT here: the tool writes it itself.
     "eyedropper_fill",

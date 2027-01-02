@@ -1030,6 +1030,42 @@
       "expected": null
     },
     {
+      "name": "artboards_up_alone_selects",
+      "panel": "artboards_panel_content",
+      "chord": {
+        "key": "ArrowUp"
+      },
+      "ctx": {
+        "panel": {},
+        "active_document": {
+          "artboards_panel_selection_ids": [],
+          "artboards_count": 2
+        }
+      },
+      "expected": {
+        "action": "artboards_nav_up",
+        "params": {}
+      }
+    },
+    {
+      "name": "artboards_down_alone_selects",
+      "panel": "artboards_panel_content",
+      "chord": {
+        "key": "ArrowDown"
+      },
+      "ctx": {
+        "panel": {},
+        "active_document": {
+          "artboards_panel_selection_ids": [],
+          "artboards_count": 2
+        }
+      },
+      "expected": {
+        "action": "artboards_nav_down",
+        "params": {}
+      }
+    },
+    {
       "name": "a_panel_with_no_rows_resolves_to_nothing",
       "panel": "color_panel_content",
       "chord": {

@@ -668,6 +668,7 @@ mod tests {
             swatches_panel: crate::workspace::app_state::SwatchesPanelState::default(),
             layers_drag_target: None,
             layers_drag_source: None,
+            row_drag: None,
             layers_search_query: String::new(),
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,
