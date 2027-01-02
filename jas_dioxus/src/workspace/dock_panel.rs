@@ -1768,7 +1768,7 @@ mod dock_drop_overlay_tests {
     /// control was right. Twins of Swift's row 133 arms, case for case.
     #[test]
     fn a_group_dropped_at_a_slot_lands_at_the_bar() {
-        use super::group_slot_drop_index;
+        use crate::workspace::layout_apply::group_slot_drop_index;
         use crate::workspace::workspace::{DockId, GroupAddr, WorkspaceLayout};
         let order = |l: &WorkspaceLayout| l.anchored[0].1.groups.iter().map(|g| g.panels.clone()).collect::<Vec<_>>();
         let moved = |from: usize, slot: usize| {
