@@ -194,6 +194,40 @@ def _walk(
         )
 
 
+def ids_shown_by(doc: "Document", elem: "Element") -> set[str]:
+    """Every id that ``elem`` shows or reads, directly or through what those
+    ids name: the targets of the live references in it (masks and operands
+    too), theirs, and so on. A master whose id is in here cannot be made of
+    ``elem``: it would contain itself. Nor can a master that has one of them
+    in it (:func:`ids_within`). Mirrors the Rust ``ids_shown_by``."""
+    from geometry.live import DocResolver
+
+    def edges_of(e) -> list[str]:
+        out: dict[str, list[str]] = {}
+        _walk(e, set(), out)
+        return [target for targets in out.values() for target in targets]
+
+    resolver = DocResolver(doc)
+    found: set[str] = set()
+    todo = edges_of(elem)
+    while todo:
+        ref = todo.pop()
+        if ref not in found:
+            found.add(ref)
+            shown = resolver.resolve(ref)
+            if shown is not None:
+                todo.extend(edges_of(shown))
+    return found
+
+
+def ids_within(elem: "Element") -> set[str]:
+    """The ids in ``elem``, its own too, that a reference can name. Mirrors
+    the Rust ``ids_within``."""
+    ids: set[str] = set()
+    _walk(elem, ids, {})
+    return ids
+
+
 def dependency_index(doc: "Document") -> DependencyIndex:
     """Build the :class:`DependencyIndex` for ``doc``. A pure, allocation-only
     function; no document state is mutated. See the module docs for the locked

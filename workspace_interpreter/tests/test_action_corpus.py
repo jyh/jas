@@ -125,6 +125,7 @@ ACTION_FIXTURES = [
     "stroke_actions.json",
     "stroke_profile_actions.json",
     "symbol_delete_actions.json",
+    "symbols_panel_actions.json",
     "toggle_all_layers_lock.json",
     "toggle_all_layers_lock_all_locked.json",
     "toggle_all_layers_outline.json",

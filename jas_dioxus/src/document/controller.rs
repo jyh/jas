@@ -544,6 +544,21 @@ impl Controller {
         model.edit_document(new_doc);
     }
 
+    /// Duplicate Symbol: a copy of the master `master_id` right after it in
+    /// `doc.symbols` (SYMBOLS.md §7), under the carried `new_id` and `name`
+    /// (`None` for none), with no other id in it ([`clear_ids`], per the
+    /// duplication rule). No-op when no master carries `master_id`.
+    pub fn duplicate_symbol(model: &mut Model, master_id: &str, new_id: &str, name: Option<&str>) {
+        let mut doc = model.document().clone();
+        let Some(idx) = doc.symbols.iter().position(|m| m.common().id.as_deref() == Some(master_id)) else { return };
+        let mut copy = doc.symbols[idx].clone();
+        crate::geometry::element::clear_ids(&mut copy);
+        let own = copy.common_mut();
+        (own.id, own.name) = (Some(new_id.to_string()), name.filter(|n| !n.is_empty()).map(str::to_string));
+        doc.symbols.insert(idx + 1, copy);
+        model.edit_document(doc);
+    }
+
     /// Delete Symbol: remove the master whose `common.id == master_id` from
     /// `doc.symbols` (SYMBOLS.md §7). No-op when no master carries that id.
     /// The instances (`ReferenceElem`s targeting `master_id`) are left

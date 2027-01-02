@@ -201,6 +201,8 @@ public func buildActiveDocumentView(
             "hidden_layers_orphan_count": 0,
             // No document: no masters to count.
             "symbol_usage": [String: Any](),
+            "redefinable_symbols": [String](),
+            "selected_instances": 0,
             "has_selection": false,
             "selection_count": 0,
             "element_selection": [] as [Any],
@@ -367,12 +369,7 @@ public func buildActiveDocumentView(
     let depIndex = DependencyIndex.build(m.document)
     let symbolsView: [[String: Any]] = m.document.symbols.enumerated().map { (i, master) in
         let id = master.id ?? ""
-        let name: String
-        if let n = master.name, !n.isEmpty {
-            name = n
-        } else {
-            name = "Symbol \(i + 1)"
-        }
+        let name = SymbolsPanel.label(i, master)
         let usageCount = depIndex.rdeps[id]?.count ?? 0
         return [
             "id": id,
@@ -432,6 +429,8 @@ public func buildActiveDocumentView(
         // Every master's live instance count (`runtime_contexts.yaml`);
         // `delete_symbol_action` asks before it empties an instance.
         "symbol_usage": symbolUsage(m.document),
+        "redefinable_symbols": SymbolsPanel.redefinableSymbols(m.document),
+        "selected_instances": SymbolsPanel.selectedInstances(m.document).count,
         "element_selection": elementSelection,
         // The per-document recent colours, the one writable document list
         // (`runtime_contexts.yaml`), which Color and Swatches both read.

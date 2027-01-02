@@ -7,7 +7,7 @@
 ## Scope -- read this first
 
 **This map covers the ACTION seam (`dispatch_action`) ONLY**: the
-278 actions in the workspace bundle's `actions` map, plus the
+281 actions in the workspace bundle's `actions` map, plus the
 bundle's declared `native_intercepts`. It is the machine enumeration
 of which actions journal through `op_apply` (the enumeration
 OP_LOG.md's actions.yaml<->op_apply unification prose refers to).
@@ -38,18 +38,18 @@ verb list is in `intent_map.json` under
 | class | actions |
 |---|---|
 | `doc-direct` | 5 |
-| `journaling` | 72 |
+| `journaling` | 75 |
 | `native-intercept` | 1 |
 | `preview` | 5 |
 | `tool-lifecycle` | 1 |
 | `ui-state` | 188 |
 | `view` | 7 |
-| **total** | **279** |
+| **total** | **282** |
 
-(The bundle's `actions` map has 278 entries; `native-intercept` entries
+(The bundle's `actions` map has 281 entries; `native-intercept` entries
 come additively from `native_intercepts`.)
 
-## Journaling actions (72)
+## Journaling actions (75)
 
 | action | doc.* verbs reached |
 |---|---|
@@ -71,10 +71,12 @@ come additively from `native_intercepts`.)
 | `delete_selection` | `doc.op` |
 | `delete_symbol_action` | `doc.delete_symbol` |
 | `delete_symbol_orphan_confirm_ok` | `doc.delete_symbol` |
+| `detach_instances` | `doc.detach_instances` |
 | `disable_opacity_mask` | `doc.op` |
 | `document_setup_confirm` | `doc.set_document_setup_field` |
 | `duplicate_artboards` | `doc.duplicate_artboard` |
 | `duplicate_layer_selection` | `doc.clone_at`, `doc.insert_after` |
+| `duplicate_symbol` | `doc.duplicate_symbol` |
 | `flatten_artwork` | `doc.unpack_group_at` |
 | `group` | `doc.op` |
 | `hide_selection` | `doc.op` |
@@ -104,6 +106,7 @@ come additively from `native_intercepts`.)
 | `print_dialog_done` | `doc.set_advanced_field`, `doc.set_color_management_field`, `doc.set_graphics_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_output_ink_field`, `doc.set_print_preferences_field` |
 | `print_dialog_print` | `doc.set_advanced_field`, `doc.set_color_management_field`, `doc.set_graphics_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_output_ink_field`, `doc.set_print_preferences_field` |
 | `promote_to_concept` | `doc.promote_to_concept` |
+| `redefine_symbol` | `doc.redefine_symbol` |
 | `release_opacity_mask` | `doc.op` |
 | `remove_brush_from_selection` | `doc.set_attr_on_selection`, `doc.snapshot` |
 | `rotate_options_confirm` | `doc.preview.clear`, `doc.preview.restore`, `doc.rotate.apply` (`doc.rotate.apply` journal:true) |
@@ -236,7 +239,9 @@ none carries a line number, so a moved arm needs no regeneration.
 | `doc.delete_selection` | always | `delete_selection` | no (tool YAML only) | effects.rs `"doc.delete_selection" =>`; op_apply.rs `"delete_selection" =>` |
 | `doc.delete_symbol` | always | `delete_symbol` | yes | effects.rs `"doc.delete_symbol" =>`; op_apply.rs `"delete_symbol" =>` |
 | `doc.demote_to_solid` | always | `demote_to_solid` | yes | effects.rs `"doc.demote_to_solid" =>`; op_apply.rs `"demote_to_solid" =>` |
+| `doc.detach_instances` | always | `detach` | yes | effects.rs `"doc.detach_instances" =>`; op_apply.rs `"detach" =>` |
 | `doc.duplicate_artboard` | always | `duplicate_artboard` | yes | artboard_effects.rs `"doc.duplicate_artboard" =>`; op_apply.rs `"duplicate_artboard" =>` |
+| `doc.duplicate_symbol` | always | `duplicate_symbol` | yes | effects.rs `"doc.duplicate_symbol" =>`; op_apply.rs `"duplicate_symbol" =>` |
 | `doc.insert_after` | always | `insert_after` | yes | layer_doc_effects.rs `"doc.insert_after" =>`; op_apply.rs `"insert_after" =>` |
 | `doc.insert_at` | always | `insert_at` | yes | layer_doc_effects.rs `"doc.insert_at" =>`; op_apply.rs `"insert_at" =>` |
 | `doc.make_instance` | always | `create_reference + move_selection` | yes | effects.rs `"doc.make_instance" =>`; op_apply.rs `"create_reference" =>` |
@@ -249,6 +254,7 @@ none carries a line number, so a moved arm needs no regeneration.
 | `doc.place_instance` | always | `place_instance` | yes | effects.rs `"doc.place_instance" =>`; op_apply.rs `"place_instance" =>` |
 | `doc.promote_to_concept` | always | `promote_to_concept` | yes | effects.rs `"doc.promote_to_concept" =>`; op_apply.rs `"promote_to_concept" =>` |
 | `doc.promote_to_gradient` | always | `promote_to_gradient` | yes | effects.rs `"doc.promote_to_gradient" =>`; op_apply.rs `"promote_to_gradient" =>` |
+| `doc.redefine_symbol` | always | `redefine` | yes | effects.rs `"doc.redefine_symbol" \| "doc.duplicate_symbol" =>`; op_apply.rs `"redefine" =>` |
 | `doc.select_in_rect` | always (selection-only / non-undoable: op_apply records it only into an ALREADY-OPEN transaction and never opens one (op_apply.rs:1329-1336), so a bare marquee stays journal-neutral) | `select_rect` | no (tool YAML only) | effects.rs `"doc.select_in_rect" =>`; op_apply.rs `"select_rect" =>` |
 | `doc.set_advanced_field` | always | `set_advanced_field` | yes | effects.rs `("doc.set_advanced_field", "set_advanced_field")`; op_apply.rs `v if PRINT_CONFIG_VERBS.contains(&v) =>` |
 | `doc.set_artboard_field` | always | `set_artboard_field` | yes | artboard_effects.rs `"doc.set_artboard_field" =>`; op_apply.rs `"set_artboard_field" =>` |

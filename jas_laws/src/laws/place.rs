@@ -1,12 +1,16 @@
 //! *place*: what only gets another place in the tree stays where it is on the page.
 
 use crate::deed;
-use crate::drawing::{Path, a_container_has_instances, path_of_id, paths};
+use crate::drawing::{Path, a_container_has_instances, has_tame_transforms, path_of_id, paths};
 use crate::found::Found;
 use crate::on_page::{first_change, leaves};
 use crate::random::Random;
+use jas_dioxus::document::dependency_index::{ids_shown_by, ids_within};
+use jas_dioxus::document::evaluated_bounds::element_evaluated_bbox;
 use jas_dioxus::document::document::{Document, ElementSelection};
-use jas_dioxus::geometry::element::Element;
+use jas_dioxus::geometry::element::{Element, for_each_part};
+use jas_dioxus::geometry::live::LiveVariant;
+use jas_dioxus::interpreter::symbols_host::{detach_instances_ops, redefinable_symbols, redefine_symbol_ops};
 use serde_json::{Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -77,5 +81,82 @@ pub fn check_moves(doc: &Document, choice: u64, found: &mut Found) {
         }
         let after = deed::after(&before, std::slice::from_ref(&op));
         check(&op, &before, &after, found);
+    }
+}
+
+/// Whether a part of `elem` has no place: a path or a text on one without any
+/// command, a polygon without points. Its box is one point, the origin, which
+/// cannot be moved with the rest.
+fn has_a_part_nowhere(elem: &Element) -> bool {
+    let mut found = false;
+    for_each_part(elem, &mut |e| found |= match e {
+        Element::TextPath(t) => t.d.is_empty(),
+        Element::Path(p) => p.d.is_empty(),
+        Element::Polyline(p) => p.points.is_empty(),
+        Element::Polygon(p) => p.points.is_empty(),
+        _ => false,
+    });
+    found
+}
+
+/// Whether `elem` shows a part of itself. A recorded shape beside its input goes
+/// with that and by itself, and a ring shows as much as the reader has patience for.
+fn shows_itself(doc: &Document, elem: &Element) -> bool {
+    !ids_within(elem).is_disjoint(&ids_shown_by(doc, elem))
+}
+
+/// The law asked of the Symbols panel (PANELS.md): what becomes a symbol again
+/// looks the same in its place, and so does an instance that is detached.
+/// `choice` says which element and which symbol.
+pub fn check_symbols(doc: &Document, choice: u64, found: &mut Found) {
+    let (mut shapes, mut instances): (Vec<Path>, Vec<Path>) = (vec![], vec![]);
+    for p in paths(doc) {
+        match doc.get_element(&p) {
+            Some(Element::Live(LiveVariant::Reference(_))) => instances.push(p),
+            Some(Element::Layer(_)) | None => {}
+            Some(e) if has_a_part_nowhere(e) || shows_itself(doc, e) => {}
+            // What a transform in it flattens does not move with the rest.
+            Some(e) => shapes.extend(has_tame_transforms(e).then_some(p)),
+        }
+    }
+    let mut random = Random::new(choice);
+    let mut doc = doc.clone();
+    if !shapes.is_empty() && !doc.symbols.is_empty() {
+        let p = random.of(&shapes).clone();
+        doc.selection = vec![ElementSelection::all(p.clone())];
+        let symbols = redefinable_symbols(&doc);
+        if !symbols.is_empty() {
+            let ops = redefine_symbol_ops(&doc, random.of::<String>(&symbols));
+            // What takes the place of a master far out is drawn there, and out there
+            // a compound shape shows nothing (BOOLEAN.md, a million points).
+            let far = ops.iter().any(|op| ["dx", "dy"].iter().any(|d| op[*d].as_f64().is_some_and(|v| v.abs() > 1e5)));
+            let after = deed::after(&doc, &ops);
+            // A moved shape has other numbers than a moved instance of it, and
+            // the box of a turned one may be larger when it is measured through
+            // an instance. The middle of the box is the same either way.
+            // One without extent, as a polygon without points, lies nowhere.
+            let boxes = (element_evaluated_bbox(&doc, &p), element_evaluated_bbox(&after, &p));
+            if let (Some(was), Some(is)) = boxes
+                && !far
+                && (was.2 > 0.0 || was.3 > 0.0)
+            {
+                found.asked(LAW);
+                let size = [was.0, was.1, was.2, was.3].iter().fold(1.0, |m: f64, v| m.max(v.abs()));
+                let pairs = [(was.0 + was.2 / 2.0, is.0 + is.2 / 2.0), (was.1 + was.3 / 2.0, is.1 + is.3 / 2.0)];
+                if pairs.iter().any(|(a, b)| (a - b).abs() > 1e-6 * size) {
+                    found.add(LAW, "redefine_symbol: the element lies elsewhere", format!("{was:?} -> {is:?}"));
+                }
+            }
+        }
+    }
+    doc.selection = instances.into_iter().map(ElementSelection::all).collect();
+    let ops = detach_instances_ops(&doc);
+    if !ops.is_empty() {
+        let after = deed::after(&doc, &ops);
+        let (Some(was), Some(is)) = (leaves(&doc, true), leaves(&after, true)) else { return };
+        found.asked(LAW);
+        if let Some((what, detail)) = first_change(&was, &is, true) {
+            found.add(LAW, format!("detach_instances: {what}"), detail);
+        }
     }
 }

@@ -192,7 +192,7 @@
     },
     {
       "name": "blob_paint_into_one_blob_is_1to1",
-      "doc": "§3.1 Theseus + T1's RING TERM, driven through the production blob-brush gesture rather than op_apply (the commit arms have no op verb at all). The sweep overlaps blob_left only, so the commit takes the 1-match arm: the element survives with its id, and the ONLY keys that may differ are `d` and `fill_rule` — the latter because the union RE-DERIVED the rings, which is exactly what T1's third closure says such an edit speaks to. blob_right, r_bystander and the container lyr_blob are bystanders. `must_change` names both keys, which is what makes this vector SEPARATE the ring term rather than merely tolerate it: `subject_fields_only` is blind to anything listed in `speaks_to`, so without the claim an arm that carried the source's rule would stay green here (measured: it does).",
+      "doc": "§3.1 Theseus + T1's RING TERM, driven through the production blob-brush gesture rather than op_apply (the commit arms have no op verb at all). The sweep overlaps blob_left only, and reaches out of it over its lower side (a stroke inside a blob leaves its `d` as it is), so the commit takes the 1-match arm: the element survives with its id, and the ONLY keys that may differ are `d` and `fill_rule` — the latter because the union RE-DERIVED the rings, which is exactly what T1's third closure says such an edit speaks to. blob_right, r_bystander and the container lyr_blob are bystanders. `must_change` names both keys, which is what makes this vector SEPARATE the ring term rather than merely tolerate it: `subject_fields_only` is blind to anything listed in `speaks_to`, so without the claim an arm that carried the source's rule would stay green here (measured: it does).",
       "setup_svg": "preservation_blob_attrs.svg",
       "cardinality": "one_to_one",
       "subject_ids": [
@@ -218,24 +218,24 @@
         {
           "kind": "press",
           "x": 5.0,
-          "y": 37.5
+          "y": 42.5
         },
         {
           "kind": "move",
           "x": 15.0,
-          "y": 37.5,
+          "y": 42.5,
           "dragging": true
         },
         {
           "kind": "move",
           "x": 25.0,
-          "y": 37.5,
+          "y": 42.5,
           "dragging": true
         },
         {
           "kind": "release",
           "x": 25.0,
-          "y": 37.5
+          "y": 42.5
         }
       ],
       "expected_violations": {

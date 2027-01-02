@@ -471,9 +471,9 @@ func dispatchPanelAction(
     case "set_active_color", "set_active_color_none":
         LayersPanel.dispatchYamlAction(name, model: model, params: params)
         return
-    case "place_instance", "new_symbol":
+    case "place_instance", "new_symbol", "redefine_symbol", "duplicate_symbol", "detach_instances":
         // Their YAML says what they do (`doc.place_instance`,
-        // `doc.new_symbol`), through the dispatcher that holds the `doc.*`
+        // `doc.new_symbol`, ...), through the dispatcher that holds the `doc.*`
         // handlers.
         LayersPanel.dispatchYamlAction(name, model: model)
         return

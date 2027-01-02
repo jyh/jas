@@ -227,6 +227,25 @@ VERB_TABLE = {
         "journals": "always", "op": "delete_symbol",
         "evidence": ["effects.rs `\"doc.delete_symbol\" =>`", "op_apply.rs `\"delete_symbol\" =>`"],
     },
+    "doc.redefine_symbol": {
+        # Redefine Symbol: the master's name on the selected element, the move
+        # onto the master's middle, `redefine`, and the move back
+        # (symbols_host::redefine_symbol_ops), each through op_apply.
+        "journals": "always", "op": "redefine",
+        "evidence": ["effects.rs `\"doc.redefine_symbol\" | \"doc.duplicate_symbol\" =>`", "op_apply.rs `\"redefine\" =>`"],
+    },
+    "doc.duplicate_symbol": {
+        # Duplicate Symbol: one value-in-op op whose id the effect mints first;
+        # its `as:` value is the copy (symbols_host::run_duplicate_symbol).
+        "journals": "always", "op": "duplicate_symbol",
+        "evidence": ["effects.rs `\"doc.duplicate_symbol\" =>`", "op_apply.rs `\"duplicate_symbol\" =>`"],
+    },
+    "doc.detach_instances": {
+        # Detach Instance: `detach` of each selected instance, and its id given
+        # back with `assign_id` (symbols_host::detach_instances_ops).
+        "journals": "always", "op": "detach",
+        "evidence": ["effects.rs `\"doc.detach_instances\" =>`", "op_apply.rs `\"detach\" =>`"],
+    },
     "doc.apply_concept_operation": {
         # A Concepts-panel operation button: one op carrying the operation's
         # `set:` resolved over the selected instance's params

@@ -1302,6 +1302,29 @@ icons:
       <line x1="12" y1="8" x2="12" y2="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
       <path d="M10,12 L12,14 L14,12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 
+  # Redefine Symbol: the symbol diamond, filled, with an arrow into it from
+  # the lower right: the selected drawing becomes the symbol.
+  symbol_redefine:
+    viewbox: "0 0 16 16"
+    svg: >
+      <path d="M6,2 L10,6 L6,10 L2,6 Z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <line x1="14.5" y1="14.5" x2="10" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M10,13 L10,10 L13,10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  # Duplicate Symbol: two symbol diamonds, one behind the other.
+  symbol_duplicate:
+    viewbox: "0 0 16 16"
+    svg: >
+      <path d="M6,2 L10,6 L6,10 L2,6 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M10,14 L14,10 L11.5,7.5 M10,14 L7.5,11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  # Detach Instance: the symbol diamond with a stroke through it.
+  symbol_detach:
+    viewbox: "0 0 16 16"
+    svg: >
+      <path d="M8,3 L13,8 L8,13 L3,8 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <line x1="2.5" y1="13.5" x2="13.5" y2="2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+
   # Artboard options: three vertical dots ("more") — opens the
   # Artboard Options dialog from a row.
   artboard_options:

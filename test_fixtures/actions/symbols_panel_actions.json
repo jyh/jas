@@ -1,0 +1,288 @@
+[
+  {
+    "name": "redefine_symbol_from_a_named_element",
+    "_doc": "The element becomes the master Star, moved so that its middle lies on the old one's; the instance in its place keeps its id, which another reference names, and is moved back.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m1"
+        }
+      },
+      {
+        "action": "redefine_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "redefine_symbol_from_a_named_element_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "redefine_symbol_inside_a_scaled_group",
+    "_doc": "The move is measured in the group the element stands in. Without an id the instance gets a new one.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [
+      [
+        0,
+        3,
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m1"
+        }
+      },
+      {
+        "action": "redefine_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "redefine_symbol_inside_a_scaled_group_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "redefine_symbol_from_a_flattened_element_moves_nothing",
+    "_doc": "Its transform has no inverse: it could be moved along its line only, so it is not moved.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [
+      [
+        0,
+        6
+      ]
+    ],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m1"
+        }
+      },
+      {
+        "action": "redefine_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "redefine_symbol_from_a_flattened_element_moves_nothing_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "redefine_symbol_without_a_name_keeps_none",
+    "_doc": "The symbol had no name, so the element's own goes.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m2"
+        }
+      },
+      {
+        "action": "redefine_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "redefine_symbol_without_a_name_keeps_none_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "redefine_symbol_from_what_shows_it_does_nothing",
+    "_doc": "An instance of the other master, in which Star stands: Star would contain itself.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [
+      [
+        0,
+        4
+      ]
+    ],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m1"
+        }
+      },
+      {
+        "action": "redefine_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "redefine_symbol_from_what_shows_it_does_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "name": "redefine_symbol_from_what_shows_a_part_of_it_does_nothing",
+    "_doc": "An instance of the rectangle inside Star: it would go with the old Star.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [
+      [
+        0,
+        7
+      ]
+    ],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m1"
+        }
+      },
+      {
+        "action": "redefine_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "redefine_symbol_from_what_shows_a_part_of_it_does_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "name": "redefine_symbol_from_two_elements_does_nothing",
+    "_doc": "It takes one element.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m2"
+        }
+      },
+      {
+        "action": "redefine_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "redefine_symbol_from_two_elements_does_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "name": "duplicate_symbol_then_place_it",
+    "_doc": "The copy stands after Star under a new id, its parts without ids, and is the panel's master: the new instance is the copy's.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m1"
+        }
+      },
+      {
+        "action": "duplicate_symbol",
+        "params": {}
+      },
+      {
+        "action": "place_instance",
+        "params": {}
+      }
+    ],
+    "expected_json": "duplicate_symbol_then_place_it_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "duplicate_symbol_without_a_name",
+    "_doc": "It is called what the panel calls it, and copy.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "m2"
+        }
+      },
+      {
+        "action": "duplicate_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "duplicate_symbol_without_a_name_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "duplicate_symbol_that_is_gone_does_nothing",
+    "_doc": "An id that names no master.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [],
+    "actions": [
+      {
+        "action": "symbols_panel_select",
+        "params": {
+          "symbol_id": "gone"
+        }
+      },
+      {
+        "action": "duplicate_symbol",
+        "params": {}
+      }
+    ],
+    "expected_json": "duplicate_symbol_that_is_gone_does_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "name": "detach_instances_keeps_their_ids",
+    "_doc": "Both instances become groups that look the same, under the ids the instances had; the circle stays, and so does the reference that shows nothing.",
+    "setup_svg": "symbols_panel.svg",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4
+      ],
+      [
+        0,
+        5
+      ]
+    ],
+    "actions": [
+      {
+        "action": "detach_instances",
+        "params": {}
+      }
+    ],
+    "expected_json": "detach_instances_keeps_their_ids_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  }
+]

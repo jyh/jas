@@ -286,35 +286,43 @@ private let longBlobStroke: [(Double, Double)] = (0...160).map { i in
     return (300.0 + 80.0 * cos(t) + 5.0 * t, 300.0 + 60.0 * sin(1.7 * t))
 }
 
-/// The points that the unions of a stroke read stay under "every oval once for
-/// each round of pairs". Adding one oval after the other to the area so far
-/// reads the whole area each time.
-@Test func aLongBlobStrokeReadsEachOvalOnceARound() {
-    func count(_ set: BoolPolygonSet) -> Int { set.reduce(0) { $0 + $1.count } }
-    let ovals = blobBrushSweepOvals(longBlobStroke, tip: (10.0, 0.0, 100.0))
-    #expect(ovals.count > 128)
-    let all = ovals.reduce(0) { $0 + count($1) }
-    var rounds = 0
-    while (1 << rounds) < ovals.count { rounds += 1 }
-    var read = 0
-    _ = unionOfNeighbours(ovals) { a, b in
-        read += count(a) + count(b)
-        return booleanUnion(a, b)
-    }
-    #expect(read <= all * rounds, "\(read) points read, \(all) in the ovals")
-}
-
-/// The area is the one that adding the ovals one after the other gives: the
-/// same rings in the same order, each point where it was.
-@Test func aLongBlobStrokeCoversWhatItsOvalsCover() {
-    for tip in [(10.0, 0.0, 100.0), (20.0, 30.0, 60.0)] {
-        let swept = blobBrushSweepRegion(longBlobStroke, tip: tip)
-        let ovals = blobBrushSweepOvals(longBlobStroke, tip: tip)
-        let oneByOne = ovals.dropFirst().reduce(ovals[0]) { booleanUnion($0, $1) }
-        #expect(swept.count > 1, "the stroke encloses holes")
-        #expect(swept.map(\.count) == oneByOne.map(\.count))
-        for (p, q) in zip(swept.joined(), oneByOne.joined()) {
-            #expect(abs(p.0 - q.0) < 1e-4 && abs(p.1 - q.1) < 1e-4)
+/// The stroke covers exactly where its tip went: a point is in it when the way
+/// comes nearer to it than the tip reaches, measured where the tip is a circle.
+@Test func aLongBlobStrokeCoversWhereItsTipWent() {
+    for (size, angle, roundness) in [(10.0, 0.0, 100.0), (20.0, 30.0, 60.0)] {
+        for error in [0.0, 5.0] {
+            let line = blobBrushLine(longBlobStroke, error: error)
+            let tip = BrushTip(rx: size / 2, ry: size * roundness / 200, turned: angle * (Double.pi / 180))
+            let area = sweptArea(line, tip)
+            #expect(area.rings.count > 1, "the stroke encloses holes")
+            #expect(area.sides.reduce(0) { n, _ in n + 1 } < (error > 0 ? 80 : 400))
+            func round(_ p: Pt) -> Pt {
+                let s = sin(tip.turned), c = cos(tip.turned)
+                return ((p.0 * c + p.1 * s) / tip.rx, (p.1 * c - p.0 * s) / tip.ry)
+            }
+            let way = line.flatMap { side in (0..<50).map { round(side.at(Double($0) / 50)) } } + [round(line[line.count - 1].b)]
+            var wrong = 0, asked = 0
+            for x in stride(from: 195.3, to: 440, by: 3.1) {
+                for y in stride(from: 222.7, to: 380, by: 3.3) {
+                    let p = round((x, y))
+                    let far = zip(way, way.dropFirst()).map { a, b -> Double in
+                        let d = ptSub(b, a), l = ptDot(d, d)
+                        return ptDist(p, ptLerp(a, b, l > 0 ? (ptDot(ptSub(p, a), d) / l).held(0, 1) : 0))
+                    }.min()!
+                    if abs(far - 1) < 0.01 { continue }
+                    asked += 1
+                    if ruleSaysInside(area.rule, ringWinding(area.rings, (x, y), down: false)) != (far < 1) { wrong += 1 }
+                }
+            }
+            #expect(wrong == 0 && asked > 3000, "\(wrong) of \(asked) points")
         }
     }
+}
+
+@Test func aStraightBlobStrokeHasSixAnchors() {
+    let tip = BrushTip(rx: 5, ry: 5, turned: 0)
+    let line = blobBrushLine([(50, 50), (60, 50), (80, 50), (100, 50)], error: 0)
+    #expect(sweptArea(line, tip).sides.reduce(0) { n, _ in n + 1 } == 6)
+    let click = sweptArea(blobBrushLine([(50, 50), (50, 50)], error: 5), tip)
+    #expect(click.anchors.count == 1 && click.anchors[0].map { "\($0)" } == ["(55.0, 50.0)", "(50.0, 55.0)", "(45.0, 50.0)", "(50.0, 45.0)"])
 }

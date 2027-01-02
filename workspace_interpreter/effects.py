@@ -1290,6 +1290,19 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             store.delete_symbol(evaluate(str(spec.get("master", "")), store.eval_context(ctx)).value)
         return None
 
+    # doc.duplicate_symbol, doc.redefine_symbol: { master: <expr> } and
+    # doc.detach_instances: {} — the Symbols panel's three; Duplicate returns
+    # the copy's id for `as:`. The StateStore methods of the same names.
+    for key, run in (("doc.duplicate_symbol", store.duplicate_symbol), ("doc.redefine_symbol", store.redefine_symbol)):
+        if key in effect:
+            spec = effect[key]
+            if not isinstance(spec, dict):
+                return None
+            return None, run(evaluate(str(spec.get("master", "")), store.eval_context(ctx)).value)
+    if "doc.detach_instances" in effect:
+        store.detach_instances()
+        return None
+
     # doc.apply_concept_operation: { op_id: <expr> } — a Concepts-panel
     # operation button: the operation's `set:` resolved over the one selected
     # generated instance's params. StateStore.apply_concept_operation.

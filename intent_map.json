@@ -303,6 +303,12 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "detach_instances": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.detach_instances"
+      ]
+    },
     "disable_opacity_mask": {
       "class": "journaling",
       "doc_verbs": [
@@ -382,6 +388,12 @@
     "duplicate_swatch": {
       "class": "ui-state",
       "doc_verbs": []
+    },
+    "duplicate_symbol": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.duplicate_symbol"
+      ]
     },
     "enter_isolation_mode": {
       "class": "ui-state",
@@ -786,6 +798,12 @@
     "rearrange_artboards": {
       "class": "ui-state",
       "doc_verbs": []
+    },
+    "redefine_symbol": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.redefine_symbol"
+      ]
     },
     "redo": {
       "class": "doc-direct",
@@ -1418,7 +1436,9 @@
       "doc.delete_at",
       "doc.delete_symbol",
       "doc.demote_to_solid",
+      "doc.detach_instances",
       "doc.duplicate_artboard",
+      "doc.duplicate_symbol",
       "doc.insert_after",
       "doc.insert_at",
       "doc.make_instance",
@@ -1434,6 +1454,7 @@
       "doc.preview.restore",
       "doc.promote_to_concept",
       "doc.promote_to_gradient",
+      "doc.redefine_symbol",
       "doc.rotate.apply",
       "doc.scale.apply",
       "doc.set",
@@ -1464,7 +1485,7 @@
     ],
     "by_class": {
       "doc-direct": 5,
-      "journaling": 72,
+      "journaling": 75,
       "native-intercept": 1,
       "preview": 5,
       "tool-lifecycle": 1,
@@ -1524,11 +1545,11 @@
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 72,
+    "journaling_actions": 75,
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 278,
+    "total_actions": 281,
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",
@@ -1539,7 +1560,9 @@
         "doc.delete_selection",
         "doc.delete_symbol",
         "doc.demote_to_solid",
+        "doc.detach_instances",
         "doc.duplicate_artboard",
+        "doc.duplicate_symbol",
         "doc.insert_after",
         "doc.insert_at",
         "doc.make_instance",
@@ -1552,6 +1575,7 @@
         "doc.place_instance",
         "doc.promote_to_concept",
         "doc.promote_to_gradient",
+        "doc.redefine_symbol",
         "doc.select_in_rect",
         "doc.set_advanced_field",
         "doc.set_artboard_field",
