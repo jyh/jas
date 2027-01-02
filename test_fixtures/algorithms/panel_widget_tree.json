@@ -12165,8 +12165,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "background",
-          "opacity"
+          "background"
         ],
         "style": [
           "alignment",
@@ -12207,7 +12206,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "icon"
+          "icon",
+          "quiet"
         ],
         "style": [
           "size"
@@ -12301,9 +12301,11 @@
         "visible": true,
         "dyn_visible": true,
         "bind": [
+          "opacity",
           "visible"
         ],
         "style": [
+          "color",
           "flex",
           "font_size",
           "overflow",
@@ -12365,8 +12367,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "background",
-          "opacity"
+          "background"
         ],
         "style": [
           "alignment",
@@ -12407,7 +12408,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "icon"
+          "icon",
+          "quiet"
         ],
         "style": [
           "size"
@@ -12501,9 +12503,11 @@
         "visible": true,
         "dyn_visible": true,
         "bind": [
+          "opacity",
           "visible"
         ],
         "style": [
+          "color",
           "flex",
           "font_size",
           "overflow",
@@ -12565,8 +12569,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "background",
-          "opacity"
+          "background"
         ],
         "style": [
           "alignment",
@@ -12607,7 +12610,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "icon"
+          "icon",
+          "quiet"
         ],
         "style": [
           "size"
@@ -12701,9 +12705,11 @@
         "visible": true,
         "dyn_visible": true,
         "bind": [
+          "opacity",
           "visible"
         ],
         "style": [
+          "color",
           "flex",
           "font_size",
           "overflow",
@@ -12765,8 +12771,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "background",
-          "opacity"
+          "background"
         ],
         "style": [
           "alignment",
@@ -12807,7 +12812,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "icon"
+          "icon",
+          "quiet"
         ],
         "style": [
           "size"
@@ -12901,9 +12907,11 @@
         "visible": true,
         "dyn_visible": true,
         "bind": [
+          "opacity",
           "visible"
         ],
         "style": [
+          "color",
           "flex",
           "font_size",
           "overflow",
@@ -12965,8 +12973,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "background",
-          "opacity"
+          "background"
         ],
         "style": [
           "alignment",
@@ -13007,7 +13014,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "icon"
+          "icon",
+          "quiet"
         ],
         "style": [
           "size"
@@ -13101,9 +13109,11 @@
         "visible": true,
         "dyn_visible": true,
         "bind": [
+          "opacity",
           "visible"
         ],
         "style": [
+          "color",
           "flex",
           "font_size",
           "overflow",

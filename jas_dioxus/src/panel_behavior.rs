@@ -1125,6 +1125,12 @@ fn run_widget_behavior_in(
     if panel_id == Some(COLOUR_PANEL) && writes_value {
         return Err(Refusal::new("PanelNotHosted", COLOUR_PANEL));
     }
+    if ev.event == "input" && writes_at_once(node, spec, panel_id) {
+        // The bind alone: the declared behaviors wait for the commit.
+        let text = ev.value.as_ref().and_then(Value::as_str).ok_or_else(|| Refusal::new("MissingValue", ev.widget.clone()))?;
+        let value = widget_commit::parse_commit_with_ctx(node, text, Some(scope)).ok_or_else(|| Refusal::new("BadValue", ev.widget.clone()))?;
+        return run_batch(panel_id, &bind_write(node, spec, panel_id), value_event(ev, value), scope, store, model, actions, dialogs, host);
+    }
     if INPUT_KINDS.contains(&kind) && COMMIT_EVENTS.contains(&ev.event.as_str()) {
         return commit_value(panel_id, spec, node, ev, scope, store, model, actions, dialogs,
                             host);
@@ -1367,6 +1373,37 @@ fn value_behaviors(node: &Value, events: &[&str]) -> (Vec<Value>, usize) {
         }
     }
     (batch, declared)
+}
+
+/// Whether the widget writes its value **while a person is still at it**, on the
+/// event `input`, before the commit that runs its behaviors (DIALOGS.md, "While
+/// fields are edited"; PANELS.md, "Sliders"): in a dialog a slider at every move
+/// and a field at every letter, unless what it is bound to has a `set`, which
+/// waits for the commit; in the Color panel a slider, whose moves paint.
+pub(crate) fn writes_at_once(node: &Value, spec: &Value, panel_id: Option<&str>) -> bool {
+    let kind = node["type"].as_str().unwrap_or("");
+    let Some((space, key)) = widget_commit::bound_target(node).and_then(widget_commit::writable_target) else { return false };
+    match panel_id {
+        Some(panel) => panel == COLOUR_PANEL && space == "panel" && kind == "slider",
+        None => space == "dialog" && (kind == "slider" || matches!(kind, "number_input" | "text_input")
+            && spec["state"][key].get("set").is_none() && spec["state"][key].get("get").is_none()),
+    }
+}
+
+/// Say `input` among the events of every leaf of `plan` that [`writes_at_once`],
+/// so that a shell knows which controls to follow while they are used.
+pub(crate) fn tell_what_writes_at_once(plan: &mut Value, spec: &Value, panel_id: Option<&str>, scope: &Value) {
+    let canonical = crate::panel_plan::canonical_tabs(spec, scope);
+    for leaf in plan["leaves"].as_array_mut().into_iter().flatten() {
+        if !matches!(leaf["type"].as_str(), Some("slider" | "number_input" | "text_input")) { continue; }
+        let at: Option<Vec<usize>> = leaf["path"].as_array().map(|p| p.iter().filter_map(|i| i.as_u64().map(|i| i as usize)).collect());
+        let node = at.and_then(|at| resolve_path(&canonical["content"], &at, scope).ok());
+        if node.is_some_and(|(node, _)| writes_at_once(&node, spec, panel_id))
+            && let Some(events) = leaf["events"].as_array_mut()
+        {
+            events.push("input".into());
+        }
+    }
 }
 
 /// The bind write as effects: the evaluated `event.value` into the widget's

@@ -53,7 +53,9 @@
       },
       {
         "display": {},
-        "events": [],
+        "events": [
+          "input"
+        ],
         "flags": {},
         "id": "ao_name_input",
         "items": null,
@@ -234,7 +236,8 @@
           "bind.value": "612"
         },
         "events": [
-          "commit"
+          "commit",
+          "input"
         ],
         "flags": {},
         "id": "ao_width",
@@ -465,7 +468,8 @@
           "bind.value": "792"
         },
         "events": [
-          "commit"
+          "commit",
+          "input"
         ],
         "flags": {},
         "id": "ao_height",
@@ -884,7 +888,9 @@
         "display": {
           "bind.value": "1"
         },
-        "events": [],
+        "events": [
+          "input"
+        ],
         "flags": {},
         "id": "ao_video_par",
         "items": null,
@@ -1032,7 +1038,9 @@
         "values": {}
       },
       {
-        "display": {},
+        "display": {
+          "color": "#999999"
+        },
         "events": [],
         "flags": {},
         "id": "",

@@ -190,6 +190,9 @@ pub struct JasEngine {
     /// ([`JasEngine::follow_layers_rows`]), and the rows that a hand drags.
     pub(crate) rows_remembered: RefCell<Option<crate::ffi_rows::Remembered>>,
     pub(crate) row_hand: RefCell<Option<crate::ffi_rows::Held>>,
+    /// A slider of the Color panel is being dragged: its release commits,
+    /// though the colour is the one that the last move painted.
+    colour_moving: std::cell::Cell<bool>,
     /// The Layers row that the last change of the canvas selection asks the
     /// panel to scroll to, until a shell takes it ([`crate::ffi_rows::jas_row_to_show`]).
     pub(crate) row_to_show: RefCell<Option<Vec<usize>>>,
@@ -508,6 +511,7 @@ impl JasEngine {
             model: RefCell::new(model),
             rows_remembered: RefCell::default(),
             row_hand: RefCell::default(),
+            colour_moving: std::cell::Cell::default(),
             row_to_show: RefCell::default(),
             tabs: RefCell::new(crate::ffi_tabs::Tabs::one()),
             saved_svg: RefCell::new(None),
@@ -885,6 +889,7 @@ fn panel_ctx_for(
     // Active appearance colours overlaid over the base theme (Item 41).
     let colors = ws.theme_colors(appearance);
     scope["theme"] = serde_json::json!({"colors": colors});
+    scope[crate::interpreter::foreach::TREES_AS_SEEN] = true.into();
     scope
 }
 
@@ -1150,6 +1155,9 @@ pub unsafe extern "C" fn jas_panel_plan(
     // plan builder never sees the document, so the engine, which holds it,
     // fills the thumbnails in here.
     crate::element_preview::attach_to_plan(&mut plan, engine.model.borrow().document());
+    if id == crate::panel_scope::COLOUR_PANEL {
+        crate::panel_behavior::tell_what_writes_at_once(&mut plan, spec, Some(id), &ctx);
+    }
     engine.registry.borrow_mut().record(id, &rows);
     let out = JasBytes::from_string(serde_json::to_string(&plan).unwrap_or_default());
     ffi_instr::record_out(Crossing::PanelPlan, out.len);
@@ -1595,6 +1603,7 @@ pub unsafe extern "C" fn jas_panel_behavior(
     // behaviour in the colour scope like any panel's; the value branches of
     // `run_widget_behavior` still refuse Color by name.
     let scope = panel_ctx(engine, &ws, id);
+    let on_rows = parsed.as_ref().filter(|_| id == "layers_panel_content").and_then(|ev| engine.click_on_layers_rows(ev));
     let (ran, mut named, timer_ops) = {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
@@ -1603,12 +1612,13 @@ pub unsafe extern "C" fn jas_panel_behavior(
         let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone()).and_timers()
             .with_saved_svg(engine.saved_svg.borrow().clone())
             .with_tabs(engine.open_documents_in(&model));
-        let ran = match (&parsed, &stored) {
-            (Some(ev), _) => crate::panel_behavior::run_widget_behavior(
+        let ran = match (on_rows, &parsed, &stored) {
+            (Some(ran), ..) => Ok(ran),
+            (None, Some(ev), _) => crate::panel_behavior::run_widget_behavior(
                 id, spec, ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host),
-            (None, Some((_, effects))) => crate::panel_behavior::run_timer_effects(
+            (None, None, Some((_, effects))) => crate::panel_behavior::run_timer_effects(
                 id, effects, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host),
-            (None, None) => unreachable!("a tick or a parsed event"),
+            (None, None, None) => unreachable!("a tick or a parsed event"),
         };
         let timer_ops = std::mem::take(&mut host.timers);
         // A `layout:` effect ran on the lent copy: the engine holds it now.
@@ -1737,7 +1747,11 @@ fn apply_timers(engine: &JasEngine, panel: &str,
 /// A commit or change on an INPUT kind: the event that writes a widget's value.
 fn is_value_commit(spec: &serde_json::Value, ev: &crate::panel_behavior::UserEvent) -> bool {
     use crate::interpreter::widget_commit::{COMMIT_EVENTS, INPUT_KINDS};
-    let kind = crate::panel_behavior::widget_node(spec, &ev.widget)
+    let node = crate::panel_behavior::widget_node(spec, &ev.widget);
+    if ev.event == "input" {
+        return node.is_some_and(|n| crate::panel_behavior::writes_at_once(n, spec, Some(crate::panel_scope::COLOUR_PANEL)));
+    }
+    let kind = node
         .and_then(|n| n.get("type"))
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
@@ -1758,7 +1772,9 @@ fn colour_value_commit(
     let id = crate::panel_scope::COLOUR_PANEL;
     let node = crate::panel_behavior::widget_node(spec, &ev.widget);
     let kind = node.and_then(|n| n.get("type")).and_then(serde_json::Value::as_str).unwrap_or("");
-    if !COMMIT_EVENTS.contains(&ev.event.as_str()) || !INPUT_KINDS.contains(&kind) {
+    // A slider's moves (`input`) paint as the bar's do (`change`).
+    let moving = ev.event == "input" || kind == "color_bar" && ev.event != "commit";
+    if !(moving || COMMIT_EVENTS.contains(&ev.event.as_str())) || !INPUT_KINDS.contains(&kind) {
         return refuse("PanelNotHosted", id);
     }
     // A disabled widget is refused before its value is read, as the generic
@@ -1776,29 +1792,6 @@ fn colour_value_commit(
     let Some(value) = node.and_then(|n| parse_commit_with_ctx(n, &text, Some(&scope_ctx))) else {
         return refuse("BadValue", &ev.widget);
     };
-    // The colour bar's `change` is its LIVE drag (fork B2b): the point's colour
-    // paints the default and the selection with no recent colour and no undo
-    // step (`colour_host::apply_active_colour_live`); the release's `commit`
-    // below takes the one step, back to before the drag.
-    if kind == "color_bar" && ev.event != "commit" {
-        let (u, v) = (value[0].as_f64().unwrap_or(0.0), value[1].as_f64().unwrap_or(0.0));
-        let (r, g, b) = crate::interpreter::color_util::color_bar_rgb(u, v);
-        let colour = crate::geometry::element::Color::rgb(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
-        let fill_side = engine.panel.borrow().fill_on_top;
-        let doc_changed = {
-            let mut model = engine.model.borrow_mut();
-            let generation = model.generation();
-            crate::interpreter::colour_host::apply_active_colour_live(&mut model, fill_side, colour);
-            model.generation() != generation
-        };
-        let sync = engine.registry.borrow_mut().sync(ws, &|pid| panel_ctx(engine, ws, pid));
-        ffi_instr::record_engine(sync.rows_evaluated, sync.panels_evaluated);
-        *engine.last_error.borrow_mut() = None;
-        let reply = act_reply(engine, &sync.changed, doc_changed, Named::default());
-        let out = JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default());
-        ffi_instr::record_out(Crossing::PanelBehavior, out.len);
-        return out;
-    }
     let active_key = if engine.panel.borrow().fill_on_top { "fill_color" } else { "stroke_color" };
     // The colour bar's point names a colour by the ONE colour-bar function,
     // committed as is: the slice is not edited first. The panel then reads the
@@ -1827,8 +1820,34 @@ fn colour_value_commit(
             return refuse("BadParamType", &target);
         }
         crate::panel_scope::sync_colour_state(&mut engine.store.borrow_mut(), &engine.panel.borrow());
-        outcome
+        // What a drag has painted is owed its undo step and its recent colour.
+        let moved = engine.colour_moving.replace(moving);
+        if outcome == EditOutcome::Unchanged && moved { EditOutcome::Changed } else { outcome }
     };
+    // A drag's moves are LIVE (fork B2b): the colour paints the default and the
+    // selection with no recent colour and no undo step
+    // (`colour_host::apply_active_colour_live`); the release's `commit` below
+    // takes the one step, back to before the drag.
+    if moving {
+        let hex = bar_colour.unwrap_or_else(|| engine.store.borrow().get(active_key).clone());
+        let fill_side = engine.panel.borrow().fill_on_top;
+        let doc_changed = match hex.as_str().and_then(crate::geometry::element::Color::from_hex) {
+            Some(colour) => {
+                let mut model = engine.model.borrow_mut();
+                let generation = model.generation();
+                crate::interpreter::colour_host::apply_active_colour_live(&mut model, fill_side, colour);
+                model.generation() != generation
+            }
+            None => false,
+        };
+        let sync = engine.registry.borrow_mut().sync(ws, &|pid| panel_ctx(engine, ws, pid));
+        ffi_instr::record_engine(sync.rows_evaluated, sync.panels_evaluated);
+        *engine.last_error.borrow_mut() = None;
+        let reply = act_reply(engine, &sync.changed, doc_changed, Named::default());
+        let out = JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default());
+        ffi_instr::record_out(Crossing::PanelBehavior, out.len);
+        return out;
+    }
     // The slice computed the new colour (by channel and mode); COMMITTING it is
     // `set_active_color`'s, "the commit point for all color changes from the
     // Color Panel: … hex field Enter/Tab" (`actions.yaml`). So it runs here as
@@ -2856,7 +2875,8 @@ pub unsafe extern "C" fn jas_dialog_plan(e: *mut JasEngine, avail_w: i64, avail_
     spec["id"] = serde_json::Value::String(id.clone());
     let ctx = dialog_ctx(engine, &scope);
     crate::interpreter::panel_layout::with_room_for_sentences(&mut spec, avail_w, &ctx);
-    let (plan, _rows) = crate::panel_plan::panel_plan(&spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
+    let (mut plan, _rows) = crate::panel_plan::panel_plan(&spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
+    crate::panel_behavior::tell_what_writes_at_once(&mut plan, &spec, None, &ctx);
     let reply = serde_json::json!({
         "open": true,
         "id": id,
@@ -5568,6 +5588,12 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// Whether the plan entry is a row of the Layers panel: the container that
+    /// its template is, which alone has a ground and no id.
+    fn is_a_layers_row(r: &serde_json::Value) -> bool {
+        r["type"] == "container" && r["id"] == "" && r["values"].get("bind.background").is_some()
+    }
+
     /// STATUS-jas item 38 step 3c (flask §610 (2), jas §612): a Layers row is
     /// a plan entry that answers its own events, as an Artboards row does, so
     /// a shell can give it a hit surface. Until 3c its behaviours sat on the
@@ -5580,7 +5606,7 @@ mod tests {
             serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
         let rows: Vec<serde_json::Value> = ["chrome", "containers", "leaves"].iter()
             .filter_map(|k| plan[*k].as_array()).flatten()
-            .filter(|r| r["type"] == "container" && r["values"].get("bind.opacity").is_some())
+            .filter(|r| is_a_layers_row(r))
             .map(|r| r["events"].clone()).collect();
         assert_eq!(rows, [serde_json::json!(["click", "secondary_press", "double_click", "drag_start", "drag_move", "drag_end"])],
                    "the one row's container, declared order: {plan}");
@@ -5605,7 +5631,7 @@ mod tests {
                 serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
             let row = ["chrome", "containers", "leaves"].iter()
                 .filter_map(|k| plan[*k].as_array()).flatten()
-                .find(|r| r["values"].get("bind.opacity").is_some())
+                .find(|r| is_a_layers_row(r))
                 .cloned().unwrap_or_else(|| panic!("no row in {plan}"));
             assert!(!plan["withheld"].to_string().contains("bind.background"), "withheld: {plan}");
             row
@@ -5653,7 +5679,7 @@ mod tests {
                 .find(|r| r["id"] == id && key.map_or(true, |k| r["values"].get(k).is_some()))
                 .cloned().unwrap_or_else(|| panic!("no {id} in {plan}"))
         };
-        let row = entry("", Some("bind.opacity"));
+        let row = entry("", Some("bind.background"));
         let (reply, err) = behave(e, "layers_panel_content",
                                   &format!(r#"{{"path":{},"event":"click"}}"#, row["path"]));
         assert!(!reply.is_empty(), "the row click refused: {err}");
@@ -5685,7 +5711,7 @@ mod tests {
                 serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
             ["chrome", "containers", "leaves"].iter()
                 .filter_map(|k| plan[*k].as_array()).flatten()
-                .filter(|r| r["type"] == "container" && r["values"].get("bind.opacity").is_some())
+                .filter(|r| is_a_layers_row(r))
                 .map(|r| r["path"].clone()).collect::<Vec<_>>()
         };
         let sel = || unsafe { e.as_ref() }.unwrap().store.borrow()
@@ -5725,7 +5751,7 @@ mod tests {
                 serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
             ["chrome", "containers", "leaves"].iter()
                 .filter_map(|k| plan[*k].as_array()).flatten()
-                .filter(|r| r["type"] == "container" && r["values"].get("bind.opacity").is_some())
+                .filter(|r| is_a_layers_row(r))
                 .map(|r| r["path"].clone()).collect::<Vec<_>>()
         };
         let sel = || unsafe { e.as_ref() }.unwrap().store.borrow()
@@ -10491,7 +10517,7 @@ mod tests {
             serde_json::from_str(&plan_of(e, "layers_panel_content", 228, 600)).expect("plan JSON");
         let row = ["chrome", "containers", "leaves"].iter()
             .filter_map(|k| plan[*k].as_array()).flatten()
-            .find(|r| r["type"] == "container" && r["values"].get("bind.opacity").is_some())
+            .find(|r| is_a_layers_row(r))
             .map(|r| r["path"].to_string()).expect("a layer row");
         let panel = "layers_panel_content";
         let got = take(unsafe { jas_panel_row_menu(e, panel.as_ptr(), panel.len(), row.as_ptr(), row.len()) });
@@ -13225,6 +13251,81 @@ mod tests {
         let (_, err) = behave(b, id, r#"{"widget":"cp_color_bar","event":"commit","value":"0.5"}"#);
         assert_eq!(err, refusal("BadValue", "cp_color_bar"));
         unsafe { jas_engine_free(b) };
+    }
+
+    /// A slider of the Color panel paints while it is dragged, as the bar does
+    /// (PANELS.md, "Color"): each move on `input`, the release on `commit`, and
+    /// the whole is one undo step and one recent colour.
+    #[test]
+    fn a_colour_slider_paints_at_every_move_and_its_release_is_one_step() {
+        use crate::document::test_fixture::{model_with, rect};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let id = crate::panel_scope::COLOUR_PANEL;
+        for selected in [true, false] {
+            let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], if selected { &[0] } else { &[] }));
+            engine_of(e).with_model_mut(|m| m.default_fill = Some(crate::geometry::element::Fill::new(crate::geometry::element::Color::BLACK)));
+            let before = doc_json(e);
+            let plan: serde_json::Value = serde_json::from_str(&take(unsafe { jas_panel_plan(e, id.as_ptr(), id.len(), 228, 0) })).unwrap();
+            let sliders: Vec<_> = plan["leaves"].as_array().unwrap().iter().filter(|l| l["type"] == "slider").collect();
+            assert!(!sliders.is_empty() && sliders.iter().all(|l| l["events"].as_array().unwrap().contains(&"input".into())), "{sliders:?}");
+            let slide = |event: &str, v: &str| behave(e, id, &format!(r#"{{"widget":"cp_b","event":"{event}","value":"{v}"}}"#));
+            let painted = || engine_of(e).with_model(|m| m.default_fill.unwrap().color.to_hex());
+            let mut seen = vec![];
+            for v in ["40", "60", "80"] {
+                let (reply, err) = slide("input", v);
+                assert!(err.is_empty(), "{v}: {err}");
+                assert_eq!(reply.contains(r#""doc_changed":true"#), selected, "{reply}");
+                seen.push(painted());
+            }
+            assert_eq!(seen.iter().collect::<std::collections::HashSet<_>>().len(), 3, "{seen:?}");
+            engine_of(e).with_model(|m| assert!(m.recent_colors.is_empty() && !m.can_undo(), "a move is no step"));
+            let (_, err) = slide("commit", "80");
+            assert!(err.is_empty(), "{err}");
+            assert_eq!(engine_of(e).model.borrow().recent_colors.len(), 1);
+            if selected { undo(e); }
+            assert_eq!(doc_json(e), before, "one Undo leads back to before the drag");
+            let (_, err) = slide("commit", "80");
+            assert_eq!(err.contains("Unchanged"), !selected, "the same again, without a drag: {err}");
+            unsafe { jas_engine_free(e) };
+        }
+    }
+
+    /// What is typed into a dialog is in it at once (DIALOGS.md, "While fields
+    /// are edited"): Save wakes at the first letter of a name. A field with a
+    /// `set` waits, and the declared behaviors wait for the commit.
+    #[test]
+    fn a_dialog_has_what_is_typed_and_what_is_dragged_at_once() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let open = |id: &str| {
+            let ws = Workspace::load().unwrap();
+            let mut store = engine_of(e).store.borrow_mut();
+            store.close_dialog();
+            crate::interpreter::effects::open_dialog_in(id, ws.dialog(id).unwrap(), None, None, &serde_json::Value::Null, &mut store, None);
+        };
+        let leaf = |id: &str| -> serde_json::Value {
+            let p: serde_json::Value = serde_json::from_str(&take(unsafe { jas_dialog_plan(e, 400, 0) })).unwrap();
+            p["plan"]["leaves"].as_array().unwrap().iter().find(|l| l["id"] == id).cloned().unwrap_or_default()
+        };
+        let live = |id: &str| leaf(id)["events"].as_array().unwrap().contains(&"input".into());
+        let typed = |w: &str, v: &str| dialog_event(e, &serde_json::json!({"widget": w, "event": "input", "value": v}).to_string()).1;
+        open("workspace_save_as");
+        assert!(live("ws_name_input"));
+        assert_eq!(typed("ws_name_input", "M"), "");
+        assert_eq!(leaf("ws_name_input")["values"]["bind.value"], "M");
+        open("scale_options");
+        assert!(live("so_uniform_pct"));
+        assert_eq!(typed("so_uniform_pct", "50"), "");
+        assert!(typed("so_uniform_pct", "50.").contains("BadValue"), "a text that is no number writes nothing");
+        assert_eq!(leaf("so_uniform_pct")["values"]["bind.value"], "50");
+        open("paintbrush_tool_options");
+        assert!(live("pto_fidelity"));
+        assert_eq!(typed("pto_fidelity", "1"), "");
+        assert_eq!(leaf("pto_fidelity")["values"]["bind.value"], "1");
+        open("color_picker");
+        assert!(!live("cp_hex") && !live("cp_h"), "what has a `set` waits for the commit");
+        assert!(typed("cp_hex", "ff0000").contains("EmptyBehavior"));
+        unsafe { jas_engine_free(e) };
     }
 
     /// FORK B2b: the colour bar's `change` is its LIVE drag. Each one paints

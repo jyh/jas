@@ -300,6 +300,14 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
         }
         return out;
     }
+    // The colour that a text declares: a name that is only a type is paler, a
+    // warning is red. Without one the shell's own ink draws it.
+    if node["type"] == "text" {
+        if let Some(c) = node["style"]["color"].as_str() {
+            let c = crate::interpreter::expr::eval_text(c, ctx);
+            if c.starts_with('#') { out.insert("color".to_string(), Value::String(c)); }
+        }
+    }
     if node.get("type").and_then(Value::as_str) == Some("color_bar") {
         out.insert("picture".to_string(), Value::String(crate::color_bar_picture::data_uri()));
         return out;
