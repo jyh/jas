@@ -60,12 +60,11 @@ internal sealed class RowHand
         _told = RowWire.Read(json);
         if (_told is not { Held: true }) { End(); return; }
         // A row that opens under a waiting hand is waited for once, from the moment it is reached.
-        var opening = _told.OpensAfterMs is null ? null : _told.Row;
-        if (opening != _opening)
+        if (_told.Opens != _opening)
         {
             _opens.Stop();
-            _opening = opening;
-            if (_told.OpensAfterMs is { } ms) { _opens.Interval = TimeSpan.FromMilliseconds(ms); _opens.Start(); }
+            _opening = _told.Opens;
+            if (_opening is not null) { _opens.Interval = TimeSpan.FromMilliseconds(_told.AfterMs); _opens.Start(); }
         }
         Show();
     }
@@ -82,6 +81,13 @@ internal sealed class RowHand
     private (string Path, double At)? RowAt(PointerRoutedEventArgs e)
     {
         if (_host is null) { return null; }
+        // The hand holds the pointer outside the pane too, where the rows that are scrolled away lie.
+        for (DependencyObject? at = _pane; at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at is not ScrollViewer view) { continue; }
+            var v = e.GetCurrentPoint(view).Position;
+            if (v.X < 0 || v.Y < 0 || v.X >= view.ActualWidth || v.Y >= view.ActualHeight) { return null; }
+        }
         var p = e.GetCurrentPoint(_host).Position;
         return RowWire.RowAt(_rows, p.X, p.Y);
     }
@@ -120,7 +126,6 @@ internal sealed class RowHand
         if (!Moving) { _pressed = null; return; }
         _send("drop", RowAt(e));
         End();
-        _pane.ReleasePointerCapture(e.Pointer);
     }
 
     private void End()
@@ -128,6 +133,7 @@ internal sealed class RowHand
         _opens.Stop();
         (_pressed, _over, _opening, _told, Moving) = (null, null, null, null, false);
         Show();
+        _pane.ReleasePointerCaptures();
     }
 
     private void Show()
@@ -142,7 +148,7 @@ internal sealed class RowHand
         (_mark.Width, _mark.Height) = (b.W, b.H);
         // An outline's own line is as thick as the line between two rows.
         _mark.BorderThickness = new Thickness(2);
-        Canvas.SetLeft(_mark, b.X);
-        Canvas.SetTop(_mark, b.Y);
+        Microsoft.UI.Xaml.Controls.Canvas.SetLeft(_mark, b.X);
+        Microsoft.UI.Xaml.Controls.Canvas.SetTop(_mark, b.Y);
     }
 }

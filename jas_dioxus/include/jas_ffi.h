@@ -1587,8 +1587,8 @@ struct JasBytes jas_panes(struct JasEngine *e, const uint8_t *req, uintptr_t len
  *   a panel whose rows stay, or a name being edited;
  * - `over`: the answer is the mark: `row`, the plan path of the row that it is
  *   drawn on (null for none), its `edge` (`top` and `bottom` a line, from `x`
- *   on; `all` an outline), whether the place is `refused`, and
- *   `opens_after_ms` when the row opens if the pointer stays there so long;
+ *   on; `all` an outline), whether the place is `refused`, and `opens` and
+ *   `after_ms`, the closed row that opens if the pointer stays in it so long;
  * - `open`: it has stayed: the closed container under the pointer is opened;
  * - `drop`: the rows go where they would land, one undo step;
  * - `cancel`: the drag ends, and nothing has moved.
@@ -1602,6 +1602,19 @@ struct JasBytes jas_panes(struct JasEngine *e, const uint8_t *req, uintptr_t len
  * `e` must be NULL or live; `req` NULL or valid for `len` bytes.
  */
 struct JasBytes jas_row_drag(struct JasEngine *e, const uint8_t *req, uintptr_t len);
+
+/**
+ * **The row to scroll to** (layers.yaml: "When an element is selected on the
+ * canvas, the panel auto-scrolls"): `{"panel": <content id>, "row": <plan path>}`
+ * once after the canvas selection has changed, for the first selected shape in
+ * document order; the empty span when there is nothing new, and when the panel
+ * shows no row for it. **BL4**: copy the span, then release with
+ * [`crate::ffi::jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or live.
+ */
+struct JasBytes jas_row_to_show(struct JasEngine *e);
 
 /**
  * **Keep the arrangement, the preferences and the open drawings in the folder

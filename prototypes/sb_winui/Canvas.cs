@@ -5545,6 +5545,11 @@ internal sealed unsafe class Canvas : IDisposable
     {
         var plans = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var key in _panes.Keys.ToList()) { plans[key] = ApplyPaneRefresh(key, cause); }
+        // After the plans, which hold the row by then.
+        if (_engine != IntPtr.Zero && RowWire.ReadShow(JasCore.TakeString(JasCore.jas_row_to_show(_engine))) is { } show)
+        {
+            PostToUi(() => RowToShow?.Invoke(show.Panel, show.Row));
+        }
         return plans;
     }
 
@@ -5749,6 +5754,9 @@ internal sealed unsafe class Canvas : IDisposable
     internal void PanelMenu(PanelMenuCmd cmd) => _queue.Add(cmd);
 
     internal void RowMenu(RowMenuCmd cmd) => _queue.Add(cmd);
+
+    /// <summary>A panel's row that should be scrolled to: the panel and the row's plan path, on the UI thread.</summary>
+    internal Action<string, string>? RowToShow { get; set; }
 
     /// <summary>Queue what a hand does that drags rows of a panel.</summary>
     internal void RowDrag(RowDragCmd cmd) => _queue.Add(cmd);

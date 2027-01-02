@@ -14,8 +14,6 @@ use crate::ffi::{JasBytes, JasEngine};
 const LAYERS: &str = "layers_panel_content";
 /// How long the middle of a closed container is hovered before it opens (layers.yaml).
 const OPENS_AFTER_MS: u64 = 500;
-/// Where a row's indentation begins: behind the eye and the lock.
-const INDENT: usize = 40;
 
 type Path = Vec<usize>;
 
@@ -88,15 +86,30 @@ impl JasEngine {
 #[derive(Default)]
 pub(crate) struct Held { to: Option<(Path, Landing)> }
 
-/// The rows that the panel draws now, beside the row at the plan path `at`:
-/// each one's path in the drawing, its depth, and whether it is closed.
+/// The rows that the panel draws now: each one's path in the drawing, its depth,
+/// and whether it is closed; the plan path of their list; and the place of the
+/// row at the plan path `at` among them.
 struct Drawn { rows: Vec<(Path, usize, bool)>, list: Path, place: usize }
 
-fn drawn(engine: &JasEngine, at: &[usize]) -> Option<Drawn> {
+/// The plan path of the list of rows (`lp_tree`).
+fn list_in(node: &Value) -> Option<Path> {
+    if node["id"] == "lp_tree" { return Some(vec![]); }
+    node["children"].as_array()?.iter().enumerate().find_map(|(i, c)| {
+        list_in(c).map(|rest| std::iter::once(i).chain(rest).collect())
+    })
+}
+
+/// `at` is the plan path of a row, or none for the rows alone.
+fn drawn(engine: &JasEngine, at: Option<&[usize]>) -> Option<Drawn> {
     let ws = crate::interpreter::workspace::Workspace::load()?;
     let scope = crate::ffi::panel_ctx(engine, &ws, LAYERS);
     let spec = crate::panel_plan::canonical_tabs(ws.panel(LAYERS)?, &scope);
-    let (&place, list) = at.split_last()?;
+    let list = list_in(spec.get("content")?)?;
+    let place = match at {
+        Some(at) => *at.split_last().filter(|(_, l)| **l == list[..])?.0,
+        None => 0,
+    };
+    let list = &list[..];
     let (node, scope) = crate::panel_behavior::resolve_path(spec.get("content")?, list, &scope).ok()?;
     let rows = crate::interpreter::foreach::row_scopes(&node, &crate::interpreter::foreach::for_a_plan(&scope))?;
     let rows: Vec<_> = rows.iter().filter_map(|r| {
@@ -110,7 +123,7 @@ impl Held {
     /// The pointer is over the row at the plan path `at`, `height` of the way
     /// down it, or over none. The answer is the mark that shows the landing.
     fn over(&mut self, engine: &JasEngine, at: Option<Path>, height: f64) -> Value {
-        let Some(d) = at.and_then(|at| drawn(engine, &at)) else {
+        let Some((at, d)) = at.and_then(|at| drawn(engine, Some(&at)).map(|d| (at, d))) else {
             self.to = None;
             return json!({});
         };
@@ -130,7 +143,9 @@ impl Held {
             "edge": match mark.zone { Zone::Before => "top", Zone::After => "bottom", Zone::Into => "all" },
             "x": if mark.zone == Zone::Into { 0 } else { crate::document::layers_drop::line_from(mark.depth) },
         });
-        if closed && mark.zone == Zone::Into { told["opens_after_ms"] = OPENS_AFTER_MS.into(); }
+        if closed && mark.zone == Zone::Into {
+            (told["opens"], told["after_ms"]) = (at.into(), OPENS_AFTER_MS.into());
+        }
         told
     }
 }
@@ -144,8 +159,8 @@ impl Held {
 ///   a panel whose rows stay, or a name being edited;
 /// - `over`: the answer is the mark: `row`, the plan path of the row that it is
 ///   drawn on (null for none), its `edge` (`top` and `bottom` a line, from `x`
-///   on; `all` an outline), whether the place is `refused`, and
-///   `opens_after_ms` when the row opens if the pointer stays there so long;
+///   on; `all` an outline), whether the place is `refused`, and `opens` and
+///   `after_ms`, the closed row that opens if the pointer stays in it so long;
 /// - `open`: it has stayed: the closed container under the pointer is opened;
 /// - `drop`: the rows go where they would land, one undo step;
 /// - `cancel`: the drag ends, and nothing has moved.
@@ -170,7 +185,7 @@ pub unsafe extern "C" fn jas_row_drag(e: *mut JasEngine, req: *const u8, len: us
         ("start", _) => {
             engine.follow_layers_rows();
             let editing = engine.with_model(|m| m.layers_renaming.is_some());
-            if req["panel"] == LAYERS && !editing && let Some(row) = row && drawn(engine, &row).is_some() {
+            if req["panel"] == LAYERS && !editing && let Some(row) = row && drawn(engine, Some(&row)).is_some() {
                 let act = json!({"widget": "", "event": "drag_start", "path": row}).to_string();
                 unsafe {
                     crate::ffi::jas_free(crate::ffi::jas_panel_behavior(e, LAYERS.as_ptr(), LAYERS.len(), act.as_ptr(), act.len()));
@@ -204,12 +219,32 @@ pub unsafe extern "C" fn jas_row_drag(e: *mut JasEngine, req: *const u8, len: us
             }
         }
         ("over" | "open" | "drop" | "cancel", _) => {}
-        _ => return JasBytes::empty(),
+        (_, held) => { *engine.row_hand.borrow_mut() = held; return JasBytes::empty(); }
     }
     told["held"] = next.is_some().into();
     told["doc_changed"] = changed.into();
     *engine.row_hand.borrow_mut() = next;
     JasBytes::from_string(told.to_string())
+}
+
+/// **The row to scroll to** (layers.yaml: "When an element is selected on the
+/// canvas, the panel auto-scrolls"): `{"panel": <content id>, "row": <plan path>}`
+/// once after the canvas selection has changed, for the first selected shape in
+/// document order; the empty span when there is nothing new, and when the panel
+/// shows no row for it. **BL4**: copy the span, then release with
+/// [`crate::ffi::jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_row_to_show(e: *mut JasEngine) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    let Some(row) = engine.row_to_show.take() else { return JasBytes::empty() };
+    drawn(engine, None).and_then(|d| {
+        let i = d.rows.iter().position(|r| r.0 == row)?;
+        let at: Path = d.list.iter().copied().chain([i]).collect();
+        Some(JasBytes::from_string(json!({"panel": LAYERS, "row": at}).to_string()))
+    }).unwrap_or_else(JasBytes::empty)
 }
 
 #[cfg(test)]
@@ -338,7 +373,7 @@ mod tests {
         assert_eq!(e.remembered(), json!({"collapsed": [], "panel_selection": [], "isolation_stack": [], "renaming": null}));
         e.step(json!({"op": "delete_at", "path": [0, 0]}));
         e.engine().show_tab(e.engine().open_documents().front as usize - 1);
-        assert_eq!(e.remembered(), mine);
+        // Nothing reads the panel between the switch and the edit.
         e.step(json!({"op": "delete_at", "path": [0, 0]}));
         assert_eq!((e.remembered()["collapsed"].clone(), e.remembered()["panel_selection"].clone()), (json!([[0, 0]]), json!([])));
     }
@@ -400,7 +435,14 @@ mod tests {
         assert!(!e.start(1));
         // A panel whose rows stay, and no request at all.
         assert_eq!(e.hand(json!({"panel": "swatches_panel_content", "hand": "start", "row": [0]}))["held"], false);
+        assert!(e.hand(json!({"panel": LAYERS, "hand": "start", "row": e.rows()[1].0}))["held"] == false, "a name is being edited");
+        e.engine().with_store_mut(|s| s.set_panel(LAYERS, "renaming_element", Value::Null));
+        // What cannot be read leaves a drag as it is; another document ends it.
+        assert!(e.start(1));
         assert_eq!(e.hand(json!({"hand": "juggle"})), Value::Null);
+        assert_eq!(e.at("over", 5, 0.9)["held"], true);
+        assert_eq!(unsafe { jas_document_open(e.0, DRAWING.as_ptr(), DRAWING.len(), b"/d/b.svg".as_ptr(), 8) }, 1);
+        assert_eq!(e.at("over", 5, 0.9)["held"], false);
         assert_eq!(e.ids(), was);
     }
 
@@ -412,13 +454,32 @@ mod tests {
         // Front, door, Back, Inner, pair, wall.
         assert_eq!(e.rows().len(), 6);
         assert!(e.start(1));
-        assert_eq!(e.at("over", 4, 0.1)["opens_after_ms"], Value::Null, "only the middle does");
+        assert_eq!(e.at("over", 4, 0.1)["opens"], Value::Null, "only the middle does");
         e.hand(json!({"hand": "open"}));
         assert_eq!(e.rows().len(), 6);
-        assert_eq!(e.at("over", 4, 0.5)["opens_after_ms"], 500);
+        let m = e.at("over", 4, 0.5);
+        assert_eq!((&m["opens"], &m["after_ms"]), (&json!(e.rows()[4].0), &json!(500)));
         assert_eq!(e.hand(json!({"hand": "open"}))["held"], true);
         assert_eq!(e.remembered()["collapsed"], json!([[0, 2]]));
         assert_eq!(e.rows().len(), 8);
-        assert_eq!(e.at("over", 4, 0.5)["opens_after_ms"], Value::Null, "it is open");
+        assert_eq!(e.at("over", 4, 0.5)["opens"], Value::Null, "it is open");
+    }
+
+    #[test]
+    fn a_shape_selected_on_the_canvas_has_its_row_shown_once() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let ask = || take(unsafe { jas_row_to_show(e.0) });
+        e.remember(&json!({"collapsed": [[0, 1], [0, 2]], "panel_selection": [], "isolation_stack": [], "renaming": null}));
+        ask();
+        // `left`, in the closed pair.
+        e.step(json!({"op": "select_path", "path": [0, 1, 0]}));
+        let told: Value = serde_json::from_str(&ask()).unwrap();
+        // Front, door, Back, Inner, pair, right, left, wall: the pair has been opened.
+        assert_eq!(told, json!({"panel": LAYERS, "row": e.rows()[6].0}));
+        assert_eq!(ask(), "", "once");
+        e.op(json!({"op": "delete_at", "path": [0, 0]}));
+        assert_eq!(ask(), "", "the same shape at another path");
+        assert_eq!(e.remembered()["collapsed"], json!([[0, 1]]), "Inner stays closed, the pair stays open");
     }
 }

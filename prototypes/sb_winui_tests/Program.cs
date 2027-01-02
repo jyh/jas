@@ -2615,9 +2615,12 @@ static class Program
             "56,124,184,2|56,146,184,2|0,124,240,24|(none)|(none)|(none)",
             string.Join("|", ShowMark(markJson), ShowMark(markJson.Replace("top", "bottom")), ShowMark(markJson.Replace("top", "all").Replace("56", "0")),
                 ShowMark(markJson.Replace("\"refused\":false", "\"refused\":true")), ShowMark(markJson.Replace("[3,1]", "null")), ShowMark(markJson.Replace("[3,1]", "[3,9]"))));
-        Check("row drag: the answer says whether the drag goes on and whether a closed row opens", RowWire.Read(markJson) is { Held: true, OpensAfterMs: null }
+        Eq("row drag: a row deeper than the panel is wide has a line of no length", "296,124,0,2", ShowMark(markJson.Replace("56", "296")));
+        Check("row drag: the answer says whether the drag goes on and whether a closed row opens", RowWire.Read(markJson) is { Held: true, Opens: null }
             && RowWire.Read("""{"held":false,"doc_changed":true}""") is { Held: false, DocChanged: true, Row: null }
-            && RowWire.Read(markJson.Replace("\"x\":56", "\"x\":0,\"opens_after_ms\":500")) is { OpensAfterMs: 500 } && RowWire.Read("") is null, "read it");
+            && RowWire.Read(markJson.Replace("\"x\":56", "\"x\":0,\"opens\":[3,1],\"after_ms\":500")) is { Opens: "[3,1]", AfterMs: 500 } && RowWire.Read("") is null, "read it");
+        Check("row to show: the panel and the row's path, and nothing for the empty answer",
+            RowWire.ReadShow("""{"panel":"layers_panel_content","row":[3,1]}""") == ("layers_panel_content", "[3,1]") && RowWire.ReadShow("") is null, "read it");
         Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",
             """{"op":"clamp_floating_docks","viewport_w":1024.5,"viewport_h":600}""", LayoutWire.ClampFloatingDocks(1024.5, 600));
         Eq("floating: a floating group's pane key never starts with `dock`", "float2g0|float13g4",

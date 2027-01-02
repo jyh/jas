@@ -167,6 +167,8 @@ impl JasEngine {
         };
         next.own.put(&mut self.store.borrow_mut());
         *self.rows_remembered.borrow_mut() = None;
+        self.follow_layers_rows();
+        *self.row_hand.borrow_mut() = None;
         self.sync_viewport();
         was
     }

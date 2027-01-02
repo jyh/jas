@@ -1181,7 +1181,9 @@ fn run_widget_behavior_in(
     let mut chosen = 0usize;
     let mut declared = 0usize;
     for b in node.get("behavior").and_then(Value::as_array).into_iter().flatten() {
-        if b.get("event").and_then(Value::as_str).unwrap_or("click") != ev.event {
+        let on = b.get("event").and_then(Value::as_str).unwrap_or("click");
+        // `click_and_wait` is another name of `double_click`, in every app.
+        if on != ev.event && !(on == "click_and_wait" && ev.event == "double_click") {
             continue;
         }
         declared += 1;

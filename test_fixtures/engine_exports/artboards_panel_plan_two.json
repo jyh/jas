@@ -136,7 +136,7 @@
       "display": {},
       "events": [
         "click",
-        "click_and_wait"
+        "double_click"
       ],
       "flags": {},
       "id": "ap_name",
@@ -224,7 +224,7 @@
       "display": {},
       "events": [
         "click",
-        "click_and_wait"
+        "double_click"
       ],
       "flags": {},
       "id": "ap_name",

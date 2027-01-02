@@ -1664,6 +1664,7 @@ public sealed partial class MainWindow : Window
         _canvas.PaneChanged = OnPaneChanged;
         _canvas.PanelMenuRead = OnPanelMenuRead;
         _canvas.RowMenuRead = OnRowMenuRead;
+        _canvas.RowToShow = (panel, row) => { foreach (var v in DrawnViews()) { v.ShowRow(panel, row); } };
         _canvas.PanelMenuPopup = OnPanelMenuPopup;
         _canvas.ScreenColorWanted = PickScreenColor;
         _canvas.DockChanged = OnDockChanged;
