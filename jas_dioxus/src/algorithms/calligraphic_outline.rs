@@ -9,9 +9,10 @@
 //!   roundness - percent, 100 = circular, < 100 = elongated perpendicular to angle
 //!   size      - pt, major-axis length
 //!
-//! Per-point offset distance perpendicular to the path tangent:
-//!   φ = θ_brush − (θ_path + π/2)
-//!   d(φ) = √((a/2 · cos φ)² + (b/2 · sin φ)²)
+//! The outline runs where the oval touches the edge of what it sweeps over,
+//! the oval's points whose tangent is the path's (STROKES.md, Calligraphic).
+//! Their distance from the path is, with φ = θ_brush − (θ_path + π/2),
+//!   √((a/2 · cos φ)² + (b/2 · sin φ)²)
 //! where a = brush.size, b = brush.size · brush.roundness / 100.
 //!
 //! Phase 1: fixed variation only. Multi-subpath paths render the
@@ -26,65 +27,69 @@ pub struct CalligraphicBrush {
     pub size: f64,      // pt
 }
 
-/// Compute the variable-width outline of `commands` stroked with a
-/// Calligraphic brush. Returns a closed polygon's points (forward
-/// along the left-offset, then back along the right-offset). Empty
-/// vec for degenerate input (no segments, single MoveTo, zero-area
-/// sweep).
+impl CalligraphicBrush {
+    /// The place on the tip's edge at the parameter `t` of the oval, seen from
+    /// its middle.
+    fn edge(&self, t: f64) -> (f64, f64) {
+        let a = self.size / 2.0;
+        let (u, v) = (a * t.cos(), a * (self.roundness / 100.0) * t.sin());
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        (u * cos - v * sin, u * sin + v * cos)
+    }
+
+    /// The parameter of the place that lies furthest to the side of the normal
+    /// (−sin θ, cos θ) of a path in the direction θ. Half a turn on lies the
+    /// one furthest to the other side.
+    fn touch(&self, tangent: f64) -> f64 {
+        let d = self.angle.to_radians() - tangent;
+        (self.roundness / 100.0 * d.cos()).atan2(d.sin())
+    }
+}
+
+/// The edge of what the tip sweeps over along `commands`, without its two ends.
+/// Returns a closed polygon's points (forward on the side of the normal, then
+/// back on the other). Empty vec for degenerate input (no segments, single
+/// MoveTo).
 pub fn calligraphic_outline(commands: &[PathCommand], brush: &CalligraphicBrush) -> Vec<(f64, f64)> {
-    let samples = sample_stroke_path(commands);
+    outline_of(&sample_stroke_path(commands), brush)
+}
+
+fn outline_of(samples: &[Sample], brush: &CalligraphicBrush) -> Vec<(f64, f64)> {
     if samples.len() < 2 {
         return Vec::new();
     }
-
-    let a = brush.size / 2.0;
-    let b = (brush.size * (brush.roundness / 100.0)) / 2.0;
-    let theta_brush = brush.angle.to_radians();
-
-    let mut left = Vec::with_capacity(samples.len());
-    let mut right = Vec::with_capacity(samples.len());
-    for s in &samples {
-        let phi = theta_brush - (s.tangent + std::f64::consts::FRAC_PI_2);
-        let d = ((a * phi.cos()).powi(2) + (b * phi.sin()).powi(2)).sqrt();
-        let nx = -s.tangent.sin();
-        let ny = s.tangent.cos();
-        left.push((s.x + nx * d, s.y + ny * d));
-        right.push((s.x - nx * d, s.y - ny * d));
-    }
-
-    let mut out = Vec::with_capacity(left.len() + right.len());
-    out.extend(left.iter().copied());
-    for p in right.iter().rev() {
-        out.push(*p);
-    }
-    out
+    let side = |s: &Sample, half_turn: f64| {
+        let (x, y) = brush.edge(brush.touch(s.tangent) + half_turn);
+        (s.x + x, s.y + y)
+    };
+    samples.iter().map(|s| side(s, 0.0))
+        .chain(samples.iter().rev().map(|s| side(s, std::f64::consts::PI)))
+        .collect()
 }
 
-/// The tip itself, laid down at the first and at the last place of the stroke
-/// (STROKES.md, Calligraphic): an oval in 32 parts at each, which goes round
-/// the way the outline does, so that one nonzero fill takes them together.
-pub fn calligraphic_tips(commands: &[PathCommand], brush: &CalligraphicBrush) -> Vec<Vec<(f64, f64)>> {
+/// All that the brush fills for one piece of a path, in one nonzero fill: the
+/// outline, and the tip itself at both ends (STROKES.md, Calligraphic), an oval
+/// in 32 parts that goes round the way the outline does and begins where that
+/// touches it. A closed piece has no ends, and a dot is one tip.
+pub fn calligraphic_shapes(commands: &[PathCommand], brush: &CalligraphicBrush) -> Vec<Vec<(f64, f64)>> {
     const PARTS: u32 = 32;
     let samples = sample_stroke_path(commands);
     let (Some(first), Some(last)) = (samples.first(), samples.last()) else { return Vec::new() };
-    let a = brush.size / 2.0;
-    let b = a * (brush.roundness / 100.0);
-    let (sin, cos) = brush.angle.to_radians().sin_cos();
-    [first, last].map(|s| (0..PARTS).map(|k| {
-        let t = -std::f64::consts::TAU * f64::from(k) / f64::from(PARTS);
-        let (u, v) = (a * t.cos(), b * t.sin());
-        (s.x + u * cos - v * sin, s.y + u * sin + v * cos)
-    }).collect()).into()
-}
-
-/// All that the brush fills for one piece of a path, in one nonzero fill.
-pub fn calligraphic_shapes(commands: &[PathCommand], brush: &CalligraphicBrush) -> Vec<Vec<(f64, f64)>> {
-    let mut shapes = vec![calligraphic_outline(commands, brush)];
-    shapes.extend(calligraphic_tips(commands, brush));
+    let tip = |s: &Sample| (0..PARTS).map(|k| {
+        let (x, y) = brush.edge(brush.touch(s.tangent) - std::f64::consts::TAU * f64::from(k) / f64::from(PARTS));
+        (s.x + x, s.y + y)
+    }).collect();
+    if samples.iter().all(|s| s == first) {
+        return vec![tip(first)];
+    }
+    let mut shapes = vec![outline_of(&samples, brush)];
+    if first != last {
+        shapes.extend([tip(first), tip(last)]);
+    }
     shapes
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Sample {
     x: f64,
     y: f64,
@@ -163,6 +168,8 @@ fn sample_stroke_path(commands: &[PathCommand]) -> Vec<Sample> {
                 if cx != sx || cy != sy {
                     sample_line(&mut out, cx, cy, sx, sy);
                 }
+                // On to the first place, as at any other corner.
+                out.extend(out.first().copied());
                 return out;
             }
             // Smooth/short variants — flatten via the helper if needed.
@@ -255,7 +262,9 @@ mod tests {
         assert_eq!(reach(&[move_to(0.0, 0.0), line_to(20.0, 0.0)]), (-5.0, 25.0));
         let here = PathCommand::CurveTo { x1: 7.0, y1: 3.0, x2: 7.0, y2: 3.0, x: 7.0, y: 3.0 };
         assert_eq!(reach(&[move_to(7.0, 3.0), here]), (2.0, 12.0));
-        assert!(calligraphic_tips(&[move_to(7.0, 3.0)], &brush).is_empty(), "no stroke, no tip");
+        assert!(calligraphic_shapes(&[move_to(7.0, 3.0)], &brush).is_empty(), "no stroke, no tip");
+        let closed = [move_to(0.0, 0.0), line_to(20.0, 0.0), line_to(20.0, 20.0), PathCommand::ClosePath];
+        assert_eq!(calligraphic_shapes(&closed, &brush).len(), 1, "a closed piece has no ends");
     }
 
     /// The tip keeps its angle on the page, and goes round as the outline does:
@@ -263,7 +272,8 @@ mod tests {
     #[test]
     fn the_tip_lies_at_its_angle_and_goes_round_with_the_outline() {
         let brush = CalligraphicBrush { angle: 90.0, roundness: 20.0, size: 10.0 };
-        let shapes = calligraphic_shapes(&[move_to(0.0, 0.0), line_to(20.0, 0.0)], &brush);
+        let line = [move_to(0.0, 0.0), line_to(20.0, 0.0)];
+        let shapes = calligraphic_shapes(&line, &brush);
         let most = |f: fn(&(f64, f64)) -> f64| shapes[1].iter().map(f).fold(f64::MIN, f64::max);
         assert!((most(|p| p.0) - 1.0).abs() < 1e-9 && (most(|p| p.1) - 5.0).abs() < 1e-9);
         let sign = |s: &[(f64, f64)]| (0..s.len()).map(|i| {
@@ -271,6 +281,19 @@ mod tests {
             p.0 * q.1 - q.0 * p.1
         }).sum::<f64>().signum();
         assert_eq!(shapes.iter().map(|s| sign(s)).collect::<Vec<_>>(), [-1.0; 3]);
+        // A tip askew to the line: its edge runs into the tips' without a corner
+        // that sticks out. All of it is within the oval at one end or the other.
+        let brush = CalligraphicBrush { angle: 40.0, roundness: 20.0, size: 10.0 };
+        let shapes = calligraphic_shapes(&line, &brush);
+        for end in [0, 20, 21, 41] {
+            assert!(shapes[1].iter().chain(&shapes[2]).any(|p| (p.0 - shapes[0][end].0).hypot(p.1 - shapes[0][end].1) < 1e-9));
+        }
+        let (sin, cos) = 40f64.to_radians().sin_cos();
+        for (i, p) in shapes[0].iter().enumerate() {
+            let x = p.0 - if i <= 20 { i } else { 41 - i } as f64;
+            let (u, v) = ((x * cos + p.1 * sin) / 5.0, (p.1 * cos - x * sin) / 1.0);
+            assert!((u * u + v * v - 1.0).abs() < 1e-9, "point {i} is not on the tip's edge");
+        }
     }
 
     #[test]
@@ -397,8 +420,8 @@ mod tests {
         assert!(off.abs() > 1.0, "the ribbon must have real width, got {off}");
         for (i, &(x, y)) in with_z.iter().enumerate() {
             assert!(
-                (0.0..=4.0).contains(&x),
-                "point {i} left the path's x span: {x}"
+                (-3.0..=7.0).contains(&x),
+                "point {i} is further from the path than the tip reaches: {x}"
             );
             assert!(
                 (y.abs() - off.abs()).abs() < 1e-9,

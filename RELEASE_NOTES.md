@@ -28,9 +28,11 @@ here.*
 
 **Before:** every such stroke was cut off square at its ends, also with a brush called "10 pt. Round", and a click with one left a path that could not be seen. Now the click is a dot.
 
-**Not changed:** the width of the stroke along the path, its corners, the art, pattern and bristle brushes, and plain strokes, whose ends are the Stroke panel's caps.
+Two smaller things come with it. A closed path no longer has a wedge missing at the corner where it began. And the edge of a flat or oval brush now is where its tip really reaches, which moves it a little on tight curves, and not at all on straight lines.
 
-**Pinned by** the cases `a_brush…` and `a_dot_of_a_brush` of `test_fixtures/paint/strokes.json`, which compare it with a plain line that has round caps.
+**Not changed:** the width of a straight stroke, the other corners, the art, pattern and bristle brushes, and plain strokes, whose ends are the Stroke panel's caps.
+
+**Pinned by** the cases `a_brush…` and `a_dot_of_a_brush` of `test_fixtures/paint/strokes.json`, which compare it with a plain line that has round caps and with a circle, and `test_fixtures/algorithms/calligraphic_outline.json`.
 
 ## 2026-12-31 — Script, kerning, tracking and the scales of a part of a text are drawn
 

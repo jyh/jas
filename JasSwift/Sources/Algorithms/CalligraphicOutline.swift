@@ -34,64 +34,64 @@ private let SAMPLE_INTERVAL_PT: Double = 1.0
 private let CUBIC_SAMPLES: Int = 32
 private let QUADRATIC_SAMPLES: Int = 24
 
-/// Compute the variable-width outline of `commands` stroked with a
-/// Calligraphic brush. Returns the closed polygon's points (forward
-/// along the left-offset, then back along the right-offset). Empty
-/// array on degenerate input.
-public func calligraphicOutline(_ commands: [PathCommand],
-                                _ brush: CalligraphicBrush) -> [(Double, Double)] {
-    let samples = sampleStrokePath(commands)
-    if samples.count < 2 { return [] }
-
-    let a = brush.size / 2.0
-    let b = (brush.size * (brush.roundness / 100.0)) / 2.0
-    let thetaBrush = brush.angle * (Double.pi / 180)
-
-    var left: [(Double, Double)] = []
-    var right: [(Double, Double)] = []
-    left.reserveCapacity(samples.count)
-    right.reserveCapacity(samples.count)
-    for s in samples {
-        let phi = thetaBrush - (s.tangent + .pi / 2.0)
-        let d = (pow(a * cos(phi), 2) + pow(b * sin(phi), 2)).squareRoot()
-        let nx = -sin(s.tangent)
-        let ny = cos(s.tangent)
-        left.append((s.x + nx * d, s.y + ny * d))
-        right.append((s.x - nx * d, s.y - ny * d))
+extension CalligraphicBrush {
+    /// The place on the tip's edge at the parameter `t` of the oval, seen from
+    /// its middle.
+    fileprivate func edge(_ t: Double) -> (Double, Double) {
+        let a = size / 2.0
+        let u = a * cos(t), v = a * (roundness / 100.0) * sin(t)
+        let turn = angle * (Double.pi / 180)
+        return (u * cos(turn) - v * sin(turn), u * sin(turn) + v * cos(turn))
     }
-    var out = left
-    out.reserveCapacity(left.count + right.count)
-    for p in right.reversed() { out.append(p) }
-    return out
+
+    /// The parameter of the place that lies furthest to the side of the normal
+    /// (−sin θ, cos θ) of a path in the direction θ. Half a turn on lies the
+    /// one furthest to the other side.
+    fileprivate func touch(_ tangent: Double) -> Double {
+        let d = angle * (Double.pi / 180) - tangent
+        return atan2(roundness / 100.0 * cos(d), sin(d))
+    }
 }
 
-/// The tip itself, laid down at the first and at the last place of the stroke
-/// (STROKES.md, Calligraphic): an oval in 32 parts at each, which goes round
-/// the way the outline does, so that one nonzero fill takes them together.
-public func calligraphicTips(_ commands: [PathCommand],
-                             _ brush: CalligraphicBrush) -> [[(Double, Double)]] {
+/// The edge of what the tip sweeps over along `commands`, without its two ends:
+/// where the oval touches it, the oval's points whose tangent is the path's
+/// (STROKES.md, Calligraphic). Returns the closed polygon's points (forward on
+/// the side of the normal, then back on the other). Empty array on degenerate
+/// input.
+public func calligraphicOutline(_ commands: [PathCommand],
+                                _ brush: CalligraphicBrush) -> [(Double, Double)] {
+    outline(of: sampleStrokePath(commands), brush)
+}
+
+private func outline(of samples: [Sample], _ brush: CalligraphicBrush) -> [(Double, Double)] {
+    if samples.count < 2 { return [] }
+    func side(_ s: Sample, _ halfTurn: Double) -> (Double, Double) {
+        let (x, y) = brush.edge(brush.touch(s.tangent) + halfTurn)
+        return (s.x + x, s.y + y)
+    }
+    return samples.map { side($0, 0) } + samples.reversed().map { side($0, .pi) }
+}
+
+/// All that the brush fills for one piece of a path, in one nonzero fill: the
+/// outline, and the tip itself at both ends (STROKES.md, Calligraphic), an oval
+/// in 32 parts that goes round the way the outline does and begins where that
+/// touches it. A closed piece has no ends, and a dot is one tip.
+public func calligraphicShapes(_ commands: [PathCommand],
+                               _ brush: CalligraphicBrush) -> [[(Double, Double)]] {
     let parts = 32
     let samples = sampleStrokePath(commands)
     guard let first = samples.first, let last = samples.last else { return [] }
-    let a = brush.size / 2.0
-    let b = a * (brush.roundness / 100.0)
-    let angle = brush.angle * (Double.pi / 180)
-    return [first, last].map { s in
+    func tip(_ s: Sample) -> [(Double, Double)] {
         (0..<parts).map { k in
-            let t = -2 * Double.pi * Double(k) / Double(parts)
-            let u = a * cos(t), v = b * sin(t)
-            return (s.x + u * cos(angle) - v * sin(angle), s.y + u * sin(angle) + v * cos(angle))
+            let (x, y) = brush.edge(brush.touch(s.tangent) - 2 * Double.pi * Double(k) / Double(parts))
+            return (s.x + x, s.y + y)
         }
     }
+    if samples.allSatisfy({ $0 == first }) { return [tip(first)] }
+    return [outline(of: samples, brush)] + (first == last ? [] : [tip(first), tip(last)])
 }
 
-/// All that the brush fills for one piece of a path, in one nonzero fill.
-public func calligraphicShapes(_ commands: [PathCommand],
-                               _ brush: CalligraphicBrush) -> [[(Double, Double)]] {
-    [calligraphicOutline(commands, brush)] + calligraphicTips(commands, brush)
-}
-
-private struct Sample {
+private struct Sample: Equatable {
     let x: Double
     let y: Double
     let tangent: Double // radians
@@ -143,6 +143,8 @@ private func sampleStrokePath(_ commands: [PathCommand]) -> [Sample] {
             if cx != sx || cy != sy {
                 sampleLine(&out, x0: cx, y0: cy, x1: sx, y1: sy)
             }
+            // On to the first place, as at any other corner.
+            if let first = out.first { out.append(first) }
             return out
         default:
             // Smooth/arc variants unsupported in Phase 1; bail.

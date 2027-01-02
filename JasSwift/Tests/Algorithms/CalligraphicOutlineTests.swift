@@ -34,7 +34,7 @@ import Foundation
         }
         #expect(abs(off) > 1.0, "the ribbon must have real width, got \(off)")
         for (i, p) in withZ.enumerated() {
-            #expect(p.0 >= 0 && p.0 <= 4, "point \(i) left the path's x span: \(p.0)")
+            #expect(p.0 >= -3 && p.0 <= 7, "point \(i) is further from the path than the tip reaches: \(p.0)")
             #expect(abs(abs(p.1) - abs(off)) < 1e-9,
                     "point \(i) is not at the constant offset \(off): \(p.1)")
         }

@@ -8,9 +8,10 @@ Brush parameters (BRUSHES.md §Brush types > Calligraphic):
     roundness - percent, 100 = circular, < 100 = elongated perp. to angle
     size      - pt, major-axis length
 
-Per-point offset distance perpendicular to the path tangent:
-    phi = theta_brush - (theta_path + pi/2)
-    d(phi) = sqrt((a/2 . cos phi)^2 + (b/2 . sin phi)^2)
+The outline runs where the oval touches the edge of what it sweeps over, the
+oval's points whose tangent is the path's (STROKES.md, Calligraphic). Their
+distance from the path is, with phi = theta_brush - (theta_path + pi/2),
+    sqrt((a/2 . cos phi)^2 + (b/2 . sin phi)^2)
 where a = brush.size, b = brush.size * brush.roundness / 100.
 
 Phase 1 limits: only the `fixed` variation mode is honoured;
@@ -35,11 +36,34 @@ _CUBIC_SAMPLES = 32
 _QUADRATIC_SAMPLES = 24
 
 
+def _edge(brush: CalligraphicBrush, t: float):
+    """The place on the tip's edge at the parameter `t` of the oval, seen from
+    its middle."""
+    a = brush.size / 2.0
+    u, v = a * math.cos(t), a * (brush.roundness / 100.0) * math.sin(t)
+    turn = math.radians(brush.angle)
+    return (u * math.cos(turn) - v * math.sin(turn),
+            u * math.sin(turn) + v * math.cos(turn))
+
+
+def _touch(brush: CalligraphicBrush, tangent: float) -> float:
+    """The parameter of the place that lies furthest to the side of the normal
+    (-sin, cos) of a path in the direction `tangent`. Half a turn on lies the
+    one furthest to the other side."""
+    d = math.radians(brush.angle) - tangent
+    return math.atan2(brush.roundness / 100.0 * math.cos(d), math.sin(d))
+
+
+def _at(brush, sample, t):
+    x, y = _edge(brush, t)
+    return (sample[0] + x, sample[1] + y)
+
+
 def calligraphic_outline(commands, brush: CalligraphicBrush):
-    """Compute the variable-width outline of `commands` stroked with a
-    Calligraphic brush. Returns the closed polygon's points as a list
-    of (x, y) tuples (forward along the left-offset, then back along
-    the right-offset). Empty list for degenerate input.
+    """The edge of what the tip sweeps over along `commands`, without its two
+    ends. Returns the closed polygon's points as a list of (x, y) tuples
+    (forward on the side of the normal, then back on the other). Empty list for
+    degenerate input.
 
     `commands` is a list of PathCommand instances (MoveTo, LineTo,
     CurveTo, QuadTo, ClosePath, …) from `geometry.element`.
@@ -47,45 +71,26 @@ def calligraphic_outline(commands, brush: CalligraphicBrush):
     samples = _sample_stroke_path(commands)
     if len(samples) < 2:
         return []
-
-    a = brush.size / 2.0
-    b = (brush.size * (brush.roundness / 100.0)) / 2.0
-    theta_brush = math.radians(brush.angle)
-
-    left = []
-    right = []
-    for sx, sy, tangent in samples:
-        phi = theta_brush - (tangent + math.pi / 2.0)
-        d = math.sqrt((a * math.cos(phi)) ** 2 + (b * math.sin(phi)) ** 2)
-        nx = -math.sin(tangent)
-        ny = math.cos(tangent)
-        left.append((sx + nx * d, sy + ny * d))
-        right.append((sx - nx * d, sy - ny * d))
-
-    out = list(left)
-    out.extend(reversed(right))
+    out = [_at(brush, s, _touch(brush, s[2])) for s in samples]
+    out.extend(_at(brush, s, _touch(brush, s[2]) + math.pi) for s in reversed(samples))
     return out
 
 
 def calligraphic_shapes(commands, brush: CalligraphicBrush):
     """All that the brush fills for one piece of a path, in one nonzero fill:
-    the outline, and the tip itself at the first and at the last place
-    (STROKES.md, Calligraphic), an oval in 32 parts that goes round the way the
-    outline does."""
+    the outline, and the tip itself at both ends (STROKES.md, Calligraphic), an
+    oval in 32 parts that goes round the way the outline does and begins where
+    that touches it. A closed piece has no ends, and a dot is one tip."""
     samples = _sample_stroke_path(commands)
-    shapes = [calligraphic_outline(commands, brush)]
-    a = brush.size / 2.0
-    b = a * (brush.roundness / 100.0)
-    theta = math.radians(brush.angle)
-    for sx, sy, _tangent in (samples[0], samples[-1]) if samples else ():
-        tip = []
-        for k in range(32):
-            t = -2.0 * math.pi * k / 32
-            u, v = a * math.cos(t), b * math.sin(t)
-            tip.append((sx + u * math.cos(theta) - v * math.sin(theta),
-                        sy + u * math.sin(theta) + v * math.cos(theta)))
-        shapes.append(tip)
-    return shapes
+    if not samples:
+        return []
+
+    def tip(s):
+        return [_at(brush, s, _touch(brush, s[2]) - 2.0 * math.pi * k / 32) for k in range(32)]
+    if all(s == samples[0] for s in samples):
+        return [tip(samples[0])]
+    ends = [] if samples[0] == samples[-1] else [tip(samples[0]), tip(samples[-1])]
+    return [calligraphic_outline(commands, brush)] + ends
 
 
 def _sample_stroke_path(commands):
@@ -124,6 +129,7 @@ def _sample_stroke_path(commands):
         elif isinstance(cmd, ClosePath):
             if cx != sx or cy != sy:
                 _sample_line(out, cx, cy, sx, sy)
+            out.extend(out[:1])  # on to the first place, as at any other corner
             return out
         else:
             # Smooth/Arc variants unsupported in Phase 1; bail.
