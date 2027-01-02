@@ -529,6 +529,7 @@
     "reset_layout": {
       "container": "main"
     },
+    "reset_character_panel": true,
     "reset_paragraph_panel": true,
     "restore": {
       "target": "canvas_pane"

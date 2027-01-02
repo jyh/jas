@@ -1664,6 +1664,22 @@ class StateStore:
         self._model_view = json.dumps(new, sort_keys=True)
         return True
 
+    def reset_character_panel(self) -> None:
+        """The Character panel's Reset Panel on the store's document: one
+        undoable step through the held Model, and ``self._document`` anew."""
+        import json
+        from types import SimpleNamespace
+        model = self._held_model()
+        from geometry.test_json import document_to_test_json
+        from workspace_interpreter.effects import reset_character_panel
+        reset_character_panel(self, SimpleNamespace(model=model))
+        new = json.loads(document_to_test_json(model.document))
+        for k, v in self._document.items():
+            if k not in new:
+                new[k] = v
+        self._document = new
+        self._model_view = json.dumps(new, sort_keys=True)
+
     def apply_paragraph_field(self, key: str, value: Any) -> bool:
         """Apply ONE Paragraph-panel field write to every selected Text /
         TextPath through the held Model (one undoable step), preserving all

@@ -810,6 +810,113 @@
     "expected_can_undo": true
   },
   {
+    "name": "hanging_punctuation_is_grey_for_point_text",
+    "setup_svg": "text_basic.svg",
+    "note": "TEXT_PANELS.md: the row can be chosen only while the selection holds area text, so for point text it is grey.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "paragraph_panel_content",
+          "address": {
+            "action": "toggle_hanging_punctuation"
+          },
+          "grey": true
+        }
+      }
+    ],
+    "expected_can_undo": false
+  },
+  {
+    "name": "no_break_holds_every_letter_of_the_selected_text",
+    "setup_svg": "text_area_basic.svg",
+    "note": "character.yaml menu No Break: every piece of the selected text says jas_no_break. One undo step.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "character_panel_content",
+          "address": {
+            "action": "toggle_no_break"
+          }
+        }
+      }
+    ],
+    "expected_json": "no_break_holds_every_letter_of_the_selected_text_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "no_break_a_second_time_takes_it_off",
+    "setup_svg": "text_area_basic.svg",
+    "note": "The panel reads No Break from the pieces, so the row turns it off again and the text is as it was.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "character_panel_content",
+          "address": {
+            "action": "toggle_no_break"
+          }
+        }
+      },
+      {
+        "panel_menu": {
+          "panel": "character_panel_content",
+          "address": {
+            "action": "toggle_no_break"
+          }
+        }
+      }
+    ],
+    "expected_can_undo": true,
+    "expected_json": "no_break_a_second_time_takes_it_off_expected.json"
+  },
+  {
+    "name": "reset_character_panel_makes_the_letters_plain",
+    "setup_svg": "text_tspan_character_attrs.svg",
+    "note": "character.yaml menu Reset Panel: the text gets the panel's plain values and its pieces say nothing of the panel's things any more. The colours of the pieces stay (TEXT_PANELS.md, Reset Panel).",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "character_panel_content",
+          "address": {
+            "action": "reset_character_panel"
+          }
+        }
+      }
+    ],
+    "expected_json": "reset_character_panel_makes_the_letters_plain_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "reset_character_panel_on_a_plain_text_is_no_step",
+    "setup_svg": "setup_text_hello.svg",
+    "note": "TEXT_PANELS.md, Reset Panel: no undo step when nothing changes.",
+    "actions": [
+      {
+        "action": "select_all"
+      },
+      {
+        "panel_menu": {
+          "panel": "character_panel_content",
+          "address": {
+            "action": "reset_character_panel"
+          }
+        }
+      }
+    ],
+    "expected_can_undo": false
+  },
+  {
     "name": "repeat_boolean_operation_reapplies_the_remembered_union",
     "setup_svg": "overlapping_rects.svg",
     "note": "boolean.yaml menu Repeat Boolean Operation; actions.yaml repeat_boolean_operation fires the operation state.last_boolean_op names on the current selection. With 'union' remembered, Select All then Repeat must leave exactly the document the action corpus pins for a union of the same two rects, so the golden is that file, not a copy (flask STATUS 547 finding F: the engine refused the row).",

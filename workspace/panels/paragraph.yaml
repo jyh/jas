@@ -145,6 +145,7 @@ init: {}
 menu:
   - label: "Hanging Punctuation"
     action: toggle_hanging_punctuation
+    enabled_when: "panel.area_text_selected"
     checked_when: "panel.hanging_punctuation"
   - separator
   - label: "Justification…"
@@ -316,7 +317,14 @@ content:
               description: "Left indent in points; range 0–1296."
               min: 0
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
+              options:
+                - 0
+                - 9
+                - 18
+                - 27
+                - 36
+                - 72
               bind:
                 value: "panel.left_indent"
                 disabled: "not panel.area_text_selected"
@@ -334,7 +342,14 @@ content:
               description: "Right indent in points; range 0–1296."
               min: 0
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
+              options:
+                - 0
+                - 9
+                - 18
+                - 27
+                - 36
+                - 72
               bind:
                 value: "panel.right_indent"
                 disabled: "not panel.area_text_selected"
@@ -358,7 +373,15 @@ content:
                 hanging indent). Range −1296 to +1296.
               min: -1296
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
+              options:
+                - -36
+                - -18
+                - 0
+                - 9
+                - 18
+                - 27
+                - 36
               bind:
                 value: "panel.first_line_indent"
                 disabled: "not panel.area_text_selected"
@@ -381,7 +404,15 @@ content:
                 first paragraph in a text element). Points; range 0–1296.
               min: 0
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
+              options:
+                - 0
+                - 3
+                - 6
+                - 9
+                - 12
+                - 18
+                - 24
               bind:
                 value: "panel.space_before"
                 disabled: "not panel.text_selected"
@@ -399,7 +430,15 @@ content:
               description: "Vertical space below each paragraph in points; range 0–1296."
               min: 0
               max: 1296
-              style: { width: "100%" }
+              style: { width: 64 }
+              options:
+                - 0
+                - 3
+                - 6
+                - 9
+                - 12
+                - 18
+                - 24
               bind:
                 value: "panel.space_after"
                 disabled: "not panel.text_selected"

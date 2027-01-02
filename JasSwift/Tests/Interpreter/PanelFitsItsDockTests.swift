@@ -83,7 +83,8 @@ private func drawn(_ panel: String, state: [String: Any] = [:], also: [String] =
     }
     var fields: [DrawnField] = []
     func walk(_ v: NSView) {
-        if let f = v as? NSTextField, f.isEditable || !f.isEnabled, let cell = f.cell {
+        // A disabled menu's arrow is a text field too.
+        if let f = v as? NSTextField, f.isEditable || !f.isEnabled, f.stringValue != "\u{2304}", let cell = f.cell {
             // The field's own words in its own font, on one line, and the room
             // that its cell leaves them (2 points a side is the cell's own).
             let needs = (f.stringValue as NSString).size(withAttributes: [.font: f.font ?? .systemFont(ofSize: 13)]).width
@@ -246,7 +247,9 @@ private func buildPanelFitContext(_ ws: WorkspaceData, _ panel: String) -> [Stri
                 let place = CGRect(x: leaf.x, y: leaf.y, width: leaf.w, height: leaf.h)
                 let f = fields.first { place.insetBy(dx: -1, dy: -4).contains(CGPoint(x: $0.frame.minX, y: $0.frame.midY)) }
                 let width = f?.frame.width ?? 0
-                #expect(width >= CGFloat(leaf.w) - 9, "\(panel): \(leaf.node["id"] ?? "?") is \(width) wide in a place of \(leaf.w)")
+                // The menu of its proposals stands in the same place.
+                let menu: CGFloat = leaf.node["options"] == nil ? 0 : 14
+                #expect(width >= CGFloat(leaf.w) - 9 - menu, "\(panel): \(leaf.node["id"] ?? "?") is \(width) wide in a place of \(leaf.w)")
             }
         }
         #expect(asked >= 15, "only \(asked) fields were asked")

@@ -1840,6 +1840,16 @@ pub fn parse_em_as_thousandths(s: &str) -> Option<f64> {
     rest.parse::<f64>().ok().map(|v| v * 1000.0)
 }
 
+/// Parse a kerning in 1/1000 em. Empty and the words `Auto`, `Optical` and
+/// `Metrics` (in any case) add nothing: the font's own kerning is drawn anyway.
+pub fn parse_kerning(s: &str) -> Option<f64> {
+    let word = s.trim();
+    if word.is_empty() || ["auto", "optical", "metrics"].iter().any(|w| word.eq_ignore_ascii_case(w)) {
+        return Some(0.0);
+    }
+    parse_em_as_thousandths(word)
+}
+
 // ⭐ ROW DU: moved here from `workspace::app_state`, where it was gated behind
 // `feature = "web"` -- a PURE tspan/element helper that had nothing to do with
 // app state and everything to do with this module. The tool seam needs it on
@@ -1854,8 +1864,9 @@ pub fn parse_em_as_thousandths(s: &str) -> Option<f64> {
 ///
 /// Only covers the same 13 attributes the apply pipelines emit;
 /// fields that don't originate from Character-panel writes
-/// (style_name, dx, fractional widths, kerning-mode, no-break,
-/// text-rendering, transform) are left untouched.
+/// (style_name, dx, fractional widths, kerning-mode,
+/// text-rendering, transform) are left untouched. No Break is no attribute
+/// of a text, so a piece says it or nothing.
 pub fn identity_omit_tspan(
     t: &mut Tspan,
     elem: &crate::geometry::element::Element,
@@ -1884,6 +1895,9 @@ pub fn identity_omit_tspan(
         ),
         _ => return,
     };
+    if t.jas_no_break == Some(false) {
+        t.jas_no_break = None;
+    }
     if t.fill.is_some() && t.effective_fill(&elem_fill) == elem_fill {
         t.fill = None;
     }

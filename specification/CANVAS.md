@@ -201,7 +201,7 @@ Lines, words and the places of letters are TEXT_LAYOUT.md's. This is how they ge
 
 **Area text is not clipped:** lines that do not fit the box are drawn below it. The box is not drawn.
 
-**Not painted:** `jas_aa_mode` (letters are smoothed as the browser does it), `jas_kerning_mode` when it is a word such as `Optical` or `Metrics` or stands on a piece (a number in the text's own is added as spacing), `jas_fractional_widths`, `text_rendering`, `xml_lang`, `style_name`.
+**Not painted:** `jas_aa_mode` (letters are smoothed as the browser does it), `jas_kerning_mode` when it is one of the words `Auto`, `Optical` and `Metrics` or stands on a piece (a number in the text's own is added as spacing), `jas_fractional_widths`, `text_rendering`, `xml_lang`, `style_name`.
 
 **Shifted pieces.** When a piece of a one-line point text has a `dx` or a `transform`, the text is drawn piece by piece in a simple way: every piece stands `dx` times its size further on, under its own transform, and a turned piece turns *as one block* about its beginning. The text's own tracking, kerning, scaling, case, turn and baseline shift are not painted then. In area text and in text of several lines it is the other way round: all these are painted, but `dx` and `transform` of pieces are not.
 

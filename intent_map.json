@@ -842,6 +842,10 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "reset_character_panel": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "reset_fill_stroke": {
       "class": "ui-state",
       "doc_verbs": []
@@ -1292,6 +1296,10 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "toggle_no_break": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "toggle_opacity_options": {
       "class": "ui-state",
       "doc_verbs": []
@@ -1460,7 +1468,7 @@
       "native-intercept": 1,
       "preview": 5,
       "tool-lifecycle": 1,
-      "ui-state": 186,
+      "ui-state": 188,
       "view": 7
     },
     "doc_verbs_outside_action_seam": [
@@ -1520,7 +1528,7 @@
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 276,
+    "total_actions": 278,
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",

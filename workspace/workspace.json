@@ -2220,6 +2220,28 @@
         }
       ]
     },
+    "toggle_no_break": {
+      "description": "Toggle No Break on the selected text (the Character panel menu's No Break): no line ends between two letters that both have it. The write goes through the Character panel's field-scoped apply, so no other character attribute changes.\n",
+      "category": "paragraph",
+      "effects": [
+        {
+          "set_panel_state": {
+            "panel": "character",
+            "key": "no_break",
+            "value": "not panel.no_break"
+          }
+        }
+      ]
+    },
+    "reset_character_panel": {
+      "description": "The Character panel menu's Reset Panel: its controls go back to their defaults, and the selected texts, or the letters selected in the text that is being typed in, get the plain character attributes. Colours and paragraph attributes stay.\n",
+      "category": "paragraph",
+      "effects": [
+        {
+          "reset_character_panel": true
+        }
+      ]
+    },
     "make_opacity_mask": {
       "description": "Make an opacity mask on every selected element that has none (the panel menu's Make Opacity Mask): an empty group as its subtree, linked and enabled, its clip and invert taken from the panel's new-mask preferences. An element that already has a mask keeps it. The document op make_mask.\n",
       "category": "appearance",
@@ -13027,6 +13049,15 @@
                         "style": {
                           "flex": 1
                         },
+                        "options": [
+                          0,
+                          6,
+                          12,
+                          18,
+                          24,
+                          36,
+                          72
+                        ],
                         "bind": {
                           "value": "panel.distribute_spacing_value",
                           "disabled": "not (panel.align_to == \"key_object\" and panel.key_object_path != null)"
@@ -14711,7 +14742,7 @@
         "leading": {
           "type": "number",
           "default": 14.4,
-          "description": "Leading (line height) in points. Default is the Auto value (120% of font size, 14.4 for 12pt). Full spec uses a parens-wrapped display for the Auto case.\n"
+          "description": "Leading (line height) in points. Default is the Auto value (120% of font size, 14.4 for 12pt), which the field shows in parentheses.\n"
         },
         "kerning": {
           "type": "string",
@@ -14783,6 +14814,11 @@
           "default": "Sharp",
           "description": "Anti-aliasing mode: None, Sharp, Crisp, Strong, or Smooth."
         },
+        "no_break": {
+          "type": "bool",
+          "default": false,
+          "description": "No Break: no line ends between these letters. With a text selected the menu row is checked when all its letters have it."
+        },
         "snap_to_glyph_visible": {
           "type": "bool",
           "default": true,
@@ -14846,6 +14882,17 @@
           "label": "Subscript",
           "action": "toggle_subscript",
           "checked_when": "panel.subscript"
+        },
+        "separator",
+        {
+          "label": "No Break",
+          "action": "toggle_no_break",
+          "checked_when": "panel.no_break"
+        },
+        "separator",
+        {
+          "label": "Reset Panel",
+          "action": "reset_character_panel"
         },
         "separator",
         {
@@ -14998,6 +15045,21 @@
                     "style": {
                       "width": "100%"
                     },
+                    "options": [
+                      6,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      14,
+                      18,
+                      24,
+                      36,
+                      48,
+                      60,
+                      72
+                    ],
                     "bind": {
                       "value": "panel.font_size"
                     }
@@ -15031,14 +15093,35 @@
                     "unit": "pt",
                     "nullable": true,
                     "summary": "Leading",
-                    "description": "Line leading in points; Auto = 120% of font size. Clear the field (delete the value) to revert to Auto \u2014 the field re-displays the auto-derived value once the change applies.\n",
+                    "description": "Line leading in points; Auto = 120% of font size, shown in parentheses. Auto in the list, or the field emptied, goes back to it.\n",
                     "min": 0,
                     "max": 1296,
                     "style": {
                       "width": "100%"
                     },
+                    "options": [
+                      {
+                        "value": "",
+                        "label": "Auto"
+                      },
+                      "separator",
+                      6,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      14,
+                      18,
+                      24,
+                      36,
+                      48,
+                      60,
+                      72
+                    ],
                     "bind": {
-                      "value": "panel.leading"
+                      "value": "panel.leading",
+                      "automatic": "panel.font_size != null and panel.leading > panel.font_size * 1.2 - 0.000001 and panel.leading < panel.font_size * 1.2 + 0.000001"
                     }
                   }
                 ]
@@ -15071,14 +15154,29 @@
                 "children": [
                   {
                     "id": "ch_kerning",
-                    "type": "number_input",
+                    "type": "combo_box",
                     "summary": "Kerning",
-                    "description": "Kerning between characters.",
+                    "description": "Kerning between characters: Auto, Optical, Metrics, or a number in 1/1000 em.",
                     "style": {
                       "width": "100%"
                     },
+                    "options": [
+                      {
+                        "value": "Auto",
+                        "label": "Auto"
+                      },
+                      {
+                        "value": "Optical",
+                        "label": "Optical"
+                      },
+                      {
+                        "value": "Metrics",
+                        "label": "Metrics"
+                      }
+                    ],
                     "bind": {
-                      "value": "panel.kerning"
+                      "value": "panel.kerning",
+                      "automatic": "panel.kerning == \"Auto\""
                     }
                   }
                 ]
@@ -15112,6 +15210,20 @@
                     "style": {
                       "width": "100%"
                     },
+                    "options": [
+                      -100,
+                      -75,
+                      -50,
+                      -25,
+                      -10,
+                      0,
+                      10,
+                      25,
+                      50,
+                      75,
+                      100,
+                      200
+                    ],
                     "bind": {
                       "value": "panel.tracking"
                     }
@@ -20668,6 +20780,7 @@
         {
           "label": "Hanging Punctuation",
           "action": "toggle_hanging_punctuation",
+          "enabled_when": "panel.area_text_selected",
           "checked_when": "panel.hanging_punctuation"
         },
         "separator",
@@ -20968,8 +21081,16 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      0,
+                      9,
+                      18,
+                      27,
+                      36,
+                      72
+                    ],
                     "bind": {
                       "value": "panel.left_indent",
                       "disabled": "not panel.area_text_selected"
@@ -21001,8 +21122,16 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      0,
+                      9,
+                      18,
+                      27,
+                      36,
+                      72
+                    ],
                     "bind": {
                       "value": "panel.right_indent",
                       "disabled": "not panel.area_text_selected"
@@ -21039,8 +21168,17 @@
                     "min": -1296,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      -36,
+                      -18,
+                      0,
+                      9,
+                      18,
+                      27,
+                      36
+                    ],
                     "bind": {
                       "value": "panel.first_line_indent",
                       "disabled": "not panel.area_text_selected"
@@ -21077,8 +21215,17 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      0,
+                      3,
+                      6,
+                      9,
+                      12,
+                      18,
+                      24
+                    ],
                     "bind": {
                       "value": "panel.space_before",
                       "disabled": "not panel.text_selected"
@@ -21110,8 +21257,17 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      0,
+                      3,
+                      6,
+                      9,
+                      12,
+                      18,
+                      24
+                    ],
                     "bind": {
                       "value": "panel.space_after",
                       "disabled": "not panel.text_selected"

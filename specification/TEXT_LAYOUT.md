@@ -56,6 +56,17 @@ A line has a **start** and an **end** (positions; the line end itself is not in 
 | `abcdefgh` | 30 | `abc`, `def`, `gh` |
 | `e`, U+0301, `e`, U+0301, `x` | 15 | `e` from 0 to 20; the accent, 0 wide, and `e`; the accent and `x` |
 
+### Letters held together
+
+No line ends between two neighbouring code points whose pieces both say `jas_no_break` (No Break in the Character panel); a line end in the text still does.
+
+- **A row of spaces is held** when all of it, the letter before it and the letter after it have No Break. A held row is no place for a break, and the words at its two sides count as one word in rules 3 and 4. A row at the end of the held letters is not held: the line may end there.
+- **In rule 4** a line may only begin between two code points that do not both have No Break. So held letters that are wider than W stand on one line and reach beyond its right edge.
+- A word with a held letter in it is not hyphenated.
+- In a justified paragraph a held row gives way like any other space.
+
+*Examples*, 10 for each letter, `new york` held in `in new york now`: with W 90 the lines are `in␣`, `new york␣`, `now`; with W 50 they are the same, and `new york` reaches from 0 to 80.
+
 ## Paragraphs
 
 The ranges are taken in their order, each held to begin where the one before ended and to end inside the text. Empty ranges are dropped, but the letters before and behind the place of one are parted there all the same: `abcd` with nothing but the range 2 to 2 is `ab` and `cd`. Letters that no range covers, before, between or behind, form paragraphs with the plain settings. A text without any letters is one paragraph with the settings of the first range, if there is one; this is how it gets its indent and alignment.
@@ -117,7 +128,7 @@ Turn the stretch into a row of items:
 
 ### The search
 
-A line can end at a hyphen, at the end, and at a space (or the filler) that follows directly on a box. The next line begins with the item behind that one.
+A line can end at a hyphen, at the end, and at a space (or the filler) that follows directly on a box. It cannot end at a held row of spaces (*Letters held together*). The next line begins with the item behind that one.
 
 For a line of items, w is the sum of the widths of its boxes and spaces, y of the stretches, z of the shrinks. A space at which the line ends counts in none of the three; a hyphen at which it ends adds its width; other hyphens add nothing. Then
 
@@ -154,7 +165,7 @@ Equal costs do occur with letters of one width, so for the same choice add up in
 
 It is done when `jas_hyphenate` is true and there is room (E above 0). Below, `min_word`, `min_before`, `min_after` and `capitalized` are the attributes `jas_hyphenate_…` of these names (TEXT.md, *Paragraphs*).
 
-**Which words.** Those with at least `min_word` characters; signs that stand on the word, such as a comma or a bracket, count as part of it. A word whose first character is a capital is left whole unless `capitalized` is true.
+**Which words.** Those with at least `min_word` characters; signs that stand on the word, such as a comma or a bracket, count as part of it. A word whose first character is a capital is left whole unless `capitalized` is true. A word with a letter that has No Break is always left whole.
 
 **Where.** There is one list of patterns, for every language:
 

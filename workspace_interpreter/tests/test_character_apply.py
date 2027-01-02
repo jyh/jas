@@ -27,6 +27,7 @@ from workspace_interpreter.character_law import (
     BASELINE_SHIFT,
     CASE,
     CHARACTER_EDIT_GROUPS,
+    NO_BREAK,
     CHARACTER_GROUP_ATTRS,
     CHARACTER_PANEL_FIELDS,
     DECORATION,
@@ -134,7 +135,9 @@ class TestPanelEditCorpus:
             for v in _CORPUS["vectors"]
             if v["expected"] is not None
         }
-        assert groups == set(CHARACTER_EDIT_GROUPS.values()), (
+        # No Break is an attribute of the pieces, not of a text:
+        # `panel_presses.json` has its cases.
+        assert groups == set(CHARACTER_EDIT_GROUPS.values()) - {NO_BREAK}, (
             "the corpus must pin every attribute group"
         )
 
@@ -483,7 +486,15 @@ class _FakeController:
 def _text_from_attrs(attrs: dict):
     """A reference ``Text`` carrying the corpus's sixteen attributes."""
     from geometry.element import Text
-    return Text(x=0.0, y=0.0, content="hello", **attrs)
+    own = {k: v for k, v in attrs.items() if k != "no_break"}
+    return Text(x=0.0, y=0.0, content="hello", **own)
+
+
+def _attr(elem, name: str):
+    """An attribute of ``elem`` by the law's name; the pieces hold No Break."""
+    if name == "no_break":
+        return all(t.jas_no_break for t in elem.tspans)
+    return getattr(elem, name)
 
 
 def _doc_with_text(elem):
@@ -521,14 +532,14 @@ class TestBridgeAppliesTheFieldScopedLaw:
         for attr, want in rich.items():
             if attr == "letter_spacing":
                 continue
-            assert getattr(got, attr) == want, f"{attr} preserved"
+            assert _attr(got, attr) == want, f"{attr} preserved"
 
     def test_a_ui_only_toggle_writes_nothing_at_all(self):
         got = _run_bridge("snap_baseline")
         assert _run_bridge.last_model.edits == 0, "no undo step"
         rich = normalize_character(_base({"base": "rich_run"}))
         for attr, want in rich.items():
-            assert getattr(got, attr) == want
+            assert _attr(got, attr) == want
 
     def test_a_non_text_selection_writes_nothing(self):
         from document.document import Document, ElementSelection
@@ -611,7 +622,7 @@ class TestBridgeAppliesTheFieldScopedLaw:
         else:
             want = _expected(vec)
         for attr, value in want.items():
-            assert getattr(got, attr) == value, f"{name}: {attr}"
+            assert _attr(got, attr) == value, f"{name}: {attr}"
 
 
 class TestTheReferencePanelReaderIsPanelScopedOnly:
