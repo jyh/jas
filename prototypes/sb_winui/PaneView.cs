@@ -409,6 +409,10 @@ public sealed partial class MainWindow
         private PanelHost NewHost()
         {
             var host = new PanelHost();
+            // jas §373: the panel content id, so a UI Automation driver finds
+            // the panel first and a widget id inside it (a widget id is unique
+            // within its panel, not across panels).
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(host, _paneDrawnPanel);
             host.PointerMoved += (_, e) =>
             {
                 var at = e.GetCurrentPoint(host).Position;
@@ -491,10 +495,6 @@ public sealed partial class MainWindow
             _quiet.Clear();
             _quietHeard.Clear();
             _quietRow = null;
-            // jas §373: the panel content id, so a UI Automation driver finds
-            // the panel first and a widget id inside it (a widget id is unique
-            // within its panel, not across panels).
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(host, _paneDrawnPanel);
             // §255: a row's box goes in first, so its leaves draw over it. The
             // active one takes the checked look a toggle has; another is outlined.
             foreach (var box in boxes)
@@ -1957,7 +1957,7 @@ public sealed partial class MainWindow
                 BorderThickness = new Thickness(0), Background = _paneClearFill,
                 Content = new TextBlock { Text = "\u25BE", FontSize = 9, Foreground = _paneInkBrush },
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, leaf.Literal("summary") ?? leaf.Id);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, leaf.Literal("summary") ?? leaf.Literal("label") ?? "Values");
             if (leaf.Id.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(list, leaf.Id + "_list"); }
             var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
             foreach (var row in options.Rows)
