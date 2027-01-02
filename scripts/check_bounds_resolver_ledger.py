@@ -137,6 +137,9 @@ LEDGER: dict[str, dict[str, str]] = {
             "RESOLVED — same.",
         "let (min_x, min_y, w, h) = eye.bounds();":
             "TEST — an assertion inside `mod tests`, not a production reader.",
+        "let far = match (blob.bounds(), stroke.bounds()) {":
+            "NOT AN ELEMENT — both are an `Outline`, sides with their numbers. "
+            "The blob's comes from a `path`; an instance is never one of them.",
     },
     "interpreter/hit_law.rs": {
         "let (bx, by, bw, bh) = elem.bounds();":
