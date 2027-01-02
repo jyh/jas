@@ -295,6 +295,13 @@
    "reason": "paragraph_host, the one law the web and the engine both run"
   },
   {
+   "file": "jas_dioxus/src/panel_behavior.rs",
+   "action": "save_and_close",
+   "sites": 1,
+   "class": "J",
+   "reason": "the engine cannot write the file: it closes the dialog and names the save for the shell, which then runs the YAML's close_saved_tab"
+  },
+  {
    "file": "jas_dioxus/src/interpreter/renderer.rs",
    "action": "save",
    "sites": 1,
@@ -307,6 +314,13 @@
    "sites": 1,
    "class": "J",
    "reason": "the scroll into view, then the YAML"
+  },
+  {
+   "file": "jas_dioxus/src/panel_behavior.rs",
+   "action": "close_tab",
+   "sites": 1,
+   "class": "J",
+   "reason": "a tab behind: the YAML asks active_document, the front one, so the engine closes it, or brings it forward and then runs the YAML"
   },
   {
    "file": "jas_dioxus/src/panel_behavior.rs",
