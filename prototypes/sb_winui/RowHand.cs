@@ -21,12 +21,16 @@ internal sealed class RowHand
     private int _drag;
     private readonly DispatcherTimer _opens = new();
     private List<PanelWire.HitBox> _rows = new();
-    private PanelHost? _host;
     private string? _pressed;
     private (string Path, double At)? _over;
     private string? _opening;
     private RowWire.Answer? _told;
     private readonly Border _mark = new() { IsHitTestVisible = false };
+
+    private PanelHost? _host => Ground.Host;
+
+    /// <summary>What the pane scrolls: it stays while the panel on it is drawn anew, so it can hold the pointer.</summary>
+    internal RowGround Ground { get; } = new();
 
     /// <summary>Whether a drag is under way.</summary>
     internal bool Moving { get; private set; }
@@ -42,7 +46,7 @@ internal sealed class RowHand
         pane.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => Press(e)), true);
         pane.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => Move(e)), true);
         pane.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => Release(e)), true);
-        pane.PointerCaptureLost += (_, _) => Cancel();
+        Ground.PointerCaptureLost += (_, _) => Cancel();
         _opens.Tick += (_, _) =>
         {
             _opens.Stop();
@@ -53,9 +57,9 @@ internal sealed class RowHand
     }
 
     /// <summary>The pane was drawn: these are its rows now, and the mark goes on top of them.</summary>
-    internal void Drawn(PanelHost? host, List<PanelWire.HitBox> rows, Brush paint)
+    internal void Drawn(List<PanelWire.HitBox> rows, Brush paint)
     {
-        (_host, _rows) = (host, rows);
+        _rows = rows;
         _mark.BorderBrush = paint;
         Show();
     }
@@ -122,7 +126,7 @@ internal sealed class RowHand
             if (over is null || over.Value.Path == _pressed) { return; }
             Moving = true;
             _drag++;
-            _pane.CapturePointer(e.Pointer);
+            Ground.CapturePointer(e.Pointer);
             _send("start", (_pressed, 0));
         }
         _over = over;
@@ -141,7 +145,7 @@ internal sealed class RowHand
         _opens.Stop();
         (_pressed, _over, _opening, _told, Moving) = (null, null, null, null, false);
         Show();
-        _pane.ReleasePointerCaptures();
+        Ground.ReleasePointerCaptures();
     }
 
     private void Show()
@@ -149,8 +153,8 @@ internal sealed class RowHand
         if (_mark.Parent is Panel old && old != _host) { old.Children.Remove(_mark); }
         var box = Moving ? RowWire.Mark(_told, _rows) : null;
         _mark.Visibility = box is null ? Visibility.Collapsed : Visibility.Visible;
+        Ground.Refused = Moving && _told is { Refused: true };
         if (_host is null) { return; }
-        _host.Refused = Moving && _told is { Refused: true };
         if (box is not { } b) { return; }
         if (_mark.Parent is null) { _host.Children.Add(_mark); }
         (_mark.Width, _mark.Height) = (b.W, b.H);
@@ -159,4 +163,35 @@ internal sealed class RowHand
         Microsoft.UI.Xaml.Controls.Canvas.SetLeft(_mark, b.X);
         Microsoft.UI.Xaml.Controls.Canvas.SetTop(_mark, b.Y);
     }
+}
+
+/// <summary>
+/// What a pane scrolls, with the drawn panel on it. While rows are dragged it
+/// holds the pointer, and only what holds the pointer says how it looks (seen on
+/// Windows 2027-01-02: a `ScrollViewer` with the pointer shows an arrow, whatever
+/// the panel in it wants).
+/// </summary>
+internal sealed partial class RowGround : Grid
+{
+    internal PanelHost? Host
+    {
+        get => _host;
+        set
+        {
+            Children.Clear();
+            if ((_host = value) is not null) { Children.Add(_host); }
+        }
+    }
+    private PanelHost? _host;
+
+    /// <summary>The pointer says that the dragged rows may not go where it is (layers.yaml, "Drag-and-Drop").</summary>
+    internal bool Refused
+    {
+        set
+        {
+            if (value != _refused) { ProtectedCursor = (_refused = value) ? _no ??= InputSystemCursor.Create(InputSystemCursorShape.UniversalNo) : null; }
+        }
+    }
+    private bool _refused;
+    private static InputCursor? _no;
 }
