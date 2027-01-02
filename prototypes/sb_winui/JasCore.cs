@@ -790,6 +790,20 @@ internal static unsafe class JasCore
     [DllImport(Lib)]
     internal static extern JasBytes jas_panes(IntPtr engine, byte[] req, nuint len);
 
+    /// <summary>
+    /// A hand that drags rows of a panel (`jas_row_drag`): the request is
+    /// <see cref="RowWire.Ask"/>, the answer <see cref="RowWire.Read"/>.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_row_drag(IntPtr engine, byte[] req, nuint len);
+
+    /// <summary>
+    /// The row that its panel should scroll to (`jas_row_to_show`), once after the
+    /// selection on the canvas has changed: <see cref="RowWire.ReadShow"/>; else empty.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_row_to_show(IntPtr engine);
+
     // -- the agent session (A6 R2; the shell's side is W1) -------------------
     // Every reply is zero or more newline-terminated JSON-RPC lines, written
     // to the client as they are (McpWire). The render thread makes every call.

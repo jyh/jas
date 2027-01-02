@@ -1664,6 +1664,7 @@ public sealed partial class MainWindow : Window
         _canvas.PaneChanged = OnPaneChanged;
         _canvas.PanelMenuRead = OnPanelMenuRead;
         _canvas.RowMenuRead = OnRowMenuRead;
+        _canvas.RowToShow = (panel, row) => { foreach (var v in DrawnViews()) { v.ShowRow(panel, row); } };
         _canvas.PanelMenuPopup = OnPanelMenuPopup;
         _canvas.ScreenColorWanted = PickScreenColor;
         _canvas.DockChanged = OnDockChanged;
@@ -2416,6 +2417,8 @@ public sealed partial class MainWindow : Window
             }
             return;
         }
+        // Escape ends a drag of rows, wherever the keyboard is.
+        if (e.Key == Windows.System.VirtualKey.Escape && DrawnViews().Any(v => v.CancelRowDrag())) { e.Handled = true; return; }
         if (e.OriginalSource is TextBox || !DocumentShown) { return; }
         if (!e.KeyStatus.WasKeyDown && HeldName(e, sender) is { } held) { _canvas.KeyHeld(held, true, KeyMods()); }
         uint code = e.Key switch

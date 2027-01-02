@@ -115,6 +115,38 @@ pub fn landing(doc: &Document, dragged: &[ElementPath], row: &ElementPath, at: f
     Some(Landing { zone, parent, index, refused })
 }
 
+/// What the tree draws while rows are dragged over it.
+pub struct DropMark {
+    /// The row the pointer is over.
+    pub over: ElementPath,
+    pub zone: Zone,
+    pub refused: bool,
+    /// The row that the line is drawn on, when there is one: a drop after a row
+    /// lands under everything that the row holds, so its line is under the last
+    /// row of these.
+    pub line_at: Option<ElementPath>,
+    /// The depth of the row the pointer is over, which a line starts at.
+    pub depth: usize,
+}
+
+/// The drag's mark over the rows `rows` (path and depth, in the order drawn).
+pub fn drop_mark<'a>(target: &Option<(ElementPath, Landing)>,
+                     rows: impl Iterator<Item = (&'a [usize], usize)> + Clone) -> Option<DropMark> {
+    let (over, landing) = target.as_ref()?;
+    let (_, depth) = rows.clone().find(|(p, _)| p == over)?;
+    let line_at = match landing.zone {
+        _ if landing.refused.is_some() => None,
+        Zone::Into => None,
+        Zone::Before => Some(over.clone()),
+        Zone::After => rows.filter(|(p, _)| p.starts_with(over)).last().map(|(p, _)| p.to_vec()),
+    };
+    Some(DropMark { over: over.clone(), zone: landing.zone, refused: landing.refused.is_some(), line_at, depth })
+}
+
+/// Where the line of a drop beside a row of depth `depth` begins, from the left
+/// of the panel: behind the eye, the lock and the row's indentation.
+pub fn line_from(depth: usize) -> usize { 40 + depth * 16 }
+
 /// The elements at `paths` moved under `parent`, side by side in document
 /// order: the Layers panel's drop. Every path names a row of the panel in the
 /// document as it stands before the move. `index` counts the children of
