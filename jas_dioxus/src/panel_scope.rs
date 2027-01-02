@@ -789,7 +789,7 @@ fn find_binding(node: &Value, widget_id: &str, key: &str, out: &mut Option<Strin
 /// The artboard rows the panel binds. `number` is 1-based LIST POSITION and is
 /// derived here rather than stored — `artboard.rs` says so, and a stored copy
 /// would be the one that drifts on reorder.
-fn artboards_json(doc: &Document) -> Value {
+pub(crate) fn artboards_json(doc: &Document) -> Value {
     Value::Array(
         doc.artboards
             .iter()

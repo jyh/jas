@@ -1005,7 +1005,18 @@ fn run_one<'h>(
     // web/Mac runners.
     if let Some(serde_json::Value::Object(sps)) = effect.get("set_panel_state") {
         let key = sps.get("key").and_then(|v| v.as_str()).unwrap_or("");
-        let value = resolve_value_or_expr(sps.get("value"), store, ctx);
+        // What the Artboards panel marks may be an artboard that this very
+        // command has made (Convert to Artboards), so the list is the
+        // document's as it is now, as in the web's `apply_set_panel_state`.
+        let mut live = None;
+        if let (Some("artboards"), Some(model), true) =
+            (sps.get("panel").and_then(|v| v.as_str()), model.as_deref(), ctx["active_document"]["artboards"].is_array())
+        {
+            let mut now = ctx.clone();
+            now["active_document"]["artboards"] = crate::panel_scope::artboards_json(model.document());
+            live = Some(now);
+        }
+        let value = resolve_value_or_expr(sps.get("value"), store, live.as_ref().unwrap_or(ctx));
         if let Some(panel_id) = sps.get("panel").and_then(|v| v.as_str()) {
             store.set_panel(panel_id, key, value);
         } else if let Some(active) = store.active_panel_id().map(|s| s.to_string()) {

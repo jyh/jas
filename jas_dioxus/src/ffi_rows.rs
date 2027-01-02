@@ -717,6 +717,25 @@ mod tests {
         assert_eq!(ask(), "", "the row is of the document that was");
     }
 
+    /// Convert to Artboards: the new ones are then the panel's selection, as on
+    /// the web (`converted_elements_are_the_artboards_selected_in_the_panel`).
+    #[test]
+    fn what_became_an_artboard_is_selected_in_the_panel() {
+        const PANEL: &str = "artboards_panel_content";
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let svg = include_bytes!("../../test_fixtures/svg/shapes_to_convert.svg");
+        assert_eq!(unsafe { jas_document_open(e.0, svg.as_ptr(), svg.len(), b"/d/c.svg".as_ptr(), 8) }, 1);
+        let kept = |key: &str| e.engine().with_store_mut(|s| s.get_panel(PANEL, key).clone());
+        let ids = || e.engine().with_model(|m| m.document().artboards.iter().map(|a| a.id.clone()).collect::<Vec<_>>());
+        e.act(json!({"action": "select_all"}));
+        e.act(json!({"action": "convert_to_artboards"}));
+        let now = ids();
+        assert_eq!(now.len(), 4);
+        assert_eq!(kept("artboards_panel_selection"), json!(now[1..]));
+        assert_eq!(kept("panel_selection_anchor"), json!(now[1]));
+    }
+
     /// The Artboards panel's rows, whose own `drag_end` moves them. The same
     /// cases as the web's `row_drag`.
     #[test]
