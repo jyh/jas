@@ -1,7 +1,7 @@
 //! Smart Snapping, the drawing: what lies around that something can catch on,
 //! and the box of what moves (`specification/SNAPPING.md`). The geometry is in
-//! `algorithms::snapping`, the part of the tools in `tools::yaml_tool`. Twin of
-//! JasSwift `SnapAround.swift`.
+//! `algorithms::snapping`, the part of the tools in `tools::snapping`. Twin of
+//! JasSwift `SnapLook.swift`.
 
 use crate::algorithms::snapping::{Around, Point};
 use crate::document::document::{Document, ElementPath, SelectionKind};

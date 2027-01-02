@@ -175,7 +175,7 @@ A widget may have `start_timer: {id, delay_ms, effects}` on `mouse_down` and `ca
 
 **`preferences.toggle_member: {key, value}`** changes a list, such as `brushes.persistent_libraries`. If a list lies there, `value` is taken out of it if it is a member, and else added at the end. If there is no list, or `value` is null, nothing happens.
 
-The app itself uses only `viewport`, `brushes` and `selection` of the preferences. The others are declared.
+The app itself uses only `viewport`, `brushes`, `selection` and `smart_guides` of the preferences. The others are declared.
 
 ## Libraries of swatches, brushes and gradients
 

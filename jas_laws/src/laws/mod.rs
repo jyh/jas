@@ -9,6 +9,7 @@ pub mod order;
 pub mod others;
 pub mod place;
 pub mod saving;
+pub mod snapping;
 pub mod the_box;
 pub mod there_and_back;
 pub mod ways;
@@ -33,6 +34,10 @@ pub const LAWS: &[(&str, &str)] = &[
     (
         "box",
         "The box pulls and turns what is selected and nothing else, keeps the shape as it was drawn, and pulled back gives it again.",
+    ),
+    (
+        "snapping",
+        "What is moved or drawn lies exactly on the nearest edge, middle or point within reach, else where the hand is.",
     ),
     ("one step", "The same operations give the same drawing, whether each is a step or all are one."),
     ("nothing", "What is refused changes nothing."),

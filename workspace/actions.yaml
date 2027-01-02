@@ -751,7 +751,7 @@ actions:
       - preferences.set:
           key: smart_guides.snap_threshold_px
           value: "max(1, min(50, param.distance))"
-      - close_dialog: {}
+      - close_dialog: null
 
   zoom_in:
     description: >

@@ -74,7 +74,7 @@ pub fn check(tool: &str, events: &Value, before: &Document, after: &Document, fo
 /// The points on the page of the element that a drawing tool has just made:
 /// the ends of a line, the corners of a shape, the middle of an ellipse. `None`
 /// when it made none, or when it went into a mask.
-fn the_new_one(before: &Document, after: &Document) -> Option<Vec<Point>> {
+pub fn the_new_one(before: &Document, after: &Document) -> Option<Vec<Point>> {
     let [entry] = after.selection.as_slice() else { return None };
     if paths(after).len() != paths(before).len() + 1 {
         return None;

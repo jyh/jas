@@ -7,6 +7,7 @@ What is moved, drawn or pulled catches on the edges and the middles of what stan
 - **View > Smart Snapping** (Ctrl+U, on the Mac Cmd+U) turns all of it off and on, for all documents. It is on at first, and remembered with the other settings of the app (`preferences.smart_guides.enabled`). The line has a tick while it is on.
 - **View > Snapping Distance…** asks for the number of dots from which something catches: 8 at first, from 1 to 50 (`preferences.smart_guides.snap_threshold_px`). A dot is one pixel of the screen as the system counts them, at every zoom: closer in, it is less of the drawing.
 - **While Cmd (Mac) or Ctrl (elsewhere) is held, nothing catches.** The key may be pressed and let go in the middle of a drag, also while the pointer rests. The web app takes either key.
+- **While a gesture is being recorded nothing catches,** for a recording holds the places of the hand alone.
 
 ## What catches
 

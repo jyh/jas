@@ -55,6 +55,7 @@ Every run asks each case first, and is red when one no longer breaks. So a line 
 | place | What only gets another place in the tree stays where it is on the page |
 | there and back | A deed and its opposite give the drawing back |
 | box | The box pulls and turns what is selected and nothing else, keeps the shape as it was drawn with its stroke and its round corners, and pulled back gives it again; its turn is that of the Rotate tool |
+| snapping | What is moved or drawn lies on the nearest edge, middle or point within reach, with exactly its number, and else where the hand is |
 | one step | The same operations give the same drawing, whether each is a step or all are one |
 | nothing | What is refused changes nothing |
 | order | No id stands twice; the selection and the active layer exist; nothing is selected together with what it stands in |

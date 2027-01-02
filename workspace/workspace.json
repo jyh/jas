@@ -495,7 +495,7 @@
           }
         },
         {
-          "close_dialog": {}
+          "close_dialog": null
         }
       ]
     },
