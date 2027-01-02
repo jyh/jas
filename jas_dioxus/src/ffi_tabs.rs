@@ -552,7 +552,7 @@ mod tests {
         let has_file = || {
             let s = take(unsafe { jas_menu_state(e.0, std::ptr::null(), 0) });
             let rows: Value = serde_json::from_str(&s).unwrap();
-            rows.as_array().unwrap().iter().find(|r| r["id"] == "menu_revert").unwrap()["enabled"].clone()
+            rows.as_array().unwrap().iter().find(|r| r["action"] == "revert").unwrap()["enabled"].clone()
         };
         e.drag(100.0);
         assert_eq!(has_file(), false, "a new drawing has no file");
