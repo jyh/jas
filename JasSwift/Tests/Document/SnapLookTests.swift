@@ -65,6 +65,14 @@ private func pointed(_ look: SnapLook) -> [Double] {
     #expect(around.upright.allSatisfy { $0.at > 150 })
 }
 
+/// A group that was pulled at its box stands in a transformed element.
+@Test func thePointsInAPulledGroupCountWhereTheyAreSeen() {
+    let group = Element.group(Group(children: [rect(200), rect(400, .invisible)]))
+    let pulled = Element.live(.transformed(TransformedElem(child: group, matrix: Transform(a: 2), scaleStrokes: false)))
+    let points = look(Document(layers: [Layer(name: "1", children: [pulled])], artboards: [])).around().points
+    #expect(points.map(\.x) == [400, 420, 420, 400] && points.map(\.y) == [10, 10, 30, 30])
+}
+
 @Test func theWidthOfTheLineCountsOnlyWhenItIsAskedFor() {
     let doc = Document(layers: [Layer(name: "1", children: [rect(100, stroke: Stroke(color: .black, width: 4))])], artboards: [])
     #expect(look(doc).around().upright[0].at == 100)

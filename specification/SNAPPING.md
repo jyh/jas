@@ -35,7 +35,7 @@ Nothing else catches: not the Pencil and the brushes, the erasers, the anchor to
 - **The page:** every artboard is a thing.
 - **Not on what moves along.** What is selected and not locked gives no lines while it moves. With Partial Selection the shape whose points are pulled gives none.
 
-**A point catches on points too:** on the control points (DOCUMENT.md) of every line, rect, ellipse, polyline, polygon and path that is seen, at any depth, also of those in transformed elements; with Partial Selection also on those points of the same shape that stay. It then lies on that point, in both directions.
+**A point that is drawn or pulled by itself catches on points too;** a square of the box with handles catches on lines alone. The points are the control points (DOCUMENT.md) of every line, rect, ellipse, polyline, polygon and path that is seen, at any depth, also of those in transformed elements; with Partial Selection also those points of the same shape that stay. What is caught then lies on that point, in both directions.
 
 **The Pen near the first point of its path closes it,** as it always does (TOOLS_DRAWING.md); this goes before all catching. The other points of the path being drawn do not catch.
 

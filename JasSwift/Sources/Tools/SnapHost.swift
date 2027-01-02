@@ -202,6 +202,7 @@ struct SnapHost {
                     y: (p.y * model.zoomLevel + model.viewOffsetY).rounded(.down) + 0.5)
         }
         cg.saveGState()
+        cg.setLineDash(phase: 0, lengths: [])
         cg.setStrokeColor(CGColor(srgbRed: 214 / 255, green: 21 / 255, blue: 124 / 255, alpha: 1))
         cg.setLineWidth(1)
         for mark in marks {

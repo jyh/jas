@@ -285,6 +285,20 @@ mod tests {
         assert!(around.upright.iter().all(|l| l.at > 150.0));
     }
 
+    /// A group that was pulled at its box stands in a transformed element.
+    #[test]
+    fn the_points_in_a_pulled_group_count_where_they_are_seen() {
+        let mut doc = drawing();
+        let group = Element::Group(GroupElem {
+            children: [rect(200.0), hidden(rect(400.0))].into_iter().map(Rc::new).collect(),
+            common: Default::default(), isolated_blending: false, knockout_group: false,
+        });
+        let twice = Transform { a: 2.0, ..Default::default() };
+        let pulled = crate::geometry::live::TransformedElem::new(Rc::new(group), twice, false);
+        doc.layers = vec![layer(vec![Element::Live(LiveVariant::Transformed(pulled))])];
+        assert_eq!(look(&doc, &[]).around().points, vec![(400.0, 10.0), (420.0, 10.0), (420.0, 30.0), (400.0, 30.0)]);
+    }
+
     #[test]
     fn the_width_of_the_line_counts_only_when_it_is_asked_for() {
         let mut doc = drawing();
