@@ -224,3 +224,22 @@ fn a_planted_gap_is_told() {
     let told: Vec<_> = lacks(&ws).into_iter().map(|(kind, id, _)| format!("{kind} {id}")).collect();
     assert_eq!(told, ["menu menu_planted", "key Ctrl+Alt+J", "panel planted_panel_content", "dialog planted"]);
 }
+
+/// A row of the known gaps names an app, an entry that the shared file has, and why.
+#[test]
+fn each_known_gap_names_an_entry_and_a_reason() {
+    let ws = shared();
+    let mut items = vec![];
+    commands(&ws["menubar"], &mut items);
+    for row in GAPS.lines().skip(1) {
+        let [app, kind, id, reason] = row.split('\t').collect::<Vec<_>>()[..] else { panic!("four columns: {row}") };
+        let is = match kind {
+            "menu" => items.iter().any(|(i, _)| i == id),
+            "key" => ws["shortcuts"].as_array().unwrap().iter().any(|s| s["key"] == *id),
+            "panel" => ws["panels"].get(id).is_some(),
+            "dialog" => ws["dialogs"].get(id).is_some(),
+            _ => false,
+        };
+        assert!(is && ["web", "mac", "windows"].contains(&app) && reason.len() > 10, "{row}");
+    }
+}

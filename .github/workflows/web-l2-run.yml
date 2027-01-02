@@ -5,7 +5,7 @@ name: Web level 2 (reusable)
 # on localhost, in a headless browser. ADVISORY: the step exits 0 once its
 # receipt is written. The first log line is the metric board's receipt
 # (UI-NIGHTLY v1 suite=web.live). Callers: pages.yml (main) and web-l2.yml
-# (pull requests).
+# (pull requests). The second job, three-apps, is a check and not advisory.
 on:
   workflow_call:
 
@@ -82,3 +82,39 @@ jobs:
             web-l2-receipt.txt
             web-l2-artifacts
           if-no-files-found: warn
+
+  # NOT advisory: every menu command, shortcut, panel and dialog of the shared
+  # file does something in the live web app, or has a row in
+  # test_fixtures/three_apps/known_gaps.tsv (README.md there). The Mac's half runs
+  # in "Swift tests", Windows' in the two jobs with `--features ffi`.
+  three-apps:
+    name: The web app has every entry of the shared file
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the pinned driver dependencies and their browser
+        run: |
+          python -m pip install -r scripts/web_l2_requirements.txt
+          python -m playwright install chromium
+      - name: Fetch the bundle the build job made
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: bundle
+      - name: Serve it at the Pages path, on localhost
+        run: |
+          mkdir -p site/jas
+          tar -xf bundle/artifact.tar -C site/jas
+          python -m http.server 8080 --bind 127.0.0.1 --directory site > http.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/jas/ > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8080/jas/ > /dev/null
+      - name: Entries that nothing answers are told
+        run: python scripts/three_apps_web.py --url http://127.0.0.1:8080/jas/ --plant
+      - name: Every entry does something
+        run: python scripts/three_apps_web.py --url http://127.0.0.1:8080/jas/
