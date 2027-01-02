@@ -256,7 +256,7 @@ public sealed partial class MainWindow
             if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits); }
             _paneSignature = signature;
             NamePaneFocus();
-            _rowHand.Drawn(_scroll.Content as PanelHost, hits, _paneCheckedEdge);
+            _rowHand.Drawn(hits, _paneCheckedEdge);
 
             // jas §630: each surface's paint is the plan's `bind.background`
             // NOW (a panel-selected row's highlight), applied every tick.
@@ -891,7 +891,8 @@ public sealed partial class MainWindow
             // unless the draw has already put it somewhere in the new host (the
             // rename field F2 shows).
             var keptKeyboard = !_dialog && KeyboardWithin(_scroll.Content as DependencyObject);
-            _scroll.Content = host;
+            _rowHand.Ground.Host = host;
+            _scroll.Content = _rowHand.Ground;
             if (keptKeyboard && _paneFocus is { } carried)
             {
                 void Carry(object _, RoutedEventArgs __)
@@ -2023,7 +2024,7 @@ public sealed partial class MainWindow
         /// </summary>
         private void ReportStacking(List<PaneLeaf> leaves, List<PanelWire.HitBox> hits, long seq)
         {
-            if (_scroll.Content is not FrameworkElement host) { return; }
+            if (_scroll.Content is null || _rowHand.Ground.Host is not { } host) { return; }
             host.UpdateLayout();
             var rows = new List<string>();
             var zPlanned = 0;
@@ -3480,17 +3481,6 @@ internal sealed partial class GradientSliderSurface : Microsoft.UI.Xaml.Controls
 /// </summary>
 internal sealed partial class PanelHost : Microsoft.UI.Xaml.Controls.Canvas
 {
-    /// <summary>The pointer says that the dragged rows may not go where it is (layers.yaml, "Drag-and-Drop").</summary>
-    internal bool Refused
-    {
-        set
-        {
-            if (value != _refused) { ProtectedCursor = (_refused = value) ? _no ??= Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.UniversalNo) : null; }
-        }
-    }
-    private bool _refused;
-    private static Microsoft.UI.Input.InputCursor? _no;
-
     protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
         new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
 }
