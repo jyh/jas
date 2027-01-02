@@ -4023,7 +4023,7 @@ Test-Case 'kinds verdict: no map is NOT RUN carrying the census' { Test-SbRender
 # ABSENT there: their rows (RadioGroupRow, IconGroupRow) were StackPanels with no
 # automation peer, so the leaf's id reached no reader. Each now has a Group peer,
 # measured through -EngineOpen (color_picker, artboard_options): 23 kinds, 2 known.
-Test-Case 'kinds verdict: CONTROL -- the shipped map parses and names every kind flask measured' { $m = Get-Content -Raw (Join-Path $PSScriptRoot 'e2e_baselines\uia_kinds.json') | ConvertFrom-Json; "$(@($m.allowed.PSObject.Properties).Count) $(@($m.known).Count)" } '26 0'
+Test-Case 'kinds verdict: CONTROL -- the shipped map parses and names every kind flask measured' { $m = Get-Content -Raw (Join-Path $PSScriptRoot 'e2e_baselines\uia_kinds.json') | ConvertFrom-Json; "$(@($m.allowed.PSObject.Properties).Count) $(@($m.known).Count)" } '27 0'
 # jas STATUS-flask 967: a placeholder is a PlaceholderTile since #1008, whose peer
 # reports Custom (the O97 nightly 11-20 read placeholder->Custom:2 under
 # opacity_panel_content, and flask re-read it at c6986144). No shell path still
