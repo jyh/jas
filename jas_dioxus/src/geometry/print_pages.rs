@@ -1,6 +1,6 @@
 //! Which pages a print job has, and on what paper they lie (specification/EXPORT.md,
 //! The pages): what the PDF ([`super::pdf`]) and the Print dialog's picture
-//! (`crate::page_picture`) both draw. Swift's twin is `PrintPages.swift`.
+//! (`crate::canvas::page_picture`) both draw. Swift's twin is `PrintPages.swift`.
 
 use std::rc::Rc;
 
@@ -68,7 +68,7 @@ fn sheets_of(doc: &Document, i: usize, page: &Page) -> Vec<Sheet> {
     };
     if tiled {
         let laid = |(pw, ph): (f64, f64)| {
-            let (ov_w, ov_h) = (p.tile_overlap_h.clamp(0.0, pw / 2.0), p.tile_overlap_v.clamp(0.0, ph / 2.0));
+            let (ov_w, ov_h) = (p.tile_overlap_h.max(0.0).min(pw / 2.0), p.tile_overlap_v.max(0.0).min(ph / 2.0));
             let (step_w, step_h) = (pw - ov_w, ph - ov_h);
             let scale = enlarged.min((MOST_SHEETS * step_w + ov_w) / w).min((MOST_SHEETS * step_h + ov_h) / h);
             let many = |all: f64, over: f64, step: f64| ((all - over - 0.01) / step).ceil().clamp(1.0, MOST_SHEETS) as usize;
@@ -103,7 +103,7 @@ fn paper(doc: &Document) -> Option<(f64, f64)> {
         // No driver tells its paper, so the two fields say it.
         MediaSize::Custom | MediaSize::DefinedByDriver => (p.media_width, p.media_height),
     };
-    (w > 0.0 && h > 0.0).then_some((w, h))
+    (w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()).then_some((w, h))
 }
 
 // ── Which artboards ───────────────────────────────────────────
@@ -398,7 +398,9 @@ pub fn marks(doc: &Document, page: &Page) -> Vec<Mark> {
         out.push(Mark::Text { x: l, y: b - o - 8.0, text: "Jas \u{b1} page".into() });
     }
     if let Some(name) = &page.separation_label {
-        out.push(Mark::Text { x: r - 80.0, y: b - 14.0, text: name.clone() });
+        // EXPORT.md: letters of the name beyond plain ASCII are dropped.
+        let text = name.chars().filter(|c| (' '..='~').contains(c)).collect();
+        out.push(Mark::Text { x: r - 80.0, y: b - 14.0, text });
     }
     out
 }
@@ -451,6 +453,16 @@ mod tests {
             assert!(set_print_config_field(&mut doc, verb, field, value, index), "{key}");
         }
         doc
+    }
+
+    /// EXPORT.md, The marks: of an ink's name only plain letters stand there.
+    #[test]
+    fn an_inks_name_loses_what_is_not_plain() {
+        let mut doc = Document::default();
+        doc.print_preferences.output.mode = OutputMode::Separations;
+        doc.print_preferences.output.inks[0].name = "Bl\u{e4}u \u{b1}5 (x)".into();
+        let page = pages(&doc).remove(0);
+        assert_eq!(marks(&doc, &page), [Mark::Text { x: page.w - 80.0, y: -14.0, text: "Blu 5 (x)".into() }]);
     }
 
     /// EXPORT.md, The pages. The cases are shared with the Mac, and so is the way

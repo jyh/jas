@@ -115,7 +115,7 @@ private func drawing(_ c: [String: Any]) throws -> Document {
 }
 
 /// A poster's second sheet shows what lies there, twice as large and where it
-/// belongs, and of the marks those that reach it.
+/// belongs.
 @Test func aSheetOfAPosterShowsItsPart() throws {
     let black = Element.rect(Rect(x: 60, y: 10, width: 20, height: 20, fill: Fill(color: .black)))
     let p = PrintPreferences(mediaSize: .custom, mediaWidth: 100, mediaHeight: 100, scalingMode: .tile, customScale: 200)

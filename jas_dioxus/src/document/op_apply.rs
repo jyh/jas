@@ -73,7 +73,7 @@ pub fn apply_print_config_field(
 }
 
 /// The field itself, on a document that is no model's: the Print dialog's picture
-/// has its own (`crate::page_picture`). Returns whether it was taken.
+/// has its own (`crate::canvas::page_picture`). Returns whether it was taken.
 pub fn set_print_config_field(
     new_doc: &mut crate::document::document::Document,
     verb: &str,

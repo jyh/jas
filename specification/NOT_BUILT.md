@@ -76,7 +76,8 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 94 | Show Options of the Opacity panel shows two boxes for the page | only its check mark changes; the menu has both | OPACITY.md |
 | 95 | A grid, coloured paper and the two display switches of Document Setup | stored, nothing is seen | PRINT.md |
 | 96 | **Print:** a choice of printer, Page Setup and Setup | grey | PRINT.md |
-| 99 | Printing presets that a person saves | one built-in preset | PRINT.md |
+| 98 | Copies, screens, colour profiles, printers' languages and the other settings that EXPORT.md, *Which settings count*, names as without effect | kept in the document, not in the dialog | EXPORT.md |
+| 99 | Printing presets that a person saves | none | PRINT.md |
 
 ## The large ideas
 

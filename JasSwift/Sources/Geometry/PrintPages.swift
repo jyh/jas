@@ -76,7 +76,8 @@ private func sheetsOf(_ doc: Document, _ i: Int, _ page: PrintPage) -> [PrintShe
     }
     if tiled {
         func laid(_ on: Paper) -> (scale: Double, across: Int, down: Int, stepW: Double, stepH: Double) {
-            let (overW, overH) = (min(max(p.tileOverlapH, 0), on.w / 2), min(max(p.tileOverlapV, 0), on.h / 2))
+            let overW = p.tileOverlapH > 0 ? min(p.tileOverlapH, on.w / 2) : 0
+            let overH = p.tileOverlapV > 0 ? min(p.tileOverlapV, on.h / 2) : 0
             let (stepW, stepH) = (on.w - overW, on.h - overH)
             let scale = min(enlarged, (mostSheets * stepW + overW) / w, (mostSheets * stepH + overH) / h)
             func many(_ all: Double, _ over: Double, _ step: Double) -> Int {
@@ -111,7 +112,7 @@ private func paper(_ p: PrintPreferences) -> (w: Double, h: Double)? {
     // No driver tells its paper, so the two fields say it.
     case .custom, .definedByDriver: size = (p.mediaWidth, p.mediaHeight)
     }
-    return size.w > 0 && size.h > 0 ? size : nil
+    return size.w > 0 && size.h > 0 && size.w.isFinite && size.h.isFinite ? size : nil
 }
 
 // MARK: - Which artboards

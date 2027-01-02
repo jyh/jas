@@ -24,7 +24,7 @@ func withDialogFields(_ doc: Document, action: [String: Any], fields: [String: A
 
 /// The sheet to show of `count`, from 1, when the dialog asks for `asked`.
 func sheetShown(_ asked: Double, _ count: Int) -> Int {
-    Int(min(max(asked, 1), Double(max(count, 1))))
+    asked >= 1 ? Int(min(asked, Double(max(count, 1)))) : 1
 }
 
 /// A sheet of the job, `w` by `h` pixels, on white.
@@ -88,7 +88,7 @@ struct PagePreviewView: View {
         }()
         let action = (WorkspaceData.load()?.actions()[element["job"] as? String ?? ""] as? [String: Any]) ?? [:]
         let doc = withDialogFields(model.document, action: action, fields: context["dialog"] as? [String: Any] ?? [:])
-        let job = "\(ObjectIdentifier(model)) \(model.generation) \(doc.printPreferences)"
+        let job = "\(model.recomputeIdentity) \(model.generation) \(doc.printPreferences)"
         if let (image, size, shown, count) = PagePictures.shared.sheet(doc, job: job, asked: asked, place: place) {
             VStack(spacing: 8) {
                 ZStack {
@@ -97,7 +97,7 @@ struct PagePreviewView: View {
                             .resizable()
                             .frame(width: size.width, height: size.height)
                             .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
-                            .accessibilityLabel(SwiftUI.Text("\(element["summary"] as? String ?? ""), \(shown) of \(count)"))
+                            .accessibilityLabel(SwiftUI.Text("\(leafAxLabel(element, context) ?? ""), \(shown) of \(count)"))
                             .accessibilityIdentifier("\(id)_picture")
                     }
                 }

@@ -10976,7 +10976,13 @@ fn page_picture(app: &crate::workspace::app_state::AppState, dialog: &crate::int
     let tab = app.tab()?;
     let ws = crate::interpreter::workspace::Workspace::load()?;
     let doc = crate::interpreter::print_job::with_dialog_fields(tab.model.document(), ws.actions().get(action)?, &dialog.state);
-    let job = format!("{} {} {:?}", app.active_tab, tab.model.generation(), doc.print_preferences);
+    let brushes = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        app.brush_libraries.to_string().hash(&mut h);
+        h.finish()
+    };
+    let job = format!("{} {} {brushes} {:?}", tab.id, tab.model.generation(), doc.print_preferences);
     PAGE_PICTURES.with(|last| {
         let mut last = last.borrow_mut();
         let pages = std::cell::OnceCell::new();
@@ -11016,11 +11022,11 @@ fn render_page_preview(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         return rsx! { div { id: "{id}", style: "width:{w}px;height:{h}px;" } };
     };
     let words = format!("{shown} of {count}");
-    let field = match classify_bind(bound) { BindTarget::Dialog(f) => f, _ => String::new() };
+    let field = match classify_bind(bound) { BindTarget::Dialog(f) => Some(f), _ => None };
     let mut revision = rctx.revision;
     let mut go = move |to: usize| {
-        if let Some(mut d) = signal() {
-            d.set_value(&field, serde_json::json!(to));
+        if let (Some(mut d), Some(field)) = (signal(), &field) {
+            d.set_value(field, serde_json::json!(to));
             signal.set(Some(d));
         }
         revision += 1;

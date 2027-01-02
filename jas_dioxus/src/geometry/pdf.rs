@@ -98,9 +98,13 @@ fn write_document(b: &mut PdfBuilder, doc: &Document) {
         let page = &pages[sheet.page];
         let (content, resources) = if sheets.iter().filter(|s| s.page == sheet.page).count() > 1 {
             let form = *forms.entry(sheet.page).or_insert_with(|| {
-                let alone = Sheet { page: sheet.page, w: page.w, h: page.h, scale: 1.0, x: 0.0, y: 0.0 };
+                // On a paper a little larger than itself, so that it is cut by itself.
+                let alone = Sheet { page: sheet.page, w: page.w + 1.0, h: page.h, scale: 1.0, x: 0.0, y: 0.0 };
                 let (content, resources) = build_page(b, &printed, page, &alone);
-                b.write_stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 {} {}] /Resources {resources}", fmt_pdf_num(page.w), fmt_pdf_num(page.h)), &content)
+                // The colour squares go past a narrow page; the artwork is cut already.
+                let past = 100.0;
+                b.write_stream(&format!("/Type /XObject /Subtype /Form /BBox [-{past} -{past} {} {}] /Resources {resources}",
+                    fmt_pdf_num(page.w + past), fmt_pdf_num(page.h + past)), &content)
             });
             let to = sheet.place(page);
             let mut content = String::from("q\n");
@@ -940,6 +944,17 @@ mod tests {
         (p.media_width, p.media_height, p.scaling_mode, p.custom_scale) = (100.0, 100.0, ScalingMode::Tile, 200.0);
         let dark = sheet(&doc, "2", 100).unwrap();
         assert!(dark(22, 22) && dark(58, 58) && !dark(18, 22) && !dark(22, 18) && !dark(62, 58) && !dark(58, 62));
+        // A page 50 wide with room for marks: the third square, yellow, begins where the
+        // page ends, and the fourth, black, is beyond it.
+        doc.artboards[0].width = 10.0;
+        let p = &mut doc.print_preferences;
+        (p.marks_and_bleed.color_bars, p.custom_scale) = (true, 100.0);
+        (p.media_width, p.media_height, p.auto_rotate) = (100.0, 60.0, false);
+        let dark = |x: usize, y: usize| {
+            let out = of_a_reader("pdftoppm", &["-gray", "-r", "72", "-f", "1", "-l", "1", "-"], &document_to_pdf(&doc)).unwrap();
+            out[out.len() - 6000 + y * 100 + x] < 60
+        };
+        assert!(dark(55, 9) && !dark(45, 9), "the black square stands beyond the page");
     }
 
     #[test]

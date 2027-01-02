@@ -2174,9 +2174,10 @@ fn draw_artboard_display_marks(ctx: &CanvasRenderingContext2d, doc: &Document) {
 pub(super) fn render_layers(ctx: &CanvasRenderingContext2d, w: u32, h: u32, doc: &Document, brush_libraries: &serde_json::Value) {
     let _brush_guard = register_brush_libraries(brush_libraries.clone());
     let _ref_index_guard = register_ref_index(doc);
-    // What the live elements remember is the open drawing's.
-    crate::geometry::live::set_recompute_cache_generation(u64::MAX);
+    // What the live elements remember is the open drawing's, and must be again.
+    crate::geometry::live::clear_recompute_cache();
     draw_page_layers(ctx, TargetSize { w, h }, doc);
+    crate::geometry::live::clear_recompute_cache();
 }
 
 /// Render the entire document to the canvas.
