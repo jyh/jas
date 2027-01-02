@@ -25,6 +25,20 @@ internal static class FieldWire
         }
     }
 
+    /// <summary>What a swatch shows; a ring of 0 is a full square, and no colour paints nothing.</summary>
+    internal readonly record struct Face(string? Colour, double Ring, bool Crossed, bool Dashed);
+
+    /// <summary>A swatch's face from the core's word for it: a colour, `none`, or `empty`.</summary>
+    internal static Face FaceOf(string? said, bool hollow) =>
+        new(said == "none" ? "#ffffff" : said, hollow ? 6 : 0, said == "none", string.IsNullOrEmpty(said) || said == "empty");
+
+    /// <summary>How pale a control is that cannot be used (WIDGET_EVENTS.md): the other kinds show it in their own way.</summary>
+    internal static double Pale(string kind, bool off) =>
+        !off ? 1 : kind is "button" or "icon_button" ? 0.35 : kind is "toggle" or "checkbox" or "radio" or "icon_select" ? 0.4 : 1;
+
+    /// <summary>What is left of a length, if anything.</summary>
+    internal static double Without(double whole, double part) => whole > part ? whole - part : 0;
+
     /// <summary>A `bind.opacity` as the core says it, and full for what is none.</summary>
     internal static double Opacity(string? bound) =>
         double.TryParse(bound, NumberStyles.Float, CultureInfo.InvariantCulture, out var o) && o >= 0 && o <= 1 ? o : 1;

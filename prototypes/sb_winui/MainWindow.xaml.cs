@@ -1395,14 +1395,10 @@ public sealed partial class MainWindow : Window
     /// <summary>#783: the outside press a flyout's smoke holds, if any.</summary>
     private readonly OutsidePress _outsidePress = new();
 
-    /// <summary>#783: whether the dialog last drawn is modal; a press on a
-    /// modal dialog's smoke only swallows.</summary>
-    private bool _dialogModal = true;
-
-    /// <summary>#783: the smoke under a modal dialog (the old backdrop) and
+    /// <summary>The smoke under a modal dialog, black at 0.15 (DIALOGS.md), and
     /// under a flyout (clear, and still hit-testable, unlike no brush).</summary>
     private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _dialogDim =
-        new(Microsoft.UI.ColorHelper.FromArgb(0x80, 0x00, 0x00, 0x00));
+        new(Microsoft.UI.ColorHelper.FromArgb(0x26, 0x00, 0x00, 0x00));
     private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _dialogClear =
         new(Microsoft.UI.Colors.Transparent);
 
@@ -1456,7 +1452,7 @@ public sealed partial class MainWindow : Window
             // #783: a flyout's dismissing press holds the clear smoke up, with
             // the frame gone, until that press is released.
             var held = !_outsidePress.HideOnClose();
-            if (held) { DialogFrame.Visibility = Visibility.Collapsed; }
+            if (held) { (DialogFrame.Visibility, DialogSmoke.Background) = (Visibility.Collapsed, _dialogClear); }
             else { DialogLayer.Visibility = Visibility.Collapsed; }
             DialogScroll.Content = null;
             _dialogView = null;
@@ -1478,14 +1474,14 @@ public sealed partial class MainWindow : Window
         // first layout there is no height to take 80% of, so none is set.
         var windowH = ((FrameworkElement)Content).ActualHeight;
         if (windowH > 0) { DialogScroll.MaxHeight = windowH * 0.8; }
-        DialogTitle.Text = r.Summary;
+        DialogTitle.Text = r.Title;
         // #783: a flyout is a bare popover beside the control that opened it; a
         // modal dialog is dimmed, titled and centred.
-        _dialogModal = r.Modal;
         _outsidePress.Opened();
         var look = DialogWire.Look(r.Modal, r.Modal ? null : AnchorOf(snap.Opener));
         DialogSmoke.Background = look.Dim ? _dialogDim : _dialogClear;
         DialogTitleBar.Visibility = look.TitleBar ? Visibility.Visible : Visibility.Collapsed;
+        DialogFrame.CornerRadius = new CornerRadius(look.Dim ? 8 : 4);
         var placed = look.Left.HasValue && look.Top.HasValue;
         DialogFrame.HorizontalAlignment = placed ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         DialogFrame.VerticalAlignment = placed ? VerticalAlignment.Top : VerticalAlignment.Center;
@@ -1503,7 +1499,7 @@ public sealed partial class MainWindow : Window
         }
         // The focus follows the dialog: into one that opens, and back into the
         // parent that a nested one leaves.
-        if (first || another) { FocusDialogBox(r.Summary); }
+        if (first || another) { FocusDialogBox(r.Title); }
         var at = placed ? $"{look.Left:0.#},{look.Top:0.#}" : "centre";
         Report($"DIALOG SHOWN dialog={r.Id} depth={r.Depth} modal={(r.Modal ? "true" : "false")} avail-w={snap.AvailW} "
              + $"seq={snap.Seq} cause={snap.Cause} frame-dips={DialogFrame.ActualWidth:0}x{DialogFrame.ActualHeight:0} "
@@ -1733,27 +1729,26 @@ public sealed partial class MainWindow : Window
             Report("WINDOW CLOSE approved");
             Close();
         };
-        DialogClose.Click += (_, _) => _canvas.DialogDismiss("close-box");
+        DialogClose.Click += (_, _) => _canvas.DialogDismiss("close-box", all: true);
         DialogScroll.LostFocus += (_, e) =>
         {
             if (ReferenceEquals(e.OriginalSource, DialogScroll)) { DialogScroll.IsTabStop = false; }
         };
-        // #783: a press on a flyout's clear smoke is a press OUTSIDE it, and it
-        // dismisses the flyout and does nothing else. The smoke keeps that press,
-        // captured and handled, to its release, so neither half reaches beneath.
-        // A modal dialog's smoke is left as it was: it swallows by being there.
+        // #783: a press on the smoke is a press OUTSIDE the dialog: it closes
+        // everything that is open and does nothing else (DIALOGS.md). The smoke
+        // keeps that press, captured and handled, to its release, so neither half
+        // reaches beneath.
         DialogSmoke.PointerPressed += (_, e) =>
         {
-            if (!_outsidePress.Pressed(_dialogModal)) { return; }
+            _outsidePress.Pressed();
             e.Handled = true;
             DialogSmoke.CapturePointer(e.Pointer);
             var at = e.GetCurrentPoint(DialogSmoke).Position;
             Report($"DIALOG OUTSIDE PRESS dialog={_dialogViewId} at-dips=({at.X:0},{at.Y:0})");
-            _canvas.DialogDismiss("outside");
+            _canvas.DialogDismiss("outside", all: true);
         };
         DialogSmoke.PointerReleased += (_, e) =>
         {
-            if (_dialogModal) { return; }
             e.Handled = true;
             DialogSmoke.ReleasePointerCapture(e.Pointer);
             EndOutsidePress();
@@ -2419,7 +2414,7 @@ public sealed partial class MainWindow : Window
         }
         // Escape ends a drag of rows, wherever the keyboard is.
         if (e.Key == Windows.System.VirtualKey.Escape && DrawnViews().Any(v => v.CancelRowDrag())) { e.Handled = true; return; }
-        if (e.OriginalSource is TextBox || !DocumentShown) { return; }
+        if (e.OriginalSource is TextBox || !DocumentShown || KeptByFocus(e.OriginalSource, (int)e.Key)) { return; }
         if (!e.KeyStatus.WasKeyDown && HeldName(e, sender) is { } held) { _canvas.KeyHeld(held, true, KeyMods()); }
         uint code = e.Key switch
         {
@@ -2523,6 +2518,11 @@ public sealed partial class MainWindow : Window
         if (AccessKeyManager.IsDisplayModeEnabled) { AccessKeyManager.ExitDisplayMode(); }
     }
 
+    private static bool KeptByFocus(object focused, int key) => KeyWire.KeptBy(
+        focused is ComboBox or ComboBoxItem or Slider or RadioButton ? KeyWire.Focused.Chooser
+        : focused is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase ? KeyWire.Focused.Button : KeyWire.Focused.Other,
+        key, (KeyMods() & JasCore.ModCmd) != 0);
+
     private string? HeldName(KeyRoutedEventArgs e, object root) =>
         KeyWire.HeldName((int)e.Key, ReferenceEquals(e.OriginalSource, CanvasFocus) || ReferenceEquals(e.OriginalSource, root));
 
@@ -2568,7 +2568,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
-        if (DialogShown || !DocumentShown || e.OriginalSource is TextBox) { return; }
+        if (DialogShown || !DocumentShown || e.OriginalSource is TextBox || KeptByFocus(e.OriginalSource, e.Character)) { return; }
         if (KeyWire.Joined(ref _firstHalf, e.Character) is not uint c || c < 0x20 || c == 0x7F) { return; }
         _canvas.Key(c, KeyMods(), repeat: e.KeyStatus.WasKeyDown);
     }

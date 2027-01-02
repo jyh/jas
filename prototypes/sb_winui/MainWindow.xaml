@@ -304,7 +304,7 @@
             Visibility="Collapsed">
             <Border
                 x:Name="DialogSmoke"
-                Background="#80000000" />
+                Background="#26000000" />
             <Border
                 x:Name="DialogFrame"
                 TabFocusNavigation="Cycle"

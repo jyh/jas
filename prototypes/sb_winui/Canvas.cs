@@ -550,6 +550,9 @@ internal sealed class DialogEventCmd : Cmd
 internal sealed class DialogDismissCmd : Cmd
 {
     internal string Via = "hand";
+
+    /// <summary>The close box and a press outside close the dialogs beneath too; Escape only the top one.</summary>
+    internal bool All;
 }
 
 /// <summary>
@@ -1847,7 +1850,7 @@ internal sealed unsafe class Canvas : IDisposable
     internal void DialogEnter(string request) =>
         _queue.Add(new DialogEventCmd { Act = new PanelClickCmd { Via = "key", Event = "enter" }, Key = request });
 
-    internal void DialogDismiss(string via) => _queue.Add(new DialogDismissCmd { Via = via });
+    internal void DialogDismiss(string via, bool all = false) => _queue.Add(new DialogDismissCmd { Via = via, All = all });
 
     /// <summary>Read the open dialog's plan and publish it, open or closed.</summary>
     private void ApplyDialogRefresh(string cause)
@@ -1937,11 +1940,12 @@ internal sealed unsafe class Canvas : IDisposable
         return docChanged;
     }
 
-    /// <summary>Escape or the close box: the engine closes the top dialog, restoring its preview.</summary>
+    /// <summary>The engine closes the top dialog, restoring its preview, and then those under it if the command says so.</summary>
     private bool ApplyDialogDismiss(DialogDismissCmd cmd)
     {
         if (_engine == IntPtr.Zero) { return false; }
         var closed = JasCore.jas_dialog_dismiss(_engine);
+        while (cmd.All && closed == 1 && JasCore.jas_dialog_dismiss(_engine) == 1) { }
         _report($"DIALOG DISMISS via={cmd.Via} closed={closed} {Tids()}");
         ApplyDialogRefresh("dismiss");
         if (closed != 1) { return false; }

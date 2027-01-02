@@ -308,6 +308,32 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
             if c.starts_with('#') { out.insert("color".to_string(), Value::String(c)); }
         }
     }
+    // A swatch's face: its colour, `none` (white with a red diagonal) or `empty`
+    // (a slot with nothing in it); a bound value of "" says neither. And whether
+    // it is a ring around nothing (the stroke's).
+    if node["type"] == "color_swatch" {
+        let (color, none) = crate::interpreter::tile_selection::swatch_color_bind(node, ctx);
+        let face = if none { "none".to_string() } else if color.is_empty() { "empty".to_string() }
+            // A word that is no colour paints nothing, and is said as it stands.
+            else {
+                match color.strip_prefix('#') {
+                    Some(word) if !word.bytes().all(|b| b.is_ascii_hexdigit()) => word.to_string(),
+                    _ => color,
+                }
+            };
+        out.insert("face".to_string(), Value::String(face));
+        let hollow = match node["bind"]["hollow"].as_str() {
+            Some(e) => crate::interpreter::expr::eval(e, ctx).to_bool(),
+            None => node["hollow"] == true,
+        };
+        if hollow { out.insert("hollow".to_string(), Value::String("true".to_string())); }
+        return out;
+    }
+    // A button that stands for several tools has a small triangle in its corner.
+    if node["type"] == "icon_button" {
+        if !node["alternates"].is_null() { out.insert("corner".to_string(), Value::String("true".to_string())); }
+        return out;
+    }
     if node.get("type").and_then(Value::as_str) == Some("color_bar") {
         out.insert("picture".to_string(), Value::String(crate::color_bar_picture::data_uri()));
         return out;
@@ -2812,6 +2838,34 @@ mod tests {
         // The control: the same node DOES carry the resolved value, so the
         // empty display above is a scoping decision and not a dead walk.
         assert_eq!(plan["leaves"][0]["values"]["bind.value"], json!("Layer 1.50"), "{plan}");
+    }
+
+    /// A swatch without a colour was an empty square in a shell, whether the
+    /// paint was none or the slot had nothing in it.
+    #[test]
+    fn a_swatch_says_whether_it_has_a_colour_or_none_or_nothing() {
+        let swatch = |id: &str, color: &str, hollow: bool| json!({"type": "color_swatch", "id": id, "bind": {"color": color}, "hollow": hollow});
+        let panel = json!({"content": {"type": "col", "children": [
+            swatch("fill", "state.fill_color", false), swatch("stroke", "state.stroke_color", true),
+            swatch("kept", "active_document.recent_colors.0", false), swatch("slot", "active_document.recent_colors.1", false),
+            {"type": "color_swatch", "id": "top", "bind": {"color": "state.stroke_color", "hollow": "not state.fill_on_top"}},
+            swatch("page", "page", false),
+        ]}});
+        let ctx = json!({"state": {"fill_color": null, "stroke_color": "#102030", "fill_on_top": true}, "active_document": {"recent_colors": ["ff0000"]}, "page": "transparent"});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        let shown: Vec<_> = plan["leaves"].as_array().unwrap().iter().map(|l| l["display"].clone()).collect();
+        assert_eq!(shown, [json!({"face": "none"}), json!({"face": "#102030", "hollow": "true"}), json!({"face": "#ff0000"}),
+                           json!({"face": "empty"}), json!({"face": "#102030"}), json!({"face": "transparent"})]);
+    }
+
+    #[test]
+    fn a_button_says_whether_it_stands_for_several_tools() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "icon_button", "id": "pen_slot", "icon": "pen", "alternates": {"items": [{"id": "pen"}, {"id": "anchor"}]}},
+            {"type": "icon_button", "id": "swap", "icon": "swap_arrows"},
+        ]}});
+        let (plan, _) = panel_plan(&panel, 228, 0, &json!({}), &Value::Null, &Value::Null);
+        assert_eq!([&plan["leaves"][0]["display"], &plan["leaves"][1]["display"]], [&json!({"corner": "true"}), &json!({})]);
     }
 
     /// Row 656: a leaf's words have the size that its `style` gives them, when
