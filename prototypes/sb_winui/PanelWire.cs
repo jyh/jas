@@ -2633,8 +2633,12 @@ internal sealed record Look(string Name, bool Dark, IReadOnlyDictionary<string, 
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(layout);
-            if (!doc.RootElement.TryGetProperty("look", out var look)
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("look", out var look)
                 || look.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !look.TryGetProperty("name", out var name)
+                || name.ValueKind != System.Text.Json.JsonValueKind.String
+                || !look.TryGetProperty("dark", out var dark)
                 || !look.TryGetProperty("colors", out var all)
                 || all.ValueKind != System.Text.Json.JsonValueKind.Object) { return null; }
             var colors = new Dictionary<string, (byte R, byte G, byte B)>(StringComparer.Ordinal);
@@ -2643,8 +2647,7 @@ internal sealed record Look(string Name, bool Dark, IReadOnlyDictionary<string, 
                 if (c.Value.ValueKind == System.Text.Json.JsonValueKind.String
                     && PanelWire.SurfaceFill(c.Value.GetString()) is { } rgb) { colors[c.Name] = rgb; }
             }
-            return new Look(look.GetProperty("name").GetString() ?? "",
-                look.GetProperty("dark").ValueKind == System.Text.Json.JsonValueKind.True, colors);
+            return new Look(name.GetString() ?? "", dark.ValueKind == System.Text.Json.JsonValueKind.True, colors);
         }
         catch (System.Text.Json.JsonException)
         {

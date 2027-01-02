@@ -2999,14 +2999,16 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 pub unsafe extern "C" fn jas_document_open(e: *mut JasEngine, svg: *const u8, svg_len: usize,
                                            path: *const u8, path_len: usize) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
-    let (Ok(text), Ok(path)) = (unsafe { utf8(svg, svg_len) }, unsafe { utf8(path, path_len) }) else {
-        set_panel_event_error(engine, "NotUtf8", "the text or the path");
+    let Ok(path) = (unsafe { utf8(path, path_len) }) else {
+        set_panel_event_error(engine, "NotUtf8", "the path");
         return 0;
     };
     if !crate::ffi_tabs::names_a_file(path) {
         set_panel_event_error(engine, "NoFileName", path);
         return 0;
     }
+    // A file that is no text is no drawing, and is refused in words as one.
+    let text = unsafe { utf8(svg, svg_len) }.unwrap_or("");
     let opened = engine.open_file(text, path);
     *engine.last_error.borrow_mut() = None;
     match opened {

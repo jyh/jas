@@ -608,6 +608,11 @@ mod tests {
         assert_eq!((e.open(PICTURE, "/art/picture.svg"), said().as_str()), (2, NONE), "it is open already");
         assert_eq!(e.open("no drawing", "/art/a tree.svg"), 0);
         assert!(said().contains("a tree.svg"), "{}", said());
+        // A file that is no text at all, a photograph, is refused as well.
+        unsafe { jas_dialog_dismiss(e.0) };
+        let (photo, path) = (b"\xff\xd8\xff\xe0", "/art/photo.svg");
+        assert_eq!(unsafe { jas_document_open(e.0, photo.as_ptr(), photo.len(), path.as_ptr(), path.len()) }, 0);
+        assert!(said().contains("photo.svg"), "{}", said());
     }
 
     /// Ctrl+W is the chord that closes, and no other with a W is.
