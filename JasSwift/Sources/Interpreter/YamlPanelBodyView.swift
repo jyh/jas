@@ -3915,7 +3915,17 @@ private struct BufferedTextField: View {
             // Tab fires onSubmit AND focused→false; Enter fires only
             // onSubmit. The guard in commitIfChanged makes the Tab
             // double-call a no-op.
-            .onSubmit { commitIfChanged() }
+            .onSubmit {
+                commitIfChanged()
+                // Enter ends the typing: the keys are the drawing's again. In a
+                // dialog it is the default button's too, and a box with a
+                // `keydown` of its own says itself what Enter does.
+                guard keydown == nil, DialogKeyView.liveCount == 0 else { return }
+                let window = NSApp.windows.first { ($0.firstResponder as? NSTextView)?.isFieldEditor == true && ($0.isKeyWindow || NSApp.keyWindow == nil) }
+                focused = false
+                // A turn later: SwiftUI takes the caret out of the box first.
+                DispatchQueue.main.async { if let window { giveTheKeysToTheCanvas(in: window) } }
+            }
             .onChange(of: focused) { isFocused in
                 if !isFocused { commitIfChanged() }
             }
@@ -3935,7 +3945,11 @@ private struct BufferedTextField: View {
 }
 
 private struct SliderView: View {
-    @State var value: Double
+    /// The value as the app has it, which the knob shows.
+    let value: Double
+    /// Where the knob is while a person holds it. Kept as the one value of the
+    /// view, the first it was given stayed, whatever was selected later.
+    @State private var held: Double?
     let range: ClosedRange<Double>
     /// Snap step. 0 = continuous (default). Web Safe RGB sliders use
     /// 51 to snap to 0 / 51 / 102 / 153 / 204 / 255.
@@ -3957,15 +3971,18 @@ private struct SliderView: View {
 
     var body: some View {
         let binding = Binding<Double>(
-            get: { value },
+            get: { held ?? value },
             set: { newValue in
                 let v = step > 0 ? snap(newValue) : newValue
-                value = v
+                held = v
                 onChange?(v)
             }
         )
         let onEdit: (Bool) -> Void = { editing in
-            if !editing { onCommit?(value) }
+            guard !editing else { return }
+            let last = held ?? value
+            held = nil
+            onCommit?(last)
         }
         if step > 0 {
             return AnyView(Slider(value: binding, in: range, step: step, onEditingChanged: onEdit))

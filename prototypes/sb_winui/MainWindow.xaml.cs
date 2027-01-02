@@ -1976,6 +1976,16 @@ public sealed partial class MainWindow : Window
         Report($"FOCUS TO CANVAS cause={cause} was={at?.GetType().Name ?? "none"} took={(took ? "true" : "false")}");
     }
 
+    /// <summary>
+    /// Enter in a panel's box has ended the typing, and the drawing has the keys
+    /// again: the next letter picks a tool (WIDGET_EVENTS.md, "Using them on the page").
+    /// </summary>
+    private void KeysToTheDrawing()
+    {
+        var took = CanvasFocus.Focus(FocusState.Programmatic);
+        Report($"FOCUS TO CANVAS cause=enter took={(took ? "true" : "false")}");
+    }
+
     /// <summary>Alt was held for something else than the menu: a drag, the wheel.</summary>
     private bool _altUsed;
 

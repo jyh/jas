@@ -8075,6 +8075,18 @@ fn slider_point(x: f64, y: f64, left: f64, top: f64, width: f64) -> (f64, f64) {
 /// above it is where the midpoint diamonds sit and take a press.
 const SLIDER_BAR_TOP_PX: f64 = 14.0;
 
+/// The top edge of the stops' circles, in pixels from the widget's top, and how
+/// wide a circle is.
+const SLIDER_STOP_TOP_PX: f64 = 30.0;
+const SLIDER_STOP_PX: f64 = 14.0;
+
+/// The stop whose circle is at widget-local `(x, y)`, given the stops' locations
+/// in per cent; where two overlap the one drawn last, which is the one seen.
+fn slider_stop_at(x: f64, y: f64, width: f64, places: &[f64]) -> Option<usize> {
+    if !(SLIDER_STOP_TOP_PX..=SLIDER_STOP_TOP_PX + SLIDER_STOP_PX).contains(&y) { return None; }
+    places.iter().rposition(|p| (x - width * p / 100.0).abs() <= SLIDER_STOP_PX / 2.0)
+}
+
 /// A midpoint diamond's press target, in pixels across: a stop marker's
 /// width. The diamond is drawn 10 px rotated, and GRADIENT.md lets its target
 /// be larger than its drawing.
@@ -8291,6 +8303,7 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
     };
 
     let mut stop_markers: Vec<Element> = Vec::new();
+    let mut stop_dblclicks: Vec<(f64, Option<EventHandler<Event<MouseData>>>)> = Vec::new();
     for (i, s) in stops_arr.iter().enumerate() {
         let loc = s.get("location").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let color = s.get("color").and_then(|v| v.as_str()).unwrap_or("#000000").to_string();
@@ -8299,23 +8312,19 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
         // Row 198: a double click on a stop selects it (`double_press`) and runs
         // the slider's declared double_click behaviors with event.value this
         // stop's colour (WIDGET_EVENTS.md §The stops kind), by the generic
-        // handler every other widget's double_click uses.
+        // handler every other widget's double_click uses. The slider hears it:
+        // it has captured the pointer since the press, and the browser gives
+        // the clicks of a captured pointer to whoever holds it, never the stop.
         let mut stop_ctx = ctx.clone();
         if let Some(m) = stop_ctx.as_object_mut() {
             m.insert("event".into(), serde_json::json!({"value": color.clone()}));
         }
-        let on_stop_dblclick = build_dblclick_handler(el, &stop_ctx, rctx);
-        let app_d = app.clone();
+        stop_dblclicks.push((loc, build_dblclick_handler(el, &stop_ctx, rctx)));
         stop_markers.push(rsx! {
             div {
                 class: "jas-gradient-stop{sel_class}",
                 "data-role": "stop",
                 "data-stop-index": "{i}",
-                ondoubleclick: move |evt: Event<MouseData>| {
-                    evt.stop_propagation();
-                    let _ = app_d.borrow_mut().gradient_slider_gesture("double_press", &serde_json::json!({"index": i}));
-                    if let Some(ref h) = on_stop_dblclick { h.call(evt); }
-                },
                 onpointerdown: move |evt: Event<PointerData>| {
                     evt.stop_propagation();
                     capture_pointer_on(&dom_s, evt.data().pointer_id());
@@ -8328,6 +8337,17 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
             }
         });
     }
+
+    let (app_dbl, dom_dbl) = (app.clone(), id.clone());
+    let on_dblclick = move |evt: Event<MouseData>| {
+        let c = evt.data().client_coordinates();
+        let (left, top, width) = slider_box(&dom_dbl);
+        let places: Vec<f64> = stop_dblclicks.iter().map(|(loc, _)| *loc).collect();
+        let Some(i) = slider_stop_at(c.x - left, c.y - top, width, &places) else { return };
+        evt.stop_propagation();
+        let _ = app_dbl.borrow_mut().gradient_slider_gesture("double_press", &serde_json::json!({"index": i}));
+        if let Some(h) = &stop_dblclicks[i].1 { h.call(evt); }
+    };
 
     rsx! {
         div {
@@ -8344,6 +8364,7 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
             onpointermove: on_move,
             onpointerup: on_up,
+            ondoubleclick: on_dblclick,
             onkeydown: on_key,
             div {
                 class: "jas-gradient-slider-bar",
@@ -15984,6 +16005,17 @@ mod tests {
         assert_eq!(st.gradient_slider_gesture("key", &json!({"key": "Right", "shift": true})), Ok(true));
         assert_eq!(doc(&st), vec![45.0, 100.0]);
         assert_eq!(st.gradient_slider_gesture("key", &json!({"key": "q"})), Ok(false));
+    }
+
+    /// The stop under a double click, which the slider gets from the browser and
+    /// not the stop: the pointer is the slider's from the press on.
+    #[test]
+    fn a_double_click_finds_the_stop_it_is_on() {
+        let places = [0.0, 48.0, 50.0, 100.0];
+        let at = |x, y| slider_stop_at(x, y, 200.0, &places);
+        assert_eq!((at(0.0, 37.0), at(-7.0, 30.0), at(200.0, 44.0)), (Some(0), Some(0), Some(3)));
+        assert_eq!((at(98.0, 37.0), at(91.0, 37.0)), (Some(2), Some(1)), "the one on top, where two overlap");
+        assert_eq!((at(50.0, 37.0), at(0.0, 20.0), at(0.0, 50.0)), (None, None, None), "beside one, on the bar, below");
     }
 
     /// Row 198, the web's half of a double click on a stop: `double_press`

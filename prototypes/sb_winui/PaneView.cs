@@ -2633,6 +2633,7 @@ public sealed partial class MainWindow
                 // In a dialog the key goes on: it is the default button's too, after the word.
                 e.Handled = !_dialog;
                 CommitBox(box, id, leaf.Path);
+                if (!_dialog) { _w.KeysToTheDrawing(); }
             };
             void Blur()
             {
@@ -3084,6 +3085,7 @@ public sealed partial class MainWindow
                         if (send is not null) { SendPane(id, "commit", send, leaf.Path); }
                         // In a dialog the Enter is the default button's too, after the word.
                         if (_dialog && !combo.IsDropDownOpen) { _w.DialogEnter(e.KeyStatus.WasKeyDown); }
+                        if (!_dialog) { _w.KeysToTheDrawing(); }
                     };
                 };
                 // Typed text crosses as TEXT; the core parses it by the kind. Text

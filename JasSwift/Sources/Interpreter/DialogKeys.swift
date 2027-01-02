@@ -161,8 +161,7 @@ final class DialogKeyView: NSView {
         // One turn later: the dialog's views leave the window first. A view that
         // took the focus since then keeps it.
         DispatchQueue.main.async { [weak home] in
-            guard let home, home.firstResponder === home, let canvas = Self.first(CanvasNSView.self, in: home.contentView) else { return }
-            home.makeFirstResponder(canvas)
+            if let home { giveTheKeysToTheCanvas(in: home) }
         }
     }
 
@@ -219,7 +218,7 @@ final class DialogKeyView: NSView {
     /// and one step on from there; with no control to take them they are this
     /// view's, which does nothing with them.
     private func goRound(_ back: Bool) {
-        guard let window, let end = Self.first(DialogKeysEndView.self, in: window.contentView) else { return }
+        guard let window, let end = firstView(DialogKeysEndView.self, in: window.contentView) else { return }
         window.makeFirstResponder(back ? end : self)
         if back { window.selectPreviousKeyView(end) } else { window.selectNextKeyView(self) }
         DispatchQueue.main.async { [weak self] in
@@ -240,8 +239,17 @@ final class DialogKeyView: NSView {
     /// With no control of the dialog focused a key is nobody's.
     override func keyDown(with event: NSEvent) {}
 
-    private static func first<T: NSView>(_ kind: T.Type, in view: NSView?) -> T? {
-        if let found = view as? T { return found }
-        return view?.subviews.lazy.compactMap { first(kind, in: $0) }.first
-    }
+}
+
+/// The canvas of `window` has the keys, if nothing else in it has them.
+@MainActor
+func giveTheKeysToTheCanvas(in window: NSWindow) {
+    guard window.firstResponder === window, let canvas = firstView(CanvasNSView.self, in: window.contentView) else { return }
+    window.makeFirstResponder(canvas)
+}
+
+@MainActor
+func firstView<T: NSView>(_ kind: T.Type, in view: NSView?) -> T? {
+    if let found = view as? T { return found }
+    return view?.subviews.lazy.compactMap { firstView(kind, in: $0) }.first
 }

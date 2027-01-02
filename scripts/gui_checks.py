@@ -2374,6 +2374,31 @@ def button_enter_activates(ctx: Ctx):
              "not removed")
 
 
+@check("enter_leaves_the_box",
+       "Enter in a panel's box enters the word and gives the keys back to the "
+       "drawing")
+def enter_leaves_the_box(ctx: Ctx):
+    """WIDGET_EVENTS.md, "Using them on the page". The Color panel's hex box kept
+    the keys: the next tool's letter was typed into it, and the words typed after
+    a click on the drawing ran as commands.
+    """
+    p = ctx.p
+    for word in ("12ab34", "12ab34", "zz"):
+        p.click("cp_hex")
+        p.cdp.evaluate("document.getElementById('cp_hex').select()")
+        for ch in word:
+            p.key(ch)
+        p.key("Enter")
+        time.sleep(0.3)
+        p.key("l")
+        time.sleep(0.2)
+        at, shown = p.cdp.evaluate(
+            "[document.activeElement.id, document.getElementById('cp_hex').value]")
+        ctx.note(f"{word} + Enter + l: focus={at!r} box={shown!r}")
+        ctx.want(at == "jas-app-root", f"after {word} and Enter the app has the keys")
+        ctx.want(not shown.endswith("l"), "the tool's letter is not in the box")
+
+
 @check("cold_start_tab",
        "a Tab pressed at a cold start (focus on the page body) is never kept "
        "with nothing done: its default runs and focus walks into the app "

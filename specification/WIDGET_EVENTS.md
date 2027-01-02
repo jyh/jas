@@ -213,6 +213,8 @@ With red at 0 and white at 100, a press on the bar at 50 adds a stop `#ff8080`. 
 ## Using them on the page
 
 - **A field takes its text on Enter and when it is left.** A refused text goes away and the old value is shown again. While a person types, a change from elsewhere does not overwrite the text.
+- **Enter in a panel's field of one line gives the keys back to the drawing**, whether the text was changed or not and whether it was taken or refused: the next letter picks a tool, and Ctrl+Z takes back the value. Tab keeps them in the panel. In a dialog Enter goes on to the default button (DIALOGS.md, *Enter in a field*), and after a name typed in a row of a panel the panel has the keys.
+- **A slider shows the value as it is**, also when it changes without the slider, as when another shape is selected; while a person holds the knob it stands where they hold it.
 
 - **The colour sliders and the colour planes work while they are dragged**; the release is the commit, and the whole drag is one undo step. A slider in a dialog writes its field at every move; that of the Opacity panel acts only when it is let go.
 - In a dialog a number field writes each valid text at once, and a text field without a `set` each letter; behaviors wait for the commit (see DIALOGS.md).
