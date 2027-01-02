@@ -625,15 +625,16 @@ pub unsafe extern "C" fn jas_selection_len(e: *mut JasEngine) -> usize {
 /// THE PASTEBOARD: the colour a native frame clears to, under everything,
 /// in screen space -- the web canvas's layer 1 (`app_state.rs`), which fills
 /// the viewport with the theme's `pane_bg` before the view transform, so a
-/// white page shows against it. The active appearance's colour wins over the
-/// base's. `None` when the workspace states none (the caller keeps its clear).
-pub(crate) fn pasteboard_color() -> Option<crate::geometry::element::Color> {
-    crate::interpreter::workspace::Workspace::load().and_then(|ws| pasteboard_color_of(ws.theme()))
+/// white page shows against it. The colour of the `appearance` in use wins over
+/// the base's (`None`: the theme's own). `None` when the workspace states none
+/// (the caller keeps its clear).
+pub(crate) fn pasteboard_color(appearance: Option<&str>) -> Option<crate::geometry::element::Color> {
+    crate::interpreter::workspace::Workspace::load().and_then(|ws| pasteboard_color_of(ws.theme(), appearance))
 }
 
 /// [`pasteboard_color`] of a theme value (`workspace.json`'s `theme`).
-pub(crate) fn pasteboard_color_of(theme: &serde_json::Value) -> Option<crate::geometry::element::Color> {
-    crate::interpreter::workspace::resolved_theme_colors(theme, None)
+pub(crate) fn pasteboard_color_of(theme: &serde_json::Value, appearance: Option<&str>) -> Option<crate::geometry::element::Color> {
+    crate::interpreter::workspace::resolved_theme_colors(theme, appearance)
         .get("pane_bg")
         .and_then(serde_json::Value::as_str)
         .and_then(crate::geometry::element::Color::from_hex)
@@ -749,14 +750,14 @@ mod tests {
     fn the_pasteboard_is_the_active_appearances_pane_bg_over_the_base() {
         let base = serde_json::json!({"active": "dark", "base": {"colors": {"pane_bg": "#3c3c3c"}},
                                       "appearances": {"dark": {"label": "Dark"}}});
-        assert_eq!(pasteboard_color_of(&base), crate::geometry::element::Color::from_hex("#3c3c3c"),
+        assert_eq!(pasteboard_color_of(&base, None), crate::geometry::element::Color::from_hex("#3c3c3c"),
                    "an appearance with no colours reads the base");
         let light = serde_json::json!({"active": "light", "base": {"colors": {"pane_bg": "#3c3c3c"}},
                                        "appearances": {"light": {"colors": {"pane_bg": "#f0f0f0"}}}});
-        assert_eq!(pasteboard_color_of(&light), crate::geometry::element::Color::from_hex("#f0f0f0"),
+        assert_eq!(pasteboard_color_of(&light, None), crate::geometry::element::Color::from_hex("#f0f0f0"),
                    "the active appearance's own colour wins");
-        assert_eq!(pasteboard_color_of(&serde_json::json!({})), None, "no theme, no colour: the caller keeps its clear");
-        assert_eq!(pasteboard_color_of(&serde_json::json!({"base": {"colors": {"pane_bg": "nope"}}})), None,
+        assert_eq!(pasteboard_color_of(&serde_json::json!({}), None), None, "no theme, no colour: the caller keeps its clear");
+        assert_eq!(pasteboard_color_of(&serde_json::json!({"base": {"colors": {"pane_bg": "nope"}}}), None), None,
                    "a colour that does not parse is none, never black");
         // The shipped workspace has one, and it is what the theme file states
         // for its active appearance, read here by the same two keys.
@@ -765,7 +766,7 @@ mod tests {
         let active = t["active"].as_str().expect("an active appearance");
         let want = t["appearances"][active]["colors"]["pane_bg"].as_str()
             .or_else(|| t["base"]["colors"]["pane_bg"].as_str()).expect("a pane_bg");
-        assert_eq!(pasteboard_color(), crate::geometry::element::Color::from_hex(want));
+        assert_eq!(pasteboard_color(None), crate::geometry::element::Color::from_hex(want));
     }
     use crate::document::document::{Document, ElementSelection};
     use crate::geometry::element::{CommonProps, Element, LayerElem, PathCommand, RectElem};

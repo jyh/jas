@@ -14,13 +14,14 @@ use serde_json::{json, Value};
 
 use crate::document::model::Model;
 use crate::ffi::{JasBytes, JasEngine};
-use crate::interpreter::{menu_state, preferences};
+use crate::interpreter::{menu_state, preferences, workspace::Workspace};
 use crate::workspace::kept::{self, Shelf};
 use crate::workspace::session;
 use crate::workspace::workspace::{AppConfig, WorkspaceLayout};
 
 const PREFERENCES_KEY: &str = "jas_preference_overrides";
 const WORKSPACES: &str = "menu_workspace";
+const APPEARANCES: &str = "menu_appearance";
 
 /// The two options of the Boolean panel, which an arrangement carries.
 const REDUNDANT: &str = "boolean_remove_redundant_points";
@@ -84,14 +85,24 @@ impl JasEngine {
             .as_array().into_iter().flatten()
             .map(|e| json!({"kind": "item", "label": e["label"], "checked": e["checked"], "enabled": true})).collect();
         if !rows.is_empty() { rows.push(json!({"kind": "separator"})); }
-        json!({ WORKSPACES: rows })
+        let looks = Workspace::load().map(|ws| ws.appearances()).unwrap_or_default();
+        let looks: Vec<Value> = menu_state::appearance_entries(&looks, self.appearance().as_deref())
+            .as_array().into_iter().flatten()
+            .map(|e| json!({"kind": "item", "label": e["label"], "checked": e["checked"], "enabled": true})).collect();
+        json!({ WORKSPACES: rows, APPEARANCES: looks })
+    }
+
+    /// The appearance in use: the arrangement carries it. `None` for an engine
+    /// whose shell has loaded no arrangement: the theme's own.
+    pub(crate) fn appearance(&self) -> Option<String> {
+        self.layout.borrow().as_ref().map(|l| l.appearance.clone())
     }
 
     /// A line of the Window menu that the menu itself does (WORKSPACE.md: called
     /// as actions, these do nothing): row `row` of the submenu `id`, or the item
     /// `id`. `None` for any other; else whether the arrangement is another now.
     pub(crate) fn choose_menu_row(&self, id: &str, row: Option<u64>) -> Option<bool> {
-        if !matches!((id, row), (WORKSPACES, Some(_)) | ("menu_ws_reset" | "menu_ws_revert" | "menu_tile", None)) { return None; }
+        if !matches!((id, row), (WORKSPACES | APPEARANCES, Some(_)) | ("menu_ws_reset" | "menu_ws_revert" | "menu_tile", None)) { return None; }
         let mut held = self.layout.borrow_mut();
         let Some(layout) = held.as_mut() else { return Some(false) };
         let Keep { place, config } = &mut *self.keep.borrow_mut();
@@ -99,6 +110,10 @@ impl JasEngine {
             ("menu_tile", _) => { kept::tile(layout); true }
             ("menu_ws_reset", _) => { kept::reset(place, config, layout); true }
             ("menu_ws_revert", _) => kept::revert(place, config, layout),
+            (APPEARANCES, Some(row)) => match Workspace::load().and_then(|ws| ws.appearances().into_iter().nth(row as usize)) {
+                Some((name, _)) => { layout.appearance = name; layout.bump(); true }
+                None => false,
+            },
             (_, row) => match row.and_then(|r| kept::saved_names(config).into_iter().nth(r as usize)) {
                 Some(name) => { kept::switch(place, config, layout, &name); true }
                 None => false,
@@ -159,7 +174,7 @@ impl JasEngine {
         if let Some(json) = place.get(PREFERENCES_KEY) {
             preferences::load_overrides_json(&json);
             // Read from them at a start (state.yaml).
-            let plain = crate::interpreter::workspace::Workspace::load().map(|ws| ws.state_defaults());
+            let plain = Workspace::load().map(|ws| ws.state_defaults());
             if let Some(open) = plain.and_then(|d| d.get("brushes_open_libraries").cloned()) {
                 self.store.borrow_mut().set("brushes_open_libraries", open);
             }
@@ -320,6 +335,48 @@ mod tests {
         ["chrome", "containers", "leaves"].iter().flat_map(|k| plan[*k].as_array().into_iter().flatten())
             .find(|x| x["type"] == "button" && x["static"]["label"] == label)
             .unwrap_or_else(|| panic!("{label}: {plan}"))["path"].clone()
+    }
+
+    /// Window > Appearance: the three in their order, the one in use ticked; the
+    /// shell gets its colours, the ground under the page follows, a start later it
+    /// is still there, and Reset brings the dark one back (WORKSPACE.md).
+    #[test]
+    fn an_appearance_is_chosen_from_the_menu_and_kept() {
+        let _counters = test_lock::lock();
+        let dir = Dir::new("appearance");
+        let looks = |e: &E| -> Vec<String> {
+            json_of(&take(unsafe { jas_menu_rows(e.0) }))[APPEARANCES].as_array().unwrap().iter()
+                .map(|r| format!("{}{}", if r["checked"] == true { "*" } else { "" }, r["label"].as_str().unwrap())).collect()
+        };
+        let ground = |e: &E| crate::ffi_pointer::pasteboard_color(unsafe { e.0.as_ref() }.unwrap().appearance().as_deref());
+        let hex = crate::geometry::element::Color::from_hex;
+        {
+            let e = E::start(&dir);
+            assert_eq!(looks(&e), ["*Dark Gray", "Medium Gray", "Light Gray"]);
+            assert_eq!((e.layout()["look"]["dark"].clone(), ground(&e)), (json!(true), hex("#3c3c3c")));
+            let reply = e.act(json!({"menu_item": APPEARANCES, "row": 2}));
+            assert_eq!(reply["layout"]["look"]["name"], "light_gray");
+            assert_eq!(reply["layout"]["look"]["dark"], false);
+            assert_eq!(reply["layout"]["look"]["colors"]["text"], "#1d1d1f");
+            assert_eq!(reply["doc_changed"], false, "never the drawing");
+            assert_eq!(ground(&e), hex("#f0f0f0"));
+            assert_eq!(e.act(json!({"menu_item": APPEARANCES, "row": 3})), Value::Null, "there is no fourth");
+        }
+        let e = E::start(&dir);
+        assert_eq!(looks(&e), ["Dark Gray", "Medium Gray", "*Light Gray"]);
+        assert_eq!(e.item("menu_ws_reset")["layout"]["look"]["dark"], true);
+        assert_eq!(looks(&e)[0], "*Dark Gray");
+    }
+
+    /// File > Export to PDF asks the shell to save, under the document's name.
+    #[test]
+    fn export_to_pdf_names_the_file() {
+        let _counters = test_lock::lock();
+        let e = E(jas_engine_new());
+        let path = "/tmp/a tree.svg";
+        assert_eq!(unsafe { jas_document_saved_to(e.0, path.as_ptr(), path.len()) }, 1);
+        let reply = e.item("menu_export_pdf");
+        assert_eq!((reply["export_pdf"].clone(), reply["doc_changed"].clone()), (json!("a tree.pdf"), json!(false)));
     }
 
     /// The Window menu's whole story, and that another start finds it.

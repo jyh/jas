@@ -865,7 +865,7 @@ fn panel_ctx_for(
 }
 
 fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
-    panel_ctx_for(engine, ws, panel_id, None)
+    panel_ctx_for(engine, ws, panel_id, engine.appearance().as_deref())
 }
 
 /// Give `panel_id` a store scope, seeded from its declared `state:` defaults,
@@ -2494,6 +2494,11 @@ unsafe fn jas_dispatch_action_inner(
         (Ok(ran), named)
     } else if let Some(ran) = new_doc {
         (ran, Named::default())
+    // File > Export to PDF has no YAML (actions.yaml, `native_intercepts`): the
+    // shell is told to save the bytes, as by Print.
+    } else if panel.is_none() && action == "export_to_pdf" && engine.document_is_open() {
+        let name = engine.with_model(|m| crate::geometry::pdf::pdf_filename_for(&m.filename));
+        (Ok(crate::panel_behavior::Ran { doc_changed: false, state_changed: false }), Named { export_pdf: Some(name), ..Named::default() })
     } else {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
@@ -2542,7 +2547,8 @@ unsafe fn jas_dispatch_action_inner(
     ffi_instr::record_engine(sync.rows_evaluated, sync.panels_evaluated);
     let moved = sync.changed.as_array().map_or(false, |rows| !rows.is_empty());
     let state_changed = ran.state_changed && tool != crate::ffi_pointer::ToolSync::Refused;
-    if ran.doc_changed || state_changed || moved || named.clipboard_write.is_some() || named.layout.is_some() {
+    if ran.doc_changed || state_changed || moved || named.clipboard_write.is_some()
+        || named.layout.is_some() || named.export_pdf.is_some() {
         *engine.last_error.borrow_mut() = None;
     } else {
         set_panel_event_error(engine, "Unchanged", action);

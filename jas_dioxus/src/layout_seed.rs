@@ -87,6 +87,16 @@ fn dock_json(d: &Dock) -> Value {
     json!({"id": d.id.0, "collapsed": d.collapsed, "width": d.width, "groups": groups})
 }
 
+/// What an appearance looks like: its name, whether its window is dark (so that
+/// a shell takes its system's light or dark controls), and the theme's colours.
+fn look(appearance: &str) -> Value {
+    let colors = crate::interpreter::workspace::Workspace::load()
+        .map_or(Value::Null, |ws| ws.theme_colors(Some(appearance)));
+    let dark = colors["window_bg"].as_str().and_then(crate::geometry::element::Color::from_hex)
+        .is_some_and(|c| { let (r, g, b, _) = c.to_rgba(); r + g + b < 1.5 });
+    json!({"name": appearance, "dark": dark, "colors": colors})
+}
+
 /// The layout as a shell draws it: anchored docks with their edge, floating
 /// docks with their position, every panel by its CONTENT id (what
 /// `jas_panel_plan` takes), each floating dock's stacking index `z` (draw in
@@ -112,6 +122,7 @@ pub fn shell_state(layout: &WorkspaceLayout) -> Value {
         "anchored": anchored,
         "floating": floating,
         "z_order": layout.z_order.iter().map(|id| id.0).collect::<Vec<_>>(),
+        "look": look(&layout.appearance),
     });
     // The pane layout, when the layout holds one: each pane's visibility (the
     // menus' `panes.<id>` vocabulary) and whether the canvas is maximized. Not
