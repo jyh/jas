@@ -68,6 +68,17 @@ pub fn snap_to_step(v: f64, min: Option<f64>, step: Option<f64>) -> f64 {
     }
 }
 
+/// What a field with `wrap: true` makes of `v` (WIDGET_EVENTS.md, *A number that
+/// goes round*): a number beyond a limit comes in again from the other one, by
+/// whole turns of `max` − `min`. Within the limits, both included, it stays.
+pub fn wrap_to_declared(v: f64, min: Option<f64>, max: Option<f64>) -> f64 {
+    let (Some(lo), Some(hi)) = (min, max) else { return clamp_to_declared(v, min, max) };
+    let turn = hi - lo;
+    if turn <= 0.0 || !v.is_finite() { return clamp_to_declared(v, min, max); }
+    let turns = if v > hi { -((v - hi) / turn).ceil() } else if v < lo { ((lo - v) / turn).ceil() } else { 0.0 };
+    clamp_to_declared(v + turns * turn, min, max)
+}
+
 /// Clamp a widget commit to the bounds its YAML DECLARES, leaving an
 /// undeclared bound alone (Tracking is signed and declares neither).
 ///
@@ -326,6 +337,8 @@ pub fn parse_commit_with_ctx(
                 .map(|v| json!(clamp_to_declared(v, lo, hi)))
         }
         "text_input" => Some(json!(text)),
+        // The sheet to show, from 1: what the buttons under the picture commit.
+        "page_preview" => number_input_commit(text, Some(1.0), None).map(|v| json!(v)),
         // A number, clamped; snapped to `step` from `min`; clamped again, so a
         // `max` off the step grid is unreachable, as on an HTML range input.
         "slider" => number_input_commit(text, lo, hi).map(|v| {
@@ -365,6 +378,7 @@ pub fn parse_commit_with_ctx(
                 return None;
             }
             Some(match parse_numeric_string(text) {
+                Some(v) if widget.get("wrap") == Some(&Value::Bool(true)) => json!(wrap_to_declared(v, lo, hi)),
                 Some(v) => json!(clamp_to_declared(v, lo, hi)),
                 None => json!(text),
             })

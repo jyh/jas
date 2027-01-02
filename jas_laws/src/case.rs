@@ -9,7 +9,7 @@ use crate::compare::same;
 use crate::deed::restart_ids;
 use crate::drawing::build;
 use crate::found::{Found, circumstances};
-use crate::laws::{one_step, place, saving, there_and_back, ways};
+use crate::laws::{one_step, outline, place, saving, there_and_back, ways};
 use crate::make_drawing::Maker;
 use crate::random::Random;
 use crate::run::Run;
@@ -158,6 +158,7 @@ fn ask_at_the_end(first: &Document, last: &Document, case: &Value, found: &mut F
         saving::check(last, found);
     }
     there_and_back::check(last, found);
+    outline::check(last, found);
     place::check_moves(last, choice, found);
     if is_whole {
         place::check_symbols(last, choice, found);

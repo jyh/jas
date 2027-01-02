@@ -12,6 +12,10 @@ public struct FocusedHasSelectionKey: FocusedValueKey {
     public typealias Value = Bool
 }
 
+public struct FocusedStrokeToOutlineKey: FocusedValueKey {
+    public typealias Value = Bool
+}
+
 public struct FocusedCanUndoKey: FocusedValueKey {
     public typealias Value = Bool
 }
@@ -58,6 +62,10 @@ public extension FocusedValues {
         get { self[FocusedHasSelectionKey.self] }
         set { self[FocusedHasSelectionKey.self] = newValue }
     }
+    var strokeToOutline: Bool? {
+        get { self[FocusedStrokeToOutlineKey.self] }
+        set { self[FocusedStrokeToOutlineKey.self] = newValue }
+    }
     var canUndo: Bool? {
         get { self[FocusedCanUndoKey.self] }
         set { self[FocusedCanUndoKey.self] = newValue }
@@ -88,6 +96,7 @@ public extension FocusedValues {
 public struct JasCommands: Commands {
     @FocusedValue(\.jasModel) private var model
     @FocusedValue(\.hasSelection) private var hasSelection
+    @FocusedValue(\.strokeToOutline) private var strokeToOutline
     @FocusedValue(\.canUndo) private var canUndo
     @FocusedValue(\.canRedo) private var canRedo
     @FocusedValue(\.addCanvas) private var addCanvas
@@ -288,7 +297,7 @@ public struct JasCommands: Commands {
     private var menuCtx: [String: Any] {
         buildMenuContext(model: model, tabCount: workspace?.canvases.count ?? 0,
                          hasSelection: hasSelection, canUndo: canUndo,
-                         canRedo: canRedo, workspace: workspace)
+                         canRedo: canRedo, workspace: workspace, strokeToOutline: strokeToOutline)
     }
 
     /// Dispatch a bundle action to the EXISTING bespoke handler or generic
@@ -811,7 +820,7 @@ func panelKindForMenuId(_ id: String) -> PanelKind? {
 /// - `panes` — `isPaneVisible(kind)` for `toolbar` / `dock`.
 func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
                       canUndo: Bool?, canRedo: Bool?,
-                      workspace: WorkspaceState?) -> [String: Any] {
+                      workspace: WorkspaceState?, strokeToOutline: Bool? = nil) -> [String: Any] {
     let activeDocument: [String: Any]
     if let model = model {
         let doc = model.document
@@ -829,6 +838,7 @@ func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
             // ``Document/activeLayerLocked`` — the very property the refusal
             // reads — so the menu and the code cannot disagree.
             "active_layer_locked": doc.activeLayerLocked,
+            "selection_has_stroke_to_outline": strokeToOutline ?? Controller.hasStrokeToOutline(doc),
         ]
     } else {
         activeDocument = [
@@ -838,6 +848,7 @@ func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
             // No document: paste is already disabled by `state.tab_count > 0`,
             // and "the active layer of no document" is not locked.
             "active_layer_locked": false,
+            "selection_has_stroke_to_outline": false,
         ]
     }
     var hasSavedLayout = false

@@ -196,6 +196,8 @@ pub struct JasEngine {
     /// The Layers row that the last change of the canvas selection asks the
     /// panel to scroll to, until a shell takes it ([`crate::ffi_rows::jas_row_to_show`]).
     pub(crate) row_to_show: RefCell<Option<Vec<usize>>>,
+    /// The Print dialog's picture, as it was last drawn ([`crate::ffi_page`]).
+    pub(crate) page_picture: RefCell<Option<crate::ffi_page::LastPicture>>,
     /// ⭐ ROW DU: physical pixels per DIP, as the shell's display reports it.
     ///
     /// ⛔ IT LIVES HERE, NOT IN THE SHELL. The shell sends the physical pixels
@@ -516,6 +518,7 @@ impl JasEngine {
             row_hand: RefCell::default(),
             colour_moving: std::cell::Cell::default(),
             row_to_show: RefCell::default(),
+            page_picture: RefCell::default(),
             tabs: RefCell::new(crate::ffi_tabs::Tabs::one()),
             saved_svg: RefCell::new(None),
             last_error: RefCell::new(None),
@@ -2885,6 +2888,7 @@ pub unsafe extern "C" fn jas_dialog_plan(e: *mut JasEngine, avail_w: i64, avail_
     let ctx = dialog_ctx(engine, &scope);
     crate::interpreter::panel_layout::with_room_for_sentences(&mut spec, avail_w, &ctx);
     let (mut plan, _rows) = crate::panel_plan::panel_plan(&spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
+    crate::ffi_page::add_page_pictures(engine, &mut plan, &spec, &ctx);
     crate::panel_behavior::tell_what_writes_at_once(&mut plan, &spec, None, &ctx);
     let reply = serde_json::json!({
         "open": true,
@@ -3909,6 +3913,38 @@ mod tests {
             "after an edit Undo must be ENABLED: {after}"
         );
 
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Object > Outline Stroke is enabled over each selection of
+    /// `algorithms/has_stroke_to_outline.json` that says so, and the two Paste
+    /// commands are grey while the active layer is locked.
+    #[test]
+    fn menu_state_enables_outline_stroke_and_paste_by_the_document() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let data: serde_json::Value = serde_json::from_str(include_str!("../../test_fixtures/algorithms/has_stroke_to_outline.json")).unwrap();
+        let svg = include_str!("../../test_fixtures/svg/outline_stroke.svg");
+        let ctx = r#"{"state":{"tab_count":1}}"#;
+        let enabled = |e: *mut JasEngine, action: &str| {
+            let rows: serde_json::Value = serde_json::from_str(&take(unsafe { jas_menu_state(e, ctx.as_ptr(), ctx.len()) })).unwrap();
+            rows.as_array().unwrap().iter().find(|r| r["action"] == action).unwrap_or_else(|| panic!("no {action}"))["enabled"].as_bool().unwrap()
+        };
+        let e = jas_engine_new();
+        for c in data["cases"].as_array().unwrap() {
+            let mut doc = crate::geometry::svg::svg_to_document(svg);
+            doc.selection = c["selection"].as_array().unwrap().iter()
+                .map(|p| crate::document::document::ElementSelection::all(serde_json::from_value(p.clone()).unwrap())).collect();
+            *engine_of(e).model.borrow_mut() = Model::new(doc, None);
+            assert_eq!(enabled(e, "outline_stroke"), c["has"].as_bool().unwrap(), "{c}");
+        }
+        for locked in [false, true] {
+            let mut doc = crate::geometry::svg::svg_to_document(svg);
+            doc.layers[0].common_mut().locked = locked;
+            *engine_of(e).model.borrow_mut() = Model::new(doc, None);
+            for paste in ["paste", "paste_in_place"] {
+                assert_eq!(enabled(e, paste), !locked, "{paste}, locked: {locked}");
+            }
+        }
         unsafe { jas_engine_free(e) };
     }
 
@@ -6322,6 +6358,7 @@ mod tests {
         "dialog_actions/paragraph_dialogs.json",
         "dialog_actions/brush_options.json",
         "dialog_actions/artboard_options.json",
+        "dialog_actions/artboard_rearrange.json",
         "dialog_actions/document_setup.json",
         "dialog_actions/print.json",
         "dialog_actions/panel_menu_actions.json",
@@ -12628,32 +12665,6 @@ mod tests {
         let (_r, err) = pick(e, "click", "path");
         assert_eq!(err, refusal("WrongEvent", "lp_filter_button"));
         assert_eq!(filter(e), serde_json::json!([]), "no refusal wrote anything");
-        unsafe { jas_engine_free(e) };
-    }
-
-    /// **D6/D7.** A log-only action is a stub for work a platform supplies, and
-    /// it is refused as one, by the shared batch runner both doors use. Its
-    /// example was `sym_new` until W2b-17 hosted the Symbols verbs, then the
-    /// Brushes library button until STATUS-jas row 8 wired it to `open_menu`.
-    /// No ENABLED widget dispatches a log-only action since (Rearrange's is
-    /// `disabled: true` and reads `Disabled`), so the stub is driven through
-    /// the panel-menu door: Artboards ▸ Convert to Artboards, its index read
-    /// from the bundle.
-    #[test]
-    fn a_log_only_panel_action_is_refused_by_name() {
-        use crate::panel_behavior::test_fixture::misaligned;
-        let _counters = crate::ffi_instr::test_lock::lock();
-        let ws = Workspace::load().expect("workspace");
-        let menu = ws.panel_menu("artboards_panel_content");
-        let at = menu.iter().position(|m| m.get("action").and_then(|a| a.as_str()) == Some("convert_to_artboards"))
-            .expect("the Artboards menu carries Convert to Artboards");
-        let logged = ws.actions().get("convert_to_artboards").and_then(|a| a["effects"][0]["log"].as_str())
-            .expect("convert_to_artboards is still a log-only stub; pick another")
-            .to_string();
-        let e = engine_with(misaligned(&[0]));
-        let (reply, err) = dispatch(e, &format!(r#"{{"panel":"artboards_panel_content","menu_index":{at}}}"#));
-        assert_eq!(reply, "");
-        assert_eq!(err, refusal("PlatformEffect", &format!("Logged:{logged}")));
         unsafe { jas_engine_free(e) };
     }
 

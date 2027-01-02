@@ -282,6 +282,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `has_selection`, `selection_count` | the selected paths: a selected group counts as one, a partly selected path as one |
 | `element_selection` | the selected paths, as **paths**, not ids |
 | `selection_has_compound_shape` | whether one of the selected elements is itself a compound shape |
+| `selection_holds_compound_shape` | whether Release or Expand Compound Shape would find one: selected, or in a selected group, and not locked |
 | `selection_has_brushed_stroke`, `selection_is_single_brushed_stroke` | whether a selected path has a brush (what lies in a selected group does not count); whether exactly one element is selected and has one |
 | `selection_drawn_by_brushes` | whether something selected has a stroke and each such stroke is drawn by its brush: the leaf, at any depth of a group, is a path whose brush is found and has what it needs (STROKES.md, *Brushes*). An element without a stroke does not count |
 | `selection_brush_library`, `selection_brush_slug` | the brush of that single one, split at the first `/`; null otherwise |
@@ -304,6 +305,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `symbols` | the masters in the order of the document: `id`, `name` (or `Symbol N`, N its place from 1), `usage_count` |
 | `redefinable_symbols` | the ids of the masters that Redefine Symbol can give the selected element to (PANELS.md, *The Symbols panel*), in the order of the document; empty unless exactly one element that is no layer is selected whole |
 | `selected_instances` | how many wholly selected elements are references that show something |
+| `selection_has_stroke_to_outline` | whether Outline Stroke has something to do: a stroke is drawn on something selected, at any depth and through instances too, that is no text and not locked |
 | `symbol_usage` | from a master's id to the number of its instances; an object without members if there are none |
 | `selected_concept` | when exactly one concept instance is selected: `concept_id`, `name`, `params` (`name`, `value`, and `min`, `max` where declared), `operations` (`id`, `label`, `description`), `violations` (`id`, `message`); else null |
 | `artboards` | in their order: `id`, `name`, `number` from 1, `x`, `y`, `width`, `height`, `fill`, the three marks, `video_ruler_pixel_aspect_ratio` |

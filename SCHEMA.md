@@ -688,7 +688,7 @@ falls back knowingly instead of showing a raw template.
 | `length_input` | Unit-aware length entry (pt / px / mm / cm / in / pc) | `unit`, `min`, `max`, `precision`, `placeholder`, `nullable`, `options`, `bind`, `bind.automatic`. See `UNIT_INPUTS.md`. |
 | `color_swatch` | Color display square. With a `click` in its `behavior` it is a button; see "A swatch that is pressed" below | `bind.color`, `bind.disabled`, `bind.selected_in`, `hollow`: bool |
 | `gradient_tile` | Gradient preview tile (applies on click) | `bind.gradient`, `size`: `small`/`medium`/`large` |
-| `gradient_slider` | 1-D color-stops editor (drag stops, add on bar-click, drag-off to delete, double-click opens color picker) | `bind.stops`, `bind.selected_stop_index`, `bind.selected_midpoint_index` |
+| `gradient_slider` | 1-D color-stops editor (drag stops, add on bar-click, drag-off to delete, double-click opens color picker) | `bind.stops`, `bind.selected_stop_index`, `bind.selected_midpoint_index`, `bind.pale`: the stops are a proposal, drawn at half opacity |
 | `slider` | Range slider | `min`, `max`, `step`, `bind` |
 | `select` | Dropdown | `options`, `bind` |
 | `canvas` | Freeform rendering surface | — |
@@ -698,6 +698,7 @@ falls back knowingly instead of showing a raw template.
 | `image` | Static image | `src` |
 | `tree_view` | Recursive data-driven tree with drag-and-drop | `bind.source`, `foreach` + `do` (or `row_template`), `context_menu`, `keyboard` |
 | `element_preview` | Rasterized thumbnail of a document element | `bind.element_id` |
+| `page_preview` | Picture of one sheet of the print job that a dialog's fields make, with ‹ `1 of 3` › under it | `bind.value`: the field with the sheet's number, from 1; `job`: the action whose `doc.set_*_field` effects say which field is which print setting; `style.width`, `style.height`: the picture's place |
 
 Any string not in this table is treated as an **opaque custom widget** —
 rendered as a labeled rectangle in wireframe mode.
@@ -726,6 +727,10 @@ committed as if its `value` were typed. `bind.automatic`, an expression, is for
 a `combo_box` or `length_input`: while it counts as true the field shows its
 text in parentheses, and the parentheses are taken off again when it is
 committed (`specification/WIDGET_EVENTS.md`).
+
+`wrap: true` on a `combo_box` with both `min` and `max` makes a number beyond a
+limit come in again from the other one instead of stopping there, as an angle
+does (`specification/WIDGET_EVENTS.md`, *A number that goes round*).
 
 `options` is either an expression (computed options, whose values are the
 strings it yields) or a literal list. Each item of a literal list is exactly

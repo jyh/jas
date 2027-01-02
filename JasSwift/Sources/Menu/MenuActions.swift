@@ -15,7 +15,7 @@ enum MenuActions {
     /// the declared action through ``LayersPanel/dispatchYamlAction``, as the
     /// engine's door and the web menu do.
     static let yamlVerbs = ["unlock_all", "hide_selection", "show_all", "lock", "select_all",
-                            "group", "ungroup", "ungroup_all", "simplify", "make_instance", "promote_to_concept",
+                            "group", "ungroup", "ungroup_all", "simplify", "outline_stroke", "make_instance", "promote_to_concept",
                             "undo", "redo"]
 
     /// Row 532 (TYPE_TOOL.md, Edit commands while typing): run the Edit command

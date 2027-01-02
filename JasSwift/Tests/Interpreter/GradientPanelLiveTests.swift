@@ -28,7 +28,8 @@ private func filled(_ g: Gradient?, _ c: Color = Color(r: 0, g: 0, b: 1)) -> Ele
 
 @Test func gradientPanelReadsTheSelectedGradient() {
     let o = gradientPanelLiveOverrides(model: gradientModel([filled(blueRadial)], selected: [[0, 0]]))
-    #expect(o.count == 8)
+    #expect(o.count == 9)
+    #expect((o["stops_differ"] as? Bool) == false)
     #expect((o["type"] as? String) == "radial")
     // The selection holds a gradient, so the panel shows it, not a seed.
     #expect((o["preview_state"] as? Bool) == false)

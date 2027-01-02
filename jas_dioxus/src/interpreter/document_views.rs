@@ -1159,6 +1159,7 @@ pub fn active_document_view(
     // The Layers tree's rows (STATUS-jas item 38), outside the macro: one more
     // key there exceeds `json!`'s recursion limit.
     view["element_tree"] = element_tree(&doc);
+    view["selection_holds_compound_shape"] = crate::interpreter::boolean_host::selection_holds_compound_shape(model.document()).into();
     // Inserted outside the json! literal to keep the macro under the
     // recursion limit (the tab-branch object is at the ceiling too).
     if let serde_json::Value::Object(m) = &mut view {
@@ -1204,6 +1205,7 @@ pub fn active_document_view(
         m.insert("hidden_layers".to_string(), hidden.iter().map(|p| json!({"__path__": p})).collect());
         m.insert("symbol_usage".to_string(), symbol_usage(doc));
         m.insert("redefinable_symbols".to_string(), crate::interpreter::symbols_host::redefinable_symbols(doc).into());
+        m.insert("selection_has_stroke_to_outline".to_string(), crate::document::controller::Controller::has_stroke_to_outline(doc).into());
         m.insert("selected_instances".to_string(), crate::interpreter::symbols_host::selected_instances(doc).len().into());
         m.insert("symbols".to_string(), symbols_json);
         // Concepts panel Slice 2: attached here too (macro recursion ceiling).

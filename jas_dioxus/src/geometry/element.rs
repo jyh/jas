@@ -2017,31 +2017,20 @@ fn points_bounds(points: &[(f64, f64)], stroke: Option<&Stroke>, closed: bool) -
     inflate_bounds((min_x, min_y, max_x - min_x, max_y - min_y), stroke, closed)
 }
 
-/// Return t-values in (0,1) where a cubic Bezier is at an extremum.
+/// The t in (0,1) where a cubic Bezier turns in one coordinate. The roots of
+/// a·t² + b·t + c are found without a difference of almost equal numbers: in a
+/// quadratic curve written as a cubic, a is nothing but rounding.
 fn cubic_extrema(p0: f64, p1: f64, p2: f64, p3: f64) -> Vec<f64> {
     let a = -3.0 * p0 + 9.0 * p1 - 9.0 * p2 + 3.0 * p3;
     let b = 6.0 * p0 - 12.0 * p1 + 6.0 * p2;
     let c = -3.0 * p0 + 3.0 * p1;
-    let mut ts = Vec::new();
-    if a.abs() < 1e-12 {
-        if b.abs() > 1e-12 {
-            let t = -c / b;
-            if t > 0.0 && t < 1.0 {
-                ts.push(t);
-            }
-        }
-    } else {
-        let disc = b * b - 4.0 * a * c;
-        if disc >= 0.0 {
-            let sq = disc.sqrt();
-            for t in [(-b + sq) / (2.0 * a), (-b - sq) / (2.0 * a)] {
-                if t > 0.0 && t < 1.0 {
-                    ts.push(t);
-                }
-            }
-        }
+    let disc = b * b - 4.0 * a * c;
+    if disc < 0.0 {
+        return vec![];
     }
-    ts
+    let q = -0.5 * (b + disc.sqrt().copysign(b));
+    [(q, a), (c, q)].into_iter().filter(|(_, by)| *by != 0.0).map(|(n, by)| n / by)
+        .filter(|t| *t > 0.0 && *t < 1.0).collect()
 }
 
 fn quadratic_extremum(p0: f64, p1: f64, p2: f64) -> Vec<f64> {

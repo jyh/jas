@@ -30,6 +30,27 @@
   },
   {
    "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "move_artboards_to",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "outline_stroke",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "rearrange_artboards",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
    "action": "show_all",
    "sites": 1,
    "class": "OUT",
@@ -601,6 +622,13 @@
    "sites": 1,
    "class": "OUT",
    "reason": "a name map for the menu's cmd keys (cmd_for), not dispatch"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "outline_stroke",
+   "sites": 2,
+   "class": "Y",
+   "reason": "runs the action's YAML (run_model_verb, then dispatch_action)"
   },
   {
    "file": "jas_dioxus/src/workspace/menu_bar.rs",

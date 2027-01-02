@@ -57,6 +57,7 @@ const PLAIN_ACTIONS: &[&str] = &[
     "disable_opacity_mask",
     "unlink_opacity_mask",
     "swap_arrowheads",
+    "outline_stroke",
     "align_left",
     "align_horizontal_center",
     "align_right",
@@ -87,6 +88,7 @@ const PLAIN_ACTIONS: &[&str] = &[
     "toggle_page_isolated_blending",
     "toggle_page_knockout_group",
     "new_artboard",
+    "convert_to_artboards",
     "promote_to_concept",
     "remove_brush_from_selection",
     "toggle_all_caps",
@@ -260,6 +262,15 @@ impl Maker {
                 "op": "duplicate_artboard", "id": id, "new_id": self.id_with("b"), "name": "Copy",
                 "offset_x": 20.0, "offset_y": 20.0
             }),
+            3 if self.random.below(3) == 0 => json!({
+                "op": "move_artboards_to", "ids": [id, self.random.of(artboards)],
+                "index": self.random.below(artboards.len() + 1)
+            }),
+            3 if self.random.below(2) == 0 => json!({
+                "op": "rearrange_artboards", "columns": 1 + self.random.below(3), "spacing": 20.0,
+                "layout": self.random.of(&["grid_by_row", "grid_by_column", "row", "column"]),
+                "direction": self.random.of(&["ltr", "rtl"]), "artwork": self.random.chance(70)
+            }),
             3 => json!({"op": self.random.of(&["move_artboards_up", "move_artboards_down"]), "ids": [id]}),
             4 => json!({"op": "set_artboard_field", "id": id, "field": "x", "value": dx}),
             _ => json!({"op": "set_artboard_field", "id": id, "field": "name", "value": "New"}),
@@ -276,6 +287,7 @@ impl Maker {
             8 => json!({"op": "hide_selection"}),
             9..=11 => json!({"op": "group_selection"}),
             12..=14 => json!({"op": "ungroup_selection"}),
+            15 if self.random.chance(50) => crate::laws::outline::OP.clone(),
             15 => json!({"op": "simplify", "precision": self.random.of(&[0.5, 2.0])}),
             16 => json!({"op": "boolean_union"}),
             17 => json!({"op": "swap_selection_arrowheads"}),
@@ -530,7 +542,7 @@ impl Maker {
             &["compound_shape"]
         } else if has(&["release_transform"]) {
             &["transformed"]
-        } else if has(&["arrow", "stroke_profile", "dashed"]) {
+        } else if has(&["arrow", "stroke_profile", "dashed", "outline_stroke"]) {
             &["stroke"]
         } else if has(&["simplify", "promote_to_concept"]) {
             &["Path", "Polygon"]

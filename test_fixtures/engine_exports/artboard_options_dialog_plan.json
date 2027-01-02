@@ -121,7 +121,7 @@
           {
             "kind": "option",
             "label": "Letter (612 × 792)",
-            "selected": false,
+            "selected": true,
             "value": "letter"
           },
           {
@@ -181,7 +181,7 @@
           {
             "kind": "option",
             "label": "Custom",
-            "selected": true,
+            "selected": false,
             "value": "custom"
           }
         ],
@@ -201,7 +201,7 @@
         },
         "type": "select",
         "values": {
-          "bind.value": "custom"
+          "bind.value": "letter"
         }
       },
       {
@@ -236,8 +236,7 @@
           "bind.value": "612"
         },
         "events": [
-          "commit",
-          "input"
+          "commit"
         ],
         "flags": {},
         "id": "ao_width",
@@ -468,8 +467,7 @@
           "bind.value": "792"
         },
         "events": [
-          "commit",
-          "input"
+          "commit"
         ],
         "flags": {},
         "id": "ao_height",

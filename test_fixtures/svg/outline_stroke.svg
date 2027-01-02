@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd" xmlns:jas="urn:jas:1" viewBox="0 0 640 640" width="640" height="640">
+  <defs>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="240" y1="0" x2="320" y2="0"><stop offset="0" stop-color="rgb(220,20,60)"/><stop offset="1" stop-color="rgb(20,70,200)"/></linearGradient>
+    <g id="m1" inkscape:label="Star"><rect x="16" y="16" width="32" height="32" fill="rgb(255,210,60)" stroke="rgb(0,0,0)" stroke-width="8"/></g>
+  </defs>
+  <g inkscape:groupmode="layer" inkscape:label="Layer">
+    <rect x="16" y="16" width="64" height="48" fill="rgb(255,210,60)" stroke="rgb(0,70,200)" stroke-width="8" opacity="0.5" id="box" inkscape:label="Box"/>
+    <line x1="120" y1="40" x2="200" y2="40" stroke="rgb(0,70,200)" stroke-width="8" stroke-opacity="0.5" jas:end-arrow="simple_arrow" id="arrow"/>
+    <rect x="240" y="16" width="80" height="48" fill="none" stroke="url(#g)" stroke-width="16"/>
+    <path d="M16,160 C16,96 112,96 112,160" fill="none" stroke="rgb(0,70,200)" stroke-width="12" stroke-dasharray="24 16" stroke-dashoffset="4" stroke-linecap="round"/>
+    <circle cx="176" cy="136" r="24" fill="none" stroke="rgb(0,70,200)" stroke-width="8" jas:stroke-align="inside"/>
+    <path d="M240,160 L320,112" fill="none" stroke="rgb(0,70,200)" stroke-width="8" jas:stroke-brush="t/fat"/>
+    <g transform="matrix(2,0,0,1,0,200)" id="pair"><line x1="8" y1="8" x2="40" y2="8" stroke="rgb(200,0,0)" stroke-width="4"/><rect x="8" y="24" width="32" height="24" fill="rgb(0,128,0)" stroke="none" id="plain"/></g>
+    <use href="#m1" id="i1" transform="matrix(1,0,0,1,120,200)"/>
+    <text x="240" y="232" font-size="24" fill="rgb(0,0,0)" stroke="rgb(200,0,0)" stroke-width="1">Text</text>
+    <rect x="16" y="300" width="48" height="32" fill="none" stroke="rgb(0,0,0)" stroke-width="4" jas:locked="true" id="held"/>
+    <line x1="120" y1="320" x2="200" y2="320" stroke="rgb(0,70,200)" stroke-width="8" jas:end-arrow="open_circle"/>
+  </g>
+</svg>

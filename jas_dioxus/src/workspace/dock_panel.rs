@@ -322,11 +322,8 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
         for (field, shared) in crate::interpreter::paragraph_host::shared_numbers(&wrappers) {
             m.insert(field.into(), serde_json::json!(shared));
         }
-        let hyphs: Vec<bool> = wrappers.iter()
-            .map(|w| w.jas_hyphenate.unwrap_or(false)).collect();
-        if let Some(v) = agree(&hyphs) {
-            m.insert("hyphenate".into(), J::Bool(v));
-        }
+        // And so is Hyphenate, whose box then shows a dash.
+        m.insert("hyphenate".into(), serde_json::json!(crate::interpreter::paragraph_host::shared_hyphenate(&wrappers)));
         let hps: Vec<bool> = wrappers.iter()
             .map(|w| w.jas_hanging_punctuation.unwrap_or(false)).collect();
         if let Some(v) = agree(&hps) {
@@ -565,6 +562,10 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
     );
     if let Some(ref dt) = st.layers_drag_target {
         m.insert("_layers_drag_target".into(), serde_json::json!(format!("{dt:?}")));
+    }
+    // Where a dragged row of another list would land (row_drag.rs).
+    if let Some(place) = st.row_drag.as_ref().and_then(|d| d.place) {
+        m.insert("_row_drag_place".into(), serde_json::json!(place));
     }
     if st.layers_context_menu().is_some() {
         m.insert("_layers_context_menu".into(), serde_json::Value::Bool(true));
@@ -813,6 +814,7 @@ pub(crate) fn build_panel_state_subset(
             "magic_wand_blending_mode",
         ],
         "layers" => &["_doc_generation", "_layers_renaming", "_layers_collapsed_count", "_layers_panel_sel_count", "_layers_panel_selection", "_layers_drag_target", "_layers_context_menu", "_layers_search_query", "_layers_isolation_depth", "_layers_type_filter_count", "_layers_filter_open"],
+        "artboards" => &["fill_color", "stroke_color", "fill_on_top", "_row_drag_place"],
         _ => &["fill_color", "stroke_color", "fill_on_top"],
     };
     let mut m = serde_json::Map::new();

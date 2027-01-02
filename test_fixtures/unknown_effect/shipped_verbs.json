@@ -11,19 +11,23 @@
     "host_layout": "the pane and dock layout is the host's (each port's layout runtime); the interpreter holds none",
     "host_appearance": "the app's appearance (its theme) is the host's",
     "host_file": "the file save is the host's (Rust's engine names it for its shell; Swift's PdfExport seam)",
+    "reference_outline_unbuilt": "the reference does not reckon the area of a stroke (STROKES.md, Outline Stroke); the two apps do, and hold each other to the same outlines",
     "web_layout_native": "the web's effect runner has no arm for the dock, pane and layout verbs other than `layout: {op: ...}` (workspace/layout_apply.rs) and `save_layout` (AppState::save_layout_as, row 699). Where the web does another one it does it natively, before any effect runs (the panel menu's close_panel command, panels/panel_menu.rs; Window > Workspace's switch/reset/revert in menu_bar.rs); load, delete, revert, reset_layout, the window verbs (tile, maximize, restore) and the canvas children (create_child, remove_child) have no web effect arm",
     "web_appearance_unbuilt": "the web has no appearance (theme) store: git grep finds neither quoted verb in jas_dioxus/src (row 381)",
     "swift_platform_table": "the interpreter leaves these to the platform table its route hands it (the Layers registry, which overlays Align's and the tool table's, and the layers stack's); the Swift census checks that a production table holds each key, read from the tables, never run",
     "swift_layout_native": "the Mac's interpreter and its tables hold no pane or dock layout. The Mac does a panel menu's close_panel natively, by command name (each panel's dispatch, through layoutApply); named layouts, the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children have no Swift implementation (git grep of each quoted verb in JasSwift/Sources, row 381)",
     "swift_appearance_unbuilt": "the Mac has no appearance (theme) store: git grep finds neither quoted verb in JasSwift/Sources (row 381)",
     "engine_layout_door": "the engine runs the `layout: {op: ...}` verbs on the layout its door lends (layout_apply), and close_panel only for a panel menu's item, on the panel that door names (EngineHost::for_panel_menu, row 205); the census drives the action door with no panel, where close_panel has no target and is refused by name. Named layouts (save, load, delete, revert, reset_layout), the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children (create_child, remove_child) have no engine arm: the shell holds them (row 385)",
-    "engine_appearance_unbuilt": "the engine holds no appearance (theme): no arm in panel_behavior or the shared runner (row 385)"
+    "engine_appearance_unbuilt": "the engine holds no appearance (theme): no arm in panel_behavior or the shared runner (row 385)",
+    "reference_painted_box_unbuilt": "the reference does not reckon where an element is painted with its stroke (Convert to Artboards makes an artboard of just that box, ARTBOARDS_PRINT.md); the two apps do, and hold each other to the same boxes"
   },
   "not_run": {
     "reference": {
       "close_panel": "host_layout",
       "create_child": "host_layout",
       "delete_layout": "host_layout",
+      "doc.convert_to_artboards": "reference_painted_box_unbuilt",
+      "doc.outline_stroke": "reference_outline_unbuilt",
       "geometry.export_pdf": "host_file",
       "layout": "host_layout",
       "load_layout": "host_layout",
@@ -108,6 +112,7 @@
       "distribute_vertical_spacing": "swift_platform_table",
       "doc.apply_concept_operation": "swift_platform_table",
       "doc.clone_at": "swift_platform_table",
+      "doc.convert_to_artboards": "swift_platform_table",
       "doc.create_artboard": "swift_platform_table",
       "doc.create_layer": "swift_platform_table",
       "doc.delete_artboard_by_id": "swift_platform_table",
@@ -124,10 +129,11 @@
       "doc.move_artboards_up": "swift_platform_table",
       "doc.new_symbol": "swift_platform_table",
       "doc.op": "swift_platform_table",
+      "doc.outline_stroke": "swift_platform_table",
+      "doc.paragraph_dialog.preview": "swift_platform_table",
       "doc.paste": "swift_platform_table",
       "doc.place_concept_instance": "swift_platform_table",
       "doc.place_instance": "swift_platform_table",
-      "doc.paragraph_dialog.preview": "swift_platform_table",
       "doc.preview.clear": "swift_platform_table",
       "doc.preview.restore": "swift_platform_table",
       "doc.promote_to_concept": "swift_platform_table",
@@ -136,7 +142,6 @@
       "doc.rotate.apply": "swift_platform_table",
       "doc.scale.apply": "swift_platform_table",
       "doc.set": "swift_platform_table",
-      "doc.set_advanced_field": "swift_platform_table",
       "doc.set_artboard_field": "swift_platform_table",
       "doc.set_artboard_options_field": "swift_platform_table",
       "doc.set_attr_on_selection": "swift_platform_table",
@@ -273,6 +278,7 @@
       "op_id": "param.op_id"
     },
     "doc.clone_at": "p",
+    "doc.convert_to_artboards": {},
     "doc.create_artboard": {
       "width": "active_document.current_artboard.width",
       "height": "active_document.current_artboard.height",
@@ -316,6 +322,7 @@
     "doc.op": {
       "op": "undo"
     },
+    "doc.outline_stroke": {},
     "doc.paragraph_dialog.preview": "paragraph_justification",
     "doc.paste": {
       "text": "param.clipboard",
@@ -362,10 +369,6 @@
         "common.visibility": "target"
       }
     },
-    "doc.set_advanced_field": {
-      "field": "print_as_bitmap",
-      "value": "param.adv_print_as_bitmap"
-    },
     "doc.set_artboard_field": {
       "id": "param.artboard_id",
       "field": "name",
@@ -381,8 +384,8 @@
       "value": "param.library + \"/\" + param.brush_slug"
     },
     "doc.set_color_management_field": {
-      "field": "document_profile",
-      "value": "param.cm_document_profile"
+      "field": "rendering_intent",
+      "value": "param.cm_rendering_intent"
     },
     "doc.set_concept_param": {
       "name": "param.name",
@@ -410,8 +413,8 @@
       "value": "param.out_ink0_print"
     },
     "doc.set_print_preferences_field": {
-      "field": "preset_name",
-      "value": "param.preset_name"
+      "field": "reverse_order",
+      "value": "param.reverse_order"
     },
     "doc.shear.apply": {
       "angle": "param.angle",

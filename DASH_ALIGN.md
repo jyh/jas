@@ -309,7 +309,3 @@ shared golden file under `transcripts/`.
 - **Print / publish export.** A future export pipeline will
   pre-tessellate aligned dashes into solid sub-paths for
   cross-tool fidelity.
-- **`Object → Path → Outline Stroke` command.** The same
-  `expand_dashed_stroke` engine, but applied as a destructive
-  conversion that replaces the dashed stroke with a compound path
-  in the document.

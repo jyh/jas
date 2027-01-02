@@ -58,7 +58,8 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) -> Vec<serde_j
                 return crate::interpreter::renderer::dispatch_action(cmd, &params, state);
             }
         }
-        _ => {}
+        // Every other row runs its action as the YAML says it.
+        _ => return super::panel_menu::dispatch_yaml_menu("artboards_panel_content", cmd, addr, state),
     }
     Vec::new()
 }
@@ -137,13 +138,13 @@ mod tests {
     }
 
     #[test]
-    fn menu_has_three_separators() {
+    fn menu_has_five_separators() {
         let seps = menu_items()
             .iter()
             .filter(|item| item.is_separator())
             .count();
         // Between: Rename|Delete Empty, Delete Empty|Convert,
-        // Rearrange|Reset, Reset|Close.
-        assert_eq!(seps, 4);
+        // Rearrange|Move Artwork, Move Artwork|Reset, Reset|Close.
+        assert_eq!(seps, 5);
     }
 }

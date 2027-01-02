@@ -2094,7 +2094,7 @@ pub(crate) fn rect_geometry_path(e: &RectElem) -> Vec<PathCommand> {
 
 /// An ellipse's outline from its right end, one curve to a quarter: for what
 /// follows it piece by piece. The shape itself is drawn as an ellipse.
-fn ellipse_path(e: &EllipseElem) -> Vec<PathCommand> {
+pub(crate) fn ellipse_path(e: &EllipseElem) -> Vec<PathCommand> {
     let (kx, ky) = (e.rx * ELLIPSE_KAPPA, e.ry * ELLIPSE_KAPPA);
     let curve = |x1, y1, x2, y2, x, y| PathCommand::CurveTo { x1, y1, x2, y2, x, y };
     let (left, right, top, bottom) = (e.cx - e.rx, e.cx + e.rx, e.cy - e.ry, e.cy + e.ry);
@@ -2138,7 +2138,7 @@ fn rounded_rect_path(x: f64, y: f64, w: f64, h: f64, rx_in: f64, ry_in: f64) -> 
     ]
 }
 
-fn poly_path(points: &[(f64, f64)], close: bool) -> Vec<PathCommand> {
+pub(crate) fn poly_path(points: &[(f64, f64)], close: bool) -> Vec<PathCommand> {
     let mut cmds = Vec::with_capacity(points.len() + 2);
     cmds.push(PathCommand::MoveTo { x: points[0].0, y: points[0].1 });
     for &(x, y) in &points[1..] {

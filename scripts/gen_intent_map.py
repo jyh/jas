@@ -138,10 +138,6 @@ VERB_TABLE = {
         "journals": "always", "op": "set_document_setup_field",
         "evidence": ["effects.rs `(\"doc.set_document_setup_field\", \"set_document_setup_field\")`", "op_apply.rs `v if PRINT_CONFIG_VERBS.contains(&v) =>`"],
     },
-    "doc.set_advanced_field": {
-        "journals": "always", "op": "set_advanced_field",
-        "evidence": ["effects.rs `(\"doc.set_advanced_field\", \"set_advanced_field\")`", "op_apply.rs `v if PRINT_CONFIG_VERBS.contains(&v) =>`"],
-    },
     "doc.move_artboards_up": {
         "journals": "always", "op": "move_artboards_up",
         "evidence": ["artboard_effects.rs `\"doc.move_artboards_up\" | \"doc.move_artboards_down\" =>`", "op_apply.rs `\"move_artboards_up\" =>`"],
@@ -149,6 +145,11 @@ VERB_TABLE = {
     "doc.move_artboards_down": {
         "journals": "always", "op": "move_artboards_down",
         "evidence": ["artboard_effects.rs `\"doc.move_artboards_up\" | \"doc.move_artboards_down\" =>`", "op_apply.rs `\"move_artboards_down\" =>`"],
+    },
+    "doc.convert_to_artboards": {
+        # One create_artboard and one delete_at for each element converted.
+        "journals": "always", "op": "create_artboard",
+        "evidence": ["artboard_effects.rs `fn convert`", "op_apply.rs `\"create_artboard\" =>`", "op_apply.rs `\"delete_at\" =>`"],
     },
     "doc.delete_at": {
         "journals": "always", "op": "delete_at",
@@ -239,6 +240,13 @@ VERB_TABLE = {
         # its `as:` value is the copy (symbols_host::run_duplicate_symbol).
         "journals": "always", "op": "duplicate_symbol",
         "evidence": ["effects.rs `\"doc.duplicate_symbol\" =>`", "op_apply.rs `\"duplicate_symbol\" =>`"],
+    },
+    "doc.outline_stroke": {
+        # Outline Stroke: one op over the selection, the brush libraries in it
+        # when something selected is painted with a brush
+        # (Controller::outline_stroke_op), through op_apply.
+        "journals": "always", "op": "outline_stroke",
+        "evidence": ["effects.rs `\"doc.outline_stroke\" =>`", "op_apply.rs `\"outline_stroke\" =>`"],
     },
     "doc.detach_instances": {
         # Detach Instance: `detach` of each selected instance, and its id given

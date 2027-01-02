@@ -14,7 +14,8 @@
           "can_redo": false,
           "is_modified": false,
           "has_filename": false,
-          "active_layer_locked": false
+          "active_layer_locked": false,
+          "selection_has_stroke_to_outline": false
         },
         "workspace": {
           "has_saved_layout": false
@@ -295,7 +296,17 @@
       {
         "path": [
           2,
-          12
+          11
+        ],
+        "action": "outline_stroke",
+        "label": "&Outline Stroke",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
         ],
         "action": "make_instance",
         "label": "&Make Instance",
@@ -305,7 +316,7 @@
       {
         "path": [
           2,
-          13
+          14
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -633,7 +644,8 @@
           "can_redo": false,
           "is_modified": false,
           "has_filename": false,
-          "active_layer_locked": false
+          "active_layer_locked": false,
+          "selection_has_stroke_to_outline": false
         },
         "workspace": {
           "has_saved_layout": false
@@ -914,7 +926,17 @@
       {
         "path": [
           2,
-          12
+          11
+        ],
+        "action": "outline_stroke",
+        "label": "&Outline Stroke",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
         ],
         "action": "make_instance",
         "label": "&Make Instance",
@@ -924,7 +946,7 @@
       {
         "path": [
           2,
-          13
+          14
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -1252,7 +1274,8 @@
           "can_redo": false,
           "is_modified": true,
           "has_filename": true,
-          "active_layer_locked": false
+          "active_layer_locked": false,
+          "selection_has_stroke_to_outline": true
         },
         "workspace": {
           "has_saved_layout": true
@@ -1533,7 +1556,17 @@
       {
         "path": [
           2,
-          12
+          11
+        ],
+        "action": "outline_stroke",
+        "label": "&Outline Stroke",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
         ],
         "action": "make_instance",
         "label": "&Make Instance",
@@ -1543,7 +1576,7 @@
       {
         "path": [
           2,
-          13
+          14
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -1871,7 +1904,8 @@
           "can_redo": true,
           "is_modified": false,
           "has_filename": true,
-          "active_layer_locked": false
+          "active_layer_locked": false,
+          "selection_has_stroke_to_outline": true
         },
         "workspace": {
           "has_saved_layout": false
@@ -2152,7 +2186,17 @@
       {
         "path": [
           2,
-          12
+          11
+        ],
+        "action": "outline_stroke",
+        "label": "&Outline Stroke",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
         ],
         "action": "make_instance",
         "label": "&Make Instance",
@@ -2162,7 +2206,7 @@
       {
         "path": [
           2,
-          13
+          14
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",
@@ -2490,7 +2534,8 @@
           "can_redo": true,
           "is_modified": false,
           "has_filename": true,
-          "active_layer_locked": true
+          "active_layer_locked": true,
+          "selection_has_stroke_to_outline": false
         },
         "workspace": {
           "has_saved_layout": false
@@ -2771,7 +2816,17 @@
       {
         "path": [
           2,
-          12
+          11
+        ],
+        "action": "outline_stroke",
+        "label": "&Outline Stroke",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          2,
+          13
         ],
         "action": "make_instance",
         "label": "&Make Instance",
@@ -2781,7 +2836,7 @@
       {
         "path": [
           2,
-          13
+          14
         ],
         "action": "promote_to_concept",
         "label": "&Promote to Concept",

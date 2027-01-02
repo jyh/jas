@@ -1,0 +1,114 @@
+[
+  {
+    "name": "outline_stroke_of_a_box",
+    "_doc": "A box with a fill and a stroke becomes a group of the two; the selection is the group, whole. One undo step.",
+    "setup_svg": "outline_stroke.svg",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "outline_stroke",
+        "params": {}
+      }
+    ],
+    "expected_json": "outline_stroke_of_a_box_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "outline_stroke_of_arrows",
+    "_doc": "A filled arrowhead is one with its line. A hollow one is white with a line of its own, in a group with the line.",
+    "setup_svg": "outline_stroke.svg",
+    "selection": [
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        10
+      ]
+    ],
+    "actions": [
+      {
+        "action": "outline_stroke",
+        "params": {}
+      }
+    ],
+    "expected_json": "outline_stroke_of_arrows_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "outline_stroke_of_an_instance",
+    "_doc": "An instance becomes what it shows, with its own id, in its place; the master keeps its stroke.",
+    "setup_svg": "outline_stroke.svg",
+    "selection": [
+      [
+        0,
+        7
+      ]
+    ],
+    "actions": [
+      {
+        "action": "outline_stroke",
+        "params": {}
+      }
+    ],
+    "expected_json": "outline_stroke_of_an_instance_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "outline_stroke_and_back",
+    "_doc": "Undo brings the stroke back.",
+    "setup_svg": "outline_stroke.svg",
+    "selection": [
+      [
+        0,
+        3
+      ]
+    ],
+    "actions": [
+      {
+        "action": "outline_stroke",
+        "params": {}
+      },
+      {
+        "action": "undo",
+        "params": {}
+      }
+    ],
+    "expected_json": "outline_stroke_and_back_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": true
+  },
+  {
+    "name": "outline_stroke_of_a_text_does_nothing",
+    "_doc": "A text and a locked element have no stroke that is outlined; no undo step.",
+    "setup_svg": "outline_stroke.svg",
+    "selection": [
+      [
+        0,
+        8
+      ],
+      [
+        0,
+        9
+      ]
+    ],
+    "actions": [
+      {
+        "action": "outline_stroke",
+        "params": {}
+      }
+    ],
+    "expected_json": "outline_stroke_of_a_text_does_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  }
+]

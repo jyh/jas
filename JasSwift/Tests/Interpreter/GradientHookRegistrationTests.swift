@@ -194,6 +194,25 @@ struct GradientHookRegistrationTests {
         #expect(w["type"] as? String == "" && w["angle"] as? Double == 0, "a member without a gradient counts as its seed, a linear one")
     }
 
+    /// `stops_differ`, which greys the bin: true only when the members' stops are
+    /// not all the same; a member without a gradient counts with its seed.
+    /// Mirrors `the_bin_goes_by_whether_the_stops_differ`.
+    @Test func theBinGoesByWhetherTheStopsDiffer() {
+        func graded(_ angle: Double, _ last: String) -> Element {
+            .rect(Rect(x: 0, y: 0, width: 10, height: 10, fillGradient: Gradient(
+                type: .linear, angle: angle,
+                stops: [GradientStop(color: "#ff0000", location: 0), GradientStop(color: last, location: 100)])))
+        }
+        let solid = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1))))
+        for (elems, differ) in [([graded(0, "#0000ff")], false), ([graded(0, "#0000ff"), graded(30, "#0000ff")], false),
+                                ([solid, solid], false), ([graded(0, "#0000ff"), graded(0, "#00ff00")], true),
+                                ([graded(0, "#0000ff"), graded(30, "#0000ff"), solid], true)] {
+            let model = Model(document: Document(layers: [Layer(name: "L", children: elems)],
+                                                 selection: elems.indices.map { ElementSelection.all([0, $0]) }))
+            #expect(gradientPanelLiveOverrides(model: model)["stops_differ"] as? Bool == differ, "\(elems.count)")
+        }
+    }
+
     /// The stop combos on a MIXED selection start from the FIRST member's
     /// stops, and a commit overwrites only the others' stops. Mirrors
     /// `a_mixed_stop_edit_starts_from_the_first_members_stops`.

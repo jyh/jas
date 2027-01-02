@@ -677,6 +677,14 @@ private func runOne(
                 p[k] = v
             }
             valueCtx["panel"] = p
+            // The Artboards panel's writes see the artboards as they are now, not
+            // as they were when the action began: Convert to Artboards selects
+            // those it has just made. Rust's `apply_set_panel_state_with_ctx` too.
+            if StateStore.panelContentId(raw) == "artboards_panel_content", let m = model,
+               var facts = ctx["active_document"] as? [String: Any] {
+                facts["artboards"] = artboardsFacts(m.document)
+                valueCtx["active_document"] = facts
+            }
         }
         // A list or a map is a YAML literal and is stored as itself, unwalked,
         // as `set:` takes it (SET_EFFECT.md section 4) and as the reference
@@ -696,6 +704,11 @@ private func runOne(
             // land in ONE bucket. The rule used to live here alone, which
             // is how the artboards selection came to have two.
             let panelId = StateStore.panelContentId(rawPanelId)
+            // A panel that was never shown has its declared values first, as the
+            // engine seeds it: `setPanel` drops a write to a panel with no scope.
+            if !store.hasPanel(panelId), let declared = WorkspaceData.load()?.panelStateDefaults(panelId), !declared.isEmpty {
+                store.initPanel(panelId, defaults: declared)
+            }
             store.setPanel(panelId, key, written)
             writtenPanel = panelId
         } else if let activeId = store.getActivePanelId() {
@@ -1703,10 +1716,14 @@ private func gradientPanelSelectionValues(model: Model) -> [String: Any] {
     case .empty: return [:]
     case .mixed:
         var out: [String: Any] = [:]
+        var stops: [GradientStop]?
+        var stopsDiffer = false
         for es in model.document.selection {
             model.document.tryGetElement(es.path)?.forEachPaintable { leaf in
-                let own = gradientPanelValues(memberGradient(leaf, fillOnTop: fillOnTop))
-                guard !out.isEmpty else { return out = own }
+                let gradient = memberGradient(leaf, fillOnTop: fillOnTop)
+                let own = gradientPanelValues(gradient)
+                guard let first = stops else { stops = gradient.stops; return out = own }
+                if gradient.stops != first { stopsDiffer = true }
                 for (k, v) in own where k != "stops" && out[k] as? AnyHashable != v as? AnyHashable {
                     // A choice by name has no null: its blank is the empty word.
                     out[k] = v is String ? "" : NSNull()
@@ -1714,6 +1731,7 @@ private func gradientPanelSelectionValues(model: Model) -> [String: Any] {
             }
         }
         out["preview_state"] = false
+        out["stops_differ"] = stopsDiffer
         return out
     // `preview_state`: the panel shows a SEED when the active attribute is
     // solid or none (gradient.yaml), which the Gradient menu's transforms are
@@ -1723,6 +1741,7 @@ private func gradientPanelSelectionValues(model: Model) -> [String: Any] {
     }
     var out = gradientPanelValues(g)
     out["preview_state"] = preview
+    out["stops_differ"] = false
     return out
 }
 

@@ -279,6 +279,16 @@
       "verdict": "leaf_only",
       "reason": "The outline of one element without members. The only caller is `leaves`, whose own arms take a group, a layer and the live kinds apart first.",
       "handled_at": "Geometry/LiveElement.swift::leaves"
+    },
+    "rust:jas_dioxus/src/geometry/outline_stroke.rs::stroked_path": {
+      "verdict": "leaf_only",
+      "reason": "The path one shape's own stroke goes along. A container has none: Outline Stroke goes through its children (and an instance's) before it asks.",
+      "handled_at": "geometry/outline_stroke.rs::outlined"
+    },
+    "rust:jas_dioxus/src/geometry/outline_stroke.rs::drawn": {
+      "verdict": "leaf_only",
+      "reason": "As stroked_path: what one shape's stroke paints; containers were gone through before.",
+      "handled_at": "geometry/outline_stroke.rs::outlined"
     }
   }
 }

@@ -1581,7 +1581,8 @@ struct JasBytes jas_panes(struct JasEngine *e, const uint8_t *req, uintptr_t len
  * **A hand that drags rows of the panel `panel`** (layers.yaml,
  * "Drag-and-Drop"): `req` is `{"panel", "hand", "row", "at"}`, where `row` is the
  * plan path of the row under the pointer (absent over none) and `at` the
- * pointer's place in it, 0 at its top and 1 at its bottom. `hand` is
+ * pointer's place in it, 0 at its top and 1 at its bottom; `"below": true`
+ * says that it is under all rows of the panel. `hand` is
  * - `start`: the pointer has left the pressed row, which is `row` here. The
  *   panel's `drag_start` runs. `{"held": false}` when nothing can be dragged:
  *   a panel whose rows stay, or a name being edited;
@@ -1615,6 +1616,22 @@ struct JasBytes jas_row_drag(struct JasEngine *e, const uint8_t *req, uintptr_t 
  * `e` must be NULL or live.
  */
 struct JasBytes jas_row_to_show(struct JasEngine *e);
+
+/**
+ * **The name that is being changed on the canvas**: `{"id", "tab", "name",
+ * "left", "bottom", "width", "size"}`, the artboard, the number of its
+ * drawing's tab (two drawings may hold artboards of one id), its name, where the
+ * field lies on the canvas in DIPs (`bottom` is its lower edge) and the size of
+ * its letters. The empty span when no name is being changed, or its artboard is
+ * gone. Left with Enter or by a press elsewhere the shell runs
+ * `confirm_artboard_rename` with `artboard_id` and `new_name`, with Escape
+ * `cancel_artboard_rename`. **BL4**: copy the span, then release with
+ * [`crate::ffi::jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or live.
+ */
+struct JasBytes jas_name_field(struct JasEngine *e);
 
 /**
  * **Keep the arrangement, the preferences and the open drawings in the folder

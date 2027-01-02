@@ -362,6 +362,8 @@ pub fn document_facts(model: &Model) -> Map<String, Value> {
     m.insert("is_modified".into(), model.is_modified().into());
     m.insert("selection_has_compound_shape".into(),
              crate::interpreter::boolean_host::selection_has_compound_shape(model.document()).into());
+    m.insert("selection_holds_compound_shape".into(),
+             crate::interpreter::boolean_host::selection_holds_compound_shape(model.document()).into());
     m.insert("selection_is_only_text".into(),
              crate::interpreter::document_views::selection_is_only_text(model.document()).into());
     let (has_brushed, single_brushed) =
@@ -374,6 +376,10 @@ pub fn document_facts(model: &Model) -> Map<String, Value> {
     m.insert("selection_brush_slug".into(), brush_slug.into());
     m.insert("selection_orphan_count".into(),
              crate::interpreter::document_views::selection_orphan_count(model.document()).into());
+    // Object > Outline Stroke, and the two Paste commands (menubar.yaml).
+    m.insert("selection_has_stroke_to_outline".into(),
+             crate::document::controller::Controller::has_stroke_to_outline(model.document()).into());
+    m.insert("active_layer_locked".into(), model.document().active_layer_locked().into());
     m.insert("symbol_usage".into(), crate::interpreter::document_views::symbol_usage(model.document()));
     // The per-document recent colours (`active_document.recent_colors`), which
     // `set_active_color` pushes onto the model and Color and Swatches read.

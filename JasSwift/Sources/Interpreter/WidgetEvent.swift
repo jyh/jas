@@ -632,7 +632,8 @@ enum WidgetEvent {
         case "combo_box":
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return refused }
             if let n = numericStringValue(text) {
-                return (true, clampToDeclared(n, min: lo, max: hi))
+                return (true, jsonBool(widget["wrap"]) == true ? wrapToDeclared(n, min: lo, max: hi)
+                                                               : clampToDeclared(n, min: lo, max: hi))
             }
             return (true, text)
         default:
@@ -1211,12 +1212,15 @@ private func gestureNumber(_ value: Any?) -> Double? {
 }
 
 /// Runs `run`, the effects of an action or of a widget's behavior, as one undo
-/// step when they hold `snapshot`. The panels' own table gives that name no
+/// step when they hold `snapshot`, at any depth: an action that asks first
+/// whether there is anything to do has it in its `if:`. The panels' own table gives that name no
 /// handler that opens a step, for each of its handlers brackets its own write;
 /// the brackets inside join this one.
 func inOneStepIfAsked(_ effects: [Any], model: Model?, _ run: () -> Void) {
-    let asked = effects.contains {
-        $0 as? String == "snapshot" || ($0 as? [String: Any])?["snapshot"] != nil
+    func asks(_ effects: Any) -> Bool {
+        if let list = effects as? [Any] { return list.contains(where: asks) }
+        if let named = effects as? [String: Any] { return named["snapshot"] != nil || named.values.contains(where: asks) }
+        return effects as? String == "snapshot"
     }
-    if asked, let model { model.withTxn(run) } else { run() }
+    if asks(effects), let model { model.withTxn(run) } else { run() }
 }

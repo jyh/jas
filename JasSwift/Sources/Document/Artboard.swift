@@ -339,6 +339,71 @@ public func currentArtboard(_ artboards: [Artboard],
         ?? artboards.first
 }
 
+/// Where the artboards come to stand when they are rearranged, each one's top
+/// left corner, in the order of the list (ARTBOARDS_PRINT.md, *Rearranging all
+/// artboards*). The first stays. `layout` is `grid_by_row`, `grid_by_column`,
+/// `row` or `column`; nil for another word. Rust's `rearranged`.
+func rearrangedArtboards(_ artboards: [Artboard], layout: String, columns: Int, rtl: Bool, spacing: Double) -> [(Double, Double)]? {
+    let n = max(artboards.count, 1), columns = max(columns, 1)
+    let rows = (n - 1) / columns + 1
+    func cell(_ i: Int) -> (Int, Int)? {
+        switch layout {
+        case "grid_by_row": return (i % columns, i / columns)
+        case "grid_by_column": return (i / rows, i % rows)
+        case "row": return (i, 0)
+        case "column": return (0, i)
+        default: return nil
+        }
+    }
+    let cells = artboards.indices.compactMap(cell)
+    guard cells.count == artboards.count, let first = artboards.first else { return artboards.isEmpty ? [] : nil }
+    var wide = [Double](repeating: 0, count: n), high = wide
+    for ((c, r), a) in zip(cells, artboards) {
+        wide[c] = max(wide[c], a.width)
+        high[r] = max(high[r], a.height)
+    }
+    return cells.map { c, r in
+        // To the left each column makes room for itself, not for the one before.
+        let along = rtl ? -wide[...c].dropFirst().reduce(0) { $0 + $1 + spacing } : wide[..<c].reduce(0) { $0 + $1 + spacing }
+        return (first.x + along, first.y + high[..<r].reduce(0) { $0 + $1 + spacing })
+    }
+}
+
+/// What the canvas writes above the artboard at `index`: its number, two blanks
+/// and its name (CANVAS.md, layer 7). Rust's `name_label`.
+public func artboardNameLabel(_ index: Int, _ ab: Artboard) -> String { "\(index + 1)  \(ab.name)" }
+
+/// The size of that label's letters, in points.
+public let artboardNameSize = 11.0
+
+/// The width of a piece of that label.
+func artboardNameWidth(_ text: String) -> Double {
+    renderedTextWidth(text, family: "sans-serif", weight: "normal", style: "normal", size: artboardNameSize)
+}
+
+/// Where that label takes a press, in points: (left, top, width, height), from
+/// the artboard's top edge up over the letters. Rust's `name_box`.
+func artboardNameBox(_ index: Int, _ ab: Artboard) -> (Double, Double, Double, Double) {
+    let h = 3 + artboardNameSize * 1.2
+    return (ab.x, ab.y - h, artboardNameWidth(artboardNameLabel(index, ab)), h)
+}
+
+/// Where the field for a new name lies, in canvas pixels: `bottom` is its lower
+/// edge, `size` that of its letters. Rust's `NameFieldPlace`.
+struct ArtboardNameFieldPlace: Equatable { var left, bottom, width, size: Double }
+
+/// The field lies over the name, behind the number, in letters as large as the
+/// view shows them but at least ``artboardNameSize`` pixels; it is 24 pixels wider
+/// than the name and at least 120. Rust's `name_field_place`.
+func artboardNameFieldPlace(_ index: Int, _ ab: Artboard, zoom: Double, offsetX: Double, offsetY: Double) -> ArtboardNameFieldPlace {
+    let size = max(artboardNameSize * zoom, artboardNameSize)
+    return ArtboardNameFieldPlace(
+        left: (ab.x + artboardNameWidth("\(index + 1)  ")) * zoom + offsetX,
+        bottom: ab.y * zoom + offsetY,
+        width: max(artboardNameWidth(ab.name) * size / artboardNameSize + 24, 120),
+        size: size)
+}
+
 /// Pick the next unused `Artboard N` name. Smallest N not used by
 /// any default-pattern name.
 public func nextArtboardName(_ artboards: [Artboard]) -> String {

@@ -1089,14 +1089,21 @@ final class OutlineNet {
         let r = 1.5 * touch
         var best = (tries[0], -1.0)
         let long = side.hull.size
-        for t in tries {
+        // Where it is crowded many places are tried. Then all that comes near to
+        // the side is looked up once.
+        var close: [Int]?
+        for (k, t) in tries.enumerated() {
             // In a cusp a side has no left and no right.
             let v = side.speed(t)
             if hypot(v.0, v.1) < 1e-2 * long {
                 continue
             }
             let p = side.at(t)
-            let others = across.meeting(p.0 - r, p.0 + r).filter { $0 != i && hulls[$0].from(p) < r }
+            if k == 2 {
+                let wide = hulls[i].grown(r)
+                close = across.meeting(wide.x0, wide.x1).filter { $0 != i && wide.meets(hulls[$0]) }
+            }
+            let others = (close ?? across.meeting(p.0 - r, p.0 + r)).filter { $0 != i && hulls[$0].from(p) < r }
             let own = side.ownRoom(t, r)
             if own >= r && others.allSatisfy({ !edges[$0].side.isNear(p, r) }) {
                 return (t, .infinity)

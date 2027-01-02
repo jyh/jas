@@ -59,6 +59,7 @@ Every run asks each case first, and is red when one no longer breaks. So a line 
 | order | No id stands twice; the selection and the active layer exist; nothing is selected together with what it stands in |
 | ways | The menu's action does what the operation does |
 | boolean | A boolean operation keeps the area it should, its curves, its anchors, the order and the colours |
+| outline | Outline Stroke leaves no stroke that it would outline: done again it changes nothing |
 | blob | A stroke of the Blob Brush covers where its tip went, the eraser takes away just that, and the rest keeps its anchors |
 | no crash | Nothing stops the program: no panic, no full stack, no drawing that takes more than 15 seconds |
 

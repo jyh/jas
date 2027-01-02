@@ -131,7 +131,7 @@ func brushDraws(_ libs: [String: Any], _ slug: String, overrides: String?) -> Bo
 }
 
 /// The brush `slug` (`<library>/<brush>`) names in `libs`.
-private func brush(_ slug: String, in libs: [String: Any]) -> [String: Any]? {
+func brush(_ slug: String, in libs: [String: Any]) -> [String: Any]? {
     guard let sep = slug.firstIndex(of: "/") else { return nil }
     let libId = String(slug[..<sep])
     let brushSlug = String(slug[slug.index(after: sep)...])
@@ -3240,9 +3240,9 @@ private func drawArtboardAccent(
 
 private func drawArtboardLabels(_ ctx: CGContext, _ doc: Document) {
     for (i, ab) in doc.artboards.enumerated() {
-        let label = "\(i + 1)  \(ab.name)" as NSString
+        let label = artboardNameLabel(i, ab) as NSString
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11),
+            .font: NSFont.systemFont(ofSize: artboardNameSize),
             .foregroundColor: NSColor(cgColor: artboardLabelColor) ?? .lightGray,
             .paragraphStyle: ltrParagraphStyle,
         ]
@@ -5062,6 +5062,7 @@ class CanvasNSView: NSView {
         // A dialog the tool opened (Scale's Alt-click) moves to the model's
         // store, where the app's dialog view reads it (flask STATUS §285).
         handOffToolEvent(activeTool, model: ctx.model)
+        syncArtboardNameField()
         refreshCursorIfNeeded()
     }
 
@@ -5188,5 +5189,6 @@ struct CanvasRepresentable: NSViewRepresentable {
         // full invalidation when something did change — no partial invalidRect,
         // since a document edit can touch anywhere.
         nsView.repaintIfRenderStateChanged()
+        nsView.syncArtboardNameField()
     }
 }

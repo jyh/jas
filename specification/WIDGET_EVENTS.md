@@ -65,6 +65,8 @@ A commit is a text: what was typed or picked. The kinds that are not in this tab
 
 **Options.** An option is an object with `value` and `label`, or a bare value that is its own label. The bare item `separator` is a dividing line and never a value; an object without `value` is not offered. True and false have the texts `True` and `False`. Where `options` is an expression every text is accepted. The options of a combo box are only proposals, and so are those of a `number_input` or a `length_input`, which may have a list of common values: a pick is the option's value committed as if it had been typed, so an option with an empty value empties a `nullable` length.
 
+**A number that goes round.** A `combo_box` with `wrap: true` does not hold a number at its limits. One beyond `max` or `min` is brought back by whole turns of `max` − `min`, no more of them than are needed; the limits themselves stay. *Examples.* From −180 to 180: 370 is 10, 181 is −179, 540 is 180, −190 is 170, −540 is −180, and 180 and −180 are themselves. Without both limits `wrap` does nothing.
+
 **An automatic value.** Where `bind.automatic` counts as true, a `length_input` or a `combo_box` shows its text in parentheses, `(14.4 pt)`; a blank field stays blank. On a widget that has `bind.automatic`, whatever it says, a text in one pair of parentheses is committed as the text between them.
 
 ## What a commit does, step by step
@@ -130,7 +132,7 @@ A name that has no value is null for every expression, so a widget may be disabl
 | `stk_weight` commits `2 mm` | `panel.weight` and `state.stroke_width` 5.669291338582678 |
 | `stk_weight` commits empty | nothing: `BadValue` |
 | `ch_leading` commits empty | `panel.leading` 1.2 times the size, as a number that stays when the size changes. The `line_height` of a selected text becomes null |
-| `grad_angle_combo` commits `500` | `panel.angle` 180, then by its behavior `state.gradient_angle` 180 |
+| `grad_angle_combo` commits `500` | `panel.angle` 140, then by its behavior `state.gradient_angle` 140 |
 | `op_mode` commits `separator` | nothing: `BadValue` |
 | `op_opacity` and `op_opacity_slider` commit `55.5` | 55.5 and 56 |
 | `align_to_artboard_button` pressed | `align_to` `artboard` in the panel and in the state, `panel.key_object_path` null |
@@ -150,7 +152,7 @@ A name that has no value is null for every expression, so a widget may be disabl
 | `icon` | the picture `name` of `icons.yaml`, or the one `bind.icon` names, as large as its `style` says | takes no press; hidden from screen readers |
 | `icon_button` | the picture `bind.icon`, else `icon`, from `icons.yaml`; `label` at its right in 12 px when there is one; with neither, the `summary` | see *Buttons with a picture*; Enter and Space press it |
 | `icon_button_group` | one button of 24 by 20 px for each option, 4 px apart, its picture 14 px | lit is the option whose value is the bound string; the roles are `radiogroup` and `radio` |
-| `toggle`, `checkbox` | a box and `label`; with `icon` a picture without a box, on the ground `button_checked` while it is on | on when the bound value counts as true; null is off. There is no third look for "mixed" |
+| `toggle`, `checkbox` | a box and `label`; with `icon` a picture without a box, on the ground `button_checked` while it is on | on when the bound value counts as true. **Null, what the box tells of differs:** with a `label` an empty box with a dash in it, `aria-checked="mixed"`; with an `icon` it is off. A press on a dash gives true |
 | `radio`, `radio_group` | circles | see above for what is on |
 | `number_input` | the number with at most four decimals, no zeros at the end | on the page an `<input type="number">` with the widget's `min`, `max` and `step`. Null is blank, which is how "the selected elements differ" looks; any other value that is no number shows `min` or 0 |
 | `length_input` | the length as above | null is blank |
@@ -163,11 +165,12 @@ A name that has no value is null for every expression, so a widget may be disabl
 | `dropdown` | a button of 20 px with the picture `icon`; a press opens the list of `items` under it, each with ☑ or ☐ before it | the list stays open after a pick; a press beside it closes it |
 | `color_swatch` | see below | |
 | `gradient_tile` | the gradient `bind.gradient`, a square of 64 px, or by `size`: linear at its angle, or radial as a circle, with the colours and opacities at their places; midpoints and aspect are left out | fewer than two stops: grey `#888` |
-| `gradient_slider`, `color_bar`, `color_gradient`, `color_hue_bar` | see below, and for the last two DIALOGS.md, *The colour picker* | |
+| `gradient_slider`, `color_bar`, `color_gradient`, `color_hue_bar` | see below, and for the last two DIALOGS.md, *The colour picker* | while `bind.pale` of a `gradient_slider` counts as true, all of it has the opacity 0.5. It can be used all the same |
 | `disclosure` | a header with `label`, bold, and its children unless `bind.collapsed` | |
 | `tabs` | the names under each other at the left, and at their right the page whose id is bound; the first page if none is | taken as soon as the button goes down; other pages are not in the DOM |
 | `placeholder` | with `preview` one of the two pictures of the Opacity panel, 40 px high | outlined while `bind.checked` holds |
 | `brush_preview`, `element_preview` | the sample of a brush, the picture of an element: CANVAS.md, *Thumbnails* | |
+| `page_preview` | the picture of a printed page with its two buttons: ARTBOARDS_PRINT.md, *The Print dialog* | `style` says the picture's place, `job` the action whose field writes the picture shows before they are made |
 | `tree_view` | the rows of LAYERS.md | |
 | `separator`, `spacer` | a line across, or upright with `orientation: vertical`; empty room that takes what is left, or just `style.width` where that is given | |
 | a kind not named here | a box with its `summary` in square brackets, `[Layers]` | |

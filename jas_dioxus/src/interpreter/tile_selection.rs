@@ -97,6 +97,15 @@ pub(crate) fn swatch_color_bind(
     }
 }
 
+/// What a toggle or a checkbox shows and writes: `bind.value`, `bind.checked`,
+/// or a bare-string bind (`bind: "dialog.x"`).
+pub(crate) fn toggle_bind(el: &serde_json::Value) -> &str {
+    let bind = el.get("bind");
+    ["value", "checked"].iter().find_map(|k| bind?.get(*k)?.as_str())
+        .or_else(|| bind?.as_str())
+        .unwrap_or("")
+}
+
 /// The click behaviour's first `select` effect that names a `target`.
 fn first_select(el: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
     el.get("behavior")?.as_array()?.iter().find_map(|b| {

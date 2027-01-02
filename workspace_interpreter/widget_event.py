@@ -214,6 +214,20 @@ def _clamp(v: float, lo: float | None, hi: float | None) -> float:
     return v
 
 
+def _wrap(v: float, lo: float | None, hi: float | None) -> float:
+    """What a field with ``wrap: true`` makes of ``v`` (WIDGET_EVENTS.md, *A
+    number that goes round*): a number beyond a limit comes in again from the
+    other one, by whole turns of ``max`` - ``min``. Within the limits, both
+    included, it stays."""
+    if lo is not None and hi is not None and hi > lo and math.isfinite(v):
+        turn = hi - lo
+        if v > hi:
+            v -= math.ceil((v - hi) / turn) * turn
+        elif v < lo:
+            v += math.ceil((lo - v) / turn) * turn
+    return _clamp(v, lo, hi)
+
+
 def _snap(v: float, lo: float | None, step: float | None) -> float:
     """A slider's step (WIDGET_EVENTS.md, Parsing): the nearest step from
     `min` (or 0), half up. No step, or one that is not positive, does not snap."""
@@ -358,7 +372,8 @@ def parse_commit(widget: dict, text: str, ctx: dict | None = None) -> tuple[bool
         if not text.strip():
             return refused
         if _NUMBER_RE.fullmatch(text):
-            return (True, _clamp(float(text), lo, hi))
+            hold = _wrap if widget.get("wrap") is True else _clamp
+            return (True, hold(float(text), lo, hi))
         return (True, text)
 
     raise ValueError(f"{kind!r} is not an input kind")

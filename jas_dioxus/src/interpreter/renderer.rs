@@ -213,6 +213,7 @@ fn render_el_settled(
         "brush_preview" => render_brush_preview(el, ctx, rctx),
         "dropdown" => render_layers_filter_dropdown(el, ctx, rctx),
         "tabs" => render_tabs(el, ctx, rctx),
+        "page_preview" => render_page_preview(el, ctx, rctx),
         _ => render_placeholder(el, ctx, rctx),
     }
 }
@@ -1405,6 +1406,7 @@ pub(crate) fn apply_set_panel_state_with_ctx(
         "artboards_panel_selection"
             | "panel_selection_anchor"
             | "renaming_artboard"
+            | "renaming_on_canvas"
             | "reference_point"
             | "rearrange_dirty"
     ) {
@@ -1454,6 +1456,7 @@ pub(crate) fn apply_set_panel_state_with_ctx(
             });
             let panel_json = serde_json::json!({
                 "artboards_panel_selection": st.artboards_panel_selection(),
+                "panel_selection_anchor": st.artboards_panel_anchor(),
                 "reference_point": st.artboards_reference_point.clone(),
                 "rearrange_dirty": st.artboards_rearrange_dirty,
             });
@@ -2330,7 +2333,7 @@ fn run_text_entry_behavior(
 
 /// The live text of the DOM input with `id`: a key event carries no form
 /// value, so the field is read where the user typed it. Empty off the web.
-fn field_text(id: &str) -> String {
+pub(crate) fn field_text(id: &str) -> String {
     #[cfg(target_arch = "wasm32")]
     {
         web_sys::window()
@@ -3394,6 +3397,10 @@ fn run_yaml_effect(
             let ws = crate::interpreter::workspace::Workspace::load();
             let dialogs = ws.as_ref().and_then(|w| w.data().get("dialogs"));
             let mut store = super::state_store::StateStore::new();
+            if eff.get("doc.outline_stroke").is_some() {
+                // The brushes that the strokes are drawn with.
+                store.set_data_path("brush_libraries", st.brush_libraries.clone());
+            }
             let report = super::effects::run_effects(
                 std::slice::from_ref(eff),
                 &*eval_ctx,
@@ -3673,13 +3680,14 @@ pub(crate) fn apply_artboards_panel_field(
                 };
             }
         }
-        "renaming_artboard" => {
+        "renaming_artboard" | "renaming_on_canvas" => {
             if let Some(v) = st.panel_view_mut() {
-                v.artboards_renaming = match value {
-                    serde_json::Value::Null => None,
-                    serde_json::Value::String(s) => Some(s.clone()),
-                    _ => v.artboards_renaming.clone(),
-                };
+                let held = if key == "renaming_artboard" { &mut v.artboards_renaming } else { &mut v.artboards_renaming_on_canvas };
+                match value {
+                    serde_json::Value::Null => *held = None,
+                    serde_json::Value::String(s) => *held = Some(s.clone()),
+                    _ => {}
+                }
             }
         }
         "reference_point" => {
@@ -7019,14 +7027,10 @@ fn with_option_list(
     }
 }
 
-/// What a toggle or a checkbox shows and writes: `bind.value`, `bind.checked`,
-/// or a bare-string bind (`bind: "dialog.x"`).
-fn toggle_bind(el: &serde_json::Value) -> &str {
-    let bind = el.get("bind");
-    ["value", "checked"].iter().find_map(|k| bind?.get(*k)?.as_str())
-        .or_else(|| bind?.as_str())
-        .unwrap_or("")
-}
+use super::tile_selection::toggle_bind;
+
+/// A dash across the middle of the empty box, in its own colour.
+const MIXED_DASH: &str = "background:linear-gradient(currentColor,currentColor) center/45% 2px no-repeat;";
 
 fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
@@ -7037,11 +7041,10 @@ fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     let style = build_style(el, ctx);
 
     let bind_expr = toggle_bind(el);
-    let checked = if !bind_expr.is_empty() {
-        expr::eval(bind_expr, ctx).to_bool()
-    } else {
-        false
-    };
+    let bound = (!bind_expr.is_empty()).then(|| expr::eval(bind_expr, ctx));
+    let checked = bound.as_ref().is_some_and(|v| v.to_bool());
+    // Null is neither on nor off: what the box tells of differs (WIDGET_EVENTS.md).
+    let mixed = matches!(bound, Some(Value::Null));
 
     let disabled = if let Some(dis_expr) = el.get("bind").and_then(|b| b.get("disabled")).and_then(|v| v.as_str()) {
         expr::eval(dis_expr, ctx).to_bool()
@@ -7192,16 +7195,20 @@ fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
         }
     } else {
         let check_icon = if checked { "\u{2611}" } else { "\u{2610}" };
+        // A fragment absent from the new style is RESTORED (row 120), so the
+        // other branch states its value.
+        let dash = if mixed { MIXED_DASH } else { "background:none;" };
+        let aria = if mixed { "mixed".to_string() } else { checked.to_string() };
         rsx! {
             div {
                 id: "{id}",
                 title: "{summary}",
                 role: "checkbox",
-                "aria-checked": "{checked}",
+                "aria-checked": "{aria}",
                 "aria-label": ax_name.clone(),
                 style: "display:flex;align-items:center;gap:4px;font-size:11px;color:var(--jas-text,#ccc);cursor:pointer;user-select:none;{dim}{style}",
                 onclick: onclick,
-                span { style: "font-size:14px;", "{check_icon}" }
+                span { style: "font-size:14px;{dash}", "{check_icon}" }
                 "{label_text}"
             }
         }
@@ -8118,6 +8125,11 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
         .map(|e| match expr::eval(e, ctx) { Value::Number(n) => n as i64, _ => -1 })
         .unwrap_or(-1);
 
+    // No element has this gradient yet (WIDGET_EVENTS.md, `gradient_slider`).
+    let pale = el.get("bind").and_then(|b| b.get("pale")).and_then(|v| v.as_str())
+        .is_some_and(|e| expr::eval(e, ctx).to_bool());
+    let opacity = if pale { "0.5" } else { "1" };
+
     // Build a linear preview of the stops for the bar background.
     let bar_bg = if stops_arr.len() >= 2 {
         let preview = serde_json::json!({
@@ -8268,7 +8280,7 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
             "data-bind-selected-stop-index": "{sel_stop_bind}",
             "data-bind-selected-midpoint-index": "{sel_mid_bind}",
             tabindex: "0",
-            style: "position:relative;width:100%;height:44px;box-sizing:border-box;outline:none;",
+            style: "position:relative;width:100%;height:44px;box-sizing:border-box;outline:none;opacity:{opacity};",
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
             onpointermove: on_move,
             onpointerup: on_up,
@@ -8887,18 +8899,86 @@ fn render_panel_absolute(
     let leaves = iteration_layer_elements(
         crate::interpreter::panel_layout::iteration_layers(&chains), &mut placed);
 
-    let outer = format!("position:relative;width:{avail_w}px;height:{panel_h}px;color:var(--jas-text,#ccc);");
+    // A list whose rows are dragged to another place (row_drag.rs).
+    let rows = std::rc::Rc::new(crate::interpreter::row_drag::drag_rows(&plan.chrome));
+    let drags = !rows.is_empty();
+    let panel_id = panel_el.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rows_id = format!("{panel_id}_rows");
+    let drop_line = rctx.app.borrow().row_drag.as_ref()
+        .filter(|d| d.panel == panel_id).and_then(|d| d.place)
+        .and_then(|p| crate::interpreter::row_drag::line_top(&rows, p));
+    // What the pointer does, with its height in the panel.
+    let on_pointer = {
+        let (app, revision) = (rctx.app.clone(), rctx.revision);
+        move |does: RowPointer, evt: Event<MouseData>| {
+            use crate::interpreter::row_drag::{cancel, over, press, release};
+            let evt = evt.data();
+            let primary = dioxus::html::input_data::MouseButton::Primary;
+            if rows.is_empty() || match does {
+                RowPointer::Down => evt.trigger_button() != Some(primary),
+                _ => app.try_borrow().map_or(true, |st| st.row_drag.is_none()),
+            } { return; }
+            let held = evt.held_buttons().contains(primary);
+            let y = evt.client_coordinates().y - top_of(&format!("{panel_id}_rows"));
+            let (app, rows, panel_id, mut revision) = (app.clone(), rows.clone(), panel_id.clone(), revision);
+            spawn(async move {
+                let changed = {
+                    let st = &mut app.borrow_mut();
+                    match does {
+                        RowPointer::Down => { press(st, &panel_id, &rows, y); false }
+                        // The button was let go outside the panel.
+                        RowPointer::Move if !held => cancel(st),
+                        RowPointer::Move => over(st, &panel_id, &rows, Some(y)),
+                        RowPointer::Leave => over(st, &panel_id, &rows, None),
+                        RowPointer::Up => release(st, &panel_id, &rows),
+                    }
+                };
+                if changed { revision += 1; }
+            });
+        }
+    };
+    let (down, moved, left, up) = (on_pointer.clone(), on_pointer.clone(), on_pointer.clone(), on_pointer);
+
+    // Both values are always named: one absent from the new style stays from the
+    // old one (row 120).
+    let select = if drags { "none" } else { "auto" };
+    let outer = format!("position:relative;width:{avail_w}px;height:{panel_h}px;color:var(--jas-text,#ccc);user-select:{select};");
     rsx! {
         div {
+            id: drags.then_some(rows_id),
             style: "{outer}",
+            onmousedown: move |evt| down(RowPointer::Down, evt),
+            onmousemove: move |evt| moved(RowPointer::Move, evt),
+            onmouseleave: move |evt| left(RowPointer::Leave, evt),
+            onmouseup: move |evt| up(RowPointer::Up, evt),
             for entry in chrome {
                 {entry}
             }
             for leaf in leaves {
                 {leaf}
             }
+            if let Some(top) = drop_line {
+                div {
+                    id: "ap_drop_line",
+                    style: "position:absolute;left:0;right:0;top:{top}px;height:2px;pointer-events:none;background-color:var(--jas-accent,#3a7bd5);",
+                }
+            }
         }
     }
+}
+
+/// What the pointer does over a panel whose rows are dragged.
+#[derive(Clone, Copy, PartialEq)]
+enum RowPointer { Down, Move, Leave, Up }
+
+/// The top of the element `id` in the window.
+fn top_of(id: &str) -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(e) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(id)) {
+        return e.get_bounding_client_rect().top();
+    }
+    let _ = id;
+    0.0
 }
 
 /// The box of a planned leaf. A `text` stands in the middle of its place's
@@ -9604,6 +9684,12 @@ pub(crate) fn panel_body_keydown(
 ) {
     if !has_dom_focus(content_id) { return; }
     let Some(chord) = panel_chord(evt) else { return };
+    // Escape ends a drag of its rows first, as in the Layers tree.
+    if chord.key == "Escape" && crate::interpreter::row_drag::cancel(&mut app.borrow_mut()) {
+        evt.stop_propagation();
+        revision += 1;
+        return;
+    }
     if !panel_owns_key(&app.borrow(), content_id, &chord, dialog.peek().is_some()) { return; }
     evt.stop_propagation();
     evt.prevent_default();
@@ -9616,7 +9702,7 @@ pub(crate) fn panel_body_keydown(
 /// what is typed next replaces it. When the field goes away again they return to
 /// the panel it stood in, if that has keys: a Delete after a rename would be the
 /// drawing's otherwise.
-fn focus_new_field(evt: &Event<MountedData>) {
+pub(crate) fn focus_new_field(evt: &Event<MountedData>) {
     #[cfg(target_arch = "wasm32")]
     {
         use wasm_bindgen::{closure::Closure, JsCast};
@@ -10775,6 +10861,113 @@ fn render_brush_preview(el: &serde_json::Value, ctx: &Scope, _rctx: &RenderCtx) 
     }
 }
 
+/// The pictures of the last job that was shown, and how many sheets it has: a
+/// dialog draws itself anew far more often than its job changes.
+struct PagePictures {
+    job: String,
+    sheets: Vec<(crate::geometry::print_pages::Sheet, Option<String>)>,
+}
+
+thread_local! {
+    static PAGE_PICTURES: std::cell::RefCell<Option<PagePictures>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The picture of sheet `asked` of the job that the dialog's fields make (drawn
+/// twice as fine as it is shown), its size in the place of `place`, which sheet it
+/// is, and how many there are.
+fn page_picture(app: &crate::workspace::app_state::AppState, dialog: &crate::interpreter::dialog_state::DialogState, action: &str, asked: f64, place: (f64, f64)) -> Option<(Option<String>, (f64, f64), usize, usize)> {
+    use crate::geometry::print_pages;
+    let tab = app.tab()?;
+    let ws = crate::interpreter::workspace::Workspace::load()?;
+    let doc = crate::interpreter::print_job::with_dialog_fields(tab.model.document(), ws.actions().get(action)?, &dialog.state);
+    let brushes = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        app.brush_libraries.to_string().hash(&mut h);
+        h.finish()
+    };
+    let job = format!("{} {} {brushes} {:?}", tab.id, tab.model.generation(), doc.print_preferences);
+    PAGE_PICTURES.with(|last| {
+        let mut last = last.borrow_mut();
+        let pages = std::cell::OnceCell::new();
+        let pages = || pages.get_or_init(|| print_pages::pages(&doc));
+        if last.as_ref().is_none_or(|l| l.job != job) {
+            let sheets = print_pages::sheets(&doc, pages()).into_iter().map(|s| (s, None)).collect();
+            *last = Some(PagePictures { job, sheets });
+        }
+        let sheets = &mut last.as_mut()?.sheets;
+        let (count, shown) = (sheets.len(), crate::interpreter::print_job::sheet_shown(asked, sheets.len()));
+        let (sheet, url) = sheets.get_mut(shown - 1)?;
+        let k = (place.0 / sheet.w).min(place.1 / sheet.h);
+        let size = ((sheet.w * k).max(1.0), (sheet.h * k).max(1.0));
+        if url.is_none() {
+            *url = crate::canvas::page_picture::data_url(&doc, &pages()[sheet.page], sheet,
+                (size.0 * 2.0).round() as u32, (size.1 * 2.0).round() as u32, &app.brush_libraries);
+        }
+        Some((url.clone(), size, shown, count))
+    })
+}
+
+/// Render a page_preview widget: a sheet of the print job that the dialog's fields
+/// make, and the two buttons that go through its sheets (ARTBOARDS_PRINT.md, The
+/// picture of the page). `job` names the action that would write the fields,
+/// `bind.value` the field with the sheet's number.
+fn render_page_preview(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
+    let id = get_id(el);
+    let name = crate::interpreter::foreach::leaf_ax_label(el, ctx).unwrap_or_default();
+    let length = |key: &str, plain: f64| el.get("style").and_then(|s| s.get(key)).and_then(|v| v.as_f64()).unwrap_or(plain);
+    let (w, h) = (length("width", 200.0), length("height", 260.0));
+    let bound = el.get("bind").and_then(|b| b.get("value")).and_then(|v| v.as_str()).unwrap_or("");
+    let asked = match expr::eval(bound, ctx) { Value::Number(n) => n, _ => 1.0 };
+    let mut signal = rctx.dialog_ctx.0;
+    let dialog = signal();
+    let action = el.get("job").and_then(|a| a.as_str()).unwrap_or("");
+    let Some((url, (pw, ph), shown, count)) = dialog.as_ref().and_then(|d| page_picture(&rctx.app.borrow(), d, action, asked, (w, h))) else {
+        return rsx! { div { id: "{id}", style: "width:{w}px;height:{h}px;" } };
+    };
+    let words = format!("{shown} of {count}");
+    let field = match classify_bind(bound) { BindTarget::Dialog(f) => Some(f), _ => None };
+    let mut revision = rctx.revision;
+    let mut go = move |to: usize| {
+        if let (Some(mut d), Some(field)) = (signal(), &field) {
+            d.set_value(field, serde_json::json!(to));
+            signal.set(Some(d));
+        }
+        revision += 1;
+    };
+    let mut back = go.clone();
+    let arrow = |off: bool| if off { "opacity:0.35;pointer-events:none;" } else { "opacity:1;pointer-events:auto;" };
+    let (first, last) = (shown == 1, shown == count);
+    rsx! {
+        div {
+            id: "{id}",
+            style: "width:{w}px;display:flex;flex-direction:column;align-items:center;gap:8px;",
+            div {
+                style: "width:{w}px;height:{h}px;display:flex;align-items:center;justify-content:center;",
+                img {
+                    id: "{id}_picture",
+                    alt: "{name}, {words}",
+                    src: url.unwrap_or_default(),
+                    draggable: false,
+                    style: "width:{pw}px;height:{ph}px;background:#fff;outline-width:1px;outline-style:solid;outline-color:var(--jas-border,#555);",
+                }
+            }
+            div {
+                style: "display:flex;flex-direction:row;align-items:center;gap:8px;font-size:12px;color:var(--jas-text,#ccc);",
+                button {
+                    id: "{id}_previous", class: "jas-focusable jas-text-button", "aria-label": "Previous Page", disabled: first,
+                    style: arrow(first), onclick: move |_| back(shown - 1), "\u{2039}"
+                }
+                span { id: "{id}_count", "{words}" }
+                button {
+                    id: "{id}_next", class: "jas-focusable jas-text-button", "aria-label": "Next Page", disabled: last,
+                    style: arrow(last), onclick: move |_| go(shown + 1), "\u{203a}"
+                }
+            }
+        }
+    }
+}
+
 /// Render an element_preview widget: a white square, with the picture of the
 /// master that `bind.symbol` names (the Layers tree draws its own).
 /// Row 338: `element_preview` is a decoration kind (the fixture's `decoration`
@@ -11581,13 +11774,11 @@ mod tests {
         let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("custom"), dialog, &params, &serde_json::Value::Null);
         assert!(w.is_empty(), "Custom writes no field itself: {w:?}");
         assert!(rest.iter().any(|(e, _)| e.get("dispatch").is_some()), "Custom opens the picker: {rest:?}");
-        // A `dialog.preset` bind: the select's Dialog arm writes the pick into
-        // the dialog FIRST, and the behavior's `preset: "dialog.preset"` reads it.
-        let mut picked = dialog.clone();
-        picked.insert("preset".into(), serde_json::json!("letter"));
-        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), &picked, &params, &serde_json::Value::Null);
+        // `dialog.preset` is read-only, told by the size: the behavior reads the
+        // pick itself (`event.value`) and writes the two fields as they are edited.
+        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), dialog, &params, &serde_json::Value::Null);
         let got: std::collections::HashMap<_, _> = w.into_iter().collect();
-        assert_eq!((got.get("width").and_then(|v| v.as_f64()), got.get("height").and_then(|v| v.as_f64())),
+        assert_eq!((got.get("w_rp").and_then(|v| v.as_f64()), got.get("h_rp").and_then(|v| v.as_f64())),
                    (Some(612.0), Some(792.0)), "Letter is 612 x 792, the option's own label");
     }
 
@@ -17355,6 +17546,64 @@ mod tests {
         assert!(!crate::workspace::dock_panel::build_live_state_map(&st).contains_key("_layers_context_menu"));
     }
 
+    /// Convert to Artboards: the new ones are then the panel's selection, one
+    /// Undo takes all back, and with nothing to convert the selection stays.
+    #[test]
+    fn converted_elements_are_the_artboards_selected_in_the_panel() {
+        use crate::geometry::svg::svg_to_document;
+        let mut st = make_state_with_artboards(&["a"]);
+        let doc = svg_to_document(include_str!("../../../test_fixtures/svg/shapes_to_convert.svg"));
+        st.tabs[0].model.set_document_for_test(doc);
+        let first = st.tabs[0].model.document().artboards[0].id.clone();
+        st.panel_selections_mut().unwrap().artboards = vec![first.clone()];
+        st.artboards_rearrange_dirty = true;
+        dispatch(&mut st, "convert_to_artboards", Default::default());
+        assert!(std::mem::take(&mut st.artboards_rearrange_dirty), "a mark that is there stays");
+        dispatch(&mut st, "convert_to_artboards", Default::default());
+        assert_eq!(st.artboards_panel_selection(), vec![first.clone()], "nothing was selected on the canvas");
+        assert!(!st.artboards_rearrange_dirty);
+        dispatch(&mut st, "select_all", Default::default());
+        dispatch(&mut st, "convert_to_artboards", Default::default());
+        let ids: Vec<String> = st.tabs[0].model.document().artboards.iter().map(|a| a.id.clone()).collect();
+        assert_eq!(ids.len(), 4);
+        assert_eq!(st.artboards_panel_selection(), ids[1..].to_vec());
+        assert_eq!(st.artboards_panel_anchor(), Some(ids[1].clone()));
+        assert!(st.artboards_rearrange_dirty, "the list has changed");
+        st.tabs[0].model.undo();
+        assert_eq!(st.tabs[0].model.document().artboards.len(), 1);
+        assert!(!st.tabs[0].model.can_undo(), "one step");
+    }
+
+    /// The panel's menu switches what the Artboard tool is told.
+    #[test]
+    fn the_artboards_menu_switches_the_artwork_of_the_tool() {
+        let mut st = make_state_with_artboards(&["a"]);
+        let told = |st: &AppState| crate::workspace::dock_panel::build_tool_state_map(st)["artboard_move_artwork"].clone();
+        let ticked = |st: &AppState| {
+            let id = "artboards_panel_content";
+            crate::panels::panel_menu::is_checked_from_yaml(id, "toggle_artboard_move_artwork", &crate::panels::panel_menu::panel_menu_ctx(id, st))
+        };
+        let click = |st: &mut AppState| {
+            use crate::workspace::workspace::{GroupAddr, PanelAddr, PanelKind, DockId};
+            let addr = PanelAddr { group: GroupAddr { dock_id: DockId(0), group_idx: 0 }, panel_idx: 0 };
+            crate::panels::panel_dispatch(PanelKind::Artboards, "toggle_artboard_move_artwork", addr, st);
+        };
+        assert_eq!((told(&st), ticked(&st)), (serde_json::json!(true), true));
+        click(&mut st);
+        assert_eq!((told(&st), ticked(&st)), (serde_json::json!(false), false));
+        click(&mut st);
+        assert_eq!((told(&st), ticked(&st)), (serde_json::json!(true), true));
+    }
+
+    /// Opening the Rearrange dialog takes the panel's mark away.
+    #[test]
+    fn opening_rearrange_takes_the_mark_away() {
+        let mut st = make_state_with_artboards(&["a", "b"]);
+        st.artboards_rearrange_dirty = true;
+        dispatch(&mut st, "rearrange_artboards", Default::default());
+        assert!(!st.artboards_rearrange_dirty);
+    }
+
     #[test]
     fn an_artboard_rename_opened_in_one_tab_is_not_open_in_another() {
         let mut st = two_tabs_of_artboards();
@@ -21967,6 +22216,7 @@ mod unknown_effect_tests {
         {
             let ds = dialog.as_mut().expect("workspace_save_as opened");
             assert_eq!(ds.id, "workspace_save_as");
+            assert_eq!(ds.get_value("name"), json!("Default"), "the layout in use");
             ds.set_value("name", json!("Pale"));
         }
 
@@ -21978,6 +22228,10 @@ mod unknown_effect_tests {
         assert!(dialog.is_none(), "workspace_save_as closes after Save");
         assert!(st.app_config.saved_layouts.iter().any(|n| n == "Pale"), "saved_layouts={:?}", st.app_config.saved_layouts);
         assert_eq!(st.app_config.active_layout, "Pale");
+        // Opened again it proposes the name of the layout in use.
+        let deferred = dispatch_action("save_workspace_as", &serde_json::Map::new(), &mut st);
+        apply_deferred_dialog_effects_to(&deferred, &st, &mut dialog);
+        assert_eq!(dialog.take().expect("opened again").get_value("name"), json!("Pale"));
         let entries = crate::interpreter::menu_state::workspace_entries(
             &st.app_config.saved_layouts,
             &st.app_config.active_layout,

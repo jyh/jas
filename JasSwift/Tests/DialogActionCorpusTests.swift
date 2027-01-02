@@ -411,6 +411,7 @@ private let dialogActionFixtures = [
     "dialog_actions/paragraph_dialogs.json",
     "dialog_actions/brush_options.json",
     "dialog_actions/artboard_options.json",
+    "dialog_actions/artboard_rearrange.json",
     "dialog_actions/document_setup.json",
     "dialog_actions/print.json",
     "dialog_actions/panel_menu_actions.json",

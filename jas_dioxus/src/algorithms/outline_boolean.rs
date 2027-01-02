@@ -1060,19 +1060,27 @@ impl Net {
         ];
         let side = &self.edges[i].side;
         let r = 1.5 * self.touch;
-        let near = |p: Pt| -> Vec<usize> {
-            across.meeting(p.0 - r, p.0 + r).filter(|&j| j != i && hulls[j].from(p) < r).collect()
-        };
+        // Where it is crowded many places are tried. Then all that comes near to
+        // the side is looked up once.
+        let mut close: Option<Vec<usize>> = None;
         let mut best = (TRY[0], -1.0);
         let long = side.hull().size();
-        for t in TRY {
+        for (k, t) in TRY.into_iter().enumerate() {
             // In a cusp a side has no left and no right.
             let v = side.speed(t);
             if v.0.hypot(v.1) < 1e-2 * long {
                 continue;
             }
             let p = side.at(t);
-            let others = near(p);
+            if k == 2 {
+                let wide = hulls[i].grown(r);
+                close = Some(across.meeting(wide.0, wide.2).filter(|&j| j != i && wide.meets(&hulls[j])).collect());
+            }
+            let is_by = |j: &usize| *j != i && hulls[*j].from(p) < r;
+            let others: Vec<usize> = match &close {
+                Some(close) => close.iter().copied().filter(is_by).collect(),
+                None => across.meeting(p.0 - r, p.0 + r).filter(is_by).collect(),
+            };
             let own = side.own_room(t, r);
             if own >= r && others.iter().all(|&j| !self.edges[j].side.is_near(p, r)) {
                 return (t, f64::INFINITY);

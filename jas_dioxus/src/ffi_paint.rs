@@ -775,6 +775,23 @@ pub(crate) fn paint_one_pixel(engine: &crate::ffi::JasEngine, x: f64, y: f64) ->
     Some([plain(px[2]), plain(px[1]), plain(px[0]), a])
 }
 
+/// A picture of `doc`, `w` by `h` pixels, on white, as BGRA rows from the top; none
+/// where the drawing cannot be painted whole ([`first_unpaintable`]).
+pub(crate) fn paint_picture(doc: &Document, w: u32, h: u32, draw: impl FnOnce(&mut dyn crate::painter::Painter)) -> Option<Vec<u8>> {
+    let target = crate::painter::direct2d::device::HeadlessTarget::new(w, h).ok()?;
+    let rt = target.target();
+    let caps = Caps::of(&Direct2DPainter::new(rt));
+    if first_unpaintable(doc, crate::document::id_index::rebuild_id_index(doc), caps).is_some() { return None; }
+    unsafe {
+        rt.BeginDraw();
+        rt.Clear(Some(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }));
+        let mut painter = Direct2DPainter::new(rt);
+        draw(&mut painter);
+        rt.EndDraw(None, None).ok()?;
+    }
+    target.read_bgra().ok()
+}
+
 // ---------------------------------------------------------------------------
 // THE EMBEDDED CORPUS, HANDED ACROSS THE BOUNDARY (node 4)
 // ---------------------------------------------------------------------------
@@ -2604,7 +2621,11 @@ mod tests {
         // `hidden_layer_with_an_original` (a rect in a hidden layer and an instance of it).
         // ⛔ 176 → 177 (2027-01-01): `symbols_panel` (rects in groups and among the symbols, instances, one without a master).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        assert_eq!(total, 177, "the fixture corpus changed size");
+        // ⛔ 177 → 178 (2027-01-01): `outline_stroke` (stroked shapes, arrowheads, a brush's name, a text, an instance).
+        // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        // ⛔ 178 → 180 (2027-01-01): `four_artboards_with_artwork` and `shapes_to_convert` (rects, a line, an ellipse in turned layers).
+        // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        assert_eq!(total, 180, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2816,6 +2837,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 177, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 180, "the whole corpus presents");
     }
 }

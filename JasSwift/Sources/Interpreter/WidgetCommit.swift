@@ -41,6 +41,16 @@ public func snapToStep(_ v: Double, min minVal: Double?, step: Double?) -> Doubl
     return base + ((v - base) / s + 0.5).rounded(.down) * s
 }
 
+/// What a field with `wrap: true` makes of `v` (WIDGET_EVENTS.md, *A number that
+/// goes round*): a number beyond a limit comes in again from the other one, by
+/// whole turns of `max` − `min`. Within the limits, both included, it stays.
+public func wrapToDeclared(_ v: Double, min lo: Double?, max hi: Double?) -> Double {
+    guard let lo, let hi, hi > lo, v.isFinite else { return clampToDeclared(v, min: lo, max: hi) }
+    let turn = hi - lo
+    let turns = v > hi ? -((v - hi) / turn).rounded(.up) : v < lo ? ((lo - v) / turn).rounded(.up) : 0
+    return clampToDeclared(v + turns * turn, min: lo, max: hi)
+}
+
 /// Clamp a widget commit to the bounds its YAML DECLARES, leaving an
 /// undeclared bound alone — Character's Tracking field is signed and declares
 /// neither, and `renderNumberInput` used to substitute 0 for an absent `min:`,

@@ -1,9 +1,9 @@
 //! The artwork on an artboard: which elements move or are copied with it, and
 //! the copying (transcripts/ARTBOARD_TOOL.md §Move/Copy Artwork,
 //! transcripts/ARTBOARDS.md §Menu). Used by the artboard tool's drags and by
-//! Duplicate Artboards.
+//! Duplicate Artboards, and by Rearrange and Convert to Artboards.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::document::Document;
@@ -43,46 +43,114 @@ fn is_masked(elem: &Element) -> bool {
     elem.common().mask.as_ref().is_some_and(|m| !m.disabled)
 }
 
-/// The paths of the elements for whose box on the page `holds` says yes. A
-/// group or an inner layer that it takes is one path; else its members are
-/// asked, at every depth, unless a mask cuts it.
-fn carried(doc: &Document, holds: &dyn Fn(Rect) -> bool) -> BTreeSet<Vec<usize>> {
-    fn walk(doc: &Document, path: &mut Vec<usize>, elem: &Element, holds: &dyn Fn(Rect) -> bool,
-            out: &mut BTreeSet<Vec<usize>>) {
-        if holds(box_on_page(doc, path, elem)) {
-            out.insert(path.clone());
+/// The paths of the elements for whose box on the page `takes` has an answer,
+/// each with it. A group or an inner layer that it takes is one path; else its
+/// members are asked, at every depth, unless a mask cuts it.
+fn carried<T>(doc: &Document, takes: &dyn Fn(Rect) -> Option<T>) -> BTreeMap<Vec<usize>, T> {
+    fn walk<T>(doc: &Document, path: &mut Vec<usize>, elem: &Element, takes: &dyn Fn(Rect) -> Option<T>,
+               out: &mut BTreeMap<Vec<usize>, T>) {
+        if let Some(answer) = takes(box_on_page(doc, path, elem)) {
+            out.insert(path.clone(), answer);
             return;
         }
         if is_masked(elem) || !matches!(elem, Element::Group(_) | Element::Layer(_)) { return; }
         for (i, child) in elem.children().unwrap_or(&[]).iter().enumerate() {
             path.push(i);
-            walk(doc, path, child, holds, out);
+            walk(doc, path, child, takes, out);
             path.pop();
         }
     }
-    let mut out = BTreeSet::new();
+    let mut out = BTreeMap::new();
     for (li, layer) in doc.layers.iter().enumerate() {
         for (ci, child) in layer.children().unwrap_or(&[]).iter().enumerate() {
-            walk(doc, &mut vec![li, ci], child, holds, &mut out);
+            walk(doc, &mut vec![li, ci], child, takes, &mut out);
         }
     }
     out
 }
 
-/// What a drag of the artboards `ids` carries: the elements that lie wholly in
-/// one of them and in no other artboard.
-pub fn carried_by_drag(doc: &Document, ids: &[String]) -> BTreeSet<Vec<usize>> {
+/// What the artboards that `by` gives an answer for carry, when they are moved:
+/// the elements that lie wholly in one of them and in no other artboard.
+fn carried_with<T>(doc: &Document, by: &dyn Fn(&str) -> Option<T>) -> BTreeMap<Vec<usize>, T> {
     carried(doc, &|b| {
         let mut on = doc.artboards.iter().filter(|a| contains((a.x, a.y, a.width, a.height), b));
-        on.next().is_some_and(|a| ids.contains(&a.id)) && on.next().is_none()
+        let first = on.next()?;
+        if on.next().is_some() { None } else { by(&first.id) }
     })
+}
+
+/// What a drag of the artboards `ids` carries.
+pub fn carried_by_drag(doc: &Document, ids: &[String]) -> BTreeSet<Vec<usize>> {
+    carried_with(doc, &|id| ids.iter().any(|i| i == id).then_some(())).into_keys().collect()
+}
+
+/// The document with each artboard that `by` names moved so far, and with
+/// `artwork` the elements that it carries. Which these are is asked before
+/// anything moves.
+pub fn with_artboards_moved(doc: &Document, by: &std::collections::HashMap<String, (f64, f64)>, artwork: bool) -> Document {
+    let mut out = doc.clone();
+    if artwork {
+        let carried = carried_with(doc, &|id| by.get(id).copied().filter(|d| *d != (0.0, 0.0)));
+        let moves = super::together::Moves::on_page(doc, carried.iter().map(|(path, d)| (path, *d)));
+        let mut path = Vec::new();
+        out.layers = doc.layers.iter().enumerate().map(|(li, layer)| {
+            path.push(li);
+            let moved = with_moved(doc, &mut path, &Rc::new(layer.clone()), &carried, &moves);
+            path.pop();
+            Rc::unwrap_or_clone(moved)
+        }).collect();
+    }
+    for ab in &mut out.artboards {
+        let (dx, dy) = by.get(&ab.id).copied().unwrap_or_default();
+        ab.x += dx;
+        ab.y += dy;
+    }
+    out
+}
+
+/// `elem`, at `path`, with each element of `carried` in it moved on the page; an
+/// instance goes no farther than its original does not already carry it.
+fn with_moved(doc: &Document, path: &mut Vec<usize>, elem: &Rc<Element>,
+              carried: &BTreeMap<Vec<usize>, (f64, f64)>, moves: &super::together::Moves) -> Rc<Element> {
+    if let Some(&(dx, dy)) = carried.get(path) {
+        let mut moved = moved_on_page(doc, path, elem, dx, dy);
+        moves.settle(&mut moved);
+        return Rc::new(moved);
+    }
+    let mut inside = |children: &[Rc<Element>]| children.iter().enumerate().map(|(i, child)| {
+        path.push(i);
+        let out = with_moved(doc, path, child, carried, moves);
+        path.pop();
+        out
+    }).collect();
+    match elem.as_ref() {
+        Element::Group(g) => Rc::new(Element::Group(GroupElem { children: inside(&g.children), ..g.clone() })),
+        Element::Layer(l) => Rc::new(Element::Layer(LayerElem { children: inside(&l.children), ..l.clone() })),
+        _ => Rc::clone(elem),
+    }
+}
+
+/// What Convert to Artboards turns into artboards, from the undermost up, each
+/// with its painted box on the page: the selected elements that stand in no
+/// other selected one. Passed over are layers, what is locked, itself or by what
+/// it stands in, and what has no width or no height.
+pub fn convertible(doc: &Document) -> Vec<(Vec<usize>, Rect)> {
+    let layer = |p: &Vec<usize>| matches!(doc.get_element(p), None | Some(Element::Layer(_)));
+    let all: BTreeSet<Vec<usize>> = doc.selection.iter().map(|s| doc.deletion_target(&s.path)).filter(|p| !layer(p)).collect();
+    all.iter().filter(|p| !(1..p.len()).any(|n| all.contains(&p[..n])))
+        .filter_map(|p| {
+            if (1..=p.len()).any(|n| doc.get_element(&p[..n].to_vec()).is_some_and(|e| e.common().locked)) { return None; }
+            let b = box_on_page(doc, p, doc.get_element(p)?);
+            (b.2 > 0.0 && b.3 > 0.0).then(|| (p.clone(), b))
+        })
+        .collect()
 }
 
 /// What Duplicate Artboards copies with the artboard `id`: the elements that
 /// lie wholly in it, whatever other artboard they lie in too.
 pub fn on_artboard(doc: &Document, id: &str) -> BTreeSet<Vec<usize>> {
     match doc.artboards.iter().find(|a| a.id == id) {
-        Some(a) => carried(doc, &|b| contains((a.x, a.y, a.width, a.height), b)),
+        Some(a) => carried(doc, &|b| contains((a.x, a.y, a.width, a.height), b).then_some(())).into_keys().collect(),
         None => BTreeSet::new(),
     }
 }
@@ -132,4 +200,23 @@ pub fn layers_with_copies(doc: &Document, paths: &BTreeSet<Vec<usize>>, dx: f64,
         }
         other => other.clone(),
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::document::ElementSelection;
+
+    /// A layer inside a layer is passed over like any other, and hides nothing
+    /// that is selected inside it. The Mac's `aLayerInALayerIsNoArtboard`.
+    #[test]
+    fn a_layer_in_a_layer_is_no_artboard() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 99 99">
+            <g inkscape:groupmode="layer" inkscape:label="Out"><rect x="1" y="2" width="3" height="4"/>
+            <g inkscape:groupmode="layer" inkscape:label="In"><rect x="10" y="20" width="30" height="40"/></g></g></svg>"#;
+        let mut doc = crate::geometry::svg::svg_to_document(svg);
+        assert!(matches!(doc.get_element(&vec![0, 1]), Some(Element::Layer(_))), "the control: a layer in a layer");
+        doc.selection = vec![ElementSelection::all(vec![0, 1]), ElementSelection::all(vec![0, 1, 0])];
+        assert_eq!(convertible(&doc).into_iter().map(|c| c.0).collect::<Vec<_>>(), vec![vec![0, 1, 0]]);
+    }
 }

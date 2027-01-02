@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd" viewBox="0 0 720 320" width="720" height="320">
+  <sodipodi:namedview id="namedview1">
+    <inkscape:page x="0" y="0" width="160" height="80" id="ab1" inkscape:label="Artboard 1"/>
+    <inkscape:page x="400" y="0" width="320" height="80" id="ab2" inkscape:label="Artboard 2"/>
+    <inkscape:page x="0" y="200" width="160" height="120" id="ab3" inkscape:label="Artboard 3"/>
+    <inkscape:page x="400" y="200" width="80" height="80" id="ab4" inkscape:label="Artboard 4"/>
+  </sodipodi:namedview>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect id="r_one" x="20" y="20" width="40" height="40" fill="rgb(255,0,0)" stroke="none"/>
+    <rect id="r_two" x="420" y="20" width="40" height="40" fill="rgb(0,128,0)" stroke="none"/>
+    <rect id="r_between" x="260" y="20" width="40" height="40" fill="rgb(0,0,255)" stroke="none"/>
+    <g id="g_across">
+      <rect id="r_three" x="20" y="220" width="40" height="40" fill="rgb(255,0,0)" stroke="none"/>
+      <rect id="r_beside" x="260" y="220" width="40" height="40" fill="rgb(0,0,255)" stroke="none"/>
+    </g>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 2" transform="matrix(0,1,-1,0,480,200)">
+    <rect id="r_four" x="20" y="20" width="20" height="40" fill="rgb(0,128,0)" stroke="none"/>
+  </g>
+</svg>

@@ -337,7 +337,7 @@
       "type": "icon_button",
       "values": {
         "bind.badge": "false",
-        "bind.disabled": "true"
+        "bind.disabled": "false"
       }
     },
     {
