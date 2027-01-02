@@ -105,10 +105,6 @@
       "kind": "frontend",
       "reason": "A Dioxus view. The menu STRUCTURE is workspace::menu, which is not gated."
     },
-    "jas_dioxus/src/workspace/mod.rs::session": {
-      "kind": "frontend",
-      "reason": "save_session takes &[TabState] -- the app shell. This one was decided by the compiler: it was the single error left when the workspace gate was first moved inward."
-    },
     "jas_dioxus/src/workspace/mod.rs::test_hook": {
       "kind": "frontend",
       "reason": "The level-2 test hook (window.__jasTest): its commands open a tab, set the view, select a tool and read the document on AppState/TabState, which exist only in the web build. Its pure parts (the flag, the tab id) are two one-line functions."

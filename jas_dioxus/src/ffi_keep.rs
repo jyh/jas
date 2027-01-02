@@ -195,7 +195,7 @@ impl JasEngine {
     /// The drawings of the last session in place of the one an engine starts with.
     fn take_up(&self, front: usize, tabs: Vec<session::RestoredTab>) {
         crate::document::model::advance_next_untitled_past(&tabs.iter().map(|t| t.filename.clone()).collect::<Vec<_>>());
-        while self.document_is_open() { self.close_tab(0); }
+        self.forget_the_first_document();
         for t in tabs {
             let mut model = Model::new(t.document, Some(t.filename));
             if t.modified { model.mark_unsaved(); }
