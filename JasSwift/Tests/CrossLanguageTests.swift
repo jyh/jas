@@ -10160,6 +10160,27 @@ private func formsFindWidget(_ node: Any?, _ id: String) -> [String: Any]? {
     #expect((formsRefusal(none) ?? "").contains("no dialog is open"), "\(none)")
 }
 
+/// PANELS.md, *The Align panel*: one shape is enough for the align buttons when
+/// the artboard (120 by 90 pt here) is the reference, and not when the selection is.
+/// Rust's `one_shape_is_put_in_the_middle_of_its_artboard` is the same.
+@Test func oneShapeIsPutInTheMiddleOfItsArtboard() throws {
+    func run(_ first: String) -> [[String: Any]] {
+        let clicks = [first, "align_horizontal_center_button", "align_vertical_center_button"]
+            .map { ["panel": "align_panel_content", "widget": $0, "event": "click"] as [String: Any] }
+        return formsRun(["item": "t", "setup_svg": "three_rects.svg", "tool": "selection", "app_state": [String: Any](),
+                         "steps": [["kind": "press", "x": 90, "y": 70], ["kind": "release", "x": 90, "y": 70]]
+                             + clicks + [["read": "document"]]])
+    }
+    let out = run("align_to_artboard_button")
+    #expect(formsRefusal(out) == nil, "\(out)")
+    let read = try #require(formsDocReads(out).last)
+    let doc = try #require(try JSONSerialization.jsonObject(with: Data(read.utf8)) as? [String: Any])
+    let rects = try #require((doc["layers"] as? [[String: Any]])?.first?["children"] as? [[String: Any]])
+    #expect(rects.map { [$0["x"] as? Double, $0["y"] as? Double] } == [[0, 0], [22.5, 11.25], [45, 30]])
+    // The selection is the reference that the panel begins with.
+    #expect(formsRefusal(run("align_horizontal_center_button")) != nil)
+}
+
 /// The two Artboard Options dialog scripts (admitted from the proposed
 /// directory in row 284) replay to their outcome. Rust's
 /// `the_artboard_options_dialog_scripts_replay_to_their_outcome` pins the same

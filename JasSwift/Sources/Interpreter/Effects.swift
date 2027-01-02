@@ -3186,7 +3186,8 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
         guard let b = elementBoxOnPage(doc, es.path, resolver, leaf) else { continue }
         elements.append((es.path, plainRect(b)))
     }
-    if elements.count < 2 { return }
+    // The artboard is a reference for one alone too; Distribute asks for its three itself.
+    if elements.count < (input.alignTo == "artboard" ? 1 : 2) { return }
     let boundsFn: AlignBoundsFn = alignGeometricBounds
     let alignTo = input.alignTo
 

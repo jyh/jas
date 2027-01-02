@@ -215,7 +215,9 @@ def apply_align_to_document(
         if doc.get_element_opt(es.path) is not None:
             box = _element_evaluated_bbox(doc, es.path, leaf, resolver_box)
             elements.append((es.path, Rect(*box)))
-    if len(elements) < 2:
+    # The artboard is a reference for one alone too; Distribute asks for its
+    # three itself.
+    if len(elements) < (1 if inp.align_to == "artboard" else 2):
         return None
 
     def bounds_fn(e):

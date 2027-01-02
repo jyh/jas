@@ -13,7 +13,7 @@ mode on plain rects) does not reach:
     designated key.
 (d) Use Preview Bounds counts the stroke.
 (e) A symbol instance aligns by its resolved drawn edge (RESOLVEDALIGN).
-(f) One selected element in Artboard mode does not move.
+(f) One selected element aligns to the artboard, and is not distributed.
 (g) Every Align panel button's own effect key is one of the fourteen hosted by
     ``workspace_interpreter.align_law``.
 (h) Shared ``test_fixtures/align_input/align_input.json`` corpus (20 cases).
@@ -274,21 +274,19 @@ def test_align_right_moves_a_symbol_instance_by_its_drawn_edge():
     assert moved_anchor.y == 100.0
 
 
-# (f) One selected element in Artboard mode does not move.
-def test_one_selected_element_in_artboard_mode_does_not_move():
-    # In Selection mode a single element's reference is its own box, so it
-    # already sits at its own edge even without the fewer-than-two guard.
-    # Artboard mode puts the reference at x=0 while the lone element sits at
-    # x=30, so dropping the guard moves it to 0.
+# (f) One selected element aligns to the artboard, and is not distributed.
+def test_one_selected_element_aligns_to_the_artboard_and_is_not_distributed():
     store = _store_with(
         [_rect(10.0, 0.0, 10.0, 10.0), _rect(30.0, 0.0, 10.0, 10.0)],
         [1],
         artboards=[_artboard("aaa", 0.0, 0.0, 100.0, 100.0)],
         align_panel={"align_to": "artboard"},
     )
-    _dispatch_align(store, "align_left")
+    _dispatch_align(store, "distribute_left")
     assert _xs(store) == [10.0, 30.0]
     assert not store._held_model().can_undo
+    _dispatch_align(store, "align_horizontal_center")
+    assert _xs(store) == [10.0, 45.0]
 
 
 # (g) Every Align panel button's own effect key is one of the fourteen.
