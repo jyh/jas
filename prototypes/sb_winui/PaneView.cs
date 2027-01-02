@@ -485,6 +485,7 @@ public sealed partial class MainWindow
             }
             _paneControls.Clear();
             _paneMakes.Clear();
+            _optionLists.Clear();
             _paneSurfaces.Clear();
             _quiet.Clear();
             _quietRow = null;
@@ -972,7 +973,11 @@ public sealed partial class MainWindow
                 el.Height = leaf.H;
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(el, leaf.X);
                 Microsoft.UI.Xaml.Controls.Canvas.SetTop(el, leaf.Y);
+                if (el is TextBox && leaf.Options is { Items.Count: > 0 } common) { el.Width = FieldWire.Without(leaf.W, OptionListWidth); }
+                else { common = null; }
                 Put(el);
+                if (common is not null) { Put(BuildOptionList(leaf, common)); }
+                if (leaf.Shown("corner") == "true") { Put(Corner(leaf)); }
                 _paneControls[leaf.Path] = el;
                 _paneMakes[leaf.Path] = leaf.Make;
             }
@@ -1751,6 +1756,38 @@ public sealed partial class MainWindow
             }
         }
 
+        /// <summary>
+        /// A swatch as <see cref="FieldWire.FaceOf"/> has it: a colour, white with the
+        /// red diagonal for none, a dashed edge for a slot with nothing in it, and the
+        /// stroke's as a ring around nothing. Selected, it has the accent's outline.
+        /// </summary>
+        private void PaintSwatch(SwatchTile swatch, PaneLeaf leaf)
+        {
+            var face = FieldWire.FaceOf(leaf.Shown("face") ?? leaf.Value("bind.color"), leaf.Shown("hollow") == "true");
+            var paint = SwatchBrush(face.Colour);
+            swatch.Background = face.Ring > 0 ? _paneClearFill : paint;
+            ApplyTileOutline(swatch, leaf.Selected);
+            if (face.Ring > 0) { (swatch.BorderThickness, swatch.BorderBrush) = (new Thickness(face.Ring), paint); }
+            swatch.Children.Clear();
+            if (face.Crossed)
+            {
+                var inside = FieldWire.Without(leaf.W, 2 * swatch.BorderThickness.Left);
+                swatch.Children.Add(new Microsoft.UI.Xaml.Shapes.Line
+                {
+                    X1 = 0, Y1 = inside, X2 = inside, Y2 = 0, StrokeThickness = inside * 0.08, IsHitTestVisible = false,
+                    Stroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Red),
+                });
+            }
+            if (face.Dashed && leaf.Selected != true)
+            {
+                swatch.BorderThickness = new Thickness(0);
+                swatch.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Stroke = _paneMutedBrush, StrokeThickness = 1, StrokeDashArray = new() { 3, 3 }, IsHitTestVisible = false,
+                });
+            }
+        }
+
         /// <summary>The fill for a swatch: its colour, or TRANSPARENT when the core
         /// sent none (an empty slot), never black -- see PanelWire.SwatchColor.</summary>
         private static Microsoft.UI.Xaml.Media.SolidColorBrush SwatchBrush(string? hex) =>
@@ -1895,6 +1932,50 @@ public sealed partial class MainWindow
                 _paneIconsText++;
             }
             return btn;
+        }
+
+        /// <summary>The list of common values at the right end of a number or length field.</summary>
+        private const double OptionListWidth = 14;
+        private readonly Dictionary<string, Button> _optionLists = new();
+
+        /// <summary>
+        /// The field's `options`, beside it: a pick is the value committed as if it
+        /// had been typed (WIDGET_EVENTS.md, "Options").
+        /// </summary>
+        private Button BuildOptionList(PaneLeaf leaf, PaneOptions options)
+        {
+            var list = new Button
+            {
+                Width = OptionListWidth, Height = leaf.H, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
+                BorderThickness = new Thickness(0), Background = _paneClearFill,
+                Content = new TextBlock { Text = "\u25BE", FontSize = 9, Foreground = _paneInkBrush },
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, leaf.Literal("summary") ?? leaf.Id);
+            if (leaf.Id.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(list, leaf.Id + "_list"); }
+            var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+            foreach (var row in options.Rows)
+            {
+                if (row.Separator) { menu.Items.Add(new MenuFlyoutSeparator()); continue; }
+                var item = new MenuFlyoutItem { Text = row.Label, IsEnabled = !row.Off };
+                item.Click += (_, _) => SendPane(leaf.Id, "commit", row.Value, leaf.Path);
+                menu.Items.Add(item);
+            }
+            list.Click += (_, _) => menu.ShowAt(list);
+            Microsoft.UI.Xaml.Controls.Canvas.SetLeft(list, leaf.X + FieldWire.Without(leaf.W, OptionListWidth));
+            Microsoft.UI.Xaml.Controls.Canvas.SetTop(list, leaf.Y);
+            _optionLists[leaf.Path] = list;
+            return list;
+        }
+
+        /// <summary>The small triangle of a button that stands for several tools (TOOLS.md).</summary>
+        private Microsoft.UI.Xaml.Shapes.Polygon Corner(PaneLeaf leaf)
+        {
+            const double Side = 5;
+            var corner = new Microsoft.UI.Xaml.Shapes.Polygon { Points = { new(Side, 0), new(Side, Side), new(0, Side) }, Fill = _paneInkBrush, IsHitTestVisible = false };
+            HideFromReaders(corner);
+            Microsoft.UI.Xaml.Controls.Canvas.SetLeft(corner, leaf.X + leaf.W - Side);
+            Microsoft.UI.Xaml.Controls.Canvas.SetTop(corner, leaf.Y + leaf.H - Side);
+            return corner;
         }
 
         /// <summary>The open list's ticks are the newest plan's, not WinUI's guess at a click.</summary>
@@ -2264,13 +2345,13 @@ public sealed partial class MainWindow
             var off = leaf.Value("bind.disabled") == "true";
             var on = leaf.Value("bind.checked") == "true";
             var typing = false;
+            var pale = FieldWire.Pale(leaf.Type, off);
 
             switch (el)
             {
                 case SwatchTile swatch when leaf.Type == "color_swatch":
-                    swatch.Background = SwatchBrush(leaf.Value("bind.color"));
+                    PaintSwatch(swatch, leaf);
                     swatch.SetDead(PanelWire.SwatchIsDead(leaf.Value("bind.disabled")));
-                    ApplyTileOutline(swatch, leaf.Selected);
                     break;
 
                 case GradientSliderSurface slider when leaf.Type == "gradient_slider":
@@ -2313,7 +2394,7 @@ public sealed partial class MainWindow
                             leaf.Literal("summary"), leaf.Id);
                     }
                     btn.IsEnabled = !off;
-                    if (leaf.Value("bind.quiet") is { } quiet) { Quieten(btn, leaf.Path, quiet == "true"); }
+                    if (leaf.Value("bind.quiet") is { } quiet) { Quieten(btn, leaf.Path, quiet == "true"); } else { btn.Opacity = pale; }
                     if (on)
                     {
                         btn.Background = _paneCheckedFill;
@@ -2355,6 +2436,7 @@ public sealed partial class MainWindow
                     if (!typing) { ShowInBox(box, value); }
                     off = off || !PanelWire.Addressable(leaf.Id, leaf.Path);
                     box.IsEnabled = !off;
+                    if (_optionLists.TryGetValue(leaf.Path, out var common)) { (common.IsEnabled, common.Visibility) = (!off, el.Visibility); }
                     break;
 
                 // W-b: the CORE says which item is the bound value (`selected`);
@@ -2391,6 +2473,7 @@ public sealed partial class MainWindow
                     }
                     off = off || leaf.Id.Length == 0;
                     combo.IsEnabled = !off;
+                    combo.Opacity = pale;
                     break;
                 }
 
@@ -2419,6 +2502,7 @@ public sealed partial class MainWindow
                     radio.Tag = on;
                     radio.IsChecked = on;
                     radio.IsEnabled = !off;
+                    radio.Opacity = pale;
                     break;
 
                 case IconGroupRow iconGroup:
@@ -2476,6 +2560,7 @@ public sealed partial class MainWindow
                     toggle.Tag = on;
                     toggle.IsChecked = on;
                     toggle.IsEnabled = !off;
+                    toggle.Opacity = pale;
                     break;
             }
             return (off ? 1 : 0, on ? 1 : 0, shown ? 0 : 1, typing ? 1 : 0);
@@ -3168,7 +3253,10 @@ public sealed partial class MainWindow
                 // AutomationId, so a UI Automation driver chooses by the value a
                 // script names, never by the label a person reads. An editable
                 // combo keeps text items: its box shows the item's text.
-                var item = new ComboBoxItem { Content = PanelWire.ChoiceText(row) };
+                var item = new ComboBoxItem { Content = PanelWire.ChoiceText(row), IsEnabled = !row.Off };
+                // A divider is the edge of the entry under it: an item of its own
+                // would be one that a person can pick.
+                if (row.Divided) { (item.BorderThickness, item.BorderBrush, item.CornerRadius) = (new Thickness(0, 1, 0, 0), _paneMutedBrush, new CornerRadius(0)); }
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, row.Value);
                 combo.Items.Add(item);
             }

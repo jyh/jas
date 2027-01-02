@@ -90,7 +90,8 @@ internal static class CursorArt
                 var (a, b) = (s.Points[i], s.Points[(i + 1) % s.Points.Length]);
                 var (dx, dy) = (b.X - a.X, b.Y - a.Y);
                 var long2 = dx * dx + dy * dy;
-                var t = long2 == 0 ? 0 : Math.Clamp(((x - a.X) * dx + (y - a.Y) * dy) / long2, 0, 1);
+                var along = (x - a.X) * dx + (y - a.Y) * dy;
+                var t = along <= 0 ? 0 : along >= long2 ? 1 : along / long2;
                 var (ex, ey) = (x - a.X - t * dx, y - a.Y - t * dy);
                 close |= ex * ex + ey * ey <= s.Width * s.Width / 4;
                 if (a.Y > y != b.Y > y && x < a.X + (y - a.Y) / dy * dx) { inside = !inside; }

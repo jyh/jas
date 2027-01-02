@@ -1076,15 +1076,15 @@ static class Program
         // The DISMISSING PRESS (#783's second door): a press outside a flyout
         // closes it and does NOTHING else, so neither the press nor its release
         // reaches what lies beneath. The smoke dismisses on the press and stays up,
-        // clear, until that press's release; a modal dialog's smoke only swallows.
+        // clear, until that press's release.
         static string OP(params string[] steps)
         {
             var g = new OutsidePress();
             static string Opened(OutsidePress gate) { gate.Opened(); return "open"; }
+            static string Pressed(OutsidePress gate) { gate.Pressed(); return "dismiss"; }
             return string.Join(",", steps.Select(s => s switch
             {
-                "press" => g.Pressed(modal: false) ? "dismiss" : "swallow",
-                "press:modal" => g.Pressed(modal: true) ? "dismiss" : "swallow",
+                "press" => Pressed(g),
                 "closed" => g.HideOnClose() ? "hide" : "wait",
                 "release" => g.Released() ? "go" : "-",
                 "opened" => Opened(g),
@@ -1093,7 +1093,6 @@ static class Program
         }
         Eq("outside press: dismiss on the press, hold the smoke to the release", "dismiss,wait,go", OP("press", "closed", "release"));
         Eq("outside press: a release before the close arrives, then the close hides", "dismiss,-,hide", OP("press", "release", "closed"));
-        Eq("outside press: a modal dialog's smoke only swallows", "swallow,-", OP("press:modal", "release"));
         Eq("outside press: a close with no press held hides at once", "hide", OP("closed"));
         Eq("outside press: a refused dismiss leaves the dialog open; the next press is held afresh",
             "dismiss,-,dismiss,wait,go", OP("press", "release", "press", "closed", "release"));
@@ -2628,6 +2627,19 @@ static class Program
                 typing.Owed, new Func<bool>(() => { typing.Last = "12 pt"; return typing.Sends("12 pt"); })()));
         Eq("opacity: the core's number, and full for what is none", "0.5|1|0|1|1|1",
             string.Join("|", new[] { "0.5", "1", "0", null, "x", "7" }.Select(o => PanelWire.ContractNumber(FieldWire.Opacity(o)))));
+        Eq("swatches: a colour, none, a slot with nothing in it, and the stroke's ring", "#102030,0,,|#ffffff,0,crossed,|empty,0,,dashed|#102030,6,,|#ffffff,6,crossed,",
+            string.Join("|", new[] { ("#102030", false), ("none", false), ("empty", false), ("#102030", true), ("none", true) }
+                .Select(c => FieldWire.FaceOf(c.Item1, c.Item2)).Select(f => $"{f.Colour},{f.Ring},{(f.Crossed ? "crossed" : "")},{(f.Dashed ? "dashed" : "")}")));
+        Eq("fields: what cannot be used is pale, by its kind", "0.35|0.35|0.4|0.4|1|1",
+            string.Join("|", new[] { "button", "icon_button", "checkbox", "radio", "slider" }.Select(k => FieldWire.Pale(k, true)).Append(FieldWire.Pale("button", false)).Select(PanelWire.ContractNumber)));
+        Eq("options: one that is off, and the row under a divider", "a|b,divided|c,off",
+            string.Join("|", PanelWire.ReadOptions("""[{"kind":"option","value":"a","label":"A"},{"kind":"separator"},{"kind":"option","value":"b","label":"B"},{"kind":"option","value":"c","label":"C","disabled":true}]""")!
+                .Items.Select(o => o.Value + (o.Divided ? ",divided" : "") + (o.Off ? ",off" : ""))));
+        Eq("keys: a list, a slider and a radio keep all without Ctrl, a button Enter and the space bar", "chooser:13,32,65|button:13,32|other:|chooser+ctrl:",
+            string.Join("|", new[] { ("chooser", KeyWire.Focused.Chooser, false), ("button", KeyWire.Focused.Button, false), ("other", KeyWire.Focused.Other, false), ("chooser+ctrl", KeyWire.Focused.Chooser, true) }
+                .Select(c => c.Item1 + ":" + string.Join(",", new[] { 13, 32, 65 }.Where(k => KeyWire.KeptBy(c.Item2, k, c.Item3))))));
+        Eq("dialog: the title bar says the title, else the summary", "New Brush|Brush Options",
+            string.Join("|", new[] { "\"title\":\"New Brush\",", "" }.Select(t => DialogWire.Read("{\"open\":true," + t + "\"id\":\"brush_options\",\"summary\":\"Brush Options\",\"plan\":{}}")!.Title)));
         Eq("rows: a control stands in the row that its path begins with", "[3,0]|[3]|[]", string.Join("|", FieldWire.RowOf("[3,0,1]"), FieldWire.RowOf("[3,0]"), FieldWire.RowOf("[3]")));
         Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",
             """{"op":"clamp_floating_docks","viewport_w":1024.5,"viewport_h":600}""", LayoutWire.ClampFloatingDocks(1024.5, 600));

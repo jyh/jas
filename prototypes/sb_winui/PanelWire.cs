@@ -632,12 +632,14 @@ internal static class PanelWire
             if (root.ValueKind != System.Text.Json.JsonValueKind.Array) { return null; }
             var rows = new List<PaneOption>();
             var refused = 0;
+            var divided = false;
             foreach (var row in root.EnumerateArray())
             {
                 var kind = Str(row, "kind");
                 if (kind == "separator")
                 {
                     rows.Add(new PaneOption(true, "", "", null, false));
+                    divided = true;
                     continue;
                 }
                 if (kind != "option" || Str(row, "value") is not { } value || Str(row, "label") is not { } label)
@@ -647,7 +649,9 @@ internal static class PanelWire
                 }
                 var selected = row.TryGetProperty("selected", out var sel)
                                && sel.ValueKind == System.Text.Json.JsonValueKind.True;
-                rows.Add(new PaneOption(false, value, label, Str(row, "glyph"), selected, Str(row, "icon")));
+                var off = row.TryGetProperty("disabled", out var no) && no.ValueKind == System.Text.Json.JsonValueKind.True;
+                rows.Add(new PaneOption(false, value, label, Str(row, "glyph"), selected, Str(row, "icon"), off, divided));
+                divided = false;
             }
             return new PaneOptions(rows, refused);
         }
@@ -657,7 +661,7 @@ internal static class PanelWire
         }
     }
 
-    private static string? Str(System.Text.Json.JsonElement row, string key) =>
+    internal static string? Str(System.Text.Json.JsonElement row, string key) =>
         row.ValueKind == System.Text.Json.JsonValueKind.Object
         && row.TryGetProperty(key, out var v)
         && v.ValueKind == System.Text.Json.JsonValueKind.String
@@ -1758,7 +1762,8 @@ internal sealed record SliderTrack(double Min, double Max, double? Step);
 /// W-b: one row of a plan entry's `options` channel. A separator carries no
 /// value and is never offered; see <see cref="PanelWire.ReadOptions"/>.
 /// </summary>
-internal sealed record PaneOption(bool Separator, string Value, string Label, string? Glyph, bool Selected, string? Icon = null);
+internal sealed record PaneOption(bool Separator, string Value, string Label, string? Glyph, bool Selected, string? Icon = null,
+                                  bool Off = false, bool Divided = false);
 
 /// <summary>
 /// W-b: a leaf's options as the core sent them, and how many rows this shell
@@ -1770,8 +1775,8 @@ internal sealed record PaneOptions(List<PaneOption> Rows, int Refused)
     /// <summary>
     /// The rows a list control holds: the VALUES, in order, separators dropped.
     /// ⛔ A ComboBox item is selectable, so a divider placed among the items
-    /// would be a value a person can pick. The grouping is lost, knowingly;
-    /// what is never lost is the difference between a divider and a value.
+    /// would be a value a person can pick. The row after one is `Divided`, and a
+    /// list draws the line as that row's upper edge.
     /// </summary>
     internal List<PaneOption> Items => Rows.Where(r => !r.Separator).ToList();
 
@@ -2183,7 +2188,7 @@ internal static class PanelMenuWire
 /// shell draws only the TOP one, whose plan this is.
 /// </summary>
 internal sealed record DialogReading(bool Open, string Id, string Summary, bool Modal, int Depth, string? PlanJson,
-                                     long? Width = null);
+                                     long? Width = null, string Title = "");
 
 /// <summary>
 /// S2, the dialog door's shell half: the two replies the overlay host reads.
@@ -2232,7 +2237,10 @@ internal static class DialogWire
             // engine), or anything but a positive integer is "none declared".
             long? width = root.TryGetProperty("width", out var w) && w.ValueKind == System.Text.Json.JsonValueKind.Number
                           && w.TryGetInt64(out var wv) && wv > 0 ? wv : null;
-            return new DialogReading(true, name, summary, modal, depth, plan.GetRawText(), width);
+            // What the title bar says: the dialog's `title`, which the engine works
+            // out, or its summary.
+            var title = PanelWire.Str(root, "title") is { Length: > 0 } said ? said : summary;
+            return new DialogReading(true, name, summary, modal, depth, plan.GetRawText(), width, title);
         }
         catch (System.Text.Json.JsonException)
         {
@@ -2305,13 +2313,11 @@ internal sealed class OutsidePress
     private bool _held;
     private bool _closed;
 
-    /// <summary>A press on the smoke; true when it should dismiss the dialog.</summary>
-    internal bool Pressed(bool modal)
+    /// <summary>A press on the smoke, which dismisses what is open.</summary>
+    internal void Pressed()
     {
-        if (modal) { return false; }
         _held = true;
         _closed = false;
-        return true;
     }
 
     /// <summary>The engine closed the dialog; true when the layer goes now,
@@ -2354,6 +2360,17 @@ internal sealed class OutsidePress
 /// </summary>
 internal static class KeyWire
 {
+    /// <summary>
+    /// Whether the control with the focus keeps a key for itself (APP.md, "Who gets
+    /// a key"): a list, a slider and a radio button every key without Ctrl, a
+    /// button only Enter and the space bar. `key` is the virtual key or the
+    /// character, which are one and the same for these two.
+    /// </summary>
+    internal static bool KeptBy(Focused focused, int key, bool ctrl) =>
+        !ctrl && (focused == Focused.Chooser || (focused == Focused.Button && key is 0x0D or 0x20));
+
+    internal enum Focused { Other, Button, Chooser }
+
     /// <summary>The request for a key named <paramref name="name"/> (`Delete`,
     /// `Backspace`, `Enter`, `Escape`, or one character), or null for no name.
     /// Every flag is written; `ctrl` is the command modifier. jas §644/#753: a

@@ -706,7 +706,9 @@
         }
       },
       {
-        "display": {},
+        "display": {
+          "face": "#transparent"
+        },
         "events": [
           "click"
         ],
