@@ -134,6 +134,7 @@ pub(crate) const KEYBOARD_HOME_JS: &str = r##"
     var pressed = 'input[type=range], input[type=checkbox], input[type=radio]', el = e.target;
     if (document.documentElement.getAttribute('data-input-modality') !== 'mouse') return;
     // A click on a list opens it; a click on a slider may change nothing.
+    if (!(el instanceof Element)) return;
     if (!el.matches(e.type === 'click' ? pressed : 'select, ' + pressed)) return;
     if (!el.closest('[role=dialog]')) el.blur();
   }

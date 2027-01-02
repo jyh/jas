@@ -3977,7 +3977,8 @@ private struct SliderView: View {
             get: { moved ?? value },
             set: { newValue in
                 let v = step > 0 ? snap(newValue) : newValue
-                moved = v
+                // Told at each move, the app's own value follows, held or not.
+                if held || onChange == nil { moved = v }
                 onChange?(v)
             }
         )
