@@ -107,18 +107,18 @@ import Testing
         #expect(m.document.documentSetup.bleedTop == 7.0, "OK commits bleed_top into the document")
     }
 
-    /// Row 871: File > Print opens in the model's store so typing Copies = 3
+    /// Row 871: File > Print opens in the model's store so typing Placement X = 3
     /// keeps both 3 and the Range menu ("all"), and Done writes it to the document.
-    @Test func printDialogOpenedFromHostKeepsTypedCopiesAndRangeMenu() throws {
+    @Test func printDialogOpenedFromHostKeepsATypedFieldAndRangeMenu() throws {
         let m = Model(document: Document())
         let opened = try #require(DialogWidgetActions.openFromHost("print", params: [:], model: m))
         #expect(opened.id == "print")
         #expect(m.stateStore.getDialogId() == "print")
         #expect(opened.state["artboard_range_mode"] as? String == "all")
 
-        DialogWidgetActions.write("copies", 3, store: m.stateStore)
+        DialogWidgetActions.write("placement_x", 3, store: m.stateStore)
         let storeState = m.stateStore.getDialogState()
-        #expect((storeState["copies"] as? NSNumber)?.intValue == 3, "typed copies stays 3")
+        #expect((storeState["placement_x"] as? NSNumber)?.intValue == 3, "the typed placement stays 3")
         #expect(storeState["artboard_range_mode"] as? String == "all",
                 "Range menu keeps 'all' instead of going empty")
 
@@ -133,7 +133,7 @@ import Testing
         let after = DialogWidgetActions.press("print_dialog_done", params: resolved, ds, model: m)
         #expect(after == nil, "Done closes Print")
         #expect(m.stateStore.getDialogId() == nil)
-        #expect(m.document.printPreferences.copies == 3, "Done commits copies into the document")
+        #expect(m.document.printPreferences.placementX == 3, "Done commits it into the document")
     }
 
     /// Row 871: the toolbar's Color Picker opens in the model's store for both

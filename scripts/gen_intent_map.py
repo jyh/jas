@@ -138,10 +138,6 @@ VERB_TABLE = {
         "journals": "always", "op": "set_document_setup_field",
         "evidence": ["effects.rs `(\"doc.set_document_setup_field\", \"set_document_setup_field\")`", "op_apply.rs `v if PRINT_CONFIG_VERBS.contains(&v) =>`"],
     },
-    "doc.set_advanced_field": {
-        "journals": "always", "op": "set_advanced_field",
-        "evidence": ["effects.rs `(\"doc.set_advanced_field\", \"set_advanced_field\")`", "op_apply.rs `v if PRINT_CONFIG_VERBS.contains(&v) =>`"],
-    },
     "doc.move_artboards_up": {
         "journals": "always", "op": "move_artboards_up",
         "evidence": ["artboard_effects.rs `\"doc.move_artboards_up\" | \"doc.move_artboards_down\" =>`", "op_apply.rs `\"move_artboards_up\" =>`"],

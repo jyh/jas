@@ -698,6 +698,7 @@ falls back knowingly instead of showing a raw template.
 | `image` | Static image | `src` |
 | `tree_view` | Recursive data-driven tree with drag-and-drop | `bind.source`, `foreach` + `do` (or `row_template`), `context_menu`, `keyboard` |
 | `element_preview` | Rasterized thumbnail of a document element | `bind.element_id` |
+| `page_preview` | Picture of one sheet of the print job that a dialog's fields make, with ‹ `1 of 3` › under it | `bind.value`: the field with the sheet's number, from 1; `job`: the action whose `doc.set_*_field` effects say which field is which print setting; `style.width`, `style.height`: the picture's place |
 
 Any string not in this table is treated as an **opaque custom widget** —
 rendered as a labeled rectangle in wireframe mode.

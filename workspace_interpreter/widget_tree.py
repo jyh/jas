@@ -50,7 +50,7 @@ CANONICAL_WIDGET_KINDS = frozenset({
     "color_swatch", "color_gradient", "color_hue_bar", "color_bar",
     "radio_group", "radio", "gradient_tile", "gradient_slider",
     "separator", "spacer", "disclosure", "panel",
-    "tree_view", "element_preview", "tabs",
+    "tree_view", "element_preview", "tabs", "page_preview",
     "icon_button_group", "reference_point_widget",
     "brush_preview",
     "placeholder",

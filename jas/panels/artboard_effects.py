@@ -226,7 +226,6 @@ def build_artboard_handlers(model) -> dict:
     doc_set_graphics_field = _make_print_config_handler("set_graphics_field")
     doc_set_color_management_field = _make_print_config_handler(
         "set_color_management_field")
-    doc_set_advanced_field = _make_print_config_handler("set_advanced_field")
 
     # PRINT.md §1B
     def geometry_export_pdf(_spec, _call_ctx, _store):
@@ -260,7 +259,6 @@ def build_artboard_handlers(model) -> dict:
         "doc.set_output_ink_field": doc_set_output_ink_field,
         "doc.set_graphics_field": doc_set_graphics_field,
         "doc.set_color_management_field": doc_set_color_management_field,
-        "doc.set_advanced_field": doc_set_advanced_field,
         "doc.move_artboards_up": doc_move_artboards_up,
         "doc.move_artboards_down": doc_move_artboards_down,
         "geometry.export_pdf": geometry_export_pdf,

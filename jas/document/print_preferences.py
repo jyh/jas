@@ -46,6 +46,8 @@ class ScalingMode(Enum):
     DO_NOT_SCALE = "do_not_scale"
     FIT_TO_PAGE = "fit_to_page"
     CUSTOM = "custom"
+    # The page `custom_scale` as large, on several sheets.
+    TILE = "tile"
 
 
 class PrinterMarkType(Enum):
@@ -293,8 +295,7 @@ class PrintPreferences:
     placement_y: float = 0.0
     scaling_mode: ScalingMode = ScalingMode.DO_NOT_SCALE
     custom_scale: float = 100.0
-    # Reserved for Phase 7 tiling. Stored now so the on-disk shape is
-    # stable across phases.
+    # The strip that neighbouring sheets repeat under TILE.
     tile_overlap_h: float = 0.0
     tile_overlap_v: float = 0.0
     tile_range: str = ""

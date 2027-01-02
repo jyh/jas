@@ -170,6 +170,7 @@ A name that has no value is null for every expression, so a widget may be disabl
 | `tabs` | the names under each other at the left, and at their right the page whose id is bound; the first page if none is | taken as soon as the button goes down; other pages are not in the DOM |
 | `placeholder` | with `preview` one of the two pictures of the Opacity panel, 40 px high | outlined while `bind.checked` holds |
 | `brush_preview`, `element_preview` | the sample of a brush, the picture of an element: CANVAS.md, *Thumbnails* | |
+| `page_preview` | the picture of a printed page with its two buttons: ARTBOARDS_PRINT.md, *The Print dialog* | `style` says the picture's place, `job` the action whose field writes the picture shows before they are made |
 | `tree_view` | the rows of LAYERS.md | |
 | `separator`, `spacer` | a line across, or upright with `orientation: vertical`; empty room that takes what is left, or just `style.width` where that is given | |
 | a kind not named here | a box with its `summary` in square brackets, `[Layers]` | |

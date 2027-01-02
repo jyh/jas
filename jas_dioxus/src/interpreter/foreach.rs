@@ -197,7 +197,7 @@ pub fn ax_label(node: &Value, ctx: &Value) -> Option<String> {
 pub const LEAF_NAME_KINDS: &[(&str, bool)] = &[
     ("number_input", true), ("length_input", true), ("text_input", true), ("select", true),
     ("icon_select", true), ("combo_box", true), ("dropdown", true), ("slider", true),
-    ("color_swatch", true), ("placeholder", true), ("element_preview", false), ("brush_preview", true),
+    ("color_swatch", true), ("placeholder", true), ("element_preview", false), ("brush_preview", true), ("page_preview", true),
     ("color_bar", true), ("color_hue_bar", true), ("color_gradient", true), ("gradient_slider", true),
     ("gradient_tile", true), ("text", false), ("button", false), ("icon_button", true),
     ("toggle", true), ("checkbox", true), ("radio", true), ("radio_group", true),
