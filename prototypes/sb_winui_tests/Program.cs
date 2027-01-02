@@ -1475,11 +1475,11 @@ static class Program
         // The submenus whose rows the engine gives: drawn as they come, and a
         // chosen one goes back by its number, the separators counted.
         {
-            const string rows = """{"menu_workspace":[{"kind":"item","label":"Mine","checked":true,"enabled":true},{"kind":"separator"},{"kind":"item","label":"Revert to Saved","checked":null,"enabled":false}]}""";
+            const string menuRows = """{"menu_workspace":[{"kind":"item","label":"Mine","checked":true,"enabled":true},{"kind":"separator"},{"kind":"item","label":"Revert to Saved","checked":null,"enabled":false}]}""";
             Eq("menu rows: labels, marks and what can be chosen", "0:Mine:True:True|1:-::False|2:Revert to Saved::False",
-                string.Join("|", MenuWire.Rows(rows, "menu_workspace")!.Select(r => $"{r.Row}:{r.Label ?? "-"}:{r.Checked}:{r.Enabled}")));
+                string.Join("|", MenuWire.Rows(menuRows, "menu_workspace")!.Select(r => $"{r.Row}:{r.Label ?? "-"}:{r.Checked}:{r.Enabled}")));
             Eq("menu rows: a submenu with none, and no answer", "none|none",
-                (MenuWire.Rows(rows, "menu_appearance") is null ? "none" : "some") + "|" + (MenuWire.Rows("", "menu_workspace") is null ? "none" : "some"));
+                (MenuWire.Rows(menuRows, "menu_appearance") is null ? "none" : "some") + "|" + (MenuWire.Rows("", "menu_workspace") is null ? "none" : "some"));
             Eq("menu request: an item, and a row", """{"menu_item":"menu_tile"}|{"menu_item":"menu_workspace","row":2}""",
                 MenuWire.Request("menu_tile", null) + "|" + MenuWire.Request("menu_workspace", 2));
         }
