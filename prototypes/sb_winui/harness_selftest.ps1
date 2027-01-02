@@ -4093,6 +4093,14 @@ Test-Case 'box: every reason is named, in a fixed order' {
 # see, but consent.exe runs in the session it prompts, so it is read there.
 Test-Case 'box: a LogonUI in another session (an RDP login screen) is not the console''s lock' { Get-SbBoxReadiness (New-SbBoxSnap -LogonUISessions @(2)) } 'READY'
 Test-Case 'box: a LogonUI in the console session is locked' { Get-SbBoxReadiness (New-SbBoxSnap -LogonUISessions @(2, 1)) } 'NOT RUN(box: locked: LogonUI is running)'
+# The screen saver, which took every press of the nightly from 2026-12-26 on.
+. (Join-Path $PSScriptRoot 'screen_saver.ps1')
+Test-Case 'saver: none up, nothing to do, whatever it would ask' { "$(Get-SbSaverStep $false $false) $(Get-SbSaverStep $false $true)" } 'none none'
+Test-Case 'saver: one without a password is ended, one with it is a lock' { "$(Get-SbSaverStep $true $false) $(Get-SbSaverStep $true $true)" } 'end locked'
+Test-Case 'box: a screen saver that asks for a password is NOT RUN (locked)' {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=1', $boxTray, (Get-SbSaverRow $true $true))) } 'NOT RUN(box: locked: a screen saver that asks for a password is up)'
+Test-Case 'box: a screen saver without one is no reason, and no saver is none' {
+    "$(Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=1', $boxTray, (Get-SbSaverRow $true $false)))) $(Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=1', $boxTray, (Get-SbSaverRow $false $true))))" } 'READY READY'
 Test-Case 'box: a UAC prompt (consent.exe) in the console session is NOT RUN' { Get-SbBoxReadiness (New-SbBoxSnap -Consent @(1)) } 'NOT RUN(box: a UAC prompt is up: consent.exe)'
 Test-Case 'box: consent.exe in another session is not this console''s prompt' { Get-SbBoxReadiness (New-SbBoxSnap -Consent @(2)) } 'READY'
 

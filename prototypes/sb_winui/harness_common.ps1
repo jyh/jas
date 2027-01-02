@@ -4682,6 +4682,11 @@ function Get-SbBoxReadiness {
     # By session (jas's LOW 1 on #825): a LogonUI in another session, an RDP
     # login screen, is not the console's lock.
     if (@($Snapshot.LogonUISessions) -contains $console) { $why.Add('locked: LogonUI is running') }
+    # A screen saver that asks for a password is a lock too. One that does not is
+    # no reason: the hand ends it before it presses (screen_saver.ps1).
+    if (@(@($Snapshot.WindowRows) | Where-Object { "$_".TrimEnd() -ceq 'BOX SAVER running=yes asks=yes' }).Count -gt 0) {
+        $why.Add('locked: a screen saver that asks for a password is up')
+    }
     # A UAC prompt is drawn on the secure desktop, which the session-1 window
     # read cannot see (jas's LOW 2), but consent.exe runs in the session it
     # prompts, so it is read there.
