@@ -4,6 +4,7 @@ pub mod boolean_result;
 pub mod live;
 pub mod measure;
 pub mod normalize;
+pub mod outline_stroke;
 pub mod path_ops;
 pub mod pdf;
 pub mod font_file;

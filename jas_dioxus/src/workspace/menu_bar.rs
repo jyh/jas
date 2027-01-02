@@ -167,7 +167,7 @@ pub(crate) fn MenuBarView(
                 // The menu's model verbs, as the web keyboard runs them
                 // ([`run_model_verb`]): each runs its declared action.
                 "select_all" | "unlock_all" | "hide" | "show_all" | "lock"
-                | "group" | "ungroup" | "ungroup_all" | "simplify" | "make_instance" => {
+                | "group" | "ungroup" | "ungroup_all" | "simplify" | "outline_stroke" | "make_instance" => {
                     let action = cmd.to_string();
                     (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {
                         run_model_verb(&action, st);
@@ -797,6 +797,7 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
                 // `Document::active_layer_locked` — the very function the
                 // refusal reads — so the menu and the code cannot disagree.
                 "active_layer_locked": doc.active_layer_locked(),
+                "selection_has_stroke_to_outline": crate::document::controller::Controller::has_stroke_to_outline(doc),
             })
         }
         None => serde_json::json!({
@@ -809,6 +810,7 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
             // No document: paste is already disabled by `state.tab_count > 0`,
             // and "the active layer of no document" is not locked.
             "active_layer_locked": false,
+            "selection_has_stroke_to_outline": false,
         }),
     };
 
@@ -929,7 +931,7 @@ fn filename_stem(filename: &str) -> String {
 pub(crate) fn run_model_verb(cmd: &str, st: &mut AppState) -> bool {
     match cmd {
         "select_all" | "unlock_all" | "hide" | "show_all" | "lock" | "group" | "ungroup"
-        | "ungroup_all" | "simplify" | "make_instance" => {
+        | "ungroup_all" | "simplify" | "outline_stroke" | "make_instance" => {
             let action = if cmd == "hide" { "hide_selection" } else { cmd };
             let _ = crate::interpreter::renderer::dispatch_action(
                 action, &serde_json::Map::new(), st);
@@ -1116,6 +1118,20 @@ mod tests {
         assert!(run_model_verb("select_all", &mut st));
         assert!(run_model_verb("simplify", &mut st));
         assert!(!st.tabs[st.active_tab].model.can_undo());
+    }
+
+    /// Outline Stroke of the Object menu outlines what is drawn: a brushed stroke
+    /// too, by the brushes of the app's libraries. One step.
+    #[test]
+    fn outline_stroke_in_the_object_menu_knows_the_brushes() {
+        let mut st = state_on(r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1"><path d="M0,0 L80,0" fill="none" stroke="#ff0000" stroke-width="1" jas:stroke-brush="default_brushes/round_10pt"/></svg>"##);
+        assert!(run_model_verb("select_all", &mut st));
+        assert!(run_model_verb("outline_stroke", &mut st));
+        let model = &mut st.tabs[st.active_tab].model;
+        let (_, y, _, h) = model.document().layers[0].children().unwrap()[0].geometric_bounds();
+        assert!(y < -3.0 && h > 6.0, "as thick as the brush, not as the plain stroke: {y}, {h}");
+        model.undo();
+        assert!(!model.can_undo());
     }
 
     /// A text among the operands is left as it is and the notice says so; the
@@ -1356,6 +1372,28 @@ mod tests {
     fn filename_stem_empty_yields_untitled() {
         assert_eq!(filename_stem(""), "Untitled");
         assert_eq!(filename_stem("   "), "Untitled");
+    }
+
+    /// Every fact of the document that an item of `menubar.yaml` asks for is
+    /// built, with a document and without: one left out reads as null, and its
+    /// item is grey for ever.
+    #[test]
+    fn the_menu_builds_every_fact_its_items_ask_for() {
+        let bar = crate::interpreter::workspace::Workspace::load().unwrap().data()["menubar"].to_string();
+        let asked: std::collections::BTreeSet<&str> = bar.split("active_document.").skip(1)
+            .map(|s| s.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap()).collect();
+        assert!(asked.len() >= 7, "{asked:?}");
+        let mut st = AppState::new();
+        st.tabs.clear();
+        let without = build_menu_ctx(&st);
+        st.tabs.push(TabState::new());
+        st.active_tab = 0;
+        let with = build_menu_ctx(&st);
+        for fact in asked {
+            for ctx in [&without, &with] {
+                assert!(!ctx["active_document"][fact].is_null(), "active_document.{fact} is not built: {}", ctx["active_document"]);
+            }
+        }
     }
 
     #[test]

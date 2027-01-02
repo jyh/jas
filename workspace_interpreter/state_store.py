@@ -2243,6 +2243,8 @@ class StateStore:
         brush_facts["symbol_usage"] = self._symbol_usage()
         # What Redefine Symbol and Detach Instance can do with the selection.
         brush_facts.update(self._symbol_choices(canvas_sel))
+        # Whether Outline Stroke has something to do with it.
+        brush_facts["selection_has_stroke_to_outline"] = self._has_stroke_to_outline(canvas_sel)
         # The Layers tree's rows (STATUS-jas item 38 step 1).
         brush_facts["element_tree"] = _element_tree(self._document, canvas_sel)
         # Edit > Undo / Redo's gates (runtime_contexts.yaml): the held Model's
@@ -2760,6 +2762,16 @@ class StateStore:
             return none
         doc = test_json_to_document(raw)
         return {"redefinable_symbols": redefinable_symbols(doc), "selected_instances": len(selected_instances(doc))}
+
+    def _has_stroke_to_outline(self, canvas_sel) -> bool:
+        if self._document is None or not canvas_sel:
+            return False
+        import json
+        from document.controller import has_stroke_to_outline
+        from geometry.test_json import test_json_to_document
+        # The selection may be bare paths here.
+        held = {**self._document, "selection": [{"kind": "all", "path": list(p)} for p in canvas_sel]}
+        return has_stroke_to_outline(test_json_to_document(json.dumps(held)))
 
     def _canvas_selection_paths(self) -> list[tuple[int, ...]]:
         """Extract canvas selection from the document as a list of path

@@ -9,7 +9,7 @@ import Testing
 
 @Test func everyMenuModelVerbRunsItsYaml() {
     #expect(MenuActions.yamlVerbs == ["unlock_all", "hide_selection", "show_all", "lock", "select_all",
-                                      "group", "ungroup", "ungroup_all", "simplify", "make_instance", "promote_to_concept",
+                                      "group", "ungroup", "ungroup_all", "simplify", "outline_stroke", "make_instance", "promote_to_concept",
                                       "undo", "redo"])
 }
 
@@ -116,6 +116,19 @@ import Testing
     model.undo()
     #expect(kids()[0].name == nil, "the rename is one undo step")
     #expect(kids()[1].isLocked, "and only the rename")
+}
+
+/// Outline Stroke of the Object menu outlines what is drawn: a brushed stroke too,
+/// by the brushes of the app's libraries. One step. Rust
+/// `outline_stroke_in_the_object_menu_knows_the_brushes`.
+@Test func outlineStrokeInTheObjectMenuKnowsTheBrushes() throws {
+    let model = Model(document: svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\"><path d=\"M0,0 L80,0\" fill=\"none\" stroke=\"#ff0000\" stroke-width=\"1\" jas:stroke-brush=\"default_brushes/round_10pt\"/></svg>"))
+    LayersPanel.dispatchYamlAction("select_all", model: model)
+    LayersPanel.dispatchYamlAction("outline_stroke", model: model)
+    let b = try #require(model.document.layers[0].children.first).geometricBounds
+    #expect(b.y < -3 && b.height > 6, "as thick as the brush, not as the plain stroke: \(b)")
+    model.undo()
+    #expect(!model.canUndo)
 }
 
 /// Simplify in the Object menu: a polygon of many short sides comes back with

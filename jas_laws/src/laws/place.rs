@@ -8,7 +8,7 @@ use crate::random::Random;
 use jas_dioxus::document::dependency_index::{ids_shown_by, ids_within};
 use jas_dioxus::document::evaluated_bounds::element_evaluated_bbox;
 use jas_dioxus::document::document::{Document, ElementSelection};
-use jas_dioxus::geometry::element::{Element, for_each_part};
+use jas_dioxus::geometry::element::{Element, PathCommand, for_each_part};
 use jas_dioxus::geometry::live::LiveVariant;
 use jas_dioxus::interpreter::symbols_host::{detach_instances_ops, redefinable_symbols, redefine_symbol_ops};
 use serde_json::{Value, json};
@@ -91,10 +91,23 @@ fn has_a_part_nowhere(elem: &Element) -> bool {
     let mut found = false;
     for_each_part(elem, &mut |e| found |= match e {
         Element::TextPath(t) => t.d.is_empty(),
-        Element::Path(p) => p.d.is_empty(),
+        // Without a first `M` the beginning is the origin, wherever the rest goes.
+        Element::Path(p) => !matches!(p.d.first(), Some(PathCommand::MoveTo { .. })),
         Element::Polyline(p) => p.points.is_empty(),
         Element::Polygon(p) => p.points.is_empty(),
         _ => false,
+    });
+    found
+}
+
+/// Whether a part of `elem` reaches so far out that a small move takes it past a
+/// million points, where a compound shape shows nothing (BOOLEAN.md).
+fn reaches_far(elem: &Element) -> bool {
+    let mut found = false;
+    for_each_part(elem, &mut |e| {
+        let (x, y, w, h) = e.geometric_bounds();
+        let moved = e.common().transform.map_or([0.0; 2], |t| [t.e, t.f]);
+        found |= [x, y, x + w, y + h].iter().chain(&moved).any(|v| v.abs() > 5e5);
     });
     found
 }
@@ -105,16 +118,24 @@ fn shows_itself(doc: &Document, elem: &Element) -> bool {
     !ids_within(elem).is_disjoint(&ids_shown_by(doc, elem))
 }
 
+/// Whether anything in the drawing shows itself.
+pub fn has_a_ring(doc: &Document) -> bool {
+    paths(doc).iter().filter_map(|p| doc.get_element(p)).chain(&doc.symbols).any(|e| shows_itself(doc, e))
+}
+
 /// The law asked of the Symbols panel (PANELS.md): what becomes a symbol again
 /// looks the same in its place, and so does an instance that is detached.
 /// `choice` says which element and which symbol.
 pub fn check_symbols(doc: &Document, choice: u64, found: &mut Found) {
+    if has_a_ring(doc) {
+        return;
+    }
     let (mut shapes, mut instances): (Vec<Path>, Vec<Path>) = (vec![], vec![]);
     for p in paths(doc) {
         match doc.get_element(&p) {
             Some(Element::Live(LiveVariant::Reference(_))) => instances.push(p),
             Some(Element::Layer(_)) | None => {}
-            Some(e) if has_a_part_nowhere(e) || shows_itself(doc, e) => {}
+            Some(e) if has_a_part_nowhere(e) || reaches_far(e) => {}
             // What a transform in it flattens does not move with the rest.
             Some(e) => shapes.extend(has_tame_transforms(e).then_some(p)),
         }

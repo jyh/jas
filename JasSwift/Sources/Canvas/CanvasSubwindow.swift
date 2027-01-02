@@ -131,7 +131,7 @@ func brushDraws(_ libs: [String: Any], _ slug: String, overrides: String?) -> Bo
 }
 
 /// The brush `slug` (`<library>/<brush>`) names in `libs`.
-private func brush(_ slug: String, in libs: [String: Any]) -> [String: Any]? {
+func brush(_ slug: String, in libs: [String: Any]) -> [String: Any]? {
     guard let sep = slug.firstIndex(of: "/") else { return nil }
     let libId = String(slug[..<sep])
     let brushSlug = String(slug[slug.index(after: sep)...])

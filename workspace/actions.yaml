@@ -686,6 +686,19 @@ actions:
     effects:
       - snapshot
       - doc.op: { op: simplify, precision: 0.5 }
+  outline_stroke:
+    description: >
+      Object > Outline Stroke: the stroke of every selected element, and of
+      everything in a selected group, becomes a shape of its own, filled with
+      the stroke's colour or gradient. What has a fill too becomes a group of
+      the two. Texts and locked elements stay as they are. One undo step. See
+      specification/STROKES.md, Outline Stroke.
+    category: object
+    tier: 3
+    enabled_when: "active_document.selection_has_stroke_to_outline"
+    effects:
+      - snapshot
+      - doc.outline_stroke: {}
 
   # ── View ──────────────────────────────────────────────────
   zoom_in:

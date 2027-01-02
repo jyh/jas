@@ -75,7 +75,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 80 | Patterns as a fill; scaling them apart from the shape | none; both boxes in Scale Options are grey | SCALE_TOOL.md |
 | 81 | Making Scatter, Art, Pattern and Bristle brushes in the dialog, with a sample stroke | Calligraphic only, no sample | BRUSH_OPTIONS_DIALOG.md |
 | 82 | Brushes dragged into the panel and out of it | none | BRUSHES.md |
-| 83 | Outline Stroke, the stroke as a shape of its own | none | `DASH_ALIGN.md` at the root |
 | 84 | The Boolean operations Outline and Trap | none | BOOLEAN.md |
 | 85 | Effects that stay live, such as a shadow | none | BOOLEAN.md, SCALE_TOOL.md |
 | 86 | **Symbols:** a change to a part of one instance | an instance shows its master whole, in its own paint or the master's | `SYMBOLS.md` at the root |

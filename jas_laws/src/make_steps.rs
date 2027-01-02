@@ -57,6 +57,7 @@ const PLAIN_ACTIONS: &[&str] = &[
     "disable_opacity_mask",
     "unlink_opacity_mask",
     "swap_arrowheads",
+    "outline_stroke",
     "align_left",
     "align_horizontal_center",
     "align_right",
@@ -276,6 +277,7 @@ impl Maker {
             8 => json!({"op": "hide_selection"}),
             9..=11 => json!({"op": "group_selection"}),
             12..=14 => json!({"op": "ungroup_selection"}),
+            15 if self.random.chance(50) => crate::laws::outline::OP.clone(),
             15 => json!({"op": "simplify", "precision": self.random.of(&[0.5, 2.0])}),
             16 => json!({"op": "boolean_union"}),
             17 => json!({"op": "swap_selection_arrowheads"}),
@@ -530,7 +532,7 @@ impl Maker {
             &["compound_shape"]
         } else if has(&["release_transform"]) {
             &["transformed"]
-        } else if has(&["arrow", "stroke_profile", "dashed"]) {
+        } else if has(&["arrow", "stroke_profile", "dashed", "outline_stroke"]) {
             &["stroke"]
         } else if has(&["simplify", "promote_to_concept"]) {
             &["Path", "Polygon"]

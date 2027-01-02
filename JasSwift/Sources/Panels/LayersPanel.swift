@@ -981,6 +981,15 @@ public enum LayersPanel {
             return nil
         }
 
+        // doc.outline_stroke: {}: Object > Outline Stroke, the op
+        // ``Controller/outlineStrokeOp`` builds. Rust's `doc.outline_stroke`.
+        let docOutlineStrokeHandler: PlatformEffect = { _, _, store in
+            if let op = Controller.outlineStrokeOp(model.document, store.getDataPath("brush_libraries") as? [String: Any] ?? [:]) {
+                opApply(model, controller, op)
+            }
+            return nil
+        }
+
         // doc.apply_concept_operation: { op_id: <expr> }: a Concepts-panel
         // operation button, the op ``ConceptsPanel/applyConceptOperationOps``
         // resolves for the one selected generated instance. Rust's
@@ -1339,6 +1348,7 @@ public enum LayersPanel {
             "doc.redefine_symbol": docRedefineSymbolHandler,
             "doc.duplicate_symbol": docDuplicateSymbolHandler,
             "doc.detach_instances": docDetachInstancesHandler,
+            "doc.outline_stroke": docOutlineStrokeHandler,
             "doc.copy_selection_to_clipboard": docCopySelectionToClipboardHandler,
             "doc.revert": docRevertHandler,
             "make_compound_shape": makeCompoundShapeHandler,

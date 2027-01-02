@@ -3935,6 +3935,7 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             let precision = op.get("precision").and_then(|v| v.as_f64()).unwrap_or(0.5);
             Controller::simplify_selection(model, precision);
         }
+        "outline_stroke" => Controller::outline_stroke(model, op.get("brushes").cloned().unwrap_or_default()),
         // Print-config field setters (OP_LOG.md §9 Phase P1). The eight
         // doc.* print-config verbs journal real ops: each op carries a RESOLVED
         // `field`/`value` (and `index` for ink) — the value is a literal, NOT a

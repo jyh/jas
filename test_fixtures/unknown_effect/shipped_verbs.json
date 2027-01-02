@@ -11,6 +11,7 @@
     "host_layout": "the pane and dock layout is the host's (each port's layout runtime); the interpreter holds none",
     "host_appearance": "the app's appearance (its theme) is the host's",
     "host_file": "the file save is the host's (Rust's engine names it for its shell; Swift's PdfExport seam)",
+    "reference_outline_unbuilt": "the reference does not reckon the area of a stroke (STROKES.md, Outline Stroke); the two apps do, and hold each other to the same outlines",
     "web_layout_native": "the web's effect runner has no arm for the dock, pane and layout verbs other than `layout: {op: ...}` (workspace/layout_apply.rs) and `save_layout` (AppState::save_layout_as, row 699). Where the web does another one it does it natively, before any effect runs (the panel menu's close_panel command, panels/panel_menu.rs; Window > Workspace's switch/reset/revert in menu_bar.rs); load, delete, revert, reset_layout, the window verbs (tile, maximize, restore) and the canvas children (create_child, remove_child) have no web effect arm",
     "web_appearance_unbuilt": "the web has no appearance (theme) store: git grep finds neither quoted verb in jas_dioxus/src (row 381)",
     "swift_platform_table": "the interpreter leaves these to the platform table its route hands it (the Layers registry, which overlays Align's and the tool table's, and the layers stack's); the Swift census checks that a production table holds each key, read from the tables, never run",
@@ -24,6 +25,7 @@
       "close_panel": "host_layout",
       "create_child": "host_layout",
       "delete_layout": "host_layout",
+      "doc.outline_stroke": "reference_outline_unbuilt",
       "geometry.export_pdf": "host_file",
       "layout": "host_layout",
       "load_layout": "host_layout",
@@ -124,6 +126,7 @@
       "doc.move_artboards_up": "swift_platform_table",
       "doc.new_symbol": "swift_platform_table",
       "doc.op": "swift_platform_table",
+      "doc.outline_stroke": "swift_platform_table",
       "doc.paste": "swift_platform_table",
       "doc.place_concept_instance": "swift_platform_table",
       "doc.place_instance": "swift_platform_table",
@@ -316,6 +319,7 @@
     "doc.op": {
       "op": "undo"
     },
+    "doc.outline_stroke": {},
     "doc.paragraph_dialog.preview": "paragraph_justification",
     "doc.paste": {
       "text": "param.clipboard",

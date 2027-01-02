@@ -161,6 +161,7 @@ The order of the entries matters for Align's ties, for Copy and for the "first s
 | release compound shapes | the parts, and nothing else. When there is nothing to release nothing changes |
 | expand compound shapes | the one element that each becomes, and nothing else. When there is nothing to expand nothing changes |
 | simplify, promote or demote a gradient, Release Transform | the same entries |
+| Outline Stroke | the same entries; each element that changed is whole |
 | make instance, place instance, paste | the new elements |
 | make symbol, `redefine`, `detach` | the same entries; the path now names the reference or the copy |
 

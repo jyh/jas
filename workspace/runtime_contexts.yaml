@@ -39,6 +39,7 @@ runtime_contexts:
       symbol_usage: {}
       redefinable_symbols: []
       selected_instances: 0
+      selection_has_stroke_to_outline: false
       document_setup: {}
       print_preferences: {}
       artboards_count: 0
@@ -258,6 +259,13 @@ runtime_contexts:
           other instances.
           Empty unless exactly one element, wholly selected and no layer, is
           the canvas selection.
+      selection_has_stroke_to_outline:
+        type: bool
+        description: >
+          Whether a stroke is drawn on something in the canvas selection that
+          Outline Stroke can make a shape of: on a selected element or in a
+          selected group, at any depth, on what an instance shows too; not on
+          a text, and not on what is locked.
       selected_instances:
         type: int
         description: >

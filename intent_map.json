@@ -690,6 +690,12 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "outline_stroke": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.outline_stroke"
+      ]
+    },
     "paintbrush_tool_options_confirm": {
       "class": "ui-state",
       "doc_verbs": []
@@ -1446,6 +1452,7 @@
       "doc.move_artboards_up",
       "doc.new_symbol",
       "doc.op",
+      "doc.outline_stroke",
       "doc.paragraph_dialog.preview",
       "doc.paste",
       "doc.place_concept_instance",
@@ -1485,7 +1492,7 @@
     ],
     "by_class": {
       "doc-direct": 5,
-      "journaling": 75,
+      "journaling": 76,
       "native-intercept": 1,
       "preview": 5,
       "tool-lifecycle": 1,
@@ -1545,11 +1552,11 @@
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 75,
+    "journaling_actions": 76,
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 281,
+    "total_actions": 282,
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",
@@ -1570,6 +1577,7 @@
         "doc.move_artboards_up",
         "doc.new_symbol",
         "doc.op",
+        "doc.outline_stroke",
         "doc.paste",
         "doc.place_concept_instance",
         "doc.place_instance",

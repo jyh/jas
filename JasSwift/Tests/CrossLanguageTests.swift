@@ -1200,6 +1200,11 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("symbols_ops.json")
 }
 
+/// Outline Stroke (STROKES.md): what each kind of element becomes.
+@Test func operationOutlineStrokeOps() throws {
+    try runOperationFixture("outline_stroke_ops.json")
+}
+
 /// Boolean grouping (OP_LOG.md §10 item 3): boolean_union + post-op simplify are
 /// one transaction; the gate pins the journal replays to the snapshot-path doc.
 @Test func operationBooleanOps() throws {
@@ -6947,6 +6952,7 @@ private let actionFixtures = [
     "new_symbol.json",
     "place_instance.json",
     "symbols_panel_actions.json",
+    "outline_stroke_actions.json",
     "place_concept_instance.json",
     // set_concept_param, held to place_concept_instance's golden.
     "concept_param_actions.json",

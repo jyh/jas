@@ -5970,7 +5970,7 @@ pub(super) fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
     out
 }
 
-fn parse_path_d(d: &str) -> Vec<PathCommand> {
+pub(crate) fn parse_path_d(d: &str) -> Vec<PathCommand> {
     read_path_d(d).0
 }
 

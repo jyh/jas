@@ -7,7 +7,7 @@
 ## Scope -- read this first
 
 **This map covers the ACTION seam (`dispatch_action`) ONLY**: the
-281 actions in the workspace bundle's `actions` map, plus the
+282 actions in the workspace bundle's `actions` map, plus the
 bundle's declared `native_intercepts`. It is the machine enumeration
 of which actions journal through `op_apply` (the enumeration
 OP_LOG.md's actions.yaml<->op_apply unification prose refers to).
@@ -38,18 +38,18 @@ verb list is in `intent_map.json` under
 | class | actions |
 |---|---|
 | `doc-direct` | 5 |
-| `journaling` | 75 |
+| `journaling` | 76 |
 | `native-intercept` | 1 |
 | `preview` | 5 |
 | `tool-lifecycle` | 1 |
 | `ui-state` | 188 |
 | `view` | 7 |
-| **total** | **282** |
+| **total** | **283** |
 
-(The bundle's `actions` map has 281 entries; `native-intercept` entries
+(The bundle's `actions` map has 282 entries; `native-intercept` entries
 come additively from `native_intercepts`.)
 
-## Journaling actions (75)
+## Journaling actions (76)
 
 | action | doc.* verbs reached |
 |---|---|
@@ -98,6 +98,7 @@ come additively from `native_intercepts`.)
 | `new_layer` | `doc.create_layer`, `doc.insert_at` |
 | `new_symbol` | `doc.new_symbol` |
 | `nudge_selection` | `doc.snapshot`, `doc.translate_selection` |
+| `outline_stroke` | `doc.outline_stroke` |
 | `paste` | `doc.paste` |
 | `paste_in_place` | `doc.paste` |
 | `paste_preserving_layers` | `doc.paste` |
@@ -249,6 +250,7 @@ none carries a line number, so a moved arm needs no regeneration.
 | `doc.move_artboards_up` | always | `move_artboards_up` | yes | artboard_effects.rs `"doc.move_artboards_up" \| "doc.move_artboards_down" =>`; op_apply.rs `"move_artboards_up" =>` |
 | `doc.new_symbol` | always | `make_symbol` | yes | effects.rs `"doc.new_symbol" =>`; op_apply.rs `"make_symbol" =>` |
 | `doc.op` | always (a selection-only op (`select_all`) is journal-neutral as `doc.select_in_rect` is: op_apply opens no transaction for it (op_apply.rs:1878 is_selection_only_verb)) | `(the call site's op)` | yes | effects.rs `"doc.op" =>`; op_apply.rs `pub fn op_apply(` |
+| `doc.outline_stroke` | always | `outline_stroke` | yes | effects.rs `"doc.outline_stroke" =>`; op_apply.rs `"outline_stroke" =>` |
 | `doc.paste` | always (an empty or unreadable clipboard journals nothing: the law self-brackets through edit_document only when it pastes) | `paste` | yes | effects.rs `"doc.paste" =>`; op_apply.rs `"paste" =>` |
 | `doc.place_concept_instance` | always | `place_concept_instance` | yes | effects.rs `"doc.place_concept_instance" =>`; op_apply.rs `"place_concept_instance" =>` |
 | `doc.place_instance` | always | `place_instance` | yes | effects.rs `"doc.place_instance" =>`; op_apply.rs `"place_instance" =>` |

@@ -216,6 +216,7 @@
               "properties": { "master": { "type": "string" } }
             },
             "doc.detach_instances": { "type": "object" },
+            "doc.outline_stroke": { "type": "object" },
             "doc.apply_concept_operation": {
               "type": "object",
               "required": ["op_id"],

@@ -3000,6 +3000,8 @@ public func opApply(
         controller.applyDestructiveBoolean("union")
     case "simplify":
         controller.simplifySelection(precision: jsonNumber(op["precision"]) ?? 0.5)
+    case "outline_stroke":
+        controller.outlineStroke(brushes: op["brushes"] as? [String: Any] ?? [:])
     // Print-config field setters (OP_LOG.md §9 Phase P1). The eight print-config
     // doc.* verbs journal real ops: each op carries a RESOLVED `field`/`value`
     // (and `index` for ink). Routes through the SAME apply helpers as the print

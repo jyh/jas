@@ -3394,6 +3394,10 @@ fn run_yaml_effect(
             let ws = crate::interpreter::workspace::Workspace::load();
             let dialogs = ws.as_ref().and_then(|w| w.data().get("dialogs"));
             let mut store = super::state_store::StateStore::new();
+            if eff.get("doc.outline_stroke").is_some() {
+                // The brushes that the strokes are drawn with.
+                store.set_data_path("brush_libraries", st.brush_libraries.clone());
+            }
             let report = super::effects::run_effects(
                 std::slice::from_ref(eff),
                 &*eval_ctx,
