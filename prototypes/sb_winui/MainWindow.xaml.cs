@@ -820,6 +820,7 @@ public sealed partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 Child = stack,
             };
+            BlankPlacesGiveTheKeys(frame);
             FloatLayer.Children.Add(frame);
             _floatFrames[f.DockId] = frame;
             WireFloatGestures(f.DockId, frame, title);
@@ -1667,6 +1668,7 @@ public sealed partial class MainWindow : Window
         PaintParts();
         _canvasCursorHost = WrapInCursorHost(Canvas);
         _hitShieldCursorHost = WrapInCursorHost(HitShield);
+        foreach (var host in new UIElement[] { PaneHost, ToolbarHost, CanvasStripHost }) { BlankPlacesGiveTheKeys(host); }
         _dock = new PaneView(this, PaneHost, PaneScroll, PaneAvailW, PaneFirstPanelId);
         _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true, ownName: "Toolbar");
         _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0, ownName: "Document tabs");
@@ -2093,6 +2095,24 @@ public sealed partial class MainWindow : Window
         var took = CanvasFocus.Focus(FocusState.Programmatic);
         Report($"FOCUS TO CANVAS cause={cause} was={at?.GetType().Name ?? "none"} took={(took ? "true" : "false")}");
     }
+
+    /// <summary>
+    /// A press on a place of <paramref name="host"/> that is no control gives the
+    /// drawing the keys, as a page does. The scroller around such a place takes the
+    /// press, and hands the keyboard to the first field in it: the next letter was
+    /// written into Stroke's weight and picked no tool. Heard after the scroller.
+    /// </summary>
+    private void BlankPlacesGiveTheKeys(UIElement host) =>
+        host.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (DialogShown) { return; }
+            for (var at = e.OriginalSource as DependencyObject; at is not null && !ReferenceEquals(at, host);
+                 at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at))
+            {
+                if (at is Control and not ScrollViewer) { return; }
+            }
+            CanvasFocus.Focus(FocusState.Pointer);
+        }), handledEventsToo: true);
 
     /// <summary>Alt was held for something else than the menu: a drag, the wheel.</summary>
     private bool _altUsed;
