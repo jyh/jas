@@ -127,7 +127,7 @@ content:
                 edges coincide along the horizontal axis.
               style: { size: 20 }
               bind:
-                disabled: 'active_document.selection_count < 2 or (panel.align_to == "key_object" and panel.key_object_path == null)'
+                disabled: 'active_document.selection_count < (if panel.align_to == "artboard" then 1 else 2) or (panel.align_to == "key_object" and panel.key_object_path == null)'
               behavior:
                 - event: click
                   effects:
@@ -141,7 +141,7 @@ content:
                 their horizontal centers coincide.
               style: { size: 20 }
               bind:
-                disabled: 'active_document.selection_count < 2 or (panel.align_to == "key_object" and panel.key_object_path == null)'
+                disabled: 'active_document.selection_count < (if panel.align_to == "artboard" then 1 else 2) or (panel.align_to == "key_object" and panel.key_object_path == null)'
               behavior:
                 - event: click
                   effects:
@@ -155,7 +155,7 @@ content:
                 edges coincide along the horizontal axis.
               style: { size: 20 }
               bind:
-                disabled: 'active_document.selection_count < 2 or (panel.align_to == "key_object" and panel.key_object_path == null)'
+                disabled: 'active_document.selection_count < (if panel.align_to == "artboard" then 1 else 2) or (panel.align_to == "key_object" and panel.key_object_path == null)'
               behavior:
                 - event: click
                   effects:
@@ -174,7 +174,7 @@ content:
                 edges coincide along the vertical axis.
               style: { size: 20 }
               bind:
-                disabled: 'active_document.selection_count < 2 or (panel.align_to == "key_object" and panel.key_object_path == null)'
+                disabled: 'active_document.selection_count < (if panel.align_to == "artboard" then 1 else 2) or (panel.align_to == "key_object" and panel.key_object_path == null)'
               behavior:
                 - event: click
                   effects:
@@ -188,7 +188,7 @@ content:
                 their vertical centers coincide.
               style: { size: 20 }
               bind:
-                disabled: 'active_document.selection_count < 2 or (panel.align_to == "key_object" and panel.key_object_path == null)'
+                disabled: 'active_document.selection_count < (if panel.align_to == "artboard" then 1 else 2) or (panel.align_to == "key_object" and panel.key_object_path == null)'
               behavior:
                 - event: click
                   effects:
@@ -202,7 +202,7 @@ content:
                 bottom edges coincide along the vertical axis.
               style: { size: 20 }
               bind:
-                disabled: 'active_document.selection_count < 2 or (panel.align_to == "key_object" and panel.key_object_path == null)'
+                disabled: 'active_document.selection_count < (if panel.align_to == "artboard" then 1 else 2) or (panel.align_to == "key_object" and panel.key_object_path == null)'
               behavior:
                 - event: click
                   effects:

@@ -296,6 +296,24 @@ fn a_stroke_commit_on_a_widget_the_selection_disables_is_refused() {
         "the commit after Miter must run, got {at_miter:?}");
 }
 
+/// PANELS.md, *The Align panel*: one shape is enough for the align buttons when
+/// the artboard (120 by 90 pt here) is the reference, and not when the selection is.
+#[test]
+fn one_shape_is_put_in_the_middle_of_its_artboard() {
+    let _counters = crate::ffi_instr::test_lock::lock();
+    let click = |widget: &str| serde_json::json!({"panel": "align_panel_content", "widget": widget, "event": "click"});
+    let run = |first: &str| replay(&serde_json::json!({
+        "item": "t", "setup_svg": "three_rects.svg", "tool": "selection", "app_state": {}, "expected_json": "-",
+        "steps": [{"kind": "press", "x": 90, "y": 70}, {"kind": "release", "x": 90, "y": 70}, click(first),
+                  click("align_horizontal_center_button"), click("align_vertical_center_button"), {"read": "document"}]}));
+    let doc: Value = serde_json::from_str(&run("align_to_artboard_button").unwrap()).unwrap();
+    let at: Vec<_> = (0..3).map(|i| &doc["layers"][0]["children"][i]).map(|r| (r["x"].as_f64().unwrap(), r["y"].as_f64().unwrap())).collect();
+    assert_eq!(at, [(0.0, 0.0), (22.5, 11.25), (45.0, 30.0)]);
+    // The selection is the reference that the panel begins with.
+    let one = run("align_horizontal_center_button");
+    assert!(one.as_ref().is_err_and(|e| e.contains("Disabled")), "{one:?}");
+}
+
 /// **The Gradient panel's trash button deletes the selected stop** (GRADIENT.md
 /// TRASH_BUTTON: disabled when no stop is selected or only two remain; the law
 /// is `delete_stop`, pinned by `gradient_stop/slider.json`). Until row 198 the

@@ -295,7 +295,8 @@ class TestAlignBindDisabled:
         spec = ws["panels"]["align_panel_content"]
         widget = _find_by_id(spec["content"], button_id)
         expected = (
-            'active_document.selection_count < 2 or '
+            'active_document.selection_count < '
+            '(if panel.align_to == "artboard" then 1 else 2) or '
             '(panel.align_to == "key_object" and panel.key_object_path == null)'
         )
         assert widget["bind"]["disabled"] == expected

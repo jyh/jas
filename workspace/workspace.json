@@ -12406,7 +12406,7 @@
                       "size": 20
                     },
                     "bind": {
-                      "disabled": "active_document.selection_count < 2 or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
+                      "disabled": "active_document.selection_count < (if panel.align_to == \"artboard\" then 1 else 2) or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
                     },
                     "behavior": [
                       {
@@ -12429,7 +12429,7 @@
                       "size": 20
                     },
                     "bind": {
-                      "disabled": "active_document.selection_count < 2 or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
+                      "disabled": "active_document.selection_count < (if panel.align_to == \"artboard\" then 1 else 2) or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
                     },
                     "behavior": [
                       {
@@ -12452,7 +12452,7 @@
                       "size": 20
                     },
                     "bind": {
-                      "disabled": "active_document.selection_count < 2 or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
+                      "disabled": "active_document.selection_count < (if panel.align_to == \"artboard\" then 1 else 2) or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
                     },
                     "behavior": [
                       {
@@ -12485,7 +12485,7 @@
                       "size": 20
                     },
                     "bind": {
-                      "disabled": "active_document.selection_count < 2 or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
+                      "disabled": "active_document.selection_count < (if panel.align_to == \"artboard\" then 1 else 2) or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
                     },
                     "behavior": [
                       {
@@ -12508,7 +12508,7 @@
                       "size": 20
                     },
                     "bind": {
-                      "disabled": "active_document.selection_count < 2 or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
+                      "disabled": "active_document.selection_count < (if panel.align_to == \"artboard\" then 1 else 2) or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
                     },
                     "behavior": [
                       {
@@ -12531,7 +12531,7 @@
                       "size": 20
                     },
                     "bind": {
-                      "disabled": "active_document.selection_count < 2 or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
+                      "disabled": "active_document.selection_count < (if panel.align_to == \"artboard\" then 1 else 2) or (panel.align_to == \"key_object\" and panel.key_object_path == null)"
                     },
                     "behavior": [
                       {

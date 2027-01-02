@@ -68,21 +68,24 @@ private func rectXAt(_ model: Model, path: ElementPath) -> Double {
     #expect(rectXAt(model, path: [0, 1]) == 100)
 }
 
-/// The test above runs in Selection mode, where one element's reference is
-/// its own box, so it cannot see the fewer-than-two guard: with the guard
-/// deleted nothing moves there either. In Artboard mode the lone element
-/// WOULD move to the artboard's edge. The document needs an artboard:
-/// `modelWithRects` builds one with none, and Artboard mode then falls back to
-/// the selection's own box.
-@Test func applyAlignOperationOneSelectedInArtboardModeDoesNotMove() {
+/// One shape is put at the artboard's edge or in its middle; there is nothing
+/// to distribute it among. `modelWithRects` builds a document without an
+/// artboard, so this one makes its own.
+@Test func oneSelectedElementAlignsToTheArtboardAndIsNotDistributed() {
     let layer = Layer(children: [makeRect(10, 0, 10, 10), makeRect(30, 0, 10, 10)])
+    let board = Artboard.defaultWithId("aaa")
     let doc = Document(layers: [layer], selectedLayer: 0, selection: [ElementSelection.all([0, 1])],
-                       artboards: [Artboard.defaultWithId("aaa")])
+                       artboards: [board])
     let model = Model(document: doc)
-    model.stateStore.set("align_to", "artboard")
-    applyAlignOperation(model: model, store: model.stateStore, op: "align_left")
-    #expect(rectXAt(model, path: [0, 0]) == 10)
+    // `setPanel` drops a write to a scope that was never initialised.
+    model.stateStore.initPanel(AlignInput.panelId,
+                               defaults: WorkspaceData.load()?.panelStateDefaults(AlignInput.panelId) ?? [:])
+    model.stateStore.setPanel(AlignInput.panelId, "align_to", "artboard")
+    applyAlignOperation(model: model, store: model.stateStore, op: "distribute_left")
     #expect(rectXAt(model, path: [0, 1]) == 30)
+    applyAlignOperation(model: model, store: model.stateStore, op: "align_horizontal_center")
+    #expect(rectXAt(model, path: [0, 0]) == 10)
+    #expect(rectXAt(model, path: [0, 1]) == board.x + board.width / 2 - 5)
 }
 
 @Test func applyAlignOperationUnknownOpDoesNothing() {
