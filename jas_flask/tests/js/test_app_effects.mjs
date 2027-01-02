@@ -272,8 +272,8 @@ describe("Color menu: Invert and Complement (row 782)", () => {
 
   it("abs takes the sign away from a number, and nothing else has one", () => {
     const p = page({}, {});
-    assert.equal(p.evalExpr("abs(param.d)", { param: { d: -2.5 } }), 2.5);
-    assert.equal(p.evalExpr("abs(param.d)", { param: { d: "wide" } }), null);
+    assert.equal(p.evalExpr("abs(d)", { bindings: { d: -2.5 } }), 2.5);
+    assert.equal(p.evalExpr("abs(d)", { bindings: { d: "wide" } }), null);
   });
 
   it("complement_active_color rotates hue by 180° (exact form), leaves gray unchanged, and complements near-gray", () => {
