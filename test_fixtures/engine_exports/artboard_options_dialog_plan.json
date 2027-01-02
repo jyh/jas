@@ -707,7 +707,7 @@
       },
       {
         "display": {
-          "face": "#transparent"
+          "face": "transparent"
         },
         "events": [
           "click"

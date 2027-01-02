@@ -1765,7 +1765,8 @@ public sealed partial class MainWindow
         /// <summary>
         /// A swatch as <see cref="FieldWire.FaceOf"/> has it: a colour, white with the
         /// red diagonal for none, a dashed edge for a slot with nothing in it, and the
-        /// stroke's as a ring around nothing. Selected, it has the accent's outline.
+        /// stroke's as a ring around nothing. Selected, it has the accent's outline, and
+        /// a ring stays the ring that it is, as on the web.
         /// </summary>
         private void PaintSwatch(SwatchTile swatch, PaneLeaf leaf)
         {
@@ -2402,7 +2403,8 @@ public sealed partial class MainWindow
                         face.Foreground = _paneInkBrush;
                     }
                     btn.IsEnabled = !off;
-                    if (leaf.Value("bind.quiet") is { } quiet) { Quieten(btn, leaf.Path, quiet == "true"); } else { btn.Opacity = pale; }
+                    if (leaf.Value("bind.quiet") is { } quiet) { Quieten(btn, leaf.Path, quiet == "true"); }
+                    if (leaf.Value("bind.quiet") != "true") { btn.Opacity = pale; }
                     if (on)
                     {
                         btn.Background = _paneCheckedFill;
