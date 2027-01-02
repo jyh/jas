@@ -2386,13 +2386,8 @@ def enter_leaves_the_box(ctx: Ctx):
     p.key("m")
     p.drag([(200, 200), (260, 240), (320, 280)])
     for word, entered in (("12ab34", "12ab34"), ("56cd78", "56cd78"), ("zz", "56cd78")):
-        p.click("cp_hex")
-        p.cdp.evaluate("document.getElementById('cp_hex').select()")
-        for ch in word:
-            p.key(ch)
-        p.key("Enter")
-        time.sleep(0.3)
-        p.key("l")
+        p.set_field("cp_hex", word)
+        p.type_text("l")
         time.sleep(0.2)
         at, shown = p.cdp.evaluate(
             "[document.activeElement.id, document.getElementById('cp_hex').value]")
