@@ -2622,6 +2622,38 @@ internal sealed class LongPressGate
 /// send (an `active` outside its group, an empty group, a missing flag) is
 /// refused whole, never repaired, so the shell is never handed a value to clamp.
 /// </summary>
+/// <summary>
+/// What the appearance in use looks like, a layout's `"look"`: its name, whether
+/// its window is dark, and the theme's colours by name. The shell chooses none.
+/// </summary>
+internal sealed record Look(string Name, bool Dark, IReadOnlyDictionary<string, (byte R, byte G, byte B)> Colors)
+{
+    /// <summary>Null for a layout without one. A colour that is no `#rrggbb` is not in the list.</summary>
+    internal static Look? Read(string layout)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(layout);
+            if (!doc.RootElement.TryGetProperty("look", out var look)
+                || look.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !look.TryGetProperty("colors", out var all)
+                || all.ValueKind != System.Text.Json.JsonValueKind.Object) { return null; }
+            var colors = new Dictionary<string, (byte R, byte G, byte B)>(StringComparer.Ordinal);
+            foreach (var c in all.EnumerateObject())
+            {
+                if (c.Value.ValueKind == System.Text.Json.JsonValueKind.String
+                    && PanelWire.SurfaceFill(c.Value.GetString()) is { } rgb) { colors[c.Name] = rgb; }
+            }
+            return new Look(look.GetProperty("name").GetString() ?? "",
+                look.GetProperty("dark").ValueKind == System.Text.Json.JsonValueKind.True, colors);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+}
+
 internal static class LayoutWire
 {
     /// <summary>

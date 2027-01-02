@@ -705,12 +705,9 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroll, automationId);
         var frame = new Border
         {
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xF3, 0xF3, 0xF3)),
-            BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x2A, 0x2F, 0x36)),
+            Background = _paints.Pane,
+            BorderBrush = _paints.Edge,
             BorderThickness = border,
-            RequestedTheme = ElementTheme.Light,
             Visibility = Visibility.Collapsed,
             Child = scroll,
         };
@@ -788,8 +785,7 @@ public sealed partial class MainWindow : Window
             var title = new FloatTitleBar
             {
                 Height = 14,
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xB4, 0xB4, 0xB4)),
+                Background = _paints.Bar,
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(title, string.Create(
                 System.Globalization.CultureInfo.InvariantCulture, $"float{f.DockId}_title"));
@@ -798,10 +794,8 @@ public sealed partial class MainWindow : Window
             var frame = new Border
             {
                 Width = f.Width,
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xF3, 0xF3, 0xF3)),
-                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x80, 0x80, 0x80)),
+                Background = _paints.Pane,
+                BorderBrush = _paints.Edge,
                 BorderThickness = new Thickness(1),
                 Child = stack,
             };
@@ -994,6 +988,44 @@ public sealed partial class MainWindow : Window
         _dockScroll.ChangeView(null, y, null, disableAnimation: true);
     }
 
+    /// <summary>The paints of the window's parts, which follow Window > Appearance.</summary>
+    private readonly Paints _paints = new();
+
+    /// <summary>Give each part its paint, once: the brushes change, the parts keep them.</summary>
+    private void PaintParts()
+    {
+        Root.Background = _paints.Window;
+        Menu.Background = _paints.Bar;
+        CanvasStripHost.Background = _paints.Bar;
+        DialogTitleBar.Background = _paints.Bar;
+        NoDocumentCover.Background = _paints.Pane;
+        StatusLine.Foreground = _paints.Muted;
+        DialogTitle.Foreground = _paints.Ink;
+        foreach (var part in new[] { ToolbarHost, PaneHost, DialogFrame })
+        {
+            part.Background = _paints.Pane;
+            part.BorderBrush = _paints.Edge;
+        }
+    }
+
+    /// <summary>
+    /// The arrangement carries the appearance (WORKSPACE.md): take its colours,
+    /// and Windows' own controls and title bar in light or dark to suit. What
+    /// draws icons in the ink is drawn again; the dock is, by its caller.
+    /// </summary>
+    private void TakeLook(string layout)
+    {
+        if (Look.Read(layout) is not { } look || look.Name == _paints.Name) { return; }
+        _paints.Take(look);
+        Root.RequestedTheme = look.Dark ? ElementTheme.Dark : ElementTheme.Light;
+        AppWindow.TitleBar.PreferredTheme = look.Dark
+            ? Microsoft.UI.Windowing.TitleBarTheme.Dark
+            : Microsoft.UI.Windowing.TitleBarTheme.Light;
+        OnPaneChanged(SbWinUi.Canvas.ToolbarPaneKey);
+        OnPaneChanged(SbWinUi.Canvas.CanvasPaneKey);
+        Report($"LOOK name={look.Name} dark={(look.Dark ? "true" : "false")} colours={look.Colors.Count}");
+    }
+
     /// <summary>The core published the dock's groups: build one frame per group, on the UI thread.</summary>
     private void OnDockChanged()
     {
@@ -1012,6 +1044,7 @@ public sealed partial class MainWindow : Window
                     labels[id] = sum.ValueKind == System.Text.Json.JsonValueKind.String ? sum.GetString() ?? id : id;
                 }
             }
+            TakeLook(snap.LayoutJson);
             var read = LayoutWire.Dock(snap.LayoutJson);
             if (read is null)
             {
@@ -1118,8 +1151,7 @@ public sealed partial class MainWindow : Window
                 body.Children.Add(scroll);
                 var frame = new Border
                 {
-                    BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                        Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xC8, 0xC8, 0xC8)),
+                    BorderBrush = _paints.Edge,
                     BorderThickness = new Thickness(0, 0, 0, 1),
                     Child = body,
                 };
@@ -1556,6 +1588,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        PaintParts();
         InstallCanvasCursorHosts();
         _dock = new PaneView(this, PaneHost, PaneScroll, PaneAvailW, PaneFirstPanelId);
         _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true, ownName: "Toolbar");
@@ -3949,12 +3982,6 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Space between the pane's edge and the plan's origin, in DIPs.</summary>
     private const double PanePad = DockWire.PanePad;
-
-    /// <summary>
-    /// The ink an icon's `currentColor` is drawn in. A PRESENTATION choice of
-    /// this shell, as the Swift port's tint is of that one; the pane is light.
-    /// </summary>
-    private const string PaneInk = "#1A1A1A";
 
     /// <summary>The app asked for the pane (set once, in the constructor).</summary>
     private bool _paneWanted;

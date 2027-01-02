@@ -4,7 +4,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <Grid Background="#FF101418">
+    <!-- The colours of the window's parts are `Paints`', set by name in the code:
+         they follow Window > Appearance. -->
+    <Grid x:Name="Root" RequestedTheme="Dark">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -32,10 +34,7 @@
             x:Name="ToolbarHost"
             Grid.Row="1"
             Grid.Column="0"
-            Background="#FFF3F3F3"
-            BorderBrush="#FF2A2F36"
             BorderThickness="0,0,1,0"
-            RequestedTheme="Light"
             Visibility="Collapsed">
             <ScrollViewer
                 x:Name="ToolbarScroll"
@@ -57,14 +56,7 @@
           So this element is a MOUNT POINT. If it ever gains a child in this
           file, that gate should be the thing that says so.
         -->
-        <!--
-          LEGIBLE ON THE DARK WINDOW (his note 4a, 2026-10-11, "I can't see the
-          menus"): the MenuBar had no theme of its own, so on the root grid's
-          #FF101418 it drew dark text on near-black. It takes the panes' look,
-          Light on #FFF3F3F3, so the menu row reads like the chrome beside it.
-        -->
-        <MenuBar x:Name="Menu" Grid.Row="0" Grid.ColumnSpan="3"
-                 Background="#FFF3F3F3" RequestedTheme="Light" />
+        <MenuBar x:Name="Menu" Grid.Row="0" Grid.ColumnSpan="3" />
 
         <!--
           The canvas the Rust core draws into. Everything inside it is painted by
@@ -90,8 +82,6 @@
             Grid.Row="1"
             Grid.Column="1"
             VerticalAlignment="Top"
-            Background="#FFF3F3F3"
-            RequestedTheme="Light"
             Visibility="Collapsed">
             <ScrollViewer
                 x:Name="CanvasStripScroll"
@@ -156,7 +146,6 @@
             x:Name="NoDocumentCover"
             Grid.Row="1"
             Grid.Column="1"
-            Background="#FF101418"
             Visibility="Collapsed" />
 
         <!--
@@ -166,9 +155,7 @@
           panel plan: jas_panel_plan supplies each control's canonical rect, its
           resolved values and its literal display strings, and a click is sent
           back as a widget id through jas_panel_behavior. Nothing here names a
-          panel's content. LIGHT on purpose: the workspace icons draw in
-          currentColor, and whether this platform's SVG reader honours that is
-          read, not measured, so a dark default must still be legible.
+          panel's content.
 
           Its width is set in code from the width the plan is laid out at, so
           the number lives in one place. Visible only under SB_SCENE=app, and
@@ -178,10 +165,7 @@
             x:Name="PaneHost"
             Grid.Row="1"
             Grid.Column="2"
-            Background="#FFF3F3F3"
-            BorderBrush="#FF2A2F36"
             BorderThickness="1,0,0,0"
-            RequestedTheme="Light"
             Visibility="Collapsed">
             <!--
               W2b-2: THE PANEL SELECTOR sits above the plan. Its entries are the
@@ -261,6 +245,7 @@
             Padding="14,8,14,8"
             CornerRadius="8"
             Background="#EB262626"
+            RequestedTheme="Dark"
             Visibility="Collapsed">
             <StackPanel Orientation="Horizontal" Spacing="12">
                 <TextBlock
@@ -292,7 +277,6 @@
             Grid.ColumnSpan="3"
             Margin="12,8"
             FontSize="14"
-            Foreground="#CCFFFFFF"
             Text="starting" />
 
         <!--
@@ -326,23 +310,19 @@
                 TabFocusNavigation="Cycle"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                Background="#FFF3F3F3"
-                BorderBrush="#FF2A2F36"
                 BorderThickness="1"
-                CornerRadius="4"
-                RequestedTheme="Light">
+                CornerRadius="4">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid x:Name="DialogTitleBar" Grid.Row="0" Background="#FFE4E4E4">
+                    <Grid x:Name="DialogTitleBar" Grid.Row="0">
                         <TextBlock
                             x:Name="DialogTitle"
                             Margin="8,6,32,6"
                             FontSize="13"
                             FontWeight="SemiBold"
-                            Foreground="#FF1A1A1A"
                             TextTrimming="CharacterEllipsis" />
                         <Button
                             x:Name="DialogClose"

@@ -143,17 +143,11 @@ public sealed partial class MainWindow
                 Value("bind.icon"), Literal("icon"), Literal("name"), Type);
         }
 
-        // INSTANCE fields, not static: a brush is a XAML object, and an instance
-        // initializer runs on the UI thread that builds this window, where a type
-        // initializer runs wherever the type is first touched.
-        private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _paneInkBrush =
-            new(Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x1A, 0x1A, 0x1A));
-        private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _paneMutedBrush =
-            new(Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x80, 0x80, 0x80));
-        private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _paneCheckedFill =
-            new(Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xCD, 0xE3, 0xF7));
-        private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _paneCheckedEdge =
-            new(Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x2F, 0x6F, 0xB0));
+        // The window's paints, which follow the appearance (`Paints`).
+        private Microsoft.UI.Xaml.Media.SolidColorBrush _paneInkBrush => _w._paints.Ink;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush _paneMutedBrush => _w._paints.Muted;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush _paneCheckedFill => _w._paints.Checked;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush _paneCheckedEdge => _w._paints.Accent;
         // An unselected option cell's fill: CLEAR, never null. A null
         // background is not hit-testable, so a press would fall through to
         // the pane beneath and send nothing (measured live on #434's grid).
@@ -219,7 +213,8 @@ public sealed partial class MainWindow
 
             // The panel id is part of the signature: two panels with the same
             // leaves would otherwise keep controls that address the wrong panel.
-            var signature = snap.PanelId + "\n" + string.Join("\n", leaves.Select(l =>
+            // So is the appearance: an icon is drawn in its ink.
+            var signature = snap.PanelId + "\n" + _w._paints.Name + "\n" + string.Join("\n", leaves.Select(l =>
                 $"{l.Path}|{l.Type}|{l.Id}|{l.X},{l.Y},{l.W},{l.H}|{l.IconName}|"
                 + string.Join(";", l.Static.OrderBy(kv => kv.Key, StringComparer.Ordinal)
                                            .Select(kv => $"{kv.Key}={kv.Value}"))
@@ -1916,7 +1911,7 @@ public sealed partial class MainWindow
             {
                 var markup = document
                            ?? "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"" + viewbox
-                           + "\" color=\"" + PaneInk + "\">" + svg.Replace("currentColor", PaneInk)
+                           + "\" color=\"" + _w._paints.InkHex + "\">" + svg.Replace("currentColor", _w._paints.InkHex)
                            + "</svg>";
                 var bytes = System.Text.Encoding.UTF8.GetBytes(markup);
                 using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
