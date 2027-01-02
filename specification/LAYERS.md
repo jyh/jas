@@ -186,7 +186,7 @@ The three "All" commands write only on the top layers, not on what they hold, an
 
 ### New layer
 
-An empty layer, unlocked, shown, without a colour. Its name is `Layer n` with the smallest n from 1 that no top layer's name has. It goes directly above the *topmost* top layer among the selected rows; rows that are not top layers do not count. Without one it goes on top of all. `active_document.new_layer_insert_index` is this place. The row selection keeps its rows, and the new layer does not become the target layer.
+An empty layer, unlocked, shown, without a colour. Its name is `Layer n` with the smallest n from 1 that no top layer's name has. It goes directly above the *topmost* top layer among the selected rows; rows that are not top layers do not count. Without one it goes on top of all. `active_document.new_layer_insert_index` is this place. The new layer becomes the target layer, so what is drawn next goes into it, and its row becomes the only selected one. One undo takes the layer away and brings the old target layer back.
 
 *Example.* Three layers, the first and the third selected: the new one gets the index 3.
 

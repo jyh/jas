@@ -94,6 +94,11 @@ pub(crate) fn appearance_bootstrap_js(ws: &crate::interpreter::workspace::Worksp
 /// handlers, and every shortcut was dead until the canvas was clicked. The
 /// key gives the root the focus and is sent on to it, so this holds however
 /// the focus was lost. A key with a focused field is never touched.
+///
+/// A list, a slider or a check box of a panel lets go of the focus once it was
+/// used with the mouse (WIDGET_EVENTS.md, "Using them on the page"): kept, the
+/// next tool's letter was dead, or chose another entry of the list. One used by
+/// keys keeps it ([`INPUT_MODALITY_JS`]), and so does one in a dialog.
 pub(crate) const KEYBOARD_HOME_JS: &str = r##"
 (function () {
   if (window.__jasKeyboardHome) return;
@@ -108,6 +113,16 @@ pub(crate) const KEYBOARD_HOME_JS: &str = r##"
   }
   document.addEventListener('keydown', home, true);
   document.addEventListener('keyup', home, true);
+  function letGo(e) {
+    var pressed = 'input[type=range], input[type=checkbox], input[type=radio]', el = e.target;
+    if (document.documentElement.getAttribute('data-input-modality') !== 'mouse') return;
+    // A click on a list opens it; a click on a slider may change nothing.
+    if (!(el instanceof Element)) return;
+    if (!el.matches(e.type === 'click' ? pressed : 'select, ' + pressed)) return;
+    if (!el.closest('[role=dialog]')) el.blur();
+  }
+  document.addEventListener('change', letGo);
+  document.addEventListener('click', letGo);
 })();
 "##;
 

@@ -516,6 +516,25 @@ private func runLayersEffects(_ effects: [Any], model: Model) {
     #expect(model.document.layers.map(\.name) == ["A", "B", "C", "Layer 1", "D"])
 }
 
+/// LAYERS.md, *New Layer*: what is drawn next goes into the new layer, and its row
+/// is the selected one. One undo takes the layer away and brings the old target back,
+/// and a layer made then, its row still selected, lands where the first did. Rust `a_new_layer_is_the_one_drawn_in`.
+@Test func aNewLayerIsTheOneDrawnIn() {
+    for (rows, at) in [([[2], [0]], 3), ([], 4), ([[1, 0]], 4)] as [([ElementPath], Int)] {
+        let model = Model(document: Document(layers: ["A", "B", "C", "D"].map { Layer(name: $0, children: []) }, selectedLayer: 1))
+        let was = model.document.selectedLayer
+        setLayersPanelSelection(model: model, Set(rows))
+        LayersPanel.dispatchYamlAction("new_layer", model: model)
+        #expect(model.document.selectedLayer == at, "\(rows)")
+        #expect(layersPanelSelection(model: model) == [[at]], "\(rows)")
+        model.undo()
+        #expect(model.document.selectedLayer == was && model.document.layers.count == 4, "\(rows): one undo")
+        LayersPanel.dispatchYamlAction("new_layer", model: model)
+        #expect(model.document.layers.map(\.name).firstIndex(of: "Layer 1") == model.document.selectedLayer
+            && model.document.layers.count == 5, "\(rows): again")
+    }
+}
+
 @Test func layerOptionsConfirmCreateModeAppendsLayer() {
     let model = Model(document: Document(layers: [
         Layer(name: "Existing", children: []),
