@@ -1121,7 +1121,8 @@ fn run_widget_behavior_in(
         || (BOOLEAN_KINDS.contains(&kind) && PRESS_EVENTS.contains(&ev.event.as_str()))
         || ITEM_KINDS.contains(&kind)
         || (CHECK_KINDS.contains(&kind) && PRESS_EVENTS.contains(&ev.event.as_str()))
-        || OPTION_KINDS.contains(&kind);
+        || OPTION_KINDS.contains(&kind)
+        || ev.event == "input" && writes_at_once(node, spec, panel_id);
     if panel_id == Some(COLOUR_PANEL) && writes_value {
         return Err(Refusal::new("PanelNotHosted", COLOUR_PANEL));
     }
@@ -1400,6 +1401,7 @@ pub(crate) fn tell_what_writes_at_once(plan: &mut Value, spec: &Value, panel_id:
         let node = at.and_then(|at| resolve_path(&canonical["content"], &at, scope).ok());
         if node.is_some_and(|(node, _)| writes_at_once(&node, spec, panel_id))
             && let Some(events) = leaf["events"].as_array_mut()
+            && !events.iter().any(|e| e == "input")
         {
             events.push("input".into());
         }

@@ -1803,6 +1803,7 @@ fn colour_value_commit(
         serde_json::json!(crate::interpreter::color_util::color_bar_hex(u, v))
     });
     let outcome = if let Some(colour) = &bar_colour {
+        engine.colour_moving.set(false);
         // A pending live drag is committed whatever its colour: its undo step
         // and its recent colour are owed by THIS release.
         if !engine.model.borrow().has_live_gesture() && engine.store.borrow().get(active_key) == colour {
@@ -1821,7 +1822,8 @@ fn colour_value_commit(
         }
         crate::panel_scope::sync_colour_state(&mut engine.store.borrow_mut(), &engine.panel.borrow());
         // What a drag has painted is owed its undo step and its recent colour.
-        let moved = engine.colour_moving.replace(moving);
+        let moved = engine.colour_moving.get();
+        engine.colour_moving.set(moving && (moved || outcome != EditOutcome::Unchanged));
         if outcome == EditOutcome::Unchanged && moved { EditOutcome::Changed } else { outcome }
     };
     // A drag's moves are LIVE (fork B2b): the colour paints the default and the
@@ -13557,11 +13559,13 @@ mod tests {
         let mut store = crate::interpreter::state_store::StateStore::new();
         let mut model = crate::document::model::Model::default();
         let mut host = crate::panel_behavior::EngineHost::default();
-        let r = crate::panel_behavior::run_widget_behavior(
-            id, spec, &ev, &serde_json::json!({"state": {"fill_on_top": true, "fill_color": "#112233"}}),
-            &mut store, &mut model, ws.actions(), ws.dialogs(),
-            &mut host);
-        assert!(matches!(r, Err(ref e) if e.class == "PanelNotHosted"), "{:?}", r.err().map(|e| e.class));
+        let scope = serde_json::json!({"state": {"fill_on_top": true, "fill_color": "#112233"}});
+        let mut class = |ev: &crate::panel_behavior::UserEvent| crate::panel_behavior::run_widget_behavior(
+            id, spec, ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host).err().map(|e| e.class);
+        assert_eq!(class(&ev).as_deref(), Some("PanelNotHosted"));
+        // A slider's move is a value too, and it was let through.
+        let move_ = crate::panel_behavior::parse_event(&serde_json::json!({"widget":"cp_h","event":"input","value":"40"})).unwrap();
+        assert_eq!(class(&move_).as_deref(), Some("PanelNotHosted"));
     }
 
     /// The colour panel's rows through the engine scope are, byte for byte,

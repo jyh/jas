@@ -258,7 +258,7 @@ public sealed partial class MainWindow
             var samePanel = _paneDrawnPanel == snap.PanelId;
             _paneDrawnPanel = snap.PanelId;
             _paneHits = hits;
-            if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits); }
+            if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits, samePanel); }
             _paneSignature = signature;
             NamePaneFocus();
             _rowHand.Drawn(hits, _paneCheckedEdge);
@@ -422,6 +422,7 @@ public sealed partial class MainWindow
         // is there all the time and takes its press, but is seen only while the
         // pointer is over its row or the keyboard is on it.
         private readonly Dictionary<string, Button> _quiet = new();
+        private readonly HashSet<Button> _quietHeard = new();
         private IReadOnlyList<PanelWire.HitBox> _paneHits = new List<PanelWire.HitBox>();
         private string? _quietRow;
 
@@ -429,9 +430,9 @@ public sealed partial class MainWindow
         {
             var row = FieldWire.RowOf(path);
             if (!quiet) { _quiet.Remove(row); button.Opacity = 1; return; }
-            if (!_quiet.TryGetValue(row, out var was) || !ReferenceEquals(was, button))
+            _quiet[row] = button;
+            if (_quietHeard.Add(button))
             {
-                _quiet[row] = button;
                 button.GotFocus += (_, _) => button.Opacity = 1;
                 button.LostFocus += (_, _) => button.Opacity = _quiet.ContainsKey(row) && row != _quietRow ? 0 : 1;
             }
@@ -453,7 +454,7 @@ public sealed partial class MainWindow
         /// `[type]` placeholder and COUNTED, never dropped.
         /// </summary>
         private void BuildPane(List<PaneLeaf> leaves, Dictionary<string, (string Viewbox, string Svg)> icons, long height,
-                               List<PanelWire.ActiveBox> boxes, List<PanelWire.HitBox> hits)
+                               List<PanelWire.ActiveBox> boxes, List<PanelWire.HitBox> hits, bool samePanel)
         {
             _paneBuild++;
 
@@ -468,7 +469,7 @@ public sealed partial class MainWindow
             // open, STAYS on the panel while all around it is drawn anew: taken
             // off it, the field would lose the keyboard at every letter that a
             // search narrows the rows with, and the list would close at a tick.
-            var kept = KeptControl(leaves);
+            var kept = samePanel ? KeptControl(leaves) : null;
             var host = kept is null ? NewHost() : _rowHand.Ground.Host!;
             (host.Width, host.Height, host.Margin) = (_drawW, height, new Thickness(_pad));
             for (var i = host.Children.Count - 1; i >= 0; i--)
@@ -487,6 +488,7 @@ public sealed partial class MainWindow
             _paneMakes.Clear();
             _paneSurfaces.Clear();
             _quiet.Clear();
+            _quietHeard.Clear();
             _quietRow = null;
             // jas §373: the panel content id, so a UI Automation driver finds
             // the panel first and a widget id inside it (a widget id is unique
@@ -1932,7 +1934,7 @@ public sealed partial class MainWindow
                 e.Cancel = picked;
                 picked = false;
             };
-            menu.Closed += (_, _) => _openList = null;
+            menu.Closed += (_, _) => { if (ReferenceEquals(_openList?.Button, btn)) { _openList = null; } };
             menu.Opening += (_, _) =>
             {
                 menu.Items.Clear();
