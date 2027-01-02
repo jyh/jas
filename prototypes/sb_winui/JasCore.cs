@@ -489,6 +489,13 @@ internal static unsafe class JasCore
     internal static extern int jas_step_moves(IntPtr engine, byte mayGlide);
 
     /// <summary>
+    /// What the system lends the app (`jas_host_lends`): <paramref name="name"/> is
+    /// a key of `host` in `runtime_contexts.yaml`, <paramref name="on"/> 1 when it is there.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_host_lends(IntPtr engine, byte[] name, nuint len, byte on);
+
+    /// <summary>
     /// Keep the arrangement, the preferences and the open drawings in a folder,
     /// and take up what an earlier start left there (`jas_keep_in`). 1 when the
     /// folder is there or could be made. Once, before anything is opened.

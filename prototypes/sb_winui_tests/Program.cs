@@ -2749,6 +2749,16 @@ static class Program
             $"{ActWire.SaveAllStep(1)}|{ActWire.SaveAllStep(0)}|{ActWire.SaveAllStep(255)}");
         Eq("save_then_close_tab: only a named true", "True|False|False",
             $"{ActWire.SaveThenCloseTab("""{"save_then_close_tab":true}""")}|{ActWire.SaveThenCloseTab("""{"save_all_then_close":true}""")}|{ActWire.SaveThenCloseTab("")}");
+        // Pick from Screen.
+        Eq("screen pick: only a named true", "True|False|False",
+            $"{ActWire.PickScreenColor("""{"pick_screen_color":true}""")}|{ActWire.PickScreenColor("""{"doc_changed":true}""")}|{ActWire.PickScreenColor("")}");
+        Eq("screen pick: a pixel's colour, whatever its fourth byte says", "#0a64ff|#000001",
+            $"{ScreenPickWire.Hex(0xFF0A64FF)}|{ScreenPickWire.Hex(1)}");
+        Eq("screen pick: the act of the Color panel", """{"action":"set_active_color","params":{"color":"#0a64ff"}}""", ScreenPickWire.Chosen("#0a64ff"));
+        Eq("screen pick: black on yellow, white on blue", "True|False",
+            $"{ScreenPickWire.BlackInk(0xFFFF00)}|{ScreenPickWire.BlackInk(0x0000FF)}");
+        Eq("screen pick: the glass is beyond the pointer, at the end before it", "124|1776",
+            $"{ScreenPickWire.GlassAt(100, 100, 24, 1920)}|{ScreenPickWire.GlassAt(1900, 100, 24, 1920)}");
         Eq("close: any other byte is no answer, never a guess", "unknown(7)", ActWire.CloseReading(7));
         Eq("clickable: an icon_button with an id", "True",
             PanelWire.Clickable("icon_button", "tb_rect", null).ToString());

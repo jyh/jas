@@ -3417,6 +3417,10 @@ internal static class ActWire
     /// </summary>
     internal static bool SaveThenCloseTab(string reply) => NamedTrue(reply, "save_then_close_tab");
 
+    /// <summary>`"pick_screen_color": true`, in the reply of Pick from Screen: the
+    /// shell shows its picker (<c>ScreenPicker</c>).</summary>
+    internal static bool PickScreenColor(string reply) => NamedTrue(reply, "pick_screen_color");
+
     /// <summary>
     /// jas §364 (plan § 5 slice 8): `"clipboard_write": <text> | null`, in every
     /// act reply. Copy and Cut carry it; the shell puts the string on the system

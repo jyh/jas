@@ -394,6 +394,9 @@ unsafe fn jas_pointer_event_inner(
         if picked {
             return JasStatus::Ok;
         }
+        if crate::ffi_screen::press_picks_drawn_color(engine, dx, dy, shift, alt) {
+            return JasStatus::Ok;
+        }
     }
 
     // The Align panel's key-object intercept (ALIGN.md §Key-object
@@ -641,21 +644,10 @@ pub(crate) fn pasteboard_color_of(theme: &serde_json::Value, appearance: Option<
         .and_then(serde_json::Value::as_str)
         .and_then(crate::geometry::element::Color::from_hex)
 }
-
-pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter) {
-    // THE VIEW, as the web canvas applies it (`app_state.rs`:
-    // `translate(view_offset) . scale(zoom)` around `render::render`): the
-    // document and the selection draw under it, and the tool's overlay after
-    // the pop, because a tool's state is in viewport pixels already. Every tool
-    // converts the pointer through this same view, so without it a pan moved
-    // the hit mapping and not the picture (the 10-20 feel sitting, finding 1).
-    // The identity view pushes nothing, so a frame at it is byte-identical to
-    // what it was.
-    let (z, ox, oy) = engine.with_model(|m| (m.zoom_level, m.view_offset_x, m.view_offset_y));
-    let viewed = (z, ox, oy) != (1.0, 0.0, 0.0) && z > 0.0;
-    if viewed {
-        p.push_state(crate::painter::Transform { a: z, b: 0.0, c: 0.0, d: z, e: ox, f: oy });
-    }
+/// The drawing: the artboards and the elements, without the handles and the
+/// tool's marks. `borders`: the line around each artboard too, which the
+/// Eyedropper does not see ([`crate::ffi_screen`]).
+pub(crate) fn emit_drawing(engine: &JasEngine, p: &mut dyn crate::painter::Painter, borders: bool) {
     // The artboards, the web canvas's layers 2 and 5 (`render::render`): each
     // fill under the document, each 1 px border above it so no element covers
     // the edge (the sitting, finding 11). The pasteboard behind them is the
@@ -681,6 +673,7 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
             engine.with_store_mut(|s| s.get_data_path("brush_libraries")));
         crate::document::paint::emit_document_with_index(
             p, doc, index, isolation.as_deref());
+        if !borders { return; }
         let border = crate::painter::StrokeStyle {
             width: 1.0,
             cap: crate::geometry::element::LineCap::Butt,
@@ -695,6 +688,23 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
             p.stroke_rect(artboard_rect(ab), &ink, &border, 1.0);
         }
     });
+}
+
+pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter) {
+    // THE VIEW, as the web canvas applies it (`app_state.rs`:
+    // `translate(view_offset) . scale(zoom)` around `render::render`): the
+    // document and the selection draw under it, and the tool's overlay after
+    // the pop, because a tool's state is in viewport pixels already. Every tool
+    // converts the pointer through this same view, so without it a pan moved
+    // the hit mapping and not the picture (the 10-20 feel sitting, finding 1).
+    // The identity view pushes nothing, so a frame at it is byte-identical to
+    // what it was.
+    let (z, ox, oy) = engine.with_model(|m| (m.zoom_level, m.view_offset_x, m.view_offset_y));
+    let viewed = (z, ox, oy) != (1.0, 0.0, 0.0) && z > 0.0;
+    if viewed {
+        p.push_state(crate::painter::Transform { a: z, b: 0.0, c: 0.0, d: z, e: ox, f: oy });
+    }
+    emit_drawing(engine, p, true);
     // The SELECTION HIGHLIGHT, between the document and the tool's overlay --
     // the web canvas's order. Drawn whether or not a tool is set (a selection
     // made from the menu shows too), and it draws nothing when nothing is
