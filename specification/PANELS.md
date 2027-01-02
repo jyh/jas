@@ -363,7 +363,7 @@ ARTBOARDS_PRINT.md has the selection, the actions and the names. For the panel:
 
 LIVE.md, *Symbols and masters*, has the operations. A row shows a picture of the master, its name and the number of instances. A click anywhere in the row selects the master; the choice goes by id.
 
-- **The picture** is that of a row in the Layers panel (CANVAS.md, *Thumbnails*), with two differences: an instance inside the master shows what it refers to, and a master that is hidden itself is shown, as its instances are. A master without extent has an empty square.
+- **The picture** is that of a row in the Layers panel (CANVAS.md, *Thumbnails*), with two differences: an instance inside the master shows what it refers to, and a master that is hidden itself is shown, as its instances are. After 1000 parts a picture shows no more instances, so that a few masters that hold each other many times over do not stop the app. A master without extent has an empty square.
 
 - **New Symbol** needs exactly one selected element, wholly selected. The new master becomes the selected one in the panel, the instance stays selected on the canvas. It works on a layer too, and an instance then stands among the layers.
 - **Redefine Symbol** needs a selected master and exactly one selected element, wholly selected, that is no layer. The element becomes the master, and an instance of it stands in its place, so there the page looks the same. All other instances show the new drawing, with its middle where the middle of the old one was. The symbol keeps its name, and no name if it had none. It is disabled when the element shows the master or a part of it, directly or through other instances: the symbol would have to contain itself, or lose that part.

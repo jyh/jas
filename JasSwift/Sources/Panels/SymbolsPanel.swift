@@ -220,6 +220,11 @@ public enum SymbolsPanel {
         }
     }
 
+    /// After so many parts a picture shows no more instances. Thirty masters,
+    /// each with two instances of the next, would be a thousand million parts.
+    /// Rust `element_preview::PICTURE_PARTS`.
+    static let pictureParts = 1000
+
     /// The element of the Symbols panel's picture of the master `id`
     /// (PANELS.md, *The Symbols panel*): the master as an instance shows it,
     /// never hidden, with every instance inside it drawn as what it refers to;
@@ -227,7 +232,9 @@ public enum SymbolsPanel {
     /// Nil for no such master. Rust `element_preview::symbol_preview_svg`.
     static func pictureElement(_ doc: Document, _ id: String) -> Element? {
         let resolver = DocResolver(doc)
+        var room = pictureParts
         func drawn(_ e: Element, _ open: [String]) -> Element {
+            room -= 1
             switch e {
             case .group(let g): return .group(g.withChildren(g.children.map { drawn($0, open) }))
             case .layer(let l): return .layer(l.withChildren(l.children.map { drawn($0, open) }))
@@ -238,7 +245,7 @@ public enum SymbolsPanel {
                 t.child = drawn(t.child, open)
                 return .live(.transformed(t))
             case .live(.reference(let r)):
-                guard !open.contains(r.target.id), let shown = r.detached(resolver) else { return e }
+                guard room > 0, !open.contains(r.target.id), let shown = r.detached(resolver) else { return e }
                 return drawn(shown, open + [r.target.id])
             default: return e
             }

@@ -116,3 +116,22 @@ import Testing
     model.undo()
     #expect(documentToTestJson(model.document.replacing(selection: [])) == before)
 }
+
+/// Thirty masters, each of two instances of the next: 2^30 rects if all were
+/// drawn. Twin of Rust's `a_picture_unfolds_only_so_much`. On the main thread, as
+/// the app: the stack of the others is small for thirty levels in a debug build.
+@MainActor @Test func aPictureUnfoldsOnlySoMuch() throws {
+    let chain = (0..<30).map { i in
+        let next = Element.live(.reference(ReferenceElem(target: ElementRef("m\(i + 1)"), name: nil, id: nil)))
+        return Element.group(Group(children: [next, next], id: "m\(i)"))
+    }
+    let doc = Document(layers: [Layer(children: [])],
+                       symbols: chain + [.rect(Rect(x: 0, y: 0, width: 10, height: 10, id: "m30"))])
+    func rects(_ e: Element) -> Int {
+        if case .rect = e { return 1 }
+        if case .group(let g) = e { return g.children.reduce(0) { $0 + rects($1) } }
+        return 0
+    }
+    #expect(SymbolsPanel.pictureElement(doc, "m27").map(rects) == 8)
+    #expect(try #require(SymbolsPanel.pictureElement(doc, "m0").map(rects)) <= SymbolsPanel.pictureParts)
+}
