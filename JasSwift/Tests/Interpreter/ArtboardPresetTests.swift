@@ -76,3 +76,23 @@ private func num(_ v: Any?) -> Double? {
     let (w, h) = presetApply("custom")
     #expect(num(w) == 123 && num(h) == 45)
 }
+
+/// The point is the Artboards panel's; a typed size or place goes by it also
+/// while another panel is the active one, and when that panel was never shown
+/// (DIALOGS.md).
+@Test func theReferencePointCountsWhicheverPanelIsActive() throws {
+    let ws = try #require(WorkspaceData.load())
+    let fields = try #require((ws.dialogs()["artboard_options"] as? [String: Any])?["state"] as? [String: [String: Any]])
+    for (point, x, y) in [("bottom_right", 50.0, 50.0), (nil, 30.0, 75.0)] as [(String?, Double, Double)] {
+        let store = StateStore()
+        if let point { store.initPanel("artboards", defaults: ["reference_point": point]) }
+        store.initPanel("color", defaults: ["mode": "hsb"])
+        store.setActivePanel("color")
+        store.initDialog("artboard_options", defaults: ["width": 100.0, "height": 50.0, "x_stored": 10.0, "y_stored": 20.0],
+                         props: fields.filter { $0.value["get"] != nil })
+        store.setDialog("w_rp", 60.0)
+        store.setDialog("y_rp", 100.0)
+        #expect(num(store.getDialog("width")) == 60)
+        #expect(num(store.getDialog("x_stored")) == x && num(store.getDialog("y_stored")) == y, "\(point ?? "plain")")
+    }
+}

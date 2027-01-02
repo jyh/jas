@@ -19,12 +19,8 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 21 | Preview in Swatch Options shows the colour before OK | the box changes nothing | `workspace/dialogs/swatch_options.yaml` |
 | 22 | A global swatch: change it, and all that wears it changes; spot colours | both boxes are grey | SWATCHES.md |
 | 24 | A Defaults button in Boolean Options | none | BOOLEAN.md |
-| 30 | **Artboards:** the arrows grey at the ends of the list | grey only with nothing selected | ARTBOARDS.md, which also has an example against it |
-| 31 | Delete Empty Artboards grey when there is none | always live | ARTBOARDS.md |
 | 32 | Artboard Options opens the topmost of several selected | the one that was clicked first | ARTBOARDS.md |
 | 33 | A new artboard stands above the selected one and has the size of the topmost | it stands at the end and has the size of the selected one | ARTBOARDS.md |
-| 34 | The preset in the dialog follows width and height | it opens at Custom | ARTBOARDS.md |
-| 35 | Another size in the dialog keeps the chosen reference point in its place | the artboard grows from its top left corner | ARTBOARDS.md |
 | 37 | New Layer asks first, with the next colour proposed | a layer at once, without a colour | LAYERS.md |
 
 ## Tools

@@ -696,6 +696,11 @@ private func runOne(
             // land in ONE bucket. The rule used to live here alone, which
             // is how the artboards selection came to have two.
             let panelId = StateStore.panelContentId(rawPanelId)
+            // A panel that was never shown has its declared values first, as the
+            // engine seeds it: `setPanel` drops a write to a panel with no scope.
+            if !store.hasPanel(panelId), let declared = WorkspaceData.load()?.panelStateDefaults(panelId), !declared.isEmpty {
+                store.initPanel(panelId, defaults: declared)
+            }
             store.setPanel(panelId, key, written)
             writtenPanel = panelId
         } else if let activeId = store.getActivePanelId() {

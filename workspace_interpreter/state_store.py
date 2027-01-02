@@ -805,6 +805,13 @@ class StateStore:
         self._dialog_params = dict(params) if params else None
         self._dialog_props = dict(props) if props else {}
 
+    def _dialog_panel_scope(self) -> dict:
+        """``panel`` as a dialog's computed fields read it: the active panel's
+        values over the Artboards panel's, for the reference point of Artboard
+        Options counts whichever panel is active (DIALOGS.md)."""
+        return {**self._panels.get("artboards_panel_content", {}),
+                **self._panels.get(self._active_panel or "", {})}
+
     def get_dialog(self, key: str):
         if self._dialog_id is None:
             return None
@@ -816,11 +823,7 @@ class StateStore:
             # cross-scope reads (used by ARTBOARDS reference-point
             # transforms that depend on panel.reference_point).
             local = dict(self._dialog)
-            local["panel"] = (
-                dict(self._panels[self._active_panel])
-                if self._active_panel and self._active_panel in self._panels
-                else {}
-            )
+            local["panel"] = self._dialog_panel_scope()
             local["state"] = dict(self._state)
             local["active_document"] = self._active_document_view()
             if self._dialog_params is not None:
@@ -841,11 +844,7 @@ class StateStore:
             # Expose the same cross-scope bindings as the getter so
             # the setter's body can reference panel.* / state.* etc.
             local = dict(self._dialog)
-            local["panel"] = (
-                dict(self._panels[self._active_panel])
-                if self._active_panel and self._active_panel in self._panels
-                else {}
-            )
+            local["panel"] = self._dialog_panel_scope()
             local["state"] = dict(self._state)
             local["active_document"] = self._active_document_view()
             if self._dialog_params is not None:

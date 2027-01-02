@@ -362,6 +362,24 @@ mod artboard_preset_tests {
         }
     }
 
+    /// The point is the Artboards panel's; a typed size or place goes by it also
+    /// while another panel is the active one (DIALOGS.md).
+    #[test]
+    fn the_reference_point_counts_whichever_panel_is_active() {
+        let ws = Workspace::load().expect("bundle");
+        let props = ws.dialogs()["artboard_options"]["state"].as_object().expect("state").iter()
+            .filter(|(_, v)| v.get("get").is_some()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut store = StateStore::new();
+        store.init_panel("artboards", [("reference_point".to_string(), json!("bottom_right"))].into());
+        store.init_panel("color", [("mode".to_string(), json!("hsb"))].into());
+        store.set_active_panel(Some("color"));
+        store.init_dialog_with_props("artboard_options", [("width", 100.0), ("height", 50.0), ("x_stored", 10.0), ("y_stored", 20.0)]
+            .map(|(k, v)| (k.to_string(), json!(v))).into(), None, props);
+        store.set_dialog("w_rp", json!(60.0));
+        store.set_dialog("y_rp", json!(100.0));
+        assert_eq!(["width", "x_stored", "y_stored"].map(|k| store.get_dialog(k).as_f64()), [Some(60.0), Some(50.0), Some(50.0)]);
+    }
+
     #[test]
     fn custom_leaves_the_size_alone() {
         assert_eq!(apply("custom"), (json!(123.0), json!(45.0)));

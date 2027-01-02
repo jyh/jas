@@ -349,7 +349,7 @@ The nine buttons need two selected elements. Alt with one of the first four make
 ARTBOARDS_PRINT.md has the selection, the actions and the names. For the panel:
 
 - A row is 24 px high: number, name, options button. The number always selects its row alone, whatever keys are held; the name takes Shift, Ctrl and Cmd. The button opens the options of its own row and leaves the selection.
-- Up and Down are disabled without a selection, Delete without one or when all are selected. Delete, Duplicate and Rename in the menu follow the same rule; Rename needs exactly one.
+- Up and Down, buttons and keys, are disabled when they would move nothing: without a selection, and when the selected ones all stand at that end of the list. *Example.* Of 1 2 3, with 1 and 3 selected both are live, with 1 and 2 only Down. Delete is disabled without a selection or when all are selected. Delete, Duplicate and Rename in the menu follow the same rule; Rename needs exactly one. Delete Empty Artboards is disabled when it would delete none (`deletable_empty_artboard_ids` is empty).
 - A double click on the name renames, as does the menu.
 - Rearrange and Convert to Artboards are always disabled. The mark `rearrange_dirty`, which the YAML means as a dot on Rearrange and jas does not draw, is set by the first New, Duplicate, Delete, Up or Down, also when that changed nothing, and by Delete Empty Artboards when it deleted something. It stays, also after an undo and after Reset Panel. Renaming does not set it.
 - Reset Panel ends the selection and sets the reference point to `center`.
