@@ -1968,13 +1968,10 @@ public sealed partial class MainWindow : Window
     private void FocusTheCanvas(string cause)
     {
         if (Content is not UIElement content || content.XamlRoot is not { } root) { return; }
-        // What has the focus outside the content (the window's own scroller) hands
-        // no key to it.
+        // The window's own scroller around the content hands no key to it. An open
+        // menu or list stands outside the content too, and keeps the focus.
         var at = FocusManager.GetFocusedElement(root) as DependencyObject;
-        for (var up = at; up is not null; up = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(up))
-        {
-            if (ReferenceEquals(up, content) && !ReferenceEquals(at, content)) { return; }
-        }
+        if (at is not null && at is not ScrollViewer && !ReferenceEquals(at, content)) { return; }
         var took = CanvasFocus.Focus(FocusState.Programmatic);
         Report($"FOCUS TO CANVAS cause={cause} was={at?.GetType().Name ?? "none"} took={(took ? "true" : "false")}");
     }
@@ -2261,7 +2258,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == Windows.System.VirtualKey.Menu && !e.KeyStatus.WasKeyDown) { _altUsed = false; }
+        // Alt that goes down in the middle of a drag belongs to the drag.
+        if (e.Key == Windows.System.VirtualKey.Menu && !e.KeyStatus.WasKeyDown) { _altUsed = _gestureOpen; }
         // S2: while a dialog is shown, no key reaches the document. Escape
         // dismisses it (`jas_dialog_dismiss`), from a dialog text box too, and an
         // Enter that the focused control has no use of its own for presses the
