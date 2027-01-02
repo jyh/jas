@@ -7,26 +7,6 @@
       "why": "A preset chosen in Artboard Options grows from the reference point, the centre here, and no longer from the top left corner (specification/ARTBOARDS_PRINT.md)."
     },
     {
-      "item": "boolean.divide",
-      "golden_sha": "a396e4ea3287f727",
-      "why": "The piece where the two overlap stands behind the rest of the front element and no longer behind both (specification/BOOLEAN.md)."
-    },
-    {
-      "item": "boolean.merge",
-      "golden_sha": "b87db0bbf023bb4d",
-      "why": "Merge leaves the front element as it is, a rectangle here, and no longer turns it into a path (transcripts/BOOLEAN.md)."
-    },
-    {
-      "item": "boolean.trim",
-      "golden_sha": "f2aa5ee94c3290ec",
-      "why": "Trim leaves the front element as it is, a rectangle here, and no longer turns it into a path (transcripts/BOOLEAN.md)."
-    },
-    {
-      "item": "boolean.union_slanted_polygons",
-      "golden_sha": "2660a9e12017665e",
-      "why": "One corner of the united outline moved by 0.000001 pt, the last digit that is written: the outline is computed another way (specification/BOOLEAN.md)."
-    },
-    {
       "item": "type.cut_from_the_menu",
       "golden_sha": "83c60a16cbf502c9",
       "why": "A new text has the size that the Character panel shows, 12 pt here, and no longer 16 (specification/TYPING.md)."
