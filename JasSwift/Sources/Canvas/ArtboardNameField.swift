@@ -71,12 +71,15 @@ final class ArtboardNameField: NSTextField, NSTextFieldDelegate {
 extension CanvasNSView {
     /// Show, move or take away the field as the model says.
     func syncArtboardNameField() {
-        var here = subviews.compactMap { $0 as? ArtboardNameField }.first
-        // Another drawing came into the view: its name is taken, as by a click elsewhere.
-        if let old = here, old.model !== controller?.model {
-            old.leave(old.stringValue)
-            old.removeFromSuperview()
-            here = nil
+        let here = subviews.compactMap { $0 as? ArtboardNameField }.first
+        // Another drawing came into the view: its name is taken, as by a click
+        // elsewhere. Leaving asks for this again, so it is begun anew after it.
+        if let here, here.model !== controller?.model {
+            let hadKeys = here.currentEditor() != nil
+            here.leave(here.stringValue)
+            here.removeFromSuperview()
+            if hadKeys { window?.makeFirstResponder(self) }
+            return syncArtboardNameField()
         }
         guard let model = controller?.model, let (i, ab) = artboardRenamedOnCanvas(model) else {
             if let here {

@@ -135,8 +135,10 @@ private func field(_ v: CanvasNSView) -> ArtboardNameField? { v.subviews.compact
     v.syncArtboardNameField()
     #expect(m.document.artboards[0].name == "Mine")
     #expect(field(v)?.stringValue == "Artboard 1")
+    #expect(v.subviews.filter { $0 is ArtboardNameField }.count == 1, "one field, not one more from the leaving")
     try #require(field(v)).leave("Yours")
     #expect(n.document.artboards[0].name == "Yours" && m.document.artboards[0].name == "Mine")
+    #expect(field(v) == nil)
 }
 
 @Test func theArtboardsMenuSwitchesTheArtworkOfTheTool() throws {

@@ -17544,6 +17544,9 @@ mod tests {
         st.tabs[0].model.set_document_for_test(doc);
         let first = st.tabs[0].model.document().artboards[0].id.clone();
         st.panel_selections_mut().unwrap().artboards = vec![first.clone()];
+        st.artboards_rearrange_dirty = true;
+        dispatch(&mut st, "convert_to_artboards", Default::default());
+        assert!(std::mem::take(&mut st.artboards_rearrange_dirty), "a mark that is there stays");
         dispatch(&mut st, "convert_to_artboards", Default::default());
         assert_eq!(st.artboards_panel_selection(), vec![first.clone()], "nothing was selected on the canvas");
         assert!(!st.artboards_rearrange_dirty);
