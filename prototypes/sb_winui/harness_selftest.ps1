@@ -4093,6 +4093,22 @@ Test-Case 'box: every reason is named, in a fixed order' {
 # see, but consent.exe runs in the session it prompts, so it is read there.
 Test-Case 'box: a LogonUI in another session (an RDP login screen) is not the console''s lock' { Get-SbBoxReadiness (New-SbBoxSnap -LogonUISessions @(2)) } 'READY'
 Test-Case 'box: a LogonUI in the console session is locked' { Get-SbBoxReadiness (New-SbBoxSnap -LogonUISessions @(2, 1)) } 'NOT RUN(box: locked: LogonUI is running)'
+# The screen saver, which took every press of the nightly from 2026-12-26 on.
+Test-Case 'saver: none up, nothing to do, whatever it would ask' { "$(Get-SbSaverStep 'no' 'no') $(Get-SbSaverStep 'no' 'yes') $(Get-SbSaverStep 'no' 'unreadable')" } 'none none none'
+Test-Case 'saver: one without a password is ended, one with it or that cannot be read is a lock' { "$(Get-SbSaverStep 'yes' 'no') $(Get-SbSaverStep 'yes' 'yes') $(Get-SbSaverStep 'yes' 'unreadable')" } 'end locked locked'
+Test-Case 'saver: unreadable is never none' { Get-SbSaverStep 'unreadable' 'no' } 'unreadable'
+# In Windows PowerShell itself, which runs the harness on the box: there the call
+# threw while it returned a number, and under pwsh it did not.
+Test-Case 'saver: Windows PowerShell can ask it to end' {
+    $said = & powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$PSScriptRoot\screen_saver.ps1'; Initialize-SbSaver; try { [SbSaver]::End() } catch { 'threw' }"
+    "$said" -cmatch '^(unreadable|\d+)$'
+} 'True'
+function Test-SaverBox([string]$Running, [string]$Asks) {
+    Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=1', $boxTray, (Get-SbSaverRow $Running $Asks)))
+}
+Test-Case 'box: a screen saver that asks for a password is NOT RUN (locked)' { Test-SaverBox 'yes' 'yes' } 'NOT RUN(box: locked: a screen saver that asks for a password is up)'
+Test-Case 'box: a screen saver that could not be read is NOT RUN' { Test-SaverBox 'unreadable' 'no' } 'NOT RUN(box: whether a screen saver is up could not be read)'
+Test-Case 'box: a screen saver without a password is no reason, and no saver is none' { "$(Test-SaverBox 'yes' 'no') $(Test-SaverBox 'no' 'yes')" } 'READY READY'
 Test-Case 'box: a UAC prompt (consent.exe) in the console session is NOT RUN' { Get-SbBoxReadiness (New-SbBoxSnap -Consent @(1)) } 'NOT RUN(box: a UAC prompt is up: consent.exe)'
 Test-Case 'box: consent.exe in another session is not this console''s prompt' { Get-SbBoxReadiness (New-SbBoxSnap -Consent @(2)) } 'READY'
 

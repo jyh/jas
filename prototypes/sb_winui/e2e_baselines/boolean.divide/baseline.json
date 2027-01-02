@@ -1,7 +1,7 @@
 {
     "item":  "boolean.divide",
     "surface":  "2379x1333",
-    "frame_hash":  "4493428accf452a4987e448e75b8cbe292f3e8c7479e73f9150445bc2b872934",
+    "frame_hash":  "8e0a768eb45999ecd2a5efa32fd1089d8ebfec1b1d70ae2b95577bedf4f4c3f6",
     "plan_panel":  "boolean_panel_content",
     "plan_sha":  "75f7f8c2366c2236",
     "tab":  "[0,0]=on:\"overlapping_rects.svg *\"",

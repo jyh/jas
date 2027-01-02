@@ -287,6 +287,16 @@ try {
 
 $log.Add("session=$((Get-Process -Id $PID).SessionId)")
 
+# A screen saver takes every press (screen_saver.ps1). One that asks for a
+# password stays, and then nothing is sent.
+$saver = Clear-SbScreenSaver
+$log.Add("saver: $($saver.Row)")
+if (-not $saver.Clear) {
+    $log.Add("NOT RUN: hand refused (a screen saver is up, or may be, and would take every press)")
+    $log | Set-Content -Path $Out -Encoding utf8
+    exit 4
+}
+
 # THE WINDOW IS FOUND BY OWNER. `Get-Process -Id n` from session 1 reports a real
 # MainWindowHandle (the 0 this harness's README warns about is a SESSION-0
 # reading, and this script is not in session 0).
