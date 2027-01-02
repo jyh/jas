@@ -204,6 +204,10 @@ fn children<'a>(doc: &'a Document, parent: &[usize]) -> Option<Vec<Child<'a>>> {
 /// Points in the boxes of the operands, clear of every outline.
 fn points(children: &[Child]) -> Option<Vec<Point>> {
     const FAR: f64 = 20_000.0;
+    // What reaches too far takes no part, and a handle can reach far from a small curve.
+    if !children.iter().flat_map(|c| &c.leaves).all(|l| l.outline.is_in_reach()) {
+        return None;
+    }
     let sides: Vec<&Side> = children.iter().flat_map(|c| &c.leaves).flat_map(|l| l.outline.sides()).collect();
     if !sides.iter().all(|s| s.is_finite() && [s.a, s.b].iter().all(|p| p.0.abs() < FAR && p.1.abs() < FAR)) {
         return None;
@@ -438,5 +442,41 @@ pub fn check_make(operation: &str, before: &Document, after: &Document, found: &
             found.add(LAW, format!("compound {operation}: another area"), format!("at {p:?}"));
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawing::build;
+    use serde_json::json;
+
+    /// What the law says when Intersection leaves a rect and a curve as they
+    /// are. The curve has a handle a million points down, and is moved by `down`.
+    fn breaks(down: f64) -> usize {
+        let common = json!({"locked": false, "opacity": 1.0, "visibility": "Preview"});
+        let mut moved = common.clone();
+        moved["transform"] = json!({"a": 0.5, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": down});
+        let black = json!({"color": {"Rgb": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}}, "opacity": 1.0});
+        let curve = json!({"Path": {"common": moved, "fill": black, "width_points": [], "d": [
+            {"MoveTo": {"x": 0.0, "y": 0.0}},
+            {"CurveTo": {"x1": 0.0, "y1": 1e6, "x2": 0.0, "y2": 0.0, "x": 1.0, "y": 0.0}}]}});
+        let rect =
+            json!({"Rect": {"common": common, "x": 0.0, "y": 0.0, "width": 1.0, "height": 2.0, "rx": 0.0, "ry": 0.0}});
+        let case = json!({"artboards": [null], "layers": [{"Layer": {"children": [curve, rect], "common": common}}],
+            "selected_layer": 0, "selection": [], "settings": [], "symbols": []});
+        let mut before = build(&case).unwrap();
+        let all = |i| jas_dioxus::document::document::ElementSelection::all(vec![0, i]);
+        before.selection = vec![all(0), all(1)];
+        let mut found = Found::default();
+        check("intersection", &before, &before, &mut found);
+        found.breaks.len()
+    }
+
+    /// Farther than a million points takes no part, and one shape alone stays.
+    #[test]
+    fn a_handle_that_reaches_too_far_is_not_asked() {
+        assert_eq!(breaks(1.0), 0);
+        assert!(breaks(-1.0) > 0, "within reach nothing may not happen");
     }
 }
