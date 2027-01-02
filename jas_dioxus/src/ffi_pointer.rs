@@ -418,7 +418,14 @@ unsafe fn jas_pointer_event_inner(
 
     // The tool runs on its own store, so tell it the Artboards panel's facts
     // (selection, anchor), the paint and its options before every event.
-    let news = engine.tool_news();
+    let mut news = engine.tool_news();
+    // A new text is made at a press or a release, in what the Character panel shows.
+    if matches!(kind, KIND_PRESS | KIND_RELEASE) {
+        use crate::interpreter::character_host::{live_values, CharacterPanelState, NewTextLook, NEW_TEXT};
+        let own = engine.with_store_mut(|s| CharacterPanelState::from_store(s));
+        let shown = engine.with_model(|m| live_values(m.document()));
+        news.1.insert(NEW_TEXT.into(), NewTextLook::fields(&own, &shown));
+    }
     let mut slot = engine.tool_slot();
     if slot.is_none() {
         // Default to the first tool rather than refusing: a shell that never
@@ -2435,6 +2442,30 @@ mod tests {
         assert_eq!(unsafe { jas_set_tool(e, blob_idx) }, JasStatus::Ok);
         assert_eq!(read_cursor(e).as_deref(), Some("none"));
 
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// TYPING.md, *A new text*: in the font, style and size of the Character panel.
+    #[test]
+    fn a_new_text_has_the_font_of_the_character_panel() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::geometry::element::Element;
+        use crate::interpreter::character_host::CHARACTER_PANEL;
+        let e = jas_engine_new();
+        let engine = unsafe { e.as_ref() }.unwrap();
+        engine.with_store_mut(|s| {
+            if s.panel_scope(CHARACTER_PANEL).is_none() { s.init_panel(CHARACTER_PANEL, Default::default()); }
+            s.set_panel(CHARACTER_PANEL, "font_family", "Georgia".into());
+            s.set_panel(CHARACTER_PANEL, "style_name", "Bold".into());
+            s.set_panel(CHARACTER_PANEL, "font_size", 30.0.into());
+        });
+        assert_eq!(unsafe { jas_set_tool(e, selectable_index("type").unwrap()) }, JasStatus::Ok);
+        for kind in [KIND_PRESS, KIND_RELEASE] { unsafe { jas_pointer_event(e, kind, 200.0, 200.0, 0) }; }
+        engine.with_model(|m| {
+            let doc = m.document();
+            let Some(Element::Text(t)) = doc.get_element(&doc.selection[0].path) else { panic!("no text") };
+            assert_eq!((t.font_family.as_str(), t.font_size, t.font_weight.as_str()), ("Georgia", 30.0, "bold"));
+        });
         unsafe { jas_engine_free(e) };
     }
 }

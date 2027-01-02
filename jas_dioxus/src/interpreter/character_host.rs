@@ -922,6 +922,47 @@ pub fn shown_values(a: &CharacterAttrs) -> ShownValues {
     m
 }
 
+/// The key of a tool's told state (`CanvasTool::sync_global_state`) that says what
+/// a new text is written in.
+pub const NEW_TEXT: &str = "new_text";
+
+/// What a new text is written in: the font, style and size that the panel shows
+/// (TYPING.md, *A new text*). Told to nobody they are the panel's first ones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewTextLook {
+    pub font_family: String,
+    pub font_size: f64,
+    pub font_weight: String,
+    pub font_style: String,
+}
+
+impl Default for NewTextLook {
+    fn default() -> Self { Self::told(&serde_json::Value::Null) }
+}
+
+impl NewTextLook {
+    /// The panel's fields as a tool is told them: what it shows of a selected text,
+    /// and its own where that is blank or none is selected.
+    pub fn fields(own: &CharacterPanelState, shown: &ShownValues) -> serde_json::Value {
+        let (mut cp, mut out) = (own.clone(), serde_json::Map::new());
+        for key in ["font_family", "style_name", "font_size"] {
+            if let Some(v) = shown.get(key) { cp.set_field(key, v); }
+        }
+        out.insert("font_family".into(), cp.font_family.into());
+        out.insert("style_name".into(), cp.style_name.into());
+        out.insert("font_size".into(), cp.font_size.into());
+        out.into()
+    }
+
+    pub fn told(fields: &serde_json::Value) -> Self {
+        let mut cp = CharacterPanelState::default();
+        for (key, v) in fields.as_object().into_iter().flatten() { cp.set_field(key, v); }
+        let (font_weight, font_style) = parse_style_name(&cp.style_name)
+            .unwrap_or_else(|| ("normal".into(), "normal".into()));
+        Self { font_family: cp.font_family, font_size: cp.font_size, font_weight, font_style }
+    }
+}
+
 impl CharacterPanelState {
     /// Write ONE field from a YAML-interpreted value. A value of the wrong
     /// type, and an unknown key, write nothing — the panel keeps its default

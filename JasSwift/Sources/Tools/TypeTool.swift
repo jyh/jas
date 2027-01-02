@@ -112,10 +112,12 @@ class TypeTool: CanvasTool {
     private func beginSessionNew(_ ctx: ToolContext, x: Double, y: Double, w: Double, h: Double) {
         let li = ctx.document.selectedLayer
         let path: ElementPath = [li, ctx.document.layers[li].children.count]
+        // Before the session: from then on the panel shows the new text.
+        let look = NewTextLook(ctx.model)
         openSession(ctx, TextEditSession(path: path, target: .text, content: "", insertion: 0))
         // Inserting the element is the session's first change.
         ctx.model.typingEvent {
-            ctx.controller.drawIntoActiveLayer(.text(emptyTextElem(x: x, y: y, width: w, height: h)))
+            ctx.controller.drawIntoActiveLayer(.text(look.text(x: x, y: y, width: w, height: h)))
             ctx.controller.selectElement(path)
         }
     }

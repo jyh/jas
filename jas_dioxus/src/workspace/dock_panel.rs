@@ -760,6 +760,10 @@ pub(crate) fn build_tool_state_map(
     let weight = st.tab().and_then(|t| t.model.default_stroke).or(st.app_default_stroke)
         .map_or(st.stroke_panel.weight, |s| s.width);
     m.insert("stroke_width".into(), serde_json::json!(weight));
+    use crate::{interpreter::character_host::{NewTextLook, NEW_TEXT}, tools::tool::ToolKind};
+    if matches!(st.active_tool, ToolKind::Type | ToolKind::TypeOnPath) {
+        m.insert(NEW_TEXT.into(), NewTextLook::fields(&st.character_panel, &st.shown_character_values()));
+    }
     m
 }
 
