@@ -1851,7 +1851,7 @@ public sealed partial class MainWindow : Window
             this.Activated += (_, e) =>
             {
                 if (e.WindowActivationState == WindowActivationState.Deactivated) { _canvas.KeyHeld("", false, 0); }
-                else { FocusTheCanvas(); }
+                else { FocusTheCanvas("activated"); }
             };
             root.CharacterReceived += OnCharacterReceived;
         }
@@ -1885,6 +1885,7 @@ public sealed partial class MainWindow : Window
             if (_canvasStripWanted && !_canvasStripSettled) { return; }
             reported = true;
             el.LayoutUpdated -= OnceLaidOut;
+            FocusTheCanvas("start");
             try
             {
                 var origin = el.TransformToVisual(this.Content).TransformPoint(new Windows.Foundation.Point(0, 0));
@@ -1962,19 +1963,29 @@ public sealed partial class MainWindow : Window
     /// The drawing has the keyboard when nothing else does, as at the start: a
     /// tool's letter works before the first press. A focused control keeps it.
     /// </summary>
-    private void FocusTheCanvas()
+    private void FocusTheCanvas(string cause)
     {
-        if (Content?.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is null or ScrollViewer)
+        if (Content is not UIElement content || content.XamlRoot is not { } root) { return; }
+        // What has the focus outside the content (the window's own scroller) hands
+        // no key to it.
+        var at = FocusManager.GetFocusedElement(root) as DependencyObject;
+        for (var up = at; up is not null; up = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(up))
         {
-            CanvasFocus.Focus(FocusState.Programmatic);
+            if (ReferenceEquals(up, content) && !ReferenceEquals(at, content)) { return; }
         }
+        var took = CanvasFocus.Focus(FocusState.Programmatic);
+        Report($"FOCUS TO CANVAS cause={cause} was={at?.GetType().Name ?? "none"} took={(took ? "true" : "false")}");
     }
+
+    /// <summary>Alt was held for something else than the menu: a drag, the wheel.</summary>
+    private bool _altUsed;
 
     /// <summary>The wheel, or two fingers on a trackpad. What it does is the engine's.</summary>
     private void OnPointerWheel(object sender, PointerRoutedEventArgs e)
     {
         var p = e.GetCurrentPoint(this.Canvas).Properties;
         var mods = Mods(e);
+        if ((mods & JasCore.ModAlt) != 0) { _altUsed = true; }
         var (dx, dy) = KeyWire.WheelWay(p.MouseWheelDelta, p.IsHorizontalMouseWheel, (mods & JasCore.ModShift) != 0);
         var (x, y) = Physical(e);
         _canvas.Wheel(x, y, dx, dy, mods);
@@ -2014,6 +2025,7 @@ public sealed partial class MainWindow : Window
         _pressY = y;
         _lastX = x;
         _lastY = y;
+        if ((Mods(e) & JasCore.ModAlt) != 0) { _altUsed = true; }
         _canvas.Pointer(JasCore.PointerPress, x, y, Mods(e));
         e.Handled = true;
     }
@@ -2347,6 +2359,14 @@ public sealed partial class MainWindow : Window
     private void OnKeyUp(object sender, KeyRoutedEventArgs e)
     {
         if (KeyWire.HeldName((int)e.Key, onSurface: true) is { } held) { _canvas.KeyHeld(held, false, KeyMods()); }
+        // Alt alone opens the menu's letters when it goes up, and the next key is
+        // then the menu's. Not when it was held for a drag or the wheel.
+        if (e.Key == Windows.System.VirtualKey.Menu && _altUsed)
+        {
+            e.Handled = true;
+            AccessKeyManager.ExitDisplayMode();
+        }
+        if (e.Key == Windows.System.VirtualKey.Menu) { _altUsed = false; }
     }
 
     private string? HeldName(KeyRoutedEventArgs e, object root) =>

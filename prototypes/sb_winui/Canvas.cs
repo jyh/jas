@@ -2164,7 +2164,8 @@ internal sealed unsafe class Canvas : IDisposable
                     if (_engine == IntPtr.Zero) { break; }
                     var heldKey = System.Text.Encoding.UTF8.GetBytes(kh.Key);
                     var heldRc = JasCore.jas_key_held(_engine, heldKey, (nuint)heldKey.Length, kh.Down ? (byte)1 : (byte)0, kh.Mods);
-                    if (heldRc != JasCore.StatusOk) { _report($"RUSTFAIL KEY HELD key={kh.Key} status={heldRc} {Tids()}"); }
+                    _report($"{(heldRc == JasCore.StatusOk ? "" : "RUSTFAIL ")}KEY HELD key={(kh.Key.Length == 0 ? "(lost)" : kh.Key)} "
+                          + $"down={(kh.Down ? "true" : "false")} mods={kh.Mods} status={heldRc} {Tids()}");
                     // The Hand or the tool that came back shows in the toolbar.
                     DirtyFromModel();
                     dirty = true;
