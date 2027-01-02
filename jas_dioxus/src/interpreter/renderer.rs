@@ -9230,10 +9230,7 @@ struct TreeRow {
 use crate::geometry::element::{Element as GeoElement, Visibility};
 use std::collections::HashSet as TreeHashSet;
 
-const LAYER_COLORS: [&str; 9] = [
-    "#4a90d9", "#d94a4a", "#4ad94a", "#4a4ad9", "#d9d94a",
-    "#d94ad9", "#4ad9d9", "#b0b0b0", "#2a7a2a",
-];
+use crate::interpreter::document_views::LAYER_COLORS;
 
 /// The colour a native tree row draws for `elem` (STATUS-jas row 146): a
 /// layer's STORED colour (#962) wins; a top-level layer with none takes the

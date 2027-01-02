@@ -120,6 +120,58 @@ fn drawn(engine: &JasEngine, at: Option<&[usize]>) -> Option<Drawn> {
     (place < rows.len()).then(|| Drawn { rows, list: list.to_vec(), place })
 }
 
+impl JasEngine {
+    /// A click whose Shift or Ctrl goes by **the rows that are shown** (LAYERS.md,
+    /// "Clicks on a row"), which an action does not know: Shift on a row takes the
+    /// rows from the last selected one to it; on a square, Shift selects the
+    /// elements from the one last selected to it, and Ctrl or Cmd puts its element
+    /// in or takes it out. None for every other click: its behavior runs.
+    pub(crate) fn click_on_layers_rows(&self, ev: &crate::panel_behavior::UserEvent) -> Option<crate::panel_behavior::Ran> {
+        use crate::document::{controller::Controller, document::ElementSelection};
+        let down = |k: &str| ev.modifiers[k] == true;
+        let (shift, ctrl) = (down("shift"), down("ctrl") || down("meta"));
+        let at = ev.path.as_deref().filter(|_| ev.event == "click" && (shift || ctrl))?;
+        let in_a_row = |at: &[usize]| drawn(self, Some(at)).map(|d| {
+            let rows: Vec<Path> = d.rows.into_iter().map(|r| r.0).collect();
+            (rows[d.place].clone(), rows)
+        });
+        self.follow_layers_rows();
+        if let Some((row, rows)) = in_a_row(at) {
+            let last = self.with_model(|m| m.layers_panel_selection.last().cloned()).filter(|_| shift)?;
+            let place = |p: &Path| rows.iter().position(|r| r == p);
+            let (Some(a), Some(b)) = (place(&last), place(&row)) else {
+                return Some(crate::panel_behavior::Ran { doc_changed: false, state_changed: false });
+            };
+            let taken = rows[a.min(b)..=a.max(b)].to_vec();
+            self.with_model_mut(|m| {
+                let _ = crate::document::op_apply::op_apply(m, &json!({"op": "set_target_layer", "path": taken.last()}));
+                m.layers_panel_selection = taken;
+            });
+            self.follow_layers_rows();
+            return Some(crate::panel_behavior::Ran { doc_changed: false, state_changed: true });
+        }
+        let (_, above) = at.split_last()?;
+        let (row, rows) = in_a_row(above)?;
+        if !self.is_layers_square(at) { return None; }
+        self.with_model_mut(|m| if shift {
+            let had: Vec<Path> = m.document().selection.iter().map(|s| s.path.clone()).collect();
+            let now = crate::algorithms::layers_filter::square_range(&rows, &had, &row);
+            Controller::set_selection(m, now.into_iter().map(ElementSelection::all).collect());
+        } else {
+            Controller::toggle_selection(m, &row);
+        });
+        Some(crate::panel_behavior::Ran { doc_changed: true, state_changed: false })
+    }
+
+    /// Whether the plan path `at` in the Layers panel is a row's square.
+    fn is_layers_square(&self, at: &[usize]) -> bool {
+        let Some(ws) = crate::interpreter::workspace::Workspace::load() else { return false };
+        let scope = crate::ffi::panel_ctx(self, &ws, LAYERS);
+        let Some(spec) = ws.panel(LAYERS).map(|p| crate::panel_plan::canonical_tabs(p, &scope)) else { return false };
+        crate::panel_behavior::resolve_path(&spec["content"], at, &scope).is_ok_and(|(node, _)| node["id"] == "lp_select")
+    }
+}
+
 impl Held {
     /// The pointer is over the row at the plan path `at`, `height` of the way
     /// down it, or over none. The answer is the mark that shows the landing.
@@ -327,6 +379,113 @@ mod tests {
             self.engine().with_model(|m| m.document().layers.iter().map(|l| l.children().into_iter().flatten()
                 .map(|c| c.common().id.clone().unwrap_or_default()).collect::<Vec<_>>().join(" ")).collect())
         }
+    }
+
+    /// What a person sees of each row, top first: its name (in brackets where it
+    /// has none), its depth, and whether the name is at half opacity.
+    fn seen(e: &E) -> Vec<String> {
+        let plan = e.plan();
+        let leaves = plan["leaves"].as_array().unwrap();
+        leaves.iter().filter(|l| l["id"] == "lp_name").map(|l| {
+            let at = as_path(&l["path"]).unwrap();
+            let eye = leaves.iter().find(|x| x["id"] == "lp_eye" && as_path(&x["path"]).unwrap()[..at.len() - 1] == at[..at.len() - 1]).unwrap();
+            let twirl = l["rect"]["x"].as_i64().unwrap() - eye["rect"]["x"].as_i64().unwrap();
+            format!("{}{}{}", " ".repeat(twirl as usize / 16),
+                l["values"]["content"].as_str().unwrap(), if l["values"]["bind.opacity"] == "0.5" { " ~" } else { "" })
+        }).map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_rows_are_narrowed_by_the_filter_the_isolation_and_the_search() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let set = |k: &str, v: Value| e.engine().with_store_mut(|s| s.set_panel(LAYERS, k, v));
+        let names = || seen(&e).iter().map(|s| s.trim_start().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(), ["Front", "<Rectangle>", "Back", "Inner", "<Rectangle>", "<Group>", "<Rectangle>", "<Rectangle>", "<Rectangle>"]);
+        let indent = |s: &str| s.len() - s.trim_start().len();
+        let all = seen(&e);
+        set("search_query", "INN".into());
+        assert_eq!(names(), ["Back ~", "Inner"], "the found row and what holds it");
+        set("search_query", "<gr".into());
+        assert_eq!(names(), ["Back ~", "<Group>"]);
+        set("search_query", "".into());
+        set("type_filter", json!(["group"]));
+        assert_eq!(names(), ["Back ~", "<Group>"]);
+        set("search_query", "back".into());
+        assert_eq!(names(), [] as [&str; 0], "a row kept for what it holds is not found");
+        set("search_query", "".into());
+        set("type_filter", json!([]));
+        e.engine().with_model_mut(|m| m.isolation_stack = vec![vec![0], vec![0, 2]]);
+        assert_eq!(names(), ["<Rectangle>"], "only what the isolated container holds");
+        assert_eq!(indent(&seen(&e)[0]), indent(&all[0]), "and the indents begin anew");
+        set("search_query", "group".into());
+        assert_eq!(names(), [] as [&str; 0]);
+    }
+
+    /// The eye is in force and the square has its layer's colour, by the plan.
+    #[test]
+    fn a_row_shows_what_is_in_force_and_the_colour_of_its_layer() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let of = |id: &str, key: &str| {
+            let plan = e.plan();
+            ["leaves", "chrome"].iter().flat_map(|k| plan[*k].as_array().unwrap()).filter(|l| l["id"] == id)
+                .map(|l| l["values"][key].as_str().unwrap_or("-").to_string()).collect::<Vec<_>>()
+        };
+        e.step(json!({"op": "select_path", "path": [1]}));
+        assert_eq!(of("lp_select", "bind.background")[..3], ["#d94a4a", "#d94a4a", "transparent"], "the second of the nine");
+        e.act(json!({"action": "cycle_element_visibility", "params": {"path": [0, 1]}}));
+        e.act(json!({"action": "cycle_element_visibility", "params": {"path": [0]}}));
+        e.act(json!({"action": "cycle_element_visibility", "params": {"path": [0]}}));
+        let eyes = of("lp_eye", "bind.icon");
+        assert_eq!(eyes[..2], ["eye_preview", "eye_preview"]);
+        assert!(eyes[2..].iter().all(|i| i == "eye_invisible"), "a hidden layer hides all it holds: {eyes:?}");
+        e.act(json!({"action": "cycle_element_visibility", "params": {"path": [0]}}));
+        assert_eq!(of("lp_eye", "bind.icon")[5..], ["eye_outline", "eye_outline", "eye_outline", "eye_preview"]);
+    }
+
+    #[test]
+    fn shift_and_ctrl_go_by_the_rows_that_are_shown() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let click = |row: usize, square: bool, key: &str| {
+            let mut at = e.rows()[row].0.clone();
+            if square {
+                let plan = e.plan();
+                let all = ["leaves", "containers", "chrome"].iter().flat_map(|k| plan[*k].as_array().unwrap()).filter(|l| l["id"] == "lp_select")
+                    .filter_map(|l| as_path(&l["path"])).collect::<Vec<_>>();
+                at = all.into_iter().find(|p| p.starts_with(&at)).unwrap();
+            }
+            let mut ev = json!({"widget": "", "event": "click", "path": at});
+            ev[key] = true.into();
+            e.behave(ev)
+        };
+        let rows = || e.remembered()["panel_selection"].clone();
+        let elements = || e.engine().with_model(|m| m.document().selection.iter().map(|s| s.path.clone()).collect::<Vec<_>>());
+        e.engine().with_store_mut(|s| s.set_panel(LAYERS, "collapsed_paths", json!([told(&[0, 1])])));
+        // Top first: Front, door, Back, Inner, deep, pair (closed), wall.
+        click(3, false, "-");
+        click(6, false, "shift");
+        assert_eq!(rows(), json!([[0, 2], [0, 2, 0], [0, 1], [0, 0]]), "not what the closed group holds");
+        click(1, false, "shift");
+        assert_eq!(rows(), json!([[1, 0], [0], [0, 2], [0, 2, 0], [0, 1], [0, 0]]), "from the last one");
+        assert_eq!(e.engine().with_model(|m| m.document().selected_layer), 0, "the layer of the last one");
+        e.engine().with_store_mut(|s| s.set_panel(LAYERS, "search_query", "front".into()));
+        click(0, false, "shift");
+        assert_eq!(rows().as_array().unwrap().len(), 6, "the last one is not shown: nothing changes");
+        e.engine().with_store_mut(|s| s.set_panel(LAYERS, "search_query", "".into()));
+
+        click(6, true, "-");
+        assert_eq!(elements(), [vec![0, 0]]);
+        click(1, true, "ctrl");
+        assert_eq!(elements(), [vec![0, 0], vec![1, 0]]);
+        click(6, true, "ctrl");
+        assert_eq!(elements(), [vec![1, 0]]);
+        let told = click(4, true, "shift");
+        assert!(told.contains("\"doc_changed\":true"), "{told}");
+        assert_eq!(elements().last(), Some(&vec![1, 0]), "the last one stays the last");
+        assert_eq!(elements().iter().map(|p| p.len()).sum::<usize>(), 3, "a container with all it holds: {:?}", elements());
+        assert!(e.engine().with_model(|m| !m.can_undo()), "no undo step");
     }
 
     /// Row 891's corpus, through the doors a native shell has.

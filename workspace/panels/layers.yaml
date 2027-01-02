@@ -744,7 +744,6 @@ content:
         style: { height: 24, padding: "0 4", gap: 2, alignment: center }
         bind:
           background: "if node.panel_selected then theme.colors.selection else 'transparent'"
-          opacity: "if node.search_ancestor_only then 0.5 else 1.0"
         # Row-level events (panel selection, isolation, drag), on the row itself
         # so a shell can give the row a hit surface (as an Artboards row has;
         # step 3c, flask §610). The tree_view node is layout-only.
@@ -823,6 +822,8 @@ content:
             type: icon_button
             bind:
               icon: "if node.locked then 'lock_locked' else 'lock_unlocked'"
+              # Not seen until the pointer is over the row or the keyboard on it.
+              quiet: "not node.locked"
             summary: "Lock"
             style: { size: 16 }
             behavior:
@@ -875,9 +876,12 @@ content:
             type: text
             content: "{{if node.name != '' then node.name else '<' + node.type_label + '>'}}"
             summary: "Element name"
-            style: { flex: 1, font_size: 11, overflow: hidden, text_overflow: ellipsis, white_space: nowrap }
+            # An element without a name shows its type, paler; a row that is there
+            # only for what it holds has its name at half opacity.
+            style: { flex: 1, font_size: 11, overflow: hidden, text_overflow: ellipsis, white_space: nowrap, color: "{{if node.name != '' then theme.colors.text else theme.colors.text_dim}}" }
             bind:
               visible: "panel.renaming_element != node.path"
+              opacity: "if node.search_ancestor_only then 0.5 else 1.0"
             behavior:
               - event: double_click
                 action: rename_element

@@ -30,8 +30,7 @@
       },
       "type": "container",
       "values": {
-        "bind.background": "transparent",
-        "bind.opacity": "1"
+        "bind.background": "transparent"
       }
     },
     {
@@ -392,7 +391,8 @@
       },
       "type": "icon_button",
       "values": {
-        "bind.icon": "lock_unlocked"
+        "bind.icon": "lock_unlocked",
+        "bind.quiet": "true"
       }
     },
     {
@@ -474,7 +474,9 @@
       }
     },
     {
-      "display": {},
+      "display": {
+        "color": "#cccccc"
+      },
       "events": [
         "double_click"
       ],
@@ -501,6 +503,7 @@
       },
       "type": "text",
       "values": {
+        "bind.opacity": "1",
         "bind.visible": "true",
         "content": "Layer"
       }

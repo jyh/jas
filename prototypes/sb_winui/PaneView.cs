@@ -149,6 +149,10 @@ public sealed partial class MainWindow
             SliderTrack? Track = null, IReadOnlyList<string>? Events = null,
             PanelWire.LeafParts? Parts = null, bool? Selected = null, double WordSize = PanelWire.DefaultWordSize)
         {
+            /// <summary>What a control is made from, but for where it lies and what it shows.</summary>
+            internal string Make => $"{Type}|{Id}|{IconName}|{string.Join(",", Events ?? Array.Empty<string>())}|"
+                + string.Join(";", Static.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"))
+                + "|" + (Items is null ? "" : string.Join(";", Items.Rows.Select(r => $"{r.Kind}={r.Value}={r.Label}")));
             internal string? Value(string key) => Values.TryGetValue(key, out var v) ? v : null;
             internal string? Literal(string key) => Static.TryGetValue(key, out var v) ? v : null;
 
@@ -253,7 +257,8 @@ public sealed partial class MainWindow
             var rebuilt = signature != _paneSignature;
             var samePanel = _paneDrawnPanel == snap.PanelId;
             _paneDrawnPanel = snap.PanelId;
-            if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits); }
+            _paneHits = hits;
+            if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits, samePanel); }
             _paneSignature = signature;
             NamePaneFocus();
             _rowHand.Drawn(hits, _paneCheckedEdge);
@@ -277,6 +282,7 @@ public sealed partial class MainWindow
             {
                 if (leaf.Items is not null) { _paneItems[leaf.Path] = leaf.Items; }
             }
+            TickOpenList();
 
             var (disabled, @checked, hidden, editing) = (0, 0, 0, 0);
             foreach (var leaf in leaves)
@@ -376,17 +382,86 @@ public sealed partial class MainWindow
             return d;
         }
 
+        /// <summary>What each drawn control was made from, by plan path (<see cref="PaneLeaf.Make"/>).</summary>
+        private readonly Dictionary<string, string> _paneMakes = new();
+
+        /// <summary>The `dropdown` whose list is open now, and the ticks in it.</summary>
+        private (Button Button, string Path, List<(ToggleMenuFlyoutItem Item, string? Value)> Ticks)? _openList;
+
+        /// <summary>
+        /// The control on the drawn panel that a new drawing leaves in its place: the
+        /// text field that has the keyboard, or the button whose list is open. Null
+        /// when there is none, or when the new plan has another control there.
+        /// </summary>
+        private (FrameworkElement El, string Path)? KeptControl(List<PaneLeaf> leaves)
+        {
+            if (_rowHand.Ground.Host is not { XamlRoot: { } root } host) { return null; }
+            FrameworkElement? el = _openList is { } open ? open.Button : FocusManager.GetFocusedElement(root) as TextBox;
+            if (el is null || !ReferenceEquals(el.Parent, host)) { return null; }
+            foreach (var (path, drawn) in _paneControls)
+            {
+                if (!ReferenceEquals(drawn, el)) { continue; }
+                return leaves.Any(l => l.Path == path && _paneMakes.TryGetValue(path, out var make) && l.Make == make) ? (el, path) : null;
+            }
+            return null;
+        }
+
+        private PanelHost NewHost()
+        {
+            var host = new PanelHost();
+            // jas §373: the panel content id, so a UI Automation driver finds
+            // the panel first and a widget id inside it (a widget id is unique
+            // within its panel, not across panels).
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(host, _paneDrawnPanel);
+            host.PointerMoved += (_, e) =>
+            {
+                var at = e.GetCurrentPoint(host).Position;
+                HoverRow(RowWire.RowAt(_paneHits, at.X, at.Y)?.Path);
+            };
+            host.PointerExited += (_, _) => HoverRow(null);
+            return host;
+        }
+
+        // A button that is QUIET (`bind.quiet`: the open lock of an unlocked row)
+        // is there all the time and takes its press, but is seen only while the
+        // pointer is over its row or the keyboard is on it.
+        private readonly Dictionary<string, Button> _quiet = new();
+        private readonly HashSet<Button> _quietHeard = new();
+        private IReadOnlyList<PanelWire.HitBox> _paneHits = new List<PanelWire.HitBox>();
+        private string? _quietRow;
+
+        private void Quieten(Button button, string path, bool quiet)
+        {
+            var row = FieldWire.RowOf(path);
+            if (!quiet) { _quiet.Remove(row); button.Opacity = 1; return; }
+            _quiet[row] = button;
+            if (_quietHeard.Add(button))
+            {
+                button.GotFocus += (_, _) => button.Opacity = 1;
+                button.LostFocus += (_, _) => button.Opacity = _quiet.ContainsKey(row) && row != _quietRow ? 0 : 1;
+            }
+            button.Opacity = row == _quietRow || button.FocusState != FocusState.Unfocused ? 1 : 0;
+        }
+
+        private void HoverRow(string? row)
+        {
+            if (row == _quietRow) { return; }
+            var left = _quietRow;
+            _quietRow = row;
+            if (left is not null && _quiet.TryGetValue(left, out var old) && old.FocusState == FocusState.Unfocused) { old.Opacity = 0; }
+            if (row is not null && _quiet.TryGetValue(row, out var now)) { now.Opacity = 1; }
+        }
+
         /// <summary>
         /// Build every control, each at its canonical rect, and report what was
         /// built. A leaf type this shell has no control for is drawn as a muted
         /// `[type]` placeholder and COUNTED, never dropped.
         /// </summary>
         private void BuildPane(List<PaneLeaf> leaves, Dictionary<string, (string Viewbox, string Svg)> icons, long height,
-                               List<PanelWire.ActiveBox> boxes, List<PanelWire.HitBox> hits)
+                               List<PanelWire.ActiveBox> boxes, List<PanelWire.HitBox> hits, bool samePanel)
         {
             _paneBuild++;
-            _paneControls.Clear();
-            _paneSurfaces.Clear();
+
             _paneIconsPending = 0;
             _paneIconsSvg = 0;
             _paneIconsText = 0;
@@ -394,16 +469,31 @@ public sealed partial class MainWindow
             _panePreviewsSvg = 0;
             _panePreviewsFailed = 0;
 
-            var host = new PanelHost
+            // The field that a person is writing in, or the button whose list is
+            // open, STAYS on the panel while all around it is drawn anew: taken
+            // off it, the field would lose the keyboard at every letter that a
+            // search narrows the rows with, and the list would close at a tick.
+            var kept = samePanel ? KeptControl(leaves) : null;
+            var host = kept is null ? NewHost() : _rowHand.Ground.Host!;
+            (host.Width, host.Height, host.Margin) = (_drawW, height, new Thickness(_pad));
+            for (var i = host.Children.Count - 1; i >= 0; i--)
             {
-                Width = _drawW,
-                Height = height,
-                Margin = new Thickness(_pad),
-            };
-            // jas §373: the panel content id, so a UI Automation driver finds
-            // the panel first and a widget id inside it (a widget id is unique
-            // within its panel, not across panels).
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(host, _paneDrawnPanel);
+                if (!ReferenceEquals(host.Children[i], kept?.El)) { host.Children.RemoveAt(i); }
+            }
+            // It is the last child until its own turn, so each comes to lie where
+            // it would on a new panel.
+            var waits = kept is not null;
+            void Put(UIElement child)
+            {
+                if (ReferenceEquals(child, kept?.El)) { waits = false; return; }
+                if (waits) { host.Children.Insert(host.Children.Count - 1, child); } else { host.Children.Add(child); }
+            }
+            _paneControls.Clear();
+            _paneMakes.Clear();
+            _paneSurfaces.Clear();
+            _quiet.Clear();
+            _quietHeard.Clear();
+            _quietRow = null;
             // §255: a row's box goes in first, so its leaves draw over it. The
             // active one takes the checked look a toggle has; another is outlined.
             foreach (var box in boxes)
@@ -419,7 +509,7 @@ public sealed partial class MainWindow
                 };
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(face, box.X);
                 Microsoft.UI.Xaml.Controls.Canvas.SetTop(face, box.Y);
-                host.Children.Add(face);
+                Put(face);
             }
             // jas §612: a container that answers events gets a transparent hit
             // surface, added BEFORE the leaves so a child's own control wins the
@@ -472,7 +562,7 @@ public sealed partial class MainWindow
                 }
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(surface, hit.X);
                 Microsoft.UI.Xaml.Controls.Canvas.SetTop(surface, hit.Y);
-                host.Children.Add(surface);
+                Put(surface);
             }
             // flask §656: THE PANE'S FOCUS, as the canvas has `CanvasFocus`. A
             // surface is a Border and cannot take the keyboard, so a press on a
@@ -503,7 +593,7 @@ public sealed partial class MainWindow
                 _w.OnKeyDown(s, e);
                 e.Handled = true;
             };
-            host.Children.Add(_paneFocus);
+            Put(_paneFocus);
             // The toolbar's buttons sit at the TOP of its column, as every port
             // draws a toolbar. The dock keeps its placement (unchanged here).
             if (_topAligned) { host.VerticalAlignment = VerticalAlignment.Top; }
@@ -532,6 +622,13 @@ public sealed partial class MainWindow
             foreach (var leaf in leaves)
             {
                 FrameworkElement el;
+                if (kept is { } k && k.Path == leaf.Path)
+                {
+                    // Counted as its kind is below.
+                    el = k.El;
+                    if (el is TextBox) { inputs++; } else { menus++; }
+                    goto placed;
+                }
                 switch (leaf.Type)
                 {
                     // A `text` is a label unless the plan says it answers `click`
@@ -856,6 +953,7 @@ public sealed partial class MainWindow
                         el = Placeholder(leaf.Type);
                         break;
                 }
+            placed:
                 // The RENDERED tree's identity (docs/TESTING.md section 5 item 2): the
                 // widget id, exactly the string the Mac app gives the same widget
                 // (`.accessibilityIdentifier(element["id"])`); none when it has none.
@@ -879,8 +977,9 @@ public sealed partial class MainWindow
                 el.Height = leaf.H;
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(el, leaf.X);
                 Microsoft.UI.Xaml.Controls.Canvas.SetTop(el, leaf.Y);
-                host.Children.Add(el);
+                Put(el);
                 _paneControls[leaf.Path] = el;
+                _paneMakes[leaf.Path] = leaf.Make;
             }
             // Row 119: a rebuild REPLACES the host, so the control holding the
             // keyboard (the Layers eye a click just cycled) leaves the tree and
@@ -1803,6 +1902,16 @@ public sealed partial class MainWindow
             return btn;
         }
 
+        /// <summary>The open list's ticks are the newest plan's, not WinUI's guess at a click.</summary>
+        private void TickOpenList()
+        {
+            if (_openList is not { } open || !_paneItems.TryGetValue(open.Path, out var items)) { return; }
+            foreach (var (item, value) in open.Ticks)
+            {
+                item.IsChecked = items.Rows.Any(r => r.Value == value && r.Checked == true);
+            }
+        }
+
         /// <summary>
         /// §1.2: a `dropdown`, drawn as its icon button with a menu flyout. The
         /// button sends NOTHING itself (a `click` on an item kind is refused
@@ -1820,9 +1929,21 @@ public sealed partial class MainWindow
             var btn = BuildIconButton(leaf, icons, sendsClick: false);
             var (id, path) = (leaf.Id, leaf.Path);
             var menu = new MenuFlyout();
+            // A pick leaves the list open (WIDGET_EVENTS.md, `dropdown`), with the
+            // ticks that the engine's answer gives it; a press beside it closes it.
+            var picked = false;
+            menu.Closing += (_, e) =>
+            {
+                e.Cancel = picked;
+                picked = false;
+            };
+            menu.Closed += (_, _) => { if (ReferenceEquals(_openList?.Button, btn)) { _openList = null; } };
             menu.Opening += (_, _) =>
             {
                 menu.Items.Clear();
+                picked = false;
+                var ticks = new List<(ToggleMenuFlyoutItem, string?)>();
+                _openList = (btn, path, ticks);
                 if (!_paneItems.TryGetValue(path, out var items)) { return; }
                 foreach (var row in items.Rows)
                 {
@@ -1835,8 +1956,12 @@ public sealed partial class MainWindow
                         ? new ToggleMenuFlyoutItem { Text = row.Label, IsChecked = row.Checked == true }
                         : new MenuFlyoutItem { Text = row.Label };
                     var value = row.Value;
-                    item.Click += (_, _) => SendPane(
-                        id, PanelWire.PickEvent(IsKeyDown(Windows.System.VirtualKey.Menu)), value, path);
+                    item.Click += (_, _) =>
+                    {
+                        picked = true;
+                        SendPane(id, PanelWire.PickEvent(IsKeyDown(Windows.System.VirtualKey.Menu)), value, path);
+                    };
+                    if (item is ToggleMenuFlyoutItem tick) { ticks.Add((tick, value)); }
                     menu.Items.Add(item);
                 }
             };
@@ -2177,6 +2302,11 @@ public sealed partial class MainWindow
 
                 case TextBlock tb when leaf.Type == "text":
                     tb.Text = leaf.Value("content") ?? leaf.Literal("content") ?? "";
+                    // The colour that the spec gives the words, else the pane's ink.
+                    tb.Foreground = PanelWire.SwatchColor(leaf.Shown("color")) is { } ink
+                        ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0xFF, ink.R, ink.G, ink.B))
+                        : _paneInkBrush;
+                    tb.Opacity = FieldWire.Opacity(leaf.Value("bind.opacity"));
                     break;
 
                 case Button btn:
@@ -2188,6 +2318,7 @@ public sealed partial class MainWindow
                             leaf.Literal("summary"), leaf.Id);
                     }
                     btn.IsEnabled = !off;
+                    if (leaf.Value("bind.quiet") is { } quiet) { Quieten(btn, leaf.Path, quiet == "true"); }
                     if (on)
                     {
                         btn.Background = _paneCheckedFill;
@@ -2226,7 +2357,7 @@ public sealed partial class MainWindow
                     // compares against it, so a Tag holding "12" under a box
                     // showing "12 pt" would commit on every focus loss.
                     box.Tag = value;
-                    if (!typing) { box.Text = value; }
+                    if (!typing) { ShowInBox(box, value); }
                     off = off || !PanelWire.Addressable(leaf.Id, leaf.Path);
                     box.IsEnabled = !off;
                     break;
@@ -2660,10 +2791,23 @@ public sealed partial class MainWindow
                 e.Handled = !_dialog;
                 CommitBox(box, id, leaf.Path);
             };
+            // A field that the engine wants to hear of at every letter (Layers'
+            // search, a dialog's fields): each text is sent once, and the commit,
+            // which the behaviors wait for, is owed until the field is left.
+            FieldWire.Typed? typed = null;
+            if (PanelWire.Answers(leaf.Events, "input"))
+            {
+                typed = new FieldWire.Typed { Last = box.Text };
+                _typed.Add(box, typed);
+                box.TextChanged += (_, _) =>
+                {
+                    if (typed.Sends(box.Text)) { SendPane(id, "input", box.Text, leaf.Path); }
+                };
+            }
             void Blur()
             {
                 if (takesBlur) { SendPane(id, "blur", box.Text, leaf.Path); return; }
-                if (PanelWire.CommitOnBlur(box.Text, box.Tag as string ?? "")) { CommitBox(box, id, leaf.Path); }
+                if (typed?.Owed == true || PanelWire.CommitOnBlur(box.Text, box.Tag as string ?? "")) { CommitBox(box, id, leaf.Path); }
             }
             box.LostFocus += (_, _) => Blur();
             // Tab into a box selects its text, as in a browser and on the Mac, so
@@ -2673,10 +2817,21 @@ public sealed partial class MainWindow
             return box;
         }
 
+        /// <summary>What a field that writes while it is typed in has told the engine.</summary>
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, FieldWire.Typed> _typed = new();
+
+        /// <summary>Put the engine's text in a box. It is not typed, so it is not sent back.</summary>
+        private void ShowInBox(TextBox box, string text)
+        {
+            if (_typed.TryGetValue(box, out var typed)) { typed.Last = text; }
+            box.Text = text;
+        }
+
         private void CommitBox(TextBox box, string widget, string? path = null)
         {
             var text = box.Text;
-            box.Text = box.Tag as string ?? "";
+            ShowInBox(box, box.Tag as string ?? "");
+            if (_typed.TryGetValue(box, out var typed)) { typed.Owed = false; }
             SendPane(widget, "commit", text, path);
         }
 
@@ -2793,14 +2948,27 @@ public sealed partial class MainWindow
             if (leaf.Id.Length == 0) { slider.IsEnabled = false; return slider; }
 
             var id = leaf.Id;
+            // One that the engine follows (a colour's, a dialog's) tells each
+            // move of a hand, and its release commits what the last one painted.
+            var moved = false;
+            if (PanelWire.Answers(leaf.Events, "input"))
+            {
+                slider.ValueChanged += (_, _) =>
+                {
+                    if (!grip.Held) { return; }
+                    moved = true;
+                    SendPane(id, "input", PanelWire.ContractNumber(slider.Value), leaf.Path);
+                };
+            }
             void Release()
             {
                 if (!grip.Held) { return; }
                 grip.Held = false;
-                if (PanelWire.SliderCommit(slider.Value, grip.Shown) is { } text)
+                if ((moved ? PanelWire.ContractNumber(slider.Value) : PanelWire.SliderCommit(slider.Value, grip.Shown)) is { } text)
                 {
                     SendPane(id, "commit", text, leaf.Path);
                 }
+                moved = false;
             }
             // handledEventsToo: the Thumb handles its own pointer events.
             slider.AddHandler(UIElement.PointerPressedEvent,
