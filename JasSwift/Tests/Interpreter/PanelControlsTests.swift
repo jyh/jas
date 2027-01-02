@@ -2,12 +2,22 @@ import AppKit
 import Testing
 @testable import JasLib
 
+/// While a dialog is open a panel's box keeps the keys, and the dialogs are counted
+/// for the whole process: one that another test has open counts here too. What
+/// follows this without an `await` is not interrupted by another test.
+@MainActor
+private func noDialogIsOpen() async throws {
+    for _ in 0..<2000 where DialogKeyView.liveCount > 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+    try #require(DialogKeyView.liveCount == 0, "a dialog of another test stays open")
+}
+
 /// Enter in a panel's box gives the keys back to the drawing (WIDGET_EVENTS.md,
 /// "Using them on the page"): with a new word, with the word as it was, and with a
 /// refused one. Left in the box, the next tool's letter was typed into it.
 @MainActor
-@Test func enterInAPanelsBoxGivesTheKeysBack() throws {
+@Test func enterInAPanelsBoxGivesTheKeysBack() async throws {
     for (word, fill) in [("12ab34", "12ab34"), ("0000ff", "0000ff"), ("zz", "0000ff")] {
+        try await noDialogIsOpen()
         let box = try HexBox()
         defer { box.close() }
         try box.click()
@@ -22,9 +32,10 @@ import Testing
 /// The drawing's canvas has the keys after Enter. Tab, which SwiftUI tells the box as
 /// it tells it Enter, leaves them in the panel.
 @MainActor
-@Test func enterGivesTheKeysToTheCanvasAndTabDoesNot() throws {
+@Test func enterGivesTheKeysToTheCanvasAndTabDoesNot() async throws {
     for (code, command, toTheCanvas) in [(UInt16(36), #selector(NSResponder.insertNewline(_:)), true),
                                          (48, #selector(NSResponder.insertTab(_:)), false)] {
+        try await noDialogIsOpen()
         let box = try HexBox(), canvas = CanvasNSView()
         defer { box.close() }
         box.shell.contentView?.addSubview(canvas)
