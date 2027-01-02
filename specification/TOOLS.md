@@ -106,7 +106,7 @@ Changing the selection alone, the view and the tool's state is never a step. A g
 
 ## The wheel
 
-The wheel works with every tool, on the view alone. dy is its vertical movement in pixels, down positive; a line counts 16, a page 800. The horizontal movement is not used.
+The wheel works with every tool, on the view alone. dy is its vertical movement in pixels, down positive; a line counts 16, a page 800. The web app does not use the horizontal movement; in the Mac and Windows apps `view_offset_x` becomes less by it, and on Windows Shift turns the wheel sideways.
 
 | held | what happens |
 |---|---|
