@@ -7040,6 +7040,12 @@ pub(crate) mod tests {
         run_operation_fixture("operations/artboard_reorder.json");
     }
 
+    /// The dialog Rearrange All Artboards (ARTBOARDS_PRINT.md).
+    #[test]
+    fn operation_artboard_rearrange() {
+        run_operation_fixture("operations/artboard_rearrange.json");
+    }
+
     /// Artboard delete (OP_LOG.md §9 Phase P2): `delete_artboard_by_id` retains
     /// the artboards whose id differs from the target; a missing-id delete
     /// journals nothing (no effective change). targets carry the deleted id.

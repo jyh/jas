@@ -7,12 +7,12 @@
 ## Scope -- read this first
 
 **This map covers the ACTION seam (`dispatch_action`) ONLY**: the
-282 actions in the workspace bundle's `actions` map, plus the
+287 actions in the workspace bundle's `actions` map, plus the
 bundle's declared `native_intercepts`. It is the machine enumeration
 of which actions journal through `op_apply` (the enumeration
 OP_LOG.md's actions.yaml<->op_apply unification prose refers to).
 
-**51 `doc.*` effect verbs -- including every DRAWING verb**
+**52 `doc.*` effect verbs -- including every DRAWING verb**
 (`doc.add_element`, `doc.add_path_from_buffer`,
 `doc.add_path_from_anchor_buffer`, the blob-brush / paintbrush
 commit verbs, ...) -- **are reachable only from tool/panel/dialog
@@ -38,18 +38,18 @@ verb list is in `intent_map.json` under
 | class | actions |
 |---|---|
 | `doc-direct` | 5 |
-| `journaling` | 76 |
+| `journaling` | 79 |
 | `native-intercept` | 1 |
 | `preview` | 5 |
 | `tool-lifecycle` | 1 |
-| `ui-state` | 188 |
+| `ui-state` | 190 |
 | `view` | 7 |
-| **total** | **283** |
+| **total** | **288** |
 
-(The bundle's `actions` map has 282 entries; `native-intercept` entries
+(The bundle's `actions` map has 287 entries; `native-intercept` entries
 come additively from `native_intercepts`.)
 
-## Journaling actions (76)
+## Journaling actions (79)
 
 | action | doc.* verbs reached |
 |---|---|
@@ -60,6 +60,7 @@ come additively from `native_intercepts`.)
 | `complement_active_color` | `doc.op` |
 | `confirm_artboard_rename` | `doc.set_artboard_field` |
 | `confirm_rename` | `doc.op` |
+| `convert_to_artboards` | `doc.convert_to_artboards` |
 | `cut` | `doc.op` -> dispatches `copy`, `delete_selection` |
 | `cycle_element_visibility` | `doc.op` |
 | `delete_artboard_from_dialog` | `doc.delete_artboard_by_id` |
@@ -93,6 +94,7 @@ come additively from `native_intercepts`.)
 | `make_opacity_mask` | `doc.op` |
 | `move_artboard_down` | `doc.move_artboards_down` |
 | `move_artboard_up` | `doc.move_artboards_up` |
+| `move_artboards_to` | `doc.op` |
 | `new_artboard` | `doc.create_artboard` |
 | `new_group` | `doc.wrap_in_group` |
 | `new_layer` | `doc.create_layer`, `doc.insert_at` |
@@ -107,6 +109,7 @@ come additively from `native_intercepts`.)
 | `print_dialog_done` | `doc.set_advanced_field`, `doc.set_color_management_field`, `doc.set_graphics_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_output_ink_field`, `doc.set_print_preferences_field` |
 | `print_dialog_print` | `doc.set_advanced_field`, `doc.set_color_management_field`, `doc.set_graphics_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_output_ink_field`, `doc.set_print_preferences_field` |
 | `promote_to_concept` | `doc.promote_to_concept` |
+| `rearrange_artboards_confirm` | `doc.op` |
 | `redefine_symbol` | `doc.redefine_symbol` |
 | `release_opacity_mask` | `doc.op` |
 | `remove_brush_from_selection` | `doc.set_attr_on_selection`, `doc.snapshot` |
@@ -170,57 +173,58 @@ come additively from `native_intercepts`.)
 
 - `export_to_pdf` -- declared in native_intercepts; no actions-map entry -- handled natively.
 
-## UI-state actions (188)
+## UI-state actions (190)
 
 No `doc.*` verb reachable (state/panel/layout/dialog/log-only trees), or none but `doc.preview.clear`:
 
 `add_used_colors`, `align_bottom`, `align_horizontal_center`, `align_left`,
 `align_right`, `align_top`, `align_vertical_center`, `apply_artboard_preset`,
-`apply_brush_changes_to_strokes`, `artboards_panel_select`, `artboards_select_all`, `blob_brush_tool_options_confirm`,
-`blob_brush_tool_options_reset`, `boolean_crop`, `boolean_divide`, `boolean_exclude`,
-`boolean_exclude_compound`, `boolean_intersection`, `boolean_intersection_compound`, `boolean_merge`,
-`boolean_options_confirm`, `boolean_subtract_back`, `boolean_subtract_front`, `boolean_subtract_front_compound`,
-`boolean_trim`, `boolean_union`, `boolean_union_compound`, `brush_options_confirm`,
-`cancel_artboard_rename`, `cancel_rename`, `clear_layers_type_filter`, `close_panel`,
-`close_saved_tab`, `close_tab`, `close_window`, `close_without_saving`,
-`collapse_dock`, `concepts_panel_select`, `convert_to_artboards`, `copy`,
-`cut_orphan_confirm_ok`, `delete_brush`, `delete_orphan_confirm_ok`, `delete_swatch`,
-`delete_workspace`, `discard_and_close_tab`, `dismiss_dialog`, `distribute_bottom`,
-`distribute_horizontal_center`, `distribute_horizontal_spacing`, `distribute_left`, `distribute_right`,
-`distribute_top`, `distribute_vertical_center`, `distribute_vertical_spacing`, `document_setup_toggle_bleed_uniform`,
-`duplicate_brush`, `duplicate_swatch`, `enter_isolation_mode`, `exit_isolation_mode`,
-`exit_isolation_to_level`, `expand_compound_shape`, `expand_dock`, `eyedropper_tool_options_confirm`,
-`eyedropper_tool_options_reset`, `flip_stroke_profile`, `gradient_distribute_stops`, `gradient_reset_midpoints`,
-`gradient_reverse`, `gradient_save_library`, `gradient_save_library_confirm`, `layers_select_all`,
-`make_compound_shape`, `maximize_canvas`, `new_document`, `new_swatch`,
-`noop`, `open_artboard_options`, `open_boolean_options`, `open_brush_libraries_menu`,
-`open_brush_options`, `open_color_picker`, `open_document_setup`, `open_file`,
-`open_layer_options`, `open_paragraph_hyphenation`, `open_paragraph_justification`, `open_print_dialog`,
-`open_swatch_options`, `paintbrush_tool_options_confirm`, `paintbrush_tool_options_reset`, `paragraph_hyphenation_confirm`,
-`paragraph_justification_confirm`, `pick_color_from_screen`, `quit`, `rearrange_artboards`,
-`release_compound_shape`, `release_transform`, `remove_tab`, `rename_artboard`,
-`rename_element`, `repeat_boolean_operation`, `reset_align_panel`, `reset_artboards_panel`,
-`reset_boolean_panel`, `reset_character_panel`, `reset_fill_stroke`, `reset_magic_wand_panel`,
-`reset_paragraph_panel`, `reset_stroke_profile`, `reset_workspace`, `restore_canvas`,
-`revert`, `revert_workspace`, `rotate_options_reset`, `save`,
-`save_all_and_close`, `save_all_then_close`, `save_and_close`, `save_appearance_as`,
-`save_appearance_confirm`, `save_as`, `save_brush_library`, `save_brush_library_confirm`,
-`save_swatch_library`, `save_swatch_library_confirm`, `save_workspace_as`, `save_workspace_confirm`,
-`scale_options_reset`, `scroll_to_selected`, `select_all_unused_brushes`, `select_all_unused_swatches`,
-`set_active_color`, `set_active_color_none`, `set_align_to`, `set_arrow_align`,
-`set_artboard_fill_preset`, `set_artboard_reference_point`, `set_brush_thumbnail_size`, `set_brush_view_mode`,
-`set_color_panel_mode`, `set_fill_none`, `set_gradient_active_library`, `set_layers_search`,
-`set_stroke_align`, `set_stroke_cap`, `set_stroke_join`, `set_stroke_none`,
-`set_stroke_profile`, `set_swatch_thumbnail_size`, `shear_options_reset`, `show_panel`,
-`solo_layers_type_filter`, `sort_brushes_by_name`, `sort_swatches_by_name`, `swatch_options_confirm`,
-`switch_appearance`, `switch_workspace`, `symbols_panel_select`, `tile_panes`,
-`toggle_all_caps`, `toggle_artboard_chain_link`, `toggle_artboard_orientation`, `toggle_brush_category`,
-`toggle_brush_library_open`, `toggle_brush_library_persistent`, `toggle_canvas_maximize`, `toggle_dashed_line`,
-`toggle_dock_collapse`, `toggle_element_twirl`, `toggle_fill_on_top`, `toggle_hanging_punctuation`,
-`toggle_layers_type_filter`, `toggle_link_arrowhead_scale`, `toggle_new_masks_clipping`, `toggle_new_masks_inverted`,
-`toggle_no_break`, `toggle_opacity_options`, `toggle_opacity_slider`, `toggle_opacity_thumbnails`,
-`toggle_pane`, `toggle_panel`, `toggle_small_caps`, `toggle_snap_to_glyph_visible`,
-`toggle_subscript`, `toggle_superscript`, `toggle_swatch_library_open`, `toggle_use_preview_bounds`
+`apply_brush_changes_to_strokes`, `artboards_nav_down`, `artboards_nav_up`, `artboards_panel_select`,
+`artboards_select_all`, `blob_brush_tool_options_confirm`, `blob_brush_tool_options_reset`, `boolean_crop`,
+`boolean_divide`, `boolean_exclude`, `boolean_exclude_compound`, `boolean_intersection`,
+`boolean_intersection_compound`, `boolean_merge`, `boolean_options_confirm`, `boolean_subtract_back`,
+`boolean_subtract_front`, `boolean_subtract_front_compound`, `boolean_trim`, `boolean_union`,
+`boolean_union_compound`, `brush_options_confirm`, `cancel_artboard_rename`, `cancel_rename`,
+`clear_layers_type_filter`, `close_panel`, `close_saved_tab`, `close_tab`,
+`close_window`, `close_without_saving`, `collapse_dock`, `concepts_panel_select`,
+`copy`, `cut_orphan_confirm_ok`, `delete_brush`, `delete_orphan_confirm_ok`,
+`delete_swatch`, `delete_workspace`, `discard_and_close_tab`, `dismiss_dialog`,
+`distribute_bottom`, `distribute_horizontal_center`, `distribute_horizontal_spacing`, `distribute_left`,
+`distribute_right`, `distribute_top`, `distribute_vertical_center`, `distribute_vertical_spacing`,
+`document_setup_toggle_bleed_uniform`, `duplicate_brush`, `duplicate_swatch`, `enter_isolation_mode`,
+`exit_isolation_mode`, `exit_isolation_to_level`, `expand_compound_shape`, `expand_dock`,
+`eyedropper_tool_options_confirm`, `eyedropper_tool_options_reset`, `flip_stroke_profile`, `gradient_distribute_stops`,
+`gradient_reset_midpoints`, `gradient_reverse`, `gradient_save_library`, `gradient_save_library_confirm`,
+`layers_select_all`, `make_compound_shape`, `maximize_canvas`, `new_document`,
+`new_swatch`, `noop`, `open_artboard_options`, `open_boolean_options`,
+`open_brush_libraries_menu`, `open_brush_options`, `open_color_picker`, `open_document_setup`,
+`open_file`, `open_layer_options`, `open_paragraph_hyphenation`, `open_paragraph_justification`,
+`open_print_dialog`, `open_swatch_options`, `paintbrush_tool_options_confirm`, `paintbrush_tool_options_reset`,
+`paragraph_hyphenation_confirm`, `paragraph_justification_confirm`, `pick_color_from_screen`, `quit`,
+`rearrange_artboards`, `release_compound_shape`, `release_transform`, `remove_tab`,
+`rename_artboard`, `rename_element`, `repeat_boolean_operation`, `reset_align_panel`,
+`reset_artboards_panel`, `reset_boolean_panel`, `reset_character_panel`, `reset_fill_stroke`,
+`reset_magic_wand_panel`, `reset_paragraph_panel`, `reset_stroke_profile`, `reset_workspace`,
+`restore_canvas`, `revert`, `revert_workspace`, `rotate_options_reset`,
+`save`, `save_all_and_close`, `save_all_then_close`, `save_and_close`,
+`save_appearance_as`, `save_appearance_confirm`, `save_as`, `save_brush_library`,
+`save_brush_library_confirm`, `save_swatch_library`, `save_swatch_library_confirm`, `save_workspace_as`,
+`save_workspace_confirm`, `scale_options_reset`, `scroll_to_selected`, `select_all_unused_brushes`,
+`select_all_unused_swatches`, `set_active_color`, `set_active_color_none`, `set_align_to`,
+`set_arrow_align`, `set_artboard_fill_preset`, `set_artboard_reference_point`, `set_brush_thumbnail_size`,
+`set_brush_view_mode`, `set_color_panel_mode`, `set_fill_none`, `set_gradient_active_library`,
+`set_layers_search`, `set_stroke_align`, `set_stroke_cap`, `set_stroke_join`,
+`set_stroke_none`, `set_stroke_profile`, `set_swatch_thumbnail_size`, `shear_options_reset`,
+`show_panel`, `solo_layers_type_filter`, `sort_brushes_by_name`, `sort_swatches_by_name`,
+`swatch_options_confirm`, `switch_appearance`, `switch_workspace`, `symbols_panel_select`,
+`tile_panes`, `toggle_all_caps`, `toggle_artboard_chain_link`, `toggle_artboard_move_artwork`,
+`toggle_artboard_orientation`, `toggle_brush_category`, `toggle_brush_library_open`, `toggle_brush_library_persistent`,
+`toggle_canvas_maximize`, `toggle_dashed_line`, `toggle_dock_collapse`, `toggle_element_twirl`,
+`toggle_fill_on_top`, `toggle_hanging_punctuation`, `toggle_layers_type_filter`, `toggle_link_arrowhead_scale`,
+`toggle_new_masks_clipping`, `toggle_new_masks_inverted`, `toggle_no_break`, `toggle_opacity_options`,
+`toggle_opacity_slider`, `toggle_opacity_thumbnails`, `toggle_pane`, `toggle_panel`,
+`toggle_small_caps`, `toggle_snap_to_glyph_visible`, `toggle_subscript`, `toggle_superscript`,
+`toggle_swatch_library_open`, `toggle_use_preview_bounds`
 
 ## Verb -> journaling evidence table
 
@@ -233,6 +237,7 @@ none carries a line number, so a moved arm needs no regeneration.
 | doc.* verb | journals | op | reachable from actions | evidence |
 |---|---|---|---|---|
 | `doc.apply_concept_operation` | always | `apply_concept_operation` | yes | effects.rs `"doc.apply_concept_operation" =>`; op_apply.rs `"apply_concept_operation" =>` |
+| `doc.convert_to_artboards` | always | `create_artboard` | yes | artboard_effects.rs `fn convert`; op_apply.rs `"create_artboard" =>`; op_apply.rs `"delete_at" =>` |
 | `doc.copy_selection` | always | `copy_selection` | no (tool YAML only) | effects.rs `"doc.copy_selection" =>`; op_apply.rs `"copy_selection" =>` |
 | `doc.create_artboard` | always | `create_artboard` | yes | artboard_effects.rs `"doc.create_artboard" =>`; op_apply.rs `"create_artboard" =>` |
 | `doc.delete_artboard_by_id` | always | `delete_artboard_by_id` | yes | artboard_effects.rs `"doc.delete_artboard_by_id" =>`; op_apply.rs `"delete_artboard_by_id" =>` |

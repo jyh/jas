@@ -19,9 +19,7 @@ artboard_options:
     with the indented update_while_dragging toggle. Info section
     displays the live Artboards count. Footer: Delete / Cancel / OK.
 
-    Phase-1 deferrals: CHAIN_LINK_BUTTON state persists in dialog
-    state but does not alter Width / Height edits (drag-resize is
-    not wired). video_ruler_pixel_aspect_ratio round-trips but
+    Phase-1 deferrals: video_ruler_pixel_aspect_ratio round-trips but
     does not distort the canvas. fade_region_outside_artboard
     round-trips and is op-logged, but no native port paints a fade
     for it; its toggle stays ENABLED rather than greyed, because it
@@ -84,12 +82,18 @@ artboard_options:
       type: bool
       default: true
 
-    # Preset dropdown selector: "Letter", "Legal", ..., "Custom" when
-    # W/H match no preset.
+    # Which preset the size is, "custom" when it is none. Worked out from the
+    # two numbers, so it follows whatever changes them. A file keeps four
+    # decimals of a pixel, so a hundredth of a point counts as the same.
     preset:
-      type: enum
-      values: [letter, legal, tabloid, a4, a3, hd1080, hd720, iphone, ipad_pro_11, square, custom]
-      default: custom
+      type: string
+      get: >-
+        let at = fun (w, h) -> abs(width - w) < 0.01 and abs(height - h) < 0.01 in
+        if at(612, 792) then 'letter' else if at(612, 1008) then 'legal' else
+        if at(792, 1224) then 'tabloid' else if at(595.28, 841.89) then 'a4' else
+        if at(841.89, 1190.55) then 'a3' else if at(1920, 1080) then 'hd1080' else
+        if at(1280, 720) then 'hd720' else if at(1179, 2556) then 'iphone' else
+        if at(1668, 2388) then 'ipad_pro_11' else if at(1000, 1000) then 'square' else 'custom'
 
     # Dialog-session-only chain-link state. Default off per spec.
     chain_link_engaged:
@@ -108,6 +112,16 @@ artboard_options:
     y_rp:
       get: "y_stored + anchor_offset_y(panel.reference_point, height)"
       set: "fun new -> y_stored <- new - anchor_offset_y(panel.reference_point, height)"
+
+    # Width / Height as they are edited: the reference point stays where it is,
+    # so the stored corner moves. The size fields, the chain and the presets
+    # write here; what is stored is `width` and `height`.
+    w_rp:
+      get: "width"
+      set: "fun new -> x_stored <- x_stored + anchor_offset_x(panel.reference_point, width) - anchor_offset_x(panel.reference_point, new); width <- new"
+    h_rp:
+      get: "height"
+      set: "fun new -> y_stored <- y_stored + anchor_offset_y(panel.reference_point, height) - anchor_offset_y(panel.reference_point, new); height <- new"
 
   init:
     name: "filter(active_document.artboards, fun a -> a.id == param.artboard_id)[0].name"
@@ -176,14 +190,12 @@ artboard_options:
                 behavior:
                   - event: change
                     description: >
-                      Selecting a preset sets dialog.width and dialog.height
-                      to the preset's dimensions. "Custom" is display-only
-                      (cannot be selected) and appears automatically when
-                      W/H match no preset. Native apps translate the
-                      selected value into W/H assignments.
+                      Selecting a preset gives the artboard its size, about
+                      the reference point. "Custom" is shown when the size is
+                      no preset's; choosing it changes nothing.
                     action: apply_artboard_preset
                     params:
-                      preset: "dialog.preset"
+                      preset: "event.value"
 
       # Width / Chain / RefPoint / X
       - type: row
@@ -201,7 +213,7 @@ artboard_options:
                 min: 1
                 style: { width: 80 }
                 bind:
-                  value: "dialog.width"
+                  value: "dialog.w_rp"
                 behavior:
                   # The chain link (ARTBOARDS.md WIDTH_INPUT): while engaged, a
                   # new width rescales the height against the captured ratio.
@@ -210,7 +222,7 @@ artboard_options:
                       - if:
                           condition: "dialog.chain_link_engaged"
                           then:
-                            - set: { dialog.height: "dialog.width / dialog.chain_link_ratio" }
+                            - set: { dialog.h_rp: "dialog.width / dialog.chain_link_ratio" }
           - type: col
             col: 2
             children:
@@ -270,7 +282,7 @@ artboard_options:
                 min: 1
                 style: { width: 80 }
                 bind:
-                  value: "dialog.height"
+                  value: "dialog.h_rp"
                 behavior:
                   # The chain link: while engaged, a new height rescales the width.
                   - event: commit
@@ -278,7 +290,7 @@ artboard_options:
                       - if:
                           condition: "dialog.chain_link_engaged"
                           then:
-                            - set: { dialog.width: "dialog.height * dialog.chain_link_ratio" }
+                            - set: { dialog.w_rp: "dialog.height * dialog.chain_link_ratio" }
           - type: col
             col: 2
             children: []

@@ -194,6 +194,14 @@
         "array"
       ]
     },
+    "move_artboards_to": {
+      "ids": [
+        "array"
+      ],
+      "index": [
+        "number"
+      ]
+    },
     "move_artboards_up": {
       "ids": [
         "array"
@@ -260,6 +268,23 @@
     "promote_to_gradient": {
       "fill_on_top": [
         "boolean"
+      ]
+    },
+    "rearrange_artboards": {
+      "artwork": [
+        "boolean"
+      ],
+      "columns": [
+        "number"
+      ],
+      "direction": [
+        "string"
+      ],
+      "layout": [
+        "string"
+      ],
+      "spacing": [
+        "number"
       ]
     },
     "redefine": {
@@ -670,6 +695,10 @@
     "move_artboards_down": {
       "ids": "witnessed"
     },
+    "move_artboards_to": {
+      "ids": "witnessed",
+      "index": "witnessed"
+    },
     "move_artboards_up": {
       "ids": "witnessed"
     },
@@ -702,6 +731,13 @@
     },
     "promote_to_gradient": {
       "fill_on_top": "witnessed"
+    },
+    "rearrange_artboards": {
+      "artwork": "witnessed",
+      "columns": "witnessed",
+      "direction": "witnessed",
+      "layout": "witnessed",
+      "spacing": "witnessed"
     },
     "redefine": {
       "master_id": "witnessed",

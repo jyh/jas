@@ -42,6 +42,8 @@ pub const MOD_DRAGGING: u32 = 1 << 2;
 /// The platform's command modifier (Ctrl on Windows). W5-3a carries it so a
 /// menu chord is never mistaken for a bare tool letter; no chord acts yet.
 pub const MOD_CMD: u32 = 1 << 3;
+/// The key is held down and says itself again. For [`key_event_str`] alone.
+pub(crate) const MOD_REPEAT: u32 = 1 << 4;
 
 /// Named keys for [`jas_key_event`] (crate-private since #465), as their ASCII control codes. Any other
 /// `code` is a Unicode scalar: the CHARACTER the key produced, never a
@@ -249,8 +251,25 @@ pub unsafe extern "C" fn jas_set_tool(e: *mut JasEngine, index: usize) -> JasSta
 /// writes `active_tool`, so the toolbar's checked button is the tool the pointer
 /// drives however the tool was picked: one truth, read by both.
 fn switch_tool(engine: &JasEngine, index: usize) -> JasStatus {
-    let Some(id) = TOOL_IDS.get(index) else { return JasStatus::MissingTarget };
-    let Some(mut built) = build_tool(id) else { return JasStatus::MissingTarget };
+    let Some(built) = build(index) else { return JasStatus::MissingTarget };
+    change_tool(engine, (index, built), true);
+    JasStatus::Ok
+}
+
+/// The tool of a [`TOOL_IDS`] index, not yet taken up.
+pub(crate) fn build(index: usize) -> Option<Box<dyn CanvasTool>> { build_tool(TOOL_IDS.get(index)?) }
+
+/// The engine holds a tool from here on: the first, if it held none.
+pub(crate) fn hold_a_tool(engine: &JasEngine) -> JasStatus {
+    if engine.tool_slot().is_some() { JasStatus::Ok } else { switch_tool(engine, 0) }
+}
+
+/// Put `next` in the pointer's hand, and hand back the tool that was there.
+/// `enter`: it is taken anew; a tool that a held key lent, or that comes back
+/// after that, is not (TOOLS.md, "Keys").
+pub(crate) fn change_tool(engine: &JasEngine, next: (usize, Box<dyn CanvasTool>), enter: bool)
+    -> Option<(usize, Box<dyn CanvasTool>)> {
+    let (index, mut built) = next;
     // ⛔ A SWITCH IS LEAVE-THEN-ENTER, NEVER A SLOT ASSIGNMENT (W5-0). The old
     // tool's `on_leave` is what commits work in flight (the pen's open path),
     // and the new tool's `on_enter` resets state it shares with others (the
@@ -263,14 +282,14 @@ fn switch_tool(engine: &JasEngine, index: usize) -> JasStatus {
         engine.with_model_mut(|m| old.deactivate(m));
         old.take_opened_dialog()
     });
-    engine.with_model_mut(|m| built.activate(m));
-    *slot = Some((index, built));
+    if enter { engine.with_model_mut(|m| built.activate(m)); }
+    let was = slot.replace((index, built));
     drop(slot);
-    engine.set_active_tool_state(state_name_for_id(id));
+    engine.set_active_tool_state(state_name_for_id(TOOL_IDS[index]));
     if let Some((id, params)) = said {
         crate::ffi::open_tool_dialog(engine, &id, &params);
     }
-    JasStatus::Ok
+    was
 }
 
 /// Tell the core the display's physical-pixels-per-DIP.
@@ -366,6 +385,7 @@ unsafe fn jas_pointer_event_inner(
     // the tool never sees it (`gradient_host::pick_stop_colour`). Before the
     // Align intercept, so a pick is never read as a key-object designation.
     if kind == KIND_PRESS {
+        engine.lent_key_is_used();
         let picked = engine.with_store_mut(|store| {
             engine.with_model_mut(|m| crate::interpreter::gradient_host::pick_stop_colour(m, store, dx, dy))
         });
@@ -555,7 +575,7 @@ pub(crate) unsafe fn key_event_str(e: *mut JasEngine, name: &str, mods: u32) -> 
         // through `jas_dispatch_action` before calling here (item 36).
         KeyRoute::Undo | KeyRoute::Redo => JasStatus::UnknownVerb,
         KeyRoute::SelectTool(id) => match selectable_index(&id) {
-            Some(index) => unsafe { jas_set_tool(e, index) },
+            Some(index) => engine.key_takes_tool(index, mods & MOD_REPEAT != 0),
             None => JasStatus::UnknownVerb,
         },
         // A clipboard chord is an ACTION that needs the shell's clipboard:
@@ -694,7 +714,7 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
     }
 }
 
-fn tell(tool: &dyn crate::tools::tool::CanvasTool, (facts, state): &(serde_json::Value, serde_json::Map<String, serde_json::Value>)) {
+pub(crate) fn tell(tool: &dyn crate::tools::tool::CanvasTool, (facts, state): &(serde_json::Value, serde_json::Map<String, serde_json::Value>)) {
     tool.set_document_facts(facts);
     tool.sync_global_state(state);
 }

@@ -5,7 +5,7 @@ This page tells how a dialog opens, lives and closes, what Enter, Escape, Tab an
 ## The state of an open dialog
 
 - **A plain field** holds a value: its `default`, then what `init` gives. An `init` that gives null leaves null, not the `default`.
-- **A field with `get`** holds nothing. It is worked out afresh from the plain fields whenever it is read. A commit into it runs its `set`, a function of the committed value, whose `<-` writes plain fields. With `get` and no `set` it only shows; a commit changes nothing.
+- **A field with `get`** holds nothing. It is worked out afresh from the plain fields whenever it is read. A commit into it runs its `set`, a function of the committed value, whose `<-` writes plain fields. With `get` and no `set` it only shows; a commit changes nothing. Beside the plain fields both see `state`, `param` and `panel`: the values of the active panel over those of the Artboards panel, for the reference point of Artboard Options counts whichever panel is active.
 - A `set` may write nothing at all: the hex field of the colour picker ignores `nope`. The commit is then not refused; the field shows its old value again.
 - **Parameters** stay as they were at the opening and are read as `param.name` for as long as the dialog is open.
 - Only the dialog's own `state` is written by a commit. Nothing reaches the document or the global state before a button does it, but for a preview (below) and the few dialogs whose fields have behaviors of their own.

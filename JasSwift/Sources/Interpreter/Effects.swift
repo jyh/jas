@@ -677,6 +677,14 @@ private func runOne(
                 p[k] = v
             }
             valueCtx["panel"] = p
+            // The Artboards panel's writes see the artboards as they are now, not
+            // as they were when the action began: Convert to Artboards selects
+            // those it has just made. Rust's `apply_set_panel_state_with_ctx` too.
+            if StateStore.panelContentId(raw) == "artboards_panel_content", let m = model,
+               var facts = ctx["active_document"] as? [String: Any] {
+                facts["artboards"] = artboardsFacts(m.document)
+                valueCtx["active_document"] = facts
+            }
         }
         // A list or a map is a YAML literal and is stored as itself, unwalked,
         // as `set:` takes it (SET_EFFECT.md section 4) and as the reference
@@ -696,6 +704,11 @@ private func runOne(
             // land in ONE bucket. The rule used to live here alone, which
             // is how the artboards selection came to have two.
             let panelId = StateStore.panelContentId(rawPanelId)
+            // A panel that was never shown has its declared values first, as the
+            // engine seeds it: `setPanel` drops a write to a panel with no scope.
+            if !store.hasPanel(panelId), let declared = WorkspaceData.load()?.panelStateDefaults(panelId), !declared.isEmpty {
+                store.initPanel(panelId, defaults: declared)
+            }
             store.setPanel(panelId, key, written)
             writtenPanel = panelId
         } else if let activeId = store.getActivePanelId() {

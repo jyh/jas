@@ -37,5 +37,57 @@
       }
     ],
     "expected_json": "artboard_move_up_noop_top_expected.json"
+  },
+  {
+    "name": "artboard_move_to_the_top",
+    "_doc": "The last of five goes to the top: nobody stands above place 0.",
+    "setup_svg": "two_artboards.svg",
+    "txns": [
+      { "name": "new_artboard", "ops": [{"op": "create_artboard", "id": "ab4", "fields": {"name": "ab4"}}] },
+      { "name": "new_artboard", "ops": [{"op": "create_artboard", "id": "ab5", "fields": {"name": "ab5"}}] },
+      { "name": "move_artboards_to", "ops": [{"op": "move_artboards_to", "ids": ["ab5"], "index": 0}] }
+    ],
+    "expected_json": "artboard_move_to_the_top_expected.json"
+  },
+  {
+    "name": "artboard_move_two_apart_together",
+    "_doc": "The place counts the list as it is: 1 2 3 4 5 with 5 and 1 to place 3 gives 2 3 1 5 4, in the list's order and not the argument's.",
+    "setup_svg": "two_artboards.svg",
+    "txns": [
+      { "name": "new_artboard", "ops": [{"op": "create_artboard", "id": "ab4", "fields": {"name": "ab4"}}] },
+      { "name": "new_artboard", "ops": [{"op": "create_artboard", "id": "ab5", "fields": {"name": "ab5"}}] },
+      { "name": "move_artboards_to", "ops": [{"op": "move_artboards_to", "ids": ["ab5", "ab1"], "index": 3}] }
+    ],
+    "expected_json": "artboard_move_two_apart_together_expected.json"
+  },
+  {
+    "name": "artboard_move_to_the_end",
+    "_doc": "The list's length is the end.",
+    "setup_svg": "two_artboards.svg",
+    "txns": [
+      { "name": "move_artboards_to", "ops": [{"op": "move_artboards_to", "ids": ["ab1", "ab2"], "index": 3}] }
+    ],
+    "expected_json": "artboard_move_to_the_end_expected.json"
+  },
+  {
+    "name": "artboard_move_to_its_own_place",
+    "_doc": "Both places beside an artboard leave the list as it is.",
+    "setup_svg": "two_artboards.svg",
+    "txns": [
+      { "name": "move_artboards_to", "ops": [{"op": "move_artboards_to", "ids": ["ab2"], "index": 1}] },
+      { "name": "move_artboards_to", "ops": [{"op": "move_artboards_to", "ids": ["ab2"], "index": 2}] }
+    ],
+    "expected_json": "artboard_move_to_its_own_place_expected.json"
+  },
+  {
+    "name": "artboard_move_past_the_end_is_refused",
+    "_doc": "4 is no place among three; an id that is not there moves nothing.",
+    "setup_svg": "two_artboards.svg",
+    "txns": [
+      { "name": "move_artboards_to", "ops": [{"op": "move_artboards_to", "ids": ["ab1"], "index": 4, "expected_error": "MissingTarget"}] },
+      { "name": "move_artboards_to", "ops": [{"op": "move_artboards_to", "ids": ["gone"], "index": 0}] },
+      { "name": "no_place", "ops": [{"op": "move_artboards_to", "ids": ["ab1"], "expected_error": "MissingParam"}, {"op": "move_artboards_to", "ids": ["ab1"], "index": -1, "expected_error": "BadParamType"}] }
+    ],
+    "expected_json": "artboard_move_past_the_end_is_refused_expected.json"
   }
 ]

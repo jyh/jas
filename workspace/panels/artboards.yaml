@@ -54,6 +54,7 @@ description: >
 
   Drag panel-selected rows to a new position, use MOVE_UP_BUTTON /
   MOVE_DOWN_BUTTON in the footer, or press Option+Up / Option+Down.
+  The arrow keys alone move the selection, one row at a time.
   For discontiguous selections the swap-with-neighbor-skipping-
   selected-neighbors rule applies: iterate top-to-bottom; each
   selected row swaps with the row above it, skipping rows that are
@@ -66,12 +67,10 @@ description: >
   cluster at the bottom-right in order MOVE_UP_BUTTON, MOVE_DOWN_
   BUTTON, NEW_ARTBOARD_BUTTON, DELETE_ARTBOARD_BUTTON.
 
-  REARRANGE_BUTTON is phase-1 deferred; it opens the Rearrange
-  Dialogue which does not exist yet. An accent dot appears on the
-  button when the artboards list has changed since the Dialogue was
-  last opened; the dot clears on Dialogue open. Because the
-  Dialogue is deferred, the dot lights on first list change and
-  remains lit.
+  REARRANGE_BUTTON opens the dialog Rearrange All Artboards; it is
+  grayed with fewer than two artboards. An accent dot appears on the
+  button when the artboards list has changed since the dialog was
+  last opened; opening it clears the dot.
 
   DELETE_ARTBOARD_BUTTON is grayed when deletion would violate the
   at-least-one-artboard invariant (see below).
@@ -93,10 +92,7 @@ description: >
 
   === Phase-1 Deferrals ===
 
-  Artboard Tool (canvas-side create / move / resize), Convert to
-  Artboards (menu grayed), Rearrange Dialogue (menu + footer
-  button grayed), `update_while_dragging` behavior,
-  `video_ruler_pixel_aspect_ratio` visual effect, and all printing.
+  `video_ruler_pixel_aspect_ratio` visual effect.
   Values for deferred stored fields persist and round-trip.
 
 state:
@@ -113,6 +109,13 @@ state:
     nullable: true
     per_document: true
     description: "Artboard id that anchors shift-click range selection. Per document (SCHEMA.md, Per-Document State): each open document holds its own, and a document switch shows that document's."
+
+  renaming_on_canvas:
+    type: string
+    default: null
+    nullable: true
+    per_document: true
+    description: "Id of the artboard whose name is being changed in a field on the canvas (the Artboard tool, a double click on the name), or null. Per document, as renaming_artboard is."
 
   renaming_artboard:
     type: string
@@ -146,9 +149,8 @@ state:
     default: false
     description: >
       True when the artboards list has changed since the Rearrange
-      Dialogue was last opened. Surfaces as the blue-dot accent on
-      REARRANGE_BUTTON. Phase-1: once set, never cleared (Dialogue
-      is deferred).
+      dialog was last opened. Surfaces as the blue-dot accent on
+      REARRANGE_BUTTON.
 
 init:
   artboards_panel_selection: "[]"
@@ -178,14 +180,15 @@ menu:
 
   - label: "Delete Empty Artboards"
     action: delete_empty_artboards
+    enabled_when: "active_document.deletable_empty_artboard_ids.length > 0"
     description: "Delete every artboard whose bounds don't intersect any element (position 1 preserved if all empty)"
 
   - separator
 
   - label: "Convert to Artboards"
     action: convert_to_artboards
-    enabled_when: "false"
-    description: "Coming soon — convert selected elements into artboards"
+    enabled_when: "active_document.has_selection"
+    description: "Turn each selected element into an artboard of its size"
 
   - label: "Artboard Options..."
     action: open_artboard_options
@@ -195,8 +198,15 @@ menu:
 
   - label: "Rearrange..."
     action: rearrange_artboards
-    enabled_when: "false"
-    description: "Coming soon — batch-reposition artboards into a grid"
+    enabled_when: "active_document.artboards_count >= 2"
+    description: "Lay all artboards out anew, in a grid, a row or a column"
+
+  - separator
+
+  - label: "Move Artwork with Artboard"
+    action: toggle_artboard_move_artwork
+    checked_when: "state.artboard_move_artwork != false"
+    description: "Whether the Artboard tool takes along what lies on an artboard it moves or copies"
 
   - separator
 
@@ -237,18 +247,21 @@ content:
         style: { height: 24, padding: "0 4", gap: 4, alignment: center }
         bind:
           background: "if mem(ab.id, active_document.artboards_panel_selection_ids) then theme.colors.selection else 'transparent'"
-        # Row-level drag-to-reorder. Flask declares the events; native
-        # apps implement the actual drag behavior and insertion-line
-        # rendering. See ARTBOARDS.md §Reordering.
+        # Row-level drag-to-reorder (ARTBOARDS.md §Reordering). The app
+        # finds the place from the pointer and draws the line there; the
+        # selection and the move are these behaviors. Flask only declares them.
         behavior:
           - event: drag_start
             description: "Panel-select this artboard (if not already) and begin drag"
+            condition: "not mem(ab.id, active_document.artboards_panel_selection_ids)"
             action: artboards_panel_select
             params: { artboard_id: "ab.id", modifier: "none" }
           - event: drag_move
             description: "Show horizontal insertion line between rows at the drop point"
           - event: drag_end
-            description: "Reorder the panel-selected artboards to land at the drop point (single undo op)"
+            description: "Reorder the panel-selected artboards to land at the drop point (single undo op). event.value is the place: how many rows stand above it"
+            action: move_artboards_to
+            params: { index: "event.value" }
         children:
 
           # ARTBOARD_NUMBER (col-1): click makes current
@@ -350,8 +363,7 @@ content:
           - separator
           - label: "Convert to Artboards"
             action: convert_to_artboards
-            enabled_when: "false"
-            tooltip: "Coming soon"
+            enabled_when: "active_document.has_selection"
 
     # ── Separator ─────────────────────────────────────────────
 
@@ -366,15 +378,15 @@ content:
       style: { padding: "4 6", gap: 4, alignment: center }
       children:
 
-        # REARRANGE_BUTTON — bottom-left, phase-1 deferred
+        # REARRANGE_BUTTON — bottom-left
         - id: ap_rearrange
           type: icon_button
           icon: rearrange
           summary: "Rearrange Artboards"
-          description: "Coming soon"
+          description: "Lay all artboards out anew"
           style: { size: 16 }
           bind:
-            disabled: "true"
+            disabled: "active_document.artboards_count < 2"
             badge: "panel.rearrange_dirty"
           behavior:
             - event: click
@@ -391,7 +403,8 @@ content:
           description: "Move panel-selected artboards one position earlier in the list"
           style: { size: 16 }
           bind:
-            disabled: "active_document.artboards_panel_selection_ids.length == 0"
+            # Grey when the press would move nothing.
+            disabled: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number > 1 and not mem(active_document.artboards[ab.number - 2].id, active_document.artboards_panel_selection_ids)).length == 0"
           behavior:
             - event: click
               action: move_artboard_up
@@ -404,7 +417,8 @@ content:
           description: "Move panel-selected artboards one position later in the list"
           style: { size: 16 }
           bind:
-            disabled: "active_document.artboards_panel_selection_ids.length == 0"
+            # Grey when the press would move nothing.
+            disabled: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number < active_document.artboards_count and not mem(active_document.artboards[ab.number].id, active_document.artboards_panel_selection_ids)).length == 0"
           behavior:
             - event: click
               action: move_artboard_down
@@ -442,5 +456,7 @@ keyboard:
   - { key: "F2",           action: rename_artboard, params: { artboard_id: "active_document.artboards_panel_selection_ids[0]" }, enabled_when: "active_document.artboards_panel_selection_ids.length == 1" }
   - { key: "Enter",        action: rename_artboard, params: { artboard_id: "active_document.artboards_panel_selection_ids[0]" }, enabled_when: "active_document.artboards_panel_selection_ids.length == 1" }
   - { key: "Ctrl+A",       action: artboards_select_all }
-  - { key: "Alt+ArrowUp",  action: move_artboard_up, enabled_when: "active_document.artboards_panel_selection_ids.length > 0" }
-  - { key: "Alt+ArrowDown", action: move_artboard_down, enabled_when: "active_document.artboards_panel_selection_ids.length > 0" }
+  - { key: "ArrowUp",      action: artboards_nav_up }
+  - { key: "ArrowDown",    action: artboards_nav_down }
+  - { key: "Alt+ArrowUp",  action: move_artboard_up, enabled_when: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number > 1 and not mem(active_document.artboards[ab.number - 2].id, active_document.artboards_panel_selection_ids)).length > 0" }
+  - { key: "Alt+ArrowDown", action: move_artboard_down, enabled_when: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number < active_document.artboards_count and not mem(active_document.artboards[ab.number].id, active_document.artboards_panel_selection_ids)).length > 0" }

@@ -290,6 +290,7 @@ ARTBOARDS_PRINT.md has the refusals, the effects and the fields. These operation
 | `delete_artboard_by_id` | `id` |
 | `duplicate_artboard` | `id`, `new_id`, `name`, `offset_x`, `offset_y`, (`artwork` paths) |
 | `move_artboards_up`, `move_artboards_down` | `ids` |
+| `move_artboards_to` | `ids`, `index` |
 | `set_artboard_field` | `id`, `field`, `value` |
 | `set_artboard_options_field` | `field`, `value` |
 | `set_document_setup_field`, `set_print_preferences_field`, `set_marks_and_bleed_field`, `set_output_field`, `set_graphics_field`, `set_color_management_field`, `set_advanced_field` | `field`, `value` |
@@ -350,7 +351,7 @@ Pressing an arrow key ten times should not cost ten Undos. So a step that consis
 4. No other selection was made in between, not even if the old one was then restored. Selecting again just what is selected does no harm.
 5. The document was not saved in between: the saved step stays as it was saved, and one Undo leads back to it.
 
-**Which operations count here.** All that the steps hold, selecting ones too and those that did nothing, such as a name set to the name it had: beside one of them a move is no longer alone, and after one of them it is not the last. Only these are as if they were not there: a refused one; a scale, rotation or shear that does nothing by the table above; `move_elements` with no paths or into a forbidden place; `wrap_in_group` and `wrap_in_layer` with no paths; `set_attr_on_selection` that changes nothing; a `paste` that pastes nothing; `move_artboards_up` and `move_artboards_down` that move nothing.
+**Which operations count here.** All that the steps hold, selecting ones too and those that did nothing, such as a name set to the name it had: beside one of them a move is no longer alone, and after one of them it is not the last. Only these are as if they were not there: a refused one; a scale, rotation or shear that does nothing by the table above; `move_elements` with no paths or into a forbidden place; `wrap_in_group` and `wrap_in_layer` with no paths; `set_attr_on_selection` that changes nothing; a `paste` that pastes nothing; `move_artboards_up`, `move_artboards_down` and `move_artboards_to` that move nothing.
 
 The two moves then count as one of the sum of both. Undo takes back the whole row. If the sum is 0 in both directions and the row began with a move alone, the document is as before it and the step vanishes.
 

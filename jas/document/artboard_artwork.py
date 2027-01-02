@@ -1,6 +1,7 @@
 """The artwork on an artboard that Duplicate Artboards copies, and the copying
-(transcripts/ARTBOARDS.md, Menu). Mirrors Rust ``document/artboard_artwork.rs``,
-whose other half, the artboard tool's drags, this layer does not have.
+(transcripts/ARTBOARDS.md, Menu), and the moving of artboards with their artwork
+that Rearrange does. Mirrors Rust ``document/artboard_artwork.rs``; the artboard
+tool's drags this layer does not have.
 """
 
 from __future__ import annotations
@@ -19,17 +20,27 @@ def artwork_on_artboard(doc, artboard_id: str) -> list[tuple[int, ...]]:
     board = next((a for a in doc.artboards if a.id == artboard_id), None)
     if board is None:
         return []
-    out: list[tuple[int, ...]] = []
+    return [path for path, _ in _carried(doc, lambda box: _holds(board, box) or None)]
+
+
+def _holds(board, box) -> bool:
+    x, y, w, h = box
+    return (x >= board.x and y >= board.y and x + w <= board.x + board.width
+            and y + h <= board.y + board.height)
+
+
+def _carried(doc, takes) -> list[tuple[tuple[int, ...], object]]:
+    """The paths of the elements for whose box on the page ``takes`` has an answer
+    that is not None, each with it, as :func:`artwork_on_artboard` says."""
+    out: list[tuple[tuple[int, ...], object]] = []
 
     def walk(path: tuple[int, ...], elem) -> None:
         box = elem.bounds()
         t = _accumulated_transform(doc, path)
         if t is not None:
             box = aabb_through(box, t)
-        x, y, w, h = box
-        if (x >= board.x and y >= board.y and x + w <= board.x + board.width
-                and y + h <= board.y + board.height):
-            out.append(path)
+        if (answer := takes(box)) is not None:
+            out.append((path, answer))
             return
         mask = getattr(elem, "mask", None)
         if (mask is not None and not mask.disabled) or not isinstance(elem, (Group, Layer)):
@@ -49,6 +60,51 @@ def artwork_on_artboards(doc, artboard_ids) -> list[tuple[int, ...]]:
     order."""
     every = {p for i in artboard_ids for p in artwork_on_artboard(doc, i)}
     return sorted(p for p in every if not any(p[:n] in every for n in range(1, len(p))))
+
+
+def rearranged(artboards, layout: str, columns: int, rtl: bool, spacing: float):
+    """Where the artboards come to stand when they are rearranged, each one's top
+    left corner, in the order of the list (ARTBOARDS_PRINT.md, *Rearranging all
+    artboards*). ``None`` for a layout that is none. Mirrors Rust ``rearranged``."""
+    n, columns = max(len(artboards), 1), max(columns, 1)
+    rows = (n - 1) // columns + 1
+    cell = {"grid_by_row": lambda i: (i % columns, i // columns), "grid_by_column": lambda i: (i // rows, i % rows),
+            "row": lambda i: (i, 0), "column": lambda i: (0, i)}.get(layout)
+    if cell is None:
+        return None
+    cells = [cell(i) for i in range(len(artboards))]
+    wide, high = [0.0] * n, [0.0] * n
+    for (c, r), a in zip(cells, artboards):
+        wide[c], high[r] = max(wide[c], a.width), max(high[r], a.height)
+    x, y = (artboards[0].x, artboards[0].y) if artboards else (0.0, 0.0)
+    return [(x + (-sum(w + spacing for w in wide[1:c + 1]) if rtl else sum(w + spacing for w in wide[:c])),
+             y + sum(h + spacing for h in high[:r])) for c, r in cells]
+
+
+def with_artboards_moved(doc, by: dict[str, tuple[float, float]], artwork: bool):
+    """The document with each artboard moved as ``by`` says for its id, and with
+    ``artwork`` the elements that lie wholly in it and in no other. Mirrors Rust
+    ``with_artboards_moved``."""
+    from document.together import moves_on_page, settle_copies
+    layers = doc.layers
+    if artwork:
+        def takes(box):
+            on = [a for a in doc.artboards if _holds(a, box)]
+            return (by.get(on[0].id) if by.get(on[0].id) != (0.0, 0.0) else None) if len(on) == 1 else None
+        far = _carried(doc, takes)
+        moves, far = moves_on_page(doc, far), dict(far)
+
+        def moved(path, elem):
+            if path in far:
+                dx, dy = far[path]
+                return settle_copies(element_moved_on_page(doc, path, dx, dy) or translate_element(elem, dx, dy), moves)
+            if not isinstance(elem, (Group, Layer)):
+                return elem
+            return dataclasses.replace(elem, children=tuple(moved(path + (i,), c) for i, c in enumerate(elem.children)))
+        layers = tuple(moved((i,), layer) for i, layer in enumerate(doc.layers))
+    return dataclasses.replace(doc, layers=layers, artboards=tuple(
+        dataclasses.replace(a, x=a.x + by.get(a.id, (0.0, 0.0))[0], y=a.y + by.get(a.id, (0.0, 0.0))[1])
+        for a in doc.artboards))
 
 
 def layers_with_copies(doc, paths, dx: float, dy: float) -> tuple:

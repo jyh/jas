@@ -517,8 +517,7 @@ struct JasBytes jas_menu_structure(void);
  *
  * A panel's scope is wholly the engine's, so `jas_widget_tree` can take NULL
  * and assemble it. **A menubar's is not.** Its predicates read six namespaces
- * (`menu_state.rs:19-25`) and this engine holds one document, no path, no tabs
- * and no panel visibility. So:
+ * (`menu_state.rs:19-25`) and this engine holds no panel visibility. So:
  *
  * * the **engine** supplies `active_document.{has_selection, selection_count,
  *   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
@@ -526,10 +525,10 @@ struct JasBytes jas_menu_structure(void);
  * * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
  *   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
  *   menu's Toolbar / Panels run on that layout, so their checkmarks read it;
- * * the **shell** supplies everything else (`state.tab_count`,
- *   `active_document.has_filename`, `workspace.has_saved_layout`, `panels.*`,
- *   and `panes.*` before a layout load) — tabs, filenames and the rest of the
- *   chrome are session facts and are not the engine's.
+ * * the **engine** supplies `state.tab_count` and `active_document.has_filename`
+ *   too, since it holds the open documents (`ffi_tabs`), and **WINS** on them;
+ * * the **shell** supplies everything else (`workspace.has_saved_layout`,
+ *   `panels.*`, and `panes.*` before a layout load).
  *
  * A NULL or empty ctx is therefore **not** "empty scope": it is "the shell
  * supplies nothing", and every session predicate falls to the evaluator's own
@@ -1124,20 +1123,82 @@ struct JasBytes jas_dialog_event(struct JasEngine *e,
                                  uintptr_t event_len);
 
 /**
- * **Close the engine's one document** (flask STATUS §272, fork (a)): the
- * shell's answer to a reply that names `"remove_tab": 0`. The tab bar then
- * draws no tab, and every scope reads `tab_count` 0, `active_tab` -1 and an
- * empty `workspace.open_documents`, which is what `remove_tab`'s spec says
- * for the last tab ("set active_tab to -1"). The document is gone, with its
- * selection, its undo steps and the file that Revert returns to: an empty model
- * holds the paint in hand (COLOR.md), which the panels show and edit until a
- * load or File > New opens a document again. 1 when it closed an open
- * document, 0 when none was open, 255 for a null engine.
+ * **Close the document at tab `index`, without asking**: the shell's answer to
+ * a reply that names `"remove_tab": <index>` (`remove_tab` in actions.yaml). The
+ * one to its left comes to the front, or the new first one; if another tab was
+ * closed, the one in front stays. After the last one every scope reads
+ * `tab_count` 0, `active_tab` -1 and an empty `workspace.open_documents`. The
+ * document is gone, with its selection, its undo steps and the file that Revert
+ * returns to: an empty model holds the paint in hand (COLOR.md), which the
+ * panels show and edit until New or Open. 1 when it closed a document, 0 when
+ * there is none at `index`, 255 for a null engine.
  *
  * # Safety
  * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
  */
-uint8_t jas_document_close(struct JasEngine *e);
+uint8_t jas_document_close(struct JasEngine *e, uintptr_t index);
+
+/**
+ * **Open a file** in a tab of its own, in front, as File > Open does: the text
+ * is opened (its pages, at least one artboard) and kept as what Revert returns
+ * to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
+ * file was open already, whose tab came forward with what was drawn in it
+ * since; 0, and nothing changed, for a text that is no drawing, a path
+ * that names no file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
+ * ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
+ * another document's file.
+ *
+ * # Safety
+ * `e` must be NULL or live; the spans NULL or valid for their lengths.
+ */
+uint8_t jas_document_open(struct JasEngine *e,
+                          const uint8_t *svg,
+                          uintptr_t svg_len,
+                          const uint8_t *path,
+                          uintptr_t path_len);
+
+/**
+ * The file the document in front was opened from or last saved to; empty for
+ * one that has none yet, whose Save asks for a place.
+ *
+ * **BL4**: copy the span, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+struct JasBytes jas_document_path(struct JasEngine *e);
+
+/**
+ * The name of the document in front, as its tab shows it (`Untitled-1` for one
+ * with no file): what Save As suggests.
+ *
+ * **BL4**: copy the span, then release with [`jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+struct JasBytes jas_document_name(struct JasEngine *e);
+
+/**
+ * The shell wrote the document in front to `path`: that is its file from now
+ * on, its tab shows the name, and it counts as saved
+ * ([`jas_document_mark_saved`]). 1 when told, 0 for a path that
+ * names no file or with no document open, 255 for a null engine.
+ *
+ * # Safety
+ * `e` must be NULL or live; `path` NULL or valid for `len` bytes.
+ */
+uint8_t jas_document_saved_to(struct JasEngine *e, const uint8_t *path, uintptr_t len);
+
+/**
+ * Save All's walk: bring the next document with unsaved changes to the front,
+ * the one in front first. 1 when one is in front now, for the shell to save; 0
+ * when nothing is left to save; 255 for a null engine.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+uint8_t jas_document_show_modified(struct JasEngine *e);
 
 /**
  * **Whether the engine holds an open document** (jas STATUS-flask 1031): 1
@@ -1150,25 +1211,6 @@ uint8_t jas_document_close(struct JasEngine *e);
  * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
  */
 uint8_t jas_document_is_open(struct JasEngine *e);
-
-/**
- * **The shell names the document it opened or saved** (flask §256): the
- * model's `filename`, which the canvas tab shows (`workspace.open_documents`,
- * owner note 4b). [`crate::ffi_paint::jas_load_svg`] takes bytes only and the
- * engine names a replaced document with its next untitled name, so without
- * this an opened file's tab read `Untitled-N`. Pass the name to show (a file
- * name, not a path). Naming is not an edit.
- *
- * ⛔ BYTES, NOT A STRING (BL5), as `jas_load_svg`: the default P/Invoke
- * `CharSet` is `Ansi`, which would mangle a non-ASCII name. 1 when named; 0
- * when refused (a null pointer, bytes that are not UTF-8, or an empty name),
- * changing nothing; 255 for a null engine.
- *
- * # Safety
- * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
- * `name` must be NULL or point to `len` readable bytes.
- */
-uint8_t jas_document_set_filename(struct JasEngine *e, const uint8_t *name, uintptr_t len);
 
 /**
  * **One panel's menu, for a shell to draw** (the owner's note 3, 2026-10-12:
@@ -1449,6 +1491,42 @@ JasStatus jas_pointer_event(struct JasEngine *e, uint32_t kind, double x, double
  * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
  */
 uintptr_t jas_selection_len(struct JasEngine *e);
+
+/**
+ * **A key that counts while it is held** went down (`down` 1) or up (0): `key`
+ * is `Space`, `Z`, `Shift`, `Alt` or `Control`, `mods` the modifiers as they
+ * are after it. An empty `key` says that the window lost the keyboard, so that
+ * no key going up will be heard. Space lends the Hand and Z, pressed for the
+ * Zoom tool as the character it is ([`crate::ffi::jas_dispatch_action`]), goes
+ * back here if the pointer was pressed meanwhile; a modifier reaches the tool,
+ * also in the middle of a drag with the pointer at rest. While a dialog is open
+ * only what goes up counts. Any other name is `UnknownVerb`.
+ *
+ * # Safety
+ * `e` must be NULL or live; `key` NULL or valid for `len` bytes.
+ */
+JasStatus jas_key_held(struct JasEngine *e,
+                       const uint8_t *key,
+                       uintptr_t len,
+                       uint8_t down,
+                       uint32_t mods);
+
+/**
+ * **The wheel, or two fingers on a trackpad**, over the drawing at (`x`, `y`) in
+ * PHYSICAL pixels. `dx` and `dy` are the way the page would scroll, in pixels of
+ * the page: right and down positive. The view alone moves; with `MOD_ALT` it
+ * takes one step of `zoom_in` (`dy` < 0) or `zoom_out` about the pointer,
+ * whatever the size of `dy`.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+JasStatus jas_wheel_event(struct JasEngine *e,
+                          double x,
+                          double y,
+                          double dx,
+                          double dy,
+                          uint32_t mods);
 
 #if (defined(JAS_WITH_D2D) && defined(_WIN32))
 /**

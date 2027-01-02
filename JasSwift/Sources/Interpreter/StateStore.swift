@@ -354,12 +354,33 @@ public class StateStore {
     public func getDialogWithOuter(_ key: String, outer: [String: Any]) -> Any? {
         guard dialogId != nil else { return nil }
         if let prop = dialogProps[key], let getExpr = prop["get"] as? String {
-            var local = outer
+            var local = dialogOuterScope(under: outer)
             for (k, v) in dialog { local[k] = v }
             let result = evaluate(getExpr, context: local)
             return result.toAny()
         }
         return dialog[key]
+    }
+
+    /// What a dialog's computed fields read beside its own values: `state`,
+    /// `param` and `panel`, the active panel's values over the Artboards panel's,
+    /// for the reference point of Artboard Options counts whichever panel is
+    /// active (DIALOGS.md). Mirrors Rust's `dialog_local_scope`.
+    /// What the caller hands in lies over it, its `panel` value by value.
+    private func dialogOuterScope(under caller: [String: Any]) -> [String: Any] {
+        guard !dialogProps.isEmpty else { return caller }
+        var outer: [String: Any] = ["state": state]
+        if let dialogParams { outer["param"] = dialogParams }
+        outer.merge(caller) { $1 }
+        outer["panel"] = artboardsPanelState().merging(getActivePanelState()) { $1 }
+            .merging(caller["panel"] as? [String: Any] ?? [:]) { $1 }
+        return outer
+    }
+
+    /// The Artboards panel's values, its declared ones if it was never shown.
+    func artboardsPanelState() -> [String: Any] {
+        let id = "artboards_panel_content"
+        return hasPanel(id) ? getPanelState(id) : WorkspaceData.load()?.panelStateDefaults(id) ?? [:]
     }
 
     public func getDialog(_ key: String) -> Any? {
@@ -374,7 +395,7 @@ public class StateStore {
         if let prop = dialogProps[key] {
             if let setExpr = prop["set"] as? String {
                 // Parse the setter as a lambda and apply with the value
-                var local = outer
+                var local = dialogOuterScope(under: outer)
                 for (k, v) in dialog { local[k] = v }
                 let storeCb: (String, Value) -> Void = { [weak self] target, val in
                     self?.dialog[target] = val.toAny()

@@ -459,6 +459,19 @@ func moveArtboardsDownInPlace(_ abs: inout [Artboard], _ selectedIds: [String]) 
     return changed
 }
 
+/// The list with the artboards `ids` moved, in the order they stand in, to the
+/// place before the artboard at `index` of the list as it is; `index` is the
+/// list's length for the end (ARTBOARDS.md, Reordering). An id that names none
+/// is passed over. Nil when `index` is no place. Mirrors Rust
+/// `move_artboards_to`.
+func moveArtboardsTo(_ abs: [Artboard], _ ids: [String], _ index: Int) -> [Artboard]? {
+    guard (0...abs.count).contains(index) else { return nil }
+    let moving = Set(ids)
+    return abs[..<index].filter { !moving.contains($0.id) }
+        + abs.filter { moving.contains($0.id) }
+        + abs[index...].filter { !moving.contains($0.id) }
+}
+
 /// Apply Move Up. Returns `true` iff any swap occurred.
 func applyMoveArtboardsUp(_ model: Model, _ ids: [String]) -> Bool {
     var abs = model.document.artboards
@@ -3069,6 +3082,34 @@ public func opApply(
             return nil
         }
         targets = ids
+    // The Artboards panel's drop.
+    case "move_artboards_to":
+        let ids = strListField(op, "ids")
+        guard let index = jsonInt(op["index"]), index >= 0 else { return reqErr(op, "index") }
+        guard let moved = moveArtboardsTo(model.document.artboards, ids, index) else {
+            return .missingTarget(id: "place \(index)")
+        }
+        if moved.map(\.id) == model.document.artboards.map(\.id) { return nil }
+        model.setDocument(withArtboards(model.document, moved))
+        targets = ids
+    // The OK of the dialog Rearrange All Artboards.
+    case "rearrange_artboards":
+        guard let layout = strField(op, "layout") else { return reqErr(op, "layout") }
+        // 2.0 is a whole number; a dialog's field writes it so.
+        guard let columns = jsonNumber(op["columns"] as Any), columns >= 1, columns == columns.rounded() else { return reqErr(op, "columns") }
+        guard let spacing = jsonNumber(op["spacing"] as Any), spacing >= 0 else { return reqErr(op, "spacing") }
+        let direction = op["direction"] == nil ? "ltr" : strField(op, "direction")
+        guard direction == "ltr" || direction == "rtl" else { return reqErr(op, "direction") }
+        let old = model.document
+        guard let places = rearrangedArtboards(old.artboards, layout: layout, columns: Int(min(columns, 1e9)),
+                                               rtl: direction == "rtl", spacing: spacing) else { return reqErr(op, "layout") }
+        // One that stands there but for the last digit stands there.
+        func way(_ from: Double, _ to: Double) -> Double { abs(to - from) < 1e-9 ? 0 : to - from }
+        let by = Dictionary(zip(old.artboards, places).map { ($0.id, (way($0.x, $1.0), way($0.y, $1.1))) }, uniquingKeysWith: { a, _ in a })
+        // Benign no-op: they stand there already.
+        if by.values.allSatisfy({ $0 == (0, 0) }) { return nil }
+        targets = old.artboards.map(\.id)
+        model.setDocument(withArtboardsMoved(old, by: by, artwork: jsonBool(op["artwork"] as Any) ?? true))
     // Artboard id-minting verbs (OP_LOG.md §9 Phase P3). VALUE-IN-OP: the id was
     // minted ONCE at production capture time and recorded as a LITERAL; this arm
     // reads it VERBATIM and NEVER mints. targets carry the new id.

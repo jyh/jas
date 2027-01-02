@@ -345,7 +345,9 @@ Artboard Tool's job and is deferred.
 Ways to reorder:
 
 - Drag panel-selected rows to a new position in the panel. A horizontal
-  insertion line indicates the drop point. Single undo op.
+  insertion line indicates the drop point. Single undo op: `move_artboards_to`
+  with the ids and `index`, the place in the list as it is (how many artboards
+  stand above it).
 - `MOVE_UP_BUTTON` / `MOVE_DOWN_BUTTON` in the footer.
 - `Option + Up` / `Option + Down` keyboard shortcuts.
 

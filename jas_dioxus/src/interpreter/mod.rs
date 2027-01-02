@@ -67,6 +67,9 @@ pub mod row_menu;
 
 #[cfg(feature = "web")]
 pub mod renderer;
+// Rows dragged to another place in their panel.
+#[cfg(feature = "web")]
+pub(crate) mod row_drag;
 #[cfg(feature = "web")]
 pub mod dialog_view;
 // A dialog's state and its open law. NOT gated: the corpus runner's FFI lane

@@ -106,7 +106,7 @@ Changing the selection alone, the view and the tool's state is never a step. A g
 
 ## The wheel
 
-The wheel works with every tool, on the view alone. dy is its vertical movement in pixels, down positive; a line counts 16, a page 800. The horizontal movement is not used.
+The wheel works with every tool, on the view alone. dy is its vertical movement in pixels, down positive; a line counts 16, a page 800. The web app does not use the horizontal movement; in the Mac and Windows apps `view_offset_x` becomes less by it, and on Windows Shift turns the wheel sideways.
 
 | held | what happens |
 |---|---|
@@ -197,7 +197,7 @@ So a level line ends straight below or above the pointer, and exactly between tw
 | Partial Selection, Anchor Point, a handle | the handle is held about its anchor | nothing, Partial Selection copies when no handle was pressed |
 | Line | held about the press | the press is the middle |
 | Pen | the anchor is held about the one before, a handle about its anchor | nothing |
-| Rectangle, rounded rectangle, ellipse | a square, a circle | the press is the middle |
+| Rectangle, rounded rectangle, ellipse, a new artboard | a square, a circle | the press is the middle |
 | Polygon | the first side is held; with Alt the first corner about the middle | the press is the middle, the pointer the first corner |
 | Star | nothing | the press is the middle |
 | Scale | both ways alike | a copy is scaled |
@@ -372,7 +372,7 @@ With the preference false a drag draws a marquee, and at the release `doc.zoom.f
 `doc.artboard.probe_hit: {x, y, shift, cmd, alt}`, in points:
 
 1. **A handle, only when exactly one artboard is selected:** the corners and the middles of its sides, asked in the order `nw n ne e se s sw w`. `mode` becomes `resizing`.
-2. **The inside of an artboard,** edges included; of several, the last in the list. `mode` becomes `duplicating_pending` with Alt, else `moving_pending`. **With Alt too the press selects:**
+2. **An artboard: its name, or its inside,** edges included; of several, the last in the list. The names are asked first, as they are drawn over everything: the name's box is as wide as the label (the number, two blanks, the name; CANVAS.md, layer 7) and reaches from the artboard's top edge 16.2 points up. `hit_name` says whether the name was hit; for all else a press on the name is one inside the artboard. `mode` becomes `duplicating_pending` with Alt, else `moving_pending`. **With Alt too the press selects:**
    - a plain press on one that is not selected selects it alone and makes it the anchor of the panel's selection;
    - a plain press on a selected one keeps the selection, so that all can be dragged; if it was only a click without Alt, the release then selects it alone;
    - with Shift: all artboards from the anchor to this one, in the order of the list; the anchor stays. Without an anchor it is like a plain press;
@@ -389,7 +389,7 @@ All numbers begin from the document at the press at every move, so nothing adds 
 
 **Moving** takes all selected artboards along, else the pressed one. (dx, dy) is the way of the pointer; with Shift the smaller of the two is 0, and dx when they are equal. dx and dy are rounded, not the place: an artboard at 0.5 stays on a half. A move that rounds to (0, 0) is no step.
 
-**The elements on the artboards go with them.** Each one is judged by its painted box on the page, strokes and transforms included:
+**The elements on the artboards go with them,** and are copied with a copy, unless `state.artboard_move_artwork` is false: then only the artboards move, or an empty artboard is copied. The setting is a ticked item in the menu of the Artboards panel, **Move Artwork with Artboard**; each document has its own, and it begins as true. It is for this tool: Duplicate Artboards always copies the elements too, and the Rearrange dialog has a box of its own. Each element is judged by its painted box on the page, strokes and transforms included:
 
 - It moves when the box lies wholly in exactly one artboard, edges allowed, and that artboard is moving. What lies in two artboards at once, or crosses an edge, stays.
 - A group or an inner layer that passes as a whole moves as a whole. If it does not, its children are judged one by one. **A group with a mask that is not disabled is never divided.**
@@ -399,9 +399,9 @@ All numbers begin from the document at the press at every move, so nothing adds 
 
 **Duplicating** (Alt at the press) takes the pressed artboard alone, even when more are selected. Shift has no effect on the result. The copy gets a new id, the next free name `Artboard N` and the end of the list, and is afterwards the one selected. The same elements as above are copied, moved by (dx, dy) and put on top of their layer. A group of which only some children qualify is copied with these children only. The copies have no ids; the copy of an instance still refers to the old original. Alt let go or pressed on the way changes nothing.
 
-**Creating:** x and y are the lesser of the two corners' coordinates, each rounded; width and height are the rounded differences, at least 1. The name is the next `Artboard N`, all else plain. The new artboard is at the end of the list and selected.
+**Creating:** the corners are the press and the pointer. With Shift it is a square: its side is the longer way of the pointer from the press, rounded, and it grows toward the pointer. With Alt the press is the middle, so that the pointer's corner has its opposite as far on the other side; with both keys it is a square about the press with twice that side. x and y are then the lesser of the two corners' coordinates, each rounded; width and height are the rounded differences, at least 1. The name is the next `Artboard N`, all else plain. The new artboard is at the end of the list and selected.
 
-*Example.* From (150.4, 100.6) to (300, 200.3): 150, 101, 150 by 100.
+*Examples.* From (150.4, 100.6) to (300, 200.3): 150, 101, 150 by 100. From (300, 300) to (380.5, 360): with Shift 300, 300, 81 by 81; to (330, 320): with Alt 270, 280, 60 by 40, with both 270, 270, 60 by 60.
 
 **Escape** in a drag puts all back. What the press selected stays selected, also with Alt.
 
@@ -424,6 +424,8 @@ At the release the box becomes whole: width and height are rounded. A start (lef
 
 Delete and Backspace delete the selected artboards in one step, never the elements on them. Nothing happens when as many ids are selected as there are artboards, or more. Without a selected id they run `delete_selection`. So Delete pressed twice deletes the artboards and then does nothing: the elements stay. During a drag they do nothing. A double click inside an artboard opens `artboard_options` for it at once, not on a handle and not on empty canvas.
 
+**A double click on an artboard's name renames it there.** A field lies over the name, behind the number, with the whole name selected; its letters are as large as the view shows the name, but at least 11 pixels. Enter, or leaving the field, takes what is typed by the rules of `confirm_artboard_rename` (ARTBOARDS_PRINT.md); Escape leaves the old name. While the field is open the panel's `renaming_on_canvas` holds the artboard's id; each document has its own.
+
 ### The effects
 
 | effect | does |
@@ -431,6 +433,7 @@ Delete and Backspace delete the selected artboards in one step, never the elemen
 | `doc.artboard.move_apply`, `duplicate_apply`, `resize_apply` | one frame of the drag, not rounded; nothing when `update_while_dragging` is false |
 | `doc.artboard.duplicate_init` | keeps the pressed artboard's id in `duplicate_source_id` |
 | `doc.artboard.move_commit`, `duplicate_commit`, `resize_commit`, `create_commit` | the end of the drag, from the document before it |
+| `doc.artboard.rename_on_canvas` | opens the field over the name of the pressed artboard |
 | `doc.artboard.click_narrow` | the release of a click on a selected artboard |
 | `doc.artboard.delete_panel_selected` | Delete |
 
