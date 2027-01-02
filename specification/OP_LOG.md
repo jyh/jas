@@ -92,6 +92,7 @@ All of these do nothing when the selection is empty, and are never refused excep
 | `hide_selection` | | sets `visibility` to `invisible` on each selected element itself; the selection is empty afterwards |
 | `group_selection` | | makes one group of two or more selected elements, at the place of the topmost; the group is selected. The child of a transformed element stands for the whole of it. With one element it does nothing (EDITING.md) |
 | `simplify` | `precision` number; missing or no number: 0.5 | redraws the straight stretches of the selected polygons and paths as few curves, the closer the smaller this is, and leaves their curves as they are (EDITING.md) |
+| `outline_stroke` | `brushes`, object: the brushes that the strokes name, by library, `{<library>: {"brushes": […]}}` with the brushes as in STROKES.md; may be missing | makes of each stroke in the selection a shape of its own (STROKES.md, *Outline Stroke*). The brushes are in the operation, so that it gives the same when it is done again |
 | `boolean_union` | | replaces two or more selected shapes of one container by the union of their areas, with their curves and anchors (BOOLEAN.md) |
 | `swap_selection_arrowheads` | | exchanges `start_arrow` with `end_arrow` and their two scales on every selected stroke |
 

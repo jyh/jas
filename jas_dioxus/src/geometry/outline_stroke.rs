@@ -15,7 +15,7 @@ use crate::algorithms::boolean::{PolyFillRule, RESULT_FILL_RULE};
 use crate::algorithms::dash_renderer::expand_dashed_stroke;
 use crate::algorithms::gradient_remap::kept_in_place;
 use crate::algorithms::outline::{ring_area, Outline};
-use crate::algorithms::stroke_area::{area, dashes, lines_of, strokes, Covering, Pen};
+use crate::algorithms::stroke_area::{area, dash_count, dashes, lines_of, strokes, Covering, Pen, MOST_PIECES};
 use crate::algorithms::{arrowheads, brush_json::*, offset_path};
 use crate::painter::element_render::{ellipse_path, gradient_bbox, poly_path, rect_geometry_path};
 
@@ -54,8 +54,18 @@ fn made(elem: &Element, resolver: &dyn ElementResolver, open: &mut Vec<ElementRe
         Element::Live(LiveVariant::Transformed(t)) => match t.released() {
             // What keeps its operation is taken as the shape it shows.
             Element::Live(LiveVariant::Transformed(t)) => {
-                let shown = super::transformed::drawn_kept_with(&t, resolver, |shown, within| made(shown, within, open))??;
-                Some(super::transformed::wearing(&t.common, shown))
+                let is_copy = matches!(&*t.child, Element::Live(LiveVariant::Reference(_)));
+                let mut new = super::transformed::drawn_kept_with(&t, resolver, |shown, within| {
+                    let mut shown = shown.clone();
+                    if is_copy {
+                        // As above: no id of the original's, and not its lock.
+                        clear_ids(&mut shown);
+                        for c in shown.children_mut().into_iter().flatten() { Rc::make_mut(c).common_mut().locked = false; }
+                    }
+                    made(&shown, within, open)
+                })??;
+                if new.common().id.is_none() { new.common_mut().id = t.child.common().id.clone(); }
+                Some(super::transformed::wearing(&t.common, new))
             }
             plain => made(&plain, resolver, open),
         },
@@ -100,9 +110,11 @@ fn width_points(elem: &Element) -> &[StrokeWidthPoint] {
     }
 }
 
+/// A brush draws its stroke whatever the width; whether it is in a library is
+/// seen when it is outlined.
 fn is_stroked(elem: &Element) -> bool {
     elem.stroke().is_some_and(|s| s.width > 0.0 || !width_points(elem).is_empty())
-        || matches!(elem, Element::Path(e) if e.stroke.is_some() && e.stroke_brush.as_deref().is_some_and(|b| lookup_brush(b).is_some()))
+        || matches!(elem, Element::Path(e) if e.stroke.is_some() && e.stroke_brush.is_some())
 }
 
 /// The path that is stroked, and the rule that says what is inside it.
@@ -226,6 +238,9 @@ fn drawn(elem: &Element, s: &Stroke, d: &[PathCommand], rule: FillRule) -> Vec<I
     };
     if widths.is_empty() {
         let dashed = !s.dash_array().is_empty();
+        if dashed && dash_count(&lines_of(line, s.linecap), s.dash_array()) > MOST_PIECES as f64 {
+            return vec![];
+        }
         c.line = if dashed && s.dash_align_anchors {
             strokes(&lines_of(&expand_dashed_stroke(line, s.dash_array(), true).concat(), s.linecap), &pen)
         } else {
@@ -292,34 +307,10 @@ fn brushed(e: &PathElem, s: &Stroke, brush: &serde_json::Value) -> Option<Vec<In
     } else {
         return None;
     };
+    if polygons.len() > MOST_PIECES {
+        return Some(vec![]);
+    }
     let c = Covering { line: polygons.iter().filter(|p| p.len() > 2).map(|p| wound(polygon(p))).collect(), ..Covering::default() };
     // The polygons are as fine as they are, however thin the line.
     Some(area(&c, s.width.max(1.0)).iter().filter_map(|o| Some(Inked { shape: of_outline(o, false)?, fill: ink, graded: true })).collect())
-}
-
-#[cfg(test)]
-mod tmp_dump {
-    use super::*;
-    #[test]
-    fn dump_pairs() {
-        let Ok(dir) = std::env::var("OS_OUT") else { return };
-        let data: serde_json::Value = serde_json::from_str(include_str!("../../../test_fixtures/paint/strokes.json")).unwrap();
-        let _libs = register_brush_libraries(data["brushes"].clone());
-        let mut out = vec![];
-        let more: serde_json::Value = serde_json::from_str(include_str!("../../../test_fixtures/paint/outline_stroke.json")).unwrap();
-        for c in data["cases"].as_array().unwrap().iter().chain(more["cases"].as_array().unwrap()) {
-            let name = c["name"].as_str().unwrap();
-            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 320 320" width="320" height="320"><defs>{}</defs><g inkscape:groupmode="layer">{}</g></svg>"#, c["defs"].as_str().unwrap_or(""), c["drawn"].as_str().unwrap());
-            let doc = crate::geometry::svg::svg_to_document(&svg);
-            let resolver = crate::document::id_index::DocResolver::new(&doc);
-            let t = std::time::Instant::now();
-            let new = outlined(&doc.layers[0], &resolver);
-            let ms = t.elapsed().as_secs_f64() * 1e3;
-            let mut after = doc.clone();
-            if let Some(n) = &new { after.layers[0] = n.clone(); }
-            out.push(serde_json::json!({"name": name, "done": new.is_some(), "ms": ms, "svg": svg,
-                "after": crate::geometry::svg::document_to_svg(&after)}));
-        }
-        std::fs::write(format!("{dir}/pairs.json"), serde_json::to_string(&out).unwrap()).unwrap();
-    }
 }

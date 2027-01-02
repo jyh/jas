@@ -84,6 +84,17 @@ impl Measured {
     }
 }
 
+/// More dashes or stamps of a brush than this are not joined: the time grows
+/// with their square, and these take some seconds (STROKES.md, Outline Stroke).
+pub const MOST_PIECES: usize = 5_000;
+
+/// About how many dashes `pattern` makes of `lines`.
+pub fn dash_count(lines: &[Drawn], pattern: &[f64]) -> f64 {
+    let long: f64 = lines.iter().flat_map(|l| &l.sides).map(|s| Measured::new(*s).long()).sum();
+    let period: f64 = pattern.iter().sum();
+    if period > 1e-9 { long / period * pattern.len() as f64 / 2.0 } else { 0.0 }
+}
+
 /// The dashes of `line`, whose pattern begins `offset` inside itself. A dash of
 /// length 0 is a dot, turned along the line. On a closed line a dash that
 /// reaches the end goes on in the one that begins there.
@@ -425,7 +436,7 @@ pub fn area(c: &Covering, width: f64) -> Option<Outline> {
     let by = (LARGE / width).min(0.5 * REACH / far).max(1.0);
     let up = Transform::scale(by, by);
     let all = |from: &[Outline]| -> Vec<Outline> { from.iter().filter(|o| !o.is_empty()).map(|o| o.mapped(&up)).collect() };
-    let mut line = union(all(&c.line));
+    let mut line = union(all(&c.line))?;
     let (within, without, beside) = (c.within.as_ref().map(|w| w.mapped(&up)), all(&c.without), all(&c.beside));
     if let Some(within) = within {
         line = region(&[vec![line], vec![within]], |on| on[0] && on[1], Whose::All).outline();
@@ -448,30 +459,52 @@ fn box_of(o: &Outline) -> Bx {
 }
 
 /// The union of shapes. What lies apart is joined apart, so that a thousand
-/// dashes are a thousand small tasks.
-fn union(all: Vec<Outline>) -> Outline {
+/// dashes are a thousand small tasks. None when it is too crowded.
+fn union(all: Vec<Outline>) -> Option<Outline> {
     let boxes: Vec<Bx> = all.iter().map(box_of).collect();
     let mut rings = Vec::new();
     for group in apart(&boxes, TOUCH) {
-        rings.extend(joined(group.iter().map(|i| all[*i].clone()).collect()).rings);
+        rings.extend(joined(group.iter().map(|i| all[*i].clone()).collect())?.rings);
     }
-    Outline::even_odd(rings)
+    Some(Outline::even_odd(rings))
 }
 
 /// The union of leaves that follow each other along a line: first of a few
 /// neighbours, then of what came out, and so on. The work grows with the
-/// square of how many are laid over each other at once.
-fn joined(mut leaves: Vec<Outline>) -> Outline {
+/// square of how many are laid over each other at once. None when it is too
+/// crowded.
+fn joined(mut leaves: Vec<Outline>) -> Option<Outline> {
     const AT_ONCE: usize = 24;
     loop {
         let last = leaves.len() <= AT_ONCE;
+        if leaves.chunks(AT_ONCE).any(is_crowded) {
+            return None;
+        }
         leaves = leaves.chunks(AT_ONCE).map(|few| {
             region(&[few.to_vec()], |c| c[0], Whose::All).outline()
         }).collect();
         if last {
-            return leaves.pop().unwrap_or_default();
+            return Some(leaves.pop().unwrap_or_default());
         }
     }
+}
+
+/// Whether so many sides of these outlines meet sides of others, by their boxes,
+/// that to join them would take longer than some seconds: dashes much finer than
+/// the line is wide, round many corners.
+fn is_crowded(few: &[Outline]) -> bool {
+    const MOST: usize = 300_000;
+    let mut sides: Vec<(usize, Bx)> = few.iter().enumerate()
+        .flat_map(|(k, o)| o.sides().map(move |s| { let h = s.hull(); (k, Bx(h.0, h.1, h.2, h.3)) })).collect();
+    sides.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+    let mut met = 0;
+    for (i, (k, b)) in sides.iter().enumerate() {
+        met += sides[i + 1..].iter().take_while(|(_, o)| o.0 <= b.2).filter(|(n, o)| n != k && b.meets(o)).count();
+        if met > MOST {
+            return true;
+        }
+    }
+    false
 }
 
 /// The numbers of the boxes, in heaps that do not meet each other, each in its

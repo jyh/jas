@@ -240,6 +240,13 @@ VERB_TABLE = {
         "journals": "always", "op": "duplicate_symbol",
         "evidence": ["effects.rs `\"doc.duplicate_symbol\" =>`", "op_apply.rs `\"duplicate_symbol\" =>`"],
     },
+    "doc.outline_stroke": {
+        # Outline Stroke: one op over the selection, the brush libraries in it
+        # when something selected is painted with a brush
+        # (Controller::outline_stroke_op), through op_apply.
+        "journals": "always", "op": "outline_stroke",
+        "evidence": ["effects.rs `\"doc.outline_stroke\" =>`", "op_apply.rs `\"outline_stroke\" =>`"],
+    },
     "doc.detach_instances": {
         # Detach Instance: `detach` of each selected instance, and its id given
         # back with `assign_id` (symbols_host::detach_instances_ops).

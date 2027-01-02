@@ -73,6 +73,8 @@ menubar:
       - separator
       - { id: menu_simplify,    label: "Simpli&fy",    action: simplify,
           enabled_when: "active_document.has_selection" }
+      - { id: menu_outline_stroke, label: "&Outline Stroke", action: outline_stroke,
+          enabled_when: "active_document.selection_has_stroke_to_outline" }
       - separator
       - { id: menu_make_instance, label: "&Make Instance", action: make_instance,
           enabled_when: "active_document.selection_count == 1" }

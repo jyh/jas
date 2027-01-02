@@ -304,6 +304,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `symbols` | the masters in the order of the document: `id`, `name` (or `Symbol N`, N its place from 1), `usage_count` |
 | `redefinable_symbols` | the ids of the masters that Redefine Symbol can give the selected element to (PANELS.md, *The Symbols panel*), in the order of the document; empty unless exactly one element that is no layer is selected whole |
 | `selected_instances` | how many wholly selected elements are references that show something |
+| `selection_has_stroke_to_outline` | whether Outline Stroke has something to do: a stroke is drawn on something selected, at any depth and through instances too, that is no text and not locked |
 | `symbol_usage` | from a master's id to the number of its instances; an object without members if there are none |
 | `selected_concept` | when exactly one concept instance is selected: `concept_id`, `name`, `params` (`name`, `value`, and `min`, `max` where declared), `operations` (`id`, `label`, `description`), `violations` (`id`, `message`); else null |
 | `artboards` | in their order: `id`, `name`, `number` from 1, `x`, `y`, `width`, `height`, `fill`, the three marks, `video_ruler_pixel_aspect_ratio` |

@@ -420,6 +420,18 @@
         }
       ]
     },
+    "outline_stroke": {
+      "description": "Object > Outline Stroke: the stroke of every selected element, and of everything in a selected group, becomes a shape of its own, filled with the stroke's colour or gradient. What has a fill too becomes a group of the two. Texts and locked elements stay as they are. One undo step. See specification/STROKES.md, Outline Stroke.\n",
+      "category": "object",
+      "tier": 3,
+      "enabled_when": "active_document.selection_has_stroke_to_outline",
+      "effects": [
+        "snapshot",
+        {
+          "doc.outline_stroke": {}
+        }
+      ]
+    },
     "zoom_in": {
       "description": "Zoom the canvas in by preferences.viewport.zoom_step (e.g. 100% -> 120%). When invoked from the keyboard or menu with no anchor params, the zoom centers on the viewport center. The Zoom tool's click and wheel handlers pass cursor coordinates so the zoom centers on the cursor instead. The zoom level is reflected in active_document.zoom_level and clamped to [preferences.viewport.min_zoom, preferences.viewport.max_zoom].\n",
       "category": "view",
@@ -10565,6 +10577,12 @@
           "action": "simplify",
           "enabled_when": "active_document.has_selection"
         },
+        {
+          "id": "menu_outline_stroke",
+          "label": "&Outline Stroke",
+          "action": "outline_stroke",
+          "enabled_when": "active_document.selection_has_stroke_to_outline"
+        },
         "separator",
         {
           "id": "menu_make_instance",
@@ -10920,6 +10938,7 @@
         "symbol_usage": {},
         "redefinable_symbols": [],
         "selected_instances": 0,
+        "selection_has_stroke_to_outline": false,
         "document_setup": {},
         "print_preferences": {},
         "artboards_count": 0,
@@ -11071,6 +11090,10 @@
         "redefinable_symbols": {
           "type": "list",
           "description": "The ids of the masters that Redefine Symbol can give the selected canvas element to, in the order of the document: every master that the element shows neither whole nor in part, directly or through other instances. Empty unless exactly one element, wholly selected and no layer, is the canvas selection.\n"
+        },
+        "selection_has_stroke_to_outline": {
+          "type": "bool",
+          "description": "Whether a stroke is drawn on something in the canvas selection that Outline Stroke can make a shape of: on a selected element or in a selected group, at any depth, on what an instance shows too; not on a text, and not on what is locked.\n"
         },
         "selected_instances": {
           "type": "int",

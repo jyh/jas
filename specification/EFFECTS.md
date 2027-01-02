@@ -231,6 +231,7 @@ In every case a file `<id>.json`, the library as indented JSON, is handed to the
 | `doc.preview.capture`, `doc.preview.restore`, `doc.preview.clear` | keep the document as it is now, put it back, forget it. Without a kept document, putting back does nothing |
 | `doc.paragraph_dialog.preview` | show what OK in the dialog it names, `paragraph_justification` or `paragraph_hyphenation`, would write, without an undo step |
 | `align_…`, `distribute_…`, `reset_align_panel` | see ALIGN.md |
+| `doc.outline_stroke: {}` | Outline Stroke on the selection (STROKES.md): the operation `outline_stroke`, with the brush libraries in it when something selected is painted by a brush. Nothing when there is no stroke to outline |
 | `boolean_…`, `repeat_boolean_operation`, `reset_boolean_panel`, `make_compound_shape`, `release_compound_shape`, `expand_compound_shape`, `release_transform` | see BOOLEAN.md and LIVE.md; the value beside them (`true`) means nothing |
 | `reset_character_panel`, `reset_paragraph_panel`, `toggle_paragraph_field: field` | see TEXT_PANELS.md |
 

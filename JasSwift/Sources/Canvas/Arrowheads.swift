@@ -116,6 +116,24 @@ func arrowSetbacks(_ stroke: Stroke) -> (start: Double, end: Double) {
     return (back(stroke.startArrow.name, stroke.startArrowScale), back(stroke.endArrow.name, stroke.endArrowScale))
 }
 
+/// The arrowheads of `stroke` on the path `cmds`, in its coordinates, each with
+/// whether it is filled with the stroke's colour; else it is white, with a line
+/// around it. Rust's `arrowheads::heads`.
+func arrowheadPaths(_ cmds: [PathCommand], _ stroke: Stroke) -> [(path: [PathCommand], filled: Bool)] {
+    let ends = cmds.compactMap(\.endpoint)
+    guard let start = ends.first, let end = ends.last else { return [] }
+    let back = arrowSetbacks(stroke)
+    let (startAngle, endAngle) = ArrowTrim.headAngles(cmds, startSetback: back.start, endSetback: back.end)
+    return [(stroke.startArrow.name, stroke.startArrowScale, start, startAngle),
+            (stroke.endArrow.name, stroke.endArrowScale, end, endAngle)].compactMap { name, pct, at, angle in
+        guard let (shape, scale, past) = atEnd(stroke, name, pct) else { return nil }
+        let (s, c) = (sin(angle), cos(angle))
+        let placed = Transform(a: c * scale, b: s * scale, c: -s * scale, d: c * scale,
+                               e: at.0 + c * past * scale, f: at.1 + s * past * scale)
+        return (mapPathCommands(shape.cmds, placed), shape.style == .filled)
+    }
+}
+
 /// Collect significant points from path commands for tangent computation.
 func collectPoints(_ cmds: [PathCommand]) -> [(Double, Double)] {
     var pts: [(Double, Double)] = []

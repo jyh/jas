@@ -229,6 +229,11 @@
         "number"
       ]
     },
+    "outline_stroke": {
+      "brushes": [
+        "object"
+      ]
+    },
     "paste": {
       "offset": [
         "number"
@@ -681,6 +686,9 @@
     "move_selection": {
       "dx": "witnessed",
       "dy": "witnessed"
+    },
+    "outline_stroke": {
+      "brushes": "witnessed"
     },
     "paste": {
       "offset": "witnessed",

@@ -49,6 +49,7 @@
     "move_by_ids": "edit",
     "move_elements": "edit",
     "move_selection": "edit",
+    "outline_stroke": "edit",
     "paste": "edit",
     "place_concept_instance": "edit",
     "place_instance": "edit",

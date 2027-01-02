@@ -7,6 +7,7 @@ pub mod locked;
 pub mod one_step;
 pub mod order;
 pub mod others;
+pub mod outline;
 pub mod place;
 pub mod saving;
 pub mod there_and_back;
@@ -31,6 +32,7 @@ pub const LAWS: &[(&str, &str)] = &[
     ("order", "The drawing is whole: no id twice, the selection and the active layer exist."),
     ("ways", "The menu's action does what the operation does."),
     ("boolean", "A boolean operation keeps the area it should, its curves, its anchors and the colours."),
+    ("outline", "Outline Stroke leaves no stroke that it would outline."),
     ("no crash", "Nothing stops the program."),
 ];
 

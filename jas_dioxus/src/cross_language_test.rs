@@ -2760,6 +2760,92 @@ pub(crate) mod tests {
         assert_eq!(String::from_utf8_lossy(&said).trim(), "Skia, its own bold");
     }
 
+    /// Outline Stroke (STROKES.md): with every stroke a shape of its own a drawing
+    /// looks as it did, over `paint/outline_stroke.json` and the drawings of
+    /// `paint/strokes.json`, read from the page as a PDF reader draws it. The Mac's
+    /// reader is `Tests/Canvas/OutlineStrokeTests.swift`.
+    #[test]
+    fn an_outlined_stroke_looks_as_the_stroke() {
+        use crate::geometry::outline_stroke::{has_stroke, outlined};
+        use crate::painter::corpus::apart;
+        let own: serde_json::Value = serde_json::from_str(&read_fixture("paint/outline_stroke.json")).unwrap();
+        let strokes: serde_json::Value = serde_json::from_str(&read_fixture("paint/strokes.json")).unwrap();
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(strokes["brushes"].clone());
+        let cases: Vec<_> = own["cases"].as_array().unwrap().iter().chain(strokes["cases"].as_array().unwrap()).collect();
+        assert!(cases.len() >= 124, "the corpus shrank");
+        let mut wrong = vec![];
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let doc = crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{}</g></svg>",
+                c["defs"].as_str().unwrap_or_default(), c["drawn"].as_str().unwrap()));
+            let resolver = crate::document::id_index::DocResolver::new(&doc);
+            let Some(new) = outlined(doc.get_element(&vec![0, 0]).unwrap(), &resolver) else {
+                // Nothing of a stroke is seen in these.
+                if !name.ends_with("without_a_stroke") && !name.ends_with("with_butt_caps") { wrong.push(format!("{name}: not outlined")) }
+                continue
+            };
+            if has_stroke(&new, &resolver) { wrong.push(format!("{name}: a stroke is left")) }
+            // The reader moves a line of a point or less to whole pixels, and does not
+            // join the last dash of a closed line to its first as the browser does.
+            if name.contains("bristle") || name.contains("hollow_arrow") || name.starts_with("dashes_round_a_box") { continue }
+            let after = doc.replace_element(&vec![0, 0], new);
+            let (Some((width, a)), Some((_, b))) = (printed_page(&doc), printed_page(&after)) else { return };
+            let inked = a.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
+            let off = apart(width, 3, &a, &b);
+            if inked < 50 || off > 2 { wrong.push(format!("{name}: {off} pixels differ of {inked} inked")) }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// `active_document.selection_has_stroke_to_outline`, by
+    /// `algorithms/has_stroke_to_outline.json`, and that the command does
+    /// something exactly where it says so.
+    #[test]
+    fn has_stroke_to_outline_says_where_the_command_works() {
+        use crate::document::{controller::Controller, document::ElementSelection};
+        let data: serde_json::Value = serde_json::from_str(&read_fixture("algorithms/has_stroke_to_outline.json")).unwrap();
+        for c in data["cases"].as_array().unwrap() {
+            let mut doc = svg_to_document(&read_fixture(&format!("svg/{}", data["svg"].as_str().unwrap())));
+            doc.selection = c["selection"].as_array().unwrap().iter()
+                .map(|p| ElementSelection::all(serde_json::from_value(p.clone()).unwrap())).collect();
+            assert_eq!(Controller::has_stroke_to_outline(&doc), c["has"], "{c}");
+            let mut model = Model::new(doc.clone(), None);
+            Controller::outline_stroke(&mut model, serde_json::Value::Null);
+            assert_eq!(document_to_test_json(model.document()) != document_to_test_json(&doc), c["has"], "{c}: done");
+        }
+    }
+
+    /// Outline Stroke joins 5 000 dashes or stamps and leaves a stroke of more as it is.
+    /// The Mac's twin is `aStrokeOfTooManyPiecesIsLeft`.
+    #[test]
+    fn a_stroke_of_too_many_pieces_is_left() {
+        let strokes: serde_json::Value = serde_json::from_str(&read_fixture("paint/strokes.json")).unwrap();
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(strokes["brushes"].clone());
+        for (wears, long, done) in [
+            ("stroke-dasharray=\"3 1\"", 4900, true), ("stroke-dasharray=\"3 1\"", 5100, false),
+            ("stroke-dasharray=\"3 1 1 3\"", 4900, true), ("stroke-dasharray=\"3 1 1 3\"", 5100, false),
+            ("stroke-dasharray=\"3 1\" data-jas-dash-align-anchors=\"true\"", 5100, false),
+        ] {
+            let doc = crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\"><path d=\"M0,0 L{},0\" fill=\"none\" stroke=\"#ff0000\" {wears}/></svg>", 4 * long));
+            let resolver = crate::document::id_index::DocResolver::new(&doc);
+            let new = crate::geometry::outline_stroke::outlined(doc.get_element(&vec![0, 0]).unwrap(), &resolver);
+            assert_eq!(new.is_some(), done, "{wears} along {long}");
+        }
+        // Dashes a fiftieth as long as the line is wide, on a ring of 120 corners.
+        let ring: String = (0..120).map(|i| {
+            let a = i as f64 * std::f64::consts::PI / 60.0;
+            format!("{}{:.2},{:.2} ", if i == 0 { "M" } else { "L" }, 20.0 + 12.0 * a.cos(), 20.0 + 12.0 * a.sin())
+        }).collect();
+        for (dash, done) in [("", true), ("stroke-dasharray=\"8 1 1 7 6\" data-jas-dash-align-anchors=\"true\"", false)] {
+            let doc = crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"{ring}Z\" fill=\"none\" stroke=\"#ff0000\" stroke-width=\"96\" {dash}/></svg>"));
+            let resolver = crate::document::id_index::DocResolver::new(&doc);
+            assert_eq!(crate::geometry::outline_stroke::outlined(doc.get_element(&vec![0, 0]).unwrap(), &resolver).is_some(), done, "{dash}");
+        }
+    }
+
     /// THE PRINTED PAGE IS THE DRAWING (PRINT.md, What is printed): the corpora
     /// the canvases are held to, read from the page as a PDF reader draws it. Each
     /// case beside its twin, and the colours a blend or a fade gives. The Mac's
@@ -3944,6 +4030,7 @@ pub(crate) mod tests {
         "new_symbol.json",
         "place_instance.json",
         "symbols_panel_actions.json",
+        "outline_stroke_actions.json",
         "place_concept_instance.json",
         // set_concept_param, held to place_concept_instance's golden.
         "concept_param_actions.json",
@@ -6656,6 +6743,12 @@ pub(crate) mod tests {
     #[test]
     fn operation_symbols_ops() {
         run_operation_fixture("operations/symbols_ops.json");
+    }
+
+    /// Outline Stroke (STROKES.md): what each kind of element becomes.
+    #[test]
+    fn operation_outline_stroke_ops() {
+        run_operation_fixture("operations/outline_stroke_ops.json");
     }
 
     /// Boolean grouping (OP_LOG.md §10 item 3): boolean_union + post-op simplify

@@ -1,0 +1,81 @@
+[
+  {
+    "name": "outline_stroke_of_everything",
+    "_doc": "STROKES.md, Outline Stroke: a fill and a stroke make a group that has the id, the name and the opacity; a stroke alone one shape in its place; the gradient keeps its place; the brush is the one the op brings; the group's line and the instance's original are done in their own coordinates; the text and the locked box stay as they are.",
+    "setup_svg": "outline_stroke.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 480,
+        "height": 480,
+        "extend": false
+      },
+      {
+        "op": "outline_stroke",
+        "brushes": {
+          "t": {
+            "brushes": [
+              {
+                "slug": "fat",
+                "type": "calligraphic",
+                "angle": 0,
+                "roundness": 100,
+                "size": 12
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "expected_json": "outline_stroke_of_everything.json"
+  },
+  {
+    "name": "outline_stroke_without_the_brush",
+    "_doc": "A brush that the op does not bring is not there: the plain stroke is drawn.",
+    "setup_svg": "outline_stroke.svg",
+    "ops": [
+      {
+        "op": "select_rect",
+        "x": 0,
+        "y": 0,
+        "width": 480,
+        "height": 480,
+        "extend": false
+      },
+      {
+        "op": "outline_stroke"
+      }
+    ],
+    "expected_json": "outline_stroke_without_the_brush.json"
+  },
+  {
+    "name": "outline_stroke_of_an_instance_scaled_without_its_stroke",
+    "_doc": "The scaled copy has the instance's id and none of its original's, and its stroke is as thick as it was.",
+    "setup_svg": "outline_stroke.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          7
+        ]
+      },
+      {
+        "op": "scale_transform",
+        "rx": 90,
+        "ry": 150,
+        "scale_corners": true,
+        "scale_strokes": false,
+        "sx": 2.0,
+        "sy": 1.5,
+        "wrap": true
+      },
+      {
+        "op": "outline_stroke"
+      }
+    ],
+    "expected_json": "outline_stroke_of_an_instance_scaled_without_its_stroke.json"
+  }
+]

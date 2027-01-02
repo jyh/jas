@@ -203,6 +203,7 @@ public func buildActiveDocumentView(
             "symbol_usage": [String: Any](),
             "redefinable_symbols": [String](),
             "selected_instances": 0,
+            "selection_has_stroke_to_outline": false,
             "has_selection": false,
             "selection_count": 0,
             "element_selection": [] as [Any],
@@ -431,6 +432,7 @@ public func buildActiveDocumentView(
         "symbol_usage": symbolUsage(m.document),
         "redefinable_symbols": SymbolsPanel.redefinableSymbols(m.document),
         "selected_instances": SymbolsPanel.selectedInstances(m.document).count,
+        "selection_has_stroke_to_outline": Controller.hasStrokeToOutline(m.document),
         "element_selection": elementSelection,
         // The per-document recent colours, the one writable document list
         // (`runtime_contexts.yaml`), which Color and Swatches both read.

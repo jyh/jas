@@ -3444,6 +3444,13 @@ fn run_doc_effect(
                 let _ = crate::document::op_apply::op_apply(model, &op);
             }
         }
+        // doc.outline_stroke: {}: Object > Outline Stroke, the op
+        // `Controller::outline_stroke_op` builds, under the action's `snapshot`.
+        "doc.outline_stroke" => {
+            if let Some(op) = crate::document::controller::Controller::outline_stroke_op(model.document(), &store.get_data_path("brush_libraries")) {
+                let _ = crate::document::op_apply::op_apply(model, &op);
+            }
+        }
         // doc.apply_concept_operation: { op_id: <expr> }: a Concepts-panel
         // operation button, the op `symbols_host::apply_concept_operation_ops`
         // resolves for the one selected generated instance, under the action's
