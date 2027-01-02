@@ -20,6 +20,26 @@
       "item": "boolean.union_slanted_polygons",
       "golden_sha": "2660a9e12017665e",
       "why": "One corner of the united outline moved by 0.000001 pt, the last digit that is written: the outline is computed another way (specification/BOOLEAN.md)."
+    },
+    {
+      "item": "type.cut_from_the_menu",
+      "golden_sha": "83c60a16cbf502c9",
+      "why": "A new text has the size that the Character panel shows, 12 pt here, and no longer 16 (specification/TYPING.md)."
+    },
+    {
+      "item": "type.hide_then_undo_from_the_menu",
+      "golden_sha": "16ef519d243984e6",
+      "why": "A new text has the size that the Character panel shows, 12 pt here, and no longer 16 (specification/TYPING.md)."
+    },
+    {
+      "item": "type.undo_from_the_menu",
+      "golden_sha": "7b9ea37bb6583c2d",
+      "why": "A new text has the size that the Character panel shows, 12 pt here, and no longer 16 (specification/TYPING.md)."
+    },
+    {
+      "item": "type.undo_while_typing",
+      "golden_sha": "24d4285afb54b31f",
+      "why": "A new text has the size that the Character panel shows, 12 pt here, and no longer 16 (specification/TYPING.md)."
     }
   ]
 }
