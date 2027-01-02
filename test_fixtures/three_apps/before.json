@@ -17,5 +17,7 @@
   "menu_fit": ["menu_zoom_in"],
   "menu_fit_selection": ["menu_zoom_in"],
   "menu_tile": ["menu_toolbar"],
-  "V": ["M"]
+  "V": ["M"],
+  "menu_ws_reset": ["menu_toolbar"],
+  "menu_ws_revert": ["save workspace", "menu_toolbar"]
 }

@@ -23,6 +23,8 @@ fn take(b: JasBytes) -> String {
     String::from_utf8(s).unwrap()
 }
 
+fn rows(b: JasBytes) -> Value { serde_json::from_str(&take(b)).unwrap_or(Value::Null) }
+
 /// The strings of the `case "…":` lines between two marks of a source.
 fn cases<'a>(source: &'a str, from: &str, to: &str) -> Vec<&'a str> {
     let body = source.split_once(from).unwrap_or_else(|| panic!("{from} is gone")).1;
@@ -91,8 +93,21 @@ impl App {
         }
     }
 
+    /// The workspace's Save As, its name typed and Save pressed.
+    fn save_workspace(&mut self) {
+        self.item("menu_ws_save_as");
+        for ev in [json!({"widget": "ws_name_input", "event": "commit", "value": "Mine"}), json!({"widget": "ws_save", "event": "click"})] {
+            let s = ev.to_string();
+            take(unsafe { jas_dialog_event(self.engine, s.as_ptr(), s.len()) });
+        }
+    }
+
+    /// A press on a line of the menu, which takes one that is there and not grey.
     fn item(&mut self, id: &str) {
-        let action = &self.items.iter().find(|(i, _)| i == id).unwrap_or_else(|| panic!("no item {id}")).1;
+        let (lines, now): (Value, Value) = (rows(jas_menu_structure()), rows(unsafe { jas_menu_state(self.engine, "{}".as_ptr(), 2) }));
+        let Some(line) = lines.as_array().unwrap().iter().find(|r| r["id"] == *id) else { return };
+        if !now.as_array().unwrap().iter().any(|r| r["path"] == line["path"] && r["enabled"] == true) { return; }
+        let action = &self.items.iter().find(|(i, _)| i == id).expect("an item of the shared file").1;
         if let Some(run) = self.shell_runs.iter().find(|r| *r == action) { self.handed.push(run.to_string()); return; }
         self.ask(json!({"menu_item": id}));
     }
@@ -144,7 +159,11 @@ fn lacks(ws: &Value) -> Vec<Lack> {
     let mut items = vec![];
     commands(&ws["menubar"], &mut items);
     let mut lacks = vec![];
-    let run = |app: &mut App, entry: &str| if entry.starts_with("menu_") { app.item(entry) } else { app.key(entry) };
+    let run = |app: &mut App, entry: &str| match entry {
+        "save workspace" => app.save_workspace(),
+        _ if entry.starts_with("menu_") => app.item(entry),
+        _ => app.key(entry),
+    };
     let entries = items.iter().map(|(id, _)| ("menu", id.as_str(), id.as_str()))
         .chain(ws["shortcuts"].as_array().unwrap().iter().map(|s| {
             let chord = s["key"].as_str().unwrap();
