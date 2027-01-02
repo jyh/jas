@@ -3712,7 +3712,7 @@ mod tests {
         let ctx = r#"{"state":{"tab_count":1}}"#;
         let enabled = |e: *mut JasEngine, action: &str| {
             let rows: serde_json::Value = serde_json::from_str(&take(unsafe { jas_menu_state(e, ctx.as_ptr(), ctx.len()) })).unwrap();
-            rows.as_array().unwrap().iter().find(|r| r["action"] == action).unwrap_or_else(|| panic!("no {action}"))["enabled"].clone()
+            rows.as_array().unwrap().iter().find(|r| r["action"] == action).unwrap_or_else(|| panic!("no {action}"))["enabled"].as_bool().unwrap()
         };
         let e = jas_engine_new();
         for c in data["cases"].as_array().unwrap() {
@@ -3720,7 +3720,7 @@ mod tests {
             doc.selection = c["selection"].as_array().unwrap().iter()
                 .map(|p| crate::document::document::ElementSelection::all(serde_json::from_value(p.clone()).unwrap())).collect();
             *engine_of(e).model.borrow_mut() = Model::new(doc, None);
-            assert_eq!(enabled(e, "outline_stroke"), c["has"], "{c}");
+            assert_eq!(enabled(e, "outline_stroke"), c["has"].as_bool().unwrap(), "{c}");
         }
         for locked in [false, true] {
             let mut doc = crate::geometry::svg::svg_to_document(svg);
