@@ -74,50 +74,38 @@ impl Default for Keep {
     fn default() -> Keep { Keep { place: Place::Memory(RefCell::default()), config: AppConfig::default() } }
 }
 
-/// A command of the Window menu that the menu itself does (WORKSPACE.md: called
-/// as actions, these do nothing).
-#[derive(Debug, PartialEq)]
-pub(crate) enum MenuRow {
-    /// It ran, and the arrangement is another.
-    Done,
-    /// The row runs this action.
-    Action(&'static str),
-    /// Nothing can be chosen there.
-    Nothing,
-}
-
 impl JasEngine {
-    /// The rows of each submenu that the menu file leaves to the app, by its id.
-    /// A shell draws them as they come and sends the row's number back.
+    /// The rows of each submenu that the menu file leaves to the app, by its id:
+    /// they stand before the lines that the file itself puts there. A shell draws
+    /// them as they come and sends the row's number back.
     pub(crate) fn submenu_rows(&self) -> Value {
         let config = &self.keep.borrow().config;
-        let line = || json!({"kind": "separator"});
-        let item = |label: &str, enabled: bool| json!({"kind": "item", "label": label, "checked": null, "enabled": enabled});
         let mut rows: Vec<Value> = menu_state::workspace_entries(&config.saved_layouts, &config.active_layout)
             .as_array().into_iter().flatten()
             .map(|e| json!({"kind": "item", "label": e["label"], "checked": e["checked"], "enabled": true})).collect();
-        rows.extend([line(), item("Save As…", true), line(), item("Reset to Default", true),
-                     item("Revert to Saved", kept::has_saved_layout(config))]);
+        if !rows.is_empty() { rows.push(json!({"kind": "separator"})); }
         json!({ WORKSPACES: rows })
     }
 
-    /// Row `row` of the submenu `id` was chosen, or with no row the item Tile.
-    pub(crate) fn choose_menu_row(&self, id: &str, row: Option<u64>) -> Option<MenuRow> {
-        if !(id == WORKSPACES && row.is_some() || id == "menu_tile" && row.is_none()) { return None; }
+    /// A line of the Window menu that the menu itself does (WORKSPACE.md: called
+    /// as actions, these do nothing): row `row` of the submenu `id`, or the item
+    /// `id`. `None` for any other; else whether the arrangement is another now.
+    pub(crate) fn choose_menu_row(&self, id: &str, row: Option<u64>) -> Option<bool> {
+        if !matches!((id, row), (WORKSPACES, Some(_)) | ("menu_ws_reset" | "menu_ws_revert" | "menu_tile", None)) { return None; }
         let mut held = self.layout.borrow_mut();
-        let Some(layout) = held.as_mut() else { return Some(MenuRow::Nothing) };
-        let Some(row) = row else { kept::tile(layout); return Some(MenuRow::Done) };
+        let Some(layout) = held.as_mut() else { return Some(false) };
         let Keep { place, config } = &mut *self.keep.borrow_mut();
-        let names = kept::saved_names(config);
-        let done = match (row as usize).checked_sub(names.len()) {
-            None => { kept::switch(place, config, layout, &names[row as usize]); true }
-            Some(1) => return Some(MenuRow::Action("save_workspace_as")),
-            Some(3) => { kept::reset(place, config, layout); true }
-            Some(4) => kept::revert(place, config, layout),
-            _ => false,
+        let done = match (id, row) {
+            ("menu_tile", _) => { kept::tile(layout); true }
+            ("menu_ws_reset", _) => { kept::reset(place, config, layout); true }
+            ("menu_ws_revert", _) => kept::revert(place, config, layout),
+            (_, row) => match row.and_then(|r| kept::saved_names(config).into_iter().nth(r as usize)) {
+                Some(name) => { kept::switch(place, config, layout, &name); true }
+                None => false,
+            },
         };
         layout.ensure_pane_layout(crate::ffi::ENGINE_PANE_VIEWPORT.0, crate::ffi::ENGINE_PANE_VIEWPORT.1);
-        Some(if done { MenuRow::Done } else { MenuRow::Nothing })
+        Some(done)
     }
 
     /// The dialog's Save (`save_layout`): the arrangement under `name`.
@@ -234,7 +222,8 @@ pub unsafe extern "C" fn jas_keep_documents(e: *mut JasEngine) {
     if let Some(engine) = unsafe { e.as_ref() } { engine.keep_documents(); }
 }
 
-/// **The rows of the submenus** that the menu structure marks `dynamic`:
+/// **The rows of the submenus** that the menu structure marks `dynamic`, which
+/// stand before the lines the structure itself gives them:
 /// `{"<submenu id>": [{"kind": "item", "label", "checked", "enabled"} |
 /// {"kind": "separator"}]}`. A chosen row goes back as `{"menu_item": "<submenu
 /// id>", "row": <its number, from 0, separators counted>}` by
@@ -289,18 +278,17 @@ mod tests {
             let req = req.to_string();
             json_of(&take(unsafe { jas_dispatch_action(self.0, req.as_ptr(), req.len()) }))
         }
+        fn item(&self, id: &str) -> Value { self.act(json!({"menu_item": id})) }
         fn choose(&self, label: &str) -> Value {
             let rows = json_of(&take(unsafe { jas_menu_rows(self.0) }));
             let at = rows[WORKSPACES].as_array().unwrap().iter().position(|r| r["label"] == label).expect(label);
             self.act(json!({"menu_item": WORKSPACES, "row": at}))
         }
-        /// The Workspace submenu, a check mark as `*`, a greyed row in brackets.
+        /// The rows of the Workspace submenu, a check mark as `*`.
         fn rows(&self) -> Vec<String> {
             json_of(&take(unsafe { jas_menu_rows(self.0) }))[WORKSPACES].as_array().unwrap().iter().map(|r| {
                 if r["kind"] == "separator" { return "-".into(); }
-                let label = r["label"].as_str().unwrap();
-                let label = if r["checked"] == true { format!("*{label}") } else { label.to_string() };
-                if r["enabled"] == true { label } else { format!("({label})") }
+                format!("{}{}", if r["checked"] == true { "*" } else { "" }, r["label"].as_str().unwrap())
             }).collect()
         }
         fn checked(&self, id: &str) -> Value {
@@ -311,7 +299,7 @@ mod tests {
         }
         fn layout(&self) -> Value { json_of(&take(unsafe { jas_layout_state(self.0) })) }
         fn save_as(&self, name: &str) -> Value {
-            assert_eq!(self.choose("Save As…")["dialog"], "workspace_save_as");
+            assert_eq!(self.item("menu_ws_save_as")["dialog"], "workspace_save_as");
             let plan = json_of(&take(unsafe { jas_dialog_plan(self.0, 1600, 900) }))["plan"].clone();
             assert!(plan.is_object(), "the dialog is drawn");
             for ev in [json!({"widget": "ws_name_input", "event": "commit", "value": name}), Value::Null] {
@@ -341,8 +329,7 @@ mod tests {
         let dir = Dir::new("layout");
         {
             let e = E::start(&dir);
-            assert_eq!(e.rows(), ["-", "Save As…", "-", "Reset to Default", "Revert to Saved"][..].iter()
-                .map(|s| s.to_string()).fold(vec!["*Default".to_string()], |mut v, s| { v.push(s); v }));
+            assert_eq!(e.rows(), ["*Default", "-"]);
             assert_eq!((e.checked("menu_color"), e.checked("menu_concepts")), (true.into(), false.into()));
             e.act(json!({"menu_item": "menu_concepts"}));
             assert_eq!(e.checked("menu_concepts"), true, "the check mark follows the panel");
@@ -354,17 +341,17 @@ mod tests {
         let e = E::start(&dir);
         assert_eq!((e.checked("menu_concepts"), e.checked("menu_color")), (true.into(), false.into()), "as it was left");
         assert_eq!(e.rows()[..2], ["Default", "*Söße/1."]);
-        let back = e.choose("Revert to Saved");
+        let back = e.item("menu_ws_revert");
         assert_eq!(back["layout"], e.layout(), "the reply carries the arrangement to draw");
         assert_eq!(e.checked("menu_color"), true);
         e.choose("Default");
         assert_eq!(e.checked("menu_concepts"), false);
         e.choose("Söße/1.");
         assert_eq!(e.checked("menu_concepts"), true);
-        e.choose("Reset to Default");
+        e.item("menu_ws_reset");
         assert_eq!(e.checked("menu_concepts"), false);
-        assert_eq!(e.rows(), ["Default", "Söße/1.", "-", "Save As…", "-", "Reset to Default", "(Revert to Saved)"]);
-        assert_eq!(e.choose("Revert to Saved"), Value::Null, "and then it does nothing");
+        assert_eq!(e.rows(), ["Default", "Söße/1.", "-"], "no name is checked");
+        assert_eq!(e.item("menu_ws_revert"), Value::Null, "nothing to return to");
     }
 
     /// Names that Windows would take for one, or for none at all, are apart.

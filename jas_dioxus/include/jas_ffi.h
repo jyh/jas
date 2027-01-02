@@ -1553,7 +1553,8 @@ uint8_t jas_keep_in(struct JasEngine *e, const uint8_t *dir, uintptr_t len);
 void jas_keep_documents(struct JasEngine *e);
 
 /**
- * **The rows of the submenus** that the menu structure marks `dynamic`:
+ * **The rows of the submenus** that the menu structure marks `dynamic`, which
+ * stand before the lines the structure itself gives them:
  * `{"<submenu id>": [{"kind": "item", "label", "checked", "enabled"} |
  * {"kind": "separator"}]}`. A chosen row goes back as `{"menu_item": "<submenu
  * id>", "row": <its number, from 0, separators counted>}` by

@@ -3600,8 +3600,8 @@ public sealed partial class MainWindow : Window
                     var (subText, subKey) = MenuWire.Label(label);
                     var node_sub = new MenuFlyoutSubItem { Text = subText, AccessKey = subKey };
                     AddTo(top, sub, node_sub);
-                    // The rows that change are the engine's. One that it gives no
-                    // rows yet cannot be opened.
+                    // The rows that change are the engine's, before the lines of
+                    // the menu file. One that it gives no rows yet cannot be opened.
                     if (node.TryGetProperty("dynamic", out var dyn) && dyn.ValueKind == System.Text.Json.JsonValueKind.True)
                     {
                         var subId = Str(node, "id") ?? "";

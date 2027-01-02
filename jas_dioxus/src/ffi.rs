@@ -2359,27 +2359,18 @@ unsafe fn jas_dispatch_action_inner(
             return JasBytes::empty();
         }
     }
-    // `{"menu_item": <id>, "row": <n>}`: a row of a menubar's submenu, and Tile:
-    // what the Window menu does by itself ([`JasEngine::choose_menu_row`]).
-    if let (None, Some(id)) = (panel, req.get("menu_item").and_then(serde_json::Value::as_str)) {
-        use crate::ffi_keep::MenuRow;
-        match engine.choose_menu_row(id, req.get("row").and_then(serde_json::Value::as_u64)) {
-            None => {}
-            Some(MenuRow::Action(action)) => {
-                let req = serde_json::json!({"action": action}).to_string();
-                return unsafe { jas_dispatch_action_inner(e, req.as_ptr(), req.len()) };
-            }
-            Some(MenuRow::Nothing) => {
-                set_panel_event_error(engine, "UnknownMenuItem", &format!("{id}.row[{}]", req["row"]));
-                return JasBytes::empty();
-            }
-            Some(MenuRow::Done) => {
-                *engine.last_error.borrow_mut() = None;
-                let layout = engine.layout.borrow().as_ref().map(crate::layout_seed::shell_state);
-                let reply = act_reply(engine, &serde_json::json!([]), false, Named { layout, ..Named::default() });
-                return JasBytes::from_string(reply.to_string());
-            }
+    // What the Window menu does by itself ([`JasEngine::choose_menu_row`]): a row
+    // of a submenu, `{"menu_item": <submenu id>, "row": <n>}`, and a few items.
+    if let (None, Some(id)) = (panel, req.get("menu_item").and_then(serde_json::Value::as_str))
+        && let Some(done) = engine.choose_menu_row(id, req.get("row").and_then(serde_json::Value::as_u64)) {
+        if !done {
+            set_panel_event_error(engine, "UnknownMenuItem", &format!("{id}.row[{}]", req["row"]));
+            return JasBytes::empty();
         }
+        *engine.last_error.borrow_mut() = None;
+        let layout = engine.layout.borrow().as_ref().map(crate::layout_seed::shell_state);
+        let reply = act_reply(engine, &serde_json::json!([]), false, Named { layout, ..Named::default() });
+        return JasBytes::from_string(reply.to_string());
     }
     let panel_menu = panel.map(|pid| ws.panel_menu(pid));
     // `{"menu_item": <id>}`: the item's own action and params, from the menubar.
