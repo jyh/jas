@@ -187,10 +187,10 @@ mod tests {
     use crate::ffi_pointer::{jas_pointer_event, KIND_MOVE, KIND_PRESS, KIND_RELEASE, MOD_DRAGGING};
     use serde_json::Value;
 
-    struct E(*mut JasEngine, #[allow(dead_code)] crate::ffi_instr::test_lock::CountersGuard);
+    struct E(*mut JasEngine);
     impl Drop for E { fn drop(&mut self) { unsafe { jas_engine_free(self.0) } } }
     impl E {
-        fn new() -> E { let g = crate::ffi_instr::test_lock::lock(); E(jas_engine_new(), g) }
+        fn new() -> E { E(jas_engine_new()) }
         fn engine(&self) -> &JasEngine { unsafe { self.0.as_ref() }.unwrap() }
         fn act(&self, req: &str) -> Value {
             let b = unsafe { jas_dispatch_action(self.0, req.as_ptr(), req.len()) };
@@ -214,6 +214,7 @@ mod tests {
 
     #[test]
     fn space_lends_the_hand_and_the_tool_comes_back() {
+        let _counters = crate::ffi_instr::test_lock::lock();
         let e = E::new();
         e.press_key("m");
         assert_eq!(e.tool(), "rect");
@@ -243,6 +244,7 @@ mod tests {
 
     #[test]
     fn z_lends_the_zoom_tool_when_the_pointer_is_pressed_and_else_takes_it() {
+        let _counters = crate::ffi_instr::test_lock::lock();
         let e = E::new();
         e.press_key("m");
         e.press_key("z");
@@ -271,6 +273,7 @@ mod tests {
     /// a square at once, and again the one that was drawn.
     #[test]
     fn a_modifier_counts_in_a_drag_while_the_pointer_rests() {
+        let _counters = crate::ffi_instr::test_lock::lock();
         let drawn = |shift_up_again: bool| {
             let e = E::new();
             e.press_key("m");
@@ -292,6 +295,7 @@ mod tests {
 
     #[test]
     fn the_wheel_moves_the_view_and_with_alt_zooms_about_the_pointer() {
+        let _counters = crate::ffi_instr::test_lock::lock();
         let e = E::new();
         unsafe { crate::ffi_pointer::jas_set_dpi_scale(e.0, 2.0) };
         let (x, y, z) = e.view();
@@ -317,6 +321,7 @@ mod tests {
     /// engine ran from the toolbar's buttons and not from the keys.
     #[test]
     fn the_keys_of_fill_and_stroke_run_their_actions() {
+        let _counters = crate::ffi_instr::test_lock::lock();
         let e = E::new();
         let top = || e.engine().with_store_mut(|s| s.get("fill_on_top").clone());
         let colours = || e.engine().with_model(|m| (m.default_fill.is_some(), m.default_stroke.is_some()));
@@ -338,6 +343,7 @@ mod tests {
     /// own tool back, and the Hand is left with none of them.
     #[test]
     fn a_lent_tool_stays_with_its_document() {
+        let _counters = crate::ffi_instr::test_lock::lock();
         let e = E::new();
         e.press_key("m");
         e.held("Space", true, 0);

@@ -235,6 +235,7 @@ TEST_ONLY = {
     "painter/element_render/tests.rs": "test module",
     "bin/algorithm_roundtrip.rs": "corpus-driving harness, not the app",
     "workspace/test_hook.rs": "assertion in `mod tests`",
+    "ffi_hands.rs": "the boxes two drags are compared by, in `mod tests`",
 }
 
 
