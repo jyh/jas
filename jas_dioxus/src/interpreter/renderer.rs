@@ -7709,64 +7709,7 @@ fn render_radio_group(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> 
     }
 }
 
-/// Does a NULL from this colour bind mean "explicitly no paint", or "no
-/// such entry"?
-///
-/// The value cannot tell them apart, and they must render differently:
-/// `state.fill_color` is null because the user set the attribute to None
-/// (draw the red-diagonal indicator), while `active_document.recent_colors.3` is null
-/// because that slot has never been filled (draw a hollow placeholder). So
-/// decide from the bind's own DECLARATION instead: a global `state.<key>`
-/// read whose `workspace/state.yaml` schema entry is a NULLABLE COLOUR
-/// carries the "none" meaning; every other bind keeps the placeholder.
-///
-/// Before CPTRIAGE the distinction rode on an empty-string sentinel that
-/// only one of the two producers emitted, which is how the Color panel's
-/// None controls came to change state and paint nothing.
-fn null_color_means_none(bind_expr: &str) -> bool {
-    let key = bind_expr.strip_prefix("state.").unwrap_or(bind_expr);
-    super::schema::get_entry(key).is_some_and(|e| {
-        e.nullable && matches!(e.field_type, super::schema::FieldType::Color)
-    })
-}
-
-/// The colour a swatch's `bind.color` resolves to, and whether "no colour"
-/// means an EXPLICIT none.
-///
-/// Returns `(colour, explicit_none)`. `explicit_none = true` is the
-/// "intentionally no paint" case — the red-diagonal indicator — as distinct
-/// from "missing bind / unset slot", which also has no colour but renders as a
-/// hollow PLACEHOLDER. Two producers encode the intentional case: an empty
-/// string (a dialog's hex field cleared), and a NULL from a bind that declares
-/// a nullable state colour (`null_color_means_none`).
-///
-/// Bare hex strings without a leading '#' (recent_colors stores them that way)
-/// get one prepended. `"#dialog.hex"` means `"#" + eval("dialog.hex")`.
-///
-/// Pulled out of `render_color_swatch` so the decision is reachable without a
-/// DOM: `color_panel_content` is Path-B-excluded, so no widget_tree golden sees
-/// this widget, and the render half of the COLORTIERS work was pinned by
-/// NOTHING — reverting the whole `explicit_none` plumbing left every test, every
-/// golden and every gui_drive check green. Mirrored in JasSwift by
-/// `swatchColorBind`.
-pub(crate) fn swatch_color_bind(
-    el: &serde_json::Value,
-    ctx: &serde_json::Value,
-) -> (String, bool) {
-    let Some(bind_color) = el.get("bind").and_then(|b| b.get("color")).and_then(|v| v.as_str())
-    else { return (String::new(), false) };
-    // Handle "#expr" pattern: "#dialog.hex" means "#" + eval("dialog.hex")
-    let hash_prefixed = bind_color.starts_with('#') && bind_color.contains('.');
-    let inner = if hash_prefixed { &bind_color[1..] } else { bind_color };
-    match expr::eval(inner, ctx) {
-        Value::Color(c) => (c, false),
-        Value::Str(s) if s.starts_with('#') && !hash_prefixed => (s, false),
-        Value::Str(s) if !s.is_empty() => (format!("#{s}"), false),
-        Value::Str(_) => (String::new(), true),
-        Value::Null => (String::new(), null_color_means_none(inner)),
-        _ => (String::new(), false),
-    }
-}
+pub(crate) use super::tile_selection::swatch_color_bind;
 
 /// The colour a swatch PAINTS, given `swatch_color_bind`'s answer.
 ///
@@ -8079,6 +8022,18 @@ fn slider_point(x: f64, y: f64, left: f64, top: f64, width: f64) -> (f64, f64) {
 /// above it is where the midpoint diamonds sit and take a press.
 const SLIDER_BAR_TOP_PX: f64 = 14.0;
 
+/// The top edge of the stops' circles, in pixels from the widget's top, and how
+/// wide a circle is.
+const SLIDER_STOP_TOP_PX: f64 = 30.0;
+const SLIDER_STOP_PX: f64 = 14.0;
+
+/// The stop whose circle is at widget-local `(x, y)`, given the stops' locations
+/// in per cent; where two overlap the one drawn last, which is the one seen.
+fn slider_stop_at(x: f64, y: f64, width: f64, places: &[f64]) -> Option<usize> {
+    if width <= 0.0 || !(SLIDER_STOP_TOP_PX..=SLIDER_STOP_TOP_PX + SLIDER_STOP_PX).contains(&y) { return None; }
+    places.iter().rposition(|p| (x - width * p / 100.0).abs() <= SLIDER_STOP_PX / 2.0)
+}
+
 /// A midpoint diamond's press target, in pixels across: a stop marker's
 /// width. The diamond is drawn 10 px rotated, and GRADIENT.md lets its target
 /// be larger than its drawing.
@@ -8295,6 +8250,7 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
     };
 
     let mut stop_markers: Vec<Element> = Vec::new();
+    let mut stop_dblclicks: Vec<(f64, Option<EventHandler<Event<MouseData>>>)> = Vec::new();
     for (i, s) in stops_arr.iter().enumerate() {
         let loc = s.get("location").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let color = s.get("color").and_then(|v| v.as_str()).unwrap_or("#000000").to_string();
@@ -8303,23 +8259,19 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
         // Row 198: a double click on a stop selects it (`double_press`) and runs
         // the slider's declared double_click behaviors with event.value this
         // stop's colour (WIDGET_EVENTS.md §The stops kind), by the generic
-        // handler every other widget's double_click uses.
+        // handler every other widget's double_click uses. The slider hears it:
+        // it has captured the pointer since the press, and the browser gives
+        // the clicks of a captured pointer to whoever holds it, never the stop.
         let mut stop_ctx = ctx.clone();
         if let Some(m) = stop_ctx.as_object_mut() {
             m.insert("event".into(), serde_json::json!({"value": color.clone()}));
         }
-        let on_stop_dblclick = build_dblclick_handler(el, &stop_ctx, rctx);
-        let app_d = app.clone();
+        stop_dblclicks.push((loc, build_dblclick_handler(el, &stop_ctx, rctx)));
         stop_markers.push(rsx! {
             div {
                 class: "jas-gradient-stop{sel_class}",
                 "data-role": "stop",
                 "data-stop-index": "{i}",
-                ondoubleclick: move |evt: Event<MouseData>| {
-                    evt.stop_propagation();
-                    let _ = app_d.borrow_mut().gradient_slider_gesture("double_press", &serde_json::json!({"index": i}));
-                    if let Some(ref h) = on_stop_dblclick { h.call(evt); }
-                },
                 onpointerdown: move |evt: Event<PointerData>| {
                     evt.stop_propagation();
                     capture_pointer_on(&dom_s, evt.data().pointer_id());
@@ -8332,6 +8284,17 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
             }
         });
     }
+
+    let (app_dbl, dom_dbl) = (app.clone(), id.clone());
+    let on_dblclick = move |evt: Event<MouseData>| {
+        let c = evt.data().client_coordinates();
+        let (left, top, width) = slider_box(&dom_dbl);
+        let places: Vec<f64> = stop_dblclicks.iter().map(|(loc, _)| *loc).collect();
+        let Some(i) = slider_stop_at(c.x - left, c.y - top, width, &places) else { return };
+        evt.stop_propagation();
+        let _ = app_dbl.borrow_mut().gradient_slider_gesture("double_press", &serde_json::json!({"index": i}));
+        if let Some(h) = &stop_dblclicks[i].1 { h.call(evt); }
+    };
 
     rsx! {
         div {
@@ -8348,6 +8311,7 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
             onpointermove: on_move,
             onpointerup: on_up,
+            ondoubleclick: on_dblclick,
             onkeydown: on_key,
             div {
                 class: "jas-gradient-slider-bar",
@@ -9230,10 +9194,7 @@ struct TreeRow {
 use crate::geometry::element::{Element as GeoElement, Visibility};
 use std::collections::HashSet as TreeHashSet;
 
-const LAYER_COLORS: [&str; 9] = [
-    "#4a90d9", "#d94a4a", "#4ad94a", "#4a4ad9", "#d9d94a",
-    "#d94ad9", "#4ad9d9", "#b0b0b0", "#2a7a2a",
-];
+use crate::interpreter::document_views::LAYER_COLORS;
 
 /// The colour a native tree row draws for `elem` (STATUS-jas row 146): a
 /// layer's STORED colour (#962) wins; a top-level layer with none takes the
@@ -14155,11 +14116,10 @@ mod tests {
     }
 
     /// `new_layer` = `create_layer` (NON-JOURNALED deterministic Layer factory,
-    /// bound as ctx JSON) → `insert_at` (the ONLY journaled op). Journals exactly
-    /// ONE `insert_at` op carrying the created Layer as literal JSON. Proves the
-    /// create_layer binder journals NOTHING.
+    /// bound as ctx JSON) → `insert_at`, carrying the created Layer as literal
+    /// JSON → `set_target_layer`. Proves the create_layer binder journals NOTHING.
     #[test]
-    fn production_route_new_layer_journals_one_insert_at() {
+    fn production_route_new_layer_journals_its_insert_and_its_target() {
         let mut st = make_state_with_layers(vec![
             ("Layer 1".into(), Visibility::Preview, false),
         ]);
@@ -14171,14 +14131,13 @@ mod tests {
         dispatch_action("new_layer", &params, &mut st);
 
         let model = &st.tabs[st.active_tab].model;
-        // (1) exactly one new, named transaction journaling exactly ONE op...
+        // (1) exactly one new, named transaction...
         assert_eq!(model.journal().len(), before + 1,
             "new_layer commits one transaction");
         let txn = model.journal().last().expect("a committed transaction");
         assert_eq!(txn.name.as_deref(), Some("new_layer"));
-        // ...and that ONE op is insert_at — create_layer is NON-JOURNALED.
-        assert_eq!(txn.ops.len(), 1,
-            "exactly ONE op journaled (create_layer is non-journaled; only insert_at journals)");
+        // ...an insert_at and then the target layer — create_layer is NON-JOURNALED.
+        assert_eq!(txn.ops.iter().map(|o| o.op.as_str()).collect::<Vec<_>>(), ["insert_at", "set_target_layer"]);
         let op = &txn.ops[0];
         assert_eq!(op.op, "insert_at", "the journaled verb is insert_at");
         // The op carries the created Layer as literal JSON (value-in-op).
@@ -15437,6 +15396,31 @@ mod tests {
         assert_eq!(names, ["A", "B", "C", "Layer 1", "D"]);
     }
 
+    /// LAYERS.md, *New Layer*: what is drawn next goes into the new layer, and its
+    /// row is the selected one. One undo takes the layer away and brings the old
+    /// target back, and a layer made then, its row still selected, is drawn in too.
+    #[test]
+    fn a_new_layer_is_the_one_drawn_in() {
+        for (rows, at) in [(vec![vec![2], vec![0]], 3), (vec![], 4), (vec![vec![1, 0]], 4)] {
+            let mut st = make_state_with_layers(["A", "B", "C", "D"].map(|n| (n.to_string(), Visibility::Preview, false)).to_vec());
+            *st.layers_panel_selection_mut().unwrap() = rows.clone();
+            let target = |st: &AppState| st.tabs[st.active_tab].model.document().selected_layer;
+            let active = st.active_tab;
+            let mut doc = st.tabs[active].model.document().clone();
+            doc.selected_layer = 1;
+            st.tabs[active].model.set_document_unbracketed(doc, crate::document::model::NonUndoableIntent::TestOnly);
+            let was = target(&st);
+            dispatch_action("new_layer", &serde_json::Map::new(), &mut st);
+            assert_eq!(target(&st), at, "{rows:?}");
+            assert_eq!(st.layers_panel_selection(), [vec![at]], "{rows:?}");
+            st.tabs[active].model.undo();
+            assert_eq!((target(&st), st.tabs[active].model.document().layers.len()), (was, 4), "{rows:?}: one undo");
+            dispatch_action("new_layer", &serde_json::Map::new(), &mut st);
+            let names: Vec<String> = (0..5).map(|i| tab_layer(&st, i).name().to_string()).collect();
+            assert_eq!(names[target(&st)], "Layer 1", "{rows:?}: again");
+        }
+    }
+
     #[test]
     fn layer_options_confirm_show_off_sets_invisible() {
         // LYR-244: Show=false should set the layer's visibility to
@@ -16138,6 +16122,18 @@ mod tests {
         assert_eq!(st.gradient_slider_gesture("key", &json!({"key": "Right", "shift": true})), Ok(true));
         assert_eq!(doc(&st), vec![45.0, 100.0]);
         assert_eq!(st.gradient_slider_gesture("key", &json!({"key": "q"})), Ok(false));
+    }
+
+    /// The stop under a double click, which the slider gets from the browser and
+    /// not the stop: the pointer is the slider's from the press on.
+    #[test]
+    fn a_double_click_finds_the_stop_it_is_on() {
+        let places = [0.0, 48.0, 50.0, 100.0];
+        let at = |x, y| slider_stop_at(x, y, 200.0, &places);
+        assert_eq!(slider_stop_at(0.0, 37.0, 0.0, &places), None, "not measured yet");
+        assert_eq!((at(0.0, 37.0), at(-7.0, 30.0), at(200.0, 44.0)), (Some(0), Some(0), Some(3)));
+        assert_eq!((at(98.0, 37.0), at(91.0, 37.0)), (Some(2), Some(1)), "the one on top, where two overlap");
+        assert_eq!((at(50.0, 37.0), at(0.0, 20.0), at(0.0, 50.0)), (None, None, None), "beside one, on the bar, below");
     }
 
     /// Row 198, the web's half of a double click on a stop: `double_press`
@@ -20666,6 +20662,7 @@ mod tests {
 
     #[test]
     fn cptriage_null_means_none_only_for_nullable_state_colours() {
+        use crate::interpreter::tile_selection::null_color_means_none;
         assert!(null_color_means_none("state.fill_color"));
         assert!(null_color_means_none("state.stroke_color"));
         assert!(!null_color_means_none("active_document.recent_colors.3"),

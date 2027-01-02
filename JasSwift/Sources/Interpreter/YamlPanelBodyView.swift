@@ -3922,7 +3922,18 @@ private struct BufferedTextField: View {
             // Tab fires onSubmit AND focused→false; Enter fires only
             // onSubmit. The guard in commitIfChanged makes the Tab
             // double-call a no-op.
-            .onSubmit { commitIfChanged() }
+            .onSubmit {
+                commitIfChanged()
+                // Enter ends the typing: the keys are the drawing's again. In a
+                // dialog it is the default button's too, and a box with a
+                // `keydown` of its own says itself what Enter does. Tab goes on to
+                // the next box of the panel.
+                guard keydown == nil, DialogKeyView.liveCount == 0, !AnsweredEvent.isTab else { return }
+                let window = AnsweredEvent.now?.window ?? NSApp.keyWindow
+                focused = false
+                // A turn later: SwiftUI takes the caret out of the box first.
+                RunLoop.main.perform { MainActor.assumeIsolated { if let window { giveTheKeysToTheCanvas(in: window) } } }
+            }
             .onChange(of: focused) { isFocused in
                 if !isFocused { commitIfChanged() }
             }
@@ -3942,7 +3953,13 @@ private struct BufferedTextField: View {
 }
 
 private struct SliderView: View {
-    @State var value: Double
+    /// The value as the app has it, which the knob shows.
+    let value: Double
+    /// Where a person has put the knob, until they let go of it or, moved without
+    /// being held (by a key, by VoiceOver), the app has a new value. Kept as the one
+    /// value of the view, the first it was given stayed, whatever was selected later.
+    @State private var moved: Double?
+    @State private var held = false
     let range: ClosedRange<Double>
     /// Snap step. 0 = continuous (default). Web Safe RGB sliders use
     /// 51 to snap to 0 / 51 / 102 / 153 / 204 / 255.
@@ -3964,21 +3981,29 @@ private struct SliderView: View {
 
     var body: some View {
         let binding = Binding<Double>(
-            get: { value },
+            get: { moved ?? value },
             set: { newValue in
                 let v = step > 0 ? snap(newValue) : newValue
-                value = v
+                // Told at each move, the app's own value follows, held or not.
+                if held || onChange == nil { moved = v }
                 onChange?(v)
             }
         )
         let onEdit: (Bool) -> Void = { editing in
-            if !editing { onCommit?(value) }
+            held = editing
+            guard !editing else { return }
+            let last = moved ?? value
+            moved = nil
+            onCommit?(last)
         }
-        if step > 0 {
-            return AnyView(Slider(value: binding, in: range, step: step, onEditingChanged: onEdit))
-        } else {
-            return AnyView(Slider(value: binding, in: range, onEditingChanged: onEdit))
+        SwiftUI.Group {
+            if step > 0 {
+                Slider(value: binding, in: range, step: step, onEditingChanged: onEdit)
+            } else {
+                Slider(value: binding, in: range, onEditingChanged: onEdit)
+            }
         }
+        .onChange(of: value) { _ in if !held { moved = nil } }
     }
 }
 

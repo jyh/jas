@@ -251,13 +251,30 @@ pub unsafe extern "C" fn jas_set_tool(e: *mut JasEngine, index: usize) -> JasSta
 /// writes `active_tool`, so the toolbar's checked button is the tool the pointer
 /// drives however the tool was picked: one truth, read by both.
 fn switch_tool(engine: &JasEngine, index: usize) -> JasStatus {
-    let Some(built) = build(index) else { return JasStatus::MissingTarget };
-    change_tool(engine, (index, built), true);
+    // Taking the tool that is already in use does nothing (TOOLS.md).
+    if engine.tool_slot().as_ref().is_some_and(|(i, _)| *i == index) { return JasStatus::Ok; }
+    let Some(next) = take(engine, index) else { return JasStatus::MissingTarget };
+    let was = change_tool(engine, (index, next), true);
+    lay_down(engine, was);
     JasStatus::Ok
 }
 
-/// The tool of a [`TOOL_IDS`] index, not yet taken up.
-pub(crate) fn build(index: usize) -> Option<Box<dyn CanvasTool>> { build_tool(TOOL_IDS.get(index)?) }
+/// The tools a document has used, less those in hand or lent: what one has
+/// written into its private state (the Eyedropper's sample, the reference point)
+/// is there when it is taken again, for as long as the document is open.
+pub(crate) type ToolsLeft = std::collections::HashMap<usize, Box<dyn CanvasTool>>;
+
+/// The tool of a [`TOOL_IDS`] index, not yet taken up: the one this document has
+/// used before, or a new one.
+pub(crate) fn take(engine: &JasEngine, index: usize) -> Option<Box<dyn CanvasTool>> {
+    let left = engine.tools_left.borrow_mut().remove(&index);
+    left.or_else(|| build_tool(TOOL_IDS.get(index)?))
+}
+
+/// A tool that is not in hand any more.
+pub(crate) fn lay_down(engine: &JasEngine, was: Option<(usize, Box<dyn CanvasTool>)>) {
+    engine.tools_left.borrow_mut().extend(was);
+}
 
 /// The engine holds a tool from here on: the first, if it held none.
 pub(crate) fn hold_a_tool(engine: &JasEngine) -> JasStatus {

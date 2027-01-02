@@ -2508,11 +2508,16 @@
       ]
     },
     "new_layer": {
-      "description": "Create a new layer and insert it immediately above the topmost panel-selected layer (or at the end if nothing is selected). The name is auto-generated as \"Layer N\", skipping numbers already in use. The new layer starts with default visibility (preview) and unlocked; one undo snapshot covers the operation.\n",
+      "description": "Create a new layer and insert it immediately above the topmost panel-selected layer (or at the end if nothing is selected). The name is auto-generated as \"Layer N\", skipping numbers already in use. The new layer starts with default visibility (preview) and unlocked. It becomes the target layer, where the next element is drawn, and its row the panel's only selected one, so that the panel shows where that is. One undo takes the layer away and brings the old target layer back.\n",
       "category": "layers",
       "tier": 3,
       "enabled_when": "state.tab_count > 0",
       "effects": [
+        {
+          "let": {
+            "new_layer_index": "active_document.new_layer_insert_index"
+          }
+        },
         "snapshot",
         {
           "doc.create_layer": {
@@ -2523,8 +2528,21 @@
         {
           "doc.insert_at": {
             "parent_path": "path()",
-            "index": "active_document.new_layer_insert_index",
+            "index": "new_layer_index",
             "element": "new_layer"
+          }
+        },
+        {
+          "doc.op": {
+            "op": "set_target_layer",
+            "path": "path(new_layer_index)"
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "layers",
+            "key": "layers_panel_selection",
+            "value": "[path(new_layer_index)]"
           }
         }
       ]
@@ -19029,8 +19047,7 @@
                 "alignment": "center"
               },
               "bind": {
-                "background": "if node.panel_selected then theme.colors.selection else 'transparent'",
-                "opacity": "if node.search_ancestor_only then 0.5 else 1.0"
+                "background": "if node.panel_selected then theme.colors.selection else 'transparent'"
               },
               "behavior": [
                 {
@@ -19134,7 +19151,8 @@
                   "id": "lp_lock",
                   "type": "icon_button",
                   "bind": {
-                    "icon": "if node.locked then 'lock_locked' else 'lock_unlocked'"
+                    "icon": "if node.locked then 'lock_locked' else 'lock_unlocked'",
+                    "quiet": "not node.locked"
                   },
                   "summary": "Lock",
                   "style": {
@@ -19207,10 +19225,12 @@
                     "font_size": 11,
                     "overflow": "hidden",
                     "text_overflow": "ellipsis",
-                    "white_space": "nowrap"
+                    "white_space": "nowrap",
+                    "color": "{{if node.name != '' then theme.colors.text else theme.colors.text_dim}}"
                   },
                   "bind": {
-                    "visible": "panel.renaming_element != node.path"
+                    "visible": "panel.renaming_element != node.path",
+                    "opacity": "if node.search_ancestor_only then 0.5 else 1.0"
                   },
                   "behavior": [
                     {

@@ -104,7 +104,9 @@
   "icons_missing": [],
   "leaves": [
     {
-      "display": {},
+      "display": {
+        "color": "#cccccc"
+      },
       "events": [
         "click"
       ],
@@ -133,7 +135,9 @@
       }
     },
     {
-      "display": {},
+      "display": {
+        "color": "#cccccc"
+      },
       "events": [
         "click",
         "double_click"
@@ -192,7 +196,9 @@
       "values": {}
     },
     {
-      "display": {},
+      "display": {
+        "color": "#cccccc"
+      },
       "events": [
         "click"
       ],
@@ -221,7 +227,9 @@
       }
     },
     {
-      "display": {},
+      "display": {
+        "color": "#cccccc"
+      },
       "events": [
         "click",
         "double_click"

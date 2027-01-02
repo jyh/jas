@@ -2374,6 +2374,47 @@ def button_enter_activates(ctx: Ctx):
              "not removed")
 
 
+@check("enter_leaves_the_box",
+       "Enter in a panel's box enters the word and gives the keys back to the "
+       "drawing")
+def enter_leaves_the_box(ctx: Ctx):
+    """WIDGET_EVENTS.md, "Using them on the page". The Color panel's hex box kept
+    the keys: the next tool's letter was typed into it, and the words typed after
+    a click on the drawing ran as commands.
+    """
+    p = ctx.p
+    p.key("m")
+    p.drag([(200, 200), (260, 240), (320, 280)])
+    for word, entered in (("12ab34", "12ab34"), ("56cd78", "56cd78"), ("zz", "56cd78")):
+        p.set_field("cp_hex", word)
+        p.type_text("l")
+        time.sleep(0.2)
+        at, shown = p.cdp.evaluate(
+            "[document.activeElement.id, document.getElementById('cp_hex').value]")
+        ctx.note(f"{word} + Enter + l: focus={at!r} box={shown!r}")
+        ctx.want(at == "jas-app-root", f"after {word} and Enter the app has the keys")
+        ctx.want(shown == entered, f"the box shows {entered}, and not the tool's letter")
+
+
+@check("a_list_and_a_slider_give_the_keys_back",
+       "a list or a slider of a panel, used with the mouse, lets go of the "
+       "keys; used by keys it keeps them")
+def a_list_and_a_slider_give_the_keys_back(ctx: Ctx):
+    """WIDGET_EVENTS.md, "Using them on the page". The keys stayed in the list: the
+    next tool's letter was dead, or chose another font.
+    """
+    p = ctx.p
+    for box, pick in (("ch_font_family", "e.selectedIndex = 1;"), ("cp_s", "e.value = 40;")):
+        for modality, want in (("mouse", "BODY"), ("keyboard", box)):
+            at = p.cdp.evaluate(
+                f"(() => {{ const e = document.getElementById('{box}'); e.focus(); {pick}"
+                f" document.documentElement.setAttribute('data-input-modality', '{modality}');"
+                " e.dispatchEvent(new Event('change', {bubbles: true}));"
+                " const a = document.activeElement; return a.id || a.tagName; })()")
+            ctx.want(at == want, f"{box} used by {modality}: the keys are with {at}, wanted {want}")
+            time.sleep(0.2)
+
+
 @check("cold_start_tab",
        "a Tab pressed at a cold start (focus on the page body) is never kept "
        "with nothing done: its default runs and focus walks into the app "

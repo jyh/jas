@@ -63,7 +63,7 @@ internal sealed class RowHand
     internal void Drawn(List<PanelWire.HitBox> rows, Brush paint)
     {
         (_rows, _paint) = (rows, paint);
-        if (_mark is not null && !ReferenceEquals(_markOn, _host)) { _mark = null; }
+        if (_mark is not null && (!ReferenceEquals(_markOn, _host) || _mark.Parent is null)) { _mark = null; }
         Show();
     }
 
@@ -183,6 +183,8 @@ internal sealed partial class RowGround : Grid
         get => _host;
         set
         {
+            // Drawn anew around a field that is being written in, it stays where it is.
+            if (ReferenceEquals(_host, value)) { return; }
             Children.Clear();
             if ((_host = value) is not null) { Children.Add(_host); }
         }
