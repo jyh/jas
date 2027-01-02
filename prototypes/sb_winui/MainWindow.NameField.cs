@@ -35,8 +35,8 @@ public sealed partial class MainWindow
             AutomationProperties.SetName(box, "Artboard name");
             box.KeyDown += (_, e) =>
             {
-                if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; LeaveNameField(box.Text); }
-                else if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; LeaveNameField(null); }
+                if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; LeaveNameField(box.Text); CanvasFocus.Focus(FocusState.Programmatic); }
+                else if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; LeaveNameField(null); CanvasFocus.Focus(FocusState.Programmatic); }
             };
             box.LostFocus += (_, _) => { if (_nameBox == box) { LeaveNameField(box.Text); } };
             box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
@@ -53,7 +53,6 @@ public sealed partial class MainWindow
         if (_nameField is not { } field) { return; }
         CloseNameField();
         _canvas.MenuAction(new MenuActionCmd { Action = text is null ? "cancel_artboard_rename" : "confirm_artboard_rename", Whole = NameFieldWire.Left(field.Id, text) });
-        CanvasFocus.Focus(FocusState.Programmatic);
     }
 
     private void CloseNameField()

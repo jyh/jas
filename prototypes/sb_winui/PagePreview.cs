@@ -20,7 +20,7 @@ internal sealed partial class PagePreview : Grid
     private readonly TextBlock _words;
     private readonly Button _back, _on;
     private readonly string _name;
-    private string? _drawn;
+    private string? _drawn = "";
     private PageWire.Sheet? _sheet;
 
     /// <param name="commit">Takes the number of the sheet that a button asks for.</param>
@@ -84,7 +84,7 @@ internal sealed partial class PagePreview : Grid
             _image.Source = source;
             report($"PAGE PICTURE drawn sheet={sheet.Shown} of={sheet.Count} {source.PixelWidth}x{source.PixelHeight}");
         }
-        catch (Exception ex) { report($"PAGE PICTURE FAILED {ex.GetType().Name}: {ex.Message}"); }
+        catch (Exception ex) { _image.Source = null; report($"PAGE PICTURE FAILED {ex.GetType().Name}: {ex.Message}"); }
     }
 
     /// <summary>A picture of the engine's, decoded.</summary>

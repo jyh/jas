@@ -103,6 +103,7 @@ fn list_rows(engine: &JasEngine, panel: &str, at: &[usize]) -> Option<usize> {
     let moves = node["do"]["behavior"].as_array()?.iter().any(|b| b["event"] == "drag_end" && b["action"].is_string());
     (moves && scope["panel"]["renaming_artboard"].is_null())
         .then(|| crate::interpreter::foreach::row_scopes(&node, &crate::interpreter::foreach::for_a_plan(&scope)).map(|r| r.len()))?
+        .filter(|n| at.last().is_some_and(|i| i < n))
 }
 
 /// Run what the row at the plan path `at` says of `event`. True when the drawing changed.
@@ -161,7 +162,7 @@ impl Held {
         match self {
             Held::Layers { to } => over_layers(to, engine, at, height),
             Held::List { panel, pressed, place } => {
-                let (Some(n), Some((_, list))) = (list_rows(engine, panel, pressed), pressed.split_last()) else { return json!({}) };
+                let (Some(n), Some((_, list))) = (list_rows(engine, panel, pressed), pressed.split_last()) else { *place = None; return json!({}) };
                 *place = match at.as_deref().and_then(<[usize]>::split_last) {
                     Some((&i, of)) if of == list && i < n => Some(i + usize::from(height >= 0.5)),
                     _ => below.then_some(n),
@@ -600,7 +601,10 @@ mod tests {
         assert!(start(0));
         e.hand(json!({"hand": "cancel"}));
         assert_eq!(at("drop", 3, 0.5)["doc_changed"], false);
+        assert!(start(0));
+        at("over", 2, 0.9);
         e.act(json!({"action": "rename_artboard", "params": {"artboard_id": was[1]}}));
+        assert_eq!(e.hand(json!({"hand": "drop"}))["doc_changed"], false, "a name is edited since");
         assert!(!start(0), "while a name is edited");
         assert_eq!(ids(), was);
     }
