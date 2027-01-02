@@ -2831,6 +2831,7 @@ pub unsafe extern "C" fn jas_dialog_plan(e: *mut JasEngine, avail_w: i64, avail_
     let mut spec = def.clone();
     spec["id"] = serde_json::Value::String(id.clone());
     let ctx = dialog_ctx(engine, &scope);
+    crate::interpreter::panel_layout::with_room_for_sentences(&mut spec, avail_w, &ctx);
     let (plan, _rows) = crate::panel_plan::panel_plan(&spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
     let reply = serde_json::json!({
         "open": true,
@@ -7657,6 +7658,29 @@ mod tests {
         let v = serde_json::from_slice(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).unwrap();
         unsafe { jas_free(b) };
         v
+    }
+
+    /// A sentence wider than its dialog has room for its lines, and the button
+    /// below it makes way. A short one keeps its one line.
+    #[test]
+    fn a_dialogs_sentence_has_room_for_its_lines() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        assert_eq!(dialog_open(e, "drawing_refused_notice", "{}"), JasStatus::Ok);
+        let b = unsafe { jas_dialog_plan(e, 420, 0) };
+        let reply: serde_json::Value = serde_json::from_slice(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).unwrap();
+        unsafe { jas_free(b) };
+        let leaves = reply["plan"]["leaves"].as_array().unwrap();
+        let of = |kind: &str| leaves.iter().find(|l| l["type"] == kind).unwrap();
+        let (at, button) = (of("text")["rect"].clone(), of("button")["rect"].clone());
+        let n = |v: &serde_json::Value| v.as_i64().unwrap();
+        assert!(n(&at["h"]) >= 48, "three lines: {at}");
+        assert!(n(&button["y"]) >= n(&at["y"]) + n(&at["h"]), "the button makes way: {at} {button}");
+        assert_eq!(dialog_open(e, "cut_orphan_confirm", r#"{"count":1}"#), JasStatus::Ok);
+        let plan = dialog_plan_of(e);
+        let text = plan["plan"]["leaves"].as_array().unwrap().iter().find(|l| l["type"] == "text").unwrap().clone();
+        assert_eq!(text["rect"]["h"], 20, "one line stays one line: {text}");
+        unsafe { jas_engine_free(e) };
     }
 
     fn last_error_of(e: *mut JasEngine) -> String {

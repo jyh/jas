@@ -2328,6 +2328,9 @@ static class Program
         Eq("words top: half of what the line leaves of its place, never above it",
             "3.5|0|0", string.Join("|", new[] { (20.0, 13.0), (16.0, 16.0), (12.0, 16.0) }
                 .Select(t => PanelWire.WordsTop(t.Item1, t.Item2).ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        // A dialog's sentence has room for its lines, and wraps; a label does not.
+        Eq("a sentence wraps where the engine gave it lines, a label never",
+            "True|False", $"{PanelWire.HasLines(51, 16)}|{PanelWire.HasLines(20, 16)}");
 
         // jas STATUS-flask 1045 (RULED: below): an open_menu popup opens BELOW the
         // button that asked, for parity with the Mac (#1141) and the web. Measured

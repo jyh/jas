@@ -905,6 +905,12 @@ internal static class PanelWire
     /// </summary>
     internal static double WordsTop(double place, double line) => line < place ? (place - line) / 2 : 0;
 
+    /// <summary>
+    /// Whether the engine gave words room for more than one line: a sentence of
+    /// a dialog, which breaks into lines where a label of a panel is cut short.
+    /// </summary>
+    internal static bool HasLines(double place, double line) => place >= 2 * line;
+
     /// <summary>Row 656: the size of a leaf's words when its spec gives none.</summary>
     internal const double DefaultWordSize = 12;
 

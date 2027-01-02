@@ -527,7 +527,8 @@ public sealed partial class MainWindow
                         // above it in halves; the line is measured, on any words.
                         label.Text = "X";
                         label.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-                        label.Padding = new Thickness(0, PanelWire.WordsTop(leaf.H, label.DesiredSize.Height), 0, 0);
+                        if (PanelWire.HasLines(leaf.H, label.DesiredSize.Height)) { label.TextWrapping = TextWrapping.Wrap; }
+                        else { label.Padding = new Thickness(0, PanelWire.WordsTop(leaf.H, label.DesiredSize.Height), 0, 0); }
                         label.Text = "";
                         if (PanelWire.RoutesPress(leaf.Events, leaf.Id, leaf.Path))
                         {
