@@ -1492,6 +1492,42 @@ JasStatus jas_pointer_event(struct JasEngine *e, uint32_t kind, double x, double
  */
 uintptr_t jas_selection_len(struct JasEngine *e);
 
+/**
+ * **A key that counts while it is held** went down (`down` 1) or up (0): `key`
+ * is `Space`, `Z`, `Shift`, `Alt` or `Control`, `mods` the modifiers as they
+ * are after it. An empty `key` says that the window lost the keyboard, so that
+ * no key going up will be heard. Space lends the Hand and Z, pressed for the
+ * Zoom tool as the character it is ([`crate::ffi::jas_dispatch_action`]), goes
+ * back here if the pointer was pressed meanwhile; a modifier reaches the tool,
+ * also in the middle of a drag with the pointer at rest. While a dialog is open
+ * only what goes up counts. Any other name is `UnknownVerb`.
+ *
+ * # Safety
+ * `e` must be NULL or live; `key` NULL or valid for `len` bytes.
+ */
+JasStatus jas_key_held(struct JasEngine *e,
+                       const uint8_t *key,
+                       uintptr_t len,
+                       uint8_t down,
+                       uint32_t mods);
+
+/**
+ * **The wheel, or two fingers on a trackpad**, over the drawing at (`x`, `y`) in
+ * PHYSICAL pixels. `dx` and `dy` are the way the page would scroll, in pixels of
+ * the page: right and down positive. The view alone moves; with `MOD_ALT` it
+ * takes one step of `zoom_in` (`dy` < 0) or `zoom_out` about the pointer,
+ * whatever the size of `dy`.
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ */
+JasStatus jas_wheel_event(struct JasEngine *e,
+                          double x,
+                          double y,
+                          double dx,
+                          double dy,
+                          uint32_t mods);
+
 #if (defined(JAS_WITH_D2D) && defined(_WIN32))
 /**
  * Paint the S-B probe pattern into a caller-owned DXGI surface.

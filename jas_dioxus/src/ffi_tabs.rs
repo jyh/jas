@@ -140,6 +140,7 @@ impl JasEngine {
 
     /// Make `next` the engine's own document, and hand back the one that was.
     fn bring(&self, next: Parked) -> Parked {
+        self.give_back_lent_tools();
         let own = OwnState::of(&self.store.borrow());
         let was = Parked {
             model: self.put_in_front(next.model),
