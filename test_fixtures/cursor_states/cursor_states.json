@@ -1,5 +1,5 @@
 {
-  "description": "Row 528 shared cursor table: tool state -> canonical cursor token, and canonical cursor token -> shell cursor for Web (CSS), macOS (CanvasCursorKind), and Windows (WinUI 3 InputSystemCursorShape).",
+  "description": "Row 528 shared cursor table: tool state -> canonical cursor token, and canonical cursor token -> shell cursor for Web (CSS), macOS (CanvasCursorKind), and Windows (WinUI 3 InputSystemCursorShape, or `art:` and the name of a cursor that the shell draws).",
   "tool_states": [
     {
       "id": "hand_idle",
@@ -338,12 +338,12 @@
     "hollow_arrow": {
       "web": "custom_svg",
       "macos": "hollow_arrow",
-      "windows": "Arrow"
+      "windows": "art:hollow_arrow"
     },
     "hollow_arrow_plus": {
       "web": "custom_svg",
       "macos": "hollow_arrow_plus",
-      "windows": "Arrow"
+      "windows": "art:hollow_arrow_plus"
     },
     "crosshair": {
       "web": "crosshair",
@@ -358,37 +358,37 @@
     "open_hand": {
       "web": "grab",
       "macos": "open_hand",
-      "windows": "Hand"
+      "windows": "art:open_hand"
     },
     "grab": {
       "web": "grab",
       "macos": "open_hand",
-      "windows": "Hand"
+      "windows": "art:open_hand"
     },
     "grabbing": {
       "web": "grabbing",
       "macos": "closed_hand",
-      "windows": "Hand"
+      "windows": "art:grabbing"
     },
     "zoom_in": {
       "web": "zoom-in",
       "macos": "zoom_in",
-      "windows": "Cross"
+      "windows": "art:zoom_in"
     },
     "zoom-in": {
       "web": "zoom-in",
       "macos": "zoom_in",
-      "windows": "Cross"
+      "windows": "art:zoom_in"
     },
     "zoom_out": {
       "web": "zoom-out",
       "macos": "zoom_out",
-      "windows": "Cross"
+      "windows": "art:zoom_out"
     },
     "zoom-out": {
       "web": "zoom-out",
       "macos": "zoom_out",
-      "windows": "Cross"
+      "windows": "art:zoom_out"
     },
     "move": {
       "web": "move",
@@ -398,7 +398,7 @@
     "copy": {
       "web": "copy",
       "macos": "copy",
-      "windows": "SizeAll"
+      "windows": "art:copy"
     },
     "nwse-resize": {
       "web": "nwse-resize",
@@ -433,7 +433,7 @@
     "none": {
       "web": "none",
       "macos": "hidden",
-      "windows": null
+      "windows": "art:blank"
     }
   }
 }

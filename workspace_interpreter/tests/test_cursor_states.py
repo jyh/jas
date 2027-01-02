@@ -41,6 +41,12 @@ VALID_WINUI_SHAPES = frozenset({
 })
 
 
+def _drawn_cursors():
+    """The names CursorArt.cs draws; an unknown one would show the stock arrow."""
+    with open(os.path.join(SB_WINUI_DIR, "CursorArt.cs"), encoding="utf-8") as f:
+        return set(re.findall(r'"([a-z_]+)"', f.read()))
+
+
 def _load_fixture() -> dict:
     with open(FIXTURE_PATH, encoding="utf-8") as f:
         return json.load(f)
@@ -87,8 +93,9 @@ def test_cursor_states_fixture_covers_all_workspace_tool_cursors():
         assert isinstance(mapping["web"], str) and mapping["web"], f"{token}: empty web mapping"
         assert isinstance(mapping["macos"], str) and mapping["macos"], f"{token}: empty macos mapping"
         win = mapping["windows"]
-        assert win is None or win in VALID_WINUI_SHAPES, (
-            f"{token}: invalid WinUI InputSystemCursorShape {win!r}"
+        drawn = win.startswith("art:") and win[len("art:"):] in _drawn_cursors()
+        assert win in VALID_WINUI_SHAPES or drawn, (
+            f"{token}: {win!r} is neither a WinUI InputSystemCursorShape nor a drawing of CursorArt.cs"
         )
 
 

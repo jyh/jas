@@ -38,6 +38,7 @@
     <Compile Include="../sb_winui/CursorWire.cs" Link="CursorWire.cs" />
     <Compile Include="../sb_winui/PanesWire.cs" Link="PanesWire.cs" />
     <Compile Include="../sb_winui/RowWire.cs" Link="RowWire.cs" />
+    <Compile Include="../sb_winui/CursorArt.cs" Link="CursorArt.cs" />
     <Compile Include="../sb_winui/FieldWire.cs" Link="FieldWire.cs" />
     <Compile Include="../sb_winui/ScreenPickWire.cs" Link="ScreenPickWire.cs" />
   </ItemGroup>

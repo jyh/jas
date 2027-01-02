@@ -3618,19 +3618,31 @@ static class Program
             + "|differs=" + string.Join(",", csFixture.Where(kv => CursorWire.ShapeNames.TryGetValue(kv.Key, out var got) && got != kv.Value)
                 .Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
         Eq("528: CursorWire.ShapeNameFor handles dynamic tokens, none, and unknown fallback",
-            "SizeNorthwestSoutheast|SizeNortheastSouthwest|SizeNorthSouth|SizeWestEast|SizeAll|Hand|IBeam|(null)|Arrow",
+            "SizeNorthwestSoutheast|SizeNortheastSouthwest|SizeNorthSouth|SizeWestEast|SizeAll|art:grabbing|IBeam|art:blank|Arrow",
             string.Join("|", new[]
             {
-                CursorWire.ShapeNameFor("nwse-resize") ?? "(null)",
-                CursorWire.ShapeNameFor("nesw-resize") ?? "(null)",
-                CursorWire.ShapeNameFor("ns-resize") ?? "(null)",
-                CursorWire.ShapeNameFor("ew-resize") ?? "(null)",
-                CursorWire.ShapeNameFor("move") ?? "(null)",
-                CursorWire.ShapeNameFor("grabbing") ?? "(null)",
-                CursorWire.ShapeNameFor("text") ?? "(null)",
-                CursorWire.ShapeNameFor("none") ?? "(null)",
-                CursorWire.ShapeNameFor("unknown_token") ?? "(null)",
+                CursorWire.ShapeNameFor("nwse-resize"),
+                CursorWire.ShapeNameFor("nesw-resize"),
+                CursorWire.ShapeNameFor("ns-resize"),
+                CursorWire.ShapeNameFor("ew-resize"),
+                CursorWire.ShapeNameFor("move"),
+                CursorWire.ShapeNameFor("grabbing"),
+                CursorWire.ShapeNameFor("text"),
+                CursorWire.ShapeNameFor("none"),
+                CursorWire.ShapeNameFor("unknown_token"),
             }));
+        // Every cursor that is drawn has a drawing, with its hot point on it or in the middle of it.
+        string Looks(string name, double scale)
+        {
+            if (CursorArt.Draw(name, scale) is not { } art) { return "no such drawing"; }
+            int A(int x, int y) => art.Bgra[(y * art.Pixels + x) * 4 + 3];
+            var all = Enumerable.Range(0, art.Pixels * art.Pixels).Count(i => art.Bgra[i * 4 + 3] > 0);
+            return $"{art.Pixels} {(all == 0 ? "blank" : A(art.HotX, art.HotY) > 0 ? "at its point" : "beside its point")} {(all > 0 && A(art.Pixels - 1, art.Pixels - 1) > 0 ? "cut off" : "whole")}";
+        }
+        Eq("528: each drawn cursor has its drawing", "art:blank=32 blank whole|art:copy=32 at its point whole|art:grabbing=32 at its point whole|art:hollow_arrow=32 at its point whole"
+            + "|art:hollow_arrow_plus=32 at its point whole|art:open_hand=32 at its point whole|art:zoom_in=32 at its point whole|art:zoom_out=32 at its point whole",
+            string.Join("|", CursorWire.ShapeNames.Values.Where(v => v.StartsWith("art:")).Distinct().OrderBy(v => v, StringComparer.Ordinal).Select(v => $"{v}={Looks(v[4..], 1)}")));
+        Eq("528: a drawn cursor is as large as the screen's scale wants, and another name has none", "48 at its point whole|no such drawing", Looks("zoom_in", 1.5) + "|" + Looks("Arrow", 1));
 
         Console.WriteLine();
         Console.WriteLine($"--- {_passed} passed, {_failed} failed, of {_passed + _failed} case(s) ---");
