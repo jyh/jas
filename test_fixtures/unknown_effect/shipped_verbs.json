@@ -307,7 +307,7 @@
     },
     "doc.insert_at": {
       "parent_path": "path()",
-      "index": "active_document.new_layer_insert_index",
+      "index": "new_layer_index",
       "element": "new_layer"
     },
     "doc.make_instance": {
