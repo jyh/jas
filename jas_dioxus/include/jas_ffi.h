@@ -1536,7 +1536,8 @@ JasStatus jas_wheel_event(struct JasEngine *e,
  * the answer says: 0, at once, for a view on its way; n, in n milliseconds,
  * when the caret comes or goes; -1, not until something happened. Before the
  * first call nothing glides and no caret blinks, so a shell whose pictures are
- * compared leaves it out. A NULL engine answers -1.
+ * compared leaves it out. The clock is the thread's: one thread draws, and has
+ * one engine that is looked at so. A NULL engine answers -1.
  *
  * # Safety
  * `e` must be NULL or live.

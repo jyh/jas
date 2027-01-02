@@ -2431,7 +2431,9 @@ internal sealed unsafe class Canvas : IDisposable
         }
 
         RefreshCursor();
-        StepMoves();
+        // A step or a blink that fell due among these commands needs its frame too,
+        // the last one of a glide above all.
+        if (StepMoves() && !dirty) { dirty = true; cause = MovesCause; }
 
         if (dirty && _swapChain is not null)
         {
@@ -2495,14 +2497,17 @@ internal sealed unsafe class Canvas : IDisposable
     /// One look at what moves by itself (`jas_step_moves`), before each frame of a
     /// window that a person uses. Windows' "Animation effects" off: nothing glides.
     /// </summary>
-    private void StepMoves()
+    /// <returns>Whether it moved, so that the picture is another.</returns>
+    private bool StepMoves()
     {
-        if (!ForPerson || _engine == IntPtr.Zero) { return; }
+        if (!ForPerson || _engine == IntPtr.Zero) { return false; }
+        var moved = _gliding || (_moveDueMs >= 0 && Environment.TickCount64 >= _moveDueMs);
         var next = JasCore.jas_step_moves(_engine, _system.AnimationsEnabled ? (byte)1 : (byte)0);
         _moveDueMs = next < 0 ? -1 : Environment.TickCount64 + next;
         // The panels hear of the view when it has come to rest.
         if (_gliding && next != 0) { ApplyPanelRefresh(MovesCause); ApplyPanesRefresh(MovesCause); }
         _gliding = next == 0;
+        return moved || _gliding;
     }
 
     /// <summary>

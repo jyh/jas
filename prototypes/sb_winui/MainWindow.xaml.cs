@@ -2093,7 +2093,14 @@ public sealed partial class MainWindow : Window
         CanvasFocus.Focus(FocusState.Pointer);
         // The right button draws nothing: where it goes up, the menu opens.
         _rightPress = !_gestureOpen && e.GetCurrentPoint(Canvas).Properties.IsRightButtonPressed;
-        if (_rightPress) { LeaveMenuLetters(); e.Handled = true; return; }
+        if (_rightPress)
+        {
+            LeaveMenuLetters();
+            e.Handled = true;
+            // So that it goes up here, wherever the pointer is by then.
+            (sender as UIElement)?.CapturePointer(e.Pointer);
+            return;
+        }
         if (sender is UIElement el) { el.CapturePointer(e.Pointer); }
         TracePointer("PRESS", e);
         _gestureOpen = true;
@@ -2243,7 +2250,9 @@ public sealed partial class MainWindow : Window
         {
             _rightPress = false;
             e.Handled = true;
-            OpenDrawingMenu(e.GetCurrentPoint(Canvas).Position);
+            (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+            var at = e.GetCurrentPoint(Canvas).Position;
+            if (at.X >= 0 && at.Y >= 0 && at.X <= Canvas.ActualWidth && at.Y <= Canvas.ActualHeight) { OpenDrawingMenu(at); }
             return;
         }
         var (x, y) = Physical(e);
@@ -2272,8 +2281,11 @@ public sealed partial class MainWindow : Window
     private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
         EndGesture(_lastX, _lastY, 0, "CAPTURE-LOST");
 
-    private void OnPointerCanceled(object sender, PointerRoutedEventArgs e) =>
+    private void OnPointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        _rightPress = false;
         EndGesture(_lastX, _lastY, 0, "CANCELED");
+    }
 
     /// <summary>
     /// Close the gesture ONCE, whoever closes it.
