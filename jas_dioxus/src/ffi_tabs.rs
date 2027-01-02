@@ -169,6 +169,8 @@ impl JasEngine {
         *self.rows_remembered.borrow_mut() = None;
         self.follow_layers_rows();
         *self.row_hand.borrow_mut() = None;
+        // A row to scroll to is of the document that was.
+        *self.row_to_show.borrow_mut() = None;
         self.sync_viewport();
         was
     }

@@ -50,11 +50,11 @@ public sealed partial class MainWindow
             _availW = availW;
             _drawW = availW;
             _paneDrawnPanel = firstPanel;
-            _rowHand = new RowHand(scroll, (hand, over) => _w._canvas.RowDrag(new RowDragCmd
+            _rowHand = new RowHand(scroll, (hand, over, told) => _w._canvas.RowDrag(new RowDragCmd
             {
                 Ask = RowWire.Ask(_paneDrawnPanel, hand, over), Over = hand == "over",
                 // Once the button is up there is nothing more to tell the hand.
-                Told = hand is "drop" or "cancel" ? null : _rowHand!.Told,
+                Told = hand is "drop" or "cancel" ? null : told,
             }));
         }
 
@@ -70,7 +70,7 @@ public sealed partial class MainWindow
             if (panel != _paneDrawnPanel) { return; }
             _scroll.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                if (_paneSurfaces.TryGetValue(row, out var surface)) { surface.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }); }
+                if (panel == _paneDrawnPanel && _paneSurfaces.TryGetValue(row, out var surface)) { surface.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }); }
             });
         }
 
