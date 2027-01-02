@@ -16,6 +16,9 @@ internal sealed partial class PaneHandle : Grid
         Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(this, id);
     }
+
+    /// <summary>Without a peer of its own a Grid cannot be found by its id.</summary>
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new GroupRowPeer(this);
 }
 
 /// <summary>
