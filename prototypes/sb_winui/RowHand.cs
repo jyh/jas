@@ -25,7 +25,10 @@ internal sealed class RowHand
     private (string Path, double At)? _over;
     private string? _opening;
     private RowWire.Answer? _told;
-    private readonly Border _mark = new() { IsHitTestVisible = false };
+    /// <summary>The line or the outline. Every drawn panel has its own: WinUI refuses one that has been on the panel before (it ended the app, 2027-01-02).</summary>
+    private Border? _mark;
+    private PanelHost? _markOn;
+    private Brush? _paint;
 
     private PanelHost? _host => Ground.Host;
 
@@ -59,8 +62,8 @@ internal sealed class RowHand
     /// <summary>The pane was drawn: these are its rows now, and the mark goes on top of them.</summary>
     internal void Drawn(List<PanelWire.HitBox> rows, Brush paint)
     {
-        _rows = rows;
-        _mark.BorderBrush = paint;
+        (_rows, _paint) = (rows, paint);
+        if (_mark is not null && !ReferenceEquals(_markOn, _host)) { _mark = null; }
         Show();
     }
 
@@ -150,16 +153,18 @@ internal sealed class RowHand
 
     private void Show()
     {
-        if (_mark.Parent is Panel old && old != _host) { old.Children.Remove(_mark); }
         var box = Moving ? RowWire.Mark(_told, _rows) : null;
-        _mark.Visibility = box is null ? Visibility.Collapsed : Visibility.Visible;
         Ground.Refused = Moving && _told is { Refused: true };
-        if (_host is null) { return; }
-        if (box is not { } b) { return; }
-        if (_mark.Parent is null) { _host.Children.Add(_mark); }
+        if (_mark is not null) { _mark.Visibility = box is null ? Visibility.Collapsed : Visibility.Visible; }
+        if (_host is not { } host || box is not { } b) { return; }
+        if (_mark is null)
+        {
+            // An outline's own line is as thick as the line between two rows.
+            _mark = new Border { IsHitTestVisible = false, BorderThickness = new Thickness(2), BorderBrush = _paint };
+            host.Children.Add(_mark);
+            _markOn = host;
+        }
         (_mark.Width, _mark.Height) = (b.W, b.H);
-        // An outline's own line is as thick as the line between two rows.
-        _mark.BorderThickness = new Thickness(2);
         Microsoft.UI.Xaml.Controls.Canvas.SetLeft(_mark, b.X);
         Microsoft.UI.Xaml.Controls.Canvas.SetTop(_mark, b.Y);
     }
