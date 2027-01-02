@@ -96,9 +96,11 @@ impl Shelf for PageShelf {
         #[cfg(not(target_arch = "wasm32"))]
         None
     }
-    fn set(&self, _key: &str, _text: &str) {
+    fn set(&self, _key: &str, _text: &str) -> bool {
         #[cfg(target_arch = "wasm32")]
-        if let Some(s) = storage() { let _ = s.set_item(_key, _text); }
+        return storage().is_some_and(|s| s.set_item(_key, _text).is_ok());
+        #[cfg(not(target_arch = "wasm32"))]
+        false
     }
     fn remove(&self, _key: &str) {
         #[cfg(target_arch = "wasm32")]
@@ -174,21 +176,36 @@ fn read_manifest(text: &str) -> Option<(usize, Vec<ManifestTab>)> {
 }
 
 /// Store all open drawings; with none open the session is taken away.
+///
+/// A full storage may refuse one. Its copy from before stays, if it is of the
+/// same drawing. A copy of another one must never come back under this one's
+/// name and file, where the next Save would put it: such a tab is left out.
 pub(crate) fn save_session(shelf: &dyn Shelf, tabs: &[OpenTab], active_tab: usize) {
     if tabs.is_empty() {
         shelf.remove(SESSION_KEY);
         remove_documents_from(shelf, 0);
         return;
     }
-    let mut entries = Vec::new();
+    let before = shelf.get(SESSION_KEY).and_then(|m| read_manifest(&m)).map_or_else(Vec::new, |(_, tabs)| tabs);
+    let same = |a: &ManifestTab, b: &ManifestTab| (&a.key, &a.filename, &a.path) == (&b.key, &b.filename, &b.path);
+    let (mut entries, mut front, mut stored) = (Vec::new(), 0, false);
     for (i, tab) in tabs.iter().enumerate() {
-        let key = format!("{DOC_KEY_PREFIX}{i}");
-        shelf.set(&key, &base64_encode(&document_to_binary(tab.document, true)));
-        entries.push(ManifestTab {
-            filename: tab.filename.to_string(), key, modified: tab.modified, path: tab.path.map(str::to_string),
-        });
+        let entry = ManifestTab {
+            filename: tab.filename.to_string(), key: format!("{DOC_KEY_PREFIX}{i}"),
+            modified: tab.modified, path: tab.path.map(str::to_string),
+        };
+        if i == active_tab { front = entries.len(); }
+        let done = shelf.set(&entry.key, &base64_encode(&document_to_binary(tab.document, true)));
+        stored |= done;
+        if done || before.iter().any(|b| same(b, &entry)) { entries.push(entry); }
     }
-    shelf.set(SESSION_KEY, &write_manifest(&entries, active_tab));
+    // Nothing could be stored: the whole session from before is still right.
+    if !stored { return; }
+    let moved = before.len() != entries.len() || !before.iter().zip(&entries).all(|(a, b)| same(a, b));
+    if !shelf.set(SESSION_KEY, &write_manifest(&entries, front.min(entries.len() - 1))) && moved {
+        shelf.remove(SESSION_KEY);
+        return;
+    }
     remove_documents_from(shelf, tabs.len());
 }
 
@@ -204,8 +221,9 @@ fn remove_documents_from(shelf: &dyn Shelf, first: usize) {
 /// drawing that is missing or cannot be read is left out.
 pub(crate) fn load_session(shelf: &dyn Shelf) -> Option<(usize, Vec<RestoredTab>)> {
     let (active_tab, tabs) = read_manifest(&shelf.get(SESSION_KEY)?)?;
-    let mut restored = Vec::new();
-    for ManifestTab { filename, key, modified, path } in tabs {
+    let (mut restored, mut front) = (Vec::new(), 0);
+    for (i, ManifestTab { filename, key, modified, path }) in tabs.into_iter().enumerate() {
+        if i == active_tab { front = restored.len(); }
         let Some(encoded) = shelf.get(&key) else {
             log::warn!("session: missing document key '{}'", key);
             continue;
@@ -227,7 +245,7 @@ pub(crate) fn load_session(shelf: &dyn Shelf) -> Option<(usize, Vec<RestoredTab>
             Err(e) => log::warn!("session: binary decode failed for '{}': {}", key, e),
         }
     }
-    (!restored.is_empty()).then_some((active_tab, restored))
+    (!restored.is_empty()).then(|| (front.min(restored.len() - 1), restored))
 }
 
 // ---------------------------------------------------------------------------
@@ -274,6 +292,54 @@ mod tests {
         assert_eq!(shelf.0.borrow().keys().cloned().collect::<Vec<_>>(), ["jas_doc:0", "jas_session"]);
         save_session(&shelf, &[], 0);
         assert!(shelf.0.borrow().is_empty());
+    }
+
+    /// A storage that is full for some keys.
+    struct Full<'a>(&'a crate::workspace::kept::tests::Memory, &'a [&'a str]);
+    impl Shelf for Full<'_> {
+        fn get(&self, key: &str) -> Option<String> { self.0.get(key) }
+        fn set(&self, key: &str, text: &str) -> bool { !self.1.contains(&key) && self.0.set(key, text) }
+        fn remove(&self, key: &str) { self.0.remove(key) }
+    }
+
+    /// On a full storage no drawing comes back under the name and the file of
+    /// another: the next Save would put it there.
+    #[test]
+    fn a_full_storage_never_mixes_drawings_up() {
+        let page = |w: f64| {
+            let mut d = Document::default();
+            crate::document::artboard::ensure_artboards_invariant(&mut d.artboards, None);
+            d.artboards[0].width = w;
+            d
+        };
+        let (a, b, a2) = (page(1.0), page(2.0), page(3.0));
+        fn tab<'a>(filename: &'a str, document: &'a Document) -> OpenTab<'a> {
+            OpenTab { filename, document, modified: true, path: Some(filename) }
+        }
+        let back = |shelf: &dyn Shelf| load_session(shelf).map(|(at, tabs)| {
+            (at, tabs.into_iter().map(|t| (t.path.unwrap(), t.document.artboards[0].width)).collect::<Vec<_>>())
+        });
+        let start = || {
+            let m = crate::workspace::kept::tests::Memory::default();
+            save_session(&m, &[tab("a", &a), tab("b", &b)], 1);
+            m
+        };
+        // The same tabs: the copy from before is the best there is.
+        let m = start();
+        save_session(&Full(&m, &["jas_doc:0"]), &[tab("a", &a2), tab("b", &b)], 1);
+        assert_eq!(back(&m), Some((1, vec![("a".into(), 1.0), ("b".into(), 2.0)])));
+        // `a` was closed: its copy is not `b`.
+        let m = start();
+        save_session(&Full(&m, &["jas_doc:0"]), &[tab("b", &b), tab("c", &a2)], 0);
+        assert_eq!(back(&m), Some((0, vec![("c".into(), 3.0)])));
+        // The list of tabs itself does not fit: none rather than a wrong one.
+        let m = start();
+        save_session(&Full(&m, &["jas_session"]), &[tab("b", &b)], 0);
+        assert_eq!(back(&m), None);
+        // Nothing fits: all is as it was.
+        let m = start();
+        save_session(&Full(&m, &["jas_doc:0", "jas_session"]), &[tab("b", &b)], 0);
+        assert_eq!(back(&m), Some((1, vec![("a".into(), 1.0), ("b".into(), 2.0)])));
     }
 
     #[test]

@@ -127,7 +127,7 @@ All is kept in the browser's local storage of the site. Nothing goes to a server
 
 **When the documents are stored:** every 30 seconds, and when the page is left. All open documents are written each time, modified or not. With none open the session is taken away. A browser that crashes thus costs at most 30 seconds.
 
-**When it fails** (storage full or forbidden) nothing is said and work goes on. A document that no longer fits keeps the copy that was stored before.
+**When it fails** (storage full or forbidden) nothing is said and work goes on. A document that no longer fits keeps the copy that was stored before; if the copy in its place is another document's, it is left out of what comes back.
 
 **When it is read back:**
 

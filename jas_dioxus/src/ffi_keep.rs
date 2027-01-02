@@ -56,15 +56,15 @@ impl Shelf for Place {
     }
     /// A file is written beside the old one and then takes its place, so a crash
     /// in the middle leaves the old one whole.
-    fn set(&self, key: &str, text: &str) {
+    fn set(&self, key: &str, text: &str) -> bool {
         match self {
-            Place::Memory(m) => { m.borrow_mut().insert(key.into(), text.into()); }
+            Place::Memory(m) => { m.borrow_mut().insert(key.into(), text.into()); true }
             Place::Folder(dir) => {
-                if self.get(key).as_deref() == Some(text) { return; }
+                if self.get(key).as_deref() == Some(text) { return true; }
                 let (file, new) = (file_of(dir, key), file_of(dir, key).with_extension("new"));
-                if std::fs::write(&new, text).is_err() || std::fs::rename(&new, &file).is_err() {
-                    let _ = std::fs::remove_file(&new);
-                }
+                let done = std::fs::write(&new, text).is_ok() && std::fs::rename(&new, &file).is_ok();
+                if !done { let _ = std::fs::remove_file(&new); }
+                done
             }
         }
     }
@@ -240,9 +240,8 @@ pub unsafe extern "C" fn jas_keep_in(e: *mut JasEngine, dir: *const u8, len: usi
 
 /// **Store the open drawings** where [`jas_keep_in`] said, saved or not: every 30
 /// seconds and when the window closes, as the web page does. With none open the
-/// stored ones are taken away. On a full or forbidden disk nothing is said, and
-/// a drawing that cannot be written keeps the copy that was stored before
-/// (APP.md).
+/// stored ones are taken away. On a full or forbidden disk nothing is said: what
+/// then comes back is in APP.md, "What is kept between visits".
 ///
 /// # Safety
 /// `e` must be NULL or live.
@@ -466,6 +465,7 @@ mod tests {
     /// Names that Windows would take for one, or for none at all, are apart.
     #[test]
     fn each_name_has_a_file_of_its_own() {
+        let _counters = test_lock::lock();
         let dir = Dir::new("names");
         std::fs::create_dir_all(&dir.0).unwrap();
         let place = Place::Folder(dir.0.clone());
