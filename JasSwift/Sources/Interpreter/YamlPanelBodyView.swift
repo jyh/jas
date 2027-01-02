@@ -2705,6 +2705,8 @@ struct YamlElementView: View {
             .coordinateSpace(name: gradientSliderSpace)
         }
         .frame(height: 44)
+        // No element has this gradient yet (WIDGET_EVENTS.md, `gradient_slider`).
+        .opacity((bind?["pale"] as? String).map { evaluate($0, context: context).toBool() } == true ? 0.5 : 1)
         .focusable()
         .modifier(GradientSliderKeys { key, shift in
             widgetEvents?.gesture(element, name: "key", params: ["key": key, "shift": shift])
@@ -3356,12 +3358,10 @@ struct YamlElementView: View {
         let stateExpr = (bind?["value"] as? String)
             ?? (bind?["checked"] as? String)
             ?? (element["bind"] as? String)
-        let isChecked: Bool = {
-            if let e = stateExpr {
-                return evaluate(e, context: context).toBool()
-            }
-            return false
-        }()
+        let bound = stateExpr.map { evaluate($0, context: context) }
+        let isChecked = bound?.toBool() ?? false
+        // Null is neither on nor off: what the box tells of differs (WIDGET_EVENTS.md).
+        let isMixed: Bool = { if case .null? = bound { return true } else { return false } }()
         let isDisabled: Bool = {
             if let disExpr = bind?["disabled"] as? String {
                 return evaluate(disExpr, context: context).toBool()
@@ -3421,10 +3421,12 @@ struct YamlElementView: View {
             let labelColor: SwiftUI.Color = theme.map {
                 SwiftUI.Color(nsColor: $0.text)
             } ?? .primary
-            Toggle(isOn: Binding<Bool>(
-                get: { isChecked },
-                set: onToggle
-            )) {
+            // A Toggle of several sources shows the system's dash while they
+            // disagree, and a press then sets each of them on: the first tells.
+            let sources = isMixed
+                ? [Binding<Bool>(get: { false }, set: onToggle), Binding<Bool>(get: { true }, set: { _ in })]
+                : [Binding<Bool>(get: { isChecked }, set: onToggle)]
+            Toggle(sources: sources, isOn: \.self) {
                 SwiftUI.Text(label)
                     .foregroundColor(labelColor)
                     // An explicit colour is not dimmed with its box.

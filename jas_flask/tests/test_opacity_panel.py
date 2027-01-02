@@ -144,6 +144,10 @@ class TestOpacityPanel:
         assert entry.get("default") is False
         assert entry.get("per_document") is True
 
+    # What the item reads goes by the mask.
+    LINK_LABEL = ("{{if selection_has_mask and not selection_mask_linked "
+                  "then 'Link Opacity Mask' else 'Unlink Opacity Mask'}}")
+
     # ── Menu entries ───────────────────────────────────────────
 
     def test_menu_contains_all_entries(self, panel):
@@ -151,7 +155,7 @@ class TestOpacityPanel:
         expected = [
             "Hide Thumbnails", "Show Options",
             "Make Opacity Mask", "Release Opacity Mask",
-            "Disable Opacity Mask", "Unlink Opacity Mask",
+            "Disable Opacity Mask", self.LINK_LABEL,
             "New Opacity Masks Are Clipping", "New Opacity Masks Are Inverted",
             "Page Isolated Blending", "Page Knockout Group",
         ]
@@ -171,7 +175,7 @@ class TestOpacityPanel:
         assert entry.get("enabled_when") == "selection_has_mask"
 
     def test_menu_unlink_mask_enabled_when_has_mask(self, panel):
-        entry = self._menu_by_label(panel, "Unlink Opacity Mask")
+        entry = self._menu_by_label(panel, self.LINK_LABEL)
         assert entry.get("enabled_when") == "selection_has_mask"
 
     def test_menu_page_isolated_blending_is_enabled_and_checked_from_the_document(self, panel):

@@ -1969,6 +1969,39 @@ impl Controller {
         done.told
     }
 
+    /// The compound shapes that Release and Expand take apart: the selected ones
+    /// and those in selected groups and layers, in order, but for locked ones and
+    /// what is in something locked.
+    pub fn selected_compounds(doc: &Document) -> Vec<ElementPath> {
+        use crate::geometry::live::LiveVariant;
+        fn compounds(elem: &Element, path: &ElementPath, out: &mut Vec<ElementPath>) {
+            let children = match elem {
+                // A locked one is neither released nor expanded.
+                e if e.locked() => return,
+                Element::Live(LiveVariant::CompoundShape(_)) => return out.push(path.clone()),
+                Element::Group(g) => &g.children,
+                Element::Layer(l) => &l.children,
+                _ => return,
+            };
+            for (i, c) in children.iter().enumerate() {
+                compounds(c, &[&path[..], &[i]].concat(), out);
+            }
+        }
+        let mut paths: Vec<ElementPath> = Vec::new();
+        for es in &doc.selection {
+            let locked = |n: usize| doc.get_element(&es.path[..n].to_vec()).is_some_and(|e| e.locked());
+            if (1..es.path.len()).any(locked) {
+                continue;
+            }
+            if let Some(elem) = doc.get_element(&es.path) {
+                compounds(elem, &es.path, &mut paths);
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
     /// Put `parts_of(compound)` in place of every compound shape the selection
     /// holds, each in the compound's OWN parent at its own place, at any depth,
     /// and select the parts.
@@ -1985,32 +2018,8 @@ impl Controller {
         parts_of: impl Fn(&crate::geometry::live::CompoundShape) -> Vec<Rc<Element>>,
     ) {
         use crate::geometry::live::LiveVariant;
-        fn compounds(elem: &Element, path: &ElementPath, out: &mut Vec<ElementPath>) {
-            let children = match elem {
-                // A locked one is neither released nor expanded.
-                e if e.locked() => return,
-                Element::Live(LiveVariant::CompoundShape(_)) => return out.push(path.clone()),
-                Element::Group(g) => &g.children,
-                Element::Layer(l) => &l.children,
-                _ => return,
-            };
-            for (i, c) in children.iter().enumerate() {
-                compounds(c, &[&path[..], &[i]].concat(), out);
-            }
-        }
         let doc = model.document();
-        let mut paths: Vec<ElementPath> = Vec::new();
-        for es in &doc.selection {
-            let locked = |n: usize| doc.get_element(&es.path[..n].to_vec()).is_some_and(|e| e.locked());
-            if (1..es.path.len()).any(locked) {
-                continue;
-            }
-            if let Some(elem) = doc.get_element(&es.path) {
-                compounds(elem, &es.path, &mut paths);
-            }
-        }
-        paths.sort();
-        paths.dedup();
+        let mut paths = Self::selected_compounds(doc);
         if paths.is_empty() {
             return;
         }

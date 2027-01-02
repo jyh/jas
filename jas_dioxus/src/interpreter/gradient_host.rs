@@ -273,6 +273,7 @@ pub fn live_values(doc: &Document, fill_on_top: bool) -> serde_json::Map<String,
     let g = match selection_gradient(doc, fill_on_top) {
         SelectionGradient::Empty => return m,
         SelectionGradient::Mixed => {
+            let mut stops_differ = false;
             for es in &doc.selection {
                 let Some(elem) = doc.get_element(&es.path) else { continue };
                 crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
@@ -281,6 +282,7 @@ pub fn live_values(doc: &Document, fill_on_top: bool) -> serde_json::Map<String,
                         m = own;
                         return;
                     }
+                    stops_differ |= own.get("stops") != m.get("stops");
                     for (k, v) in m.iter_mut().filter(|(k, v)| *k != "stops" && own.get(*k) != Some(&**v)) {
                         // A choice by name has no null: its blank is the empty word.
                         *v = if v.is_string() { "".into() } else { Value::Null };
@@ -288,6 +290,7 @@ pub fn live_values(doc: &Document, fill_on_top: bool) -> serde_json::Map<String,
                 });
             }
             m.insert("preview_state".into(), json!(false));
+            m.insert("stops_differ".into(), json!(stops_differ));
             return m;
         }
         // `preview_state`: the panel shows a SEED when the active attribute is
@@ -298,6 +301,7 @@ pub fn live_values(doc: &Document, fill_on_top: bool) -> serde_json::Map<String,
         SelectionGradient::Solid(c) => { m.insert("preview_state".into(), json!(true)); seed_gradient(c) }
     };
     m.append(&mut panel_values(&g));
+    m.insert("stops_differ".into(), json!(false));
     m
 }
 
@@ -1180,6 +1184,19 @@ mod tests {
         assert!(!apply_render_key(&mut m, true, "gradient_angle", &json!("45")), "a refused value writes nothing");
     }
 
+    /// `stops_differ`, which greys the bin: true only when the members' stops are
+    /// not all the same; a member without a gradient counts with its seed.
+    /// Swift twin: `theBinGoesByWhetherTheStopsDiffer`.
+    #[test]
+    fn the_bin_goes_by_whether_the_stops_differ() {
+        let mut m = model_with(vec![graded(None, RED, BLUE), graded(None, RED, BLUE), rect(Some(RED)), rect(Some(RED))], &[0]);
+        assert!(apply_render_key(&mut m, true, "gradient_angle", &json!(30.0)));
+        for (selected, differ) in [(&[0usize][..], false), (&[0, 1], false), (&[2, 3], false), (&[0, 2], true), (&[0, 1, 3], true)] {
+            select(&mut m, selected);
+            assert_eq!(live_values(m.document(), true)["stops_differ"], json!(differ), "{selected:?}");
+        }
+    }
+
     /// Each field by itself: what the members share, and a blank where they
     /// differ. Swift twin: `aMixedSelectionShowsWhatItsMembersShare`.
     #[test]
@@ -1191,7 +1208,7 @@ mod tests {
         select(&mut m, &[0, 1]);
         let shown = |m: &Model| { let mut v = live_values(m.document(), true); v.remove("stops"); Value::Object(v) };
         assert_eq!(shown(&m), json!({"type": "linear", "angle": null, "aspect_ratio": 100.0, "method": "",
-                                     "dither": null, "stroke_sub_mode": "within", "preview_state": false}));
+                                     "dither": null, "stroke_sub_mode": "within", "preview_state": false, "stops_differ": true}));
         assert!(apply_render_key(&mut m, true, "gradient_type", &json!("radial")));
         select(&mut m, &[1, 2]);
         assert_eq!((shown(&m)["type"].clone(), shown(&m)["angle"].clone()), (json!(""), json!(0.0)),
@@ -1329,8 +1346,8 @@ mod tests {
         let mut m = model_with(vec![rect(Some(BLUE))], &[0]);
         assert!(apply_render_key(&mut m, true, "gradient_angle", &json!(30.0)));
         let v = live_values(m.document(), true);
-        // The six gradient fields, the stops and `preview_state` (row 147).
-        assert_eq!(v.len(), 8, "{v:?}");
+        // The six gradient fields, the stops, `preview_state` (row 147) and `stops_differ`.
+        assert_eq!(v.len(), 9, "{v:?}");
         for k in v.keys() {
             assert!(declared.contains_key(k), "{k} is not a declared Gradient panel field");
         }

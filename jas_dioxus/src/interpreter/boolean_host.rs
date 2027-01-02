@@ -131,6 +131,13 @@ pub fn selection_has_compound_shape(doc: &crate::document::document::Document) -
     })
 }
 
+/// The predicate of Release and Expand Compound Shape in the menu,
+/// `active_document.selection_holds_compound_shape`: is there one they would take
+/// apart? They reach through groups and pass over what is locked.
+pub fn selection_holds_compound_shape(doc: &crate::document::document::Document) -> bool {
+    !crate::document::controller::Controller::selected_compounds(doc).is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -283,6 +290,31 @@ mod tests {
         // A stale path is false, never a panic (Swift's comment names this case).
         let stale = model_with(vec![rect(0.0, 0.0, 1.0, 1.0)], &[7]);
         assert!(!selection_has_compound_shape(stale.document()), "a stale selection path");
+    }
+
+    /// The menu's Release and Expand reach through groups and pass over what is
+    /// locked: they can be chosen exactly when they would do something. Swift twin:
+    /// `theMenusCompoundRowsGoByWhatTheyWouldTakeApart`.
+    #[test]
+    fn the_menus_compound_rows_go_by_what_they_would_take_apart() {
+        let compound = || { let mut m = overlapping(); assert!(run(&mut m, "boolean_union_compound", &BooleanOptions::default())); top_level(&m).remove(0) };
+        let group = |e: Element| Element::Group(crate::geometry::element::GroupElem { children: vec![std::rc::Rc::new(e)], ..Default::default() });
+        let lock = |mut e: Element| { e.common_mut().locked = true; e };
+        for (name, element, holds) in [
+            ("a rect", rect(0.0, 0.0, 1.0, 1.0), false),
+            ("a compound shape", compound(), true),
+            ("one in a group", group(compound()), true),
+            ("one in a group in a group", group(group(compound())), true),
+            ("a locked one", lock(compound()), false),
+            ("a locked one in a group", group(lock(compound())), false),
+            ("one in a locked group", lock(group(compound())), false),
+        ] {
+            let mut m = model_with(vec![element], &[0]);
+            assert_eq!(selection_holds_compound_shape(m.document()), holds, "{name}");
+            let before = m.document().layers.clone();
+            run(&mut m, "expand_compound_shape", &BooleanOptions::default());
+            assert_eq!(m.document().layers != before, holds, "{name}: Expand does something exactly then");
+        }
     }
 
     #[test]

@@ -67,7 +67,8 @@ state:
     default: classic
     description: >
       Working interpolation/topology method. classic / smooth apply to
-      linear/radial; points / lines apply to freeform. Smooth and
+      linear/radial; points / lines apply to freeform, which the panel
+      does not offer, so its list has the first two. Smooth and
       freeform topologies are pending_renderer.
   dither:
     type: bool
@@ -128,6 +129,13 @@ state:
       state.fill_on_top) is solid or none and the panel is showing a
       seeded default gradient. Cleared on first edit (which promotes
       the attribute to a gradient — see Phase 5 fill-type coupling).
+      While it is true the slider is drawn pale.
+  stops_differ:
+    type: bool
+    default: false
+    description: >
+      True when the selected elements do not all have the same stops: the
+      slider then shows those of the first.
 
 menu:
   - label: "Reverse Gradient"
@@ -321,19 +329,24 @@ content:
                       type: icon_button
                       summary: "Within stroke"
                       icon: gradient_within_stroke
-                      bind: { checked: "panel.stroke_sub_mode == 'within'" }
+                      # The three are about a stroke: grey while the fill is edited.
+                      bind: { checked: "panel.stroke_sub_mode == 'within'", disabled: "state.fill_on_top or active_document.selection_is_only_text" }
+                      behavior:
+                        - event: click
+                          effects:
+                            - set: { gradient_stroke_sub_mode: '"within"' }
                     - id: grad_stroke_along_button
                       type: icon_button
                       summary: "Along stroke"
                       icon: gradient_along_stroke
-                      enabled_when: "false"  # status: pending_renderer
-                      bind: { checked: "panel.stroke_sub_mode == 'along'" }
+                      # status: pending_renderer
+                      bind: { checked: "panel.stroke_sub_mode == 'along'", disabled: "true" }
                     - id: grad_stroke_across_button
                       type: icon_button
                       summary: "Across stroke"
                       icon: gradient_across_stroke
-                      enabled_when: "false"  # status: pending_renderer
-                      bind: { checked: "panel.stroke_sub_mode == 'across'" }
+                      # status: pending_renderer
+                      bind: { checked: "panel.stroke_sub_mode == 'across'", disabled: "true" }
 
             # Angle
             - type: row
@@ -346,6 +359,7 @@ content:
                   bind: { value: "panel.angle", disabled: "active_document.selection_is_only_text" }
                   min: -180
                   max: 180
+                  wrap: true  # an angle goes round: 370 is 10
                   options: [-135, -90, -45, 0, 45, 90, 135, 180]
                   behavior:
                     - event: change
@@ -389,8 +403,6 @@ content:
                   options:
                     - { value: classic, label: "Classic" }
                     - { value: smooth,  label: "Smooth" }
-                    - { value: points,  label: "Points (freeform)" }
-                    - { value: lines,   label: "Lines (freeform)" }
                   behavior:
                     - event: change
                       description: >-
@@ -437,6 +449,8 @@ content:
             stops: "panel.stops"
             selected_stop_index: "panel.selected_stop_index"
             selected_midpoint_index: "panel.selected_midpoint_index"
+            # No element has this gradient yet: it is what the first edit gives.
+            pale: "panel.preview_state"
           behavior:
             - event: commit
               description: >-
@@ -462,7 +476,7 @@ content:
           summary: "Delete selected stop"
           icon: trash
           bind:
-            disabled: "panel.selected_stop_index < 0 or panel.stops.length <= 2"
+            disabled: "panel.selected_stop_index < 0 or panel.stops.length <= 2 or panel.stops_differ"
           behavior:
             - event: click
               description: >-
@@ -470,8 +484,9 @@ content:
                 TRASH_BUTTON, The slider law (precisely)): the stop is removed without
                 sorting, and the selection moves to the stop on its left, or to stop 0
                 when the first stop was deleted. Disabled when no stop is selected
-                (a selected midpoint sets the stop index to -1) or when only two stops
-                remain, the minimum. gradient_stop_delete edits the selected stop of the
+                (a selected midpoint sets the stop index to -1), when only two stops
+                remain, the minimum, and when the selected elements have different
+                stops, for then the one shown is the first element's alone. gradient_stop_delete edits the selected stop of the
                 selection's gradient, as the two stop combos do; the value it carries
                 is not read.
               effects:

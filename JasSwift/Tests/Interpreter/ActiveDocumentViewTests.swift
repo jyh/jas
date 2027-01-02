@@ -189,6 +189,28 @@ import Foundation
     #expect(predicate(compound, selecting: [0, 7]) == false)
 }
 
+/// The menu's Release and Expand reach through groups and pass over what is
+/// locked: they can be chosen exactly when they would do something. Mirrors
+/// `the_menus_compound_rows_go_by_what_they_would_take_apart`.
+@Test func theMenusCompoundRowsGoByWhatTheyWouldTakeApart() {
+    let rect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10))
+    let compound = Element.live(.compoundShape(CompoundShape(
+        operation: .union, operands: [rect, .rect(Rect(x: 5, y: 0, width: 10, height: 10))], name: nil)))
+    func group(_ e: Element) -> Element { .group(Group(children: [e])) }
+    for (name, element, holds) in [
+        ("a rect", rect, false), ("a compound shape", compound, true),
+        ("one in a group", group(compound), true), ("one in a group in a group", group(group(compound)), true),
+        ("a locked one", compound.withLocked(true), false), ("a locked one in a group", group(compound.withLocked(true)), false),
+        ("one in a locked group", group(compound).withLocked(true), false),
+    ] {
+        let model = Model(document: Document(layers: [Layer(children: [element])], selection: [ElementSelection.all([0, 0])]))
+        #expect(buildActiveDocumentView(model: model)["selection_holds_compound_shape"] as? Bool == holds, "\(name)")
+        let before = model.document.layers
+        Controller(model: model).expandCompoundShape()
+        #expect((model.document.layers != before) == holds, "\(name): Expand does something exactly then")
+    }
+}
+
 // The per-document recent colours are `active_document.recent_colors`
 // (runtime_contexts.yaml), read by the Color and Swatches panels. Until
 // 2026-10-12 they were a panel key, mirrored into each panel by a bridge.

@@ -322,11 +322,8 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
         for (field, shared) in crate::interpreter::paragraph_host::shared_numbers(&wrappers) {
             m.insert(field.into(), serde_json::json!(shared));
         }
-        let hyphs: Vec<bool> = wrappers.iter()
-            .map(|w| w.jas_hyphenate.unwrap_or(false)).collect();
-        if let Some(v) = agree(&hyphs) {
-            m.insert("hyphenate".into(), J::Bool(v));
-        }
+        // And so is Hyphenate, whose box then shows a dash.
+        m.insert("hyphenate".into(), serde_json::json!(crate::interpreter::paragraph_host::shared_hyphenate(&wrappers)));
         let hps: Vec<bool> = wrappers.iter()
             .map(|w| w.jas_hanging_punctuation.unwrap_or(false)).collect();
         if let Some(v) = agree(&hps) {

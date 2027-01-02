@@ -282,6 +282,7 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `has_selection`, `selection_count` | the selected paths: a selected group counts as one, a partly selected path as one |
 | `element_selection` | the selected paths, as **paths**, not ids |
 | `selection_has_compound_shape` | whether one of the selected elements is itself a compound shape |
+| `selection_holds_compound_shape` | whether Release or Expand Compound Shape would find one: selected, or in a selected group, and not locked |
 | `selection_has_brushed_stroke`, `selection_is_single_brushed_stroke` | whether a selected path has a brush (what lies in a selected group does not count); whether exactly one element is selected and has one |
 | `selection_drawn_by_brushes` | whether something selected has a stroke and each such stroke is drawn by its brush: the leaf, at any depth of a group, is a path whose brush is found and has what it needs (STROKES.md, *Brushes*). An element without a stroke does not count |
 | `selection_brush_library`, `selection_brush_slug` | the brush of that single one, split at the first `/`; null otherwise |

@@ -12,20 +12,12 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 2 | The whole panel grey while no text is selected | its fields stay live | CHARACTER.md |
 | 3 | **Optical kerning** worked out from the shapes of the letters | the word is kept and drawn like Auto | CHARACTER.md |
 | 9 | **Gradient:** Add to Swatches puts the gradient into the library | the button does nothing | GRADIENT.md |
-| 10 | An angle goes round: 370 is stored as 10 | the field stops at −180 and 180, and 370 is stored as 180 | GRADIENT.md |
-| 11 | Within, Along and Across grey while the fill is edited; Within works | never grey for that; Within does nothing | GRADIENT.md |
-| 12 | The list of methods follows the type | always all four | GRADIENT.md |
-| 13 | The bin grey while the selected gradients differ | live | GRADIENT.md |
-| 14 | A sign that the gradient shown is only a proposal | none | GRADIENT.md |
-| 15 | **Opacity:** "Unlink Opacity Mask" reads "Link Opacity Mask" when the mask is unlinked | the words never change | OPACITY.md |
 | 16 | No link picture where there is no mask | it is there, greyed | OPACITY.md |
 | 17 | A caption that names the kind of the selected element | none | OPACITY.md |
 | 18 | The artwork's picture dragged onto the mask's picture makes the mask | no such drag | OPACITY.md |
 | 19 | **Color, Swatches, Gradient:** a double click on the fill and stroke squares opens nothing | it opens the colour picker | COLOR.md, SWATCHES.md, GRADIENT.md |
-| 20 | **Swatch Options:** `°` and `%` after the numbers, the hue to 359 | no units, the hue to 360 | SWATCHES.md |
 | 21 | Preview in Swatch Options shows the colour before OK | the box changes nothing | `workspace/dialogs/swatch_options.yaml` |
 | 22 | A global swatch: change it, and all that wears it changes; spot colours | both boxes are grey | SWATCHES.md |
-| 23 | **Boolean:** the four menu items about compound shapes grey when they cannot act | always live | BOOLEAN.md |
 | 24 | A Defaults button in Boolean Options | none | BOOLEAN.md |
 | 30 | **Artboards:** the arrows grey at the ends of the list | grey only with nothing selected | ARTBOARDS.md, which also has an example against it |
 | 31 | Delete Empty Artboards grey when there is none | always live | ARTBOARDS.md |
@@ -34,7 +26,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 34 | The preset in the dialog follows width and height | it opens at Custom | ARTBOARDS.md |
 | 35 | Another size in the dialog keeps the chosen reference point in its place | the artboard grows from its top left corner | ARTBOARDS.md |
 | 37 | New Layer asks first, with the next colour proposed | a layer at once, without a colour | LAYERS.md |
-| 42 | **Save Workspace As** opens with the arrangement's name filled in | empty | `WORKSPACE.md` at the root |
 
 ## Tools
 
@@ -71,7 +62,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 |---|---|---|---|
 | 77 | Freeform gradients | the type is stored, nothing is drawn; the button looks live and does nothing | GRADIENT.md |
 | 78 | A library of gradients that belongs to the document | three fixed libraries | GRADIENT.md |
-| 79 | A third state of a checkbox where the selection differs | on or off | PARAGRAPH.md, GRADIENT.md |
 | 80 | Patterns as a fill; scaling them apart from the shape | none; both boxes in Scale Options are grey | SCALE_TOOL.md |
 | 81 | Making Scatter, Art, Pattern and Bristle brushes in the dialog, with a sample stroke | Calligraphic only, no sample | BRUSH_OPTIONS_DIALOG.md |
 | 82 | Brushes dragged into the panel and out of it | none | BRUSHES.md |

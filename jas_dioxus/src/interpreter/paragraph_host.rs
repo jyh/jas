@@ -586,6 +586,15 @@ pub fn shared_numbers(wrappers: &[Tspan]) -> [(&'static str, Option<f64>); 5] {
     ]
 }
 
+/// Hyphenate as `wrappers` hold it, or `None` where they differ: the panel's box
+/// shows a dash then (WIDGET_EVENTS.md, `checkbox`). For display alone, as
+/// [`shared_numbers`] is.
+pub fn shared_hyphenate(wrappers: &[Tspan]) -> Option<bool> {
+    let mut values = wrappers.iter().map(|w| w.jas_hyphenate.unwrap_or(false));
+    let first = values.next()?;
+    values.all(|v| v == first).then_some(first)
+}
+
 /// The panel as the DOCUMENT says it is (display read).
 pub fn panel_from_document(doc: &crate::document::document::Document)
     -> ParagraphPanelState {
@@ -691,7 +700,7 @@ pub fn live_values(doc: &crate::document::document::Document)
             m.insert(field.into(), json!(shared));
         }
     }
-    m.insert("hyphenate".into(), json!(pp.hyphenate));
+    m.insert("hyphenate".into(), if wrappers.is_empty() { json!(pp.hyphenate) } else { json!(shared_hyphenate(&wrappers)) });
     m.insert("hanging_punctuation".into(), json!(pp.hanging_punctuation));
     debug_assert_eq!(m.len(), FIELDS.len(),
                      "live_values must expose every field the panel declares");
@@ -1305,6 +1314,18 @@ mod tests {
         pp2.left_indent = 7.0;
         sync_from_wrappers(&mut pp2, &[a, c]);
         assert_eq!(pp2.left_indent, 10.0, "an agreed indent was not taken");
+    }
+
+    /// Where the paragraphs differ in Hyphenate its box shows a dash, which is a
+    /// null; a marker that says nothing counts as off. Swift twin:
+    /// `hyphenateIsNullWhereTheParagraphsDiffer`.
+    #[test]
+    fn hyphenate_is_null_where_the_paragraphs_differ() {
+        let of = |v: Option<bool>| { let mut w = wrapper(); w.jas_hyphenate = v; w };
+        for (a, b, shown) in [(Some(true), Some(true), Some(true)), (None, Some(false), Some(false)),
+                              (Some(true), None, None), (Some(false), Some(true), None)] {
+            assert_eq!(shared_hyphenate(&[of(a), of(b)]), shown, "{a:?} beside {b:?}");
+        }
     }
 
     /// PARAGRAPH.md §Selection model rule 2: a number field on which the

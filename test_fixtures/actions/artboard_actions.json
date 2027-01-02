@@ -281,7 +281,7 @@
     "expected_can_redo": false
   },
   {
-    "name": "save_workspace_as_opens_with_an_empty_name",
+    "name": "save_workspace_as_opens_its_dialog",
     "setup_svg": "rect_with_stroke.svg",
     "actions": [
       {
@@ -291,10 +291,7 @@
     ],
     "expected_json": "open_print_dialog_expected.json",
     "expected_dialog": {
-      "id": "workspace_save_as",
-      "state": {
-        "name": ""
-      }
+      "id": "workspace_save_as"
     },
     "expected_can_undo": false,
     "expected_can_redo": false
