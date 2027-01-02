@@ -6004,10 +6004,13 @@ internal sealed unsafe class Canvas : IDisposable
         var answer = JasCore.TakeString(JasCore.jas_row_drag(_engine, ask, (nuint)ask.Length));
         if (!cmd.Over) { _report($"ROW DRAG {cmd.Ask} told={answer} {Tids()}"); }
         PostToUi(() => cmd.Told?.Invoke(answer));
-        if (RowWire.Read(answer) is not { DocChanged: true }) { return false; }
-        DirtyFromModel();
-        ApplyMenuRefresh("panel");
-        return true;
+        if (RowWire.Read(answer) is { DocChanged: true })
+        {
+            DirtyFromModel();
+            ApplyMenuRefresh("panel");
+        }
+        // The canvas frames the artboard whose row a drag has just selected.
+        return !cmd.Over;
     }
 
     /// <summary>
@@ -6082,7 +6085,8 @@ internal sealed unsafe class Canvas : IDisposable
         _report($"PANEL MENU RAN {runHead} outcome={(channel.Length == 0 ? "changed" : "unchanged")} "
               + $"changed-rows={changedRows} doc-changed={(docChanged ? "true" : "false")} "
               + $"channel={(channel.Length == 0 ? "(clear)" : channel)} {Tids()}");
-        return docChanged;
+        // Enter Isolation Mode fades the rest and leaves the document as it was.
+        return PanelWire.PanelEventRepaints(docChanged, channel);
     }
 
     /// <summary>
