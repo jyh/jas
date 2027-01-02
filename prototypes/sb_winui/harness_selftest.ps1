@@ -4097,6 +4097,12 @@ Test-Case 'box: a LogonUI in the console session is locked' { Get-SbBoxReadiness
 Test-Case 'saver: none up, nothing to do, whatever it would ask' { "$(Get-SbSaverStep 'no' 'no') $(Get-SbSaverStep 'no' 'yes') $(Get-SbSaverStep 'no' 'unreadable')" } 'none none none'
 Test-Case 'saver: one without a password is ended, one with it or that cannot be read is a lock' { "$(Get-SbSaverStep 'yes' 'no') $(Get-SbSaverStep 'yes' 'yes') $(Get-SbSaverStep 'yes' 'unreadable')" } 'end locked locked'
 Test-Case 'saver: unreadable is never none' { Get-SbSaverStep 'unreadable' 'no' } 'unreadable'
+# In Windows PowerShell itself, which runs the harness on the box: there the call
+# threw while it returned a number, and under pwsh it did not.
+Test-Case 'saver: Windows PowerShell can ask it to end' {
+    $said = & powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$PSScriptRoot\screen_saver.ps1'; Initialize-SbSaver; try { [SbSaver]::End() } catch { 'threw' }"
+    "$said" -cmatch '^(unreadable|\d+)$'
+} 'True'
 function Test-SaverBox([string]$Running, [string]$Asks) {
     Get-SbBoxReadiness (New-SbBoxSnap -Rows @('BOX WINDOWS session=1 screen=0,0,2560,1440 topmost=1', $boxTray, (Get-SbSaverRow $Running $Asks)))
 }

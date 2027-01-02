@@ -55,14 +55,16 @@ public static class SbSaver {
     static string Ask(uint what) { int v; return !SystemParametersInfo(what, 0, out v, 0) ? "unreadable" : v != 0 ? "yes" : "no"; }
     public static string Running() { return Ask(0x72); } // SPI_GETSCREENSAVERRUNNING
     public static string Asks() { return Ask(0x76); }    // SPI_GETSCREENSAVESECURE
-    // How many windows were asked to close; -1 when the saver's desktop could not be opened.
-    public static int End() {
+    // How many windows were asked to close, or "unreadable" when the saver's desktop could not be opened.
+    // Text, not a number: Windows PowerShell 5.1 threw on this call when it returned an int
+    // ("the result type Int32 of the dynamic binding ..."), and the saver stayed.
+    public static string End() {
         IntPtr d = OpenDesktop("Screen-saver", 0, false, 0x81); // read objects, write objects
-        if (d == IntPtr.Zero) return -1;
+        if (d == IntPtr.Zero) return "unreadable";
         int n = 0;
         EnumDesktopWindows(d, (h, l) => { if (IsWindowVisible(h) && PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero)) n++; return true; }, IntPtr.Zero);
         CloseDesktop(d);
-        return n;
+        return n.ToString();
     }
 }
 '@
@@ -78,7 +80,7 @@ function Clear-SbScreenSaver {
     $step = Get-SbSaverStep $running $asks
     if ($step -eq 'end') {
         $asked = [SbSaver]::End()
-        for ($i = 0; $asked -gt 0 -and $i -lt 20 -and [SbSaver]::Running() -cne 'no'; $i++) { Start-Sleep -Milliseconds 250 }
+        for ($i = 0; $i -lt 20 -and [SbSaver]::Running() -cne 'no'; $i++) { Start-Sleep -Milliseconds 250 }
         $running = [SbSaver]::Running()
         $row += " asked=$asked still=$running"
     }
