@@ -19,3 +19,10 @@ import Testing
     #expect(template != nil, "the compiled layout carries the tab label")
     #expect(template?.contains("doc.is_modified") == true, "the spec names the mark: \(template ?? "nil")")
 }
+
+/// APP.md, *The row of tabs*: a file's name, without the folders it lies in.
+@Test func aFilesTabShowsItsNameAndNotItsFolders() {
+    let model = Model(filename: "/Users/somebody/Drawings/plan.svg")
+    #expect(canvasTabLabel(name: model.shownName, isModified: true) == "plan.svg *")
+    #expect(Model(filename: "Untitled-3").shownName == "Untitled-3")
+}
