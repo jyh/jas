@@ -48,4 +48,5 @@ pub mod knuth_plass;
 pub mod layers_filter;
 pub mod magic_wand;
 pub mod eyedropper;
+pub mod tip_sweep;
 pub mod transform_apply;

@@ -15,9 +15,12 @@ use crate::document::controller::Controller;
 use crate::document::document::{ElementPath, ElementSelection};
 use crate::document::model::{Model, NonUndoableIntent};
 use crate::algorithms::fit_curve::fit_curve;
+use crate::algorithms::outline::{Outline, Side};
+use crate::algorithms::outline_boolean::{with_net, Region, Whose};
+use crate::algorithms::tip_sweep::{swept, Tip};
 use crate::geometry::element::{
     Color, CommonProps, Element, EllipseElem, Fill, LineElem, PathCommand, PathElem,
-    PolygonElem, RectElem, Stroke,
+    PolygonElem, RectElem, Stroke, Transform,
 };
 use crate::geometry::regular_shapes::{regular_polygon_points, star_points};
 
@@ -2666,7 +2669,7 @@ fn run_doc_effect(
             // exceeds the tip's spacing — so a curved drag deposits dabs
             // ALONG the path instead of leaving the buffer with only the
             // press + release points (which would sweep a single straight
-            // segment). Spacing matches blob_brush_sweep_region: half the
+            // segment). Spacing: half the
             // tip's min dimension, floored at 0.5. First point always lands.
             if let serde_json::Value::Object(args) = spec {
                 let name = args.get("buffer").and_then(|v| v.as_str()).unwrap_or("");
@@ -6348,117 +6351,74 @@ fn blob_brush_effective_tip(
     (size, angle, roundness)
 }
 
-/// Generate a 16-segment polygon ring approximating an ellipse
-/// centered at (cx, cy) with horizontal axis = size/2, vertical
-/// axis = size × roundness/100 / 2, rotated by `angle_deg`.
-fn blob_brush_oval_ring(
-    cx: f64, cy: f64,
-    size: f64, angle_deg: f64, roundness_pct: f64,
-) -> Vec<(f64, f64)> {
-    const SEGMENTS: usize = 16;
-    let rx = size * 0.5;
-    let ry = size * (roundness_pct / 100.0) * 0.5;
-    let rad = angle_deg.to_radians();
-    let (cs, sn) = (rad.cos(), rad.sin());
-    let mut out = Vec::with_capacity(SEGMENTS);
-    for i in 0..SEGMENTS {
-        let t = 2.0 * std::f64::consts::PI * (i as f64) / (SEGMENTS as f64);
-        let lx = rx * t.cos();
-        let ly = ry * t.sin();
-        let x = cx + lx * cs - ly * sn;
-        let y = cy + lx * sn + ly * cs;
-        out.push((x, y));
-    }
-    out
+/// The tip as the sweep takes it.
+fn blob_brush_tip(store: &StateStore, ctx: &serde_json::Value) -> Tip {
+    let (size, angle, roundness) = blob_brush_effective_tip(store, ctx);
+    Tip { rx: size / 2.0, ry: size * roundness / 200.0, turned: angle.to_radians() }
 }
 
-/// Arc-length resample a point sequence at uniform `spacing`
-/// intervals, interpolating between input points so consecutive
-/// output dabs are at most `spacing` apart regardless of input
-/// density. Always keeps the first and last points.
-fn blob_brush_arc_length_subsample(
-    points: &[(f64, f64)], spacing: f64,
-) -> Vec<(f64, f64)> {
-    if points.len() < 2 || spacing <= 0.0 {
-        return points.to_vec();
-    }
-    let mut out = vec![points[0]];
-    // remaining_to_next: how much arc length must elapse before we
-    // emit the next sample.
-    let mut remaining = spacing;
-    for window in points.windows(2) {
-        let (ax, ay) = window[0];
-        let (bx, by) = window[1];
-        let dx = bx - ax;
-        let dy = by - ay;
-        let seg_len = (dx * dx + dy * dy).sqrt();
-        if seg_len <= 0.0 {
-            continue;
-        }
-        // Walk along this segment, emitting a sample every time
-        // the cumulative distance reaches `remaining`.
-        let mut t_at = 0.0; // distance already consumed on segment
-        while t_at + remaining <= seg_len {
-            t_at += remaining;
-            let t = t_at / seg_len;
-            out.push((ax + dx * t, ay + dy * t));
-            remaining = spacing;
-        }
-        remaining -= seg_len - t_at;
-    }
-    let tail = *points.last().unwrap();
-    if out.last() != Some(&tail) {
-        out.push(tail);
-    }
-    out
-}
-
-/// Build the swept region from buffer points and tip params.
-/// Subsamples the buffer at ½ × min tip dimension, places an oval
-/// at each sample, and unites the ovals, neighbours first, so that a
-/// long stroke does not read all of its area again at every oval.
-fn blob_brush_sweep_region(
-    points: &[(f64, f64)], tip: (f64, f64, f64),
-) -> Vec<Vec<(f64, f64)>> {
-    use crate::algorithms::boolean::{boolean_union, union_of_neighbours};
-    union_of_neighbours(blob_brush_sweep_ovals(points, tip), boolean_union)
-}
-
-/// The ovals of [`blob_brush_sweep_region`], in the order of the stroke.
-fn blob_brush_sweep_ovals(
-    points: &[(f64, f64)], tip: (f64, f64, f64),
-) -> Vec<Vec<Vec<(f64, f64)>>> {
-    let (size, angle, roundness) = tip;
-    let min_dim = size.min(size * roundness / 100.0);
-    let spacing = (min_dim * 0.5).max(0.5);
-    let samples = blob_brush_arc_length_subsample(points, spacing);
-    samples
-        .into_iter()
-        .map(|(cx, cy)| vec![blob_brush_oval_ring(cx, cy, size, angle, roundness)])
-        .collect()
-}
-
-/// The drag a painted blob follows: `points` smoothed by the curve fitter,
-/// with `error` as for the Paintbrush, and flattened again
-/// (BLOB_BRUSH_TOOL.md §Fidelity). A drag of two places or fewer has nothing
-/// to smooth.
-fn blob_brush_smoothed(points: &[(f64, f64)], error: f64) -> Vec<(f64, f64)> {
-    const STEPS: usize = 20;
+/// The line through the places of a drag, smoothed by the curve fitter when
+/// painting, with the `error` of the Paintbrush. A drag of two places or fewer
+/// has nothing to smooth; one of a single place is a click.
+fn blob_brush_line(points: &[(f64, f64)], error: f64) -> Vec<Side> {
     let mut places = points.to_vec();
     places.dedup();
-    if places.len() < 3 || error <= 0.0 {
-        return points.to_vec();
+    match places[..] {
+        [] => Vec::new(),
+        [one] => vec![Side::line(one, one)],
+        _ if places.len() > 2 && error > 0.0 => crate::algorithms::fit_curve::fit_curve_steady(&places, error)
+            .into_iter()
+            .map(|(x0, y0, x1, y1, x2, y2, x3, y3)| Side::curve((x0, y0), (x1, y1), (x2, y2), (x3, y3)))
+            .collect(),
+        _ => places.windows(2).map(|w| Side::line(w[0], w[1])).collect(),
     }
-    let mut out = vec![places[0]];
-    for (x0, y0, x1, y1, x2, y2, x3, y3) in fit_curve(&places, error) {
-        for i in 1..=STEPS {
-            let t = i as f64 / STEPS as f64;
-            let u = 1.0 - t;
-            let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-            out.push((a * x0 + b * x1 + c * x2 + d * x3, a * y0 + b * y1 + c * y2 + d * y3));
-        }
+}
+
+/// What a stroke does to a blob: the blob is operand 0, the stroke operand 1.
+/// None when they have no area in common.
+fn blob_brush_met(blob: &Outline, stroke: &Outline, keep: impl Fn(&[bool]) -> bool, whose: Whose) -> Option<Region> {
+    let far = match (blob.bounds(), stroke.bounds()) {
+        (Some(b), Some(s)) => !b.meets(&s),
+        _ => true,
+    };
+    if far {
+        return None;
     }
-    out
+    let operands = [vec![blob.clone()], vec![stroke.clone()]];
+    with_net(&operands, |net| {
+        let both = net.region(&|c: &[bool]| c[0] && c[1], Whose::All)?;
+        Some(if both.is_empty() { None } else { Some(net.region(&keep, whose)?) })
+    })?
+}
+
+/// A region of the page in the numbers of the blob that was operand 0 in it:
+/// `own` is its outline there, `to_page` what it wears. A side that is still
+/// whole and where it was keeps the blob's own numbers to the last digit.
+fn blob_brush_own_path(region: &Region, own: &Outline, to_page: Option<Transform>) -> Option<Vec<PathCommand>> {
+    let Some(t) = to_page else { return Some(region.outline().to_path()) };
+    let back = t.inverse()?;
+    let rings = region.rings.iter().map(|ring| {
+        let old = |s: &crate::algorithms::outline_boolean::ResultSide| -> Option<Side> {
+            s.sources.iter().filter(|o| o.operand == 0).find_map(|o| {
+                let side = own.rings[o.ring][o.index].part(o.t0, o.t1);
+                (side.mapped(&t) == s.side).then_some(side)
+            })
+        };
+        let olds: Vec<Option<Side>> = ring.iter().map(old).collect();
+        let n = ring.len();
+        // An anchor is where the old side beside it has it.
+        let anchor = |i: usize| {
+            let before = olds[(i + n - 1) % n].map(|s| s.b);
+            olds[i].map(|s| s.a).or(before).unwrap_or_else(|| back.apply_point(ring[i].side.a.0, ring[i].side.a.1))
+        };
+        (0..n)
+            .map(|i| {
+                let side = olds[i].unwrap_or_else(|| ring[i].side.mapped(&back));
+                Side { a: anchor(i), h: side.h, b: anchor((i + 1) % n) }
+            })
+            .collect()
+    });
+    Some(Outline::even_odd(rings.collect()).to_path())
 }
 
 /// Compare two Fill values for merge purposes per BLOB_BRUSH_TOOL.md
@@ -6492,13 +6452,9 @@ fn blob_brush_commit_painting(
     merge_only_with_selection: bool,
     keep_selected: bool,
 ) {
-    use crate::algorithms::boolean::boolean_union;
     use crate::document::artboard::{generate_element_id, mint_unique_ids};
     use crate::document::evaluated_bounds::accumulated_transform;
     use crate::geometry::element::{Element, PathElem, CommonProps};
-    use crate::geometry::path_ops::{
-        path_to_polygon_set, polygon_set_to_path, transform_polygon_set,
-    };
 
     let points: Vec<(f64, f64)> = super::point_buffers::with_points(
         buffer_name, |p| p.to_vec());
@@ -6506,8 +6462,7 @@ fn blob_brush_commit_painting(
         return;
     }
 
-    let tip = blob_brush_effective_tip(store, ctx);
-    let swept = blob_brush_sweep_region(&blob_brush_smoothed(&points, fidelity_epsilon), tip);
+    let swept = swept(&blob_brush_line(&points, fidelity_epsilon), &blob_brush_tip(store, ctx));
     if swept.is_empty() || model.drawing_refused() {
         return;
     }
@@ -6522,9 +6477,9 @@ fn blob_brush_commit_painting(
     // A blob as the tool makes it, without a stroke or an id. The rings are
     // machine-wound (T1's RING TERM, as on the 1 -> 1 arm below), so the
     // generated-rings constant is stamped: a literal `NonZero` fills exactly
-    // the holes `boolean_union` can wind.
-    let blob = |region: &crate::algorithms::boolean::PolygonSet, common: CommonProps| Element::Path(PathElem {
-        d: polygon_set_to_path(region),
+    // the holes that a union can wind.
+    let blob = |area: &Outline, common: CommonProps| Element::Path(PathElem {
+        d: area.to_path(),
         fill: new_fill,
         stroke: None,
         width_points: Vec::new(),
@@ -6550,6 +6505,9 @@ fn blob_brush_commit_painting(
         .map(|es| es.path.clone()).collect();
     let mut matches: Vec<Vec<usize>> = Vec::new();
     let mut unified = swept.clone();
+    // The outline of the last joined blob in its own numbers, and the union
+    // with it: what the 1 -> 1 arm below writes back.
+    let mut joined: Option<(Outline, Region)> = None;
     for (li, layer) in doc.layers.iter().enumerate() {
         // No layer that is locked or not seen is painted into.
         if doc.effective_locked(&vec![li])
@@ -6589,35 +6547,16 @@ fn blob_brush_commit_painting(
             // there is nothing to paint into, and the n == 1 arm below could
             // not write the result back into its space anyway — the inverse
             // that maps the unified doc-space region into local coordinates
-            // does not exist. Skipping is the only answer that leaves the
-            // document unchanged instead of guessing at one.
-            //
-            // NO FIXTURE SEPARATES THIS GUARD, and the reason is worth
-            // recording: `transform_polygon_set` maps a singular source onto a
-            // zero-area figure, and `boolean_intersect` reports empty for
-            // that, so the loop `continue`s one line later anyway.
-            // `blob_merge_skips_a_source_whose_transform_is_singular` pins the
-            // OUTCOME (source untouched, sweep committed beside it) — which
-            // the guard and the boolean layer agree on — not the guard. What
-            // the guard adds is that the skip is a stated RULE instead of a
-            // consequence of the boolean layer's treatment of degenerate
-            // input, which no comment there promises.
+            // does not exist.
+            let own = Outline::from_path(&pe.d, pe.fill_rule.into());
             let existing = match accumulated_transform(&doc, &path, true) {
-                Some(t) => {
-                    if t.inverse().is_none() {
-                        continue;
-                    }
-                    transform_polygon_set(&path_to_polygon_set(&pe.d), &t)
-                }
-                None => path_to_polygon_set(&pe.d),
+                Some(t) if t.inverse().is_none() => continue,
+                Some(t) => own.mapped(&t),
+                None => own.clone(),
             };
-            // Cheap reject: union-check via is_empty-after-intersect
-            use crate::algorithms::boolean::boolean_intersect;
-            let intersection = boolean_intersect(&unified, &existing);
-            if intersection.is_empty() {
-                continue;
-            }
-            unified = boolean_union(&unified, &existing);
+            let Some(grown) = blob_brush_met(&existing, &unified, |c| c[0] || c[1], Whose::All) else { continue };
+            unified = grown.outline();
+            joined = Some((own, grown));
             matches.push(path);
         }
     }
@@ -6637,11 +6576,7 @@ fn blob_brush_commit_painting(
     // arm below: the n == 1 arm keeps the source element, hence the source's
     // `transform`, so its `d` must be expressed in the source's LOCAL space;
     // the n == 0 and n >= 2 arms build a transform-less element, whose local
-    // space is its layer's. The emptiness guard reads the document-space set,
-    // which is the one that decides whether anything was painted at all.
-    if polygon_set_to_path(&unified).is_empty() {
-        return;
-    }
+    // space is its layer's.
     // THE CARDINALITY LAW (JYH, ratified 2026-07-26): "Identity survives a
     // one-to-one edit. It does not survive a change in cardinality." The arm
     // is chosen by the MATCH COUNT, and Swift's blobBrushCommitPainting
@@ -6674,16 +6609,11 @@ fn blob_brush_commit_painting(
         // `continue`d past every singular source), and is written as an abort
         // rather than an unwrap so that a future change to that loop degrades
         // into a no-op edit instead of a panic in the tool.
-        let local = match accumulated_transform(&doc, &matches[0], true) {
-            Some(t) => match t.inverse() {
-                Some(inv) => transform_polygon_set(&unified, &inv),
-                None => return,
-            },
-            None => unified.clone(),
-        };
+        let to_page = accumulated_transform(&doc, &matches[0], true);
+        let Some(d) = joined.and_then(|(own, grown)| blob_brush_own_path(&grown, &own, to_page)) else { return };
         // T1'S RING TERM (EDIT_SEMANTICS_FREEZE.md §1.1, third closure): *the
-        // fill rule belongs to whoever made the rings.* `local` came out of
-        // `boolean_union` above, so the rings this arm writes are
+        // fill rule belongs to whoever made the rings.* `d` came out of
+        // the union above, so the rings this arm writes are
         // MACHINE-WOUND, not the artist's — and `boolean.rs` documents in its
         // own words why a non-zero declaration over machine-wound rings
         // silently fills holes. `fill_rule` is therefore a field this edit
@@ -6692,7 +6622,7 @@ fn blob_brush_commit_painting(
         // under-preservation. Everything else still travels by struct update:
         // the arm is 1 -> 1, so the Theseus clause governs the rest.
         Element::Path(PathElem {
-            d: polygon_set_to_path(&local),
+            d,
             fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE.into(),
             ..src
         })
@@ -6870,16 +6800,13 @@ fn blob_brush_commit_erasing(
     model: &mut Model, store: &StateStore, ctx: &serde_json::Value,
     buffer_name: &str,
 ) {
-    use crate::geometry::path_ops::transform_polygon_set;
-
     let points: Vec<(f64, f64)> = super::point_buffers::with_points(
         buffer_name, |p| p.to_vec());
     if points.len() < 2 {
         return;
     }
 
-    let tip = blob_brush_effective_tip(store, ctx);
-    let swept = blob_brush_sweep_region(&points, tip);
+    let swept = swept(&blob_brush_line(&points, 0.0), &blob_brush_tip(store, ctx));
     if swept.is_empty() {
         return;
     }
@@ -6894,7 +6821,7 @@ fn blob_brush_commit_erasing(
     {
         let swept = match model.seen_mask_frame(at).map(|t| t.inverse()) {
             None => swept,
-            Some(Some(inv)) => transform_polygon_set(&swept, &inv),
+            Some(Some(inv)) => swept.mapped(&inv),
             Some(None) => return,
         };
         let inside = crate::document::document::Document { layers: vec![(*mask.subtree).clone()], ..Default::default() };
@@ -6924,11 +6851,9 @@ fn blob_brush_commit_erasing(
 /// `doc` with the area `swept` of the page taken out of its blobs, and the
 /// paths of those of which nothing is left, the last first.
 fn blobs_without(
-    doc: &crate::document::document::Document, swept: &crate::algorithms::boolean::PolygonSet,
+    doc: &crate::document::document::Document, swept: &Outline,
 ) -> (crate::document::document::Document, Vec<Vec<usize>>) {
     use crate::geometry::element::{Element, PathElem};
-    use crate::algorithms::boolean::{boolean_intersect, boolean_subtract};
-    use crate::geometry::path_ops::{path_to_polygon_set, polygon_set_to_path, transform_polygon_set};
     // Per-element subtract; collect updates / deletions.
     let mut new_doc = doc.clone();
     let mut deleted: Vec<Vec<usize>> = Vec::new();
@@ -6951,33 +6876,24 @@ fn blobs_without(
         blobs(layer, &mut vec![li], &mut found);
     }
     for (path, pe) in found.into_iter().rev() {
-        // The sweep is on the PAGE, `d` in the element's own space: the
-        // sweep is taken into that space, so it erases the ink where it is
-        // seen, and the outline it does not touch keeps its numbers. A
-        // frame with no inverse draws nothing there is to erase.
-        let local_sweep;
-        let swept = match crate::document::evaluated_bounds::accumulated_transform(
-            doc, &path, true) {
-            None => swept,
-            Some(t) => {
-                let Some(inv) = t.inverse() else { continue };
-                local_sweep = transform_polygon_set(swept, &inv);
-                &local_sweep
-            }
-        };
-        let existing = path_to_polygon_set(&pe.d);
-        let intersection = boolean_intersect(&existing, swept);
-        if intersection.is_empty() {
+        // The sweep is on the PAGE, `d` in the element's own space: the blob
+        // is taken to the page, so the ink goes where it is seen, and what is
+        // left of it back into its own numbers. A frame with no inverse draws
+        // nothing there is to erase.
+        let to_page = crate::document::evaluated_bounds::accumulated_transform(doc, &path, true);
+        let own = Outline::from_path(&pe.d, pe.fill_rule.into());
+        let seen = to_page.map_or_else(|| own.clone(), |t| own.mapped(&t));
+        if to_page.is_some_and(|t| t.inverse().is_none()) {
             continue;
         }
-        let remainder = boolean_subtract(&existing, swept);
-        let new_d = polygon_set_to_path(&remainder);
+        let Some(left) = blob_brush_met(&seen, swept, |c| c[0] && !c[1], Whose::One(0)) else { continue };
+        let Some(new_d) = blob_brush_own_path(&left, &own, to_page) else { continue };
         if new_d.is_empty() {
             new_doc = new_doc.delete_element(&path);
             deleted.push(path);
         } else {
             // T1's RING TERM again, and this is the arm where the failure
-            // mode bites hardest: `boolean_subtract` can punch a HOLE ring
+            // mode bites hardest: a subtraction can punch a HOLE ring
             // into the source, and a carried `NonZero` declaration over
             // machine-wound rings fills exactly that hole back in — the
             // artist erases a doughnut and sees a disc. Everything else
@@ -9831,54 +9747,238 @@ mod tests {
 
     // ── Blob Brush commit tests ──
 
-    /// A stroke of about 700 pt that turns and crosses itself.
-    fn long_blob_stroke() -> Vec<(f64, f64)> {
-        (0..=160)
-            .map(|i| {
+    /// Generate a polygon ring approximating an ellipse
+    /// centered at (cx, cy) with horizontal axis = size/2, vertical
+    /// axis = size × roundness/100 / 2, rotated by `angle_deg`.
+    fn blob_brush_oval_ring(
+        cx: f64, cy: f64,
+        size: f64, angle_deg: f64, roundness_pct: f64, segments: usize,
+    ) -> Vec<(f64, f64)> {
+        let rx = size * 0.5;
+        let ry = size * (roundness_pct / 100.0) * 0.5;
+        let rad = angle_deg.to_radians();
+        let (cs, sn) = (rad.cos(), rad.sin());
+        let mut out = Vec::with_capacity(segments);
+        for i in 0..segments {
+            let t = 2.0 * std::f64::consts::PI * (i as f64) / (segments as f64);
+            let lx = rx * t.cos();
+            let ly = ry * t.sin();
+            let x = cx + lx * cs - ly * sn;
+            let y = cy + lx * sn + ly * cs;
+            out.push((x, y));
+        }
+        out
+    }
+
+    /// Arc-length resample a point sequence at uniform `spacing`
+    /// intervals, interpolating between input points so consecutive
+    /// output dabs are at most `spacing` apart regardless of input
+    /// density. Always keeps the first and last points.
+    fn blob_brush_arc_length_subsample(
+        points: &[(f64, f64)], spacing: f64,
+    ) -> Vec<(f64, f64)> {
+        if points.len() < 2 || spacing <= 0.0 {
+            return points.to_vec();
+        }
+        let mut out = vec![points[0]];
+        // remaining_to_next: how much arc length must elapse before we
+        // emit the next sample.
+        let mut remaining = spacing;
+        for window in points.windows(2) {
+            let (ax, ay) = window[0];
+            let (bx, by) = window[1];
+            let dx = bx - ax;
+            let dy = by - ay;
+            let seg_len = (dx * dx + dy * dy).sqrt();
+            if seg_len <= 0.0 {
+                continue;
+            }
+            // Walk along this segment, emitting a sample every time
+            // the cumulative distance reaches `remaining`.
+            let mut t_at = 0.0; // distance already consumed on segment
+            while t_at + remaining <= seg_len {
+                t_at += remaining;
+                let t = t_at / seg_len;
+                out.push((ax + dx * t, ay + dy * t));
+                remaining = spacing;
+            }
+            remaining -= seg_len - t_at;
+        }
+        let tail = *points.last().unwrap();
+        if out.last() != Some(&tail) {
+            out.push(tail);
+        }
+        out
+    }
+
+    /// The area of a stroke as it was before the outline had curves: ovals of 16
+    /// corners along it, one tip's half width apart, united neighbours first. The
+    /// measure for the area that a stroke covers. `finer` ovals have so many
+    /// times the corners, and as many times the places.
+    fn blob_brush_united_ovals(
+        points: &[(f64, f64)], tip: (f64, f64, f64), finer: usize,
+    ) -> Vec<Vec<(f64, f64)>> {
+        let (size, angle, roundness) = tip;
+        let min_dim = size.min(size * roundness / 100.0);
+        let spacing = (min_dim * 0.5).max(0.5) / finer as f64;
+        let samples = blob_brush_arc_length_subsample(points, spacing);
+        let ovals = samples
+            .into_iter()
+            .map(|(cx, cy)| vec![blob_brush_oval_ring(cx, cy, size, angle, roundness, 16 * finer)])
+            .collect();
+        use crate::algorithms::boolean::{boolean_union, union_of_neighbours};
+        union_of_neighbours(ovals, boolean_union)
+    }
+
+    /// A stroke, with a tip and the error of a Fidelity, 0 for the eraser.
+    type BlobStroke = (Vec<(f64, f64)>, (f64, f64, f64), f64);
+
+    /// Strokes as a hand makes them, the same ones every time.
+    fn random_blob_stroke(seed: u64) -> BlobStroke {
+        let mut state = seed;
+        let mut next = move || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let z = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (z ^ (z >> 31)) as f64 / u64::MAX as f64
+        };
+        let size = if next() < 0.4 { 10.0 } else { 3.0 + 37.0 * next() };
+        let roundness = if next() < 0.5 { 100.0 } else { 30.0 + 70.0 * next() };
+        let angle = 360.0 * next() - 180.0;
+        let error = [0.0, 0.5, 2.5, 5.0, 7.5, 10.0][(6.0 * next()) as usize % 6];
+        let (mut x, mut y, mut way, mut bend) = (100.0, 100.0, 6.3 * next(), 0.0);
+        let n = 1 + (60.0 * next() * next()) as usize;
+        // A pointer's way, no two places nearer than half the tip's width.
+        let least = size * roundness / 400.0;
+        let mut out = vec![(x, y)];
+        for _ in 0..n {
+            bend = 0.8 * bend + 0.5 * (next() - 0.5);
+            way += bend;
+            if next() < 0.02 { way += 2.5 }
+            let l = least * (1.0 + 2.0 * next());
+            (x, y) = (x + l * f64::cos(way), y + l * f64::sin(way));
+            out.push((x, y));
+        }
+        (out, (size, angle, roundness), error)
+    }
+
+    fn area_of(rings: &Vec<Vec<(f64, f64)>>) -> f64 {
+        crate::algorithms::polygon_metrics::polygon_set_area(rings)
+    }
+
+    /// The line of a stroke, flat as it was: 20 steps for each curve.
+    fn flat_line(line: &[Side], steps: usize) -> Vec<(f64, f64)> {
+        let mut out = vec![line[0].a];
+        for s in line {
+            let steps = if s.is_straight() { 1 } else { steps };
+            out.extend((1..=steps).map(|i| s.at(i as f64 / steps as f64)));
+        }
+        out
+    }
+
+    /// The area of `a` that `b` does not cover, for each point of `a`'s outline:
+    /// how far the one reaches out of the other, on the average.
+    fn sticks_out(a: &Vec<Vec<(f64, f64)>>, b: &Vec<Vec<(f64, f64)>>) -> f64 {
+        let long: f64 = a.iter().flat_map(|r| (0..r.len()).map(|i| {
+            let (p, q) = (r[i], r[(i + 1) % r.len()]);
+            (p.0 - q.0).hypot(p.1 - q.1)
+        })).sum();
+        area_of(&crate::algorithms::boolean::boolean_subtract(a, b)) / long
+    }
+
+    /// A stroke covers what it covered when it was made of ovals, and beyond
+    /// that only what lies between two ovals: the finer the ovals, the nearer
+    /// the two areas. Its anchors are few.
+    #[test]
+    fn a_blob_stroke_covers_what_its_ovals_covered() {
+        use crate::algorithms::boolean::{boolean_union, union_of_neighbours};
+        let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
+        let (seed, count) = (number("SEED", 1), number("STROKES", 20));
+        let (mut anchors, mut corners) = (0, 0);
+        let (mut was, mut is) = (0.0, 0.0);
+        let mut bad = Vec::new();
+        for n in 0..count {
+            let (points, tip, error) = random_blob_stroke(seed * 1_000_003 + n);
+            let (size, angle, roundness) = tip;
+            let round = Tip { rx: size / 2.0, ry: size * roundness / 200.0, turned: angle.to_radians() };
+            let stroke = |points: &[(f64, f64)]| {
+                let line = blob_brush_line(points, error);
+                (swept(&line, &round), line)
+            };
+            let (new, line) = stroke(&points);
+            let (flat, old) = (new.corners(0.001), blob_brush_united_ovals(&flat_line(&line, 20), tip, 1));
+            let lost = sticks_out(&old, &flat);
+            if lost > 0.01 { bad.push(format!("stroke {n}: {lost} lost, {tip:?} {error}")) }
+            anchors += new.sides().count();
+            corners += old.iter().map(Vec::len).sum::<usize>();
+            (was, is) = (was + area_of(&old), is + area_of(&flat));
+            // Ovals eight times as fine, for the beginning of the stroke.
+            let (new, line) = stroke(&points[..points.len().min(12)]);
+            let flat = new.corners(0.001);
+            // Piece by piece, so that an oval stands on each corner too, and in
+            // each hairpin, where a curve is slow.
+            let pieces = line.iter().flat_map(|s| (0..16).map(|i| s.part(i as f64 / 16.0, (i + 1) as f64 / 16.0)));
+            let steps = |s: &Side| 13.max((8.0 * s.hull().size()) as usize);
+            let old = pieces.map(|s| blob_brush_united_ovals(&flat_line(&[s], steps(&s)), tip, 8)).collect();
+            let old = union_of_neighbours(old, boolean_union);
+            let (lost, more) = (sticks_out(&old, &flat), sticks_out(&flat, &old));
+            // Between two of them the outline is 0.002 of the radius deep, and a
+            // side of 128 corners less.
+            if lost > 0.01 || more > 0.01 + 0.0025 * size / 2.0 { bad.push(format!("stroke {n}, fine: {lost} lost, {more} more, {tip:?} {error}")) }
+        }
+        println!("{anchors} anchors where there were {corners}, {is:.0} square points where there were {was:.0}");
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        assert!(anchors * 4 < corners, "{anchors} anchors where there were {corners}");
+    }
+
+    /// A long stroke, as the pointer gives it: one place every 5 pt.
+    #[test]
+    #[ignore]
+    fn how_long_a_long_blob_stroke_takes() {
+        for long in [700, 3_000, 10_000, 30_000] {
+            let points: Vec<(f64, f64)> = (0..long / 5).map(|i| {
                 let t = i as f64 * 0.05;
                 (300.0 + 80.0 * t.cos() + 5.0 * t, 300.0 + 60.0 * (1.7 * t).sin())
-            })
-            .collect()
+            }).collect();
+            for (what, error) in [("painted", 5.0), ("erased", 0.0)] {
+                let line = blob_brush_line(&points, error);
+                let tip = Tip { rx: 5.0, ry: 5.0, turned: 0.0 };
+                let start = std::time::Instant::now();
+                let new = swept(&line, &tip);
+                let took = start.elapsed();
+                let start = std::time::Instant::now();
+                let old = blob_brush_united_ovals(&flat_line(&line, 20), (10.0, 0.0, 100.0), 1);
+                println!("{long} pt {what}: {} sides, {} rings, {} anchors in {took:.0?}; ovals: {} rings, {} corners in {:.0?}",
+                    line.len(), new.rings.len(), new.sides().count(), old.len(), old.iter().map(Vec::len).sum::<usize>(), start.elapsed());
+            }
+        }
     }
 
-    /// The points that the unions of a stroke read stay under "every oval once
-    /// for each round of pairs". Adding one oval after the other to the area so
-    /// far reads the whole area each time.
+    /// Filling a place by going back and forth over it: every way across it
+    /// crosses many others.
     #[test]
-    fn a_long_blob_stroke_reads_each_oval_once_a_round() {
-        use crate::algorithms::boolean::{boolean_union, union_of_neighbours};
-        let count = |set: &Vec<Vec<(f64, f64)>>| set.iter().map(Vec::len).sum::<usize>();
-        let ovals = blob_brush_sweep_ovals(&long_blob_stroke(), (10.0, 0.0, 100.0));
-        assert!(ovals.len() > 128);
-        let all: usize = ovals.iter().map(count).sum();
-        let rounds = ovals.len().next_power_of_two().trailing_zeros() as usize;
-        let mut read = 0;
-        union_of_neighbours(ovals, |a, b| {
-            read += count(a) + count(b);
-            boolean_union(a, b)
-        });
-        assert!(read <= all * rounds, "{read} points read, {all} in the ovals");
-    }
-
-    /// The area is the one that adding the ovals one after the other gives:
-    /// the same rings in the same order, each point where it was.
-    #[test]
-    fn a_long_blob_stroke_covers_what_its_ovals_cover() {
-        use crate::algorithms::boolean::boolean_union;
-        for tip in [(10.0, 0.0, 100.0), (20.0, 30.0, 60.0)] {
-            let stroke = long_blob_stroke();
-            let swept = blob_brush_sweep_region(&stroke, tip);
-            let one_by_one = blob_brush_sweep_ovals(&stroke, tip)
-                .into_iter()
-                .reduce(|a, b| boolean_union(&a, &b))
-                .unwrap();
-            assert!(swept.len() > 1, "the stroke encloses holes");
-            assert_eq!(
-                swept.iter().map(Vec::len).collect::<Vec<_>>(),
-                one_by_one.iter().map(Vec::len).collect::<Vec<_>>(),
-            );
-            for (p, q) in swept.iter().flatten().zip(one_by_one.iter().flatten()) {
-                assert!((p.0 - q.0).abs() < 1e-4 && (p.1 - q.1).abs() < 1e-4, "{p:?} {q:?}");
+    #[ignore]
+    fn how_long_a_scribble_takes() {
+        // How many ways across, how wide, how far down in all, places on each.
+        for (ways, wide, high, on) in [(40, 200.0, 150.0, 10), (200, 50.0, 75.0, 1)] {
+            let mut points: Vec<(f64, f64)> = vec![];
+            for i in 0..ways {
+                let shake = |k: usize| ((i * 7919 + k * 104_729) % 1_000) as f64 / 1_000.0;
+                for k in 0..on {
+                    let t = (k as f64 + 0.3 * shake(k)) / on as f64;
+                    let x = if i % 2 == 0 { t } else { 1.0 - t };
+                    points.push((wide * x, high * (i as f64 + t) / ways as f64 + 10.0 * shake(k + 50)));
+                }
+            }
+            for (what, error) in [("painted", 5.0), ("erased", 0.0)] {
+                let line = blob_brush_line(&points, error);
+                let start = std::time::Instant::now();
+                let new = swept(&line, &Tip { rx: 5.0, ry: 5.0, turned: 0.0 });
+                let took = start.elapsed();
+                let start = std::time::Instant::now();
+                let old = blob_brush_united_ovals(&flat_line(&line, 20), (10.0, 0.0, 100.0), 1);
+                println!("{ways} ways across {wide} {what}: {} sides, {} rings, {} anchors in {took:.0?}; ovals: {} rings, {} corners in {:.0?}",
+                    line.len(), new.rings.len(), new.sides().count(), old.len(), old.iter().map(Vec::len).sum::<usize>(), start.elapsed());
             }
         }
     }

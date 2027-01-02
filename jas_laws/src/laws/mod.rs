@@ -1,5 +1,6 @@
 //! The laws. README.md tells how to add one.
 
+pub mod blob;
 pub mod booleans;
 pub mod history;
 pub mod keys;
@@ -33,6 +34,7 @@ pub const LAWS: &[(&str, &str)] = &[
     ("ways", "The menu's action does what the operation does."),
     ("boolean", "A boolean operation keeps the area it should, its curves, its anchors and the colours."),
     ("outline", "Outline Stroke leaves no stroke that it would outline."),
+    ("blob", "A stroke of the Blob Brush covers where its tip went, the eraser takes away just that, and the rest stays."),
     ("no crash", "Nothing stops the program."),
 ];
 

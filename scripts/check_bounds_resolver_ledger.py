@@ -90,6 +90,11 @@ def duplicate_ledger_keys(src: str) -> list[str]:
 
 
 LEDGER: dict[str, dict[str, str]] = {
+    "workspace/menu_bar.rs": {
+        "let (_, y, _, h) = model.document().layers[0].children().unwrap()[0].geometric_bounds();":
+            "An assertion in `mod tests`: the box of the outline that Outline "
+            "Stroke has just made, which is a path.",
+    },
     "interpreter/properties_host.rs": {
         "let local = e.geometric_bounds();":
             "REACHABLE, UNCONVERTED — the Properties panel's single-selection "
@@ -137,6 +142,9 @@ LEDGER: dict[str, dict[str, str]] = {
             "RESOLVED — same.",
         "let (min_x, min_y, w, h) = eye.bounds();":
             "TEST — an assertion inside `mod tests`, not a production reader.",
+        "let far = match (blob.bounds(), stroke.bounds()) {":
+            "NOT AN ELEMENT — both are an `Outline`, sides with their numbers. "
+            "The blob's comes from a `path`; an instance is never one of them.",
     },
     "interpreter/hit_law.rs": {
         "let (bx, by, bw, bh) = elem.bounds();":

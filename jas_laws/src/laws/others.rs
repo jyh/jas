@@ -65,6 +65,11 @@ fn spoken_of(op: &Value, before: &Document) -> Option<Vec<Path>> {
     })
 }
 
+/// Where new things go: the active layer, a number beyond the last one meaning the last.
+fn active_layer(doc: &Document) -> Path {
+    vec![doc.selected_layer.min(doc.layers.len().max(1) - 1)]
+}
+
 /// The containers that get something new.
 fn holders(op: &Value, before: &Document) -> Vec<Path> {
     match op["op"].as_str().unwrap_or("") {
@@ -73,7 +78,7 @@ fn holders(op: &Value, before: &Document) -> Vec<Path> {
         "insert_after" => path_field(op, "path").into_iter().map(|p| p[..p.len().saturating_sub(1)].to_vec()).collect(),
         "paste" => (0..before.layers.len()).map(|i| vec![i]).collect(),
         "create_reference" | "place_instance" | "place_concept_instance" => {
-            vec![vec![before.selected_layer.min(before.layers.len().max(1) - 1)]]
+            vec![active_layer(before)]
         }
         _ => vec![],
     }
@@ -106,7 +111,7 @@ pub fn check_action(step: &Value, before: &Document, after: &Document, found: &m
     if action.starts_with("toggle_all_caps") && touched.is_empty() {
         return;
     }
-    let holders = if action.contains("instance") { vec![vec![before.selected_layer]] } else { vec![] };
+    let holders = if action.contains("instance") { vec![active_layer(before)] } else { vec![] };
     check(&format!("action {action}"), &touched, &holders, before, after, found);
 }
 
@@ -226,5 +231,40 @@ fn check(deed: &str, touched: &[Path], holders: &[Path], before: &Document, afte
     }
     if deed.contains("artboard") && deed != "duplicate_artboard" && before.layers != after.layers {
         found.add(LAW, format!("{deed}: the drawing is changed"), "");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawing::build;
+    use serde_json::json;
+
+    /// Three layers; the first holds `first` empty layers, the last `last` of them.
+    fn drawing(first: usize, last: usize) -> Document {
+        let common = json!({"locked": false, "opacity": 1.0, "visibility": "Preview"});
+        let layer = |children: Vec<Value>| json!({"Layer": {"children": children, "common": common}});
+        let layers = |n: usize| vec![layer(vec![]); n];
+        let case = json!({"artboards": [null], "layers": [layer(layers(first)), layer(vec![]), layer(layers(last))],
+            "selected_layer": 0, "selection": [], "settings": [], "symbols": []});
+        build(&case).unwrap()
+    }
+
+    /// What Make Instance breaks when layer 1 is selected and the active layer is number 5 of 3.
+    fn breaks(after: &Document) -> usize {
+        let mut before = drawing(2, 4);
+        before.selected_layer = 5;
+        before.selection = vec![jas_dioxus::document::document::ElementSelection::all(vec![1])];
+        let mut found = Found::default();
+        check_action(&json!({"action": "make_instance", "params": {}}), &before, after, &mut found);
+        found.breaks.len()
+    }
+
+    /// After layers are grouped the number of the active one can lie beyond the
+    /// last; OP_LOG.md says that it then means the last.
+    #[test]
+    fn an_active_layer_beyond_the_last_is_the_last() {
+        assert_eq!(breaks(&drawing(2, 5)), 0, "the last one gets the instance");
+        assert_eq!(breaks(&drawing(3, 4)), 1, "another one is not spoken of");
     }
 }

@@ -86,7 +86,7 @@ impl Measured {
 
 /// More dashes or stamps of a brush than this are not joined: the time grows
 /// with their square, and these take some seconds (STROKES.md, Outline Stroke).
-pub const MOST_PIECES: usize = 5_000;
+pub(crate) const MOST_PIECES: usize = 5_000;
 
 /// About how many dashes `pattern` makes of `lines`.
 pub fn dash_count(lines: &[Drawn], pattern: &[f64]) -> f64 {

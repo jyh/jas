@@ -1047,24 +1047,18 @@ def _cubic_extrema(p0: float, p1: float, p2: float, p3: float) -> list[float]:
       a = -3p0 + 9p1 - 9p2 + 3p3
       b =  6p0 - 12p1 + 6p2
       c = -3p0 + 3p1
+    Its roots are found without a difference of almost equal numbers: in a
+    quadratic curve written as a cubic, a is nothing but rounding.
     """
     a = -3*p0 + 9*p1 - 9*p2 + 3*p3
     b = 6*p0 - 12*p1 + 6*p2
     c = -3*p0 + 3*p1
-    ts: list[float] = []
-    if abs(a) < 1e-12:
-        if abs(b) > 1e-12:
-            t = -c / b
-            if 0 < t < 1:
-                ts.append(t)
-    else:
-        disc = b*b - 4*a*c
-        if disc >= 0:
-            sq = math.sqrt(disc)
-            for t in ((-b + sq) / (2*a), (-b - sq) / (2*a)):
-                if 0 < t < 1:
-                    ts.append(t)
-    return ts
+    disc = b*b - 4*a*c
+    if disc < 0:
+        return []
+    q = -0.5 * (b + math.copysign(math.sqrt(disc), b))
+    roots = [n / by for n, by in ((q, a), (c, q)) if by != 0]
+    return [t for t in roots if 0 < t < 1]
 
 
 def _quadratic_extremum(p0: float, p1: float, p2: float) -> list[float]:
