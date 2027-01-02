@@ -813,7 +813,10 @@ public sealed partial class MainWindow
                     // web's `render_placeholder` draws it, `[summary]`, with its
                     // `bind.checked` highlight, `bind.disabled` dim and declared
                     // click (ApplyLeafValues). Generic: no widget id is read.
+                    // A `page_preview` (Print's picture of the page) is one too until
+                    // the engine sends its picture.
                     case "placeholder":
+                    case "page_preview":
                         placeholders++;
                         el = BuildPlaceholder(leaf);
                         break;
