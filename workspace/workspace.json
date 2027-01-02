@@ -30970,7 +30970,7 @@
             "then": [
               {
                 "let": {
-                  "hit": "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
+                  "hit": "hit_test(tool.selection.press_doc_x, tool.selection.press_doc_y, active_document.isolation_root)"
                 },
                 "in": [
                   {
