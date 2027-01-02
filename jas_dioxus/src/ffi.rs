@@ -4787,6 +4787,12 @@ mod tests {
         let before = layers(e);
         run(e, "new_layer", serde_json::json!({}));
         assert_eq!(layers(e).len(), before.len() + 1, "new_layer adds a layer");
+        {
+            let en = unsafe { e.as_ref() }.unwrap();
+            assert_eq!(en.model.borrow().document().selected_layer, before.len(), "new_layer: drawn in next");
+            assert_eq!(en.store.borrow().get_panel("layers", "layers_panel_selection"),
+                &serde_json::json!([{"__path__": [before.len()]}]), "new_layer: its row");
+        }
         undo(e);
         assert_eq!(layers(e), before, "new_layer: one undo");
 
