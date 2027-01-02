@@ -169,7 +169,9 @@ fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page, sheet: &Sheet) ->
     let (bt, br, bb, bl) = active_bleed(doc);
     let paper = Rect { x: page.trim_x_off - bl, y: page.trim_y_off - bb, w: page.src_w + bl + br, h: page.src_h + bt + bb };
     p.push_state(Transform::IDENTITY);
-    if paper.w < w || paper.h < h {
+    // The sheet's own edge cuts a page that fills it.
+    let fills = sheet.w <= w * sheet.scale && sheet.h <= h * sheet.scale;
+    if paper.w < w || paper.h < h || !fills {
         p.clip(&rect_path(&paper), FillRule::NonZero);
     }
     let ground = p.written();
@@ -910,6 +912,34 @@ mod tests {
             "expected union media box; got:\n{}",
             s
         );
+    }
+
+    /// EXPORT.md, What of the drawing is on a page: cut at the artboard, also where
+    /// the paper goes on; and each sheet of a poster shows its part of the one page.
+    #[test]
+    fn a_page_is_cut_at_the_artboard_on_a_larger_paper() {
+        use crate::document::print_preferences::{MediaSize, ScalingMode};
+        let mut doc = Document::default();
+        doc.artboards = vec![Artboard { width: 100.0, height: 50.0, ..Artboard::default_with_id("a".into()) }];
+        let black = |x: f64| Rc::new(Element::Rect(RectElem { x, y: 10.0, width: 20.0, height: 20.0, rx: 0.0, ry: 0.0, fill: Some(Fill::new(Color::BLACK)),
+            stroke: None, common: CommonProps::default(), fill_gradient: None, stroke_gradient: None }));
+        doc.layers = vec![Element::Layer(LayerElem { children: vec![black(60.0), black(110.0)], ..Default::default() })];
+        let p = &mut doc.print_preferences;
+        (p.media_size, p.media_width, p.media_height) = (MediaSize::Custom, 200.0, 200.0);
+        // The pixels of sheet `n`, one to a point: is it dark at x, y?
+        let sheet = |doc: &Document, n: &str, w: usize| {
+            let out = of_a_reader("pdftoppm", &["-gray", "-r", "72", "-f", n, "-l", n, "-"], &document_to_pdf(doc))?;
+            Some(move |x: usize, y: usize| out[out.len() - w * w + y * w + x] < 128)
+        };
+        let text = String::from_utf8_lossy(&document_to_pdf(&doc)).into_owned();
+        assert!(text.contains("W\n") || text.contains("W n"), "nothing is cut in\n{text}");
+        // The artboard's corner is at 50, 75.
+        let Some(dark) = sheet(&doc, "1", 200) else { return };
+        assert!(dark(115, 90) && !dark(165, 90), "the second square is beside the artboard");
+        let p = &mut doc.print_preferences;
+        (p.media_width, p.media_height, p.scaling_mode, p.custom_scale) = (100.0, 100.0, ScalingMode::Tile, 200.0);
+        let dark = sheet(&doc, "2", 100).unwrap();
+        assert!(dark(22, 22) && dark(58, 58) && !dark(18, 22) && !dark(22, 18) && !dark(62, 58) && !dark(58, 62));
     }
 
     #[test]
