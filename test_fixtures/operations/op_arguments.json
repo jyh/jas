@@ -126,6 +126,17 @@
         "number"
       ]
     },
+    "duplicate_symbol": {
+      "master_id": [
+        "string"
+      ],
+      "name": [
+        "string"
+      ],
+      "new_id": [
+        "string"
+      ]
+    },
     "edit_selection_color": {
       "edit": [
         "string"
@@ -619,6 +630,11 @@
       "new_id": "witnessed",
       "offset_x": "witnessed",
       "offset_y": "witnessed"
+    },
+    "duplicate_symbol": {
+      "master_id": "witnessed",
+      "name": "witnessed",
+      "new_id": "witnessed"
     },
     "edit_selection_color": {
       "edit": "witnessed",

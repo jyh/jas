@@ -5510,6 +5510,54 @@ actions:
       - snapshot
       - doc.place_instance: { master: "panel.selected_symbol", offset: 24 }
 
+  redefine_symbol:
+    description: >
+      Make the one wholly selected canvas element the new definition of the
+      panel-selected master, and leave an instance of it in the element's
+      place, so the canvas looks unchanged there; every other instance shows
+      the new drawing, its middle where the old one's middle was. The symbol
+      keeps its name, and the new instance the element's id, or one minted by
+      the initiator (value-in-op). Enabled only when the master is one of
+      active_document.redefinable_symbols: an element that is no layer and
+      does not show the master or a part of it. Otherwise nothing happens. Single undo
+      op.
+    category: symbols
+    enabled_when: "mem(panel.selected_symbol, active_document.redefinable_symbols)"
+    effects:
+      - snapshot
+      - doc.redefine_symbol: { master: "panel.selected_symbol" }
+
+  duplicate_symbol:
+    description: >
+      Add a copy of the panel-selected master right after it, named as the
+      panel shows the master with "copy" after it, and panel-select the copy.
+      Its id is minted by the initiator (value-in-op); nothing else in it has
+      an id, and it has no instances. A selected id that names no master
+      copies nothing. Single undo op.
+    category: symbols
+    enabled_when: "panel.selected_symbol != null"
+    effects:
+      - snapshot
+      - doc.duplicate_symbol: { master: "panel.selected_symbol" }
+        as: copy
+      - if:
+          condition: "copy != null"
+          then:
+            - set_panel_state: { panel: symbols, key: selected_symbol, value: "copy" }
+
+  detach_instances:
+    description: >
+      Turn every wholly selected instance that shows something into an
+      ordinary drawing that looks the same and no longer follows its master.
+      Each keeps the instance's id, so what referred to the instance still
+      shows it; the selection stays. Other selected elements stay as they
+      are. Single undo op.
+    category: symbols
+    enabled_when: "active_document.selected_instances > 0"
+    effects:
+      - snapshot
+      - doc.detach_instances: {}
+
   delete_symbol_action:
     description: >
       Delete the panel-selected master from the master store (SYMBOLS.md

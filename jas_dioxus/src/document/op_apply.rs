@@ -3457,6 +3457,15 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             };
             Controller::redefine(model, master_id, &path, ref_id);
         }
+        "duplicate_symbol" => {
+            let Some(master_id) = str_field(op, "master_id") else {
+                return Err(req_err(op, "master_id"));
+            };
+            let Some(new_id) = str_field(op, "new_id") else {
+                return Err(req_err(op, "new_id"));
+            };
+            Controller::duplicate_symbol(model, master_id, new_id, str_field(op, "name"));
+        }
         "delete_symbol" => {
             let Some(master_id) = str_field(op, "master_id") else {
                 return Err(req_err(op, "master_id"));

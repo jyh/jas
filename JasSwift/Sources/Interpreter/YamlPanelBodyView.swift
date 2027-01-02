@@ -1118,6 +1118,14 @@ struct YamlElementView: View {
         }
     }
 
+    /// Whether a planned leaf is only looked at: a label or a picture without
+    /// a behaviour of its own. It does not take the click of the container it
+    /// is drawn over, which is its sibling there and not its parent. Mirrors
+    /// Rust `lets_the_pointer_through`.
+    static func letsThePointerThrough(_ node: [String: Any]) -> Bool {
+        ["text", "element_preview"].contains(node["type"] as? String) && node["behavior"] == nil
+    }
+
     // MARK: - Text
 
     @ViewBuilder
@@ -1611,6 +1619,10 @@ struct YamlElementView: View {
                     actions: actions, ctx: context,
                     store: model.stateStore, model: model
                 )
+                // An action writes the panel's state too: a row's
+                // `symbols_panel_select` chose the master, and neither the
+                // row nor the buttons under it were drawn again.
+                model.panelStateVersion &+= 1
             }
         }
         // Bridge: if the click chain closed the dialog (e.g. OK or
@@ -2889,11 +2901,18 @@ struct YamlElementView: View {
 
     @ViewBuilder
     private func renderElementPreview() -> some View {
-        let sz = jsonInt((element["style"] as? [String: Any])?["size"]) ?? 32
-        Rectangle()
-            .fill(SwiftUI.Color.white)
-            .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
-            .frame(width: CGFloat(sz), height: CGFloat(sz))
+        let sz = CGFloat(jsonInt((element["style"] as? [String: Any])?["size"]) ?? 32)
+        // The master that `bind.symbol` names (the Layers tree draws its own).
+        if let model, let expr = (element["bind"] as? [String: Any])?["symbol"] as? String,
+           case .string(let symbol) = evaluate(expr, context: context),
+           let master = SymbolsPanel.pictureElement(model.document, symbol) {
+            ElementThumbnail(elem: master, size: sz)
+        } else {
+            Rectangle()
+                .fill(SwiftUI.Color.white)
+                .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
+                .frame(width: sz, height: sz)
+        }
     }
 
     /// The enclosing tile's `brush` on a short demo stroke, at the leaf's own
@@ -5138,6 +5157,7 @@ struct YamlPanelBodyView: View {
                 // the top of its place, above it.
                 .frame(width: CGFloat(leaf.w), height: CGFloat(leaf.h),
                        alignment: leaf.node["type"] as? String == "text" ? .leading : .topLeading)
+                .allowsHitTesting(!YamlElementView.letsThePointerThrough(leaf.node))
                 .offset(x: CGFloat(leaf.x), y: CGFloat(leaf.y))
             }
             ForEach(order, id: \.self) { key in

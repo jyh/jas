@@ -6946,6 +6946,7 @@ private let actionFixtures = [
     "new_artboard.json",
     "new_symbol.json",
     "place_instance.json",
+    "symbols_panel_actions.json",
     "place_concept_instance.json",
     // set_concept_param, held to place_concept_instance's golden.
     "concept_param_actions.json",
@@ -7662,6 +7663,8 @@ private let seedExempt: [String: String] = [
     "make_instance": "same",
     "new_symbol": "same",
     "place_instance": "same",
+    "redefine_symbol": "same: the group becomes the master",
+    "detach_instances": "a group that holds an instance is no instance (PANELS.md)",
 ]
 
 /// KNOWN disagreements, untriaged, pinned as QUESTIONS rather than answers.

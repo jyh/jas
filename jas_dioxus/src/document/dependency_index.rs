@@ -225,6 +225,39 @@ pub fn path_key(path: &[usize], prefix: &str) -> String {
     k
 }
 
+/// Every id that `elem` shows or reads, directly or through what those ids
+/// name: the targets of the live references in it (masks and operands too),
+/// theirs, and so on. A master whose id is in here cannot be made of `elem`:
+/// it would contain itself. Mirrors Swift `idsShown(by:in:)`, Python
+/// `ids_shown_by`.
+///
+/// Nor can a master that has one of them in it ([`ids_within`]): the part that
+/// `elem` shows would go with the old master.
+pub fn ids_shown_by(doc: &Document, elem: &Element) -> BTreeSet<String> {
+    use crate::geometry::live::ElementResolver;
+    let edges_of = |e: &Element| -> Vec<String> {
+        let mut out = BTreeMap::new();
+        walk(e, &mut BTreeSet::new(), &mut out, &mut Vec::new(), "", None, false);
+        out.into_values().flatten().collect()
+    };
+    let resolver = crate::document::id_index::DocResolver::new(doc);
+    let mut found = BTreeSet::new();
+    let mut open = edges_of(elem);
+    while let Some(id) = open.pop() {
+        if found.insert(id.clone()) {
+            open.extend(resolver.resolve(&ElementRef(id)).iter().flat_map(|e| edges_of(e)));
+        }
+    }
+    found
+}
+
+/// The ids in `elem`, its own too, that a reference can name.
+pub fn ids_within(elem: &Element) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    walk(elem, &mut ids, &mut BTreeMap::new(), &mut Vec::new(), "", None, false);
+    ids
+}
+
 /// Build the [`DependencyIndex`] for `doc`. A pure, allocation-only function;
 /// no document state is mutated. See the module docs for the locked semantics.
 pub fn dependency_index(doc: &Document) -> DependencyIndex {

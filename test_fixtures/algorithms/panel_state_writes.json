@@ -1757,6 +1757,36 @@
             0,
             2
           ],
+          "action": "redefine_symbol",
+          "label": "Redefine Symbol",
+          "enabled": false,
+          "checked": null
+        },
+        {
+          "path": [
+            0,
+            3
+          ],
+          "action": "duplicate_symbol",
+          "label": "Duplicate Symbol",
+          "enabled": true,
+          "checked": null
+        },
+        {
+          "path": [
+            0,
+            4
+          ],
+          "action": "detach_instances",
+          "label": "Detach Instance",
+          "enabled": false,
+          "checked": null
+        },
+        {
+          "path": [
+            0,
+            5
+          ],
           "action": "delete_symbol_action",
           "label": "Delete Symbol",
           "enabled": true,
@@ -1765,7 +1795,7 @@
         {
           "path": [
             0,
-            4
+            7
           ],
           "action": "close_panel",
           "label": "Close Symbols",

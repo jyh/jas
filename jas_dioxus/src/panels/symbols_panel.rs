@@ -35,7 +35,7 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) {
             &mut state.workspace_layout,
             &crate::workspace::layout_apply::op_close_panel(addr),
         ),
-        "new_symbol" | "place_instance" | "delete_symbol_action" => {
+        "new_symbol" | "place_instance" | "redefine_symbol" | "duplicate_symbol" | "detach_instances" | "delete_symbol_action" => {
             let params = serde_json::Map::new();
             crate::interpreter::renderer::dispatch_action(cmd, &params, state);
         }
@@ -68,7 +68,8 @@ mod tests {
     fn menu_commands_match_yaml_actions() {
         let items = menu_items();
         let commands = commands(&items);
-        for cmd in &["new_symbol", "place_instance", "delete_symbol_action", "close_panel"] {
+        for cmd in &["new_symbol", "place_instance", "redefine_symbol", "duplicate_symbol", "detach_instances",
+            "delete_symbol_action", "close_panel"] {
             assert!(commands.contains(cmd), "menu should include command {cmd}");
         }
     }

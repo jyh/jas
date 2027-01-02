@@ -159,6 +159,9 @@ fn ask_at_the_end(first: &Document, last: &Document, case: &Value, found: &mut F
     }
     there_and_back::check(last, found);
     place::check_moves(last, choice, found);
+    if is_whole {
+        place::check_symbols(last, choice, found);
+    }
     if in_app {
         ways::check(last, choice, found);
     } else {

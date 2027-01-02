@@ -960,6 +960,27 @@ public enum LayersPanel {
             return nil
         }
 
+        // doc.redefine_symbol, doc.duplicate_symbol: { master: <expr> } and
+        // doc.detach_instances: {}: the ops ``SymbolsPanel`` builds; Duplicate
+        // returns the copy's id for `as:`. Rust's effects of the same names.
+        func symbolNamed(_ value: Any?, _ callCtx: [String: Any]) -> String? {
+            guard let spec = value as? [String: Any], let expr = spec["master"] as? String,
+                  case .string(let master) = evaluate(expr, context: callCtx) else { return nil }
+            return master
+        }
+        let docRedefineSymbolHandler: PlatformEffect = { value, callCtx, _ in
+            guard let master = symbolNamed(value, callCtx) else { return nil }
+            for op in SymbolsPanel.redefineSymbolOps(model.document, master: master) { opApply(model, controller, op) }
+            return nil
+        }
+        let docDuplicateSymbolHandler: PlatformEffect = { value, callCtx, _ in
+            symbolNamed(value, callCtx).flatMap { SymbolsPanel.duplicateSymbol(model, controller, master: $0) }
+        }
+        let docDetachInstancesHandler: PlatformEffect = { _, _, _ in
+            for op in SymbolsPanel.detachInstancesOps(model.document) { opApply(model, controller, op) }
+            return nil
+        }
+
         // doc.apply_concept_operation: { op_id: <expr> }: a Concepts-panel
         // operation button, the op ``ConceptsPanel/applyConceptOperationOps``
         // resolves for the one selected generated instance. Rust's
@@ -1315,6 +1336,9 @@ public enum LayersPanel {
             "doc.demote_to_solid": docDemoteToSolidHandler,
             "doc.apply_concept_operation": docApplyConceptOperationHandler,
             "doc.delete_symbol": docDeleteSymbolHandler,
+            "doc.redefine_symbol": docRedefineSymbolHandler,
+            "doc.duplicate_symbol": docDuplicateSymbolHandler,
+            "doc.detach_instances": docDetachInstancesHandler,
             "doc.copy_selection_to_clipboard": docCopySelectionToClipboardHandler,
             "doc.revert": docRevertHandler,
             "make_compound_shape": makeCompoundShapeHandler,

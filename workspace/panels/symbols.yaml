@@ -3,28 +3,31 @@ type: panel
 summary: "Symbols"
 description: >
   Symbols panel — the document's library of reusable master definitions
-  (SYMBOLS.md §8, P3 first slice). A symbol is an off-canvas master element
+  (SYMBOLS.md §8). A symbol is an off-canvas master element
   stored in the document's master store; every place on the canvas that uses
   it is an instance (a lightweight reference that resolves to the master's
   geometry at paint time). Editing a master once updates every instance, so
   symbols are the document's mechanism for "draw once, reuse many".
 
-  This first slice is a TEXT LIST modeled directly on the Artboards panel —
-  a scrolling foreach over document-derived master data, one row per master,
-  plus a small footer of actions. Thumbnails, rename, redefine-from-UI,
-  duplicate, and drag-to-place are deferred to a later slice.
+  It is a list modeled on the Artboards panel: a scrolling foreach over
+  document-derived master data, one row per master, plus a footer of
+  actions. Rename and drag-to-place are deferred to a later slice.
 
   === Row Layout ===
 
   Each row is laid out left to right as:
 
-  SYMBOL_NAME — SYMBOL_USAGE_COUNT
+  SYMBOL_PICTURE — SYMBOL_NAME — SYMBOL_USAGE_COUNT
+
+  SYMBOL_PICTURE is the master on a white square, as in a row of the
+  Layers panel, with the instances inside the master drawn too.
 
   SYMBOL_NAME is the master's user-visible name (its common.name). Masters
   promoted from an already-named element keep that name; masters with no
   name fall back to a derived "Symbol N" label computed positionally by the
-  view-builder, so every row always shows something readable. Click selects
-  the row as the sole panel-selected master.
+  view-builder, so every row always shows something readable.
+
+  A click anywhere in the row selects it as the sole panel-selected master.
 
   SYMBOL_USAGE_COUNT is the number of live instances of that master in the
   document — the length of the master's reverse-dependency list (rdeps) in
@@ -39,7 +42,8 @@ description: >
   the selection with that master. Clicking empty panel area (below the last
   row) is a no-op. The selection keys on the stable master id, so it
   survives list reordering and the placing or deleting of instances. The
-  panel-selected master is the target of Place Instance and Delete.
+  panel-selected master is the target of Place Instance, Redefine,
+  Duplicate and Delete.
 
   === Actions (footer) ===
 
@@ -55,6 +59,18 @@ description: >
   master to the active layer and selects it. Enabled only when a master
   is panel-selected. A fresh instance id is minted by the initiator.
 
+  REDEFINE_SYMBOL_BUTTON makes the one selected canvas element the new
+  definition of the panel-selected master and leaves an instance in its
+  place. Enabled only when the master's id is in
+  active_document.redefinable_symbols.
+
+  DUPLICATE_SYMBOL_BUTTON adds a copy of the panel-selected master after it
+  and panel-selects the copy. Enabled only when a master is panel-selected.
+
+  DETACH_INSTANCE_BUTTON turns every selected instance into an ordinary
+  drawing that looks the same. Enabled only when an instance that shows
+  something is selected (active_document.selected_instances > 0).
+
   DELETE_SYMBOL_BUTTON removes the panel-selected master from the master
   store. Enabled only when a master is panel-selected. It is
   reference-aware: when the master still has live instances
@@ -66,10 +82,8 @@ description: >
 
   === Deferrals (this slice) ===
 
-  Thumbnail previews, inline rename, Redefine from the panel, Duplicate,
-  drag-to-place onto the canvas, multi-select, and reordering are all
-  deferred. Their underlying operations exist in the shared core but are
-  not surfaced here yet.
+  Inline rename, drag-to-place onto the canvas, multi-select, and
+  reordering are deferred.
 
 state:
   selected_symbol:
@@ -91,6 +105,21 @@ menu:
     action: place_instance
     enabled_when: "panel.selected_symbol != null"
     description: "Place a new instance of the panel-selected master"
+
+  - label: "Redefine Symbol"
+    action: redefine_symbol
+    enabled_when: "mem(panel.selected_symbol, active_document.redefinable_symbols)"
+    description: "Make the selected canvas element the new definition of the panel-selected master"
+
+  - label: "Duplicate Symbol"
+    action: duplicate_symbol
+    enabled_when: "panel.selected_symbol != null"
+    description: "Add a copy of the panel-selected master"
+
+  - label: "Detach Instance"
+    action: detach_instances
+    enabled_when: "active_document.selected_instances > 0"
+    description: "Turn the selected instances into ordinary drawings that look the same"
 
   - label: "Delete Symbol"
     action: delete_symbol_action
@@ -121,32 +150,41 @@ content:
         source: "active_document.symbols"
         as: sym
       do:
+        # A click anywhere in the row panel-selects this master.
         type: container
+        summary: "{{sym.name}}"
         layout: row
         style: { height: 24, padding: "0 6", gap: 4, alignment: center }
         bind:
           background: "if sym.id == panel.selected_symbol then theme.colors.selection else 'transparent'"
+        behavior:
+          - event: click
+            action: symbols_panel_select
+            params: { symbol_id: "sym.id" }
         children:
 
-          # SYMBOL_NAME (col-10): click panel-selects this master
+          # SYMBOL_PICTURE: the master, fitted into the square
+          - id: sym_preview
+            type: element_preview
+            description: >
+              24px square picture of the master, as the Layers row's
+              lp_preview, with the instances inside the master drawn as what
+              they refer to. Decoration: the name beside it names the row.
+            style: { size: 24 }
+            bind:
+              symbol: "sym.id"
+
+          # SYMBOL_NAME
           - id: sym_name
             type: text
             content: "{{sym.name}}"
             style: { flex: 1, font_size: 11, color: "{{theme.colors.text}}", overflow: hidden, text_overflow: ellipsis, white_space: nowrap }
-            behavior:
-              - event: click
-                action: symbols_panel_select
-                params: { symbol_id: "sym.id" }
 
           # SYMBOL_USAGE_COUNT (col-1): derived instance count
           - id: sym_usage
             type: text
             content: "{{sym.usage_count}}"
             style: { width: 32, text_align: right, font_size: 11, color: "{{theme.colors.text_dim}}" }
-            behavior:
-              - event: click
-                action: symbols_panel_select
-                params: { symbol_id: "sym.id" }
 
     # ── Separator ─────────────────────────────────────────────
 
@@ -186,6 +224,45 @@ content:
           behavior:
             - event: click
               action: place_instance
+
+        # REDEFINE_SYMBOL_BUTTON — the selected element can be this master
+        - id: sym_redefine
+          type: icon_button
+          icon: symbol_redefine
+          summary: "Redefine Symbol"
+          description: "Make the selected canvas element the new definition of the panel-selected master"
+          style: { size: 16 }
+          bind:
+            disabled: "not mem(panel.selected_symbol, active_document.redefinable_symbols)"
+          behavior:
+            - event: click
+              action: redefine_symbol
+
+        # DUPLICATE_SYMBOL_BUTTON — a master is panel-selected
+        - id: sym_duplicate
+          type: icon_button
+          icon: symbol_duplicate
+          summary: "Duplicate Symbol"
+          description: "Add a copy of the panel-selected master"
+          style: { size: 16 }
+          bind:
+            disabled: "panel.selected_symbol == null"
+          behavior:
+            - event: click
+              action: duplicate_symbol
+
+        # DETACH_INSTANCE_BUTTON — an instance is selected on the canvas
+        - id: sym_detach
+          type: icon_button
+          icon: symbol_detach
+          summary: "Detach Instance"
+          description: "Turn the selected instances into ordinary drawings that look the same"
+          style: { size: 16 }
+          bind:
+            disabled: "active_document.selected_instances == 0"
+          behavior:
+            - event: click
+              action: detach_instances
 
         # DELETE_SYMBOL_BUTTON — a master is panel-selected
         - id: sym_delete

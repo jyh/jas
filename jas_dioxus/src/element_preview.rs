@@ -46,6 +46,56 @@ pub fn preview_svg(elem: &Element) -> String {
 }
 
 
+/// The Symbols panel's picture of the master `id` (PANELS.md, *The Symbols
+/// panel*): [`preview_svg`] of the master as an instance shows it, never
+/// hidden, with every instance inside it drawn as what it refers to. Empty for
+/// no such master and for one without extent. Twin of Swift's
+/// `symbolPictureElement`.
+pub fn symbol_preview_svg(doc: &Document, id: &str) -> String {
+    use crate::geometry::element::CommonProps;
+    use crate::geometry::live::{ElementRef, ReferenceElem};
+    let resolver = crate::document::id_index::DocResolver::new(doc);
+    if !doc.symbols.iter().any(|m| m.common().id.as_deref() == Some(id)) {
+        return String::new();
+    }
+    ReferenceElem::new(ElementRef(id.to_string()), CommonProps::default()).drawn(&resolver)
+        .map_or_else(String::new, |master| preview_svg(&instances_drawn(&master, &resolver, &mut vec![id.to_string()], &mut PICTURE_PARTS.clone())))
+}
+
+/// After so many parts a picture shows no more instances. Thirty masters, each
+/// with two instances of the next, would be a thousand million parts.
+const PICTURE_PARTS: usize = 1000;
+
+/// `elem` with what each instance in it shows in the instance's place. One met
+/// inside what it shows itself (`open`) is left out of the picture, and so is
+/// one when `room` is used up, which every part takes one of.
+fn instances_drawn(elem: &Element, resolver: &crate::document::id_index::DocResolver, open: &mut Vec<String>, room: &mut usize) -> Element {
+    use crate::geometry::live::LiveVariant;
+    use std::rc::Rc;
+    *room = room.saturating_sub(1);
+    let mut all = |kids: &[Rc<Element>]| -> Vec<Rc<Element>> {
+        kids.iter().map(|k| Rc::new(instances_drawn(k, resolver, open, room))).collect()
+    };
+    match elem {
+        Element::Group(g) => Element::Group(crate::geometry::element::GroupElem { children: all(&g.children), ..g.clone() }),
+        Element::Layer(l) => Element::Layer(crate::geometry::element::LayerElem { children: all(&l.children), ..l.clone() }),
+        Element::Live(LiveVariant::CompoundShape(c)) => Element::Live(LiveVariant::CompoundShape(
+            crate::geometry::live::CompoundShape { operands: all(&c.operands), ..c.clone() })),
+        Element::Live(LiveVariant::Transformed(t)) => Element::Live(LiveVariant::Transformed(
+            crate::geometry::live::TransformedElem { child: Rc::new(instances_drawn(&t.child, resolver, open, room)), ..t.clone() })),
+        Element::Live(LiveVariant::Reference(r)) if *room > 0 && !open.contains(&r.target.0) => match r.detached(resolver) {
+            Some(shown) => {
+                open.push(r.target.0.clone());
+                let shown = instances_drawn(&shown, resolver, open, room);
+                open.pop();
+                shown
+            }
+            None => elem.clone(),
+        },
+        _ => elem.clone(),
+    }
+}
+
 /// The thumbnail's body with the gradients it paints with, in a `<defs>`
 /// (flask STATUS-flask §911: without them a gradient fill drew blank). Each
 /// gradient id is renamed `jt<FNV-1a of its own markup>-<n>`: the web inlines
@@ -290,7 +340,8 @@ fn path_of(v: &Value) -> Option<Vec<usize>> {
 
 /// Put each `element_preview` leaf's thumbnail into its `display` map as
 /// `thumbnail.svg` (a complete SVG document, namespaces declared), for every
-/// leaf whose `bind.element_path` names an element of `doc`. A leaf whose path
+/// leaf whose `bind.element_path` names an element of `doc` or whose
+/// `bind.symbol` names a master ([`symbol_preview_svg`]). A leaf whose path
 /// names nothing, or whose element has no extent, gets no key and draws its
 /// blank square, as the spec says an empty container does. Every other leaf is
 /// left untouched.
@@ -300,11 +351,14 @@ pub fn attach_to_plan(plan: &mut Value, doc: &Document) {
     for leaf in leaves {
         let kind = leaf.get("type").and_then(Value::as_str);
         if kind == Some("element_preview") {
-            let Some(path) = leaf.get("values").and_then(|v| v.get("bind.element_path")).and_then(path_of) else {
+            let bound = |k: &str| leaf.get("values").and_then(|v| v.get(k));
+            let svg = if let Some(id) = bound("bind.symbol").and_then(Value::as_str) {
+                symbol_preview_svg(doc, id)
+            } else if let Some(elem) = bound("bind.element_path").and_then(path_of).and_then(|p| doc.get_element(&p)) {
+                preview_svg(elem)
+            } else {
                 continue;
             };
-            let Some(elem) = doc.get_element(&path) else { continue };
-            let svg = preview_svg(elem);
             if svg.is_empty() {
                 continue;
             }
@@ -346,6 +400,27 @@ mod tests {
             let from = i + open.len();
             s[from..].find(close).map(|j| &s[from..from + j])
         }).collect()
+    }
+
+    /// Thirty masters, each of two instances of the next: 2^30 rects if all were
+    /// drawn. Twin of the Mac's `aPictureUnfoldsOnlySoMuch`.
+    #[test]
+    fn a_picture_unfolds_only_so_much() {
+        use crate::geometry::element::{CommonProps, GroupElem};
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
+        let named = |i: usize| CommonProps { id: Some(format!("m{i}")), ..CommonProps::default() };
+        let mut doc = Document::default();
+        doc.symbols = (0..30).map(|i| {
+            let next = || std::rc::Rc::new(Element::Live(LiveVariant::Reference(
+                ReferenceElem::new(ElementRef(format!("m{}", i + 1)), CommonProps::default()))));
+            Element::Group(GroupElem { children: vec![next(), next()], common: named(i), isolated_blending: false, knockout_group: false })
+        }).collect();
+        let mut last = graded((1.0, 0.0, 0.0));
+        *last.common_mut() = named(30);
+        doc.symbols.push(last);
+        let (deep, near) = (symbol_preview_svg(&doc, "m0"), symbol_preview_svg(&doc, "m27"));
+        assert_eq!(near.matches("<rect").count(), 8, "{near}");
+        assert!(deep.matches("<rect").count() <= PICTURE_PARTS, "{} rects", deep.matches("<rect").count());
     }
 
     /// flask STATUS-flask §911: a gradient fill's thumbnail drew blank, because

@@ -382,6 +382,18 @@ public class Controller {
         model.editDocument(newDoc.replacing(symbols: newSymbols))
     }
 
+    /// Duplicate Symbol: a copy of the master `masterId` right after it in
+    /// `symbols` (SYMBOLS.md §7), under the carried `newId` and `name` (nil or
+    /// empty for none), with no other id in it. No-op when no master carries
+    /// `masterId`. Mirrors Rust `Controller::duplicate_symbol`.
+    public func duplicateSymbol(masterId: String, newId: String, name: String?) {
+        let doc = model.document
+        guard let idx = doc.symbols.firstIndex(where: { $0.id == masterId }) else { return }
+        var symbols = doc.symbols
+        symbols.insert(symbols[idx].clearingIds().withId(newId).withName(name ?? ""), at: idx + 1)
+        model.editDocument(doc.replacing(symbols: symbols))
+    }
+
     /// Delete Symbol: remove the master whose `common.id == masterId` from
     /// `doc.symbols` (SYMBOLS.md §7). No-op when no master carries that id.
     /// The instances (`ReferenceElem`s targeting `masterId`) are left

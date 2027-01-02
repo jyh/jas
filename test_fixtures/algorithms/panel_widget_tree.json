@@ -90,6 +90,25 @@
           0,
           0
         ],
+        "type": "element_preview",
+        "id": "sym_preview",
+        "kind": "element_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "symbol"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1
+        ],
         "type": "text",
         "id": "sym_name",
         "kind": "text",
@@ -110,7 +129,7 @@
         "path": [
           0,
           0,
-          1
+          2
         ],
         "type": "text",
         "id": "sym_usage",
@@ -153,6 +172,25 @@
           1,
           0
         ],
+        "type": "element_preview",
+        "id": "sym_preview",
+        "kind": "element_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "symbol"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1,
+          1
+        ],
         "type": "text",
         "id": "sym_name",
         "kind": "text",
@@ -173,7 +211,7 @@
         "path": [
           0,
           1,
-          1
+          2
         ],
         "type": "text",
         "id": "sym_usage",
@@ -216,6 +254,25 @@
           2,
           0
         ],
+        "type": "element_preview",
+        "id": "sym_preview",
+        "kind": "element_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "symbol"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          2,
+          1
+        ],
         "type": "text",
         "id": "sym_name",
         "kind": "text",
@@ -236,7 +293,7 @@
         "path": [
           0,
           2,
-          1
+          2
         ],
         "type": "text",
         "id": "sym_usage",
@@ -322,6 +379,60 @@
         "path": [
           2,
           2
+        ],
+        "type": "icon_button",
+        "id": "sym_redefine",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "type": "icon_button",
+        "id": "sym_duplicate",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          4
+        ],
+        "type": "icon_button",
+        "id": "sym_detach",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          5
         ],
         "type": "icon_button",
         "id": "sym_delete",

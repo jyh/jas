@@ -141,6 +141,13 @@
    "reason": "the YAML is a log stub; the file dialog is the host's"
   },
   {
+   "file": "JasSwift/Sources/Menu/MenuBarModel.swift",
+   "action": "select_tool",
+   "sites": 1,
+   "class": "J",
+   "reason": "a key router returning .selectTool, not a run of the action"
+  },
+  {
    "file": "JasSwift/Sources/Menu/TextBoxCommands.swift",
    "action": "copy",
    "sites": 1,
@@ -153,13 +160,6 @@
    "sites": 1,
    "class": "OUT",
    "reason": "the cut of a panel's text box, on its own text; the drawing's action is not run"
-  },
-  {
-   "file": "JasSwift/Sources/Menu/MenuBarModel.swift",
-   "action": "select_tool",
-   "sites": 1,
-   "class": "J",
-   "reason": "a key router returning .selectTool, not a run of the action"
   },
   {
    "file": "JasSwift/Sources/Panels/ColorPanel.swift",
@@ -443,6 +443,20 @@
   },
   {
    "file": "jas_dioxus/src/panels/symbols_panel.rs",
+   "action": "detach_instances",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/symbols_panel.rs",
+   "action": "duplicate_symbol",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/symbols_panel.rs",
    "action": "new_symbol",
    "sites": 1,
    "class": "Y",
@@ -451,6 +465,13 @@
   {
    "file": "jas_dioxus/src/panels/symbols_panel.rs",
    "action": "place_instance",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/panels/symbols_panel.rs",
+   "action": "redefine_symbol",
    "sites": 1,
    "class": "Y",
    "reason": "runs the action's YAML (dispatch_action)"
@@ -555,13 +576,6 @@
   },
   {
    "file": "jas_dioxus/src/workspace/menu_bar.rs",
-   "action": "quit",
-   "sites": 1,
-   "class": "Y",
-   "reason": "dispatch_action_and_show_dialogs(\"quit\"), the YAML and the question it opens"
-  },
-  {
-   "file": "jas_dioxus/src/workspace/menu_bar.rs",
    "action": "paste",
    "sites": 1,
    "class": "Y",
@@ -573,6 +587,13 @@
    "sites": 1,
    "class": "Y",
    "reason": "clipboard_read_and_paste, which runs the YAML's doc.paste"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "quit",
+   "sites": 1,
+   "class": "Y",
+   "reason": "dispatch_action_and_show_dialogs(\"quit\"), the YAML and the question it opens"
   },
   {
    "file": "jas_dioxus/src/workspace/menu_bar.rs",

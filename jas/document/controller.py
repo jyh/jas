@@ -8,6 +8,7 @@ that replaces the old one in the Model.
 from collections.abc import Callable
 import dataclasses
 from dataclasses import dataclass, replace
+import math
 
 from document.document import (
     Document, ElementPath, ElementSelection, Selection,
@@ -399,6 +400,113 @@ def delete_symbol_ops(doc: Document, master) -> list[dict] | None:
     if not isinstance(master, str) or not any(m.id == master for m in doc.symbols):
         return None
     return [{"op": "delete_symbol", "master_id": master}]
+
+
+def symbol_label(index: int, master) -> str:
+    """What the Symbols panel calls the master at ``index``: its name, or
+    ``Symbol`` and its place from 1. Rust ``symbols_host::symbol_label``."""
+    return getattr(master, "name", None) or f"Symbol {index + 1}"
+
+
+def duplicate_symbol_ops(doc: Document, master,
+                         mint: Callable[[], str] | None = None) -> list[dict] | None:
+    """The one value-in-op op Duplicate Symbol applies (PANELS.md), or None (a
+    no-op) unless ``master`` names a master: ``duplicate_symbol`` of it with a
+    minted id, named as the panel shows the master with ``copy`` after it. Rust
+    ``symbols_host::run_duplicate_symbol``."""
+    from document.artboard import generate_element_id
+    at = next((i for i, m in enumerate(doc.symbols) if isinstance(master, str) and m.id == master), None)
+    ids = None if at is None else _mint_ids(doc, 1, mint or generate_element_id)
+    if ids is None:
+        return None
+    return [{"op": "duplicate_symbol", "master_id": master, "new_id": ids[0],
+             "name": f"{symbol_label(at, doc.symbols[at])} copy"}]
+
+
+def _redefining(doc: Document):
+    """``(path, element)`` of what Redefine Symbol takes: the one selected
+    element, whole and no layer; else None."""
+    from geometry.element import Layer
+    sel = list(doc.selection)
+    if len(sel) != 1 or not isinstance(sel[0].kind, _SelectionAll):
+        return None
+    elem = doc.get_element_opt(sel[0].path)
+    return None if elem is None or isinstance(elem, Layer) else (tuple(sel[0].path), elem)
+
+
+def redefinable_symbols(doc: Document) -> list[str]:
+    """``active_document.redefinable_symbols`` (runtime_contexts.yaml): the
+    masters the selected element can become, those it shows neither whole nor
+    in part.
+    Rust ``symbols_host::redefinable_symbols``."""
+    from document.dependency_index import ids_shown_by, ids_within
+    taken = _redefining(doc) if doc.symbols else None
+    if taken is None:
+        return []
+    shown = ids_shown_by(doc, taken[1])
+    return [m.id for m in doc.symbols if m.id and not ids_within(m) & shown]
+
+
+def redefine_symbol_ops(doc: Document, master, bounds: Callable,
+                        mint: Callable[[], str] | None = None) -> list[dict]:
+    """Redefine Symbol (LIVE.md), as value-in-op ops: the master's name on the
+    selected element, the move that keeps the other instances where they are,
+    ``redefine`` with the element's own id for the instance (or a minted one),
+    and the move back. Empty unless ``master`` is one of
+    :func:`redefinable_symbols`. ``bounds`` gives an element's box as its
+    parent sees it, or None. Rust ``symbols_host::redefine_symbol_ops``."""
+    from document.artboard import generate_element_id
+    from geometry.element import Transform
+    if master not in redefinable_symbols(doc):
+        return []
+    path, elem = _redefining(doc)
+    old = next(m for m in doc.symbols if m.id == master)
+    ids = [elem.id] if elem.id else _mint_ids(doc, 1, mint or generate_element_id)
+    if ids is None:
+        return []
+    ops: list[dict] = []
+    if elem.name != old.name:
+        ops.append({"op": "set_element_name", "path": list(path), "name": old.name or ""})
+    there, here = bounds(old), bounds(elem)
+    around = _accumulated_transform(doc, path, include_own=False) or Transform()
+    move = None
+    whole = _accumulated_transform(doc, path) or Transform()
+    if there is not None and here is not None and whole.inverse() is not None:
+        dx = (there[0] + there[2] / 2) - (here[0] + here[2] / 2)
+        dy = (there[1] + there[3] / 2) - (here[1] + here[3] / 2)
+        move = (around.a * dx + around.c * dy, around.b * dx + around.d * dy)
+        if move == (0, 0) or not all(math.isfinite(v) for v in move):
+            move = None
+    if move:
+        ops.append({"op": "move_selection", "dx": move[0], "dy": move[1]})
+    ops.append({"op": "redefine", "master_id": master, "path": list(path), "ref_id": ids[0]})
+    if move:
+        ops.append({"op": "move_selection", "dx": -move[0], "dy": -move[1]})
+    return ops
+
+
+def selected_instances(doc: Document) -> list:
+    """``(path, id)`` of each instance Detach Instance takes: the wholly
+    selected references that show something. Their number is
+    ``active_document.selected_instances``. Rust
+    ``symbols_host::selected_instances``."""
+    from geometry.element import ReferenceElem
+    from geometry.live import DocResolver
+    resolver = DocResolver(doc)
+    found = []
+    for es in doc.selection:
+        elem = doc.get_element_opt(es.path) if isinstance(es.kind, _SelectionAll) else None
+        if isinstance(elem, ReferenceElem) and elem.drawn(resolver) is not None:
+            found.append((list(es.path), elem.id))
+    return found
+
+
+def detach_instances_ops(doc: Document) -> list[dict]:
+    """Detach Instance (LIVE.md): ``detach`` of each of
+    :func:`selected_instances`, which then gets the instance's id again. Rust
+    ``symbols_host::detach_instances_ops``."""
+    return [op for path, own in selected_instances(doc) for op in (
+        {"op": "detach", "path": path}, {"op": "assign_id", "path": path, "id": own}) if op.get("id", True)]
 
 
 def apply_concept_operation_ops(doc: Document, op_id, concept: dict | None) -> list[dict] | None:
@@ -1109,6 +1217,21 @@ class Controller:
         new_symbols = (new_doc.symbols[:master_idx] + (new_master,)
                        + new_doc.symbols[master_idx + 1:])
         self._model.edit_document(replace(new_doc, symbols=new_symbols))
+
+    def duplicate_symbol(self, master_id: str, new_id: str, name: str | None) -> None:
+        """Duplicate Symbol: a copy of the master ``master_id`` right after it
+        in ``doc.symbols`` (SYMBOLS.md §7), under the carried ``new_id`` and
+        ``name`` (none for an empty one), with no other id in it. No-op when no
+        master carries ``master_id``. Mirrors the Rust
+        ``Controller::duplicate_symbol``.
+        """
+        doc = self._model.document
+        idx = next((i for i, m in enumerate(doc.symbols) if getattr(m, "id", None) == master_id), None)
+        if idx is None:
+            return
+        copy = replace(clear_ids(doc.symbols[idx]), id=new_id, name=name or None)
+        self._model.edit_document(replace(
+            doc, symbols=doc.symbols[:idx + 1] + (copy,) + doc.symbols[idx + 1:]))
 
     def delete_symbol(self, master_id: str) -> None:
         """Delete Symbol: remove the master whose ``id == master_id`` from

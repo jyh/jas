@@ -72,6 +72,25 @@
         "expected_json": "delete_symbol.json"
     },
     {
+        "name": "duplicate_symbol_with_a_name",
+        "_doc": "The copy of m1 stands between m1 and m2. The rectangle in it has lost its id: the id still names the one in m1.",
+        "setup_svg": "symbols_panel.svg",
+        "ops": [
+            {"op": "duplicate_symbol", "master_id": "m1", "new_id": "m3", "name": "Comet"}
+        ],
+        "expected_json": "duplicate_symbol.json"
+    },
+    {
+        "name": "duplicate_symbol_without_a_name",
+        "_doc": "The name is not taken from the master. A second one, of a master that is not there, does nothing.",
+        "setup_svg": "symbols_panel.svg",
+        "ops": [
+            {"op": "duplicate_symbol", "master_id": "m1", "new_id": "m3"},
+            {"op": "duplicate_symbol", "master_id": "gone", "new_id": "m4"}
+        ],
+        "expected_json": "duplicate_symbol_without_a_name.json"
+    },
+    {
         "name": "set_instance_transform_sets_instance_field",
         "setup_svg": "symbols_basic.svg",
         "ops": [

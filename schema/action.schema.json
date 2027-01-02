@@ -205,6 +205,17 @@
               "required": ["master"],
               "properties": { "master": { "type": "string" } }
             },
+            "doc.redefine_symbol": {
+              "type": "object",
+              "required": ["master"],
+              "properties": { "master": { "type": "string" } }
+            },
+            "doc.duplicate_symbol": {
+              "type": "object",
+              "required": ["master"],
+              "properties": { "master": { "type": "string" } }
+            },
+            "doc.detach_instances": { "type": "object" },
             "doc.apply_concept_operation": {
               "type": "object",
               "required": ["op_id"],

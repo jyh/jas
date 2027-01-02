@@ -114,7 +114,9 @@
       "doc.delete_at": "swift_platform_table",
       "doc.delete_symbol": "swift_platform_table",
       "doc.demote_to_solid": "swift_platform_table",
+      "doc.detach_instances": "swift_platform_table",
       "doc.duplicate_artboard": "swift_platform_table",
+      "doc.duplicate_symbol": "swift_platform_table",
       "doc.insert_after": "swift_platform_table",
       "doc.insert_at": "swift_platform_table",
       "doc.make_instance": "swift_platform_table",
@@ -130,6 +132,7 @@
       "doc.preview.restore": "swift_platform_table",
       "doc.promote_to_concept": "swift_platform_table",
       "doc.promote_to_gradient": "swift_platform_table",
+      "doc.redefine_symbol": "swift_platform_table",
       "doc.rotate.apply": "swift_platform_table",
       "doc.scale.apply": "swift_platform_table",
       "doc.set": "swift_platform_table",
@@ -287,9 +290,13 @@
     "doc.demote_to_solid": {
       "fill_on_top": "state.fill_on_top"
     },
+    "doc.detach_instances": {},
     "doc.duplicate_artboard": {
       "id": "ab_id",
       "among": "active_document.artboards_panel_selection_ids"
+    },
+    "doc.duplicate_symbol": {
+      "master": "panel.selected_symbol"
     },
     "doc.insert_after": {
       "path": "p",
@@ -327,6 +334,9 @@
     "doc.promote_to_concept": {},
     "doc.promote_to_gradient": {
       "fill_on_top": "state.fill_on_top"
+    },
+    "doc.redefine_symbol": {
+      "master": "panel.selected_symbol"
     },
     "doc.rotate.apply": {
       "angle": "param.angle",
@@ -526,10 +536,10 @@
     "remove_child": "canvas_surface_{{param.index}}",
     "repeat_boolean_operation": true,
     "reset_boolean_panel": true,
+    "reset_character_panel": true,
     "reset_layout": {
       "container": "main"
     },
-    "reset_character_panel": true,
     "reset_paragraph_panel": true,
     "restore": {
       "target": "canvas_pane"
