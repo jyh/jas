@@ -374,7 +374,7 @@ mod tests {
         e.step(json!({"op": "delete_at", "path": [0, 0]}));
         e.engine().show_tab(e.engine().open_documents().front as usize - 1);
         // Nothing reads the panel between the switch and the edit.
-        e.step(json!({"op": "delete_at", "path": [0, 0]}));
+        e.op(json!({"op": "delete_at", "path": [0, 0]}));
         assert_eq!((e.remembered()["collapsed"].clone(), e.remembered()["panel_selection"].clone()), (json!([[0, 0]]), json!([])));
     }
 
@@ -481,5 +481,10 @@ mod tests {
         e.op(json!({"op": "delete_at", "path": [0, 0]}));
         assert_eq!(ask(), "", "the same shape at another path");
         assert_eq!(e.remembered()["collapsed"], json!([[0, 1]]), "Inner stays closed, the pair stays open");
+        // An edit right after the reveal, with nothing read between: pair and Inner are at [0, 0] and [0, 1].
+        e.remember(&json!({"collapsed": [[0, 0], [0, 1]], "panel_selection": [], "isolation_stack": [], "renaming": null}));
+        e.op(json!({"op": "select_path", "path": [0, 1, 0]}));
+        e.op(json!({"op": "delete_at", "path": [0, 0]}));
+        assert_eq!(e.remembered()["collapsed"], json!([]), "Inner was opened, and the pair is gone");
     }
 }
