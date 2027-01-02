@@ -105,6 +105,11 @@ menubar:
       - { id: menu_bounding_box, label: "Show &Bounding Box", action: toggle_bounding_box, shortcut: "Ctrl+Shift+B",
           enabled_when: "state.tab_count > 0",
           checked_when: "preferences.selection.show_bounding_box" }
+      - { id: menu_smart_snapping, label: "S&mart Snapping", action: toggle_smart_snapping, shortcut: "Ctrl+U",
+          enabled_when: "state.tab_count > 0",
+          checked_when: "preferences.smart_guides.enabled" }
+      - { id: menu_snapping_distance, label: "Snapping &Distance...", action: open_snapping_distance,
+          enabled_when: "state.tab_count > 0" }
 
   - id: window_menu
     label: "&Window"

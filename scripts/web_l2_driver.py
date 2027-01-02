@@ -110,6 +110,10 @@ def receipt(results, head, date, not_run=None):
 # ---------------------------------------------------------------------------
 # The browser half (imports Playwright only when it runs).
 
+NO_SNAPPING_JS = """if (!localStorage.getItem("jas_preference_overrides"))
+  localStorage.setItem("jas_preference_overrides", '{"smart_guides.enabled":false}');"""
+
+
 class Browser:
     def __init__(self, url):
         from playwright.sync_api import sync_playwright
@@ -124,6 +128,9 @@ class Browser:
     def page(self, with_flag=True):
         ctx = self._b.new_context(viewport=VIEWPORT, device_scale_factor=1)
         page = ctx.new_page()
+        # A script holds the places of the hand alone: nothing catches
+        # (specification/SNAPPING.md, View > Smart Snapping off).
+        page.add_init_script(NO_SNAPPING_JS)
         sep = "&" if "?" in self.url else "?"
         page.goto(self.url + (sep + "jas_test=1" if with_flag else ""))
         return ctx, page

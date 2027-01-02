@@ -140,7 +140,9 @@ pub fn check(doc: &Document, choice: u64, found: &mut Found) {
     let goes = |p: &[usize]| {
         chosen.iter().filter(|q| p.starts_with(q)).any(|q| {
             let pulled = q.len().max(2);
-            p.len() >= pulled && !(1..=pulled).any(|n| is_locked(doc, &p[..n]))
+            // What stands among the layers and is none has no children to pull.
+            let in_a_layer = doc.layers[p[0]].children().is_some();
+            in_a_layer && p.len() >= pulled && !(1..=pulled).any(|n| is_locked(doc, &p[..n]))
         })
     };
     let (x, y) = (40.0, 30.0);

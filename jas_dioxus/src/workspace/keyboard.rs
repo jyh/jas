@@ -547,7 +547,8 @@ pub(crate) fn make_keydown_handler(
                         && let Some(tool) = tab.tools.get_mut(&kind) {
                             tool.on_key_event(&mut tab.model, &key_str, km);
                         }
-                    crate::workspace::app::modifiers_in_tool(st, km.shift || key_str == "Shift", km.alt || key_str == "Alt");
+                    crate::workspace::app::modifiers_in_tool(st, km.shift || key_str == "Shift", km.alt || key_str == "Alt",
+                        km.ctrl || km.meta || key_str == "Control" || key_str == "Meta");
                 }));
             }
             // Tab is the browser's: it walks focus (row 370). An arm here
@@ -792,6 +793,14 @@ pub(crate) fn make_keydown_handler(
                     );
                 }));
             }
+            Key::Character(ref c) if (c == "u" || c == "U") && cmd && !mods.shift() => {
+                evt.prevent_default();
+                (act.borrow_mut())(Box::new(|st: &mut AppState| {
+                    crate::interpreter::renderer::dispatch_action(
+                        "toggle_smart_snapping", &serde_json::Map::new(), st,
+                    );
+                }));
+            }
             // --- Tool shortcuts ---
             // The hardcoded per-tool arms were replaced by a single
             // bundle-driven fallback at the end of this match (§5 rec 3):
@@ -994,7 +1003,8 @@ pub(crate) fn make_keyup_handler(
                         && let Some(tool) = tab.tools.get_mut(&kind) {
                             tool.on_key_up(&mut tab.model, &key_str);
                         }
-                    crate::workspace::app::modifiers_in_tool(st, mods.shift() && key_str != "Shift", mods.alt() && key_str != "Alt");
+                    crate::workspace::app::modifiers_in_tool(st, mods.shift() && key_str != "Shift", mods.alt() && key_str != "Alt",
+                        mods.ctrl() && key_str != "Control" || mods.meta() && key_str != "Meta");
                 }));
             }
             // Whatever the key says now: with Alt it can be another sign or none.

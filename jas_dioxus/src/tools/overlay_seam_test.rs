@@ -494,10 +494,10 @@ fn alt_resizes_an_artboard_by_its_middle_at_the_key() {
     t.on_move(&mut m, 590.0, 430.0, false, false, true);
     let side = |m: &Model| (m.document().artboards[0].x, m.document().artboards[0].width);
     assert_eq!(side(&m), (100.0, 220.0));
-    let (x, y, dragging) = t.move_to_repeat(false, true).expect("the tool follows the keys");
+    let (x, y, dragging) = t.move_to_repeat(false, true, None).expect("the tool follows the keys");
     t.on_move(&mut m, x, y, false, true, dragging);
     assert_eq!(side(&m), (80.0, 240.0), "the middle stays");
-    let (x, y, dragging) = t.move_to_repeat(false, false).unwrap();
+    let (x, y, dragging) = t.move_to_repeat(false, false, None).unwrap();
     t.on_move(&mut m, x, y, false, false, dragging);
     assert_eq!(side(&m), (100.0, 220.0), "the left side stays");
     t.on_release(&mut m, 590.0, 430.0, false, false);

@@ -270,12 +270,13 @@ pub trait CanvasTool {
     /// BEFORE the app's shortcuts and routes it to [`on_key_event`]: a YAML
     /// tool's `claims_keys`. The tool's handler then owns the fall-through.
     fn claims_key(&self, _key: &str) -> bool { false }
-    /// Shift or Alt was pressed or let go and the pointer rests: the move the
+    /// Shift, Alt or the key that lets go of snapping (`snapping` is how things
+    /// catch now) was pressed or let go and the pointer rests: the move the
     /// host hands the tool again with the new keys (x, y, whether the button is
     /// down), so that the picture follows the key at once. `None` when nothing
     /// is to be repeated: the tool does not ask for it (a YAML tool's
     /// `follows_modifiers`), has seen no pointer yet, or knows these keys.
-    fn move_to_repeat(&self, _shift: bool, _alt: bool) -> Option<(f64, f64, bool)> { None }
+    fn move_to_repeat(&self, _shift: bool, _alt: bool, _snapping: Option<crate::document::snap::Snapping>) -> Option<(f64, f64, bool)> { None }
     /// Hand the tool document facts its host knows and the tool cannot read
     /// (the Artboards panel's selection, `artboards_panel_selection_ids`). A
     /// YAML tool merges them into its handlers' `active_document`, and into its

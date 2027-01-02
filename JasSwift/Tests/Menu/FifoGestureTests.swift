@@ -102,6 +102,19 @@ private func rectAt(_ x: Double, _ y: Double) -> Element {
     _ = window
 }
 
+/// A script holds the places of the hand alone: nothing catches, though the other
+/// rect's left edge is 3 beside the place.
+@MainActor
+@Test func gestureDoesNotCatchOnWhatIsNear() throws {
+    let (window, view, model) = liveCanvas([rectAt(10, 10), rectAt(60, 50)])
+    _ = try FifoGesture.deliver(FifoGesture.parse("""
+        [{"kind":"press","x":70,"y":60},{"kind":"move","x":23,"y":67,"dragging":true},{"kind":"release","x":23,"y":67}]
+        """), to: view)
+    guard case .rect(let r) = model.document.layers[0].children[1] else { Issue.record("not a rect"); return }
+    #expect(r.x == 13 && r.y == 57, "rect at (\(r.x), \(r.y))")
+    _ = window
+}
+
 @MainActor
 @Test func gestureDragMovesTheRectByTheDocumentDelta() throws {
     let (window, view, model) = liveCanvas([rectAt(10, 10)])

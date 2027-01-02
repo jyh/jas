@@ -178,7 +178,7 @@ With no document the facts of `active_document` are false and 0. An item without
 - **While a text is typed,** Undo, Redo, Cut, Copy, Paste and Select All go to the text, as their keys would. Any other item works on the document (OP_LOG.md, *Gestures and live edits*).
 - **Cut** asks first when instances would lose their original (DIALOGS.md, *Questions before something is lost*).
 - **A panel of the Window menu** that is brought up is also scrolled into view in its dock.
-- **Restore Drawn Shape** and **Reset Bounding Box** in the Object menu, and **Show Bounding Box** in the View menu, are told in BOX.md.
+- **Restore Drawn Shape** and **Reset Bounding Box** in the Object menu, and **Show Bounding Box** in the View menu, are told in BOX.md, **Smart Snapping** and **Snapping Distance…** in the View menu in SNAPPING.md.
 - **Simplify** (`menu_simplify`, the action `simplify`) stands in the Object menu between Show All and Restore Drawn Shape, with a separator on each side. It can be chosen while something is selected. It opens no dialog: it works at once, with a precision of 0.5 pt (EDITING.md, *Simplify*).
 - **Tile** ends a maximised canvas and counts 36 px for a collapsed dock (WORKSPACE.md).
 

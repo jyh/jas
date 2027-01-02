@@ -52,6 +52,13 @@ state:
   doc_cur_x: { default: 0 }
   doc_cur_y: { default: 0 }
 
+# What catches on the edges, middles and points around
+# (specification/SNAPPING.md, *For the tools*).
+snap:
+  - if: "event.type == 'mousedown' or tool.polygon.mode == 'drawing'"
+    catch: point
+    hold: direction
+
 handlers:
 
   on_enter:

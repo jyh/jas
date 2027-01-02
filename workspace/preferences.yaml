@@ -15,6 +15,8 @@ preferences:
     default: "px"              # one of: px | mm | in | pt
     show_in_panels: true
 
+  # View > Smart Snapping and Snapping Distance (specification/SNAPPING.md): a
+  # number of dots of the screen.
   smart_guides:
     enabled: true
     snap_threshold_px: 8

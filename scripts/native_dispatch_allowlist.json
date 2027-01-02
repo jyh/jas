@@ -37,6 +37,20 @@
   },
   {
    "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "open_snapping_distance",
+   "sites": 1,
+   "class": "Y",
+   "reason": "opens the action's YAML dialog, as open_document_setup"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "toggle_smart_snapping",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "after the action's YAML has run: the menu looks again, since a preference is not the model's"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
    "action": "toggle_bounding_box",
    "sites": 1,
    "class": "OUT",
@@ -489,6 +503,13 @@
    "sites": 1,
    "class": "Y",
    "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "open_snapping_distance",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action_and_show_dialogs)"
   },
   {
    "file": "jas_dioxus/src/workspace/menu_bar.rs",

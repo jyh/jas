@@ -45,6 +45,9 @@ pub struct ToolSpec {
     /// move again with the keys as they are now (`follows_modifiers:`, see
     /// [`CanvasTool::move_to_repeat`]).
     pub follows_modifiers: bool,
+    /// What the tool lets catch, entry by entry (`snap:`, see
+    /// `specification/SNAPPING.md`, *For the tools*).
+    pub snap: Vec<serde_json::Value>,
     /// Initial values for `$tool.<id>.<var>` state, keyed by variable
     /// name. Applied via [`StateStore::init_tool`] when a YamlTool is
     /// registered; handlers read and write them via scope-routed `set:`
@@ -111,6 +114,7 @@ impl ToolSpec {
             claims_keys,
             claims_keys_if,
             follows_modifiers,
+            snap: spec.get("snap").and_then(|v| v.as_array()).cloned().unwrap_or_default(),
             state_defaults,
             handlers,
             overlay,
@@ -216,6 +220,10 @@ pub struct YamlTool {
     /// The last pointer event since the tool was taken: x, y, Shift, Alt, and
     /// whether the button is down. What [`CanvasTool::move_to_repeat`] repeats.
     last_pointer: Option<(f64, f64, bool, bool, bool)>,
+    /// Whether snapping was on at that event, and how: its key is followed too.
+    last_snapping: Option<crate::document::snap::Snapping>,
+    /// What the drag catches on, and what shows it.
+    snap: crate::tools::snapping::Snap,
 }
 
 impl YamlTool {
@@ -224,7 +232,7 @@ impl YamlTool {
     pub fn new(spec: ToolSpec) -> Self {
         let mut store = StateStore::new();
         store.init_tool(&spec.id, spec.state_defaults.clone());
-        Self { spec, store, document_facts: Default::default(), app_state: Default::default(), last_pointer: None }
+        Self { spec, store, document_facts: Default::default(), app_state: Default::default(), last_pointer: None, last_snapping: None, snap: Default::default() }
     }
 
     /// Build directly from raw workspace spec JSON. Returns `None` when
@@ -493,8 +501,12 @@ impl CanvasTool for YamlTool {
     ) {
         self.last_pointer = Some((x, y, shift, alt, true));
         model.begin_gesture();
-        let payload = Self::pointer_event_payload("mousedown", x, y, shift, alt, model);
+        let mut payload = Self::pointer_event_payload("mousedown", x, y, shift, alt, model);
+        let (press, kept) = self.caught(&mut payload, true, model);
         self.dispatch("on_mousedown", payload, model);
+        if !self.spec.snap.is_empty() {
+            self.snap.begin(press, kept, model);
+        }
     }
 
     fn on_move(
@@ -516,7 +528,9 @@ impl CanvasTool for YamlTool {
                 serde_json::Value::Bool(dragging),
             );
         }
+        self.caught(&mut payload, false, model);
         self.dispatch("on_mousemove", payload, model);
+        self.snap.handled(model);
     }
 
     fn on_release(
@@ -528,13 +542,16 @@ impl CanvasTool for YamlTool {
         alt: bool,
     ) {
         self.last_pointer = Some((x, y, shift, alt, false));
-        let payload = Self::pointer_event_payload("mouseup", x, y, shift, alt, model);
+        let mut payload = Self::pointer_event_payload("mouseup", x, y, shift, alt, model);
+        self.caught(&mut payload, false, model);
         self.dispatch("on_mouseup", payload, model);
+        self.snap.end();
         model.end_gesture();
     }
 
     fn activate(&mut self, model: &mut Model) {
         self.last_pointer = None;
+        self.snap.forget();
         // Reset tool-local state to declared defaults, then fire on_enter.
         self.store
             .init_tool(&self.spec.id, self.spec.state_defaults.clone());
@@ -545,6 +562,7 @@ impl CanvasTool for YamlTool {
     fn deactivate(&mut self, model: &mut Model) {
         let payload = serde_json::json!({ "type": "leave" });
         self.dispatch("on_leave", payload, model);
+        self.snap.forget();
         model.end_gesture();
     }
 
@@ -595,9 +613,11 @@ impl CanvasTool for YamlTool {
         *self.document_facts.borrow_mut() = facts.as_object().cloned().unwrap_or_default();
     }
 
-    fn move_to_repeat(&self, shift: bool, alt: bool) -> Option<(f64, f64, bool)> {
+    fn move_to_repeat(&self, shift: bool, alt: bool, snapping: Option<crate::document::snap::Snapping>) -> Option<(f64, f64, bool)> {
         let (x, y, had_shift, had_alt, dragging) = self.last_pointer?;
-        (self.spec.follows_modifiers && (shift, alt) != (had_shift, had_alt)).then_some((x, y, dragging))
+        let other_keys = self.spec.follows_modifiers && (shift, alt) != (had_shift, had_alt);
+        let catches_otherwise = !self.spec.snap.is_empty() && snapping.is_some() != self.last_snapping.is_some();
+        (other_keys || catches_otherwise).then_some((x, y, dragging))
     }
 
     fn claims_key(&self, key: &str) -> bool {
@@ -630,6 +650,9 @@ impl CanvasTool for YamlTool {
             },
         });
         self.dispatch("on_keydown", payload, model);
+        if key == "Escape" {
+            self.snap.end();
+        }
         true
     }
 
@@ -651,12 +674,43 @@ impl CanvasTool for YamlTool {
     }
 
     fn draw_overlay(&self, model: &Model, ctx: &mut OverlayCtx) {
-        if self.spec.overlay.is_empty() {
-            return;
+        self.draw_own_overlay(model, ctx);
+        self.snap.draw(model, ctx);
+    }
+
+    fn drain_pending_panel_writes(
+        &mut self,
+    ) -> Vec<(String, String, serde_json::Value)> {
+        // YAML-driven tools' effect handlers (e.g. doc.artboard.probe_hit)
+        // queue panel-state writes on self.store; the canvas event
+        // routing in workspace/app.rs drains and applies them after
+        // each event dispatch. See ARTBOARD_TOOL.md §Selection coupling.
+        self.store.drain_panel_state_writes()
+    }
+
+    fn sync_global_state(
+        &self,
+        state: &serde_json::Map<String, serde_json::Value>,
+    ) {
+        // Take an ALLOWLIST of app-level keys, for this tool's global
+        // state.* namespace (never `tool.*`): `dispatch` puts them in the
+        // store, so commit-effects read live values, and `draw_overlay`
+        // reads them as they are. The
+        // allowlist — not a denylist — is what keeps handler-owned
+        // globals (e.g. transform_reference_point, written by the
+        // scale/rotate/shear tools mid-gesture) from being clobbered:
+        // they simply aren't in the set. See BLOB_BRUSH_TOOL.md.
+        for k in BRIDGED_STATE_KEYS {
+            if let Some(v) = state.get(*k) {
+                self.app_state.borrow_mut().insert((*k).to_string(), v.clone());
+            }
         }
-        // Document registration lets overlay expressions call
-        // hit_test / selection_contains — same pattern as dispatch().
-        let _guard = doc_primitives::register_document_at(model.document().clone(), model.zoom_level);
+    }
+}
+
+impl YamlTool {
+    /// What the tool's expressions see now, outside a handler.
+    fn sees(&self, model: &Model) -> serde_json::Value {
         let mut eval_ctx = self.store.eval_context();
         let mut active_document = Self::active_document_payload(model);
         if let Some(o) = active_document.as_object_mut() {
@@ -670,6 +724,41 @@ impl CanvasTool for YamlTool {
                 state.extend(self.app_state.borrow().clone());
             }
         }
+        eval_ctx
+    }
+
+    /// Put the caught place into the event, in both coordinates. Returns the
+    /// pointer on the page and the place that the tool gets.
+    fn caught(&mut self, event: &mut serde_json::Value, press: bool, model: &Model) -> ((f64, f64), (f64, f64)) {
+        let number = |k: &str| event[k].as_f64().unwrap_or(0.0);
+        let at = (number("doc_x"), number("doc_y"));
+        self.last_snapping = model.snapping;
+        if self.spec.snap.is_empty() {
+            return (at, at);
+        }
+        let mut ctx = self.sees(model);
+        ctx["event"] = event.clone();
+        let _guard = doc_primitives::register_document_at(model.document().clone(), model.zoom_level);
+        let pointer = crate::tools::snapping::Pointer { at, press, shift: event["modifiers"]["shift"].as_bool().unwrap_or(false) };
+        let to = self.snap.place(&self.spec.snap, &ctx, &pointer, model);
+        if to != at {
+            let z = if model.zoom_level == 0.0 { 1.0 } else { model.zoom_level };
+            event["doc_x"] = to.0.into();
+            event["doc_y"] = to.1.into();
+            event["x"] = (to.0 * z + model.view_offset_x).into();
+            event["y"] = (to.1 * z + model.view_offset_y).into();
+        }
+        (at, to)
+    }
+
+    fn draw_own_overlay(&self, model: &Model, ctx: &mut OverlayCtx) {
+        if self.spec.overlay.is_empty() {
+            return;
+        }
+        // Document registration lets overlay expressions call
+        // hit_test / selection_contains — same pattern as dispatch().
+        let _guard = doc_primitives::register_document_at(model.document().clone(), model.zoom_level);
+        let eval_ctx = self.sees(model);
 
         for overlay in &self.spec.overlay {
             // Guard: if present, must evaluate truthy for this overlay
@@ -732,35 +821,6 @@ impl CanvasTool for YamlTool {
                     // Unrecognized type — skip silently, matching the
                     // lenient-mode convention used elsewhere.
                 }
-            }
-        }
-    }
-
-    fn drain_pending_panel_writes(
-        &mut self,
-    ) -> Vec<(String, String, serde_json::Value)> {
-        // YAML-driven tools' effect handlers (e.g. doc.artboard.probe_hit)
-        // queue panel-state writes on self.store; the canvas event
-        // routing in workspace/app.rs drains and applies them after
-        // each event dispatch. See ARTBOARD_TOOL.md §Selection coupling.
-        self.store.drain_panel_state_writes()
-    }
-
-    fn sync_global_state(
-        &self,
-        state: &serde_json::Map<String, serde_json::Value>,
-    ) {
-        // Take an ALLOWLIST of app-level keys, for this tool's global
-        // state.* namespace (never `tool.*`): `dispatch` puts them in the
-        // store, so commit-effects read live values, and `draw_overlay`
-        // reads them as they are. The
-        // allowlist — not a denylist — is what keeps handler-owned
-        // globals (e.g. transform_reference_point, written by the
-        // scale/rotate/shear tools mid-gesture) from being clobbered:
-        // they simply aren't in the set. See BLOB_BRUSH_TOOL.md.
-        for k in BRIDGED_STATE_KEYS {
-            if let Some(v) = state.get(*k) {
-                self.app_state.borrow_mut().insert((*k).to_string(), v.clone());
             }
         }
     }
@@ -2814,33 +2874,154 @@ mod tests {
         })
     }
 
+    fn tool_of(id: &str) -> YamlTool {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        YamlTool::from_workspace_tool(&ws.data()["tools"][id]).unwrap()
+    }
+
     /// Shift or Alt while the pointer rests: the last move comes again, with
     /// the button as it was, once for each change of the keys.
     #[test]
     fn a_tool_that_follows_the_keys_gets_its_last_move_again() {
-        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
-        let tool_of = |id: &str| YamlTool::from_workspace_tool(&ws.data()["tools"][id]).unwrap();
         let mut tool = tool_of("line");
         let mut model = Model::default();
         tool.activate(&mut model);
-        assert_eq!(tool.move_to_repeat(true, false), None, "no pointer yet");
+        assert_eq!(tool.move_to_repeat(true, false, None), None, "no pointer yet");
         tool.on_move(&mut model, 5.0, 6.0, false, false, false);
-        assert_eq!(tool.move_to_repeat(true, false), Some((5.0, 6.0, false)));
-        assert_eq!(tool.move_to_repeat(false, false), None, "the same keys");
+        assert_eq!(tool.move_to_repeat(true, false, None), Some((5.0, 6.0, false)));
+        assert_eq!(tool.move_to_repeat(false, false, None), None, "the same keys");
         tool.on_press(&mut model, 10.0, 20.0, false, false);
         tool.on_move(&mut model, 110.0, 50.0, false, false, true);
-        assert_eq!(tool.move_to_repeat(false, true), Some((110.0, 50.0, true)));
+        assert_eq!(tool.move_to_repeat(false, true, None), Some((110.0, 50.0, true)));
         tool.on_move(&mut model, 110.0, 50.0, true, false, true);
-        assert_eq!(tool.move_to_repeat(true, false), None, "a held key says itself again");
-        assert_eq!(tool.move_to_repeat(false, false), Some((110.0, 50.0, true)), "Shift let go");
+        assert_eq!(tool.move_to_repeat(true, false, None), None, "a held key says itself again");
+        assert_eq!(tool.move_to_repeat(false, false, None), Some((110.0, 50.0, true)), "Shift let go");
         tool.on_release(&mut model, 110.0, 50.0, true, false);
-        assert_eq!(tool.move_to_repeat(false, false), Some((110.0, 50.0, false)), "the button is up");
+        assert_eq!(tool.move_to_repeat(false, false, None), Some((110.0, 50.0, false)), "the button is up");
         tool.activate(&mut model);
-        assert_eq!(tool.move_to_repeat(true, false), None, "taken anew");
+        assert_eq!(tool.move_to_repeat(true, false, None), None, "taken anew");
         // The Pencil does not ask for it.
         let mut other = tool_of("pencil");
         other.on_move(&mut model, 5.0, 6.0, false, false, false);
-        assert_eq!(other.move_to_repeat(true, true), None);
+        assert_eq!(other.move_to_repeat(true, true, None), None);
+    }
+
+    /// A drawing of two rects, the left edges at 100 and at 300, and snapping on.
+    fn two_rects() -> Model {
+        let mut model = Model::default();
+        for (x, y) in [(100.0, 100.0), (300.0, 300.0)] {
+            Controller::add_element(&mut model, crate::geometry::element::Element::Rect(crate::geometry::element::RectElem {
+                x, y, width: 40.0, height: 30.0, rx: 0.0, ry: 0.0,
+                fill: Some(crate::geometry::element::Fill::new(crate::geometry::element::Color::BLACK)), stroke: None,
+                common: Default::default(), fill_gradient: None, stroke_gradient: None,
+            }));
+        }
+        Controller::set_selection(&mut model, vec![]);
+        model.snapping = Some(crate::document::snap::Snapping { reach: 8.0, painted: false });
+        model
+    }
+
+    fn left(model: &Model) -> f64 {
+        let Some(crate::geometry::element::Element::Rect(r)) = model.document().get_element(&vec![0, 1]) else { panic!("the rect") };
+        r.x
+    }
+
+    /// The pink line stands while the button is held and something is caught.
+    #[test]
+    fn what_was_caught_is_shown_only_while_the_button_is_held() {
+        let (mut tool, mut model) = (tool_of("selection"), two_rects());
+        tool.activate(&mut model);
+        tool.on_press(&mut model, 320.0, 315.0, false, false);
+        assert!(tool.snap.shown().is_empty());
+        tool.on_move(&mut model, 200.0, 515.0, false, false, true);
+        assert!(tool.snap.shown().is_empty(), "nothing is near");
+        tool.on_move(&mut model, 123.0, 515.0, false, false, true);
+        assert_eq!((left(&model), tool.snap.shown().len()), (100.0, 3), "both edges and the middle");
+        tool.on_release(&mut model, 123.0, 515.0, false, false);
+        assert_eq!((left(&model), tool.snap.shown().len()), (100.0, 0));
+        // The Pen looks for its next point with the button up: caught, not shown.
+        let mut pen = tool_of("pen");
+        pen.activate(&mut model);
+        pen.on_move(&mut model, 103.0, 98.0, false, false, false);
+        assert_eq!(pen.tool_state("mouse_x").as_f64(), Some(100.0));
+        assert!(pen.snap.shown().is_empty());
+        pen.on_press(&mut model, 103.0, 98.0, false, false);
+        assert!(!pen.snap.shown().is_empty());
+    }
+
+    /// The Pen takes hold of its anchor again with a press that was caught on it
+    /// from further away than 8 pixels: the anchor does not jump. And it catches
+    /// on a shape that is selected, which stays where it is.
+    #[test]
+    fn an_anchor_that_the_pen_holds_again_catches() {
+        let (mut pen, mut model) = (tool_of("pen"), two_rects());
+        model.snapping = Some(crate::document::snap::Snapping { reach: 20.0, painted: false });
+        Controller::set_selection(&mut model, vec![crate::document::document::ElementSelection::all(vec![0, 0])]);
+        let anchors = || crate::interpreter::anchor_buffers::with_anchors("pen", |a| a.iter().map(|a| (a.x, a.y)).collect::<Vec<_>>());
+        pen.activate(&mut model);
+        pen.on_press(&mut model, 103.0, 440.0, false, false);
+        pen.on_release(&mut model, 103.0, 440.0, false, false);
+        assert_eq!(anchors(), [(100.0, 440.0)]);
+        pen.on_press(&mut model, 109.0, 440.0, false, false);
+        pen.on_move(&mut model, 209.0, 490.0, false, false, true);
+        assert_eq!(anchors(), [(200.0, 490.0)], "by as much as the hand");
+        pen.on_move(&mut model, 154.0, 490.0, false, false, true);
+        assert_eq!(anchors(), [(140.0, 490.0)], "the right edge of the selected rect");
+        assert!(!pen.snap.shown().is_empty());
+    }
+
+    /// Its key is followed in the middle of a drag, in both directions.
+    #[test]
+    fn the_key_that_lets_go_runs_the_last_move_again() {
+        let (mut tool, mut model) = (tool_of("rect"), two_rects());
+        let on = model.snapping;
+        tool.activate(&mut model);
+        tool.on_press(&mut model, 103.0, 200.0, false, false);
+        tool.on_move(&mut model, 137.0, 240.0, false, false, true);
+        assert_eq!(tool.move_to_repeat(false, false, on), None, "as it was");
+        assert_eq!(tool.move_to_repeat(false, false, None), Some((137.0, 240.0, true)));
+        model.snapping = None;
+        tool.on_move(&mut model, 137.0, 240.0, false, false, true);
+        assert_eq!(tool.move_to_repeat(false, false, on), Some((137.0, 240.0, true)));
+        // A tool that lets nothing catch does not ask for it.
+        let mut other = tool_of("lasso");
+        other.on_move(&mut model, 5.0, 6.0, false, false, false);
+        assert_eq!(other.move_to_repeat(false, false, on), None);
+    }
+
+    /// Every drag looks around anew: a second one of the same shape catches on
+    /// things where they are now. And Escape takes the pink lines away.
+    #[test]
+    fn the_second_drag_looks_around_anew() {
+        let (mut tool, mut model) = (tool_of("selection"), two_rects());
+        tool.activate(&mut model);
+        tool.on_press(&mut model, 320.0, 315.0, false, false);
+        tool.on_move(&mut model, 123.0, 515.0, false, false, true);
+        tool.on_release(&mut model, 123.0, 515.0, false, false);
+        assert_eq!(left(&model), 100.0);
+        Controller::set_selection(&mut model, vec![crate::document::document::ElementSelection::all(vec![0, 0])]);
+        crate::document::op_apply::op_apply(&mut model, &serde_json::json!({"op": "move_selection", "dx": 50.0, "dy": 0.0}));
+        tool.on_press(&mut model, 120.0, 515.0, false, false);
+        tool.on_move(&mut model, 173.0, 415.0, false, false, true);
+        assert_eq!(left(&model), 150.0);
+        assert!(!tool.snap.shown().is_empty());
+        tool.on_key_event(&mut model, "Escape", KeyMods::default());
+        assert!(tool.snap.shown().is_empty());
+        assert_eq!(left(&model), 100.0);
+    }
+
+    /// An arrow key in the middle of a drag moves the shape too; what the drag
+    /// measured against is gone, and nothing more is caught until the release.
+    #[test]
+    fn something_else_that_moves_the_shape_ends_the_catching() {
+        let (mut tool, mut model) = (tool_of("selection"), two_rects());
+        tool.activate(&mut model);
+        tool.on_press(&mut model, 320.0, 315.0, false, false);
+        tool.on_move(&mut model, 300.0, 415.0, false, false, true);
+        crate::document::op_apply::op_apply(&mut model, &serde_json::json!({"op": "move_selection", "dx": 1.0, "dy": 0.0}));
+        tool.on_move(&mut model, 123.0, 415.0, false, false, true);
+        assert!(tool.snap.shown().is_empty());
+        assert_ne!(left(&model), 100.0);
     }
 
     #[test]

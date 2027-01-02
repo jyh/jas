@@ -106,6 +106,13 @@ struct HandleBox {
         return !all.isEmpty && !shift && !inside && corners.contains { far($0) < turnReach } ? "turn" : nil
     }
 
+    /// For a square that is pulled: its place on the page, whether it is the
+    /// middle of a side, and the place that stays.
+    func taken(_ name: String, alt: Bool) -> (at: BoxPoint, ofASide: Bool, still: BoxPoint)? {
+        guard let f = place(name) else { return nil }
+        return (at(f), f.x == 0.5 || f.y == 0.5, at(alt ? (0.5, 0.5) : (1 - f.x, 1 - f.y)))
+    }
+
     /// What pulling the square `name` from `start` to `p` does. `frame`: the box
     /// is a text's frame, which is never mirrored.
     func pull(_ name: String, from start: BoxPoint, to p: BoxPoint, shift: Bool, alt: Bool, frame: Bool) -> BoxPull? {

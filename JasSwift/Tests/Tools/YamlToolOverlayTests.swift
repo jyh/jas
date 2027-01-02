@@ -384,7 +384,7 @@ private func loadTool(_ id: String) -> YamlTool? {
         for e in try #require(c["events"] as? [[String: Any]]) {
             let flag = { (k: String) in e[k] as? Bool ?? false }
             if e["kind"] as? String == "modifier" {
-                let again = try #require(tool.moveToRepeat(shift: flag("shift"), alt: flag("alt")))
+                let again = try #require(tool.moveToRepeat(shift: flag("shift"), alt: flag("alt"), snapping: nil))
                 tool.onMove(ctx, x: again.x, y: again.y, shift: flag("shift"), alt: flag("alt"), dragging: again.dragging)
                 continue
             }
@@ -439,7 +439,7 @@ private func loadTool(_ id: String) -> YamlTool? {
     func side() -> [Double] { [model.document.artboards[0].x, model.document.artboards[0].width] }
     #expect(side() == [100, 220])
     func repeatMove(alt: Bool) throws {
-        let again = try #require(tool.moveToRepeat(shift: false, alt: alt))
+        let again = try #require(tool.moveToRepeat(shift: false, alt: alt, snapping: nil))
         tool.onMove(ctx, x: again.x, y: again.y, shift: false, alt: alt, dragging: again.dragging)
     }
     try repeatMove(alt: true)

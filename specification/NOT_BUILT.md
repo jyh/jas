@@ -53,7 +53,7 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 63 | **Gradient tool:** the stops on the canvas; nodes of a freeform gradient | the handles only | GRADIENT_TOOL.md |
 | 66 | **Hand:** Shift keeps to one direction; turning the view | neither | HAND_TOOL.md |
 | 68 | **Artboard tool:** Shift and Alt while drawing one, several resized at once, a box to leave the artwork behind, its measures shown while dragging, renaming on the canvas | none | ARTBOARD_TOOL.md |
-| 69 | Snapping to edges, middles, a grid or guides, in any tool | jas snaps nothing on the canvas | ARTBOARD_TOOL.md |
+| 69 | Snapping to a grid, or to guides pulled out of a ruler | neither is there; things catch on each other (SNAPPING.md) | ARTBOARD_TOOL.md |
 
 ## Text
 

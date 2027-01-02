@@ -157,8 +157,9 @@ pub fn hit(name: &str, x: f64, y: f64, radius: f64) -> Option<(usize, Part)> {
     })
 }
 
-/// Take hold of what [`hit`] finds; nothing there, nothing held.
-pub fn take(name: &str, x: f64, y: f64, radius: f64) {
+/// Take hold of what [`hit`] finds; nothing there, nothing held. Answers where
+/// the anchor lies that is held; none for a handle.
+pub fn take(name: &str, x: f64, y: f64, radius: f64) -> Option<(f64, f64)> {
     let taken = hit(name, x, y, radius).map(|(index, part)| Taken {
         index, part, from: with_anchors(name, |a| a[index]), x, y,
     });
@@ -166,6 +167,7 @@ pub fn take(name: &str, x: f64, y: f64, radius: f64) {
         Some(taken) => { t.borrow_mut().insert(name.to_string(), taken); }
         None => { t.borrow_mut().remove(name); }
     });
+    taken.filter(|t| t.part == Part::Anchor).map(|t| (t.from.x, t.from.y))
 }
 
 /// Move what is held as far as the pointer, now at `(x, y)`, is from the press.

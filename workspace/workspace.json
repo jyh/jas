@@ -456,6 +456,49 @@
         }
       ]
     },
+    "toggle_smart_snapping": {
+      "description": "View > Smart Snapping: what is moved, drawn or pulled catches on the edges and middles around it, or nothing does (specification/SNAPPING.md). A preference of the app, remembered across launches.\n",
+      "category": "view",
+      "effects": [
+        {
+          "preferences.set": {
+            "key": "smart_guides.enabled",
+            "value": "not preferences.smart_guides.enabled"
+          }
+        }
+      ]
+    },
+    "open_snapping_distance": {
+      "description": "View > Snapping Distance...: from how many dots of the screen something catches.\n",
+      "category": "view",
+      "effects": [
+        {
+          "open_dialog": {
+            "id": "snapping_distance"
+          }
+        }
+      ]
+    },
+    "snapping_distance_confirm": {
+      "description": "OK of the Snapping Distance dialog: the number becomes the app's preference, held to 1 to 50.\n",
+      "category": "view",
+      "params": {
+        "distance": {
+          "type": "number"
+        }
+      },
+      "effects": [
+        {
+          "preferences.set": {
+            "key": "smart_guides.snap_threshold_px",
+            "value": "if param.distance < 1 then 1 else (if param.distance > 50 then 50 else param.distance)"
+          }
+        },
+        {
+          "close_dialog": null
+        }
+      ]
+    },
     "zoom_in": {
       "description": "Zoom the canvas in by preferences.viewport.zoom_step (e.g. 100% -> 120%). When invoked from the keyboard or menu with no anchor params, the zoom centers on the viewport center. The Zoom tool's click and wheel handlers pass cursor coordinates so the zoom centers on the cursor instead. The zoom level is reflected in active_document.zoom_level and clamped to [preferences.viewport.min_zoom, preferences.viewport.max_zoom].\n",
       "category": "view",
@@ -10624,6 +10667,20 @@
           "shortcut": "Ctrl+Shift+B",
           "enabled_when": "state.tab_count > 0",
           "checked_when": "preferences.selection.show_bounding_box"
+        },
+        {
+          "id": "menu_smart_snapping",
+          "label": "S&mart Snapping",
+          "action": "toggle_smart_snapping",
+          "shortcut": "Ctrl+U",
+          "enabled_when": "state.tab_count > 0",
+          "checked_when": "preferences.smart_guides.enabled"
+        },
+        {
+          "id": "menu_snapping_distance",
+          "label": "Snapping &Distance...",
+          "action": "open_snapping_distance",
+          "enabled_when": "state.tab_count > 0"
         }
       ]
     },
@@ -11480,6 +11537,10 @@
     {
       "key": "Ctrl+Shift+B",
       "action": "toggle_bounding_box"
+    },
+    {
+      "key": "Ctrl+U",
+      "action": "toggle_smart_snapping"
     },
     {
       "key": "V",
@@ -24980,6 +25041,18 @@
           "default": "empty"
         }
       },
+      "snap": [
+        {
+          "if": "tool.artboard.mode == 'moving_pending' or tool.artboard.mode == 'moving'",
+          "catch": "artboards",
+          "hold": "axis"
+        },
+        {
+          "if": "tool.artboard.mode == 'duplicating_pending' or tool.artboard.mode == 'duplicating'",
+          "catch": "artboards",
+          "copy": "true"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -25675,6 +25748,13 @@
           "default": 0
         }
       },
+      "snap": [
+        {
+          "if": "event.type == 'mousedown' or tool.ellipse.mode == 'drawing'",
+          "catch": "point",
+          "hold": "square"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -26459,6 +26539,14 @@
           "default": false
         }
       },
+      "snap": [
+        {
+          "if": "tool.interior_selection.mode == 'drag_move'",
+          "catch": "selection",
+          "hold": "direction",
+          "copy": "tool.interior_selection.alt_held"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -26950,6 +27038,13 @@
           "default": 0
         }
       },
+      "snap": [
+        {
+          "if": "event.type == 'mousedown' or tool.line.mode == 'drawing'",
+          "catch": "point",
+          "hold": "direction"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -27545,6 +27640,12 @@
         "handle_y": {
           "default": 0
         },
+        "point_x": {
+          "default": null
+        },
+        "point_y": {
+          "default": null
+        },
         "anchor_x": {
           "default": 0
         },
@@ -27552,6 +27653,16 @@
           "default": 0
         }
       },
+      "snap": [
+        {
+          "if": "tool.partial_selection.mode == 'moving_pending' or tool.partial_selection.mode == 'moving'",
+          "catch": "point",
+          "x": "tool.partial_selection.point_x",
+          "y": "tool.partial_selection.point_y",
+          "hold": "direction",
+          "copy": "event.modifiers.alt or tool.partial_selection.alt_held"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -28201,8 +28312,35 @@
         },
         "would_take": {
           "default": false
+        },
+        "taken_x": {
+          "default": null
+        },
+        "taken_y": {
+          "default": null
         }
       },
+      "snap": [
+        {
+          "if": "event.type != 'mousedown' and (tool.pen.mode == 'dragging' or (tool.pen.mode == 'taken' or tool.pen.mode == 'moving') and tool.pen.taken_x == null)",
+          "catch": "none"
+        },
+        {
+          "if": "event.type != 'mousedown' and (tool.pen.mode == 'taken' or tool.pen.mode == 'moving')",
+          "catch": "point",
+          "x": "tool.pen.taken_x",
+          "y": "tool.pen.taken_y",
+          "hold": "direction",
+          "copy": "true"
+        },
+        {
+          "if": "not anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) and not anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
+          "catch": "point",
+          "hold": "direction",
+          "from_x": "if anchor_buffer_length('pen') > 0 then tool.pen.last_x else null",
+          "from_y": "if anchor_buffer_length('pen') > 0 then tool.pen.last_y else null"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -28784,6 +28922,13 @@
           "default": 0
         }
       },
+      "snap": [
+        {
+          "if": "event.type == 'mousedown' or tool.polygon.mode == 'drawing'",
+          "catch": "point",
+          "hold": "direction"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -29044,6 +29189,13 @@
           "default": 0
         }
       },
+      "snap": [
+        {
+          "if": "event.type == 'mousedown' or tool.rect.mode == 'drawing'",
+          "catch": "point",
+          "hold": "square"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -29519,6 +29671,13 @@
           "default": 0
         }
       },
+      "snap": [
+        {
+          "if": "event.type == 'mousedown' or tool.rounded_rect.mode == 'drawing'",
+          "catch": "point",
+          "hold": "square"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -30031,6 +30190,19 @@
           "default": null
         }
       },
+      "snap": [
+        {
+          "if": "tool.selection.mode == 'drag_move'",
+          "catch": "selection",
+          "hold": "direction",
+          "copy": "event.modifiers.alt or tool.selection.alt_held"
+        },
+        {
+          "if": "tool.selection.mode == 'box' and tool.selection.box_hit != 'turn'",
+          "catch": "box",
+          "hit": "tool.selection.box_hit"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -31155,6 +31327,13 @@
           "default": 5
         }
       },
+      "snap": [
+        {
+          "if": "event.type == 'mousedown' or tool.star.mode == 'drawing'",
+          "catch": "point",
+          "hold": "none"
+        }
+      ],
       "handlers": {
         "on_enter": [
           {
@@ -42795,6 +42974,117 @@
                     }
                   }
                 ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "snapping_distance": {
+      "summary": "Snapping Distance",
+      "description": "Opened by View > Snapping Distance. From how many dots of the screen what is moved, drawn or pulled catches on the edges and middles around it, at every zoom (specification/SNAPPING.md). OK keeps the number as a preference of the app.\n",
+      "modal": true,
+      "width": 320,
+      "params": {},
+      "state": {
+        "distance": {
+          "type": "number",
+          "default": 8,
+          "description": "From how many dots something catches"
+        }
+      },
+      "init": {
+        "distance": "preferences.smart_guides.snap_threshold_px"
+      },
+      "content": {
+        "type": "container",
+        "layout": "column",
+        "style": {
+          "gap": 12,
+          "padding": 16
+        },
+        "children": [
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "col",
+                "col": 5,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "Catch within:",
+                    "style": {
+                      "font_size": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "col",
+                "col": 7,
+                "children": [
+                  {
+                    "type": "container",
+                    "layout": "row",
+                    "style": {
+                      "gap": 4,
+                      "alignment": "center"
+                    },
+                    "children": [
+                      {
+                        "id": "sd_distance",
+                        "summary": "Distance",
+                        "type": "number_input",
+                        "min": 1,
+                        "max": 50,
+                        "step": 1,
+                        "bind": {
+                          "value": "dialog.distance"
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "content": "dots of the screen",
+                        "style": {
+                          "font_size": 11
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "container",
+            "layout": "row",
+            "style": {
+              "gap": 8,
+              "alignment": "center"
+            },
+            "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
+              {
+                "id": "sd_cancel",
+                "type": "button",
+                "label": "Cancel",
+                "action": "dismiss_dialog"
+              },
+              {
+                "id": "sd_ok",
+                "type": "button",
+                "label": "OK",
+                "action": "snapping_distance_confirm",
+                "variant": "primary",
+                "params": {
+                  "distance": "dialog.distance"
+                }
               }
             ]
           }

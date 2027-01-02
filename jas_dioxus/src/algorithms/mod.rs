@@ -49,3 +49,4 @@ pub mod layers_filter;
 pub mod magic_wand;
 pub mod eyedropper;
 pub mod transform_apply;
+pub mod snapping;

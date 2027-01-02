@@ -1317,14 +1317,18 @@ fn run_one<'h>(
     }
 
     // anchor.take: { buffer: <name>, x: <expr>, y: <expr>, radius: <expr> }
-    //   Hold the handle or the anchor there (Pen).
+    //   Hold the handle or the anchor there (Pen). Where the anchor lies goes
+    //   into the state `taken_x`, `taken_y` of the tool that the buffer is
+    //   named for; null for a handle.
     // anchor.move_taken: { buffer: <name>, x: <expr>, y: <expr>, shift: <expr> }
     //   What is held follows the pointer. The last anchor's place goes into
     //   the state `last_x`, `last_y` of the tool that the buffer is named for.
     if let Some(serde_json::Value::Object(a)) = effect.get("anchor.take") {
         if let Some(name) = a.get("buffer").and_then(|v| v.as_str()) {
             let at = |k: &str| eval_number(a.get(k), store, ctx);
-            super::anchor_buffers::take(name, at("x"), at("y"), at("radius"));
+            let anchor = super::anchor_buffers::take(name, at("x"), at("y"), at("radius"));
+            store.set_tool(name, "taken_x", serde_json::json!(anchor.map(|a| a.0)));
+            store.set_tool(name, "taken_y", serde_json::json!(anchor.map(|a| a.1)));
         }
         return;
     }
@@ -5636,7 +5640,7 @@ fn path_probe_partial_hit(
         frame: Option<Transform>,
         x: f64, y: f64, radius: f64,
         resolver: &dyn crate::geometry::live::ElementResolver,
-    ) -> Option<(Vec<usize>, usize)> {
+    ) -> Option<(Vec<usize>, usize, (f64, f64))> {
         let compose = |outer: Option<Transform>, inner: Option<Transform>| match (outer, inner) {
             (Some(o), Some(i)) => Some(o.multiply(&i)),
             (o, i) => o.or(i),
@@ -5674,7 +5678,7 @@ fn path_probe_partial_hit(
         for (i, &(lx, ly)) in cps.iter().enumerate() {
             let (px, py) = full.map_or((lx, ly), |t| t.apply_point(lx, ly));
             if (x - px).hypot(y - py) < radius {
-                return Some((path.to_vec(), i));
+                return Some((path.to_vec(), i, (px, py)));
             }
         }
         None
@@ -5683,7 +5687,7 @@ fn path_probe_partial_hit(
         let doc = model.document();
         let index = crate::document::id_index::rebuild_id_index(doc);
         let resolver = crate::document::id_index::IndexResolver(&index);
-        let mut hit: Option<(Vec<usize>, usize)> = None;
+        let mut hit: Option<(Vec<usize>, usize, (f64, f64))> = None;
         'outer: for (li, layer) in doc.layers.iter().enumerate() {
             let layer_vis = layer.visibility();
             if layer_vis == Visibility::Invisible || layer.locked() { continue; }
@@ -5702,7 +5706,7 @@ fn path_probe_partial_hit(
         hit
     };
 
-    if let Some((path, cp_idx)) = cp_hit {
+    if let Some((path, cp_idx, place)) = cp_hit {
         // In an element selected WHOLE no point is chosen: a press on one takes
         // that one alone, so that a drag moves the corner and not the shape.
         let already_selected = model.document().selection.iter().any(|es| {
@@ -5739,6 +5743,15 @@ fn path_probe_partial_hit(
             } else {
                 Controller::select_control_point(model, &path, cp_idx);
             }
+        }
+        // Where the point lies, for what it catches on (SNAPPING.md); null when
+        // Shift took it out, for then the others move.
+        let chosen = model.document().selection.iter().any(|es| es.path == path && match &es.kind {
+            crate::document::document::SelectionKind::All => true,
+            crate::document::document::SelectionKind::Partial(cps) => cps.contains(cp_idx),
+        });
+        for (key, at) in [("point_x", place.0), ("point_y", place.1)] {
+            store.set_tool("partial_selection", key, if chosen { serde_json::json!(at) } else { serde_json::Value::Null });
         }
         store.set_tool("partial_selection", "mode",
             serde_json::json!("moving_pending"));

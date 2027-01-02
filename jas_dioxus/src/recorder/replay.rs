@@ -187,6 +187,7 @@ pub fn run_gesture_case_on(tc: &Value, doc: crate::document::document::Document)
         tool.set_document_facts(&serde_json::json!({
             "artboards_panel_selection_ids": selection, "artboards_panel_anchor": anchor,
         }));
+        model.snapping = case_snapping(tc, ev);
         replay_event(&mut model, &mut tool, ev);
         for (panel, key, value) in tool.drain_pending_panel_writes() {
             match (panel.as_str(), key.as_str()) {
@@ -198,6 +199,19 @@ pub fn run_gesture_case_on(tc: &Value, doc: crate::document::document::Document)
     }
     crate::document::artboard::set_test_id_rng(None);
     model
+}
+
+#[cfg(feature = "web")]
+/// Smart Snapping for one event, as the shell says it before each: on in a case
+/// with `snap` (`reach`, 8 without it, and `painted`), and not in an event with
+/// `free`, where its key is held. Mirrors Swift's `caseSnapping`.
+fn case_snapping(tc: &Value, ev: &Value) -> Option<crate::document::snap::Snapping> {
+    let snap = tc.get("snap")?;
+    let free = ev["free"].as_bool().unwrap_or(false);
+    (!free).then(|| crate::document::snap::Snapping {
+        reach: snap["reach"].as_f64().unwrap_or(8.0),
+        painted: snap["painted"].as_bool().unwrap_or(false),
+    })
 }
 
 #[cfg(feature = "web")]

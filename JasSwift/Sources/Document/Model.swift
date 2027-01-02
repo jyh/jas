@@ -844,6 +844,10 @@ public class Model: ObservableObject {
     /// the visible canvas area. Defaults match
     /// workspace/layout.yaml's canvas_pane default_position.
     @Published public var viewportW: Double = 888.0
+    /// Smart Snapping as it is at this moment: none while it is off or its key
+    /// is held. The canvas says it before each event of the pointer
+    /// (`Snapping.now`); without a canvas nothing catches. Nothing draws by it.
+    var snapping: Snapping?
     @Published public var viewportH: Double = 900.0
     /// True where a step of the view may glide: a window shows this model and
     /// the system does not ask for less motion. The canvas says so.

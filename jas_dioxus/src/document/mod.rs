@@ -21,6 +21,7 @@ pub mod op_apply;
 pub mod paint;
 pub mod op_log;
 pub mod print_preferences;
+pub mod snap;
 pub mod view_glide;
 
 // Container-seeded equivalence for the panel-ctx layer. See the module

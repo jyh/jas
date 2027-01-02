@@ -97,6 +97,17 @@ state:
   box_cursor: { default: null }
   box_drawn: { default: null }
 
+# What catches on the edges, middles and points around
+# (specification/SNAPPING.md, *For the tools*).
+snap:
+  - if: "tool.selection.mode == 'drag_move'"
+    catch: selection
+    hold: direction
+    copy: "event.modifiers.alt or tool.selection.alt_held"
+  - if: "tool.selection.mode == 'box' and tool.selection.box_hit != 'turn'"
+    catch: box
+    hit: "tool.selection.box_hit"
+
 handlers:
 
   on_enter:

@@ -54,6 +54,7 @@ So a press on a button of the Align panel goes this way: the widget names an act
 | ARTBOARDS_PRINT.md | artboards, document setup, print settings |
 | **Tools and picture** | |
 | BOX.md | the box with handles round the selection: pulling, turning, and back to the drawn shape |
+| SNAPPING.md | what catches on the edges, middles and points around, and how it is turned off |
 | TOOLS.md | how a tool runs; selecting, transforming, viewing, artboard, eyedropper and gradient tools |
 | TOOLS_DRAWING.md | the tools that make and reshape shapes and paths |
 | TYPING.md | the two type tools and the editing of a text |
@@ -77,7 +78,7 @@ The parts lean on each other in this order. Each step can be tried by itself.
 2. **Files:** the XML, units, structure, shapes and paint of SVG_READING.md, then CSS.md, then SVG_WRITING.md, SVG_TEXT.md and LEFT_OUT.md. From here on a drawing can be opened, and everything after it can be tried on one.
 3. **Operations:** OP_LOG.md, SELECTION.md, EDITING.md, ALIGN.md, CLIPBOARD.md, then BOOLEAN.md and the rest of LIVE.md.
 4. **Expressions** and the reading of the YAML: SCHEMA.md.
-5. **Tools:** TOOLS.md, BOX.md, TOOLS_DRAWING.md, the dashes of STROKES.md.
+5. **Tools:** TOOLS.md, BOX.md, SNAPPING.md, TOOLS_DRAWING.md, the dashes of STROKES.md.
 6. **Actions, widgets, dialogs, panels:** EFFECTS.md, WIDGET_EVENTS.md, DIALOGS.md, PANELS.md, LAYERS.md, ARTBOARDS_PRINT.md; menus and keys in APP.md; the arrangement of the window in WORKSPACE.md.
 7. **Text:** TEXT.md, TEXT_LAYOUT.md, TYPING.md, TEXT_PANELS.md.
 8. **The page:** CANVAS.md, the rest of STROKES.md, and what APP.md, WORKSPACE.md and WIDGET_EVENTS.md say of the page and its names.

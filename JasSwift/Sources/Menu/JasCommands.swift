@@ -12,14 +12,16 @@ public struct FocusedHasSelectionKey: FocusedValueKey {
     public typealias Value = Bool
 }
 
-/// What the menu asks about the box with handles (``buildMenuContext``). A
+/// What the menu asks about the box with handles and about snapping
+/// (``buildMenuContext``). A
 /// selection that changes from one element to another keeps `hasSelection`, so
 /// these say for themselves when the menu is to be asked again.
 public struct BoxFacts: Equatable {
-    let drawnShape: Bool, turnedBox: Bool, shown: Bool
+    let drawnShape: Bool, turnedBox: Bool, shown: Bool, snapping: Bool
 
     init(_ doc: Document) {
         (drawnShape, turnedBox, shown) = (hasDrawnShape(doc), hasTurnedBox(doc), showsBoundingBox())
+        snapping = Snapping.isOn()
     }
 }
 
@@ -351,6 +353,8 @@ public struct JasCommands: Commands {
             revert()
         case "open_document_setup":
             openYamlDialog?("document_setup")
+        case "open_snapping_distance":
+            openYamlDialog?("snapping_distance")
         case "open_print_dialog":
             openYamlDialog?("print")
         case "export_to_pdf":
@@ -380,7 +384,7 @@ public struct JasCommands: Commands {
             if let model = model {
                 LayersPanel.dispatchYamlAction(action, model: model)
                 // A preference is not the model's: the canvas and the menu look again.
-                if action == "toggle_bounding_box" { model.objectWillChange.send() }
+                if action == "toggle_bounding_box" || action == "toggle_smart_snapping" { model.objectWillChange.send() }
             }
         // View — the six zoom / fit verbs go through the ONE seam the canvas
         // keyboard chords and the toolbar double-click also use

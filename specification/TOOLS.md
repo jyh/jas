@@ -38,6 +38,8 @@ What `event` holds:
 | `key` | keys | the key's name |
 | `modifiers` with all four | key down | as held; all false for Escape |
 
+**In a tool with `snap` the place is the caught one** while Smart Snapping is on: all four fields say where the pointer would be if the hand had met the edge, the middle or the point exactly (SNAPPING.md, *For the tools*).
+
 A double click has no modifiers, and a key going up only its `key`. **There is no `button`, no `modifiers.cmd`, and no wheel field:** every button of the mouse acts as the main one. A field that is not there is null. A double click comes after two presses and two releases, which the tool has got as such.
 
 The pointer reaches the tool only over the canvas; but **a press on the canvas captures the pointer**: until the button goes up, the moves and the release reach the tool from wherever the pointer is, also over a panel or beyond the edge. There is no event for a cancelled gesture.
@@ -96,7 +98,7 @@ Changing the selection alone, the view and the tool's state is never a step. A g
 ## Keys
 
 1. **Escape and Enter both reach the tool as the key `Escape`.** A waiting pick of a gradient stop goes first, then a text being typed. After the tool, Escape alone also leaves the editing of a mask.
-2. A bare `Shift`, `Alt`, `Control` or `Meta` goes to the tool when it goes down and up, under these names. **When the tool has `follows_modifiers: true` and Shift or Alt has changed, its last move then runs once more,** at the same place and with the keys as they are now. Before the first event of the pointer there is nothing to run.
+2. A bare `Shift`, `Alt`, `Control` or `Meta` goes to the tool when it goes down and up, under these names. **When the tool has `follows_modifiers: true` and Shift or Alt has changed, its last move then runs once more,** at the same place and with the keys as they are now. Before the first event of the pointer there is nothing to run. A tool with `snap` runs it also when Ctrl or Cmd has changed, which lets go of what was caught (SNAPPING.md).
 3. The keys in the tool's `claims_keys` go to the tool, not to the app: `Delete` and `Backspace` to the Artboard tool, `ArrowUp` and `ArrowDown` to the Polygon and the Star. With `claims_keys_if`, an expression over the tool's state, they do so only while it is true: the arrow keys while a shape is being drawn, so that before and after it they nudge the selection.
 4. Every other key is a shortcut of the app (`shortcuts.yaml`): it does not reach the tool.
 

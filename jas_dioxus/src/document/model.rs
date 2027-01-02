@@ -549,6 +549,10 @@ pub struct Model {
     /// canvas_pane default_position width/height.
     pub viewport_w: f64,
     pub viewport_h: f64,
+    /// Smart Snapping as it is at this moment: none while it is off or its key
+    /// is held. The shell says it before each event of the pointer
+    /// (`document::snap::Snapping::now`); without a shell nothing catches.
+    pub snapping: Option<crate::document::snap::Snapping>,
     /// True where a step of the view may glide: a window shows this model and
     /// the system does not ask for less motion. The host says so.
     pub may_glide: bool,
@@ -602,6 +606,7 @@ impl Default for Model {
             view_offset_y: 0.0,
             viewport_w: 888.0,
             viewport_h: 900.0,
+            snapping: None,
             may_glide: false,
             glide: None,
         }
@@ -675,6 +680,7 @@ impl Model {
             view_offset_y: 0.0,
             viewport_w: 888.0,
             viewport_h: 900.0,
+            snapping: None,
             may_glide: false,
             glide: None,
         }

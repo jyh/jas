@@ -114,13 +114,16 @@ func anchorBuffersHit(_ name: String, _ x: Double, _ y: Double, _ radius: Double
 }
 
 /// Take hold of what ``anchorBuffersHit`` finds; nothing there, nothing held.
-func anchorBuffersTake(_ name: String, _ x: Double, _ y: Double, _ radius: Double) {
-    if let (index, part) = anchorBuffersHit(name, x, y, radius) {
-        _anchorBufferStore()[_takenKey(name)] = TakenPart(
-            index: index, part: part, from: _anchorBufferGet(name)[index], x: x, y: y)
-    } else {
+/// Answers where the anchor lies that is held; none for a handle.
+@discardableResult
+func anchorBuffersTake(_ name: String, _ x: Double, _ y: Double, _ radius: Double) -> (Double, Double)? {
+    guard let (index, part) = anchorBuffersHit(name, x, y, radius) else {
         _anchorBufferStore().removeObject(forKey: _takenKey(name))
+        return nil
     }
+    let from = _anchorBufferGet(name)[index]
+    _anchorBufferStore()[_takenKey(name)] = TakenPart(index: index, part: part, from: from, x: x, y: y)
+    return part == .anchor ? (from.x, from.y) : nil
 }
 
 /// Move what is held as far as the pointer, now at `(x, y)`, is from the press.

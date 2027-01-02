@@ -4761,6 +4761,7 @@ class CanvasNSView: NSView {
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         lastMouseLocationInView = pt
         isPointerDragging = true
+        saySnapping(ctx.model, event.modifierFlags)
         activeTool.onPress(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt)
         // A key the press deselected is cleared (ALIGN.md §Panel state).
         syncAlignKeyObjectFromSelection(model: ctx.model, store: ctx.model.stateStore)
@@ -5008,6 +5009,17 @@ class CanvasNSView: NSView {
         applyNavIntent(intent)
     }
 
+    /// How things catch at this moment (specification/SNAPPING.md): not while
+    /// Cmd is held.
+    private func howItCatches(_ model: Model, _ keys: NSEvent.ModifierFlags) -> Snapping? {
+        Snapping.now(free: keys.contains(.command), painted: AlignInput.fromPanelState(model.stateStore).usePreviewBounds)
+    }
+
+    /// Said before each event of the pointer that the tool gets.
+    private func saySnapping(_ model: Model, _ keys: NSEvent.ModifierFlags) {
+        model.snapping = howItCatches(model, keys)
+    }
+
     override func flagsChanged(with event: NSEvent) {
         super.flagsChanged(with: event)
         // A tool that asks for it (`follows_modifiers`) gets its last move again
@@ -5015,8 +5027,10 @@ class CanvasNSView: NSView {
         // to its step when Shift goes down.
         if let ctx = toolContext,
            let again = activeTool.moveToRepeat(shift: event.modifierFlags.contains(.shift),
-                                               alt: event.modifierFlags.contains(.option)) {
+                                               alt: event.modifierFlags.contains(.option),
+                                               snapping: howItCatches(ctx.model, event.modifierFlags)) {
             activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+            saySnapping(ctx.model, event.modifierFlags)
             activeTool.onMove(ctx, x: again.x, y: again.y,
                               shift: event.modifierFlags.contains(.shift),
                               alt: event.modifierFlags.contains(.option), dragging: again.dragging)
@@ -5031,6 +5045,7 @@ class CanvasNSView: NSView {
         let shift = event.modifierFlags.contains(.shift)
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+        saySnapping(ctx.model, event.modifierFlags)
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: false)
         refreshCursorIfNeeded()
     }
@@ -5043,6 +5058,7 @@ class CanvasNSView: NSView {
         let shift = event.modifierFlags.contains(.shift)
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+        saySnapping(ctx.model, event.modifierFlags)
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: false)
         if activeTool.isEditing() {
             window?.invalidateCursorRects(for: self)
@@ -5062,6 +5078,7 @@ class CanvasNSView: NSView {
         // when the user presses Option AFTER the drag begins.
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+        saySnapping(ctx.model, event.modifierFlags)
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: true)
         refreshCursorIfNeeded()
     }
@@ -5074,6 +5091,7 @@ class CanvasNSView: NSView {
         let shift = event.modifierFlags.contains(.shift)
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+        saySnapping(ctx.model, event.modifierFlags)
         activeTool.onRelease(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt)
         syncAlignKeyObjectFromSelection(model: ctx.model, store: ctx.model.stateStore)
         // The held double-click, after its release (`CanvasClickOrder`).

@@ -82,6 +82,8 @@ func openYamlDialogWithOuter(
     // the YAML state defaults instead of the persisted document
     // values).
     if let initMap = dlgDef["init"] as? [String: Any] {
+        var outerScope = outerScope
+        if outerScope["preferences"] == nil { outerScope["preferences"] = Preferences.current() ?? [:] }
         var deferred: [(String, Any)] = []
         for (key, expr) in initMap {
             let exprStr = expr as? String ?? ""
