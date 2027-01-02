@@ -109,7 +109,7 @@ fn same_file(a: &str, b: &str) -> bool {
 pub(crate) fn names_a_file(path: &str) -> bool { !name_of(path).is_empty() }
 
 /// The file's name, which the tab shows.
-fn name_of(path: &str) -> &str { path.rsplit(['/', '\\']).next().unwrap_or(path) }
+pub(crate) fn name_of(path: &str) -> &str { path.rsplit(['/', '\\']).next().unwrap_or(path) }
 
 impl JasEngine {
     pub(crate) fn document_is_open(&self) -> bool { !self.tabs.borrow().behind.is_empty() }
@@ -590,6 +590,24 @@ mod tests {
         assert!(why().contains("NotADrawing") && why().contains("/art/a.svg"), "{}", why());
         assert_eq!(e.open(RED, "/art/a.svg"), 1);
         assert_eq!(why(), "", "the reason is gone with the next file that opens");
+    }
+
+    /// What jas could not keep of a file is said once over its tab, and a file
+    /// that is no drawing is named (APP.md, "Open").
+    #[test]
+    fn a_file_says_what_was_left_out_of_it() {
+        let _c = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let said = || take(unsafe { jas_dialog_plan(e.0, 1600, 900) });
+        const NONE: &str = r#"{"open":false}"#;
+        const PICTURE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg"><image href="a.png" width="9" height="9"/><rect width="9" height="9"/></svg>"##;
+        assert_eq!((e.open(RED, "/art/red.svg"), said().as_str()), (1, NONE));
+        assert_eq!(e.open(PICTURE, "/art/picture.svg"), 1);
+        assert!(said().contains("Some Parts Were Left Out") && said().contains("images"), "{}", said());
+        assert_eq!(unsafe { jas_dialog_dismiss(e.0) }, 1);
+        assert_eq!((e.open(PICTURE, "/art/picture.svg"), said().as_str()), (2, NONE), "it is open already");
+        assert_eq!(e.open("no drawing", "/art/a tree.svg"), 0);
+        assert!(said().contains("a tree.svg"), "{}", said());
     }
 
     /// Ctrl+W is the chord that closes, and no other with a W is.

@@ -1142,8 +1142,10 @@ uint8_t jas_document_close(struct JasEngine *e, uintptr_t index);
  * is opened (its pages, at least one artboard) and kept as what Revert returns
  * to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
  * file was open already, whose tab came forward with what was drawn in it
- * since; 0, and nothing changed, for a text that is no drawing, a path
- * that names no file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
+ * since; 0, and no tab, for a text that is no drawing, a path that names no
+ * file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`];
+ * 255 for a null engine. A dialog of the engine may then be open: what was left
+ * out of the drawing, or that the file is none. The path is the document's from here on
  * ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
  * another document's file.
  *
@@ -1545,7 +1547,9 @@ uint8_t jas_keep_in(struct JasEngine *e, const uint8_t *dir, uintptr_t len);
 /**
  * **Store the open drawings** where [`jas_keep_in`] said, saved or not: every 30
  * seconds and when the window closes, as the web page does. With none open the
- * stored ones are taken away. A full or forbidden folder keeps what it had.
+ * stored ones are taken away. On a full or forbidden disk nothing is said, and
+ * a drawing that cannot be written keeps the copy that was stored before
+ * (APP.md).
  *
  * # Safety
  * `e` must be NULL or live.

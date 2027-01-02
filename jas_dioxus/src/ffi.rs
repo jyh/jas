@@ -646,6 +646,13 @@ pub unsafe extern "C" fn jas_document_svg(e: *mut JasEngine) -> JasBytes {
     out
 }
 
+/// The menu's rows without the one line of the menu file that no app shows:
+/// Save As… under Appearance, which nothing carries out (APP.md).
+fn shown_menu_rows(mut rows: serde_json::Value) -> serde_json::Value {
+    if let Some(rows) = rows.as_array_mut() { rows.retain(|r| r["action"] != "save_appearance_as"); }
+    rows
+}
+
 /// The menubar's STATIC shape — labels, shortcuts, separators, submenu titles.
 ///
 /// ⭐ THE OTHER HALF OF [`jas_menu_state`], AND THE REASON A SHELL NEEDS BOTH.
@@ -677,7 +684,7 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
     if !menubar.is_array() {
         return JasBytes::empty();
     }
-    let rows = crate::interpreter::menu_state::menu_structure(&menubar);
+    let rows = shown_menu_rows(crate::interpreter::menu_state::menu_structure(&menubar));
     let out = JasBytes::from_string(serde_json::to_string(&rows).unwrap_or_default());
     ffi_instr::record_out(Crossing::MenuStructure, out.len);
     out
@@ -775,6 +782,7 @@ pub unsafe extern "C" fn jas_menu_state(
         &menubar,
         &serde_json::Value::Object(ctx),
     );
+    let rows = shown_menu_rows(rows);
     let out = JasBytes::from_string(serde_json::to_string(&rows).unwrap_or_default());
     ffi_instr::record_out(Crossing::MenuState, out.len);
     out
@@ -2977,8 +2985,10 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 /// is opened (its pages, at least one artboard) and kept as what Revert returns
 /// to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
 /// file was open already, whose tab came forward with what was drawn in it
-/// since; 0, and nothing changed, for a text that is no drawing, a path
-/// that names no file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
+/// since; 0, and no tab, for a text that is no drawing, a path that names no
+/// file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`];
+/// 255 for a null engine. A dialog of the engine may then be open: what was left
+/// out of the drawing, or that the file is none. The path is the document's from here on
 /// ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
 /// another document's file.
 ///
@@ -2999,9 +3009,20 @@ pub unsafe extern "C" fn jas_document_open(e: *mut JasEngine, svg: *const u8, sv
     let opened = engine.open_file(text, path);
     *engine.last_error.borrow_mut() = None;
     match opened {
-        Some(crate::ffi_tabs::Opened::New) => 1,
+        // Said once over the new tab, as on the web (APP.md, "Open").
+        Some(crate::ffi_tabs::Opened::New) => {
+            if let Some(left_out) = crate::geometry::svg::svg_unread_notice_params(text, true) {
+                open_tool_dialog(engine, "open_unread_notice", &left_out);
+            }
+            1
+        }
         Some(crate::ffi_tabs::Opened::AlreadyOpen) => 2,
-        None => { set_panel_event_error(engine, "NotADrawing", path); 0 }
+        None => {
+            let name = crate::ffi_tabs::name_of(path).to_string();
+            open_tool_dialog(engine, "open_refused_notice", &serde_json::Map::from_iter([("filename".to_string(), name.into())]));
+            set_panel_event_error(engine, "NotADrawing", path);
+            0
+        }
     }
 }
 
