@@ -1545,7 +1545,9 @@ uint8_t jas_keep_in(struct JasEngine *e, const uint8_t *dir, uintptr_t len);
 /**
  * **Store the open drawings** where [`jas_keep_in`] said, saved or not: every 30
  * seconds and when the window closes, as the web page does. With none open the
- * stored ones are taken away. A full or forbidden folder keeps what it had.
+ * stored ones are taken away. On a full or forbidden disk nothing is said, and
+ * a drawing that cannot be written keeps the copy that was stored before
+ * (APP.md).
  *
  * # Safety
  * `e` must be NULL or live.

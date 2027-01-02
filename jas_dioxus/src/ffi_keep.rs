@@ -37,6 +37,12 @@ fn file_of(dir: &Path, key: &str) -> PathBuf {
         if b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' { name.push(b as char); }
         else { name.push_str(&format!("%{b:02x}")); }
     }
+    // No file system takes a longer name than 255: the rest is a number of it.
+    if name.len() > 200 {
+        let all = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        name.truncate(180);
+        name.push_str(&format!("-{all:016x}"));
+    }
     dir.join(name + ".txt")
 }
 
@@ -55,7 +61,9 @@ impl Shelf for Place {
             Place::Folder(dir) => {
                 if self.get(key).as_deref() == Some(text) { return; }
                 let (file, new) = (file_of(dir, key), file_of(dir, key).with_extension("new"));
-                if std::fs::write(&new, text).is_ok() { let _ = std::fs::rename(&new, &file); }
+                if std::fs::write(&new, text).is_err() || std::fs::rename(&new, &file).is_err() {
+                    let _ = std::fs::remove_file(&new);
+                }
             }
         }
     }
@@ -105,6 +113,7 @@ impl JasEngine {
             },
         };
         layout.ensure_pane_layout(crate::ffi::ENGINE_PANE_VIEWPORT.0, crate::ffi::ENGINE_PANE_VIEWPORT.1);
+        self.take_options(layout);
         Some(done)
     }
 
@@ -146,6 +155,13 @@ impl JasEngine {
         }
     }
 
+    /// The Boolean panel's options are those of the arrangement that came in.
+    fn take_options(&self, layout: &WorkspaceLayout) {
+        let mut store = self.store.borrow_mut();
+        store.set(REDUNDANT, layout.boolean_options.remove_redundant_points.into());
+        store.set(UNPAINTED, layout.boolean_options.divide_remove_unpainted.into());
+    }
+
     /// Store every open drawing, saved or not.
     fn keep_documents(&self) {
         let keep = self.keep.borrow();
@@ -168,11 +184,7 @@ impl JasEngine {
         let mut layout: WorkspaceLayout = kept::start(&place, &config);
         layout.ensure_pane_layout(crate::ffi::ENGINE_PANE_VIEWPORT.0, crate::ffi::ENGINE_PANE_VIEWPORT.1);
         layout.mark_saved();
-        {
-            let mut store = self.store.borrow_mut();
-            store.set(REDUNDANT, layout.boolean_options.remove_redundant_points.into());
-            store.set(UNPAINTED, layout.boolean_options.divide_remove_unpainted.into());
-        }
+        self.take_options(&layout);
         *self.layout.borrow_mut() = Some(layout);
         let session = session::load_session(&place);
         *self.keep.borrow_mut() = Keep { place, config };
@@ -213,7 +225,9 @@ pub unsafe extern "C" fn jas_keep_in(e: *mut JasEngine, dir: *const u8, len: usi
 
 /// **Store the open drawings** where [`jas_keep_in`] said, saved or not: every 30
 /// seconds and when the window closes, as the web page does. With none open the
-/// stored ones are taken away. A full or forbidden folder keeps what it had.
+/// stored ones are taken away. On a full or forbidden disk nothing is said, and
+/// a drawing that cannot be written keeps the copy that was stored before
+/// (APP.md).
 ///
 /// # Safety
 /// `e` must be NULL or live.
@@ -297,6 +311,12 @@ mod tests {
             json_of(&take(unsafe { jas_menu_state(self.0, std::ptr::null(), 0) })).as_array().unwrap().iter()
                 .find(|n| n["path"] == at).unwrap()["checked"].clone()
         }
+        fn option(&self, key: &str) -> Value { unsafe { self.0.as_ref() }.unwrap().store.borrow().get(key).clone() }
+        fn set_option(&self, key: &str, on: bool) {
+            let engine = unsafe { self.0.as_ref() }.unwrap();
+            engine.store.borrow_mut().set(key, on.into());
+            engine.keep_arrangement();
+        }
         fn layout(&self) -> Value { json_of(&take(unsafe { jas_layout_state(self.0) })) }
         fn save_as(&self, name: &str) -> Value {
             assert_eq!(self.item("menu_ws_save_as")["dialog"], "workspace_save_as");
@@ -320,6 +340,38 @@ mod tests {
         ["chrome", "containers", "leaves"].iter().flat_map(|k| plan[*k].as_array().into_iter().flatten())
             .find(|x| x["type"] == "button" && x["static"]["label"] == label)
             .unwrap_or_else(|| panic!("{label}: {plan}"))["path"].clone()
+    }
+
+    /// An arrangement carries the two options of the Boolean panel: a workspace
+    /// that is chosen brings its own, and the ones before do not overwrite them.
+    #[test]
+    fn a_workspace_brings_its_boolean_options() {
+        let _counters = test_lock::lock();
+        let dir = Dir::new("options");
+        {
+            let e = E::start(&dir);
+            assert_eq!(e.option(UNPAINTED), false, "the plain one");
+            e.set_option(UNPAINTED, true);
+            e.save_as("Cutting");
+            e.choose("Default");
+            assert_eq!(e.option(UNPAINTED), false);
+            e.choose("Cutting");
+            assert_eq!(e.option(UNPAINTED), true);
+        }
+        assert_eq!(E::start(&dir).option(UNPAINTED), true, "and a start later");
+    }
+
+    /// The name of a workspace is a file's name here, however long it is.
+    #[test]
+    fn a_long_name_keeps_its_workspace() {
+        let _counters = test_lock::lock();
+        let dir = Dir::new("long");
+        let place = Place::Folder(dir.0.clone());
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let (a, b) = ("\u{4e00}".repeat(90), "\u{4e00}".repeat(91));
+        place.set(&a, "a");
+        place.set(&b, "b");
+        assert_eq!((place.get(&a).as_deref(), place.get(&b).as_deref()), (Some("a"), Some("b")));
     }
 
     /// The Window menu's whole story, and that another start finds it.
