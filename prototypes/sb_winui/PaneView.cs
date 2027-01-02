@@ -396,7 +396,7 @@ public sealed partial class MainWindow
         private (FrameworkElement El, string Path)? KeptControl(List<PaneLeaf> leaves)
         {
             if (_rowHand.Ground.Host is not { XamlRoot: { } root } host) { return null; }
-            FrameworkElement? el = _openList?.Button ?? FocusManager.GetFocusedElement(root) as TextBox;
+            FrameworkElement? el = _openList is { } open ? open.Button : FocusManager.GetFocusedElement(root) as TextBox;
             if (el is null || !ReferenceEquals(el.Parent, host)) { return null; }
             foreach (var (path, drawn) in _paneControls)
             {
