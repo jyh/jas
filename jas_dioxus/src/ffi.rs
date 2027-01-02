@@ -3701,6 +3701,38 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// Object > Outline Stroke is enabled over each selection of
+    /// `algorithms/has_stroke_to_outline.json` that says so, and the two Paste
+    /// commands are grey while the active layer is locked.
+    #[test]
+    fn menu_state_enables_outline_stroke_and_paste_by_the_document() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let data: serde_json::Value = serde_json::from_str(include_str!("../../test_fixtures/algorithms/has_stroke_to_outline.json")).unwrap();
+        let svg = include_str!("../../test_fixtures/svg/outline_stroke.svg");
+        let ctx = r#"{"state":{"tab_count":1}}"#;
+        let enabled = |e: *mut JasEngine, action: &str| {
+            let rows: serde_json::Value = serde_json::from_str(&take(unsafe { jas_menu_state(e, ctx.as_ptr(), ctx.len()) })).unwrap();
+            rows.as_array().unwrap().iter().find(|r| r["action"] == action).unwrap_or_else(|| panic!("no {action}"))["enabled"].clone()
+        };
+        let e = jas_engine_new();
+        for c in data["cases"].as_array().unwrap() {
+            let mut doc = crate::geometry::svg::svg_to_document(svg);
+            doc.selection = c["selection"].as_array().unwrap().iter()
+                .map(|p| crate::document::document::ElementSelection::all(serde_json::from_value(p.clone()).unwrap())).collect();
+            *engine_of(e).model.borrow_mut() = Model::new(doc, None);
+            assert_eq!(enabled(e, "outline_stroke"), c["has"], "{c}");
+        }
+        for locked in [false, true] {
+            let mut doc = crate::geometry::svg::svg_to_document(svg);
+            doc.layers[0].common_mut().locked = locked;
+            *engine_of(e).model.borrow_mut() = Model::new(doc, None);
+            for paste in ["paste", "paste_in_place"] {
+                assert_eq!(enabled(e, paste), !locked, "{paste}, locked: {locked}");
+            }
+        }
+        unsafe { jas_engine_free(e) };
+    }
+
     /// A2 arm (b) — ⭐ THE MERGE BOUNDARY, IN BOTH DIRECTIONS (freeze §4.1).
     ///
     /// The engine cannot assemble `state.*` (no tabs below the shell) and the
