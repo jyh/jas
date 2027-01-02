@@ -30478,6 +30478,9 @@
         },
         "plain_press": {
           "default": false
+        },
+        "shift_on_selected": {
+          "default": false
         }
       },
       "handlers": {
@@ -30587,10 +30590,20 @@
                 ],
                 "else": [
                   {
+                    "set": {
+                      "tool.selection.shift_on_selected": "event.modifiers.shift and selection_contains(hit)"
+                    }
+                  },
+                  {
                     "if": "event.modifiers.shift",
                     "then": [
                       {
-                        "doc.toggle_selection": "hit"
+                        "if": "not tool.selection.shift_on_selected",
+                        "then": [
+                          {
+                            "doc.toggle_selection": "hit"
+                          }
+                        ]
                       }
                     ],
                     "else": [
@@ -30945,6 +30958,26 @@
                             "hit"
                           ]
                         }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "if": "tool.selection.mode == 'drag_move' and tool.selection.shift_on_selected and not tool.selection.snapshotted",
+            "then": [
+              {
+                "let": {
+                  "hit": "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
+                },
+                "in": [
+                  {
+                    "if": "hit != null",
+                    "then": [
+                      {
+                        "doc.toggle_selection": "hit"
                       }
                     ]
                   }
