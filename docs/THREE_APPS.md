@@ -4,11 +4,11 @@ The web app, the Mac app and the Windows app share the files of `workspace/`. Ea
 
 | App | The check | What it drives |
 |---|---|---|
-| web | `scripts/three_apps_web.py`, job "The web app has every entry of the shared file" | the live app in a headless browser: mouse, keys, the page before and after |
+| web | `scripts/three_apps_web.py`, job "The web app has every entry of the shared file" | the live app in a headless browser: mouse and keys, the page before and after; a dialog is opened through the page's test hook |
 | Mac | `JasSwift/Tests/Menu/ThreeAppsTests.swift`, job "Swift tests" | the menu's own lines (`MenuLine`), the canvas's `keyDown`, the panels and dialogs drawn in a window |
 | Windows | `jas_dioxus/src/ffi_three_apps.rs`, the two jobs with `--features ffi` | the engine's doors that the shell uses; what the shell does itself, and which controls it can draw, is read from its source |
 
-The files are in `test_fixtures/three_apps/`. Each entry starts on `start.svg` with the round shape selected. `before.json` names what comes first where that is not enough (Redo needs an Undo). "Does something" means that the drawing, the view, the tool, a panel, a dialog, the clipboard, a file or a question to the person changed.
+The files are in `test_fixtures/three_apps/`. Each entry starts on `start.svg` with the round shape selected. `before.json` names what comes first where that is not enough for a command or its shortcut, by the id of the command (Redo needs an Undo). "Does something" means that the drawing, the view, the tool, a panel, a dialog, the clipboard, a file or a question to the person changed.
 
 ## When a check is red
 
