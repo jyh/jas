@@ -144,6 +144,18 @@ fn a_click_is_an_oval_of_four_curves() {
 }
 
 #[test]
+fn a_line_or_a_tip_out_of_reach_covers_nothing_and_says_so_at_once() {
+    let curve = |l: f64| [Side::curve((0.0, 0.0), (0.0, l), (l, l), (l, 0.0))];
+    let tip = |r: f64| Tip { rx: r, ry: r, turned: 0.0 };
+    for (line, tip) in [(curve(1e15), tip(5.0)), (curve(1e200), tip(5.0)), (curve(100.0), tip(1e15))] {
+        let start = std::time::Instant::now();
+        assert!(swept(&line, &tip).is_empty());
+        assert!(start.elapsed().as_secs() < 2);
+    }
+    assert!(!swept(&curve(9e5), &tip(5.0)).is_empty());
+}
+
+#[test]
 #[ignore]
 fn look_at_one() {
     let n: u64 = std::env::var("STROKES").unwrap().parse().unwrap();

@@ -142,8 +142,10 @@ private func piecesOf(_ ring: OutlineRing) -> Int {
 /// The ring round the line that `sweptArea` begins with.
 func wayRound(_ line: [OutlineSide], _ tip: BrushTip) -> OutlineRing? {
     let rx = tip.rx, ry = tip.ry, angle = tip.turned
+    // Farther out the samples of a curve would have no end.
     guard rx.isFinite, ry.isFinite, angle.isFinite, rx >= sweepThin, ry >= sweepThin,
-          let first = line.first, line.allSatisfy(\.isFinite) else { return nil }
+          fmax(rx, ry) <= outlineReach,
+          let first = line.first, line.allSatisfy(\.isInReach) else { return nil }
     let s = sin(angle), c = cos(angle)
     let flat = ry / rx
     // From the plane where the tip is a circle to the page, and back.

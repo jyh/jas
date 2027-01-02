@@ -139,7 +139,8 @@ pub fn way_round(line: &[Side], tip: &Tip) -> Option<Ring> {
         return None;
     }
     let first = line.first()?;
-    if !line.iter().all(Side::is_finite) {
+    // Farther out the samples of a curve would have no end.
+    if rx.max(ry) > REACH || !line.iter().all(Side::is_in_reach) {
         return None;
     }
     let (s, c) = angle.sin_cos();
