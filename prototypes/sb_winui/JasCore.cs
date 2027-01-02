@@ -465,6 +465,21 @@ internal static unsafe class JasCore
     internal static extern JasBytes jas_dialog_plan(IntPtr engine, long availW, long availH);
 
     /// <summary>
+    /// A key that counts while it is held went down (1) or up (0): `Space`, `Z`,
+    /// `Shift`, `Alt` or `Control`, as UTF-8 bytes; an empty one says that the
+    /// window lost the keyboard. What it does is the engine's (`jas_key_held`).
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_key_held(IntPtr engine, byte[] key, nuint len, byte down, uint mods);
+
+    /// <summary>
+    /// The wheel or two fingers over the drawing (`jas_wheel_event`): the place in
+    /// PHYSICAL pixels, the way in pixels of the page, right and down positive.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_wheel_event(IntPtr engine, double x, double y, double dx, double dy, uint mods);
+
+    /// <summary>
     /// Close the document at tab <paramref name="index"/> without asking
     /// (`jas_document_close`): the answer to a reply that names
     /// <c>"remove_tab"</c>. The one to its left comes to the front; after the

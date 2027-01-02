@@ -2664,6 +2664,14 @@ static class Program
             ActWire.SaveAllThenClose("").ToString() + "|" + ActWire.SaveAllThenClose("{").ToString());
         Eq("save_all_then_close: close_window alone is not a save", "False",
             ActWire.SaveAllThenClose("""{"close_window":true,"save_all_then_close":null}""").ToString());
+        // The keys that count while they are held, and the wheel's way.
+        Eq("held: the keys the engine is told of", "Shift|Control|Alt|Z|Space|(null)|(null)",
+            string.Join("|", new[] { 0x10, 0x11, 0x12, 0x5A, 0x20, 0x41, 0x25 }.Select(k => KeyWire.HeldName(k, onSurface: true) ?? "(null)")));
+        Eq("held: Space on a button is the button's", "(null)|Shift",
+            (KeyWire.HeldName(0x20, onSurface: false) ?? "(null)") + "|" + KeyWire.HeldName(0x10, onSurface: false));
+        Eq("wheel: a notch towards the hand scrolls down by 100", "(0, 100)", KeyWire.WheelWay(-120, sideways: false, shift: false).ToString());
+        Eq("wheel: with Shift it goes sideways", "(100, 0)", KeyWire.WheelWay(-120, sideways: false, shift: true).ToString());
+        Eq("wheel: two fingers to the right", "(25, 0)", KeyWire.WheelWay(30, sideways: true, shift: false).ToString());
         // Save All's walk over the documents with unsaved changes, and Save at
         // the closing of one tab.
         Eq("save all: a document to save, none left, no answer", "save|close|keep",

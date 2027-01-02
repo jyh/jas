@@ -2305,6 +2305,33 @@ internal static class KeyWire
         return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
     }
 
+    /// <summary>
+    /// The name `jas_key_held` takes for a key that counts while it is held, or
+    /// null. Space lends the Hand from the app's own surface only: on a button it
+    /// presses, and in a field it is a character.
+    /// </summary>
+    internal static string? HeldName(int virtualKey, bool onSurface) => virtualKey switch
+    {
+        0x10 => "Shift",
+        0x11 => "Control",
+        0x12 => "Alt",
+        0x5A => "Z",
+        0x20 when onSurface => "Space",
+        _ => null,
+    };
+
+    /// <summary>
+    /// The wheel's way in pixels of the page, right and down positive, from
+    /// Windows' delta (120 a notch; up and right positive). A notch is 100
+    /// pixels, as in a browser on Windows, and Shift turns the wheel sideways.
+    /// </summary>
+    internal static (double Dx, double Dy) WheelWay(int delta, bool sideways, bool shift)
+    {
+        var way = delta * 100.0 / 120.0;
+        if (sideways) { return (way, 0); }
+        return shift ? (-way, 0) : (0, -way);
+    }
+
     /// <summary>jas §644/#753: the panel door's refusal for a key the focused
     /// panel does not bind. The shell then sends the same key to the document
     /// door, so a panel with focus keeps every key it does not claim.</summary>
@@ -3885,6 +3912,8 @@ internal static class ProbeWire
             ["UiStallDoneCmd"] = (false, "a timing receipt"),
             ["MenuRefreshCmd"] = (false, "a read of enablement"),
             ["SaveCmd"] = (false, "writes a file, not the document"),
+            ["KeyHeldCmd"] = (false, "a tool lent, or a drag's next look; the release probes"),
+            ["WheelCmd"] = (false, "the view, not the document"),
             ["SaveRequestCmd"] = (false, "writes a file, not the document"),
             ["OpenCmd"] = (false, "a new document, not an act on one (not yet asked of a probe)"),
             ["PanelOpenCmd"] = (false, "a panel's plan, not the document"),

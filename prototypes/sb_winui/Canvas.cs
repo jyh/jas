@@ -132,6 +132,26 @@ internal sealed class KeyCmd : Cmd
     /// <summary>jas §644/#753: the focused panel's content id, for a key sent to
     /// the panel door; null for the document's key door.</summary>
     internal string? Panel;
+    /// <summary>The key is held down and says itself again.</summary>
+    internal bool Repeat;
+}
+
+/// <summary>A key that counts while it is held, down or up; an empty name: the
+/// window lost the keyboard.</summary>
+internal sealed class KeyHeldCmd : Cmd
+{
+    internal string Key = "";
+    internal bool Down;
+    internal uint Mods;
+}
+
+internal sealed class WheelCmd : Cmd
+{
+    internal double X;
+    internal double Y;
+    internal double Dx;
+    internal double Dy;
+    internal uint Mods;
 }
 
 internal sealed class PointerCmd : Cmd
@@ -1152,7 +1172,13 @@ internal sealed unsafe class Canvas : IDisposable
     internal void Pointer(uint kind, double x, double y, uint mods) =>
         _queue.Add(new PointerCmd { Kind = kind, X = x, Y = y, Mods = mods });
 
-    internal void Key(uint code, uint mods, string? panel = null) => _queue.Add(new KeyCmd { Code = code, Mods = mods, Panel = panel });
+    internal void Key(uint code, uint mods, string? panel = null, bool repeat = false) =>
+        _queue.Add(new KeyCmd { Code = code, Mods = mods, Panel = panel, Repeat = repeat });
+
+    internal void KeyHeld(string key, bool down, uint mods) => _queue.Add(new KeyHeldCmd { Key = key, Down = down, Mods = mods });
+
+    internal void Wheel(double x, double y, double dx, double dy, uint mods) =>
+        _queue.Add(new WheelCmd { X = x, Y = y, Dx = dx, Dy = dy, Mods = mods });
 
     internal void PointerReport(PointerReportCmd report) => _queue.Add(report);
 
@@ -1252,7 +1278,7 @@ internal sealed unsafe class Canvas : IDisposable
             return false;
         }
         var request = KeyWire.Request(name, (k.Mods & JasCore.ModShift) != 0,
-                                      (k.Mods & JasCore.ModAlt) != 0, (k.Mods & JasCore.ModCmd) != 0, k.Panel)!;
+                                      (k.Mods & JasCore.ModAlt) != 0, (k.Mods & JasCore.ModCmd) != 0, k.Panel, k.Repeat)!;
         if (k.ClipboardCarried) { request = ActWire.WithClipboard(request, k.Clipboard); }
         var json = System.Text.Encoding.UTF8.GetBytes(request);
         var reply = JasCore.TakeString(JasCore.jas_dispatch_action(_engine, json, (nuint)json.Length));
@@ -2125,6 +2151,26 @@ internal sealed unsafe class Canvas : IDisposable
                     // SB_PROBE: a key lands on the document as a release does
                     // (shortcut.delete, shortcut.undo), so it is read the same way.
                     if (ProbePath is not null && !keyDeferred) { _probePending = true; }
+                    break;
+
+                case KeyHeldCmd kh:
+                    if (_engine == IntPtr.Zero) { break; }
+                    var heldKey = System.Text.Encoding.UTF8.GetBytes(kh.Key);
+                    var heldRc = JasCore.jas_key_held(_engine, heldKey, (nuint)heldKey.Length, kh.Down ? (byte)1 : (byte)0, kh.Mods);
+                    if (heldRc != JasCore.StatusOk) { _report($"RUSTFAIL KEY HELD key={kh.Key} status={heldRc} {Tids()}"); }
+                    // The Hand or the tool that came back shows in the toolbar.
+                    DirtyFromModel();
+                    dirty = true;
+                    cause = "key";
+                    _panelStale = true;
+                    break;
+
+                case WheelCmd wh:
+                    if (_engine == IntPtr.Zero) { break; }
+                    var wheelRc = JasCore.jas_wheel_event(_engine, wh.X, wh.Y, wh.Dx, wh.Dy, wh.Mods);
+                    if (wheelRc != JasCore.StatusOk) { _report($"RUSTFAIL WHEEL status={wheelRc} {Tids()}"); }
+                    dirty = true;
+                    cause = "wheel";
                     break;
 
                 case PointerReportCmd pr:

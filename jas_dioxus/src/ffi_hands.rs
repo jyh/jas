@@ -187,7 +187,7 @@ mod tests {
     use crate::ffi_pointer::{jas_pointer_event, KIND_MOVE, KIND_PRESS, KIND_RELEASE, MOD_DRAGGING};
     use serde_json::Value;
 
-    struct E(*mut JasEngine, #[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+    struct E(*mut JasEngine, #[allow(dead_code)] crate::ffi_instr::test_lock::CountersGuard);
     impl Drop for E { fn drop(&mut self) { unsafe { jas_engine_free(self.0) } } }
     impl E {
         fn new() -> E { let g = crate::ffi_instr::test_lock::lock(); E(jas_engine_new(), g) }

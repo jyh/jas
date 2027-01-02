@@ -1837,6 +1837,7 @@ public sealed partial class MainWindow : Window
         target.PointerMoved += OnPointerMoved;
         target.PointerReleased += OnPointerReleased;
         target.DoubleTapped += OnCanvasDoubleTapped;
+        target.PointerWheelChanged += OnPointerWheel;
         target.PointerCaptureLost += OnPointerCaptureLost;
         target.PointerCanceled += OnPointerCanceled;
 
@@ -1845,6 +1846,13 @@ public sealed partial class MainWindow : Window
         if (this.Content is UIElement root)
         {
             root.KeyDown += OnKeyDown;
+            root.KeyUp += OnKeyUp;
+            // A window that loses the keyboard hears no key go up.
+            this.Activated += (_, e) =>
+            {
+                if (e.WindowActivationState == WindowActivationState.Deactivated) { _canvas.KeyHeld("", false, 0); }
+                else { FocusTheCanvas(); }
+            };
             root.CharacterReceived += OnCharacterReceived;
         }
 
@@ -1948,6 +1956,29 @@ public sealed partial class MainWindow : Window
             // is still a measurement of everything else.
             Report($"POINTER-TRACE unavailable: {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// The drawing has the keyboard when nothing else does, as at the start: a
+    /// tool's letter works before the first press. A focused control keeps it.
+    /// </summary>
+    private void FocusTheCanvas()
+    {
+        if (Content?.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is null or ScrollViewer)
+        {
+            CanvasFocus.Focus(FocusState.Programmatic);
+        }
+    }
+
+    /// <summary>The wheel, or two fingers on a trackpad. What it does is the engine's.</summary>
+    private void OnPointerWheel(object sender, PointerRoutedEventArgs e)
+    {
+        var p = e.GetCurrentPoint(this.Canvas).Properties;
+        var mods = Mods(e);
+        var (dx, dy) = KeyWire.WheelWay(p.MouseWheelDelta, p.IsHorizontalMouseWheel, (mods & JasCore.ModShift) != 0);
+        var (x, y) = Physical(e);
+        _canvas.Wheel(x, y, dx, dy, mods);
+        e.Handled = true;
     }
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -2234,6 +2265,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (e.OriginalSource is TextBox || !DocumentShown) { return; }
+        if (!e.KeyStatus.WasKeyDown && HeldName(e, sender) is { } held) { _canvas.KeyHeld(held, true, KeyMods()); }
         uint code = e.Key switch
         {
             Windows.System.VirtualKey.Escape => JasCore.KeyEscape,
@@ -2311,6 +2343,15 @@ public sealed partial class MainWindow : Window
         if (code != 0) { _canvas.Key(code, mods); }
     }
 
+    /// <summary>A key that counts while it is held went up, wherever the focus is by now.</summary>
+    private void OnKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (KeyWire.HeldName((int)e.Key, onSurface: true) is { } held) { _canvas.KeyHeld(held, false, KeyMods()); }
+    }
+
+    private string? HeldName(KeyRoutedEventArgs e, object root) =>
+        KeyWire.HeldName((int)e.Key, ReferenceEquals(e.OriginalSource, CanvasFocus) || ReferenceEquals(e.OriginalSource, root));
+
     /// <summary>
     /// flask §1146 (spec #1241): the engine left a canvas Tab unhandled (no tool
     /// captures the keyboard), so it goes on as WinUI's own focus traversal from
@@ -2355,7 +2396,7 @@ public sealed partial class MainWindow : Window
     {
         if (DialogShown || !DocumentShown || e.OriginalSource is TextBox) { return; }
         if (KeyWire.Joined(ref _firstHalf, e.Character) is not uint c || c < 0x20 || c == 0x7F) { return; }
-        _canvas.Key(c, KeyMods());
+        _canvas.Key(c, KeyMods(), repeat: e.KeyStatus.WasKeyDown);
     }
 
     /// <summary>The first half of a character that comes in two (<see cref="KeyWire.Joined"/>).</summary>
