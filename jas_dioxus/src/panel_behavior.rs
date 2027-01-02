@@ -281,6 +281,15 @@ pub struct EngineHost {
     /// `doc.revert` is refused by name rather than read as "nothing to
     /// revert to" (row 374).
     saved_svg: Option<Option<String>>,
+    /// The open documents, lent by a door that holds them ([`EngineHost::with_tabs`]).
+    tabs: Option<crate::panel_scope::OpenDocuments>,
+    /// A `close_tab` named a document behind that has unsaved changes: it comes
+    /// to the front before the question is asked. Set, never appended.
+    pub ask_to_close: Option<usize>,
+    /// Save in the question at a tab's closing (`save_and_close`): the engine
+    /// writes no file, so the shell saves the document in front and then runs
+    /// `close_saved_tab`, which leaves the tab open when nothing was saved.
+    pub save_then_close_tab: bool,
     /// The Stroke panel's own fields, while a batch runs on the shown ones
     /// ([`EffectHost::batch_starts`]). A field the batch writes leaves this
     /// list, a dash field with the whole pattern: those are then the panel's
@@ -322,6 +331,13 @@ impl EngineHost {
     /// AND passes timers on (jas §869 item 5).
     pub fn and_timers(mut self) -> EngineHost {
         self.accepts_timers = true;
+        self
+    }
+
+    /// This host knows the open documents, so it closes the one a tab's × names
+    /// and hands Save at a tab's closing to the shell.
+    pub fn with_tabs(mut self, tabs: crate::panel_scope::OpenDocuments) -> EngineHost {
+        self.tabs = Some(tabs);
         self
     }
 
@@ -550,6 +566,22 @@ impl EffectHost for EngineHost {
                 }
             }
             return None;
+        }
+        // `close_tab` asks `active_document.is_modified`, which is the front
+        // one's. For a tab behind the engine answers itself: one without
+        // changes goes at once, and the one in front stays; one with changes
+        // comes forward first.
+        if action == "close_tab" {
+            let (Some(tabs), Some(i)) = (&self.tabs, params.get("index").and_then(Value::as_i64)) else { return None };
+            let Some((_, modified)) = usize::try_from(i).ok().and_then(|i| tabs.documents.get(i)) else { return None };
+            if i == tabs.front { return None; }
+            if *modified { self.ask_to_close = Some(i as usize); } else { self.removed_tab = Some(i); }
+            return Some(None);
+        }
+        if action == "save_and_close" && self.tabs.is_some() {
+            store.close_dialog();
+            self.save_then_close_tab = true;
+            return Some(None);
         }
         // An index that is not an integer is declined, so the YAML runs and
         // its `remove_child` refuses by name rather than removing a guess.

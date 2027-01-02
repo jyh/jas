@@ -145,18 +145,17 @@ fn json_str(s: &str) -> String {
 /// `Rc`-based model make single-thread use a type-level fact on the Rust side
 /// even though the C ABI cannot carry it (BL2).
 pub struct JasEngine {
-    model: RefCell<Model>,
-    /// Whether the engine's one document is OPEN (flask STATUS §272, fork
-    /// (a)). [`jas_document_close`] clears it after a reply names
-    /// `remove_tab`; a load ([`JasEngine::replace_document`]) sets it again.
-    /// While it is clear, the scope reads no tab (`tab_count` 0, `active_tab`
-    /// -1, an empty `open_documents`), which is `remove_tab`'s own spec.
-    document_open: std::cell::Cell<bool>,
+    pub(crate) model: RefCell<Model>,
+    /// The open documents (`ffi_tabs`). The fields of this struct are always
+    /// the FRONT one's. With none open the scope reads no tab (`tab_count` 0,
+    /// `active_tab` -1, an empty `open_documents`), which is `remove_tab`'s own
+    /// spec.
+    pub(crate) tabs: RefCell<crate::ffi_tabs::Tabs>,
     /// The bytes File > Revert returns to: the file last opened
     /// ([`JasEngine::open_svg`]) or saved ([`jas_document_mark_saved`]), as
     /// the web's `TabState::saved_svg`. `None` for a document the engine was
     /// handed any other way, which has nothing on disk to return to.
-    saved_svg: RefCell<Option<String>>,
+    pub(crate) saved_svg: RefCell<Option<String>>,
     last_error: RefCell<Option<String>>,
     /// The panel state a materialized panel binds to (S-C.1).
     ///
@@ -186,12 +185,12 @@ pub struct JasEngine {
     /// of the slice's three `state.*` keys, written at construction and after
     /// every colour tick (`panel_scope::sync_colour_state`), so an effect that
     /// reads them reads what the panels show.
-    store: RefCell<StateStore>,
+    pub(crate) store: RefCell<StateStore>,
     /// The canvas selection the Layers reveal last ran for (row 78 step 3).
     /// Each pointer, action and event crossing ends by running the reveal if
     /// the selection CHANGED since, so the level-1 runner sees it as the
     /// shell does. `None` until the first crossing.
-    layers_reveal_seen: RefCell<Option<Vec<Vec<usize>>>>,
+    pub(crate) layers_reveal_seen: RefCell<Option<Vec<Vec<usize>>>>,
     /// ⭐ ROW DU: physical pixels per DIP, as the shell's display reports it.
     ///
     /// ⛔ IT LIVES HERE, NOT IN THE SHELL. The shell sends the physical pixels
@@ -351,7 +350,7 @@ impl JasEngine {
     }
     /// The model's viewport, in DIPs, from the surface the shell stated. Before
     /// it states one the model keeps its default.
-    fn sync_viewport(&self) {
+    pub(crate) fn sync_viewport(&self) {
         if let Some((w, h)) = self.surface_px.get() {
             let s = self.dpi_scale.get();
             self.with_model_mut(|m| {
@@ -429,19 +428,19 @@ impl JasEngine {
     }
 
     /// Put `next` in front. The document in front holds the paint in hand
-    /// (COLOR.md, "Where the DEFAULT colours live"): this engine keeps one
-    /// document, so the next one takes the fill and the stroke of the one
-    /// before it, open or closed. The web's `AppState::show_tab`.
-    fn put_in_front(&self, mut next: Model) {
+    /// (COLOR.md, "Where the DEFAULT colours live"), so the next one takes the
+    /// fill and the stroke of the one before it, open or closed. The web's
+    /// `AppState::show_tab`. The one before it is handed back.
+    pub(crate) fn put_in_front(&self, mut next: Model) -> Model {
         let mut model = self.model.borrow_mut();
         next.default_fill = model.default_fill;
         next.default_stroke = model.default_stroke;
-        *model = next;
+        std::mem::replace(&mut *model, next)
     }
 
     pub(crate) fn replace_document(&self, doc: crate::document::document::Document) {
         self.put_in_front(Model::new(doc, None));
-        self.document_open.set(true);
+        self.tabs.borrow_mut().replaced();
         *self.saved_svg.borrow_mut() = None;
     }
 
@@ -456,23 +455,12 @@ impl JasEngine {
         true
     }
 
-    /// File > New on the one-document engine (flask STATUS 1030, jas 1031):
-    /// the engine is the Windows shell's document host, so `new_document`'s
-    /// `create_child` (a new canvas tab) is the engine's to run.
-    /// With no document open (the last tab closed) it opens a fresh, untitled,
-    /// unmodified document, whose tab the canvas bar draws from the engine. With
-    /// one open it is refused by name, `OneDocument`: this engine holds one.
-    fn new_document(&self) -> Result<crate::panel_behavior::Ran, crate::panel_behavior::Refusal> {
-        if self.document_open.get() {
-            return Err(crate::panel_behavior::Refusal {
-                class: "OneDocument",
-                detail: "new_document: this engine holds one document, and one is open; close its tab first".into(),
-            });
-        }
-        self.put_in_front(Model::default());
-        self.document_open.set(true);
-        *self.saved_svg.borrow_mut() = None;
-        Ok(crate::panel_behavior::Ran { doc_changed: true, state_changed: true })
+    /// File > New: a fresh, untitled, unmodified document in a tab of its own,
+    /// in front. `new_document`'s `create_child` (a new canvas tab) is the
+    /// engine's to run, since the engine is the Windows shell's document host.
+    fn new_document(&self) -> crate::panel_behavior::Ran {
+        self.add_tab(Model::default(), None, None);
+        crate::panel_behavior::Ran { doc_changed: true, state_changed: true }
     }
 
     fn new() -> Self {
@@ -499,7 +487,7 @@ impl JasEngine {
         JasEngine {
             model: RefCell::new(model),
             layers_reveal_seen: RefCell::new(None),
-            document_open: std::cell::Cell::new(true),
+            tabs: RefCell::new(crate::ffi_tabs::Tabs::one()),
             saved_svg: RefCell::new(None),
             last_error: RefCell::new(None),
             panel: RefCell::new(panel),
@@ -694,8 +682,7 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
 ///
 /// A panel's scope is wholly the engine's, so `jas_widget_tree` can take NULL
 /// and assemble it. **A menubar's is not.** Its predicates read six namespaces
-/// (`menu_state.rs:19-25`) and this engine holds one document, no path, no tabs
-/// and no panel visibility. So:
+/// (`menu_state.rs:19-25`) and this engine holds no panel visibility. So:
 ///
 /// * the **engine** supplies `active_document.{has_selection, selection_count,
 ///   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
@@ -703,10 +690,10 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
 /// * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
 ///   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
 ///   menu's Toolbar / Panels run on that layout, so their checkmarks read it;
-/// * the **shell** supplies everything else (`state.tab_count`,
-///   `active_document.has_filename`, `workspace.has_saved_layout`, `panels.*`,
-///   and `panes.*` before a layout load) — tabs, filenames and the rest of the
-///   chrome are session facts and are not the engine's.
+/// * the **engine** supplies `state.tab_count` and `active_document.has_filename`
+///   too, since it holds the open documents (`ffi_tabs`), and **WINS** on them;
+/// * the **shell** supplies everything else (`workspace.has_saved_layout`,
+///   `panels.*`, and `panes.*` before a layout load).
 ///
 /// A NULL or empty ctx is therefore **not** "empty scope": it is "the shell
 /// supplies nothing", and every session predicate falls to the evaluator's own
@@ -749,7 +736,14 @@ pub unsafe extern "C" fn jas_menu_state(
     // The facts are `panel_scope::document_facts`, which every panel scope
     // carries too, so a menu item and a panel button cannot disagree.
     active.extend(crate::panel_scope::document_facts(&engine.model.borrow()));
+    // The tabs and the name of the one in front are the engine's (`ffi_tabs`).
+    let open = engine.open_documents();
+    let front = usize::try_from(open.front).ok().and_then(|i| open.documents.get(i));
+    active.insert("has_filename".into(), front.is_some_and(|d| !d.0.is_empty() && !d.0.starts_with("Untitled-")).into());
     ctx.insert("active_document".into(), serde_json::Value::Object(active));
+    let mut state = match ctx.remove("state") { Some(serde_json::Value::Object(m)) => m, _ => serde_json::Map::new() };
+    state.insert("tab_count".into(), open.documents.len().into());
+    ctx.insert("state".into(), serde_json::Value::Object(state));
     // The panes, once the engine holds a pane layout ([`jas_layout_load`]):
     // the layout's, and they win over the shell's, as the document facts do.
     let held_panes = engine.layout.borrow().as_ref()
@@ -833,7 +827,7 @@ fn tool_param_literal(v: &serde_json::Value) -> Option<String> {
 fn engine_scope_of(engine: &JasEngine, panel_id: &str) -> serde_json::Value {
     crate::panel_scope::engine_scope_open(
         &engine.panel.borrow(), &engine.store.borrow(), &engine.model.borrow(), panel_id,
-        engine.document_open.get())
+        &engine.open_documents())
 }
 
 fn panel_ctx_for(
@@ -1560,13 +1554,14 @@ pub unsafe extern "C" fn jas_panel_behavior(
     // behaviour in the colour scope like any panel's; the value branches of
     // `run_widget_behavior` still refuse Color by name.
     let scope = panel_ctx(engine, &ws, id);
-    let (ran, named, timer_ops) = {
+    let (ran, mut named, timer_ops) = {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
         // The panel door lends the engine's layout (jas §869 item 5: a tool's
         // PANEL options run `layout: show_panel`, as the Window menu does).
         let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone()).and_timers()
-            .with_saved_svg(engine.saved_svg.borrow().clone());
+            .with_saved_svg(engine.saved_svg.borrow().clone())
+            .with_tabs(engine.open_documents_in(&model));
         let ran = match (&parsed, &stored) {
             (Some(ev), _) => crate::panel_behavior::run_widget_behavior(
                 id, spec, ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host),
@@ -1581,10 +1576,11 @@ pub unsafe extern "C" fn jas_panel_behavior(
         }
         (ran, Named::of(host), timer_ops)
     };
-    let ran = match ran {
+    let mut ran = match ran {
         Ok(ran) => ran,
         Err(r) => return refuse(r),
     };
+    ran.doc_changed |= settle_tabs(engine, &ws, &mut named);
     let timers = apply_timers(engine, id, &timer_ops);
     // A toolbar click wrote `active_tool`; the pointer must now drive that tool.
     let tool = crate::ffi_pointer::sync_tool_to_state(engine);
@@ -1937,12 +1933,33 @@ fn act_reply<T: serde::Serialize>(engine: &JasEngine, changed: &T, doc_changed: 
     let dialog = engine.store.borrow().dialog_id().map(str::to_string);
     let menu = engine.store.borrow_mut().pending_menu.take();
     let writes = std::mem::take(&mut engine.store.borrow_mut().pending_writes);
-    serde_json::json!({"changed": changed, "doc_changed": doc_changed, "dialog": dialog,
+    let mut reply = serde_json::json!({"changed": changed, "doc_changed": doc_changed, "dialog": dialog,
                        "menu": menu, "writes": writes,
                        "remove_tab": named.remove_tab, "close_window": named.close_window,
                        "save_all_then_close": named.save_all_then_close,
                        "clipboard_write": named.clipboard_write, "export_pdf": named.export_pdf,
-                       "layout": named.layout})
+                       "layout": named.layout});
+    // Only when it is asked, so that every other reply keeps its shape.
+    if named.save_then_close_tab { reply["save_then_close_tab"] = true.into(); }
+    reply
+}
+
+/// What an act did to the row of tabs: a click on a tab brings that document to
+/// the front, and a tab behind that was asked to close with unsaved changes
+/// comes forward before it asks (APP.md, "Closing"). `true` when another document
+/// is in front now.
+fn settle_tabs(engine: &JasEngine, ws: &Workspace, named: &mut Named) -> bool {
+    let mut shown = engine.adopt_active_tab();
+    if let Some(index) = named.ask_to_close.take() {
+        shown |= engine.show_tab(index);
+        let scope = engine_scope_of(engine, "");
+        let effect = serde_json::json!({"dispatch": {"action": "close_tab", "params": {"index": index}}});
+        let mut store = engine.store.borrow_mut();
+        let mut model = engine.model.borrow_mut();
+        crate::interpreter::effects::run_effects(
+            &[effect], &scope, &mut store, Some(&mut model), Some(ws.actions()), Some(ws.dialogs()), None);
+    }
+    shown
 }
 
 /// The acts the host NAMES for the shell to do, because the engine owns no tabs
@@ -1950,6 +1967,11 @@ fn act_reply<T: serde::Serialize>(engine: &JasEngine, changed: &T, doc_changed: 
 #[derive(Clone, Default)]
 struct Named {
     remove_tab: Option<i64>,
+    /// A tab behind with unsaved changes was asked to close ([`settle_tabs`]).
+    ask_to_close: Option<usize>,
+    /// Save in the question at a tab's closing: the shell saves the document in
+    /// front, then runs `close_saved_tab`.
+    save_then_close_tab: bool,
     close_window: bool,
     save_all_then_close: bool,
     /// The payload a Copy or Cut asks the shell to put on the system clipboard.
@@ -1965,6 +1987,7 @@ struct Named {
 impl Named {
     fn of(host: crate::panel_behavior::EngineHost) -> Named {
         Named { remove_tab: host.removed_tab, close_window: host.closed_window,
+                ask_to_close: host.ask_to_close, save_then_close_tab: host.save_then_close_tab,
                 save_all_then_close: host.save_all_then_close, clipboard_write: host.clipboard_write,
                 export_pdf: host.export_pdf,
                 layout: host.layout.filter(|_| host.layout_ran).map(|l| crate::layout_seed::shell_state(&l)) }
@@ -2049,6 +2072,14 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
     // A clipboard chord runs its ACTION, so the key and the menu item give the
     // same reply and the same `NeedsClipboard`; the shell's resend carries
     // `clipboard` on the key request and it is passed through.
+    // Ctrl+W asks for what the × of the tab in front asks for. The menu has no
+    // Close and `shortcuts.yaml` no row for it; the web has it natively too.
+    if mask & MOD_CMD != 0 && name.eq_ignore_ascii_case("w") && engine.document_is_open()
+        && !engine.tool_slot().as_ref().is_some_and(|(_, t)| t.captures_keyboard()) {
+        let front = engine.open_documents().front;
+        let req = serde_json::json!({"action": "close_tab", "params": {"index": front}}).to_string();
+        return unsafe { jas_dispatch_action(e, req.as_ptr(), req.len()) };
+    }
     if mask & MOD_CMD != 0 {
         let km = crate::tools::tool::KeyMods { shift: mask & MOD_SHIFT != 0, ctrl: true,
                                                alt: mask & MOD_ALT != 0, meta: false };
@@ -2395,8 +2426,8 @@ unsafe fn jas_dispatch_action_inner(
     };
     // File > Revert runs its YAML (`doc.revert`, row 374): the host below is
     // lent the engine's saved bytes and claims the effect by its key.
-    // File > New (flask STATUS 1030): the one-document engine runs it.
-    let new_doc = (panel.is_none() && action == "new_document").then(|| engine.new_document());
+    // File > New (flask STATUS 1030): the engine holds the documents and runs it.
+    let new_doc = (panel.is_none() && action == "new_document").then(|| Ok(engine.new_document()));
     // A paste's clipboard read is its action's VALUE param (`null`:
     // unreadable): the YAML's `doc.paste` hands it to the paste law.
     let is_paste = matches!(clip_verb, Some(crate::workspace::menu_native::ClipVerb::Paste));
@@ -2408,7 +2439,7 @@ unsafe fn jas_dispatch_action_inner(
         None => (params, item.is_none()),
     };
     let typing = if panel.is_none() { text_session_verb(engine, action) } else { None };
-    let (ran, named) = if let Some((ran, named)) = typing {
+    let (ran, mut named) = if let Some((ran, named)) = typing {
         (Ok(ran), named)
     } else if let Some(ran) = session {
         (Ok(ran), Named::default())
@@ -2438,7 +2469,8 @@ unsafe fn jas_dispatch_action_inner(
         });
         let mut host = crate::panel_behavior::EngineHost::with_layout(engine.layout.borrow().clone())
             .for_panel_menu(close_target)
-            .with_saved_svg(engine.saved_svg.borrow().clone());
+            .with_saved_svg(engine.saved_svg.borrow().clone())
+            .with_tabs(engine.open_documents_in(&model));
         let ran = crate::panel_behavior::run_action(
             panel, action, params, params_are_values, &scope, &mut store, &mut model, ws.actions(),
             ws.dialogs(),
@@ -2449,13 +2481,14 @@ unsafe fn jas_dispatch_action_inner(
         }
         (ran, Named::of(host))
     };
-    let ran = match ran {
+    let mut ran = match ran {
         Ok(ran) => ran,
         Err(r) => {
             set_panel_event_error(engine, r.class, &r.detail);
             return JasBytes::empty();
         }
     };
+    ran.doc_changed |= settle_tabs(engine, &ws, &mut named);
     // The same aftermath as a click: the tool, the colour slice, every open
     // panel's rows.
     let tool = crate::ffi_pointer::sync_tool_to_state(engine);
@@ -2840,7 +2873,8 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
         let mut host = crate::panel_behavior::EngineHost::default()
-            .with_saved_svg(engine.saved_svg.borrow().clone());
+            .with_saved_svg(engine.saved_svg.borrow().clone())
+            .with_tabs(engine.open_documents_in(&model));
         let ran = crate::panel_behavior::run_dialog_widget_behavior(
             spec, &ev, &scope, &mut store, &mut model, ws.actions(), ws.dialogs(), &mut host);
         (ran, Named::of(host))
@@ -2870,29 +2904,87 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
     JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default())
 }
 
-/// **Close the engine's one document** (flask STATUS §272, fork (a)): the
-/// shell's answer to a reply that names `"remove_tab": 0`. The tab bar then
-/// draws no tab, and every scope reads `tab_count` 0, `active_tab` -1 and an
-/// empty `workspace.open_documents`, which is what `remove_tab`'s spec says
-/// for the last tab ("set active_tab to -1"). The document is gone, with its
-/// selection, its undo steps and the file that Revert returns to: an empty model
-/// holds the paint in hand (COLOR.md), which the panels show and edit until a
-/// load or File > New opens a document again. 1 when it closed an open
-/// document, 0 when none was open, 255 for a null engine.
+/// **Close the document at tab `index`, without asking**: the shell's answer to
+/// a reply that names `"remove_tab": <index>` (`remove_tab` in actions.yaml). The
+/// one to its left comes to the front, or the new first one; if another tab was
+/// closed, the one in front stays. After the last one every scope reads
+/// `tab_count` 0, `active_tab` -1 and an empty `workspace.open_documents`. The
+/// document is gone, with its selection, its undo steps and the file that Revert
+/// returns to: an empty model holds the paint in hand (COLOR.md), which the
+/// panels show and edit until New or Open. 1 when it closed a document, 0 when
+/// there is none at `index`, 255 for a null engine.
 ///
 /// # Safety
 /// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine) -> u8 {
+pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
-    engine.with_model_mut(|m| m.end_typing());
-    let was_open = engine.document_open.replace(false);
-    if was_open {
-        // Named, so that it takes no `Untitled-N` from the next document.
-        engine.put_in_front(Model::new(Default::default(), Some(String::new())));
-        *engine.saved_svg.borrow_mut() = None;
+    u8::from(engine.close_tab(index))
+}
+
+/// **Open a file** in a tab of its own, in front, as File > Open does: the text
+/// is opened (its pages, at least one artboard) and kept as what Revert returns
+/// to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
+/// file was open already, whose tab came forward with what was drawn in it
+/// since; 0, and nothing changed, for a text that is no drawing (or is not
+/// UTF-8); 255 for a null engine. The path is the document's from here on
+/// ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
+/// another document's file.
+///
+/// # Safety
+/// `e` must be NULL or live; the spans NULL or valid for their lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_document_open(e: *mut JasEngine, svg: *const u8, svg_len: usize,
+                                           path: *const u8, path_len: usize) -> u8 {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
+    let (Ok(text), Ok(path)) = (unsafe { utf8(svg, svg_len) }, unsafe { utf8(path, path_len) }) else { return 0 };
+    if path.is_empty() { return 0; }
+    match engine.open_file(text, path) {
+        Some(crate::ffi_tabs::Opened::New) => 1,
+        Some(crate::ffi_tabs::Opened::AlreadyOpen) => 2,
+        None => 0,
     }
-    u8::from(was_open)
+}
+
+/// The file the document in front was opened from or last saved to; empty for
+/// one that has none yet, whose Save asks for a place.
+///
+/// **BL4**: copy the span, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_document_path(e: *mut JasEngine) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    engine.front_path().map_or_else(JasBytes::empty, JasBytes::from_string)
+}
+
+/// The shell wrote the document in front to `path`: that is its file from now
+/// on, its tab shows the name, and it counts as saved
+/// ([`jas_document_mark_saved`]). 1 when told, 0 for an empty or unreadable
+/// path, 255 for a null engine.
+///
+/// # Safety
+/// `e` must be NULL or live; `path` NULL or valid for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_document_saved_to(e: *mut JasEngine, path: *const u8, len: usize) -> u8 {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
+    let Ok(path) = (unsafe { utf8(path, len) }) else { return 0 };
+    if path.is_empty() { return 0; }
+    engine.set_front_path(path);
+    unsafe { jas_document_mark_saved(e) }
+}
+
+/// Save All's walk: bring the next document with unsaved changes to the front,
+/// the one in front first. 1 when one is in front now, for the shell to save; 0
+/// when nothing is left to save; 255 for a null engine.
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_document_show_modified(e: *mut JasEngine) -> u8 {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
+    u8::from(engine.show_next_modified())
 }
 
 /// **Whether the engine holds an open document** (jas STATUS-flask 1031): 1
@@ -2906,7 +2998,7 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine) -> u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jas_document_is_open(e: *mut JasEngine) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
-    u8::from(engine.document_open.get())
+    u8::from(engine.document_is_open())
 }
 
 /// **The shell names the document it opened or saved** (flask §256): the
@@ -8616,7 +8708,7 @@ mod tests {
             for ch in ["a", "b", "c"] { dispatch(e, &format!(r#"{{"key":"{ch}"}}"#)); }
             assert!(typing(e), "CONTROL: a session is open");
             if tool == "close" {
-                assert_eq!(unsafe { jas_document_close(e) }, 1);
+                assert_eq!(unsafe { jas_document_close(e, 0) }, 1);
                 assert!(!typing(e), "closing the document ends it");
                 dispatch(e, r#"{"action":"new_document"}"#);
             } else {
@@ -9318,14 +9410,10 @@ mod tests {
     fn file_new_after_the_last_tab_closes_opens_a_fresh_untitled_document() {
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = engine_on("rect_with_stroke.svg");
-        let (reply, err) = dispatch(e, r#"{"menu_item":"menu_new"}"#);
-        assert!(reply.is_empty(), "the one-document engine refuses New while one is open: {reply}");
-        assert!(err.contains("OneDocument"), "{err}");
-        assert_eq!(canvas_tabs(e).len(), 1, "the refusal ran nothing");
         // A shell covers the surface while no document is open, so it must be
         // able to ASK (jas_document_is_open), not guess from a changed document.
         assert_eq!(unsafe { jas_document_is_open(e) }, 1, "a document is open");
-        assert_eq!(unsafe { jas_document_close(e) }, 1, "the last tab closes");
+        assert_eq!(unsafe { jas_document_close(e, 0) }, 1, "the last tab closes");
         assert_eq!(panel_ctx_of(e)["state"]["tab_count"], serde_json::json!(0), "no document, no tab");
         assert_eq!(unsafe { jas_document_is_open(e) }, 0, "and the engine says none is open");
         let (reply, err) = dispatch(e, r#"{"menu_item":"menu_new"}"#);
@@ -9343,24 +9431,6 @@ mod tests {
         assert_eq!(unsafe { jas_document_modified(e) }, 0, "a fresh document is unmodified");
         assert_eq!(unsafe { jas_document_is_open(e) }, 1, "New opened it, and the engine says so");
         assert_eq!(unsafe { jas_document_is_open(std::ptr::null_mut()) }, 255, "a null engine");
-        let (_, err) = dispatch(e, r#"{"menu_item":"menu_new"}"#);
-        assert!(err.contains("OneDocument"), "with it open, New is refused again: {err}");
-        unsafe { jas_engine_free(e) };
-    }
-
-    #[test]
-    fn dispatch_action_refuses_new_document_by_its_missing_effect_and_runs_nothing() {
-        let _counters = crate::ffi_instr::test_lock::lock();
-        // `new_document` is spec'd with `create_child`, which no port's engine
-        // runs yet (the owner's note 4b, 2026-10-11: no canvas tab). Refused,
-        // never a half run: no tab, and the tab bar stays hidden.
-        let e = jas_engine_new();
-        let (reply, err) = dispatch(e, r#"{"action":"new_document"}"#);
-        assert!(reply.is_empty(), "a refused action replies nothing: {reply}");
-        assert!(err.contains("OneDocument"), "a fresh engine holds its one document, so New is refused by name: {err}");
-        // Nothing ran: the tab bar still shows the engine's one document,
-        // and only it (owner note 4b: tabs are drawn from the open documents).
-        assert_eq!(canvas_tabs(e).len(), 1, "nothing ran");
         unsafe { jas_engine_free(e) };
     }
 
@@ -9373,7 +9443,7 @@ mod tests {
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = engine_on("rect_with_stroke.svg");
         assert_eq!(canvas_tabs(e).len(), 1, "the engine's one document");
-        assert_eq!(unsafe { jas_document_close(e) }, 1, "it was open");
+        assert_eq!(unsafe { jas_document_close(e, 0) }, 1, "it was open");
         // No open document hides the bar itself (it draws only while there
         // are tabs), so "no tab" is: no tab bar, or one with nothing under it.
         let plan: serde_json::Value =
@@ -9385,13 +9455,13 @@ mod tests {
         let state = &panel_ctx_of(e)["state"];
         assert_eq!((state["tab_count"].clone(), state["active_tab"].clone()),
                    (serde_json::json!(0), serde_json::json!(-1)), "the scope reads no tab");
-        assert_eq!(unsafe { jas_document_close(e) }, 0, "already closed");
+        assert_eq!(unsafe { jas_document_close(e, 0) }, 0, "already closed");
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
         let svg = std::fs::read_to_string(format!("{root}/test_fixtures/svg/rect_with_stroke.svg")).unwrap();
         engine_of(e).replace_document(crate::geometry::svg::try_svg_to_document(&svg).unwrap());
         assert_eq!(canvas_tabs(e).len(), 1, "a load opens a document again");
         assert_eq!(panel_ctx_of(e)["state"]["tab_count"], serde_json::json!(1));
-        assert_eq!(unsafe { jas_document_close(std::ptr::null_mut()) }, 255);
+        assert_eq!(unsafe { jas_document_close(std::ptr::null_mut(), 0) }, 255);
         unsafe { jas_engine_free(e) };
     }
 
@@ -9409,7 +9479,7 @@ mod tests {
         assert!(engine_of(e).open_svg(svg));
         for action in ["select_all", "delete_selection"] { dispatch(e, &format!(r#"{{"action":"{action}"}}"#)); }
         assert_eq!((shapes(), engine_of(e).with_model(|m| m.can_undo())), (0, true), "CONTROL: it is edited");
-        assert_eq!(unsafe { jas_document_close(e) }, 1);
+        assert_eq!(unsafe { jas_document_close(e, 0) }, 1);
         assert_eq!(unsafe { jas_document_modified(e) }, 0, "nothing is left to save");
         for item in ["menu_undo", "menu_revert"] {
             dispatch(e, &format!(r#"{{"menu_item":"{item}"}}"#));
@@ -11447,14 +11517,14 @@ mod tests {
                     bad.push(format!("{name}: the panel shows a weight of {}, not {w}", scope["panel"]["weight"]));
                 }
             };
-            unsafe { jas_document_close(e) };
+            unsafe { jas_document_close(e, 0) };
             panel_ctx(engine_of(e), &Workspace::load().unwrap(), STROKE);
             for step in steps {
                 let (what, arg) = step.as_object().unwrap().iter().find(|(k, _)| *k != "params").unwrap();
                 match what.as_str() {
-                    "new" => { unsafe { jas_document_close(e) }; run(json!({"action": "new_document"})); }
-                    "open" => { unsafe { jas_document_close(e) }; assert!(engine_of(e).open_svg(svg), "{name}"); }
-                    "close" => { unsafe { jas_document_close(e) }; }
+                    "new" => { unsafe { jas_document_close(e, 0) }; run(json!({"action": "new_document"})); }
+                    "open" => { unsafe { jas_document_close(e, 0) }; assert!(engine_of(e).open_svg(svg), "{name}"); }
+                    "close" => { unsafe { jas_document_close(e, 0) }; }
                     "show" => { looks(arg, &mut bad); shown += 1; }
                     "do" => run(json!({"action": arg, "params": step.get("params").cloned().unwrap_or(json!({}))})),
                     "commit" => {
