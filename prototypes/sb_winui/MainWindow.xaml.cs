@@ -1395,14 +1395,10 @@ public sealed partial class MainWindow : Window
     /// <summary>#783: the outside press a flyout's smoke holds, if any.</summary>
     private readonly OutsidePress _outsidePress = new();
 
-    /// <summary>#783: whether the dialog last drawn is modal; a press on a
-    /// modal dialog's smoke only swallows.</summary>
-    private bool _dialogModal = true;
-
-    /// <summary>#783: the smoke under a modal dialog (the old backdrop) and
+    /// <summary>The smoke under a modal dialog, black at 0.15 (DIALOGS.md), and
     /// under a flyout (clear, and still hit-testable, unlike no brush).</summary>
     private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _dialogDim =
-        new(Microsoft.UI.ColorHelper.FromArgb(0x80, 0x00, 0x00, 0x00));
+        new(Microsoft.UI.ColorHelper.FromArgb(0x26, 0x00, 0x00, 0x00));
     private readonly Microsoft.UI.Xaml.Media.SolidColorBrush _dialogClear =
         new(Microsoft.UI.Colors.Transparent);
 
@@ -1456,11 +1452,13 @@ public sealed partial class MainWindow : Window
             // #783: a flyout's dismissing press holds the clear smoke up, with
             // the frame gone, until that press is released.
             var held = !_outsidePress.HideOnClose();
-            if (held) { DialogFrame.Visibility = Visibility.Collapsed; }
+            if (held) { (DialogFrame.Visibility, DialogSmoke.Background) = (Visibility.Collapsed, _dialogClear); }
             else { DialogLayer.Visibility = Visibility.Collapsed; }
             DialogScroll.Content = null;
             _dialogView = null;
             _dialogViewId = null;
+            // The keyboard goes back to the drawing, and not to the next tab stop (APP.md, "Focus").
+            if (was is not null) { CanvasFocus.Focus(FocusState.Programmatic); }
             if (was is not null) { Report($"DIALOG HIDDEN dialog={was} seq={snap.Seq} cause={snap.Cause}{(held ? " smoke=held" : "")}"); }
             return;
         }
@@ -1478,14 +1476,14 @@ public sealed partial class MainWindow : Window
         // first layout there is no height to take 80% of, so none is set.
         var windowH = ((FrameworkElement)Content).ActualHeight;
         if (windowH > 0) { DialogScroll.MaxHeight = windowH * 0.8; }
-        DialogTitle.Text = r.Summary;
+        DialogTitle.Text = r.Title;
         // #783: a flyout is a bare popover beside the control that opened it; a
         // modal dialog is dimmed, titled and centred.
-        _dialogModal = r.Modal;
         _outsidePress.Opened();
         var look = DialogWire.Look(r.Modal, r.Modal ? null : AnchorOf(snap.Opener));
         DialogSmoke.Background = look.Dim ? _dialogDim : _dialogClear;
         DialogTitleBar.Visibility = look.TitleBar ? Visibility.Visible : Visibility.Collapsed;
+        DialogFrame.CornerRadius = new CornerRadius(look.Dim ? 8 : 4);
         var placed = look.Left.HasValue && look.Top.HasValue;
         DialogFrame.HorizontalAlignment = placed ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         DialogFrame.VerticalAlignment = placed ? VerticalAlignment.Top : VerticalAlignment.Center;
@@ -1503,7 +1501,7 @@ public sealed partial class MainWindow : Window
         }
         // The focus follows the dialog: into one that opens, and back into the
         // parent that a nested one leaves.
-        if (first || another) { FocusDialogBox(r.Summary); }
+        if (first || another) { FocusDialogBox(r.Title); }
         var at = placed ? $"{look.Left:0.#},{look.Top:0.#}" : "centre";
         Report($"DIALOG SHOWN dialog={r.Id} depth={r.Depth} modal={(r.Modal ? "true" : "false")} avail-w={snap.AvailW} "
              + $"seq={snap.Seq} cause={snap.Cause} frame-dips={DialogFrame.ActualWidth:0}x{DialogFrame.ActualHeight:0} "
@@ -1734,27 +1732,26 @@ public sealed partial class MainWindow : Window
             Report("WINDOW CLOSE approved");
             Close();
         };
-        DialogClose.Click += (_, _) => _canvas.DialogDismiss("close-box");
+        DialogClose.Click += (_, _) => _canvas.DialogDismiss("close-box", all: true);
         DialogScroll.LostFocus += (_, e) =>
         {
             if (ReferenceEquals(e.OriginalSource, DialogScroll)) { DialogScroll.IsTabStop = false; }
         };
-        // #783: a press on a flyout's clear smoke is a press OUTSIDE it, and it
-        // dismisses the flyout and does nothing else. The smoke keeps that press,
-        // captured and handled, to its release, so neither half reaches beneath.
-        // A modal dialog's smoke is left as it was: it swallows by being there.
+        // #783: a press on the smoke is a press OUTSIDE the dialog: it closes
+        // everything that is open and does nothing else (DIALOGS.md). The smoke
+        // keeps that press, captured and handled, to its release, so neither half
+        // reaches beneath.
         DialogSmoke.PointerPressed += (_, e) =>
         {
-            if (!_outsidePress.Pressed(_dialogModal)) { return; }
+            _outsidePress.Pressed();
             e.Handled = true;
             DialogSmoke.CapturePointer(e.Pointer);
             var at = e.GetCurrentPoint(DialogSmoke).Position;
             Report($"DIALOG OUTSIDE PRESS dialog={_dialogViewId} at-dips=({at.X:0},{at.Y:0})");
-            _canvas.DialogDismiss("outside");
+            _canvas.DialogDismiss("outside", all: true);
         };
         DialogSmoke.PointerReleased += (_, e) =>
         {
-            if (_dialogModal) { return; }
             e.Handled = true;
             DialogSmoke.ReleasePointerCapture(e.Pointer);
             EndOutsidePress();
@@ -2416,11 +2413,15 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 DialogEnter(e.KeyStatus.WasKeyDown);
             }
+            // A chord that the focused field had no use for would run the menu's line behind the dialog.
+            if ((KeyMods() & JasCore.ModCmd) != 0 && !TypesACharacter(e)) { e.Handled = true; }
             return;
         }
         // Escape ends a drag of rows, wherever the keyboard is.
         if (e.Key == Windows.System.VirtualKey.Escape && DrawnViews().Any(v => v.CancelRowDrag())) { e.Handled = true; return; }
-        if (e.OriginalSource is TextBox || !DocumentShown) { return; }
+        if (!DocumentShown || KeptByFocus(e.OriginalSource, (int)e.Key)) { return; }
+        // AltGr is Ctrl and Alt to Windows: a character that it gives is typed, and no chord.
+        if (KeyWire.TypedMods(KeyMods()) != KeyMods() && TypesACharacter(e)) { return; }
         if (!e.KeyStatus.WasKeyDown && HeldName(e, sender) is { } held) { _canvas.KeyHeld(held, true, KeyMods()); }
         uint code = e.Key switch
         {
@@ -2461,15 +2462,15 @@ public sealed partial class MainWindow : Window
             // RUNS only undo, redo and the clipboard verbs (W5-3c); any other
             // chord comes back `KeyUnhandled` naming its menu action, which
             // `InvokeByKey` runs (flask §556 finding H: until then Ctrl+A, G, S,
-            // O, N, P and Q did nothing by key). A chord this route does not
-            // send (Ctrl+2, Ctrl+=, any chord with no document shown) stays the
-            // accelerator's.
+            // O, N, P and Q did nothing by key). With no document shown a chord
+            // stays the accelerator's.
             e.Handled = true;
         }
         // The 10-30 sitting, finding 2: Ctrl+= and Ctrl+- (Zoom In, Zoom Out) take
         // the same route. They cannot be menu accelerators (one on VK_OEM_PLUS or
         // VK_OEM_MINUS left the View menu opening with zero items), so the engine
-        // resolves `=`/`-` with MOD_CMD and InvokeByKey runs the item it names.
+        // resolves `=`/`-` with MOD_CMD and InvokeByKey runs the item it names. The
+        // digits too: an accelerator asks nobody whether a text is being typed.
         if (code == 0 && (mods & JasCore.ModCmd) != 0
             && ShortcutWire.ChordChar((int)e.Key) is { } chordChar)
         {
@@ -2524,6 +2525,30 @@ public sealed partial class MainWindow : Window
         if (AccessKeyManager.IsDisplayModeEnabled) { AccessKeyManager.ExitDisplayMode(); }
     }
 
+    private static bool KeptByFocus(object focused, int key) => KeyWire.KeptBy(
+        focused is TextBox ? KeyWire.Focused.Field
+        : focused is ComboBox or ComboBoxItem or Slider or RadioButton ? KeyWire.Focused.Chooser
+        : focused is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase ? KeyWire.Focused.Button : KeyWire.Focused.Other,
+        key, (KeyMods() & JasCore.ModCmd) != 0, (KeyMods() & JasCore.ModShift) != 0);
+
+    /// <summary>Whether this key, with what is held, gives a character on this keyboard.</summary>
+    private static unsafe bool TypesACharacter(KeyRoutedEventArgs e)
+    {
+        const uint LeaveTheKeyboardAsItIs = 4;
+        var keys = stackalloc byte[256];
+        var text = stackalloc char[8];
+        if (!GetKeyboardState(keys)) { return false; }
+        var got = ToUnicodeEx((uint)e.Key, e.KeyStatus.ScanCode, keys, text, 8, LeaveTheKeyboardAsItIs, GetKeyboardLayout(0));
+        return KeyWire.IsTyped(got, text[0]);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern unsafe bool GetKeyboardState(byte* keys);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint thread);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern unsafe int ToUnicodeEx(uint key, uint scan, byte* keys, char* text, int room, uint flags, IntPtr layout);
+
     private string? HeldName(KeyRoutedEventArgs e, object root) =>
         KeyWire.HeldName((int)e.Key, ReferenceEquals(e.OriginalSource, CanvasFocus) || ReferenceEquals(e.OriginalSource, root));
 
@@ -2569,9 +2594,9 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
-        if (DialogShown || !DocumentShown || e.OriginalSource is TextBox) { return; }
+        if (DialogShown || !DocumentShown || e.OriginalSource is TextBox || KeptByFocus(e.OriginalSource, e.Character)) { return; }
         if (KeyWire.Joined(ref _firstHalf, e.Character) is not uint c || c < 0x20 || c == 0x7F) { return; }
-        _canvas.Key(c, KeyMods(), repeat: e.KeyStatus.WasKeyDown);
+        _canvas.Key(c, KeyWire.TypedMods(KeyMods()), repeat: e.KeyStatus.WasKeyDown);
     }
 
     /// <summary>The first half of a character that comes in two (<see cref="KeyWire.Joined"/>).</summary>
@@ -3905,6 +3930,9 @@ public sealed partial class MainWindow : Window
             case "save_as":
                 _canvas.RequestSave(askPlace: action == "save_as");
                 break;
+            case "revert" when SbWinUi.Canvas.ForPerson:
+                AskThenRevert(itemId);
+                break;
             case "quit":
                 // jas §299: the engine's `quit` decides; an edited document
                 // shows Save Changes and the window stays.
@@ -3918,6 +3946,23 @@ public sealed partial class MainWindow : Window
                 _canvas.MenuAction(new MenuActionCmd { ItemId = itemId, Action = action });
                 break;
         }
+    }
+
+    /// <summary>File > Revert asks before it throws the changes away (APP.md, "Revert").</summary>
+    private async void AskThenRevert(string itemId)
+    {
+        try
+        {
+            var box = new Windows.UI.Popups.MessageDialog(MenuWire.RevertQuestion(_personDocument), "Jas");
+            var yes = new Windows.UI.Popups.UICommand("Revert");
+            box.Commands.Add(yes);
+            box.Commands.Add(new Windows.UI.Popups.UICommand("Cancel"));
+            box.DefaultCommandIndex = 0;
+            box.CancelCommandIndex = 1;
+            WinRT.Interop.InitializeWithWindow.Initialize(box, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            if (ReferenceEquals(await box.ShowAsync(), yes)) { _canvas.MenuAction(new MenuActionCmd { ItemId = itemId, Action = "revert" }); }
+        }
+        catch (Exception ex) { Report($"RUSTFAIL REVERT asked nobody {ex.GetType().Name}: {ex.Message}"); }
     }
 
     /// <summary>

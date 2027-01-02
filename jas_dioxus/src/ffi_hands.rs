@@ -35,7 +35,7 @@ impl JasEngine {
         // An engine whose pointer has done nothing yet holds no tool.
         let _ = ffi_pointer::hold_a_tool(self);
         if self.tool_slot().as_ref().is_none_or(|(i, _)| *i == hand) { return; }
-        let Some(lent) = ffi_pointer::build(hand) else { return };
+        let Some(lent) = ffi_pointer::take(self, hand) else { return };
         let prior = ffi_pointer::change_tool(self, (hand, lent), false);
         self.loans.borrow_mut().space = prior;
     }
@@ -47,7 +47,8 @@ impl JasEngine {
     /// Space went up: the tool that was in use comes back, as it was.
     fn give_back_hand(&self) -> bool {
         let Some(prior) = self.loans.borrow_mut().space.take() else { return false };
-        ffi_pointer::change_tool(self, prior, false);
+        let lent = ffi_pointer::change_tool(self, prior, false);
+        ffi_pointer::lay_down(self, lent);
         true
     }
 
@@ -65,7 +66,8 @@ impl JasEngine {
             }
         }
         if self.tool_slot().as_ref().map(|(i, _)| *i) != zoom { return false; }
-        ffi_pointer::change_tool(self, loan.prior, false);
+        let lent = ffi_pointer::change_tool(self, loan.prior, false);
+        ffi_pointer::lay_down(self, lent);
         true
     }
 
@@ -76,11 +78,14 @@ impl JasEngine {
         self.give_back_zoom();
         // Without this the first key of a new engine lent Zoom for nothing.
         let _ = ffi_pointer::hold_a_tool(self);
-        let Some(built) = ffi_pointer::build(index) else { return JasStatus::MissingTarget };
-        let prior = ffi_pointer::change_tool(self, (index, built), true);
-        if Some(index) == ffi_pointer::selectable_index("zoom")
-            && let Some(prior) = prior.filter(|(i, _)| *i != index) {
+        // The key of the tool in use does nothing (TOOLS.md).
+        if self.tool_slot().as_ref().is_some_and(|(i, _)| *i == index) { return JasStatus::Ok; }
+        let Some(next) = ffi_pointer::take(self, index) else { return JasStatus::MissingTarget };
+        let prior = ffi_pointer::change_tool(self, (index, next), true);
+        if Some(index) == ffi_pointer::selectable_index("zoom") && let Some(prior) = prior {
             self.loans.borrow_mut().key = Some(KeyLoan { prior, used: false });
+        } else {
+            ffi_pointer::lay_down(self, prior);
         }
         JasStatus::Ok
     }
@@ -474,6 +479,52 @@ mod tests {
         assert!(!e.press_key("d").is_null());
         assert_eq!(e.engine().with_model(|m| format!("{:?}", m.default_fill)), first, "D gives the plain ones back");
         assert_eq!(colours(), (true, true));
+    }
+
+    /// What a tool has written into its private state stays while its document is
+    /// open, and no other document sees it; its own key does not take it anew.
+    #[test]
+    fn a_tool_keeps_what_it_holds_when_it_is_left_and_taken_again() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const TWO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400">
+            <g><rect x="20" y="20" width="60" height="60" fill="#ff0000"/>
+            <rect x="120" y="20" width="60" height="60" fill="#0000ff"/></g></svg>"##;
+        let e = E::new();
+        assert!(e.engine().open_svg(TWO));
+        let click = |x: f64, y: f64, mods| {
+            let (ox, oy, z) = e.view();
+            e.pointer(KIND_PRESS, x * z + ox, y * z + oy, mods);
+            e.pointer(KIND_RELEASE, x * z + ox, y * z + oy, mods);
+        };
+        let fills = || e.engine().with_document(|d| d.layers[0].children().unwrap().iter()
+            .map(|c| c.fill().map(|f| f.color.to_hex()).unwrap_or_default()).collect::<Vec<_>>());
+        let plain = fills();
+        assert_ne!(plain[0], plain[1], "CONTROL: two colours");
+
+        let at = |n: usize| { let (x, y, w, h) = e.boxes()[n]; (x + w / 2.0, y + h / 2.0) };
+        let (red, blue) = (at(0), at(1));
+        e.press_key("i");
+        click(red.0, red.1, 0);
+        e.press_key("v");
+        e.press_key("i");
+        click(blue.0, blue.1, MOD_ALT);
+        assert_eq!(fills(), vec![plain[0].clone(), plain[0].clone()], "the sample is still there");
+
+        // The pen's path goes on over its own key.
+        e.press_key("p");
+        click(20.0, 200.0, 0);
+        click(60.0, 240.0, 0);
+        let (steps, shapes) = (e.engine().with_model(|m| m.can_undo()), fills().len());
+        e.press_key("p");
+        assert_eq!((e.engine().with_model(|m| m.can_undo()), fills().len()), (steps, shapes), "nothing is ended");
+
+        // Another document's Eyedropper holds nothing: Alt+click takes a look.
+        e.press_key("i");
+        e.act(r#"{"action":"new_document"}"#);
+        assert!(e.engine().open_svg(TWO));
+        assert_eq!(e.tool(), "eyedropper");
+        click(blue.0, blue.1, MOD_ALT);
+        assert_eq!(fills(), plain);
     }
 
     /// Another tab comes to the front while Space is down: each document has its

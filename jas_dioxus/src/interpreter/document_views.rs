@@ -815,6 +815,99 @@ pub fn tree_visible_rows(
     Value::Array(out)
 }
 
+/// The nine colours that a top layer without one of its own takes by its place
+/// (LAYERS.md, "Colours on the page").
+pub const LAYER_COLORS: [&str; 9] = [
+    "#4a90d9", "#d94a4a", "#4ad94a", "#4a4ad9", "#d9d94a",
+    "#d94ad9", "#4ad9d9", "#b0b0b0", "#2a7a2a",
+];
+
+/// The rows of [`tree_visible_rows`] as the page draws them (LAYERS.md): first
+/// those that the type filter's `checked` types leave, then only what the
+/// container `alone` holds, its indents begun anew, then those that a search for
+/// `query` finds. A row that is there only for what it holds says so in
+/// `search_ancestor_only`, and no search finds it.
+///
+/// The eye shows what is in force, so `visibility` is the most restricted among
+/// the element and its containers; `ancestor_layer_color` is never empty, for a
+/// layer without a colour is not colourless. Nothing is written by either: an
+/// action reads the element at the row's path.
+pub fn tree_rows_drawn(
+    rows: Vec<Value>,
+    query: &str,
+    checked: &std::collections::HashSet<String>,
+    alone: Option<&[usize]>,
+) -> Vec<Value> {
+    use crate::algorithms::layers_filter::{hidden_from_checked, type_filter_keep};
+    use std::collections::{HashMap, HashSet};
+    fn restriction(v: &Value) -> usize {
+        match v.as_str() { Some("invisible") => 2, Some("outline") => 1, _ => 0 }
+    }
+    /// The name of the row's type in the filter's list (`layers_filter::type_value`).
+    fn filter_type(r: &Value) -> &str {
+        match r["type"].as_str().unwrap_or("") {
+            "rect" => "rectangle",
+            "ellipse" if r["type_label"] == "Circle" => "circle",
+            t => t,
+        }
+    }
+    let mut rows: Vec<(Vec<usize>, Value)> = rows.into_iter().filter_map(|r| {
+        let path = r["path"].as_array()?.iter().map(|i| i.as_u64().map(|i| i as usize)).collect::<Option<_>>()?;
+        Some((path, r))
+    }).collect();
+    // Each row follows its container, so what is in force there is known.
+    let mut in_force: HashMap<Vec<usize>, (usize, String)> = HashMap::new();
+    for (path, r) in &mut rows {
+        let (top, above) = match path.split_last() {
+            Some((i, above)) if above.is_empty() => (Some(*i), None),
+            Some((_, above)) => (None, in_force.get(above).cloned()),
+            None => (None, None),
+        };
+        let (shut, colour) = above.unwrap_or_default();
+        let shut = shut.max(restriction(&r["visibility"]));
+        r["visibility"] = ["preview", "outline", "invisible"][shut].into();
+        let own = r["ancestor_layer_color"].as_str().unwrap_or("");
+        let colour = match top {
+            _ if !own.is_empty() => own.to_string(),
+            Some(i) if r["type"] == "layer" => LAYER_COLORS[i % LAYER_COLORS.len()].to_string(),
+            _ => colour,
+        };
+        r["ancestor_layer_color"] = colour.as_str().into();
+        r["search_ancestor_only"] = false.into();
+        if r["is_container"] == true { in_force.insert(path.clone(), (shut, colour)); }
+    }
+    let hidden = hidden_from_checked(checked);
+    if !hidden.is_empty() {
+        let keep = type_filter_keep(rows.iter().map(|(p, r)| (p.as_slice(), filter_type(r))), &hidden);
+        rows.retain(|(p, _)| keep.contains(p));
+        for (_, r) in &mut rows {
+            if hidden.contains(filter_type(r)) { r["search_ancestor_only"] = true.into(); }
+        }
+    }
+    if let Some(alone) = alone {
+        rows.retain(|(p, _)| p.len() > alone.len() && p.starts_with(alone));
+        for (_, r) in &mut rows {
+            r["depth"] = r["depth"].as_u64().unwrap_or(0).saturating_sub(alone.len() as u64).into();
+        }
+    }
+    if !query.is_empty() {
+        let query = query.to_lowercase();
+        let found: HashSet<Vec<usize>> = rows.iter().filter(|(_, r)| {
+            let label = match r["name"].as_str() {
+                Some(n) if !n.is_empty() => n.to_string(),
+                _ => format!("<{}>", r["type_label"].as_str().unwrap_or("")),
+            };
+            r["search_ancestor_only"] != true && label.to_lowercase().contains(&query)
+        }).map(|(p, _)| p.clone()).collect();
+        let above: HashSet<&[usize]> = found.iter().flat_map(|p| (1..p.len()).map(move |n| &p[..n])).collect();
+        rows.retain(|(p, _)| found.contains(p) || above.contains(p.as_slice()));
+        for (p, r) in &mut rows {
+            if !found.contains(p) { r["search_ancestor_only"] = true.into(); }
+        }
+    }
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
 /// One element as `element_at` reads it below a top-level layer (STATUS-jas
 /// row 75): `kind`, `name`, `common` {visibility, locked}, and a container's
 /// `children`, recursively. The reference's view carries the document's own

@@ -19029,8 +19029,7 @@
                 "alignment": "center"
               },
               "bind": {
-                "background": "if node.panel_selected then theme.colors.selection else 'transparent'",
-                "opacity": "if node.search_ancestor_only then 0.5 else 1.0"
+                "background": "if node.panel_selected then theme.colors.selection else 'transparent'"
               },
               "behavior": [
                 {
@@ -19134,7 +19133,8 @@
                   "id": "lp_lock",
                   "type": "icon_button",
                   "bind": {
-                    "icon": "if node.locked then 'lock_locked' else 'lock_unlocked'"
+                    "icon": "if node.locked then 'lock_locked' else 'lock_unlocked'",
+                    "quiet": "not node.locked"
                   },
                   "summary": "Lock",
                   "style": {
@@ -19207,10 +19207,12 @@
                     "font_size": 11,
                     "overflow": "hidden",
                     "text_overflow": "ellipsis",
-                    "white_space": "nowrap"
+                    "white_space": "nowrap",
+                    "color": "{{if node.name != '' then theme.colors.text else theme.colors.text_dim}}"
                   },
                   "bind": {
-                    "visible": "panel.renaming_element != node.path"
+                    "visible": "panel.renaming_element != node.path",
+                    "opacity": "if node.search_ancestor_only then 0.5 else 1.0"
                   },
                   "behavior": [
                     {

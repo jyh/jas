@@ -251,13 +251,28 @@ pub unsafe extern "C" fn jas_set_tool(e: *mut JasEngine, index: usize) -> JasSta
 /// writes `active_tool`, so the toolbar's checked button is the tool the pointer
 /// drives however the tool was picked: one truth, read by both.
 fn switch_tool(engine: &JasEngine, index: usize) -> JasStatus {
-    let Some(built) = build(index) else { return JasStatus::MissingTarget };
-    change_tool(engine, (index, built), true);
+    let Some(next) = take(engine, index) else { return JasStatus::MissingTarget };
+    let was = change_tool(engine, (index, next), true);
+    lay_down(engine, was);
     JasStatus::Ok
 }
 
-/// The tool of a [`TOOL_IDS`] index, not yet taken up.
-pub(crate) fn build(index: usize) -> Option<Box<dyn CanvasTool>> { build_tool(TOOL_IDS.get(index)?) }
+/// The tools a document has used, less those in hand or lent: what one has
+/// written into its private state (the Eyedropper's sample, the reference point)
+/// is there when it is taken again, for as long as the document is open.
+pub(crate) type ToolsLeft = std::collections::HashMap<usize, Box<dyn CanvasTool>>;
+
+/// The tool of a [`TOOL_IDS`] index, not yet taken up: the one this document has
+/// used before, or a new one.
+pub(crate) fn take(engine: &JasEngine, index: usize) -> Option<Box<dyn CanvasTool>> {
+    let left = engine.tools_left.borrow_mut().remove(&index);
+    left.or_else(|| build_tool(TOOL_IDS.get(index)?))
+}
+
+/// A tool that is not in hand any more.
+pub(crate) fn lay_down(engine: &JasEngine, was: Option<(usize, Box<dyn CanvasTool>)>) {
+    engine.tools_left.borrow_mut().extend(was);
+}
 
 /// The engine holds a tool from here on: the first, if it held none.
 pub(crate) fn hold_a_tool(engine: &JasEngine) -> JasStatus {
@@ -649,7 +664,7 @@ pub(crate) fn pasteboard_color_of(theme: &serde_json::Value, appearance: Option<
 /// does not see ([`crate::ffi_screen`]): the lines and names about the artboards,
 /// and all but an isolated container faded.
 pub(crate) fn emit_drawing(engine: &JasEngine, p: &mut dyn crate::painter::Painter, marks: bool) {
-    // The artboards, the web canvas's layers 2 and 5 to 8 (`render::render`): each
+    // The artboards, the web canvas's layers 2 and 4 to 8 (`render::render`): each
     // fill under the document, the lines and the names above it so no element
     // covers them (the sitting, finding 11). The pasteboard behind them is the
     // shell's, in screen space, as it is the web canvas's.
@@ -1841,17 +1856,16 @@ mod tests {
         let drawn = || {
             let mut p = RecordingPainter::new();
             emit_frame(engine, &mut p);
-            let all: Vec<&'static str> = p.commands().iter().filter_map(|c| match c {
-                Command::PushGroup { alpha, .. } if *alpha == 0.15 => Some("faded"),
-                Command::PopGroup => Some("end"),
-                Command::FillRect { rect, .. } if (rect.w, rect.h) == (100.0, 80.0) => Some("the rect"),
+            let all: Vec<f64> = p.commands().iter().filter_map(|c| match c {
+                Command::PushGroup { .. } => panic!("each paint is faded by itself, not the drawing as one"),
+                Command::FillRect { rect, paint_alpha, .. } if (rect.w, rect.h) == (100.0, 80.0) => Some(*paint_alpha),
                 _ => None,
-            }).filter(|w| *w != "end").collect();
+            }).collect();
             all
         };
-        assert_eq!(drawn(), ["the rect"]);
+        assert_eq!(drawn(), [1.0]);
         engine.with_model_mut(|m| m.isolation_stack = vec![vec![0]]);
-        assert_eq!(drawn(), ["faded", "the rect", "the rect"]);
+        assert_eq!(drawn(), [0.15, 1.0]);
         unsafe { jas_engine_free(e) };
     }
 

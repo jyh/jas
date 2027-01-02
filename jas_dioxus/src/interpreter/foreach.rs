@@ -53,7 +53,31 @@ fn source_items<'a>(node: &'a Value, ctx: &Value) -> Option<(Vec<Value>, &'a str
     node.get("do").filter(|v| !v.is_null())?;
     let src = spec.get("source").and_then(|v| v.as_str()).unwrap_or("");
     let var = spec.get("as").and_then(|v| v.as_str()).unwrap_or("item");
-    Some((match eval(src, ctx) { EVal::List(v) => v, _ => vec![] }, var))
+    let items = match eval(src, ctx) { EVal::List(v) => v, _ => vec![] };
+    Some((if node["type"] == "tree_view" && ctx.get(TREES_AS_SEEN).is_some() { rows_of_a_tree(node, items, ctx) } else { items }, var))
+}
+
+/// The scope key under which a `tree_view` has the rows that a person sees, and
+/// not all that its source lists. An engine whose shell draws the plan sets it;
+/// the web and the Mac app draw their trees themselves, and the corpora that all
+/// three read have the whole list.
+pub(crate) const TREES_AS_SEEN: &str = "_trees_as_seen";
+
+/// The rows of a `tree_view` as its binds `type_filter`, `isolation_root` and
+/// `search_query` leave them ([`super::document_views::tree_rows_drawn`]).
+fn rows_of_a_tree(node: &Value, rows: Vec<Value>, ctx: &Value) -> Vec<Value> {
+    let bound = |key: &str| node["bind"][key].as_str().map_or(EVal::Null, |e| eval(e, ctx));
+    let query = match bound("search_query") { EVal::Str(s) => s, _ => String::new() };
+    let checked = match bound("type_filter") {
+        EVal::List(l) => l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect(),
+        _ => HashSet::new(),
+    };
+    let alone = match bound("isolation_root") {
+        EVal::Path(p) => Some(p),
+        EVal::List(l) => l.iter().map(|i| i.as_u64().map(|i| i as usize)).collect(),
+        _ => None,
+    };
+    super::document_views::tree_rows_drawn(rows, &query, &checked, alone.as_deref())
 }
 
 /// `base` with `item`, the `i`-th, bound to `var`.

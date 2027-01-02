@@ -4504,16 +4504,6 @@
       {
         "path": [
           3,
-          0
-        ],
-        "id": "",
-        "key": "bind.opacity",
-        "type": "number",
-        "value": "1"
-      },
-      {
-        "path": [
-          3,
           0,
           0
         ],
@@ -4532,6 +4522,17 @@
         "key": "bind.icon",
         "type": "string",
         "value": "lock_locked"
+      },
+      {
+        "path": [
+          3,
+          0,
+          1
+        ],
+        "id": "lp_lock",
+        "key": "bind.quiet",
+        "type": "bool",
+        "value": "false"
       },
       {
         "path": [
@@ -4584,6 +4585,17 @@
           6
         ],
         "id": "lp_name",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          0,
+          6
+        ],
+        "id": "lp_name",
         "key": "bind.visible",
         "type": "bool",
         "value": "true"
@@ -4656,16 +4668,6 @@
       {
         "path": [
           3,
-          1
-        ],
-        "id": "",
-        "key": "bind.opacity",
-        "type": "number",
-        "value": "1"
-      },
-      {
-        "path": [
-          3,
           1,
           0
         ],
@@ -4684,6 +4686,17 @@
         "key": "bind.icon",
         "type": "string",
         "value": "lock_unlocked"
+      },
+      {
+        "path": [
+          3,
+          1,
+          1
+        ],
+        "id": "lp_lock",
+        "key": "bind.quiet",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -4736,6 +4749,17 @@
           6
         ],
         "id": "lp_name",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
+      },
+      {
+        "path": [
+          3,
+          1,
+          6
+        ],
+        "id": "lp_name",
         "key": "bind.visible",
         "type": "bool",
         "value": "true"
@@ -4808,16 +4832,6 @@
       {
         "path": [
           3,
-          2
-        ],
-        "id": "",
-        "key": "bind.opacity",
-        "type": "number",
-        "value": "1"
-      },
-      {
-        "path": [
-          3,
           2,
           0
         ],
@@ -4836,6 +4850,17 @@
         "key": "bind.icon",
         "type": "string",
         "value": "lock_unlocked"
+      },
+      {
+        "path": [
+          3,
+          2,
+          1
+        ],
+        "id": "lp_lock",
+        "key": "bind.quiet",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -4880,6 +4905,17 @@
         "key": "bind.element_path",
         "type": "list",
         "value": "[0,1]"
+      },
+      {
+        "path": [
+          3,
+          2,
+          6
+        ],
+        "id": "lp_name",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
       },
       {
         "path": [
@@ -4960,16 +4996,6 @@
       {
         "path": [
           3,
-          3
-        ],
-        "id": "",
-        "key": "bind.opacity",
-        "type": "number",
-        "value": "1"
-      },
-      {
-        "path": [
-          3,
           3,
           0
         ],
@@ -4988,6 +5014,17 @@
         "key": "bind.icon",
         "type": "string",
         "value": "lock_unlocked"
+      },
+      {
+        "path": [
+          3,
+          3,
+          1
+        ],
+        "id": "lp_lock",
+        "key": "bind.quiet",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -5032,6 +5069,17 @@
         "key": "bind.element_path",
         "type": "list",
         "value": "[0,1,0]"
+      },
+      {
+        "path": [
+          3,
+          3,
+          6
+        ],
+        "id": "lp_name",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
       },
       {
         "path": [
@@ -5112,16 +5160,6 @@
       {
         "path": [
           3,
-          4
-        ],
-        "id": "",
-        "key": "bind.opacity",
-        "type": "number",
-        "value": "1"
-      },
-      {
-        "path": [
-          3,
           4,
           0
         ],
@@ -5140,6 +5178,17 @@
         "key": "bind.icon",
         "type": "string",
         "value": "lock_unlocked"
+      },
+      {
+        "path": [
+          3,
+          4,
+          1
+        ],
+        "id": "lp_lock",
+        "key": "bind.quiet",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -5184,6 +5233,17 @@
         "key": "bind.element_path",
         "type": "list",
         "value": "[0,0]"
+      },
+      {
+        "path": [
+          3,
+          4,
+          6
+        ],
+        "id": "lp_name",
+        "key": "bind.opacity",
+        "type": "number",
+        "value": "1"
       },
       {
         "path": [
