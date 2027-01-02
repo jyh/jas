@@ -81,14 +81,55 @@ fn turned(p: Pt, by: f64) -> Pt {
 /// What the tip covers on its way along `line`, each side of which begins where
 /// the one before it ends. A line of one side without length is a click.
 pub fn swept(line: &[Side], tip: &Tip) -> Outline {
+    // A place of the pointer in the middle of a straight stretch is no anchor.
+    Outline::even_odd(covered(line, tip).rings.iter().map(|r| without_idle(r)).collect())
+}
+
+fn covered(line: &[Side], tip: &Tip) -> Outline {
     let ring = Outline::non_zero(way_round(line, tip).into_iter().collect());
     if ring.is_empty() || !ring.is_in_reach() {
         return Outline::default();
     }
-    let operand = [vec![ring]];
-    let area = with_net(&operand, |net| net.region(&|c: &[bool]| c[0], Whose::All)).unwrap_or_default().outline();
-    // A place of the pointer in the middle of a straight stretch is no anchor.
-    Outline::even_odd(area.rings.iter().map(|r| without_idle(r)).collect())
+    let pieces = pieces(&ring.rings[0]);
+    if pieces > 1 && line.len() > 1 { in_pieces(line, tip, pieces) } else { united(vec![ring]) }
+}
+
+fn united(leaves: Vec<Outline>) -> Outline {
+    with_net(&[leaves], |net| net.region(&|c: &[bool]| c[0], Whose::All)).unwrap_or_default().outline()
+}
+
+fn in_pieces(line: &[Side], tip: &Tip, pieces: usize) -> Outline {
+    if pieces < 2 || line.len() < 2 {
+        return covered(line, tip);
+    }
+    let (one, other) = line.split_at(line.len() / 2);
+    united(vec![in_pieces(one, tip, pieces / 2), in_pieces(other, tip, pieces / 2)])
+}
+
+/// In how many pieces a stroke is done the quickest, by the ring round it. Who
+/// fills a place by going back and forth over it crosses the stroke thousands
+/// of times. What lies under paint in a piece is no longer there when the
+/// pieces are joined.
+fn pieces(ring: &[Side]) -> usize {
+    /// How many others a side meets, all in all, before it is worth it. Its
+    /// neighbours and a stroke that crosses itself now and then are far below.
+    const MANY: usize = 4;
+    const MOST: usize = 64;
+    let mut boxes: Vec<_> = ring.iter().map(Side::hull).collect();
+    boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let enough = MOST * MANY * ring.len();
+    let mut met = 0;
+    for (i, b) in boxes.iter().enumerate() {
+        met += boxes[i + 1..].iter().take_while(|o| o.0 <= b.2).filter(|o| b.meets(o)).count();
+        if met > enough {
+            return MOST;
+        }
+    }
+    let mut n = 1;
+    while n * MANY * ring.len() < met {
+        n *= 2;
+    }
+    n
 }
 
 /// The ring round the line that [`swept`] begins with.

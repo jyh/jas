@@ -93,12 +93,50 @@ private func turnedBy(_ p: Pt, _ by: Double) -> Pt {
 /// What the tip covers on its way along `line`, each side of which begins where
 /// the one before it ends. A line of one side without length is a click.
 func sweptArea(_ line: [OutlineSide], _ tip: BrushTip) -> Outline {
+    // A place of the pointer in the middle of a straight stretch is no anchor.
+    Outline.evenOdd(covered(line, tip).rings.map(withoutIdle))
+}
+
+private func covered(_ line: [OutlineSide], _ tip: BrushTip) -> Outline {
     guard let round = wayRound(line, tip) else { return Outline.evenOdd([]) }
     let ring = Outline.nonZero([round])
-    if !ring.isInReach { return Outline.evenOdd([]) }
-    guard let area = withNet([[ring]], { $0.region({ $0[0] }, .all) }) else { return Outline.evenOdd([]) }
-    // A place of the pointer in the middle of a straight stretch is no anchor.
-    return Outline.evenOdd(area.outline.rings.map(withoutIdle))
+    if ring.isEmpty || !ring.isInReach { return Outline.evenOdd([]) }
+    let pieces = piecesOf(ring.rings[0])
+    return pieces > 1 && line.count > 1 ? inPieces(line, tip, pieces) : united([ring])
+}
+
+private func united(_ leaves: [Outline]) -> Outline {
+    withNet([leaves], { $0.region({ $0[0] }, .all) })?.outline ?? Outline.evenOdd([])
+}
+
+private func inPieces(_ line: [OutlineSide], _ tip: BrushTip, _ pieces: Int) -> Outline {
+    if pieces < 2 || line.count < 2 { return covered(line, tip) }
+    let half = line.count / 2
+    return united([inPieces(Array(line[..<half]), tip, pieces / 2), inPieces(Array(line[half...]), tip, pieces / 2)])
+}
+
+/// In how many pieces a stroke is done the quickest, by the ring round it. Who
+/// fills a place by going back and forth over it crosses the stroke thousands
+/// of times. What lies under paint in a piece is no longer there when the
+/// pieces are joined.
+private func piecesOf(_ ring: OutlineRing) -> Int {
+    /// How many others a side meets, all in all, before it is worth it. Its
+    /// neighbours and a stroke that crosses itself now and then are far below.
+    let many = 4
+    let most = 64
+    let boxes = ring.map(\.hull).sorted { $0.x0 < $1.x0 }
+    let enough = most * many * ring.count
+    var met = 0
+    for (i, b) in boxes.enumerated() {
+        for o in boxes[(i + 1)...] {
+            if o.x0 > b.x1 { break }
+            if b.meets(o) { met += 1 }
+        }
+        if met > enough { return most }
+    }
+    var n = 1
+    while n * many * ring.count < met { n *= 2 }
+    return n
 }
 
 /// The ring round the line that `sweptArea` begins with.

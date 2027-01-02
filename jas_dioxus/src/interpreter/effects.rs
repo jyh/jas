@@ -9866,8 +9866,11 @@ mod tests {
             // Ovals eight times as fine, for the beginning of the stroke.
             let (new, line) = stroke(&points[..points.len().min(12)]);
             let flat = new.corners(0.001);
-            // Side by side, so that an oval stands on each corner too.
-            let old = line.iter().map(|s| blob_brush_united_ovals(&flat_line(&[*s], 200), tip, 8)).collect();
+            // Piece by piece, so that an oval stands on each corner too, and in
+            // each hairpin, where a curve is slow.
+            let pieces = line.iter().flat_map(|s| (0..16).map(|i| s.part(i as f64 / 16.0, (i + 1) as f64 / 16.0)));
+            let steps = |s: &Side| 13.max((8.0 * s.hull().size()) as usize);
+            let old = pieces.map(|s| blob_brush_united_ovals(&flat_line(&[s], steps(&s)), tip, 8)).collect();
             let old = union_of_neighbours(old, boolean_union);
             let (lost, more) = (sticks_out(&old, &flat), sticks_out(&flat, &old));
             // Between two of them the outline is 0.002 of the radius deep, and a
@@ -9897,6 +9900,35 @@ mod tests {
                 let start = std::time::Instant::now();
                 let old = blob_brush_united_ovals(&flat_line(&line, 20), (10.0, 0.0, 100.0), 1);
                 println!("{long} pt {what}: {} sides, {} rings, {} anchors in {took:.0?}; ovals: {} rings, {} corners in {:.0?}",
+                    line.len(), new.rings.len(), new.sides().count(), old.len(), old.iter().map(Vec::len).sum::<usize>(), start.elapsed());
+            }
+        }
+    }
+
+    /// Filling a place by going back and forth over it: every way across it
+    /// crosses many others.
+    #[test]
+    #[ignore]
+    fn how_long_a_scribble_takes() {
+        // How many ways across, how wide, how far down in all, places on each.
+        for (ways, wide, high, on) in [(40, 200.0, 150.0, 10), (200, 50.0, 75.0, 1)] {
+            let mut points: Vec<(f64, f64)> = vec![];
+            for i in 0..ways {
+                let shake = |k: usize| ((i * 7919 + k * 104_729) % 1_000) as f64 / 1_000.0;
+                for k in 0..on {
+                    let t = (k as f64 + 0.3 * shake(k)) / on as f64;
+                    let x = if i % 2 == 0 { t } else { 1.0 - t };
+                    points.push((wide * x, high * (i as f64 + t) / ways as f64 + 10.0 * shake(k + 50)));
+                }
+            }
+            for (what, error) in [("painted", 5.0), ("erased", 0.0)] {
+                let line = blob_brush_line(&points, error);
+                let start = std::time::Instant::now();
+                let new = swept(&line, &Tip { rx: 5.0, ry: 5.0, turned: 0.0 });
+                let took = start.elapsed();
+                let start = std::time::Instant::now();
+                let old = blob_brush_united_ovals(&flat_line(&line, 20), (10.0, 0.0, 100.0), 1);
+                println!("{ways} ways across {wide} {what}: {} sides, {} rings, {} anchors in {took:.0?}; ovals: {} rings, {} corners in {:.0?}",
                     line.len(), new.rings.len(), new.sides().count(), old.len(), old.iter().map(Vec::len).sum::<usize>(), start.elapsed());
             }
         }
