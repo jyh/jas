@@ -2962,6 +2962,19 @@ pub unsafe extern "C" fn jas_document_path(e: *mut JasEngine) -> JasBytes {
     engine.front_path().map_or_else(JasBytes::empty, JasBytes::from_string)
 }
 
+/// The name of the document in front, as its tab shows it (`Untitled-1` for one
+/// with no file): what Save As suggests.
+///
+/// **BL4**: copy the span, then release with [`jas_free`].
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_document_name(e: *mut JasEngine) -> JasBytes {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
+    JasBytes::from_string(engine.with_model(|m| m.filename.clone()))
+}
+
 /// The shell wrote the document in front to `path`: that is its file from now
 /// on, its tab shows the name, and it counts as saved
 /// ([`jas_document_mark_saved`]). 1 when told, 0 for an empty or unreadable
@@ -3002,36 +3015,6 @@ pub unsafe extern "C" fn jas_document_show_modified(e: *mut JasEngine) -> u8 {
 pub unsafe extern "C" fn jas_document_is_open(e: *mut JasEngine) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
     u8::from(engine.document_is_open())
-}
-
-/// **The shell names the document it opened or saved** (flask §256): the
-/// model's `filename`, which the canvas tab shows (`workspace.open_documents`,
-/// owner note 4b). [`crate::ffi_paint::jas_load_svg`] takes bytes only and the
-/// engine names a replaced document with its next untitled name, so without
-/// this an opened file's tab read `Untitled-N`. Pass the name to show (a file
-/// name, not a path). Naming is not an edit.
-///
-/// ⛔ BYTES, NOT A STRING (BL5), as `jas_load_svg`: the default P/Invoke
-/// `CharSet` is `Ansi`, which would mangle a non-ASCII name. 1 when named; 0
-/// when refused (a null pointer, bytes that are not UTF-8, or an empty name),
-/// changing nothing; 255 for a null engine.
-///
-/// # Safety
-/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
-/// `name` must be NULL or point to `len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jas_document_set_filename(e: *mut JasEngine, name: *const u8, len: usize) -> u8 {
-    let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
-    if name.is_null() {
-        return 0;
-    }
-    let bytes = unsafe { core::slice::from_raw_parts(name, len) };
-    let Ok(text) = core::str::from_utf8(bytes) else { return 0 };
-    if text.is_empty() {
-        return 0;
-    }
-    engine.with_model_mut(|m| m.filename = text.to_string());
-    1
 }
 
 /// **One panel's menu, for a shell to draw** (the owner's note 3, 2026-10-12:
@@ -9199,9 +9182,7 @@ mod tests {
             // `open_document_setup`, `open_print_dialog`, `save_appearance_as`
             // and `save_workspace_as` left this list.
             // Effects no engine runs yet: the pane layout. `new_document` left
-            // this list on 2026-11-27: the one-document engine runs it after the
-            // last tab closes and refuses it by name (`OneDocument`) while one
-            // is open (`file_new_after_the_last_tab_closes_opens_a_fresh_untitled_document`).
+            // this list on 2026-11-27: it opens a document in a tab of its own.
             "reset_workspace -> UnknownEffect:reset_layout",
             "revert_workspace -> UnknownEffect:revert_layout",
             "tile_panes -> UnknownEffect:tile",
@@ -9402,11 +9383,10 @@ mod tests {
     }
 
     /// flask STATUS 1030 / jas 1031: FILE > NEW AFTER THE LAST TAB CLOSES. The
-    /// engine is the Windows shell's document host and holds exactly ONE
-    /// document, so `new_document` is the engine's to run, as `revert` is: with
-    /// no document open (the last tab closed) it opens a fresh, untitled,
-    /// unmodified document whose tab the bar draws again; with one open it is
-    /// refused by name (`OneDocument`), never half run. Until this the engine
+    /// engine is the Windows shell's document host, so `new_document` is the
+    /// engine's to run, as `revert` is: with no document open (the last tab
+    /// closed) it opens a fresh, untitled, unmodified document whose tab the bar
+    /// draws again. Until this the engine
     /// refused it as `UnknownEffect:create_child`, so after the last tab
     /// closed a person on Windows could make no document at all.
     #[test]
@@ -9521,28 +9501,33 @@ mod tests {
         }).collect()
     }
 
-    /// A SHELL NAMES THE DOCUMENT IT OPENED (flask §256): `jas_load_svg` takes
-    /// bytes only, so on Windows an opened file's tab read `Untitled-N`. The
-    /// name arrives as UTF-8 BYTES (BL5), is the model's `filename`, and is
-    /// what the canvas tab shows. Naming is not an edit. A null pointer,
-    /// non-UTF-8 bytes or an empty name are refused (0) and change nothing.
+    /// THE SHELL SAVED THE DOCUMENT TO A FILE: the path arrives as UTF-8 BYTES
+    /// (BL5), its last part is the name the tab shows and Save As suggests, and
+    /// the document counts as saved. Refused (0), and nothing changed: a null
+    /// pointer, bytes that are not UTF-8, an empty path.
     #[test]
-    fn a_shell_names_the_document_and_the_tab_shows_the_name() {
+    fn a_shell_names_the_file_and_the_tab_shows_its_name() {
         let _counters = crate::ffi_instr::test_lock::lock();
-        let set = |e, b: &[u8]| unsafe { jas_document_set_filename(e, b.as_ptr(), b.len()) };
-        assert_eq!(unsafe { jas_document_set_filename(std::ptr::null_mut(), b"x".as_ptr(), 1) }, 255);
+        let set = |e, b: &[u8]| unsafe { jas_document_saved_to(e, b.as_ptr(), b.len()) };
+        let name_of = |e| {
+            let b = unsafe { jas_document_name(e) };
+            let s = String::from_utf8(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }.to_vec()).unwrap();
+            unsafe { jas_free(b) };
+            s
+        };
+        assert_eq!(unsafe { jas_document_saved_to(std::ptr::null_mut(), b"x".as_ptr(), 1) }, 255);
         let e = jas_engine_new();
-        let before = unsafe { &*e }.model.borrow().filename.clone();
-        // Refusals, each leaving the name as it was.
-        assert_eq!(unsafe { jas_document_set_filename(e, std::ptr::null(), 3) }, 0, "null pointer");
+        let before = name_of(e);
+        assert!(before.starts_with("Untitled-"), "{before}");
+        assert_eq!(unsafe { jas_document_saved_to(e, std::ptr::null(), 3) }, 0, "null pointer");
         assert_eq!(set(e, &[0x66, 0xff, 0x2e]), 0, "not UTF-8");
         assert_eq!(set(e, b""), 0, "empty");
-        assert_eq!(unsafe { &*e }.model.borrow().filename, before, "a refusal changes nothing");
-        // The name, with a non-ASCII character to prove it is not read as ANSI.
+        assert_eq!(name_of(e), before, "a refusal changes nothing");
+        // A non-ASCII character proves it is not read as ANSI.
         let name = "tab_r\u{e9}ct.svg";
-        assert_eq!(set(e, name.as_bytes()), 1);
-        assert_eq!(unsafe { &*e }.model.borrow().filename, name);
-        assert_eq!(unsafe { jas_document_modified(e) }, 0, "naming is not an edit");
+        assert_eq!(set(e, format!("C:\\work\\{name}").as_bytes()), 1);
+        assert_eq!(name_of(e), name);
+        assert_eq!(unsafe { jas_document_modified(e) }, 0);
         let tabs = canvas_tabs(e);
         assert_eq!(tabs.len(), 1);
         assert!(tabs[0].1.iter().any(|k| k["type"] == "text" && k["values"]["content"] == serde_json::json!(name)),
@@ -9552,7 +9537,7 @@ mod tests {
 
     /// OWNER NOTE 4b: THE CANVAS TAB BAR IS DRAWN FROM THE OPEN DOCUMENTS.
     /// `canvas_tab_bar` is a `foreach` over `workspace.open_documents`, and
-    /// the engine holds exactly one document, so the plan a shell draws has
+    /// a fresh engine holds one document, so the plan a shell draws has
     /// ONE tab: shown, the front one, labelled with the model's own name (its
     /// filename, or its untitled name), with its close button. Before #4b the
     /// tab came from a `create_child` no port ran, so Windows drew no tab.
@@ -13623,7 +13608,14 @@ mod tests {
         let e = jas_engine_new();
         let store = unsafe { &*e }.store.borrow();
         let diffs: Vec<String> = expected.iter()
-            .filter(|(k, v)| store.get(k) != *v)
+            // The spec starts with no document; this engine starts with one
+            // untitled one, which its tabs' two keys must say.
+            .map(|(k, v)| (k, match k.as_str() {
+                "tab_count" => serde_json::json!(1),
+                "active_tab" => serde_json::json!(0),
+                _ => v.clone(),
+            }))
+            .filter(|(k, v)| store.get(k) != v)
             .map(|(k, v)| format!("{k}: spec {v} vs engine {}", store.get(k)))
             .collect();
         drop(store);

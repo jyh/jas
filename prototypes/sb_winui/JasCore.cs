@@ -421,14 +421,6 @@ internal static unsafe class JasCore
     internal static extern byte jas_document_modified(IntPtr engine);
 
     /// <summary>
-    /// The shell wrote the document to disk: the model records that as the
-    /// saved state (`Model::mark_saved`), so <see cref="jas_document_modified"/>
-    /// measures from the save. Call it only after the write succeeded.
-    /// </summary>
-    [DllImport(Lib)]
-    internal static extern byte jas_document_mark_saved(IntPtr engine);
-
-    /// <summary>
     /// Escape, or a dialog's close box: the engine closes the dialog open in
     /// its store, as `dismiss_dialog` does (a preview snapshot no OK cleared is
     /// restored). 1 when one was closed, 0 when none was open, 255 for a null
@@ -473,14 +465,45 @@ internal static unsafe class JasCore
     internal static extern JasBytes jas_dialog_plan(IntPtr engine, long availW, long availH);
 
     /// <summary>
-    /// Close the engine's one document (`jas_document_close`, flask §272 fork
-    /// (a)): the answer to a reply that names <c>"remove_tab": 0</c>. The tab
-    /// bar then draws no tab and every scope reads <c>tab_count</c> 0 and
-    /// <c>active_tab</c> -1. A load (<see cref="jas_load_svg"/>) opens a
-    /// document again. 1 closed; 0 none was open; 255 no engine.
+    /// Close the document at tab <paramref name="index"/> without asking
+    /// (`jas_document_close`): the answer to a reply that names
+    /// <c>"remove_tab"</c>. The one to its left comes to the front; after the
+    /// last one no document is open. 1 closed; 0 none at that index; 255 no engine.
     /// </summary>
     [DllImport(Lib)]
-    internal static extern byte jas_document_close(IntPtr engine);
+    internal static extern byte jas_document_close(IntPtr engine, nuint index);
+
+    /// <summary>
+    /// Open a file in a tab of its own, in front (`jas_document_open`): UTF-8
+    /// bytes of its text and of its path. 1 opened; 2 that file was open already
+    /// and its tab came forward; 0 refused, nothing changed; 255 no engine.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern byte jas_document_open(IntPtr engine, byte[] svg, nuint svgLen, byte[] path, nuint pathLen);
+
+    /// <summary>The file of the document in front, empty when it has none yet.
+    /// Copy the span, then release it with <c>jas_free</c>.</summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_document_path(IntPtr engine);
+
+    /// <summary>The name its tab shows. Copy the span, then release it with <c>jas_free</c>.</summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_document_name(IntPtr engine);
+
+    /// <summary>
+    /// The shell wrote the document in front to <paramref name="path"/> (UTF-8):
+    /// its file and its name from now on, and it counts as saved. 1 told; 0
+    /// refused; 255 no engine.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern byte jas_document_saved_to(IntPtr engine, byte[] path, nuint len);
+
+    /// <summary>
+    /// Save All's walk: bring the next document with unsaved changes to the
+    /// front. 1 when one is there to save; 0 when none is left; 255 no engine.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern byte jas_document_show_modified(IntPtr engine);
 
     /// <summary>
     /// A widget of the OPEN dialog, acted on (`jas_dialog_event`): the
@@ -508,15 +531,6 @@ internal static unsafe class JasCore
     /// </summary>
     [DllImport(Lib)]
     internal static extern JasBytes jas_engine_load_user_libraries(IntPtr engine, byte[] root, nuint rootLen);
-
-    /// <summary>
-    /// The shell names the document it opened or saved (#406): the model's
-    /// <c>filename</c>, which the canvas tab shows. ⛔ UTF-8 BYTES, NOT A
-    /// STRING (BL5), as <see cref="jas_load_svg"/>. 1 named; 0 refused (null,
-    /// not UTF-8, empty) and unchanged; 255 no engine. Naming is not an edit.
-    /// </summary>
-    [DllImport(Lib)]
-    internal static extern byte jas_document_set_filename(IntPtr engine, byte[] name, nuint len);
 
     /// <summary>
     /// The session's document as SVG -- the artefact a person SAVES.

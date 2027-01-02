@@ -1231,11 +1231,6 @@ static class Program
             (ActWire.RemoveTab("""{"remove_tab":-1}""")?.ToString() ?? "(null)") + "|"
             + (ActWire.RemoveTab("""{"remove_tab":"0"}""")?.ToString() ?? "(null)"));
         Eq("remove_tab: unreadable bytes name none", "(null)", ActWire.RemoveTab("{")?.ToString() ?? "(null)");
-        // jas §274: this shell holds ONE document (tab 0). A named tab 0 closes it
-        // (`jas_document_close`); any other index names a tab this shell does
-        // not have, refused by name, never mapped onto tab 0.
-        Eq("remove_tab: tab 0 closes the one document", "close", ActWire.Removal(0));
-        Eq("remove_tab: another index is no tab this shell holds", "no-such-tab", ActWire.Removal(1));
         Eq("close: 1 closed the document", "closed", ActWire.CloseReading(1));
         Eq("close: 0 found none open", "none-open", ActWire.CloseReading(0));
         Eq("close: 255 had no engine", "no-engine", ActWire.CloseReading(255));
@@ -2669,13 +2664,12 @@ static class Program
             ActWire.SaveAllThenClose("").ToString() + "|" + ActWire.SaveAllThenClose("{").ToString());
         Eq("save_all_then_close: close_window alone is not a save", "False",
             ActWire.SaveAllThenClose("""{"close_window":true,"save_all_then_close":null}""").ToString());
-        // What Save All does with this shell's ONE document.
-        Eq("save all: no document open closes at once", "close", ActWire.SaveAllStep(documentOpen: false, modified: true));
-        Eq("save all: an unmodified document closes at once", "close", ActWire.SaveAllStep(documentOpen: true, modified: false));
-        Eq("save all: a modified document is saved first", "save", ActWire.SaveAllStep(documentOpen: true, modified: true));
-        // After the save: close only if it wrote the file.
-        Eq("save all: a written save closes", "close", ActWire.AfterSaveAll(saved: true));
-        Eq("save all: a failed save keeps the window", "keep", ActWire.AfterSaveAll(saved: false));
+        // Save All's walk over the documents with unsaved changes, and Save at
+        // the closing of one tab.
+        Eq("save all: a document to save, none left, no answer", "save|close|keep",
+            $"{ActWire.SaveAllStep(1)}|{ActWire.SaveAllStep(0)}|{ActWire.SaveAllStep(255)}");
+        Eq("save_then_close_tab: only a named true", "True|False|False",
+            $"{ActWire.SaveThenCloseTab("""{"save_then_close_tab":true}""")}|{ActWire.SaveThenCloseTab("""{"save_all_then_close":true}""")}|{ActWire.SaveThenCloseTab("")}");
         Eq("close: any other byte is no answer, never a guess", "unknown(7)", ActWire.CloseReading(7));
         Eq("clickable: an icon_button with an id", "True",
             PanelWire.Clickable("icon_button", "tb_rect", null).ToString());
@@ -3355,17 +3349,6 @@ static class Program
         Eq("canvas tabs: a plan without the surface names no top", "(null)|(null)",
             Show(PanelWire.SurfaceTop(canvasPlan, "no_such")?.ToString()) + "|" + Show(PanelWire.SurfaceTop("{", "drawing_surface")?.ToString()));
         Eq("color_bar picture: bytes that are not a BMP are refused", "(null)|(null)", Hex(PanelWire.PictureBytes("data:image/bmp;base64,iVBORw==")) + "|" + Hex(PanelWire.PictureBytes("data:image/bmp;base64,")));
-
-        // §257 (#406): the tab names the document by its FILE NAME, sent as
-        // UTF-8 bytes (BL5); a path with no file name sends nothing.
-        static string Utf8(byte[]? b) => b is null ? "(null)" : System.Text.Encoding.UTF8.GetString(b);
-        Eq("document name: the file name of the path, not the path", "tab_rect.svg", Utf8(PanelWire.DocumentNameBytes(@"C:\work\docs\tab_rect.svg")));
-        Eq("document name: a non-ASCII name is UTF-8, never ANSI", "74616272C3A963742E737667", Hex(PanelWire.DocumentNameBytes(@"C:\d\tabr" + "\u00e9" + "ct.svg")));
-        Eq("document name: no path, an empty path, or a directory sends nothing", "(null)|(null)|(null)", Utf8(PanelWire.DocumentNameBytes(null)) + "|" + Utf8(PanelWire.DocumentNameBytes("")) + "|" + Utf8(PanelWire.DocumentNameBytes(@"C:\d\")));
-        Eq("document name: a save to the opened path is not a new path", "False", PanelWire.IsNewDocumentPath(@"C:\d\a.svg", @"C:\d\a.svg").ToString());
-        Eq("document name: Windows paths compare without case", "False", PanelWire.IsNewDocumentPath(@"C:\D\A.svg", @"c:\d\a.SVG").ToString());
-        Eq("document name: a save to another path is new", "True", PanelWire.IsNewDocumentPath(@"C:\d\a.svg", @"C:\d\b.svg").ToString());
-        Eq("document name: the first save of an untitled document is new", "True", PanelWire.IsNewDocumentPath(null, @"C:\d\b.svg").ToString());
 
         // #397: the dirty flag is the MODEL's answer (`jas_document_modified`),
         // never a reply's `doc_changed` (a selection repaints and is not an edit).
