@@ -14,6 +14,8 @@ pub(crate) const NAME_FIELD_ID: &str = "jas-artboard-name-field";
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct NameField {
     pub(crate) id: String,
+    /// The tab it stands in: two drawings may hold artboards of one id.
+    pub(crate) tab: usize,
     pub(crate) name: String,
     pub(crate) place: NameFieldPlace,
 }
@@ -25,7 +27,7 @@ pub(crate) fn name_field(st: &AppState) -> Option<NameField> {
     let model = &st.tab()?.model;
     let (i, ab) = model.document().artboards.iter().enumerate().find(|(_, a)| a.id == id)?;
     let place = name_field_place(i, ab, model.zoom_level, model.view_offset_x, model.view_offset_y);
-    Some(NameField { name: ab.name.clone(), place, id })
+    Some(NameField { name: ab.name.clone(), place, id, tab: st.active_tab })
 }
 
 /// The field is left: `text` becomes the name, or with none given all stays.
@@ -46,7 +48,7 @@ pub(crate) fn name_field_view(f: NameField, run: impl Fn(Box<dyn FnOnce(&mut App
     let (id_key, id_blur) = (f.id.clone(), f.id.clone());
     rsx! {
         input {
-            key: "{f.id}",
+            key: "{f.tab} {f.id}",
             id: NAME_FIELD_ID,
             r#type: "text",
             "aria-label": "Artboard name",

@@ -1433,6 +1433,9 @@
           ],
           "artboards_count": 2,
           "deletable_empty_artboard_ids": []
+        },
+        "state": {
+          "artboard_move_artwork": false
         }
       }
     },

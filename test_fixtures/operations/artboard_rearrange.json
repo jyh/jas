@@ -247,6 +247,14 @@
             "direction": "up",
             "spacing": 20,
             "expected_error": "BadParamType"
+          },
+          {
+            "op": "rearrange_artboards",
+            "layout": "grid_by_row",
+            "columns": 2,
+            "direction": 5,
+            "spacing": 20,
+            "expected_error": "BadParamType"
           }
         ]
       }

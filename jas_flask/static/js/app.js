@@ -540,15 +540,17 @@
       var absVal = resolve(fnMatch[2].trim(), ctx);
       return typeof absVal === "number" ? Math.abs(absVal) : null;
     }
+    // An argument: a written number, or what the expression gives.
+    var argument = function (a) { return /^\s*-?\d+(\.\d+)?\s*$/.test(a) ? Number(a) : resolve(a.trim(), ctx); };
     if (fnMatch && (fnMatch[1] === "floor" || fnMatch[1] === "sqrt")) {
-      var oneVal = resolve(fnMatch[2].trim(), ctx);
+      var oneVal = argument(fnMatch[2]);
       if (typeof oneVal !== "number" || (fnMatch[1] === "sqrt" && oneVal < 0)) return null;
       return fnMatch[1] === "floor" ? Math.floor(oneVal) : Math.sqrt(oneVal);
     }
     // `max` passes over what is no number, as the reference does.
     if (fnMatch && fnMatch[1] === "max") {
       var maxVals = _splitTopLevel(fnMatch[2], ",")
-        .map(function (a) { return /^\s*-?\d+(\.\d+)?\s*$/.test(a) ? Number(a) : resolve(a.trim(), ctx); })
+        .map(argument)
         .filter(function (v) { return typeof v === "number"; });
       return maxVals.length ? Math.max.apply(null, maxVals) : null;
     }

@@ -152,7 +152,7 @@ VERB_TABLE = {
     },
     "doc.convert_to_artboards": {
         # One create_artboard and one delete_at for each element converted.
-        "journals": "param-gated", "op": "create_artboard",
+        "journals": "always", "op": "create_artboard",
         "evidence": ["artboard_effects.rs `fn convert`", "op_apply.rs `\"create_artboard\" =>`", "op_apply.rs `\"delete_at\" =>`"],
     },
     "doc.delete_at": {

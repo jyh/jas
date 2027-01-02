@@ -278,7 +278,7 @@ describe("Color menu: Invert and Complement (row 782)", () => {
 
   it("floor, sqrt and max of numbers, and null where the reference gives null", () => {
     const p = page({}, {}), f = (e, d) => p.evalExpr(e, { bindings: { d, e: 7 } });
-    assert.deepEqual([f("floor(d)", 2.9), f("floor(d)", -2.1), f("sqrt(d)", 9), f("max(d, e)", 9), f("max(1, floor(d))", 0.5), f("max(1, floor(d))", 3.5)], [2, -3, 3, 9, 1, 3]);
+    assert.deepEqual([f("floor(d)", 2.9), f("floor(d)", -2.1), f("sqrt(d)", 9), f("max(d, e)", 9), f("max(1, floor(d))", 0.5), f("max(1, floor(d))", 3.5), f("floor(2.5)"), f("sqrt(16)")], [2, -3, 3, 9, 1, 3, 2, 4]);
     assert.deepEqual([f("floor(d)", "x"), f("sqrt(d)", -1), f("max(d, d)", "x")], [null, null, null]);
     assert.equal(f("max(d, e)", "x"), 7);
   });

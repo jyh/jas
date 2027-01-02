@@ -66,7 +66,7 @@ def rearranged(artboards, layout: str, columns: int, rtl: bool, spacing: float):
     """Where the artboards come to stand when they are rearranged, each one's top
     left corner, in the order of the list (ARTBOARDS_PRINT.md, *Rearranging all
     artboards*). ``None`` for a layout that is none. Mirrors Rust ``rearranged``."""
-    n = max(len(artboards), 1)
+    n, columns = max(len(artboards), 1), max(columns, 1)
     rows = (n - 1) // columns + 1
     cell = {"grid_by_row": lambda i: (i % columns, i // columns), "grid_by_column": lambda i: (i // rows, i % rows),
             "row": lambda i: (i, 0), "column": lambda i: (0, i)}.get(layout)

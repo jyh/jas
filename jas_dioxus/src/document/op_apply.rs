@@ -4088,7 +4088,7 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             let Some(columns) = op.get("columns").and_then(|v| v.as_f64()).filter(|c| *c >= 1.0 && c.fract() == 0.0)
                 else { return Err(req_err(op, "columns")) };
             let Some(spacing) = op.get("spacing").and_then(|v| v.as_f64()).filter(|s| *s >= 0.0) else { return Err(req_err(op, "spacing")) };
-            let rtl = match str_field(op, "direction") { None | Some("ltr") => false, Some("rtl") => true, _ => return Err(req_err(op, "direction")) };
+            let rtl = match op.get("direction").map(|v| v.as_str()) { None | Some(Some("ltr")) => false, Some(Some("rtl")) => true, _ => return Err(req_err(op, "direction")) };
             let artwork = op.get("artwork").and_then(|v| v.as_bool()).unwrap_or(true);
             let old = model.document();
             let Some(places) = crate::document::artboard::rearranged(&old.artboards, layout, columns as usize, rtl, spacing) else {

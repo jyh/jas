@@ -22,11 +22,14 @@ func leaveArtboardNameField(_ model: Model, id: String, text: String?) {
 
 final class ArtboardNameField: NSTextField, NSTextFieldDelegate {
     let artboardId: String
+    /// The drawing it stands in: two drawings may hold artboards of one id.
+    private(set) weak var model: Model?
     /// Called once, when the field is left: its text, or nil after Escape.
     private var onLeave: ((String?) -> Void)?
 
-    init(id: String, name: String, onLeave: @escaping (String?) -> Void) {
+    init(model: Model, id: String, name: String, onLeave: @escaping (String?) -> Void) {
         artboardId = id
+        self.model = model
         self.onLeave = onLeave
         super.init(frame: .zero)
         stringValue = name
@@ -68,7 +71,13 @@ final class ArtboardNameField: NSTextField, NSTextFieldDelegate {
 extension CanvasNSView {
     /// Show, move or take away the field as the model says.
     func syncArtboardNameField() {
-        let here = subviews.compactMap { $0 as? ArtboardNameField }.first
+        var here = subviews.compactMap { $0 as? ArtboardNameField }.first
+        // Another drawing came into the view: its name is taken, as by a click elsewhere.
+        if let old = here, old.model !== controller?.model {
+            old.leave(old.stringValue)
+            old.removeFromSuperview()
+            here = nil
+        }
         guard let model = controller?.model, let (i, ab) = artboardRenamedOnCanvas(model) else {
             if let here {
                 let hadKeys = here.currentEditor() != nil
@@ -81,7 +90,7 @@ extension CanvasNSView {
                                            offsetX: model.viewOffsetX, offsetY: model.viewOffsetY)
         if let here, here.artboardId == ab.id { return here.lie(at: place) }
         here?.removeFromSuperview()
-        let field = ArtboardNameField(id: ab.id, name: ab.name) { [weak self] text in
+        let field = ArtboardNameField(model: model, id: ab.id, name: ab.name) { [weak self] text in
             leaveArtboardNameField(model, id: ab.id, text: text)
             self?.syncArtboardNameField()
         }

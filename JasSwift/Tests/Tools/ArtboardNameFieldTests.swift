@@ -107,9 +107,36 @@ private func field(_ v: CanvasNSView) -> ArtboardNameField? { v.subviews.compact
     #expect(ids.count == 4)
     #expect(selected() == Array(ids[1...]))
     #expect(m.stateStore.getPanel(panel, "panel_selection_anchor") as? String == ids[1])
+    #expect(m.stateStore.getPanel(panel, "rearrange_dirty") as? Bool == true, "the list has changed")
     m.undo()
     #expect(m.document.artboards.count == 1)
     #expect(!m.canUndo, "one step")
+}
+
+/// A layer inside a layer is passed over like any other, and hides nothing that
+/// is selected inside it. Rust's `a_layer_in_a_layer_is_no_artboard`.
+@Test func aLayerInALayerIsNoArtboard() {
+    let rect = Element.rect(Rect(x: 10, y: 20, width: 30, height: 40))
+    let inner = Element.layer(Layer(name: "In", children: [rect]))
+    let doc = Document(layers: [Layer(name: "Out", children: [rect, inner])],
+                       selection: [.all([0, 1]), .all([0, 1, 0])])
+    #expect(convertibleToArtboards(doc).map(\.path) == [[0, 1, 0]])
+}
+
+@MainActor @Test func aFieldOfAnotherDrawingIsLeftAndItsOwnComes() throws {
+    let (m, id) = try oneArtboard()
+    let (n, _) = try oneArtboard()
+    let v = canvas(m)
+    m.stateStore.setPanel(panel, "renaming_on_canvas", id)
+    n.stateStore.setPanel(panel, "renaming_on_canvas", id)
+    v.syncArtboardNameField()
+    try #require(field(v)).stringValue = "Mine"
+    v.controller = Controller(model: n)
+    v.syncArtboardNameField()
+    #expect(m.document.artboards[0].name == "Mine")
+    #expect(field(v)?.stringValue == "Artboard 1")
+    try #require(field(v)).leave("Yours")
+    #expect(n.document.artboards[0].name == "Yours" && m.document.artboards[0].name == "Mine")
 }
 
 @Test func theArtboardsMenuSwitchesTheArtworkOfTheTool() throws {

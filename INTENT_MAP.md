@@ -38,9 +38,9 @@ verb list is in `intent_map.json` under
 | class | actions |
 |---|---|
 | `doc-direct` | 5 |
-| `journaling` | 78 |
+| `journaling` | 79 |
 | `native-intercept` | 1 |
-| `preview` | 6 |
+| `preview` | 5 |
 | `tool-lifecycle` | 1 |
 | `ui-state` | 190 |
 | `view` | 7 |
@@ -49,7 +49,7 @@ verb list is in `intent_map.json` under
 (The bundle's `actions` map has 287 entries; `native-intercept` entries
 come additively from `native_intercepts`.)
 
-## Journaling actions (78)
+## Journaling actions (79)
 
 | action | doc.* verbs reached |
 |---|---|
@@ -60,6 +60,7 @@ come additively from `native_intercepts`.)
 | `complement_active_color` | `doc.op` |
 | `confirm_artboard_rename` | `doc.set_artboard_field` |
 | `confirm_rename` | `doc.op` |
+| `convert_to_artboards` | `doc.convert_to_artboards` |
 | `cut` | `doc.op` -> dispatches `copy`, `delete_selection` |
 | `cycle_element_visibility` | `doc.op` |
 | `delete_artboard_from_dialog` | `doc.delete_artboard_by_id` |
@@ -132,11 +133,10 @@ come additively from `native_intercepts`.)
 | `unlink_opacity_mask` | `doc.op` |
 | `unlock_all` | `doc.op` |
 
-## Preview actions (6)
+## Preview actions (5)
 
 | action | doc.* verbs reached |
 |---|---|
-| `convert_to_artboards` | `doc.convert_to_artboards` (`doc.convert_to_artboards` journal:absent/false) |
 | `paragraph_hyphenation_preview` | `doc.paragraph_dialog.preview`, `doc.preview.restore` |
 | `paragraph_justification_preview` | `doc.paragraph_dialog.preview`, `doc.preview.restore` |
 | `rotate_options_preview` | `doc.preview.restore`, `doc.rotate.apply` (`doc.rotate.apply` journal:absent/false) |
@@ -237,6 +237,7 @@ none carries a line number, so a moved arm needs no regeneration.
 | doc.* verb | journals | op | reachable from actions | evidence |
 |---|---|---|---|---|
 | `doc.apply_concept_operation` | always | `apply_concept_operation` | yes | effects.rs `"doc.apply_concept_operation" =>`; op_apply.rs `"apply_concept_operation" =>` |
+| `doc.convert_to_artboards` | always | `create_artboard` | yes | artboard_effects.rs `fn convert`; op_apply.rs `"create_artboard" =>`; op_apply.rs `"delete_at" =>` |
 | `doc.copy_selection` | always | `copy_selection` | no (tool YAML only) | effects.rs `"doc.copy_selection" =>`; op_apply.rs `"copy_selection" =>` |
 | `doc.create_artboard` | always | `create_artboard` | yes | artboard_effects.rs `"doc.create_artboard" =>`; op_apply.rs `"create_artboard" =>` |
 | `doc.delete_artboard_by_id` | always | `delete_artboard_by_id` | yes | artboard_effects.rs `"doc.delete_artboard_by_id" =>`; op_apply.rs `"delete_artboard_by_id" =>` |
@@ -278,7 +279,6 @@ none carries a line number, so a moved arm needs no regeneration.
 | `doc.unpack_group_at` | always | `unpack_group_at` | yes | layer_doc_effects.rs `"doc.unpack_group_at" =>`; op_apply.rs `"unpack_group_at" =>` |
 | `doc.wrap_in_group` | always | `wrap_in_group` | yes | layer_doc_effects.rs `"doc.wrap_in_layer" \| "doc.wrap_in_group" =>`; op_apply.rs `"wrap_in_group" =>` |
 | `doc.wrap_in_layer` | always | `wrap_in_layer` | yes | layer_doc_effects.rs `"doc.wrap_in_layer" \| "doc.wrap_in_group" =>`; op_apply.rs `"wrap_in_layer" =>` |
-| `doc.convert_to_artboards` | param-gated | `create_artboard` | yes | artboard_effects.rs `fn convert`; op_apply.rs `"create_artboard" =>`; op_apply.rs `"delete_at" =>` |
 | `doc.rotate.apply` | param-gated | `rotate_transform` | yes | effects.rs `"doc.rotate.apply" =>`; op_apply.rs `"rotate_transform" =>` |
 | `doc.scale.apply` | param-gated | `scale_transform` | yes | effects.rs `"doc.scale.apply" =>`; op_apply.rs `"scale_transform" =>` |
 | `doc.shear.apply` | param-gated | `shear_transform` | yes | effects.rs `"doc.shear.apply" =>`; op_apply.rs `"shear_transform" =>` |

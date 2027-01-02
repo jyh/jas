@@ -17546,12 +17546,14 @@ mod tests {
         st.panel_selections_mut().unwrap().artboards = vec![first.clone()];
         dispatch(&mut st, "convert_to_artboards", Default::default());
         assert_eq!(st.artboards_panel_selection(), vec![first.clone()], "nothing was selected on the canvas");
+        assert!(!st.artboards_rearrange_dirty);
         dispatch(&mut st, "select_all", Default::default());
         dispatch(&mut st, "convert_to_artboards", Default::default());
         let ids: Vec<String> = st.tabs[0].model.document().artboards.iter().map(|a| a.id.clone()).collect();
         assert_eq!(ids.len(), 4);
         assert_eq!(st.artboards_panel_selection(), ids[1..].to_vec());
         assert_eq!(st.artboards_panel_anchor(), Some(ids[1].clone()));
+        assert!(st.artboards_rearrange_dirty, "the list has changed");
         st.tabs[0].model.undo();
         assert_eq!(st.tabs[0].model.document().artboards.len(), 1);
         assert!(!st.tabs[0].model.can_undo(), "one step");

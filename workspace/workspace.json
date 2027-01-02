@@ -5444,6 +5444,13 @@
             "key": "artboards_panel_selection",
             "value": "if all(active_document.artboards, fun ab -> mem(ab.id, were)) then active_document.artboards_panel_selection_ids else map(filter(active_document.artboards, fun ab -> not mem(ab.id, were)), fun ab -> ab.id)"
           }
+        },
+        {
+          "set_panel_state": {
+            "panel": "artboards",
+            "key": "rearrange_dirty",
+            "value": "if all(active_document.artboards, fun ab -> mem(ab.id, were)) then panel.rearrange_dirty else true"
+          }
         }
       ]
     },
@@ -13621,7 +13628,7 @@
         {
           "label": "Move Artwork with Artboard",
           "action": "toggle_artboard_move_artwork",
-          "checked_when": "state.artboard_move_artwork",
+          "checked_when": "state.artboard_move_artwork != false",
           "description": "Whether the Artboard tool takes along what lies on an artboard it moves or copies"
         },
         "separator",

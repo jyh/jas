@@ -135,8 +135,9 @@ fn with_moved(doc: &Document, path: &mut Vec<usize>, elem: &Rc<Element>,
 /// other selected one. Passed over are layers, what is locked, itself or by what
 /// it stands in, and what has no width or no height.
 pub fn convertible(doc: &Document) -> Vec<(Vec<usize>, Rect)> {
-    let all: BTreeSet<Vec<usize>> = doc.selection.iter().map(|s| doc.deletion_target(&s.path)).collect();
-    all.iter().filter(|p| p.len() > 1 && !(1..p.len()).any(|n| n > 1 && all.contains(&p[..n])))
+    let layer = |p: &Vec<usize>| matches!(doc.get_element(p), None | Some(Element::Layer(_)));
+    let all: BTreeSet<Vec<usize>> = doc.selection.iter().map(|s| doc.deletion_target(&s.path)).filter(|p| !layer(p)).collect();
+    all.iter().filter(|p| !(1..p.len()).any(|n| all.contains(&p[..n])))
         .filter_map(|p| {
             if (1..=p.len()).any(|n| doc.get_element(&p[..n].to_vec()).is_some_and(|e| e.common().locked)) { return None; }
             let b = box_on_page(doc, p, doc.get_element(p)?);
@@ -199,4 +200,23 @@ pub fn layers_with_copies(doc: &Document, paths: &BTreeSet<Vec<usize>>, dx: f64,
         }
         other => other.clone(),
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::document::ElementSelection;
+
+    /// A layer inside a layer is passed over like any other, and hides nothing
+    /// that is selected inside it. The Mac's `aLayerInALayerIsNoArtboard`.
+    #[test]
+    fn a_layer_in_a_layer_is_no_artboard() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 99 99">
+            <g inkscape:groupmode="layer" inkscape:label="Out"><rect x="1" y="2" width="3" height="4"/>
+            <g inkscape:groupmode="layer" inkscape:label="In"><rect x="10" y="20" width="30" height="40"/></g></g></svg>"#;
+        let mut doc = crate::geometry::svg::svg_to_document(svg);
+        assert!(matches!(doc.get_element(&vec![0, 1]), Some(Element::Layer(_))), "the control: a layer in a layer");
+        doc.selection = vec![ElementSelection::all(vec![0, 1]), ElementSelection::all(vec![0, 1, 0])];
+        assert_eq!(convertible(&doc).into_iter().map(|c| c.0).collect::<Vec<_>>(), vec![vec![0, 1, 0]]);
+    }
 }

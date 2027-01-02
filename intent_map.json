@@ -214,15 +214,10 @@
       ]
     },
     "convert_to_artboards": {
-      "class": "preview",
+      "class": "journaling",
       "doc_verbs": [
         "doc.convert_to_artboards"
-      ],
-      "journal_param_sites": {
-        "doc.convert_to_artboards": [
-          false
-        ]
-      }
+      ]
     },
     "copy": {
       "class": "ui-state",
@@ -1524,9 +1519,9 @@
     ],
     "by_class": {
       "doc-direct": 5,
-      "journaling": 78,
+      "journaling": 79,
       "native-intercept": 1,
-      "preview": 6,
+      "preview": 5,
       "tool-lifecycle": 1,
       "ui-state": 190,
       "view": 7
@@ -1585,7 +1580,7 @@
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 78,
+    "journaling_actions": 79,
     "native_intercepts": [
       "export_to_pdf"
     ],
@@ -1593,6 +1588,7 @@
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",
+        "doc.convert_to_artboards",
         "doc.copy_selection",
         "doc.create_artboard",
         "doc.delete_artboard_by_id",
@@ -1651,7 +1647,6 @@
         "doc.zoom.set"
       ],
       "param_gated": [
-        "doc.convert_to_artboards",
         "doc.rotate.apply",
         "doc.scale.apply",
         "doc.shear.apply"

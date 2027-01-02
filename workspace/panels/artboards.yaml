@@ -205,7 +205,7 @@ menu:
 
   - label: "Move Artwork with Artboard"
     action: toggle_artboard_move_artwork
-    checked_when: "state.artboard_move_artwork"
+    checked_when: "state.artboard_move_artwork != false"
     description: "Whether the Artboard tool takes along what lies on an artboard it moves or copies"
 
   - separator

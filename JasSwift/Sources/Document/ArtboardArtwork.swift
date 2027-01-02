@@ -101,11 +101,14 @@ func withArtboardsMoved(_ doc: Document, by: [String: (Double, Double)], artwork
 /// other selected one. Passed over are layers, what is locked, itself or by what
 /// it stands in, and what has no width or no height. Rust's `convertible`.
 func convertibleToArtboards(_ doc: Document) -> [(path: [Int], box: BBox)] {
-    let all = Set(doc.selection.filter { pathIsValid(doc, $0.path) }.map { doc.deletionTarget($0.path) })
+    let all = Set(doc.selection.filter { pathIsValid(doc, $0.path) }.map { doc.deletionTarget($0.path) }.filter {
+        if case .layer = doc.getElement($0) { return false }
+        return true
+    })
     var out: [(path: [Int], box: BBox)] = []
-    for p in all.sorted(by: { $0.lexicographicallyPrecedes($1) }) where p.count > 1 {
+    for p in all.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
         let above = (1..<p.count).map { Array(p[..<$0]) }
-        if above.contains(where: { $0.count > 1 && all.contains($0) }) { continue }
+        if above.contains(where: { all.contains($0) }) { continue }
         if (above + [p]).contains(where: { doc.getElement($0).isLocked }) { continue }
         let box = boxOnPage(doc, p, doc.getElement(p))
         if box.width > 0 && box.height > 0 { out.append((p, box)) }
