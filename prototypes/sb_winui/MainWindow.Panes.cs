@@ -211,7 +211,7 @@ public sealed partial class MainWindow
         var inner = PanesWire.Inside(room.Canvas.At, bare);
         LayFrame(_canvasFrame!, room.Canvas, bare);
         ApplyCanvasCut((inner.X, inner.Y, w - inner.X - inner.W, h - inner.Y - inner.H));
-        foreach (var part in new UIElement?[] { _canvasCursorHost, _hitShieldCursorHost, CanvasFocus }) { if (part is not null) { Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(part, z + 1); } }
+        foreach (var part in new UIElement[] { _canvasCursorHost, _hitShieldCursorHost, CanvasFocus }) { Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(part, z + 1); }
         foreach (var part in new UIElement[] { CanvasStripHost, NoDocumentCover }) { Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(part, z + 2); }
 
         LayDock(room.Dock);
