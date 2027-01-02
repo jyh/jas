@@ -83,23 +83,27 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 #[cfg(feature = "web")]
 pub(crate) struct PageShelf;
 
-#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
-#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[cfg(feature = "web")]
 impl Shelf for PageShelf {
-    fn get(&self, key: &str) -> Option<String> { storage()?.get_item(key).ok()? }
-    fn set(&self, key: &str, text: &str) { if let Some(s) = storage() { let _ = s.set_item(key, text); } }
-    fn remove(&self, key: &str) { if let Some(s) = storage() { let _ = s.remove_item(key); } }
-}
-
-#[cfg(all(feature = "web", not(target_arch = "wasm32")))]
-impl Shelf for PageShelf {
-    fn get(&self, _key: &str) -> Option<String> { None }
-    fn set(&self, _key: &str, _text: &str) {}
-    fn remove(&self, _key: &str) {}
+    fn get(&self, _key: &str) -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        return storage()?.get_item(_key).ok()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        None
+    }
+    fn set(&self, _key: &str, _text: &str) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(s) = storage() { let _ = s.set_item(_key, _text); }
+    }
+    fn remove(&self, _key: &str) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(s) = storage() { let _ = s.remove_item(_key); }
+    }
 }
 
 // ---------------------------------------------------------------------------

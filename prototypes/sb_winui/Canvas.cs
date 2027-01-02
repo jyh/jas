@@ -393,6 +393,9 @@ internal sealed class PanelOpenCmd : Cmd
     internal string Via = "app";
 }
 
+/// <summary>The open drawings are to be stored (<see cref="Canvas.KeepFolder"/>).</summary>
+internal sealed class KeepCmd : Cmd { }
+
 /// <summary>
 /// A person chose a menu item the shell does not run itself. The shell reports
 /// WHICH item; the engine runs its action (`jas_dispatch_action`, BL1).
@@ -401,6 +404,8 @@ internal sealed class MenuActionCmd : Cmd
 {
     internal string ItemId = "";
     internal string Action = "";
+    /// <summary>The chosen row of the submenu <see cref="ItemId"/>, where the engine gives the rows.</summary>
+    internal int? Row;
     /// <summary>A resend after `NeedsClipboard`: the request carries <see cref="Clipboard"/>.</summary>
     internal bool ClipboardCarried;
     internal string? Clipboard;
@@ -580,7 +585,7 @@ internal sealed record PanelSnapshot(string PanelId, string PlanJson, long Seq, 
 /// the receipt (`state-age`): the UI thread records the `Seq` it drew and the
 /// next row says how far behind it was.
 /// </summary>
-internal sealed record MenuSnapshot(string StructureJson, string StateJson, long Seq);
+internal sealed record MenuSnapshot(string StructureJson, string StateJson, string RowsJson, long Seq);
 
 /// <summary>
 /// ⭐ THE RETAINED CANVAS. One object, one render thread, one engine.
@@ -2029,8 +2034,10 @@ internal sealed unsafe class Canvas : IDisposable
             // ONE free, at the end of the thread that made it (BL2). A process
             // exiting would release the memory anyway; the point is that the
             // COUNT is right, because O1 reads `engines-freed` from the core.
+            _keepClock?.Dispose();
             if (_engine != IntPtr.Zero)
             {
+                if (_kept) { JasCore.jas_keep_documents(_engine); }
                 JasCore.jas_engine_free(_engine);
                 _engine = IntPtr.Zero;
             }
@@ -2071,6 +2078,10 @@ internal sealed unsafe class Canvas : IDisposable
 
                 case QuitRequestCmd q:
                     ApplyQuitRequest(q);
+                    break;
+
+                case KeepCmd _:
+                    if (_engine != IntPtr.Zero) { JasCore.jas_keep_documents(_engine); }
                     break;
 
                 case AttachCmd a:
@@ -2676,6 +2687,7 @@ internal sealed unsafe class Canvas : IDisposable
             return;
         }
         JasCore.jas_set_dpi_scale(_engine, _scaleX);
+        KeepIn(KeepFolder());
         // jas row 149: the libraries this shell saved (under `LibraryRoot`, where
         // `ApplyLibraryWrites` puts them) join the bundle's before the first plan,
         // as the Mac's do at launch. One row says what the engine took.
@@ -4465,7 +4477,8 @@ internal sealed unsafe class Canvas : IDisposable
         }
 
         _menuRebuilds++;
-        Menu = new MenuSnapshot(_menuStructure, menuState, _menuRebuilds);
+        var rows = JasCore.TakeString(JasCore.jas_menu_rows(_engine));
+        Menu = new MenuSnapshot(_menuStructure, menuState, rows, _menuRebuilds);
         // ⭐ THE PRODUCER'S HALF OF P4.2. The UI thread's `delivered=` is
         // compared with these rows, and they are the ONLY evidence that a
         // publication happened: a LAST notification that never arrives leaves
@@ -4478,13 +4491,12 @@ internal sealed unsafe class Canvas : IDisposable
     }
 
     /// <summary>
-    /// The SHELL's half of the menu ctx (§4.1): whether a layout is saved. The
-    /// documents, their files and the tabs are the engine's, which puts them in
-    /// itself: a shell that could claim `can_undo` would be holding document
-    /// state, which is BL1.
+    /// The SHELL's half of the menu ctx (§4.1): nothing any more. The documents,
+    /// the tabs, the panels on the screen and the saved workspaces are the
+    /// engine's, which puts them in itself: a shell that could claim `can_undo`
+    /// would be holding document state, which is BL1.
     /// </summary>
-    private static byte[] ShellMenuCtx() =>
-        System.Text.Encoding.UTF8.GetBytes("{\"workspace\":{\"has_saved_layout\":false}}");
+    private static byte[] ShellMenuCtx() => System.Text.Encoding.UTF8.GetBytes("{}");
 
     /// <summary>
     /// Serialize the document and write it. P3's receipt.
@@ -5449,8 +5461,10 @@ internal sealed unsafe class Canvas : IDisposable
         // FP-3: the ENGINE holds the dock layout (`jas_layout_load`, seeded from
         // the same `default_layouts.yaml` dock `jas_dock_layout` answers), so a
         // chevron or a tab changes it there and the shell draws what it answers.
+        // What was kept is the arrangement to start with: not the spec's again.
         var name = System.Text.Encoding.UTF8.GetBytes(open.Name);
-        var layout = JasCore.TakeString(JasCore.jas_layout_load(_engine, name, (nuint)name.Length));
+        var layout = JasCore.TakeString(_kept ? JasCore.jas_layout_state(_engine)
+            : JasCore.jas_layout_load(_engine, name, (nuint)name.Length));
         if (layout.Length == 0)
         {
             var ch = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
@@ -5462,6 +5476,42 @@ internal sealed unsafe class Canvas : IDisposable
         _dockAvailW = open.AvailW;
         _rightDockAvailW = open.AvailW;
         PublishLayout(layout, "open");
+    }
+
+    /// <summary>The engine keeps things in a folder (<see cref="KeepFolder"/>).</summary>
+    private bool _kept;
+    private System.Threading.Timer? _keepClock;
+
+    /// <summary>
+    /// Where the app keeps its arrangement and its open drawings: `SB_KEEP` when
+    /// set, else the person's own application data in an installed app that was
+    /// started by hand. Null, and nothing is kept, in a build tree and in a run
+    /// that an `SB_` variable drives: such a run must find what the last one found.
+    /// </summary>
+    internal static string? KeepFolder()
+    {
+        var named = Environment.GetEnvironmentVariable("SB_KEEP");
+        if (!string.IsNullOrWhiteSpace(named)) { return named; }
+        var driven = Environment.GetEnvironmentVariables().Keys.Cast<string>()
+            .Any(k => k.StartsWith("SB_", StringComparison.OrdinalIgnoreCase));
+        return JasCore.IsInstalled && !driven
+            ? System.IO.Path.Combine(LibraryRoot, "kept")
+            : null;
+    }
+
+    private void KeepIn(string? folder)
+    {
+        if (folder is null) { return; }
+        var dir = System.Text.Encoding.UTF8.GetBytes(folder);
+        _kept = JasCore.jas_keep_in(_engine, dir, (nuint)dir.Length) == 1;
+        _report($"{(_kept ? "" : "RUSTFAIL ")}KEEP IN kept={(_kept ? "true" : "false")} {Tids()}");
+        if (!_kept) { return; }
+        // Every 30 seconds, as the web page does (APP.md): a crash costs no more.
+        var every = TimeSpan.FromSeconds(30);
+        _keepClock = new System.Threading.Timer(_ =>
+        {
+            try { _queue.Add(new KeepCmd()); } catch (InvalidOperationException) { }
+        }, null, every, every);
     }
 
     private string _dockName = "";
@@ -5881,8 +5931,8 @@ internal sealed unsafe class Canvas : IDisposable
     {
         _menuDeferred = false;
         if (_engine == IntPtr.Zero) { return false; }
-        var head = $"item={cmd.ItemId} action={cmd.Action}";
-        var request = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["menu_item"] = cmd.ItemId });
+        var head = $"item={cmd.ItemId} action={cmd.Action}{(cmd.Row is { } n ? $" row={n}" : "")}";
+        var request = MenuWire.Request(cmd.ItemId, cmd.Row);
         if (cmd.ClipboardCarried) { request = ActWire.WithClipboard(request, cmd.Clipboard); }
         var json = System.Text.Encoding.UTF8.GetBytes(request);
         var reply = JasCore.TakeString(JasCore.jas_dispatch_action(_engine, json, (nuint)json.Length));

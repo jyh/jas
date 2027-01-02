@@ -6265,7 +6265,7 @@ mod paint_in_hand {
     /// comes back, so closing it asks. Until 2026-12-30 it counted as saved.
     #[test]
     fn a_restored_document_is_as_unsaved_as_it_was() {
-        let tab = |name: &str, modified| super::super::session::RestoredTab {
+        let tab = |name: &str, modified| super::super::session::RestoredTab { path: None,
             filename: name.into(), document: Document::default(), modified };
         let mut st = AppState::with_session(Some((0, vec![tab("a", true), tab("b", false)])));
         assert_eq!(st.tabs.iter().map(|t| t.model.is_modified()).collect::<Vec<_>>(), [true, false]);
@@ -6306,7 +6306,7 @@ mod paint_in_hand {
     /// paint, and a place past the last is the last.
     #[test]
     fn a_restored_document_in_front_holds_it() {
-        let tab = |name: &str| super::super::session::RestoredTab {
+        let tab = |name: &str| super::super::session::RestoredTab { path: None,
             filename: name.into(), document: Document::default(), modified: false };
         let two = || vec![tab("a"), tab("b")];
         for (saved, front) in [(0, 0), (1, 1), (7, 1)] {

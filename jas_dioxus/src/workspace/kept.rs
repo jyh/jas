@@ -115,6 +115,15 @@ pub(crate) fn saved_names(config: &AppConfig) -> Vec<String> {
         .filter_map(|e| e["name"].as_str().map(str::to_string)).collect()
 }
 
+/// `panels.<id>` of the menu: whether each of the sixteen panels is on the
+/// screen. The Window menu's check marks read it.
+pub(crate) fn panels_on_screen(layout: &WorkspaceLayout) -> serde_json::Value {
+    use super::workspace::PanelKind;
+    PanelKind::ALL.iter().chain(&[PanelKind::Brushes, PanelKind::Gradient, PanelKind::Concepts])
+        .map(|&kind| (super::layout_apply::panel_kind_str(kind).to_string(), layout.panel_on_screen(kind).into()))
+        .collect::<serde_json::Map<_, _>>().into()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

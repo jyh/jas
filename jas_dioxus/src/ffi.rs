@@ -760,7 +760,7 @@ pub unsafe extern "C" fn jas_menu_state(
     if let Some(l) = engine.layout.borrow().as_ref() {
         let panes = crate::layout_seed::shell_state(l)["panes"].clone();
         if panes.is_object() { ctx.insert("panes".into(), panes); }
-        ctx.insert("panels".into(), crate::layout_seed::panels_on_screen(l));
+        ctx.insert("panels".into(), crate::workspace::kept::panels_on_screen(l));
         ctx.insert("workspace".into(), engine.workspace_names());
     }
 

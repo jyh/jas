@@ -312,7 +312,7 @@ mod tests {
         fn layout(&self) -> Value { json_of(&take(unsafe { jas_layout_state(self.0) })) }
         fn save_as(&self, name: &str) -> Value {
             assert_eq!(self.choose("Save As…")["dialog"], "workspace_save_as");
-            let plan = json_of(&take(unsafe { jas_dialog_plan(self.0, 1600, 900) }));
+            let plan = json_of(&take(unsafe { jas_dialog_plan(self.0, 1600, 900) }))["plan"].clone();
             assert!(plan.is_object(), "the dialog is drawn");
             for ev in [json!({"widget": "ws_name_input", "event": "commit", "value": name}), Value::Null] {
                 let ev = if ev.is_null() { json!({"path": button(&plan, "Save"), "event": "click"}) } else { ev };
@@ -330,7 +330,7 @@ mod tests {
     /// The path of the button that reads `label`.
     fn button(plan: &Value, label: &str) -> Value {
         ["chrome", "containers", "leaves"].iter().flat_map(|k| plan[*k].as_array().into_iter().flatten())
-            .find(|x| x["type"] == "button" && (x["label"] == label || x["text"] == label || x["values"]["label"] == label))
+            .find(|x| x["type"] == "button" && x["static"]["label"] == label)
             .unwrap_or_else(|| panic!("{label}: {plan}"))["path"].clone()
     }
 

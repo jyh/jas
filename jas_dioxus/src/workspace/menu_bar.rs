@@ -813,7 +813,7 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
         "workspace": {
             "has_saved_layout": st.app_config.active_layout != WORKSPACE_LAYOUT_NAME,
         },
-        "panels": crate::layout_seed::panels_on_screen(&st.workspace_layout),
+        "panels": super::kept::panels_on_screen(&st.workspace_layout),
         "panes": J::Object(panes),
     })
 }
