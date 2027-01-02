@@ -132,6 +132,18 @@ impl JasEngine {
         }
     }
 
+    /// Every open document as a session stores it, and which is in front.
+    pub(crate) fn with_open_tabs(&self, f: impl FnOnce(&[crate::workspace::session::OpenTab], usize)) {
+        let (front, tabs) = (self.model.borrow(), self.tabs.borrow());
+        let open: Vec<_> = tabs.behind.iter().map(|d| {
+            let (m, path) = d.as_ref().map_or((&*front, &tabs.path), |p| (&p.model, &p.path));
+            crate::workspace::session::OpenTab {
+                filename: &m.filename, document: m.document(), modified: m.is_modified(), path: path.as_deref(),
+            }
+        }).collect();
+        f(&open, tabs.front);
+    }
+
     /// The file the document in front was opened from or last saved to.
     pub(crate) fn front_path(&self) -> Option<String> { self.tabs.borrow().path.clone() }
 

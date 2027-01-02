@@ -175,22 +175,7 @@ pub(crate) fn MenuBarView(
                 }
                 "tile_panes" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        let dock_collapsed = st.workspace_layout.anchored_dock(super::workspace::DockEdge::Right)
-                            .is_some_and(|d| d.collapsed);
-                        // Resolve the collapsed-dock width override against the
-                        // live pane layout, then dispatch through the shared
-                        // layout-op runtime (OP_LOG.md §12). `set_canvas_maximized:
-                        // false` reproduces the pre-3d-2 `pl.canvas_maximized = false`.
-                        let override_pane = if dock_collapsed {
-                            st.workspace_layout.pane_layout.as_ref()
-                                .and_then(|pl| pl.pane_by_kind(super::workspace::PaneKind::Dock).map(|p| (p.id, 36.0)))
-                        } else {
-                            None
-                        };
-                        crate::workspace::layout_apply::layout_apply(
-                            &mut st.workspace_layout,
-                            &crate::workspace::layout_apply::op_tile_panes(false, override_pane),
-                        );
+                        super::kept::tile(&mut st.workspace_layout);
                     }));
                 }
                 // Window menu: pane visibility
@@ -776,7 +761,7 @@ pub(crate) fn MenuBarView(
 /// - `panels.<id>`: panel_on_screen for all 16 Window-menu panel ids.
 /// - `panes.<id>`: is_pane_visible for toolbar / dock.
 fn build_menu_ctx(st: &AppState) -> serde_json::Value {
-    use super::workspace::{PaneKind, PanelKind, WORKSPACE_LAYOUT_NAME};
+    use super::workspace::{PaneKind, WORKSPACE_LAYOUT_NAME};
     use serde_json::Value as J;
 
     let active_document = match st.tab() {
@@ -812,32 +797,6 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
         }),
     };
 
-    // Window-menu panel id -> PanelKind (the `panels.*` namespace). All 16
-    // dock panels now have a PanelKind, so each check mark tracks live
-    // `is_panel_visible` group membership (gradient / concepts included).
-    let panel_kinds: [(&str, PanelKind); 16] = [
-        ("artboards", PanelKind::Artboards),
-        ("layers", PanelKind::Layers),
-        ("color", PanelKind::Color),
-        ("swatches", PanelKind::Swatches),
-        ("brushes", PanelKind::Brushes),
-        ("gradient", PanelKind::Gradient),
-        ("stroke", PanelKind::Stroke),
-        ("properties", PanelKind::Properties),
-        ("character", PanelKind::Character),
-        ("paragraph", PanelKind::Paragraph),
-        ("align", PanelKind::Align),
-        ("boolean", PanelKind::Boolean),
-        ("magic_wand", PanelKind::MagicWand),
-        ("opacity", PanelKind::Opacity),
-        ("symbols", PanelKind::Symbols),
-        ("concepts", PanelKind::Concepts),
-    ];
-    let mut panels = serde_json::Map::new();
-    for (id, kind) in panel_kinds {
-        panels.insert(id.to_string(), J::Bool(st.workspace_layout.panel_on_screen(kind)));
-    }
-
     let mut panes = serde_json::Map::new();
     for (id, kind) in [("toolbar", PaneKind::Toolbar), ("dock", PaneKind::Dock)] {
         let visible = st
@@ -854,7 +813,7 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
         "workspace": {
             "has_saved_layout": st.app_config.active_layout != WORKSPACE_LAYOUT_NAME,
         },
-        "panels": J::Object(panels),
+        "panels": crate::layout_seed::panels_on_screen(&st.workspace_layout),
         "panes": J::Object(panes),
     })
 }

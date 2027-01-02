@@ -258,6 +258,8 @@ pub struct EngineHost {
     pub layout: Option<crate::workspace::workspace::WorkspaceLayout>,
     /// A `layout:` effect changed [`EngineHost::layout`].
     pub layout_ran: bool,
+    /// The name that Save in the dialog `workspace_save_as` was pressed with.
+    pub save_layout_as: Option<String>,
     /// The layout as lent, before the pre-flight acted on it
     /// ([`EffectHost::rewind`] restores it for the real run).
     layout_lent: Option<Option<crate::workspace::workspace::WorkspaceLayout>>,
@@ -449,6 +451,12 @@ impl EffectHost for EngineHost {
         if key == "app.save_all_then_close" {
             self.save_all_then_close = true;
             return true;
+        }
+        // `workspace_save_as`'s Save: the name as typed, for the door to store
+        // the arrangement under.
+        if key == "save_layout" {
+            self.save_layout_as = store.eval_context()["dialog"]["name"].as_str().map(str::to_string);
+            return self.save_layout_as.is_some();
         }
         let Some(model) = model else { return false };
         // File > Revert (row 374): the effects' one law over the bytes this

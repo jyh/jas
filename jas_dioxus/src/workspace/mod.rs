@@ -78,8 +78,13 @@ pub mod pane;
 // must be measurable in every build that carries it.
 pub mod resolve_key;
 // save_dialog.rs removed — workspace save-as uses YAML dialog system
-// Gated: `save_session` takes `&[TabState]`, i.e. the app shell.
-#[cfg(feature = "web")]
+// What an app keeps between two starts: the page's storage, or a folder. The
+// desktop build of the web feature keeps nothing, and uses half of it.
+#[cfg(any(feature = "web", feature = "ffi"))]
+#[allow(dead_code)]
+pub(crate) mod kept;
+#[cfg(any(feature = "web", feature = "ffi"))]
+#[allow(dead_code)]
 pub(crate) mod session;
 // Not gated: what it takes from the app shell is gated inside.
 #[allow(dead_code)]

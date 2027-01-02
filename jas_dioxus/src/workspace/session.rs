@@ -1,8 +1,8 @@
-//! Session persistence: save/restore open documents to localStorage.
+//! Session persistence: the open documents, kept between two starts on a
+//! [`Shelf`] (the page's local storage; a folder on Windows).
 //!
-//! On `beforeunload` and every 30 seconds, all open tabs are serialized
-//! to localStorage using the binary document format (MessagePack + deflate).
-//! On startup, `load_session` restores them.
+//! On `beforeunload` and every 30 seconds, all open tabs are serialized in the
+//! binary document format (MessagePack + deflate). On startup they come back.
 //!
 //! Storage layout:
 //!   - `"jas_session"` — JSON manifest listing tab filenames and keys
@@ -11,7 +11,7 @@
 use crate::document::document::Document;
 use crate::geometry::binary::{binary_to_document, document_to_binary};
 
-use super::app_state::TabState;
+use super::kept::Shelf;
 
 const SESSION_KEY: &str = "jas_session";
 const DOC_KEY_PREFIX: &str = "jas_doc:";
@@ -76,31 +76,30 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 // ---------------------------------------------------------------------------
-// localStorage helpers
+// The page's storage
 // ---------------------------------------------------------------------------
 
-#[cfg(target_arch = "wasm32")]
+/// The local storage of the page's site. Outside a browser it keeps nothing.
+#[cfg(feature = "web")]
+pub(crate) struct PageShelf;
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
-#[cfg(target_arch = "wasm32")]
-fn storage_get(key: &str) -> Option<String> {
-    storage()?.get_item(key).ok()?
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+impl Shelf for PageShelf {
+    fn get(&self, key: &str) -> Option<String> { storage()?.get_item(key).ok()? }
+    fn set(&self, key: &str, text: &str) { if let Some(s) = storage() { let _ = s.set_item(key, text); } }
+    fn remove(&self, key: &str) { if let Some(s) = storage() { let _ = s.remove_item(key); } }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn storage_set(key: &str, value: &str) {
-    if let Some(s) = storage() {
-        let _ = s.set_item(key, value);
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn storage_remove(key: &str) {
-    if let Some(s) = storage() {
-        let _ = s.remove_item(key);
-    }
+#[cfg(all(feature = "web", not(target_arch = "wasm32")))]
+impl Shelf for PageShelf {
+    fn get(&self, _key: &str) -> Option<String> { None }
+    fn set(&self, _key: &str, _text: &str) {}
+    fn remove(&self, _key: &str) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -109,12 +108,21 @@ fn storage_remove(key: &str) {
 
 /// One open drawing as the manifest names it: the key its document is stored
 /// under, and whether it had changes that no file holds.
-#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, PartialEq)]
 struct ManifestTab {
     filename: String,
     key: String,
     modified: bool,
+    /// The file it was opened from or saved to, in an app that writes files.
+    path: Option<String>,
+}
+
+/// An open drawing, to be stored.
+pub(crate) struct OpenTab<'a> {
+    pub(crate) filename: &'a str,
+    pub(crate) document: &'a Document,
+    pub(crate) modified: bool,
+    pub(crate) path: Option<&'a str>,
 }
 
 /// A drawing that comes back from the last session.
@@ -124,13 +132,17 @@ pub(crate) struct RestoredTab {
     pub(crate) document: Document,
     /// It had unsaved changes when it was stored, and still has them.
     pub(crate) modified: bool,
+    /// Its file ([`ManifestTab::path`]); a page knows none.
+    #[cfg_attr(not(feature = "ffi"), allow(dead_code))]
+    pub(crate) path: Option<String>,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 fn write_manifest(tabs: &[ManifestTab], active_tab: usize) -> String {
-    let tabs: Vec<_> = tabs.iter()
-        .map(|t| serde_json::json!({ "filename": t.filename, "key": t.key, "modified": t.modified }))
-        .collect();
+    let tabs: Vec<_> = tabs.iter().map(|t| {
+        let mut row = serde_json::json!({ "filename": t.filename, "key": t.key, "modified": t.modified });
+        if let Some(path) = &t.path { row["path"] = path.as_str().into(); }
+        row
+    }).collect();
     serde_json::json!({ "version": 1, "active_tab": active_tab, "tabs": tabs }).to_string()
 }
 
@@ -138,7 +150,6 @@ fn write_manifest(tabs: &[ManifestTab], active_tab: usize) -> String {
 /// manifest from before 2026-12-30 does not say whether a tab was modified:
 /// such a tab counts as modified, because one question too many costs less
 /// than a drawing.
-#[cfg(any(target_arch = "wasm32", test))]
 fn read_manifest(text: &str) -> Option<(usize, Vec<ManifestTab>)> {
     let manifest: serde_json::Value = serde_json::from_str(text).ok()?;
     let version = manifest.get("version")?.as_u64()?;
@@ -152,120 +163,68 @@ fn read_manifest(text: &str) -> Option<(usize, Vec<ManifestTab>)> {
             filename: t.get("filename")?.as_str()?.to_string(),
             key: t.get("key")?.as_str()?.to_string(),
             modified: t.get("modified").and_then(|m| m.as_bool()).unwrap_or(true),
+            path: t.get("path").and_then(|p| p.as_str()).map(str::to_string),
         }))
         .collect::<Option<Vec<_>>>()?;
     Some((active_tab, tabs))
 }
 
-/// Save all open tabs to localStorage.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn save_session(tabs: &[TabState], active_tab: usize) {
+/// Store all open drawings; with none open the session is taken away.
+pub(crate) fn save_session(shelf: &dyn Shelf, tabs: &[OpenTab], active_tab: usize) {
     if tabs.is_empty() {
-        clear_session();
+        shelf.remove(SESSION_KEY);
+        remove_documents_from(shelf, 0);
         return;
     }
-
-    // Build manifest and write each document.
-    let mut tab_entries = Vec::new();
+    let mut entries = Vec::new();
     for (i, tab) in tabs.iter().enumerate() {
-        let key = format!("{}{}", DOC_KEY_PREFIX, i);
-        let binary = document_to_binary(tab.model.document(), true);
-        let encoded = base64_encode(&binary);
-        storage_set(&key, &encoded);
-        tab_entries.push(ManifestTab {
-            filename: tab.model.filename.clone(),
-            key,
-            modified: tab.model.is_modified(),
+        let key = format!("{DOC_KEY_PREFIX}{i}");
+        shelf.set(&key, &base64_encode(&document_to_binary(tab.document, true)));
+        entries.push(ManifestTab {
+            filename: tab.filename.to_string(), key, modified: tab.modified, path: tab.path.map(str::to_string),
         });
     }
+    shelf.set(SESSION_KEY, &write_manifest(&entries, active_tab));
+    remove_documents_from(shelf, tabs.len());
+}
 
-    storage_set(SESSION_KEY, &write_manifest(&tab_entries, active_tab));
-
-    // Clean up stale document keys beyond current tab count.
-    for i in tabs.len()..tabs.len() + 20 {
-        let key = format!("{}{}", DOC_KEY_PREFIX, i);
-        if storage_get(&key).is_some() {
-            storage_remove(&key);
-        } else {
-            break;
-        }
+/// Take away the documents stored under `first` and the numbers after it.
+fn remove_documents_from(shelf: &dyn Shelf, first: usize) {
+    for key in (first..).map(|i| format!("{DOC_KEY_PREFIX}{i}")) {
+        if shelf.get(&key).is_none() { break; }
+        shelf.remove(&key);
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save_session(_tabs: &[TabState], _active_tab: usize) {}
-
-/// Load saved session from localStorage.
-/// Returns the front tab and the tabs, or `None` if no session.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn load_session() -> Option<(usize, Vec<RestoredTab>)> {
-    let (active_tab, tabs) = read_manifest(&storage_get(SESSION_KEY)?)?;
-
+/// The front tab and the drawings of the last session, or `None` without one. A
+/// drawing that is missing or cannot be read is left out.
+pub(crate) fn load_session(shelf: &dyn Shelf) -> Option<(usize, Vec<RestoredTab>)> {
+    let (active_tab, tabs) = read_manifest(&shelf.get(SESSION_KEY)?)?;
     let mut restored = Vec::new();
-    for ManifestTab { filename, key, modified } in tabs {
-        let encoded = match storage_get(&key) {
-            Some(e) => e,
-            None => {
-                log::warn!("session: missing document key '{}'", key);
-                continue;
-            }
+    for ManifestTab { filename, key, modified, path } in tabs {
+        let Some(encoded) = shelf.get(&key) else {
+            log::warn!("session: missing document key '{}'", key);
+            continue;
         };
-
-        let bytes = match base64_decode(&encoded) {
-            Some(b) => b,
-            None => {
-                log::warn!("session: base64 decode failed for '{}'", key);
-                continue;
-            }
+        let Some(bytes) = base64_decode(&encoded) else {
+            log::warn!("session: base64 decode failed for '{}'", key);
+            continue;
         };
-
         match binary_to_document(&bytes) {
-            Ok(mut doc) => {
+            Ok(mut document) => {
                 // A session stored before 2026-12-18 holds no artboard. Run the
                 // at-least-one-artboard repair here per ARTBOARDS.md
-                // §At-least-one-artboard invariant — without it the
-                // restored tab has no artboard and
-                // center_view_on_current_artboard early-returns,
-                // leaving the canvas blank.
-                crate::document::artboard::ensure_artboards_invariant(
-                    &mut doc.artboards, None);
-                restored.push(RestoredTab { filename, document: doc, modified });
+                // §At-least-one-artboard invariant: without it the restored tab
+                // has no artboard and center_view_on_current_artboard returns
+                // early, leaving the canvas blank.
+                crate::document::artboard::ensure_artboards_invariant(&mut document.artboards, None);
+                restored.push(RestoredTab { filename, document, modified, path });
             }
-            Err(e) => {
-                log::warn!("session: binary decode failed for '{}': {}", key, e);
-                continue;
-            }
+            Err(e) => log::warn!("session: binary decode failed for '{}': {}", key, e),
         }
     }
-
-    if restored.is_empty() {
-        return None;
-    }
-
-    Some((active_tab, restored))
+    (!restored.is_empty()).then_some((active_tab, restored))
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn load_session() -> Option<(usize, Vec<RestoredTab>)> {
-    None
-}
-
-/// Remove all session keys from localStorage.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn clear_session() {
-    storage_remove(SESSION_KEY);
-    for i in 0..100 {
-        let key = format!("{}{}", DOC_KEY_PREFIX, i);
-        if storage_get(&key).is_some() {
-            storage_remove(&key);
-        } else {
-            break;
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn clear_session() {}
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -277,14 +236,40 @@ mod tests {
 
     #[test]
     fn the_manifest_says_which_drawings_were_unsaved() {
-        let tab = |f: &str, k: &str, modified| ManifestTab { filename: f.into(), key: k.into(), modified };
+        let tab = |f: &str, k: &str, modified| ManifestTab { filename: f.into(), key: k.into(), modified, path: None };
         let tabs = vec![tab("a \"b\".svg", "k0", true), tab("Untitled-2", "k1", false)];
         assert_eq!(read_manifest(&write_manifest(&tabs, 1)), Some((1, tabs)));
+        // An app that writes files keeps which one it is.
+        let filed = vec![ManifestTab { path: Some(r"C:\d\a.svg".into()), ..tabs_row() }];
+        assert_eq!(read_manifest(&write_manifest(&filed, 0)), Some((0, filed)));
         // One from before it was written down: ask rather than lose it.
         let old = r#"{"version":1,"active_tab":0,"tabs":[{"filename":"o.svg","key":"k0"}]}"#;
         assert_eq!(read_manifest(old), Some((0, vec![tab("o.svg", "k0", true)])));
         assert_eq!(read_manifest(r#"{"version":2,"active_tab":0,"tabs":[]}"#), None);
         assert_eq!(read_manifest("not json"), None);
+    }
+
+    fn tabs_row() -> ManifestTab { ManifestTab { filename: "a.svg".into(), key: "k".into(), modified: false, path: None } }
+
+    /// The drawings come back with their names and their unsaved mark; one that
+    /// cannot be read is left out; fewer drawings leave none of the old behind.
+    #[test]
+    fn a_session_is_stored_and_comes_back() {
+        let shelf = crate::workspace::kept::tests::Memory::default();
+        let doc = Document::default();
+        let tab = |filename, modified, path| OpenTab { filename, document: &doc, modified, path };
+        save_session(&shelf, &[tab("a.svg", false, Some("/d/a.svg")), tab("Untitled-2", true, None), tab("c", false, None)], 1);
+        let names = |shelf: &dyn Shelf| load_session(shelf).map(|(at, tabs)| {
+            (at, tabs.into_iter().map(|t| (t.filename, t.modified, t.path)).collect::<Vec<_>>())
+        });
+        assert_eq!(names(&shelf), Some((1, vec![("a.svg".into(), false, Some("/d/a.svg".into())),
+            ("Untitled-2".into(), true, None), ("c".into(), false, None)])));
+        shelf.set("jas_doc:1", "garbage");
+        assert_eq!(names(&shelf).unwrap().1.len(), 2);
+        save_session(&shelf, &[tab("a.svg", false, None)], 0);
+        assert_eq!(shelf.0.borrow().keys().cloned().collect::<Vec<_>>(), ["jas_doc:0", "jas_session"]);
+        save_session(&shelf, &[], 0);
+        assert!(shelf.0.borrow().is_empty());
     }
 
     #[test]

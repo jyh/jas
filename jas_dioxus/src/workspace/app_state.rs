@@ -17,6 +17,8 @@ use crate::tools::type_tool::TypeTool;
 use crate::tools::type_on_path_tool::TypeOnPathTool;
 use crate::tools::tool::{CanvasTool, ToolKind};
 use crate::tools::yaml_tool::YamlTool;
+use super::kept;
+use super::session::PageShelf;
 // The Stroke panel law moved to `interpreter::stroke_host` (FB wave 2b, W2b-4),
 // where the engine calls it too. Re-exported so the web paths are unchanged.
 pub(crate) use crate::interpreter::stroke_host::StrokePanelState;
@@ -692,7 +694,7 @@ impl AppState {
     }
 
     pub(crate) fn new() -> Self {
-        Self::with_session(super::session::load_session())
+        Self::with_session(super::session::load_session(&PageShelf))
     }
 
     /// The app started with `session`, the documents that were open when it was
@@ -700,8 +702,8 @@ impl AppState {
     /// document and whether it was unsaved), or None.
     fn with_session(session: Option<(usize, Vec<super::session::RestoredTab>)>) -> Self {
         Self::load_preference_overrides();
-        let app_config = Self::load_app_config();
-        let workspace_layout = Self::load_or_migrate_workspace(&app_config);
+        let app_config = kept::load_config(&PageShelf);
+        let workspace_layout = kept::start(&PageShelf, &app_config);
         // Hydrate runtime BooleanPanelState from the persisted layout
         // copy. The reverse direction (writes flow back into
         // workspace_layout.boolean_options) happens in
@@ -788,20 +790,6 @@ impl AppState {
         st
     }
 
-    /// Load app config from localStorage, or return default.
-    fn load_app_config() -> super::workspace::AppConfig {
-        #[cfg(target_arch = "wasm32")]
-        {
-            if let Some(json) = web_sys::window()
-                .and_then(|w| w.local_storage().ok()?)
-                .and_then(|s| s.get_item(super::workspace::AppConfig::STORAGE_KEY).ok()?)
-            {
-                return super::workspace::AppConfig::from_json(&json);
-            }
-        }
-        super::workspace::AppConfig::default()
-    }
-
     /// The user's preference overrides (STATUS-jas item 37), saved across
     /// launches in localStorage beside the app config. Imported first, before
     /// anything reads state: `brushes_open_libraries` is initialised from them.
@@ -823,140 +811,36 @@ impl AppState {
         }
     }
 
-    /// Save app config to localStorage.
-    pub(crate) fn save_app_config(&self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            if let Ok(json) = self.app_config.to_json() {
-                if let Some(storage) = web_sys::window()
-                    .and_then(|w| w.local_storage().ok()?)
-                {
-                    let _ = storage.set_item(super::workspace::AppConfig::STORAGE_KEY, &json);
-                }
-            }
-        }
-    }
-
-    /// Try to load a named layout from localStorage. Returns None if not found.
-    fn try_load_workspace_layout(_name: &str) -> Option<super::workspace::WorkspaceLayout> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let key = super::workspace::WorkspaceLayout::storage_key_for(_name);
-            if let Some(json) = web_sys::window()
-                .and_then(|w| w.local_storage().ok()?)
-                .and_then(|s| s.get_item(&key).ok()?)
-            {
-                return super::workspace::WorkspaceLayout::try_from_json(&json);
-            }
-        }
-        None
-    }
-
-    /// Load a named dock layout from localStorage, or return default.
-    fn load_workspace_layout(name: &str) -> super::workspace::WorkspaceLayout {
-        Self::try_load_workspace_layout(name)
-            .unwrap_or_else(|| super::workspace::WorkspaceLayout::named(name))
-    }
-
-    /// Load the "Workspace" working copy. If it doesn't exist, migrate
-    /// from the current active_layout, or fall back to factory defaults.
-    /// Always ensures the result is persisted under the "Workspace" key.
-    fn load_or_migrate_workspace(
-        config: &super::workspace::AppConfig,
-    ) -> super::workspace::WorkspaceLayout {
-        use super::workspace::WORKSPACE_LAYOUT_NAME;
-        // Try loading "Workspace" directly
-        if let Some(mut layout) = Self::try_load_workspace_layout(WORKSPACE_LAYOUT_NAME) {
-            layout.name = WORKSPACE_LAYOUT_NAME.to_string();
-            return layout;
-        }
-        // Migration: copy active_layout into "Workspace" and persist it
-        let mut layout =
-            if let Some(layout) = Self::try_load_workspace_layout(&config.active_layout) {
-                layout
-            } else {
-                super::workspace::WorkspaceLayout::named(WORKSPACE_LAYOUT_NAME)
-            };
-        layout.name = WORKSPACE_LAYOUT_NAME.to_string();
-        // Persist the migrated/default layout so it exists on next startup
-        #[cfg(target_arch = "wasm32")]
-        {
-            let key = super::workspace::WorkspaceLayout::storage_key_for(WORKSPACE_LAYOUT_NAME);
-            if let Ok(json) = layout.to_json() {
-                if let Some(storage) = web_sys::window()
-                    .and_then(|w| w.local_storage().ok()?)
-                {
-                    let _ = storage.set_item(&key, &json);
-                }
-            }
-        }
-        layout
+    /// Store the open drawings in the page.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn save_session(&self) {
+        let tabs: Vec<_> = self.tabs.iter().map(|t| super::session::OpenTab {
+            filename: &t.model.filename, document: t.model.document(), modified: t.model.is_modified(), path: None,
+        }).collect();
+        super::session::save_session(&PageShelf, &tabs, self.active_tab);
     }
 
     /// Save the workspace layout to localStorage under the "Workspace" key.
     pub(crate) fn save_workspace_layout(&self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let key = super::workspace::WorkspaceLayout::storage_key_for(
-                super::workspace::WORKSPACE_LAYOUT_NAME,
-            );
-            if let Ok(json) = self.workspace_layout.to_json() {
-                if let Some(storage) = web_sys::window()
-                    .and_then(|w| w.local_storage().ok()?)
-                {
-                    let _ = storage.set_item(&key, &json);
-                }
-            }
-        }
+        kept::store_working_copy(&PageShelf, &self.workspace_layout);
     }
 
     /// Save the current workspace state as a named layout snapshot.
     pub(crate) fn save_layout_as(&mut self, name: &str) {
-        let trimmed = name.trim();
-        if trimmed.is_empty()
-            || trimmed.eq_ignore_ascii_case(super::workspace::WORKSPACE_LAYOUT_NAME)
-        {
-            return;
-        }
         #[cfg(target_arch = "wasm32")]
         {
             // Capture the active appearance from JS before serializing.
-            let active_appearance = js_sys::eval("getActiveAppearance()")
+            self.workspace_layout.appearance = js_sys::eval("getActiveAppearance()")
                 .ok()
                 .and_then(|v| v.as_string())
                 .unwrap_or_else(|| "dark_gray".to_string());
-            self.workspace_layout.appearance = active_appearance;
-
-            let key = super::workspace::WorkspaceLayout::storage_key_for(trimmed);
-            // Temporarily set name for serialization
-            let saved_name = self.workspace_layout.name.clone();
-            self.workspace_layout.name = trimmed.to_string();
-            if let Ok(json) = self.workspace_layout.to_json() {
-                if let Some(storage) = web_sys::window()
-                    .and_then(|w| w.local_storage().ok()?)
-                {
-                    let _ = storage.set_item(&key, &json);
-                }
-            }
-            self.workspace_layout.name = saved_name;
         }
-        self.app_config.register_layout(trimmed);
-        self.app_config.active_layout = trimmed.to_string();
-        self.save_app_config();
-        self.save_workspace_layout();
+        kept::save_as(&PageShelf, &mut self.app_config, &self.workspace_layout, name);
     }
 
     /// Switch to a different named layout (load it as the working copy).
     pub(crate) fn switch_layout(&mut self, name: &str) {
-        // Save current working copy
-        self.save_workspace_layout();
-        // Load the named layout as the new working copy
-        self.workspace_layout = Self::load_workspace_layout(name);
-        self.workspace_layout.name = super::workspace::WORKSPACE_LAYOUT_NAME.to_string();
-        self.app_config.active_layout = name.to_string();
-        self.save_app_config();
-        // Persist as "Workspace"
-        self.save_workspace_layout();
+        kept::switch(&PageShelf, &mut self.app_config, &mut self.workspace_layout, name);
         self.show_appearance();
     }
 
@@ -988,24 +872,14 @@ impl AppState {
 
     /// Revert to the currently selected saved layout.
     pub(crate) fn revert_to_saved(&mut self) {
-        let name = self.app_config.active_layout.clone();
-        if name != super::workspace::WORKSPACE_LAYOUT_NAME {
-            self.workspace_layout = Self::load_workspace_layout(&name);
-            self.workspace_layout.name = super::workspace::WORKSPACE_LAYOUT_NAME.to_string();
-            self.save_workspace_layout();
+        if kept::revert(&PageShelf, &self.app_config, &mut self.workspace_layout) {
             self.show_appearance();
         }
     }
 
     /// Reset to factory defaults.
     pub(crate) fn reset_to_default(&mut self) {
-        self.workspace_layout = super::workspace::WorkspaceLayout::named(
-            super::workspace::WORKSPACE_LAYOUT_NAME,
-        );
-        self.app_config.active_layout =
-            super::workspace::WORKSPACE_LAYOUT_NAME.to_string();
-        self.save_app_config();
-        self.save_workspace_layout();
+        kept::reset(&PageShelf, &mut self.app_config, &mut self.workspace_layout);
         self.show_appearance();
     }
 

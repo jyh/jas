@@ -677,7 +677,7 @@ pub fn App() -> Element {
                 let app_bu = app_bu.clone();
                 let cb = Closure::<dyn FnMut()>::new(move || {
                     if let Ok(st) = app_bu.try_borrow() {
-                        super::session::save_session(&st.tabs, st.active_tab);
+                        st.save_session();
                     }
                 });
                 if let Some(window) = web_sys::window() {
@@ -703,7 +703,7 @@ pub fn App() -> Element {
                 let app_as = app_as.clone();
                 let cb = Closure::<dyn FnMut()>::new(move || {
                     if let Ok(st) = app_as.try_borrow() {
-                        super::session::save_session(&st.tabs, st.active_tab);
+                        st.save_session();
                     }
                 });
                 if let Some(window) = web_sys::window() {

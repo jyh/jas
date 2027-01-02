@@ -136,6 +136,13 @@ pub fn shell_state(layout: &WorkspaceLayout) -> Value {
     out
 }
 
+/// `panels.<id>` of the menu: whether each of the sixteen panels is on the
+/// screen. The Window menu's check marks read it.
+pub fn panels_on_screen(layout: &WorkspaceLayout) -> Value {
+    Value::Object(PanelKind::ALL.iter().chain(&[PanelKind::Brushes, PanelKind::Gradient, PanelKind::Concepts])
+        .map(|&kind| (panel_kind_str(kind).to_string(), json!(layout.panel_on_screen(kind)))).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
