@@ -188,7 +188,7 @@ impl PanelState {
                 "rearrange_dirty": false,
             },
             "active_document": {
-                "artboards": artboards_json(doc),
+                "artboards": crate::interpreter::document_views::artboards_json(doc),
                 "artboards_count": doc.artboards.len(),
                 // The slice holds no panel selection; `engine_scope`
                 // overwrites this with the store's (`artboard_facts`). Stated
@@ -784,19 +784,6 @@ fn find_binding(node: &Value, widget_id: &str, key: &str, out: &mut Option<Strin
             _ => {}
         }
     }
-}
-
-/// The artboard rows the panel binds. `number` is 1-based LIST POSITION and is
-/// derived here rather than stored — `artboard.rs` says so, and a stored copy
-/// would be the one that drifts on reorder.
-fn artboards_json(doc: &Document) -> Value {
-    Value::Array(
-        doc.artboards
-            .iter()
-            .enumerate()
-            .map(|(i, a)| crate::interpreter::document_views::artboard_row(i, a))
-            .collect(),
-    )
 }
 
 // ---------------------------------------------------------------------------

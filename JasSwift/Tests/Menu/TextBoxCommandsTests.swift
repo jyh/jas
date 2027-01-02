@@ -134,11 +134,11 @@ private final class Box: NSTextView {
         }
     }
 
-    init() throws {
+    init(fill: JasLib.Color = Color(r: 0, g: 0, b: 1)) throws {
         let ws = try #require(WorkspaceData.load())
         let content = try #require(ws.panel(HexBox.panel)?["content"] as? [String: Any])
         model = Model(document: Document(layers: [Layer(name: "L", children: [
-            .rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: Color(r: 0, g: 0, b: 1)))),
+            .rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: fill))),
             .rect(Rect(x: 20, y: 0, width: 10, height: 10))])],
             selectedLayer: 0, selection: [ElementSelection.all([0, 0])]))
         model.fillOnTop = true
@@ -148,7 +148,7 @@ private final class Box: NSTextView {
         shell = window(host)
         HexBox.settle(host)
         field = try #require(HexBox.boxes(host).first { $0.placeholderString == "000000" })
-        #expect(field.stringValue == "0000ff", "fixture: the box shows the colour")
+        #expect(field.stringValue == fill.toHex(), "fixture: the box shows the colour")
     }
 
     func close() { shell.contentView = nil }
@@ -223,18 +223,22 @@ private final class Box: NSTextView {
     #expect(try box.takes("z"), "the box has typing to take back")
     #expect(editor.string == "00ff00", "the word as it was: \(editor.string)")
     try box.enter()
-    #expect(box.fill == "00ff00" && editor.string == "00ff00", "a word taken back is not entered: \(box.fill ?? "none")")
+    #expect(box.fill == "00ff00" && box.field.stringValue == "00ff00", "a word taken back is not entered: \(box.fill ?? "none")")
 
+    try box.click()
     try box.type("12ab34")
     #expect(try box.takes("z"))
     #expect(try box.takes("z", [.command, .shift]), "and it can be given again")
     try box.enter()
-    #expect(box.fill == "12ab34" && editor.string == "12ab34", "the word given again is entered: \(box.fill ?? "none")")
+    #expect(box.fill == "12ab34" && box.field.stringValue == "12ab34", "the word given again is entered: \(box.fill ?? "none")")
     #expect(!(try box.takes("z")), "after Enter the undo is the drawing's")
+    try box.click()
+    #expect(!(try box.takes("z")), "and when the box is clicked into again")
 
     try box.type("zzz")
     try box.enter()
-    #expect(box.fill == "12ab34" && editor.string == "12ab34", "fixture: a word that names no colour: \(editor.string)")
+    #expect(box.fill == "12ab34" && box.field.stringValue == "12ab34", "fixture: a word that names no colour: \(box.field.stringValue)")
+    try box.click()
     #expect(!(try box.takes("z")), "after a refused word too")
 }
 

@@ -19,6 +19,29 @@ pub fn number_input_commit(text: &str, min: Option<f64>, max: Option<f64>) -> Op
     parse_numeric_string(text).map(|v| clamp_to_declared(v, min, max))
 }
 
+/// What a `number_input` commits for a commit that names an arrow key: its text
+/// one `step` up or down, as a browser's number field steps. With a declared
+/// step the value goes to the next whole step from `min` (from 0 without one);
+/// without, it moves by 1. An empty field counts as 0. The text itself for any
+/// other widget or key, and for a text that is no number, which a commit refuses.
+pub fn arrow_text(widget: &serde_json::Value, text: &str, key: Option<&str>, ctx: Option<&serde_json::Value>) -> String {
+    let up = match key { Some("ArrowUp") => true, Some("ArrowDown") => false, _ => return text.to_string() };
+    if widget["type"] != "number_input" { return text.to_string(); }
+    let Some(now) = (if text.is_empty() { Some(0.0) } else { parse_numeric_string(text) }) else { return text.to_string() };
+    let bound = |key: &str| resolved_bound(widget, key, ctx);
+    let next = match bound("step").filter(|s| *s > 0.0) {
+        None => if up { now + 1.0 } else { now - 1.0 },
+        Some(step) => {
+            let base = bound("min").unwrap_or(0.0);
+            // A value a hair off a whole step, as 0.3 of 0.1 is, is on it.
+            let steps = (now - base) / step;
+            let whole = if (steps - steps.round()).abs() < 1e-6 { steps.round() } else { steps };
+            base + step * if up { whole.floor() + 1.0 } else { whole.ceil() - 1.0 }
+        }
+    };
+    crate::interpreter::character_host::fmt_num(clamp_to_declared(next, bound("min"), bound("max")))
+}
+
 /// A numeric string by the live reference's grammar — `^-?\d+(\.\d+)?$`
 /// (`workspace_interpreter/schema.py`'s `_NUMBER_STR_RE`, applied by
 /// `coerce_value` for a `type: number` field) — parsed to `f64`; `None` if the
@@ -483,6 +506,31 @@ fn json_value_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+
+    #[test]
+    fn an_arrow_key_steps_a_number_field() {
+        let step = |w: serde_json::Value, text: &str, key: &str| {
+            let mut w = w;
+            w["type"] = serde_json::json!("number_input");
+            arrow_text(&w, text, Some(key), Some(&serde_json::json!({"p": {"max": 10}})))
+        };
+        use serde_json::json;
+        // No step declared: by 1, from where it is.
+        assert_eq!(step(json!({}), "2.5", "ArrowUp"), "3.5");
+        assert_eq!(step(json!({}), "", "ArrowDown"), "-1");
+        // A declared step: to the next whole one, counted from `min`.
+        assert_eq!(step(json!({"step": 0.1}), "0.3", "ArrowUp"), "0.4");
+        assert_eq!(step(json!({"step": 5}), "7", "ArrowUp"), "10");
+        assert_eq!(step(json!({"step": 5}), "7", "ArrowDown"), "5");
+        assert_eq!(step(json!({"step": 5, "min": 1}), "7", "ArrowDown"), "6");
+        // Never past a bound, a bound one too.
+        assert_eq!(step(json!({"min": 1}), "1", "ArrowDown"), "1");
+        assert_eq!(step(json!({"bind": {"max": "p.max"}}), "10", "ArrowUp"), "10");
+        // A text that is no number, another key and another widget: as it is.
+        assert_eq!(step(json!({}), "abc", "ArrowUp"), "abc");
+        assert_eq!(step(json!({}), "4", "Enter"), "4");
+        assert_eq!(arrow_text(&json!({"type": "text_input"}), "4", Some("ArrowUp"), None), "4");
+    }
 
     #[test]
     fn bind_bounds_commit_corpus() {

@@ -136,11 +136,11 @@ internal static class PanelWire
         events is not null && events.Contains(eventName);
 
     /// <summary>
-    /// The plan paths of the text fields a draw shows (`text_input`,
-    /// `number_input`, `length_input`), in plan order.
+    /// The plan paths of the `text_input`s a draw shows, in plan order. A number's
+    /// or a length's field that comes with a choice takes no keyboard.
     /// </summary>
     internal static List<string> ShownInputs(IEnumerable<(string Path, string Type, bool Shown)> leaves) =>
-        leaves.Where(l => l.Shown && l.Type is "text_input" or "number_input" or "length_input")
+        leaves.Where(l => l.Shown && l.Type == "text_input")
               .Select(l => l.Path).ToList();
 
     /// <summary>
@@ -1442,7 +1442,16 @@ internal static class PanelWire
     /// skipped. Leaves are their own controls and never surfaces. Null when the
     /// plan does not parse: never read as "no surfaces".
     /// </summary>
-    internal static List<HitBox>? HitBoxes(string planJson)
+    internal static List<HitBox>? HitBoxes(string planJson) => Boxes(planJson)?.Where(b => b.Events.Count > 0).ToList();
+
+    /// <summary>
+    /// The containers that answer nothing and have an edge or a ground of their
+    /// own (a dialog's framed group, a Concepts row): drawn, and never pressed.
+    /// </summary>
+    internal static List<HitBox>? Frames(string planJson) =>
+        Boxes(planJson)?.Where(b => b.Events.Count == 0 && (b.Background ?? b.Border) is not null).ToList();
+
+    private static List<HitBox>? Boxes(string planJson)
     {
         try
         {
@@ -1459,7 +1468,7 @@ internal static class PanelWire
                 if (!root.TryGetProperty(list, out var entries)) { continue; }
                 foreach (var e in entries.EnumerateArray())
                 {
-                    if (ReadEvents(e.TryGetProperty("events", out var evs) ? evs.GetRawText() : null) is not { Count: > 0 } events) { continue; }
+                    var events = ReadEvents(e.TryGetProperty("events", out var evs) ? evs.GetRawText() : null) ?? new List<string>();
                     var p = e.GetProperty("path").EnumerateArray().Select(x => x.GetInt64()).ToArray();
                     if (hidden.Any(h => h.Length <= p.Length && h.SequenceEqual(p.Take(h.Length)))) { continue; }
                     var r = e.GetProperty("rect");
@@ -1476,12 +1485,8 @@ internal static class PanelWire
                         r.GetProperty("x").GetDouble(), r.GetProperty("y").GetDouble(),
                         r.GetProperty("w").GetDouble(), r.GetProperty("h").GetDouble(),
                         events,
-                        e.TryGetProperty("values", out var vs) && vs.ValueKind == System.Text.Json.JsonValueKind.Object
-                            && vs.TryGetProperty("bind.background", out var bg) && bg.ValueKind == System.Text.Json.JsonValueKind.String
-                            ? bg.GetString() : null,
-                        e.TryGetProperty("values", out var vb) && vb.ValueKind == System.Text.Json.JsonValueKind.Object
-                            && vb.TryGetProperty("bind.border", out var bd) && bd.ValueKind == System.Text.Json.JsonValueKind.String
-                            ? bd.GetString() : null,
+                        Said(e, "values", "bind.background") ?? Said(e, "display", "background"),
+                        Said(e, "values", "bind.border") ?? Said(e, "display", "border"),
                         ReadSelected(e),
                         e.TryGetProperty("static", out var st) && st.ValueKind == System.Text.Json.JsonValueKind.Object
                             && st.TryGetProperty("summary", out var sm) && sm.ValueKind == System.Text.Json.JsonValueKind.String

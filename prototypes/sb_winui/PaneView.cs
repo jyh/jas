@@ -126,6 +126,8 @@ public sealed partial class MainWindow
         /// selection's highlight is applied in place (a selection change
         /// re-plans without moving any rect, so it does not rebuild).</summary>
         private readonly Dictionary<string, HitSurface> _paneSurfaces = new();
+        /// <summary>The boxes that take no press and have an edge or a ground, by path.</summary>
+        private readonly Dictionary<string, Border> _paneFrames = new();
         /// <summary>flask §656: the pane's own keyboard focus; see <see cref="PressRow"/>.</summary>
         private FocusPlace? _paneFocus;
 
@@ -239,6 +241,7 @@ public sealed partial class MainWindow
             // jas §612: the layout containers that answer events (a row, a
             // select square) get a hit surface beneath their children.
             var hits = PanelWire.HitBoxes(snap.PlanJson) ?? new List<PanelWire.HitBox>();
+            var frames = PanelWire.Frames(snap.PlanJson) ?? new List<PanelWire.HitBox>();
 
             // The panel id is part of the signature: two panels with the same
             // leaves would otherwise keep controls that address the wrong panel.
@@ -253,18 +256,23 @@ public sealed partial class MainWindow
                 + "|" + (l.Options?.Signature ?? "")
                 + "|" + (l.Track?.ToString() ?? "")))
                 + "\n" + string.Join("\n", boxes)
+                + "\n" + string.Join("\n", frames.Select(f => $"{f.Path}|{f.X},{f.Y},{f.W},{f.H}|{f.Border}"))
                 + "\n" + string.Join("\n", hits.Select(h => $"{h.Path}|{h.Id}|{h.X},{h.Y},{h.W},{h.H}|{string.Join(",", h.Events)}|{h.Section}|{h.Folded}"));
             var rebuilt = signature != _paneSignature;
             var samePanel = _paneDrawnPanel == snap.PanelId;
             _paneDrawnPanel = snap.PanelId;
             _paneHits = hits;
-            if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits, samePanel); }
+            if (rebuilt) { BuildPane(leaves, icons, height, boxes, frames, hits, samePanel); }
             _paneSignature = signature;
             NamePaneFocus();
             _rowHand.Drawn(hits, _paneCheckedEdge);
 
             // jas §630: each surface's paint is the plan's `bind.background`
             // NOW (a panel-selected row's highlight), applied every tick.
+            foreach (var frame in frames)
+            {
+                if (_paneFrames.TryGetValue(frame.Path, out var ground)) { ground.Background = SurfaceBrush(frame.Background); }
+            }
             foreach (var hit in hits)
             {
                 if (_paneSurfaces.TryGetValue(hit.Path, out var face))
@@ -458,7 +466,7 @@ public sealed partial class MainWindow
         /// `[type]` placeholder and COUNTED, never dropped.
         /// </summary>
         private void BuildPane(List<PaneLeaf> leaves, Dictionary<string, (string Viewbox, string Svg)> icons, long height,
-                               List<PanelWire.ActiveBox> boxes, List<PanelWire.HitBox> hits, bool samePanel)
+                               List<PanelWire.ActiveBox> boxes, List<PanelWire.HitBox> frames, List<PanelWire.HitBox> hits, bool samePanel)
         {
             _paneBuild++;
 
@@ -510,6 +518,21 @@ public sealed partial class MainWindow
                 };
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(face, box.X);
                 Microsoft.UI.Xaml.Controls.Canvas.SetTop(face, box.Y);
+                Put(face);
+            }
+            // Under the surfaces: a frame, or the ground of a row, that takes no press.
+            _paneFrames.Clear();
+            foreach (var frame in frames)
+            {
+                var face = new Border { Width = frame.W, Height = frame.H, Background = SurfaceBrush(frame.Background), IsHitTestVisible = false };
+                if (PanelWire.SurfaceBorder(frame.Border) is { } edge)
+                {
+                    face.BorderThickness = new Thickness(edge.Width);
+                    face.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0xFF, edge.R, edge.G, edge.B));
+                }
+                _paneFrames[frame.Path] = face;
+                Microsoft.UI.Xaml.Controls.Canvas.SetLeft(face, frame.X);
+                Microsoft.UI.Xaml.Controls.Canvas.SetTop(face, frame.Y);
                 Put(face);
             }
             // jas §612: a container that answers events gets a transparent hit
@@ -824,7 +847,7 @@ public sealed partial class MainWindow
                         inputs++;
                         if (leaf.Id.Length == 0) { unaddressable++; }
                         optionsRefused += leaf.Options?.Refused ?? 0;
-                        el = BuildChoice(leaf);
+                        el = BuildChoice(leaf, icons);
                         break;
 
                     // FORK A (#384): a `slider` is an input kind. The track is the
@@ -1110,6 +1133,15 @@ public sealed partial class MainWindow
                 MinWidth = 0,
                 MinHeight = 0,
                 GroupName = "radio:" + leaf.Path,
+                Padding = new Thickness(8, 0, 0, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+            };
+            // The template stands the circle in a row of 32 DIP, as a number and not
+            // as a resource: in the plan's lower row its lower half was cut off.
+            radio.Loaded += (_, _) =>
+            {
+                if (PanelWire.RadioScale(leaf.H) is not null && TemplatePart<FrameworkElement>(radio, "OuterEllipse") is { } circle
+                    && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(circle) is Grid row) { row.Height = leaf.H; }
             };
             var (id, path) = (leaf.Id, leaf.Path);
             radio.Click += (_, _) =>
@@ -1301,6 +1333,7 @@ public sealed partial class MainWindow
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
             };
+            if (leaf.Literal("summary") is { Length: > 0 } tip) { ToolTipService.SetToolTip(tile, tip); }
             if (PanelWire.ShowsPicture(leaf.Literal("preview")))
             {
                 tile.Host = PictureHost();
@@ -2354,6 +2387,7 @@ public sealed partial class MainWindow
                     _w.Report($"PANEL PICTURE NONE {leaf.Id} -- the surface is an outline");
                 }
             }
+            if (el is ColorBarSurface marked) { marked.ShowMark(FieldWire.MarkAt(leaf.Shown("mark"), leaf.W, leaf.H), leaf.Type == "color_gradient", leaf.W); }
             var off = leaf.Value("bind.disabled") == "true";
             var on = leaf.Value("bind.checked") == "true";
             var typing = false;
@@ -2873,6 +2907,14 @@ public sealed partial class MainWindow
             // other field commits, as before. The plan's `events` says which.
             var takesKeys = PanelWire.Answers(leaf.Events, "keydown");
             var takesBlur = PanelWire.Answers(leaf.Events, "blur");
+            // Heard on its way down: the box uses the arrows itself on their way up.
+            box.PreviewKeyDown += (_, e) =>
+            {
+                if (FieldWire.StepKey(leaf.Type, takesKeys
+                    || IsKeyDown(Windows.System.VirtualKey.Shift) || IsKeyDown(Windows.System.VirtualKey.Control) || IsKeyDown(Windows.System.VirtualKey.Menu), e.Key.ToString()) is not { } arrow) { return; }
+                e.Handled = true;
+                CommitBox(box, id, leaf.Path, arrow);
+            };
             box.KeyDown += (_, e) =>
             {
                 if (takesKeys)
@@ -2888,6 +2930,7 @@ public sealed partial class MainWindow
                 // In a dialog the key goes on: it is the default button's too, after the word.
                 e.Handled = !_dialog;
                 CommitBox(box, id, leaf.Path);
+                if (!_dialog) { _w.KeysToTheDrawing(); }
             };
             // A field that the engine wants to hear of at every letter (Layers'
             // search, a dialog's fields): each text is sent once, and the commit,
@@ -2925,12 +2968,12 @@ public sealed partial class MainWindow
             box.Text = text;
         }
 
-        private void CommitBox(TextBox box, string widget, string? path = null)
+        private void CommitBox(TextBox box, string widget, string? path = null, string? key = null)
         {
             var text = box.Text;
             ShowInBox(box, box.Tag as string ?? "");
             if (_typed.TryGetValue(box, out var typed)) { typed.Owed = false; }
-            SendPane(widget, "commit", text, path);
+            SendPane(widget, "commit", text, path, key: key);
         }
 
         /// <summary>
@@ -3231,7 +3274,7 @@ public sealed partial class MainWindow
         /// AS IT SENDS, exactly as a number box is, so a refused pick leaves the
         /// core's value on screen and an accepted one is shown by the re-read.
         /// </summary>
-        private ComboBox BuildChoice(PaneLeaf leaf)
+        private ComboBox BuildChoice(PaneLeaf leaf, Dictionary<string, (string Viewbox, string Svg)> icons)
         {
             var items = leaf.Options?.Items ?? new List<PaneOption>();
             var combo = new ComboBox
@@ -3258,6 +3301,23 @@ public sealed partial class MainWindow
                 grid.ColumnDefinitions[1].Width = new GridLength(PanelWire.ChoiceArrow.Column);
                 arrow.Margin = new Thickness(0, 0, PanelWire.ChoiceArrow.Right, 0);
             };
+            // One with a picture shows it in place of the chosen entry (Paragraph's
+            // two lists): what is chosen is marked in the open list.
+            if (leaf.Type == "icon_select" && leaf.IconName is { } picture && icons.TryGetValue(picture, out var def))
+            {
+                var face = new ContentControl { IsTabStop = false, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                _paneIconsPending++;
+                LoadIcon(face, def.Viewbox, def.Svg, 14, _paneBuild);
+                combo.Loaded += (_, _) =>
+                {
+                    if (face.Parent is not null || TemplatePart<ContentPresenter>(combo, "ContentPresenter") is not { } words) { return; }
+                    if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(words) is not Grid grid) { return; }
+                    words.Opacity = 0;
+                    Grid.SetRow(face, Grid.GetRow(words));
+                    Grid.SetColumn(face, Grid.GetColumn(words));
+                    grid.Children.Add(face);
+                };
+            }
             foreach (var row in items)
             {
                 if (combo.IsEditable) { combo.Items.Add(PanelWire.ChoiceText(row)); continue; }
@@ -3285,11 +3345,26 @@ public sealed partial class MainWindow
             // older than the core's own value.
             string? typed = null;
             var undoing = false;
+            // Whether the mouse was the last to touch the shut combo: a list opened by
+            // a key keeps the keys when it closes.
+            var byMouse = false;
+            combo.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => byMouse = true), true);
+            combo.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, _) =>
+            {
+                if (!combo.IsDropDownOpen) { byMouse = false; }
+            }), true);
             combo.DropDownOpened += (_, _) => listJustClosed = false;
             combo.DropDownClosed += (_, _) =>
             {
                 listJustClosed = true;
-                combo.DispatcherQueue.TryEnqueue(() => listJustClosed = false);
+                combo.DispatcherQueue.TryEnqueue(() =>
+                {
+                    listJustClosed = false;
+                    // The list has been used: the letters are the drawing's again. Kept
+                    // here, the next tool's letter chose another entry as well. What was
+                    // clicked meanwhile keeps the focus it took.
+                    if (!_dialog && byMouse && FocusStaysIn(combo)) { _w.KeysToTheDrawing("list"); }
+                });
             };
             combo.SelectionChanged += (_, _) =>
             {
@@ -3373,6 +3448,7 @@ public sealed partial class MainWindow
                         if (send is not null) { SendPane(id, "commit", send, leaf.Path); }
                         // In a dialog the Enter is the default button's too, after the word.
                         if (_dialog && !combo.IsDropDownOpen) { _w.DialogEnter(e.KeyStatus.WasKeyDown); }
+                        if (!_dialog) { combo.IsDropDownOpen = false; _w.KeysToTheDrawing(); }
                     };
                 };
                 // Typed text crosses as TEXT; the core parses it by the kind. Text
@@ -3657,6 +3733,46 @@ internal sealed partial class PreviewTile : Grid, IPictureTile
 /// </summary>
 internal sealed partial class ColorBarSurface : Grid
 {
+    private FrameworkElement? _mark;
+
+    /// <summary>
+    /// The mark over the picture, where the engine says that the colour is: a
+    /// white ring in the square, a white line with a black edge across the strip.
+    /// </summary>
+    internal void ShowMark((double X, double Y)? at, bool square, double width)
+    {
+        if (at is not { } place)
+        {
+            if (_mark is not null) { _mark.Visibility = Visibility.Collapsed; }
+            return;
+        }
+        if (_mark is null)
+        {
+            var white = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White);
+            _mark = square
+                ? new Grid
+                {
+                    Width = 12,
+                    Height = 12,
+                    Children =
+                    {
+                        // A thin dark ring around the white one, for a place that is white itself.
+                        new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 12, Height = 12, Stroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x80, 0, 0, 0)), StrokeThickness = 1 },
+                        new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 10, Height = 10, Stroke = white, StrokeThickness = 2 },
+                    },
+                }
+                : new Border { Width = width, Height = 4, Background = white, BorderThickness = new Thickness(1), BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black) };
+            (_mark.HorizontalAlignment, _mark.VerticalAlignment, _mark.IsHitTestVisible) = (HorizontalAlignment.Left, VerticalAlignment.Top, false);
+            _mark.RenderTransform = new Microsoft.UI.Xaml.Media.TranslateTransform();
+            Children.Add(_mark);
+        }
+        _mark.Visibility = Visibility.Visible;
+        if (_mark.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform move)
+        {
+            (move.X, move.Y) = square ? (place.X - 6, place.Y - 6) : (0, place.Y - 2);
+        }
+    }
+
     protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
         new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
 }

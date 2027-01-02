@@ -1423,8 +1423,8 @@ def test_a_color_bar_is_an_input_kind_with_the_sliders_events():
 # ── The Color Picker's strip and field (finding 13, step 2b) ──────────────
 # The strip (`color_hue_bar`) parses ONE number v; the field
 # (`color_gradient`) parses a point "u,v" as color_bar does. A commit writes
-# the PICK, rounded half away from zero, to the dialog's binds, and only in
-# H mode (`dialog.radio_channel`, absent meaning h); off H it is WrongMode.
+# the PICK, rounded half away from zero, to the dialog: the strip's to the
+# channel whose radio is on (`dialog.radio_channel`, absent meaning h).
 
 _PICKS = os.path.join(os.path.dirname(__file__), "..", "..", "test_fixtures",
                       "algorithms", "picker_picks.json")
@@ -1442,7 +1442,7 @@ _FIELD = {"type": "color_gradient",
 
 def _picker(**fields):
     store = StateStore()
-    store.init_dialog("color_picker", {"h": 7, "s": 7, "b": 7, **fields})
+    store.init_dialog("color_picker", {"h": 7, "s": 7, "b": 7, "r": 7, "g": 7, "bl": 7, **fields})
     return store
 
 
@@ -1523,25 +1523,26 @@ def test_a_picker_commit_replays_picker_commits_json(vec):
         assert (store.get_dialog("h"), store.get_dialog("s"), store.get_dialog("b")) == (7, 7, 7)
         return
     assert r.outcome == "committed" and r.value == vec["value"], (vec["name"], r)
-    want = {"h": 7, "s": 7, "b": 7}
-    want.update({_ROLE_KEY[role]: n for role, n in vec["writes"].items()})
-    got = {k: store.get_dialog(k) for k in ("h", "s", "b")}
+    role_key = {**_ROLE_KEY, "value": vec.get("radio_channel", "h")}
+    want = {"h": 7, "s": 7, "b": 7, "r": 7, "g": 7, "bl": 7}
+    want.update({role_key[role]: n for role, n in vec["writes"].items()})
+    got = {k: store.get_dialog(k) for k in want}
     assert got == want, (vec["name"], got)
 
 
-@pytest.mark.parametrize("widget, text", [(_STRIP, "0.5"), (_FIELD, "0.5,0.5")])
-@pytest.mark.parametrize("mode", ["s", "b", "r", "g", "bl"])
-def test_off_h_mode_a_pick_is_refused_wrong_mode_and_writes_nothing(widget, text, mode):
+@pytest.mark.parametrize("mode, want", [("s", 75), ("b", 75), ("r", 191), ("g", 191), ("bl", 191)])
+def test_the_strip_writes_the_channel_whose_radio_is_on_and_the_field_its_own_two(mode, want):
     store = _picker(radio_channel=mode)
-    r = we.commit(widget, text, store, panel=None)
-    assert r == we.EventResult("refused", reason=we.WRONG_MODE), (mode, r)
-    assert (store.get_dialog("h"), store.get_dialog("s"), store.get_dialog("b")) == (7, 7, 7)
-
+    assert we.commit(_STRIP, "0.25", store, panel=None).outcome == "committed"
+    assert {k: store.get_dialog(k) for k in ("h", "s", "b", "r", "g", "bl")} == \
+        {"h": 7, "s": 7, "b": 7, "r": 7, "g": 7, "bl": 7, mode: want}
+    assert we.commit(_FIELD, "0.1,0.1", store, panel=None).outcome == "committed"
+    assert (store.get_dialog("h"), store.get_dialog("s"), store.get_dialog("b")) == (7, 10, 90)
 
 
 @pytest.mark.parametrize("mode", [3, True, ["s"]], ids=["number", "bool", "list"])
 def test_a_radio_channel_that_is_not_text_is_h_mode(mode):
-    """#794's LOW 2: only a TEXT mode other than `h` is WrongMode. A mode
+    """#794's LOW 2: a mode
     that is not text reads as h, as the engine's door and its pictures read
     it (`panel_plan.rs` `display_of`, `panel_behavior.rs` `commit_value`)."""
     store = _picker(radio_channel=mode)
@@ -1551,7 +1552,7 @@ def test_a_radio_channel_that_is_not_text_is_h_mode(mode):
 
 
 def test_an_empty_radio_channel_is_wrong_mode():
-    """The control for the arm above: an empty TEXT mode is not h."""
+    """The control for the arm above: an empty text is no channel."""
     store = _picker(radio_channel="")
     assert we.commit(_STRIP, "0.25", store, panel=None) == \
         we.EventResult("refused", reason=we.WRONG_MODE)

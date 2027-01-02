@@ -3022,11 +3022,6 @@ private func elemChildren(_ e: Element) -> [Element] { e.pathChildren }
 // integration waits on threading the theme through CanvasNSView.
 
 private let artboardBorderColor = CGColor(gray: 0.2, alpha: 1.0)
-/// Pasteboard (canvas background outside artboards). Medium gray so
-/// white artboards stand out as "paper on a layout table." Hardcoded
-/// pending the Phase-D theme threading; follows the vector-illustration
-/// pasteboard convention rather than the dock theme.
-private let canvasBackgroundColor = CGColor(gray: 0.47, alpha: 1.0)
 /// Default fill drawn for an artboard whose `fill` is `.transparent`.
 /// Without this the canvas-bg color would show through and there'd be
 /// no visual distinction between artboard and pasteboard.
@@ -3507,6 +3502,11 @@ func canonicalKeyName(_ event: NSEvent) -> String {
 /// Dispatches mouse/key events through the CanvasTool protocol.
 class CanvasNSView: NSView {
     var document: Document = Document()
+    /// What lies around the artboards: the theme's `pane_bg` (CANVAS.md, *What is
+    /// painted, from the bottom up*).
+    var surround: NSColor = resolveAppearance(defaultAppearanceName).paneBg {
+        didSet { if surround != oldValue { needsDisplay = true } }
+    }
     /// Holds a double-click until its release (`CanvasClickOrder`).
     var clickOrder = CanvasClickOrder()
     /// Panel-selected artboard ids (ARTBOARDS.md §Selection
@@ -4060,11 +4060,11 @@ class CanvasNSView: NSView {
                                                  y: CGFloat(controller?.model.viewOffsetY ?? 0))
                         .scaledBy(x: CGFloat(controller?.model.zoomLevel ?? 1),
                                   y: CGFloat(controller?.model.zoomLevel ?? 1))
-                    let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document] c in
+                    let backdrop: ((CGContext) -> Void)? = isolatedPage ? nil : { [bounds, document, surround] c in
                         if onPasteboard {
                             c.saveGState()
                             c.concatenate(view.inverted())
-                            c.setFillColor(canvasBackgroundColor)
+                            c.setFillColor(surround.cgColor)
                             c.fill(bounds)
                             c.restoreGState()
                         }
@@ -4131,12 +4131,10 @@ class CanvasNSView: NSView {
         // it every brushed path renders as a plain stroke — see
         // `installCanvasBrushRegistry`.
         if let model = controller?.model { installCanvasBrushRegistry(from: model) }
-        // Layer 1: pasteboard (canvas background). Medium gray; the
-        // artboard fills draw white over it so the artboard reads as
-        // "paper on a layout table." Filled in screen-space before the
+        // Layer 1: the surround, in the theme's colour. Filled in screen-space before the
         // view transform so it covers the viewport regardless of zoom
         // and pan. Per ZOOM_TOOL.md §Anchor and clamp math.
-        ctx.setFillColor(canvasBackgroundColor)
+        ctx.setFillColor(surround.cgColor)
         ctx.fill(bounds)
         askForGlideFrame()
         // Sync model viewport size with the current canvas bounds.
@@ -5150,6 +5148,7 @@ struct CanvasRepresentable: NSViewRepresentable {
     let document: Document
     let controller: Controller
     @Binding var currentTool: Tool
+    let surround: NSColor
     var onFocus: (() -> Void)?
     var onOpenDialog: ((String, [String: Any]) -> Void)?
 
@@ -5163,6 +5162,7 @@ struct CanvasRepresentable: NSViewRepresentable {
         view.setAccessibilityIdentifier("jas_canvas")
         view.document = document
         view.controller = controller
+        view.surround = surround
         view.currentTool = currentTool
         view.onToolRead = { [self] in self.currentTool }
         view.onToolChange = { [self] tool in self.currentTool = tool }
@@ -5174,6 +5174,7 @@ struct CanvasRepresentable: NSViewRepresentable {
     func updateNSView(_ nsView: CanvasNSView, context: Context) {
         nsView.document = document
         nsView.controller = controller
+        nsView.surround = surround
         nsView.currentTool = currentTool
         nsView.onToolRead = { [self] in self.currentTool }
         nsView.onToolChange = { [self] tool in self.currentTool = tool }
