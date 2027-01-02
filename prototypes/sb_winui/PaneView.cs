@@ -2910,7 +2910,8 @@ public sealed partial class MainWindow
             // Heard on its way down: the box uses the arrows itself on their way up.
             box.PreviewKeyDown += (_, e) =>
             {
-                if (FieldWire.StepKey(leaf.Type, takesKeys, e.Key.ToString()) is not { } arrow) { return; }
+                if (FieldWire.StepKey(leaf.Type, takesKeys
+                    || IsKeyDown(Windows.System.VirtualKey.Shift) || IsKeyDown(Windows.System.VirtualKey.Control) || IsKeyDown(Windows.System.VirtualKey.Menu), e.Key.ToString()) is not { } arrow) { return; }
                 e.Handled = true;
                 CommitBox(box, id, leaf.Path, arrow);
             };
