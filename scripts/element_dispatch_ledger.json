@@ -155,6 +155,11 @@
       "reason": "Asks whether the stroke of the shape in hand can be on the inside of it. A container has no stroke; the box and the hit test ask this of each member.",
       "handled_at": "element.rs::bounds and hit_law.rs::painted_hit go into the members"
     },
+    "rust:jas_dioxus/src/workspace/app_state.rs::a_new_text_has_the_font_that_the_panel_shows": {
+      "verdict": "leaf_only",
+      "reason": "A test that reads the font of the one text the Type tool has just made. A container here would be a failure, and its last arm panics.",
+      "handled_at": "the same function: its last arm panics with the element it met"
+    },
     "rust:jas_dioxus/src/painter/element_render.rs::emit_shape": {
       "verdict": "leaf_only",
       "reason": "Draws one shape in its own paint. A container has no paint of its own, and both walks have gone into it before they come here.",
