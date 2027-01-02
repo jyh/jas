@@ -74,7 +74,6 @@ pub(crate) struct Parked {
     saved_svg: Option<String>,
     path: Option<String>,
     tool: ToolSlot,
-    reveal_seen: Option<Vec<Vec<usize>>>,
     own: OwnState,
 }
 
@@ -156,16 +155,22 @@ impl JasEngine {
     /// Make `next` the engine's own document, and hand back the one that was.
     fn bring(&self, next: Parked) -> Parked {
         self.give_back_lent_tools();
+        // What the store holds of this one's rows is its own; the next brings its own.
+        self.follow_layers_rows();
         let own = OwnState::of(&self.store.borrow());
         let was = Parked {
             model: self.put_in_front(next.model),
             saved_svg: self.saved_svg.replace(next.saved_svg),
             path: std::mem::replace(&mut self.tabs.borrow_mut().path, next.path),
             tool: std::mem::replace(&mut *self.tool_slot(), next.tool),
-            reveal_seen: self.layers_reveal_seen.replace(next.reveal_seen),
             own,
         };
         next.own.put(&mut self.store.borrow_mut());
+        *self.rows_remembered.borrow_mut() = None;
+        self.follow_layers_rows();
+        *self.row_hand.borrow_mut() = None;
+        // A row to scroll to is of the document that was.
+        *self.row_to_show.borrow_mut() = None;
         self.sync_viewport();
         was
     }
@@ -188,7 +193,7 @@ impl JasEngine {
 
     /// Put a new document at the end of the row of tabs, in front.
     pub(crate) fn add_tab(&self, model: Model, saved_svg: Option<String>, path: Option<String>) {
-        let was = self.bring(Parked { model, saved_svg, path, tool: None, reveal_seen: None, own: OwnState::plain() });
+        let was = self.bring(Parked { model, saved_svg, path, tool: None, own: OwnState::plain() });
         {
             let mut t = self.tabs.borrow_mut();
             let front = t.front;
@@ -241,7 +246,7 @@ impl JasEngine {
         if n == 1 {
             // Named, so that it takes no `Untitled-N` from the next document.
             let empty = Model::new(Default::default(), Some(String::new()));
-            self.bring(Parked { model: empty, saved_svg: None, path: None, tool: None, reveal_seen: None, own: OwnState::plain() });
+            self.bring(Parked { model: empty, saved_svg: None, path: None, tool: None, own: OwnState::plain() });
             *self.tabs.borrow_mut() = Tabs::default();
         } else {
             let next = if index > 0 { index - 1 } else { 1 };

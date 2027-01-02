@@ -428,6 +428,17 @@ internal sealed class MenuActionCmd : Cmd
     internal string? Whole;
 }
 
+/// <summary>A hand that drags rows of a panel's list (`jas_row_drag`).</summary>
+internal sealed class RowDragCmd : Cmd
+{
+    /// <summary>What the hand does (<see cref="RowWire.Ask"/>).</summary>
+    internal string Ask = "";
+    /// <summary>A move over the rows: of those that follow each other only the last one counts.</summary>
+    internal bool Over;
+    /// <summary>Takes the engine's answer, on the UI thread.</summary>
+    internal Action<string>? Told;
+}
+
 /// <summary>
 /// Row 257 D4: READ a row's context menu (`jas_panel_row_menu`) for the pane
 /// to draw. It is queued right after the row's `secondary_press`, so the menu
@@ -2376,6 +2387,12 @@ internal sealed unsafe class Canvas : IDisposable
                     // SB_PROBE (jas 1006 A): an item RUN, run or refused; a read
                     // of the menu (Index < 0) moves nothing and is not probed.
                     if (ProbePath is not null && pm.Index >= 0) { _probePending = true; }
+                    break;
+
+                case RowDragCmd rd:
+                    if (rd.Over && i + 1 < batch.Count && batch[i + 1] is RowDragCmd { Over: true }) { break; }
+                    if (ApplyRowDrag(rd)) { dirty = true; cause = "panel"; if (ProbePath is not null) { _probePending = true; } }
+                    if (!rd.Over) { _panelStale = true; }
                     break;
 
                 case RowMenuCmd rm:
@@ -5528,6 +5545,11 @@ internal sealed unsafe class Canvas : IDisposable
     {
         var plans = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var key in _panes.Keys.ToList()) { plans[key] = ApplyPaneRefresh(key, cause); }
+        // After the plans, which hold the row by then.
+        if (_engine != IntPtr.Zero && RowWire.ReadShow(JasCore.TakeString(JasCore.jas_row_to_show(_engine))) is { } show)
+        {
+            PostToUi(() => RowToShow?.Invoke(show.Panel, show.Row));
+        }
         return plans;
     }
 
@@ -5732,6 +5754,12 @@ internal sealed unsafe class Canvas : IDisposable
     internal void PanelMenu(PanelMenuCmd cmd) => _queue.Add(cmd);
 
     internal void RowMenu(RowMenuCmd cmd) => _queue.Add(cmd);
+
+    /// <summary>A panel's row that should be scrolled to: the panel and the row's plan path, on the UI thread.</summary>
+    internal Action<string, string>? RowToShow { get; set; }
+
+    /// <summary>Queue what a hand does that drags rows of a panel.</summary>
+    internal void RowDrag(RowDragCmd cmd) => _queue.Add(cmd);
 
     internal void LayoutOp(LayoutOpCmd cmd) => _queue.Add(cmd);
 
@@ -5968,6 +5996,23 @@ internal sealed unsafe class Canvas : IDisposable
         PostToUi(() => RowMenuRead?.Invoke(p, at, json));
     }
 
+    /// <summary>One thing that a hand does with a panel's rows. True when the drawing changed.</summary>
+    private bool ApplyRowDrag(RowDragCmd cmd)
+    {
+        if (_engine == IntPtr.Zero) { return false; }
+        var ask = System.Text.Encoding.UTF8.GetBytes(cmd.Ask);
+        var answer = JasCore.TakeString(JasCore.jas_row_drag(_engine, ask, (nuint)ask.Length));
+        if (!cmd.Over) { _report($"ROW DRAG {cmd.Ask} told={answer} {Tids()}"); }
+        PostToUi(() => cmd.Told?.Invoke(answer));
+        if (RowWire.Read(answer) is { DocChanged: true })
+        {
+            DirtyFromModel();
+            ApplyMenuRefresh("panel");
+        }
+        // The canvas frames the artboard whose row a drag has just selected.
+        return !cmd.Over;
+    }
+
     /// <summary>
     /// A panel menu, READ or RUN in the engine. Every outcome is a row: `PANEL
     /// MENU READ` names the count and which rows the core checked; a run writes
@@ -6040,7 +6085,8 @@ internal sealed unsafe class Canvas : IDisposable
         _report($"PANEL MENU RAN {runHead} outcome={(channel.Length == 0 ? "changed" : "unchanged")} "
               + $"changed-rows={changedRows} doc-changed={(docChanged ? "true" : "false")} "
               + $"channel={(channel.Length == 0 ? "(clear)" : channel)} {Tids()}");
-        return docChanged;
+        // Enter Isolation Mode fades the rest and leaves the document as it was.
+        return PanelWire.PanelEventRepaints(docChanged, channel);
     }
 
     /// <summary>

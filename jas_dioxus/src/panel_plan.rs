@@ -202,8 +202,9 @@ fn events_of(node: &Value) -> Vec<Value> {
         }
     };
     for b in node.get("behavior").and_then(Value::as_array).into_iter().flatten() {
+        // `click_and_wait` is another name of `double_click`, in every app.
         let ev = b.get("event").and_then(Value::as_str).unwrap_or("click");
-        add(ev);
+        add(if ev == "click_and_wait" { "double_click" } else { ev });
     }
     if node.get("action").and_then(Value::as_str).is_some() {
         add("click");

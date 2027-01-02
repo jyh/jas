@@ -186,11 +186,13 @@ pub struct JasEngine {
     /// every colour tick (`panel_scope::sync_colour_state`), so an effect that
     /// reads them reads what the panels show.
     pub(crate) store: RefCell<StateStore>,
-    /// The canvas selection the Layers reveal last ran for (row 78 step 3).
-    /// Each pointer, action and event crossing ends by running the reveal if
-    /// the selection CHANGED since, so the level-1 runner sees it as the
-    /// shell does. `None` until the first crossing.
-    pub(crate) layers_reveal_seen: RefCell<Option<Vec<Vec<usize>>>>,
+    /// The Layers rows that the store and the model last agreed on
+    /// ([`JasEngine::follow_layers_rows`]), and the rows that a hand drags.
+    pub(crate) rows_remembered: RefCell<Option<crate::ffi_rows::Remembered>>,
+    pub(crate) row_hand: RefCell<Option<crate::ffi_rows::Held>>,
+    /// The Layers row that the last change of the canvas selection asks the
+    /// panel to scroll to, until a shell takes it ([`crate::ffi_rows::jas_row_to_show`]).
+    pub(crate) row_to_show: RefCell<Option<Vec<usize>>>,
     /// ⭐ ROW DU: physical pixels per DIP, as the shell's display reports it.
     ///
     /// ⛔ IT LIVES HERE, NOT IN THE SHELL. The shell sends the physical pixels
@@ -315,13 +317,16 @@ impl JasEngine {
     /// (`tree_reveal_keep`) over the Layers panel's `collapsed_paths`. Run at
     /// the end of every pointer, action and event crossing, never from a draw.
     pub(crate) fn reveal_layers_selection_if_changed(&self) {
+        self.follow_layers_rows();
         let mut sel: Vec<Vec<usize>> = self.model.borrow().document().selection
             .iter().map(|es| es.path.clone()).collect();
         sel.sort();
-        if self.layers_reveal_seen.borrow().as_ref() == Some(&sel) {
+        // The model's, which goes along when an edit moves the same shapes.
+        if self.model.borrow().layers_reveal_seen.as_ref() == Some(&sel) {
             return;
         }
-        *self.layers_reveal_seen.borrow_mut() = Some(sel.clone());
+        self.model.borrow_mut().layers_reveal_seen = Some(sel.clone());
+        *self.row_to_show.borrow_mut() = sel.first().cloned();
         let mut store = self.store.borrow_mut();
         let Some(items) = store.get_panel("layers_panel_content", "collapsed_paths").as_array().cloned() else {
             return;
@@ -331,6 +336,8 @@ impl JasEngine {
         if kept.len() != before {
             store.set_panel("layers_panel_content", "collapsed_paths", serde_json::Value::Array(kept));
         }
+        drop(store);
+        self.follow_layers_rows();
     }
 
     /// Clear, at the end of a crossing, an Align key that the crossing's
@@ -499,7 +506,9 @@ impl JasEngine {
         }
         JasEngine {
             model: RefCell::new(model),
-            layers_reveal_seen: RefCell::new(None),
+            rows_remembered: RefCell::default(),
+            row_hand: RefCell::default(),
+            row_to_show: RefCell::default(),
             tabs: RefCell::new(crate::ffi_tabs::Tabs::one()),
             saved_svg: RefCell::new(None),
             last_error: RefCell::new(None),
@@ -849,6 +858,7 @@ fn tool_param_literal(v: &serde_json::Value) -> Option<String> {
 }
 
 fn engine_scope_of(engine: &JasEngine, panel_id: &str) -> serde_json::Value {
+    engine.follow_layers_rows();
     let mut scope = crate::panel_scope::engine_scope_open(
         &engine.panel.borrow(), &engine.store.borrow(), &engine.model.borrow(), panel_id,
         &engine.open_documents());
@@ -878,7 +888,7 @@ fn panel_ctx_for(
     scope
 }
 
-fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
+pub(crate) fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
     panel_ctx_for(engine, ws, panel_id, engine.appearance().as_deref())
 }
 
@@ -5479,7 +5489,14 @@ mod tests {
             .filter_map(|k| plan[*k].as_array()).flatten().collect();
         let events_of = |id: &str| all.iter().find(|r| r["id"] == id).map(|r| r["events"].clone());
         assert_eq!(events_of("ap_number"), Some(serde_json::json!(["click"])));
-        assert_eq!(events_of("ap_name"), Some(serde_json::json!(["click", "click_and_wait"])), "declared order, once each");
+        assert_eq!(events_of("ap_name"), Some(serde_json::json!(["click", "double_click"])), "declared order, once each");
+        // A double click on the name opens its field (`click_and_wait`).
+        let path = all.iter().find(|r| r["id"] == "ap_name").unwrap()["path"].clone();
+        let (reply, err) = behave(e, "artboards_panel_content",
+            &serde_json::json!({"widget": "ap_name", "event": "double_click", "path": path}).to_string());
+        assert_eq!(err, "", "{reply}");
+        let plan: serde_json::Value = serde_json::from_str(&plan_of(e, "artboards_panel_content", 228, 600)).unwrap();
+        assert!(plan["leaves"].as_array().unwrap().iter().any(|r| r["id"] == "ap_name_edit" && r["values"]["bind.visible"] == "true"));
         assert!(all.iter().all(|r| r["events"].is_array()), "every entry carries the key");
         assert!(all.iter().any(|r| r["events"] == serde_json::json!([])), "the control: a leaf that answers nothing");
         unsafe { jas_engine_free(e) };

@@ -35,7 +35,7 @@ New needs no dialog. It puts a document with one empty layer called `Layer` and 
 ### The row of tabs
 
 - Tabs stand in the order in which the documents were opened. They cannot be moved.
-- A tab shows the name, with a blank and `*` after it while the document is modified: `plan.svg *`.
+- A tab shows the name, a file's without the folders it lies in, with a blank and `*` after it while the document is modified: `plan.svg *`.
 - A click on a tab brings its document to the front; a click on its × closes it.
 - The tabs have the DOM ids `canvas_tab_0`, `canvas_tab_1` and so on, their × `canvas_tab_close_0` and so on, counted from the left. When a tab closes, those after it move up. Tab does not stop at them.
 

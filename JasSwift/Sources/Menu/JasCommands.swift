@@ -529,7 +529,7 @@ public struct JasCommands: Commands {
     private func revert() {
         guard let model = model, MenuActions.canRevert(model) else { return }
         let alert = NSAlert()
-        alert.messageText = "Revert to the saved version of \"\(model.filename)\"?"
+        alert.messageText = "Revert to the saved version of \"\(model.shownName)\"?"
         alert.informativeText = "All current modifications will be lost."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Revert")

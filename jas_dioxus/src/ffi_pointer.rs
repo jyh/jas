@@ -645,12 +645,13 @@ pub(crate) fn pasteboard_color_of(theme: &serde_json::Value, appearance: Option<
         .and_then(crate::geometry::element::Color::from_hex)
 }
 /// The drawing: the artboards and the elements, without the handles and the
-/// tool's marks. `borders`: the line around each artboard too, which the
-/// Eyedropper does not see ([`crate::ffi_screen`]).
-pub(crate) fn emit_drawing(engine: &JasEngine, p: &mut dyn crate::painter::Painter, borders: bool) {
-    // The artboards, the web canvas's layers 2 and 5 (`render::render`): each
-    // fill under the document, each 1 px border above it so no element covers
-    // the edge (the sitting, finding 11). The pasteboard behind them is the
+/// tool's marks. `marks`: what the app shows with them too, which the Eyedropper
+/// does not see ([`crate::ffi_screen`]): the lines and names about the artboards,
+/// and all but an isolated container faded.
+pub(crate) fn emit_drawing(engine: &JasEngine, p: &mut dyn crate::painter::Painter, marks: bool) {
+    // The artboards, the web canvas's layers 2 and 4 to 8 (`render::render`): each
+    // fill under the document, the lines and the names above it so no element
+    // covers them (the sitting, finding 11). The pasteboard behind them is the
     // shell's, in screen space, as it is the web canvas's.
     engine.with_document(|doc| {
         for ab in &doc.artboards {
@@ -671,21 +672,16 @@ pub(crate) fn emit_drawing(engine: &JasEngine, p: &mut dyn crate::painter::Paint
         // The brushes a path may name, as the web's `render()` installs them.
         let _brushes = crate::algorithms::brush_json::register_brush_libraries(
             engine.with_store_mut(|s| s.get_data_path("brush_libraries")));
-        crate::document::paint::emit_document_with_index(
-            p, doc, index, isolation.as_deref());
-        if !borders { return; }
-        let border = crate::painter::StrokeStyle {
-            width: 1.0,
-            cap: crate::geometry::element::LineCap::Butt,
-            join: crate::geometry::element::LineJoin::Miter,
-            miter: 10.0,
-            dash: Vec::new(),
-            dash_offset: 0.0,
-        };
-        // `ARTBOARD_BORDER_COLOR`, rgb(48,48,48).
-        let ink = crate::painter::Brush::Solid(crate::geometry::element::Color::rgb(48.0 / 255.0, 48.0 / 255.0, 48.0 / 255.0));
-        for ab in &doc.artboards {
-            p.stroke_rect(artboard_rect(ab), &ink, &border, 1.0);
+        // A container isolated in the Layers panel is not the picker's affair either.
+        let alone = engine.with_model(|m| m.isolation_stack.last().cloned());
+        match (isolation, alone) {
+            (None, Some(path)) if marks => crate::document::paint::emit_document_around(p, doc, index, &path),
+            (isolation, _) => crate::document::paint::emit_document_with_index(p, doc, index, isolation.as_deref()),
+        }
+        if marks {
+            let selected: Vec<String> = engine.with_store_mut(|s| s.get_panel("artboards_panel_content", "artboards_panel_selection").clone())
+                .as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            crate::painter::artboard_marks::draw_artboard_marks(p, doc, &selected);
         }
     });
 }
@@ -1785,6 +1781,76 @@ mod tests {
             panic!("the artboard fill {fill:?}, the seeded rect {rect:?} and the artboard border {border:?} must all draw: {cmds:?}");
         };
         assert!(fill < rect && rect < border, "fill {fill} < document {rect} < border {border}");
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// CANVAS.md, layers 4 to 8: the frame had the borders only, so an artboard
+    /// had no name on the canvas, and nothing showed which ones the panel's
+    /// buttons work on (the sitting of 2027-01-02).
+    #[test]
+    fn a_frame_shows_the_names_the_bleed_and_the_marks_of_the_artboards() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::painter::recording::{Command, RecordingPainter};
+        use crate::painter::{Brush, TextRun};
+
+        let e = jas_engine_new();
+        seed(e);
+        let engine = unsafe { &*e };
+        // (what, where, width, dash, colour) of each thing that stands over the drawing.
+        let about = || {
+            let mut p = RecordingPainter::new();
+            emit_frame(engine, &mut p);
+            let at = |n: f64| (n * 100.0).round() / 100.0;
+            let hex = |b: &Brush| match b { Brush::Solid(c) => c.to_hex(), _ => "?".into() };
+            let all: Vec<String> = p.commands().iter().filter_map(|c| match c {
+                Command::StrokeRect { rect: r, brush, stroke, paint_alpha } =>
+                    Some(format!("rect {} {} {} {} pen {} {:?} {} {paint_alpha}", at(r.x), at(r.y), at(r.w), at(r.h), stroke.width, stroke.dash, hex(brush))),
+                Command::StrokePath { path, brush, .. } if hex(brush) == "969696" => Some(format!("lines {}", path.len())),
+                Command::DrawTextRun { run: TextRun::FastRun { text, size, x, y, .. }, brush, .. } => Some(format!("text {text:?} {size} {x} {y} {}", hex(brush))),
+                _ => None,
+            }).collect();
+            all
+        };
+        let id = engine.with_model(|m| m.document().artboards[0].id.clone());
+        let border = "rect 0 0 612 792 pen 1 [] 303030 1".to_string();
+        let name = "text \"1  Artboard 1\" 11 0 -5.75 c8c8c8".to_string();
+        assert_eq!(about(), [border.clone(), name.clone()]);
+        engine.with_model_mut(|m| {
+            let mut d = m.document().clone();
+            (d.document_setup.bleed_top, d.document_setup.bleed_left) = (10.0, 20.0);
+            let ab = &mut d.artboards[0];
+            (ab.show_center_mark, ab.show_cross_hairs, ab.show_video_safe_areas) = (true, true, true);
+            m.set_document_for_test(d);
+        });
+        engine.with_store_mut(|s| s.init_panel("artboards", [("artboards_panel_selection".to_string(), serde_json::json!([id, "gone"]))].into()));
+        assert_eq!(about(), [border, "rect -20 -10 632 802 pen 1 [4.0, 4.0] e50000 1".into(), "rect -1.5 -1.5 615 795 pen 2 [] 0078d7 0.95".into(),
+            name, "lines 4".into(), "lines 4".into(), "rect 30.6 39.6 550.8 712.8 pen 1 [] 969696 1".into(),
+            "rect 61.2 79.2 489.6 633.6 pen 1 [] 969696 1".into()]);
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// CANVAS.md, "Views of a part": all faded, and the isolated container once more in full.
+    #[test]
+    fn a_frame_fades_what_is_not_isolated_in_the_layers_panel() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::painter::recording::{Command, RecordingPainter};
+
+        let e = jas_engine_new();
+        seed(e);
+        let engine = unsafe { &*e };
+        let drawn = || {
+            let mut p = RecordingPainter::new();
+            emit_frame(engine, &mut p);
+            let all: Vec<f64> = p.commands().iter().filter_map(|c| match c {
+                Command::PushGroup { .. } => panic!("each paint is faded by itself, not the drawing as one"),
+                Command::FillRect { rect, paint_alpha, .. } if (rect.w, rect.h) == (100.0, 80.0) => Some(*paint_alpha),
+                _ => None,
+            }).collect();
+            all
+        };
+        assert_eq!(drawn(), [1.0]);
+        engine.with_model_mut(|m| m.isolation_stack = vec![vec![0]]);
+        assert_eq!(drawn(), [0.15, 1.0]);
         unsafe { jas_engine_free(e) };
     }
 

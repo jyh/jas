@@ -50,7 +50,32 @@ public sealed partial class MainWindow
             _availW = availW;
             _drawW = availW;
             _paneDrawnPanel = firstPanel;
+            _rowHand = new RowHand(scroll, (hand, over, told) => _w._canvas.RowDrag(new RowDragCmd
+            {
+                Ask = RowWire.Ask(_paneDrawnPanel, hand, over), Over = hand == "over",
+                // Once the button is up there is nothing more to tell the hand.
+                Told = hand is "drop" or "cancel" ? null : told,
+            }));
         }
+
+        /// <summary>The hand that drags this pane's rows to another place.</summary>
+        private readonly RowHand _rowHand;
+
+        /// <summary>
+        /// Scroll to a row of `panel` if it is the one drawn here, no further than
+        /// it takes to see the whole row; after the layout, for the row may be new.
+        /// </summary>
+        internal void ShowRow(string panel, string row)
+        {
+            if (panel != _paneDrawnPanel) { return; }
+            _scroll.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (panel == _paneDrawnPanel && _paneSurfaces.TryGetValue(row, out var surface)) { surface.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }); }
+            });
+        }
+
+        /// <summary>Escape ends a drag of rows. True when there was one.</summary>
+        internal bool CancelRowDrag() => _rowHand.Cancel();
 
         /// <summary>
         /// The panel whose plan the drawn controls were built from. A control
@@ -231,6 +256,7 @@ public sealed partial class MainWindow
             if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits); }
             _paneSignature = signature;
             NamePaneFocus();
+            _rowHand.Drawn(hits, _paneCheckedEdge);
 
             // jas §630: each surface's paint is the plan's `bind.background`
             // NOW (a panel-selected row's highlight), applied every tick.
@@ -864,7 +890,8 @@ public sealed partial class MainWindow
             // unless the draw has already put it somewhere in the new host (the
             // rename field F2 shows).
             var keptKeyboard = !_dialog && KeyboardWithin(_scroll.Content as DependencyObject);
-            _scroll.Content = host;
+            _rowHand.Ground.Host = host;
+            _scroll.Content = _rowHand.Ground;
             if (keptKeyboard && _paneFocus is { } carried)
             {
                 void Carry(object _, RoutedEventArgs __)
@@ -1996,7 +2023,7 @@ public sealed partial class MainWindow
         /// </summary>
         private void ReportStacking(List<PaneLeaf> leaves, List<PanelWire.HitBox> hits, long seq)
         {
-            if (_scroll.Content is not FrameworkElement host) { return; }
+            if (_scroll.Content is null || _rowHand.Ground.Host is not { } host) { return; }
             host.UpdateLayout();
             var rows = new List<string>();
             var zPlanned = 0;
