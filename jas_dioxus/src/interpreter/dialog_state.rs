@@ -328,6 +328,7 @@ pub fn build_dialog_state(
             let param_map: serde_json::Map<String, serde_json::Value> =
                 resolved_params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             let mut init_ctx_map = serde_json::Map::new();
+            init_ctx_map.insert("preferences".to_string(), super::preferences::current());
             if let serde_json::Value::Object(m) = outer_scope {
                 for (k, v) in m {
                     init_ctx_map.insert(k.clone(), v.clone());
@@ -427,6 +428,22 @@ mod tests {
         assert_eq!(ds.params.get("mode"), Some(&serde_json::json!("create")));
         assert_eq!(ds.state.get("name"), Some(&serde_json::json!("Lyr")), "{:?}", ds.state);
         assert_eq!(ds.anchor, None);
+    }
+
+    /// An init reads the preferences as they are now: Snapping Distance shows
+    /// the number that holds.
+    #[test]
+    fn a_dialog_opens_with_the_preference_that_it_sets() {
+        use crate::interpreter::preferences::{load_overrides_json, set};
+        let shown = || {
+            let ds = build_dialog_state("snapping_distance", &serde_json::Map::new(), &serde_json::Map::new(), &serde_json::Value::Null);
+            ds.expect("a dialog").state["distance"].as_f64()
+        };
+        load_overrides_json("{}");
+        assert_eq!(shown(), Some(8.0));
+        set("smart_guides.snap_threshold_px", &serde_json::json!(20));
+        assert_eq!(shown(), Some(20.0));
+        load_overrides_json("{}");
     }
 
     /// Params are VALUES: a layer's own name is shown as it is, though it reads

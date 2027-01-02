@@ -44,6 +44,11 @@
       "reason": "Handled by the caller. Containers recurse at the SELECTION-APPLY level via map_paintable (RULED 2026-07-29: paint recurses into members). Deliberately NOT here -- with_* is also called at render time and on symbol-instance overrides, where recursing would be wrong or wasteful.",
       "handled_at": "document/controller.rs::set_selection_fill_gradient via element.rs::map_paintable"
     },
+    "rust:jas_dioxus/src/document/snap.rs::points_of": {
+      "verdict": "leaf_only",
+      "reason": "The points that something catches on are those of the drawn shapes. Groups, layers and transformed elements are gone through before the kinds are asked, by is_group_or_layer and reaches_in.",
+      "handled_at": "document/snap.rs::points_of"
+    },
     "rust:jas_dioxus/src/document/selection_geometry.rs::mark_points": {
       "verdict": "leaf_only",
       "reason": "Where the squares of a selected element stand. A group or layer never gets here: its caller returns no squares for one. A transformed element round a group falls through to control_points_with, the four corners of its painted box.",

@@ -2833,7 +2833,8 @@ mod tests {
     }
 
     fn left(model: &Model) -> f64 {
-        model.document().get_element(&vec![0, 1]).unwrap().geometric_bounds().0
+        let Some(crate::geometry::element::Element::Rect(r)) = model.document().get_element(&vec![0, 1]) else { panic!("the rect") };
+        r.x
     }
 
     /// The pink line stands while the button is held and something is caught.

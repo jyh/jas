@@ -750,7 +750,7 @@ actions:
     effects:
       - preferences.set:
           key: smart_guides.snap_threshold_px
-          value: "max(1, min(50, param.distance))"
+          value: "if param.distance < 1 then 1 else (if param.distance > 50 then 50 else param.distance)"
       - close_dialog: null
 
   zoom_in:

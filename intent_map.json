@@ -662,6 +662,10 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "open_snapping_distance": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "open_swatch_options": {
       "class": "ui-state",
       "doc_verbs": []
@@ -1150,6 +1154,10 @@
         "doc.op"
       ]
     },
+    "snapping_distance_confirm": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "solo_element_visibility": {
       "class": "journaling",
       "doc_verbs": [
@@ -1328,6 +1336,10 @@
       "class": "ui-state",
       "doc_verbs": []
     },
+    "toggle_smart_snapping": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "toggle_snap_to_glyph_visible": {
       "class": "ui-state",
       "doc_verbs": []
@@ -1459,7 +1471,7 @@
       "native-intercept": 1,
       "preview": 5,
       "tool-lifecycle": 1,
-      "ui-state": 186,
+      "ui-state": 189,
       "view": 6
     },
     "doc_verbs_outside_action_seam": [
@@ -1521,7 +1533,7 @@
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 276,
+    "total_actions": 279,
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",

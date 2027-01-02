@@ -247,7 +247,7 @@ For the effect `foreach`, which is different, see EFFECTS.md, *Binding, choosing
 | the menu of a panel | `state`, `panel`, `active_document`, `preferences`, `data`, the five mask names |
 | the menu bar | `state.tab_count`, `active_document` (seven fields, below), `workspace.has_saved_layout`, `panels`, `panes` |
 | the parameters given to a dialog | those of the action or widget that opens it |
-| `init` of a dialog | `state`, `panel`, `param`, `active_document`, `workspace`, `data` |
+| `init` of a dialog | `state`, `panel`, `param`, `active_document`, `preferences`, `workspace`, `data` |
 | the body of a dialog | those, `dialog`, `theme`, `icons`, `brush_libraries` |
 | `get` and `set` of a dialog's field | the fields of the dialog by bare name, and the names of `init` |
 | a tool | `tool`, `event`, `state`, `panel`, `active_document`, `preferences`: see TOOLS.md |

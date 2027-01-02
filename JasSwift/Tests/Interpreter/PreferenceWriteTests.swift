@@ -131,6 +131,8 @@ private struct OwnPreferences: SuiteTrait, TestTrait, TestScoping {
         for (typed, kept) in [(20.0, 20.0), (0.0, 1.0), (400.0, 50.0), (8.0, 8.0)] {
             runYamlActionByName("snapping_distance_confirm", params: ["distance": typed], model: m)
             #expect(now()?.reach == kept, "\(typed)")
+            let shown = openYamlDialog(dialogId: "snapping_distance", params: [:], liveState: [:])?.state["distance"]
+            #expect((shown as? NSNumber)?.doubleValue == kept, "the dialog opens with the number that holds")
         }
         LayersPanel.dispatchYamlAction("toggle_smart_snapping", model: m)
         #expect(now() == nil && !Snapping.isOn() && tick()?["enabled"] as? Bool == false)

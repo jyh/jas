@@ -341,6 +341,21 @@
       },
       "notes": "THE BARE-VERB LAW (STATUS-jas row 378): one case per bare verb the schema declares ($defs.effect's string enum; every runner derives the list from the schema and refuses a verb with no case). Four runners read it: the reference, the engine (run_batch with the production EngineHost), the web runner (run_yaml_effects_named) and the Mac's action route (LayersPanel.runEffectsForTest). Row 376's defect, the web dropping every bare verb its bare branch did not name, is the mutant it exists for."
     },
+    "test_fixtures/snapping": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "the reference has no canvas on which something is dragged; the law `snapping` in jas_laws/ works the same rules out by itself, on random drawings",
+      "claim_style": {
+        "rust": "path literal (src/algorithms/snapping.rs)",
+        "swift": "path literal (Tests/Algorithms/SnappingTests.swift)"
+      },
+      "notes": "Smart Snapping (specification/SNAPPING.md): of the lines and points around, which one a point or a box catches on, with and without a way that Shift holds, and the marks that show it. Whole drags are in gestures/snapping.json."
+    },
     "test_fixtures/box_tool": {
       "kind": "fixtures",
       "required_consumers": [
