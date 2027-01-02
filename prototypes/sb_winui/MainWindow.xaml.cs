@@ -1318,7 +1318,7 @@ public sealed partial class MainWindow : Window
     private bool _toolbarRefused;
 
     /// <summary>
-    /// jas §274: the engine closed its one document (false) or a load opened
+    /// jas §274: the engine closed its last document (false) or an act opened
     /// one again (true). Closed, the surface is covered and no key reaches the
     /// engine's unshown model; the strip's own plan already draws no tab.
     /// </summary>
@@ -1629,7 +1629,7 @@ public sealed partial class MainWindow : Window
         };
         _canvas.DialogChanged = OnDialogChanged;
         _canvas.DocumentOpenChanged = OnDocumentOpenChanged;
-        _canvas.SaveAllRequested = () => SaveDocument(forceAsk: false, thenClose: true);
+        _canvas.SavePlaceWanted = ChooseSavePlace;
         _canvas.ExportPdfReady = SaveExportedPdf;
         _canvas.PanesChanged = OnPanesChanged;
         _canvas.TimersRequested = OnTimersRequested;
@@ -3651,7 +3651,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "save":
             case "save_as":
-                SaveDocument(action == "save_as");
+                _canvas.RequestSave(askPlace: action == "save_as");
                 break;
             case "quit":
                 // jas §299: the engine's `quit` decides; an edited document
@@ -3700,30 +3700,23 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>File ▸ Save / Save As. The path is the UI thread's; the bytes are the core's.</summary>
-    private async void SaveDocument(bool forceAsk, bool thenClose = false)
+    /// <summary>Ask for a place, and save there; a cancelled one saves nothing and ends what waited for it.</summary>
+    private async void ChooseSavePlace(string name, SaveThen then)
     {
         try
         {
-            var path = forceAsk ? null : _savePath;
-            if (path is null)
+            var picker = new Windows.Storage.Pickers.FileSavePicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(
+                picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            picker.FileTypeChoices.Add("SVG", new List<string> { ".svg" });
+            picker.SuggestedFileName = System.IO.Path.GetFileNameWithoutExtension(name) is { Length: > 0 } stem ? stem : "drawing";
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
             {
-                var picker = new Windows.Storage.Pickers.FileSavePicker();
-                WinRT.Interop.InitializeWithWindow.Initialize(
-                    picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-                picker.FileTypeChoices.Add("SVG", new List<string> { ".svg" });
-                picker.SuggestedFileName = "drawing";
-                var file = await picker.PickSaveFileAsync();
-                if (file is null)
-                {
-                    // jas §305: a Save All whose save is cancelled keeps the window.
-                    Report("SAVE CANCELLED save=PICKER" + (thenClose ? " save-all=window-kept" : ""));
-                    return;
-                }
-                path = file.Path;
+                Report($"SAVE CANCELLED save=PICKER then={then}");
+                return;
             }
-            _savePath = path;
-            _canvas.Save(path, thenClose);
+            _canvas.Save(file.Path, then);
         }
         catch (Exception ex)
         {
@@ -3731,8 +3724,6 @@ public sealed partial class MainWindow : Window
                  + "— set SB_SAVE_PATH to drive the same path without the picker");
         }
     }
-
-    private string? _savePath = Environment.GetEnvironmentVariable("SB_SAVE_PATH");
 
     /// <summary>
     /// jas §642 (#738): apply the engine's pane state to the side columns. A

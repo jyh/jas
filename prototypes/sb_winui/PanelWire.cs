@@ -1621,30 +1621,6 @@ internal static class PanelWire
     }
 
     /// <summary>
-    /// §257 (#406): the name the canvas tab shows for a document opened from or
-    /// saved to <paramref name="path"/> -- its FILE NAME, never the path, as the
-    /// UTF-8 bytes <c>jas_document_set_filename</c> takes (BL5: a string would
-    /// cross as ANSI and mangle a non-ASCII name). Null when there is no file
-    /// name to send, which the engine would refuse anyway.
-    /// </summary>
-    internal static byte[]? DocumentNameBytes(string? path)
-    {
-        var name = System.IO.Path.GetFileName(path);
-        return string.IsNullOrEmpty(name) ? null : System.Text.Encoding.UTF8.GetBytes(name);
-    }
-
-    /// <summary>
-    /// §257 (#406): does a save to <paramref name="path"/> give the document a
-    /// new name? True for the first save of an untitled document and for a
-    /// save to another file; false for a save back to the file it came from.
-    /// Windows paths compare without case.
-    /// </summary>
-    internal static bool IsNewDocumentPath(string? current, string path) =>
-        current is null
-        || !string.Equals(System.IO.Path.GetFullPath(current), System.IO.Path.GetFullPath(path),
-                          StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
     /// §252 (#399): the bytes of a `display.picture`, a `data:image/bmp;base64,`
     /// URI. Null for no picture, another media type, malformed base64, or bytes
     /// that do not open with the BMP signature `BM`. Decoding is all the shell
@@ -3210,13 +3186,6 @@ internal sealed class FloatTour
 /// <summary>The keys an action reply carries for the shell to act on.</summary>
 internal static class ActWire
 {
-    /// <summary>
-    /// jas §274: what a named tab removal means in THIS shell, which holds one
-    /// document at index 0. `close`: call `jas_document_close`. `no-such-tab`:
-    /// any other index, refused by name, never mapped onto tab 0.
-    /// </summary>
-    internal static string Removal(int index) => index == 0 ? "close" : "no-such-tab";
-
     /// <summary>`jas_document_close`'s byte, read: 1 closed, 0 none was open,
     /// 255 no engine; any other byte is no answer, never a guess.</summary>
     internal static string CloseReading(byte rc) => rc switch
@@ -3244,15 +3213,18 @@ internal static class ActWire
     internal static bool SaveAllThenClose(string reply) => NamedTrue(reply, "save_all_then_close");
 
     /// <summary>
-    /// Save All's first step in this shell, which holds ONE document. `close`:
-    /// there is nothing to save (no document open, or it is unmodified).
-    /// `save`: save it first, then <see cref="AfterSaveAll"/>.
+    /// Save All's next step, by `jas_document_show_modified`'s byte: `save` the
+    /// document that came to the front, `close` the window when none is left to
+    /// save, and `keep` it for any other answer.
     /// </summary>
-    internal static string SaveAllStep(bool documentOpen, bool modified) =>
-        documentOpen && modified ? "save" : "close";
+    internal static string SaveAllStep(byte shown) => shown switch { 1 => "save", 0 => "close", _ => "keep" };
 
-    /// <summary>After Save All's save: `close` only if it wrote the file, else `keep`.</summary>
-    internal static string AfterSaveAll(bool saved) => saved ? "close" : "keep";
+    /// <summary>
+    /// `"save_then_close_tab": true`, in the reply of Save in the question at a
+    /// tab's closing: the shell saves the document in front, then runs the
+    /// engine's `close_saved_tab`, which closes it only if it was saved.
+    /// </summary>
+    internal static bool SaveThenCloseTab(string reply) => NamedTrue(reply, "save_then_close_tab");
 
     /// <summary>
     /// jas §364 (plan § 5 slice 8): `"clipboard_write": <text> | null`, in every
@@ -3913,6 +3885,7 @@ internal static class ProbeWire
             ["UiStallDoneCmd"] = (false, "a timing receipt"),
             ["MenuRefreshCmd"] = (false, "a read of enablement"),
             ["SaveCmd"] = (false, "writes a file, not the document"),
+            ["SaveRequestCmd"] = (false, "writes a file, not the document"),
             ["OpenCmd"] = (false, "a new document, not an act on one (not yet asked of a probe)"),
             ["PanelOpenCmd"] = (false, "a panel's plan, not the document"),
             ["PaneOpenCmd"] = (false, "a pane's plan, not the document"),
