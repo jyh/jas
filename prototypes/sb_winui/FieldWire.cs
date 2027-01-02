@@ -27,10 +27,12 @@ internal static class FieldWire
 
     /// <summary>
     /// The key that a number's field sends with its text for the engine to step it
-    /// (WIDGET_EVENTS.md), from the key's name here; null for any other.
+    /// (WIDGET_EVENTS.md), from the key's name here; null for any other, and for a
+    /// key that means something else: the field's own, or one with Shift held,
+    /// which marks text.
     /// </summary>
-    internal static string? StepKey(string kind, bool takesKeys, string virtualKey) =>
-        kind != "number_input" || takesKeys ? null : virtualKey switch { "Up" => "ArrowUp", "Down" => "ArrowDown", _ => null };
+    internal static string? StepKey(string kind, bool otherwise, string virtualKey) =>
+        kind != "number_input" || otherwise ? null : virtualKey switch { "Up" => "ArrowUp", "Down" => "ArrowDown", _ => null };
 
     /// <summary>
     /// Where the mark of a colour picker's surface goes, in the surface's units,
