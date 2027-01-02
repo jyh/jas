@@ -313,7 +313,14 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
     // it is a ring around nothing (the stroke's).
     if node["type"] == "color_swatch" {
         let (color, none) = crate::interpreter::tile_selection::swatch_color_bind(node, ctx);
-        let face = if none { "none".to_string() } else if color.is_empty() { "empty".to_string() } else { color };
+        let face = if none { "none".to_string() } else if color.is_empty() { "empty".to_string() }
+            // A word that is no colour paints nothing, and is said as it stands.
+            else {
+                match color.strip_prefix('#') {
+                    Some(word) if !word.bytes().all(|b| b.is_ascii_hexdigit()) => word.to_string(),
+                    _ => color,
+                }
+            };
         out.insert("face".to_string(), Value::String(face));
         let hollow = match node["bind"]["hollow"].as_str() {
             Some(e) => crate::interpreter::expr::eval(e, ctx).to_bool(),
@@ -2842,12 +2849,13 @@ mod tests {
             swatch("fill", "state.fill_color", false), swatch("stroke", "state.stroke_color", true),
             swatch("kept", "active_document.recent_colors.0", false), swatch("slot", "active_document.recent_colors.1", false),
             {"type": "color_swatch", "id": "top", "bind": {"color": "state.stroke_color", "hollow": "not state.fill_on_top"}},
+            swatch("page", "page", false),
         ]}});
-        let ctx = json!({"state": {"fill_color": null, "stroke_color": "#102030", "fill_on_top": true}, "active_document": {"recent_colors": ["ff0000"]}});
+        let ctx = json!({"state": {"fill_color": null, "stroke_color": "#102030", "fill_on_top": true}, "active_document": {"recent_colors": ["ff0000"]}, "page": "transparent"});
         let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
         let shown: Vec<_> = plan["leaves"].as_array().unwrap().iter().map(|l| l["display"].clone()).collect();
         assert_eq!(shown, [json!({"face": "none"}), json!({"face": "#102030", "hollow": "true"}), json!({"face": "#ff0000"}),
-                           json!({"face": "empty"}), json!({"face": "#102030"})]);
+                           json!({"face": "empty"}), json!({"face": "#102030"}), json!({"face": "transparent"})]);
     }
 
     #[test]
