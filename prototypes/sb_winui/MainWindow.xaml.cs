@@ -3651,7 +3651,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "save":
             case "save_as":
-                SaveDocument(action == "save_as");
+                _canvas.RequestSave(askPlace: action == "save_as");
                 break;
             case "quit":
                 // jas §299: the engine's `quit` decides; an edited document
@@ -3700,40 +3700,23 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// File ▸ Save / Save As. The engine holds each document's file, so the
-    /// canvas saves there and comes back for a place only when there is none
-    /// (<see cref="ChooseSavePlace"/>). `SB_SAVE_PATH` names the file of a
-    /// driven run's Save, whatever file the document has.
-    /// </summary>
-    private void SaveDocument(bool forceAsk)
-    {
-        if (!forceAsk && DrivenSavePath is { } path) { _canvas.Save(path, SaveThen.Stay); }
-        else { _canvas.RequestSave(forceAsk); }
-    }
-
     /// <summary>Ask for a place, and save there; a cancelled one saves nothing and ends what waited for it.</summary>
     private async void ChooseSavePlace(string name, SaveThen then)
     {
         try
         {
-            var path = then == SaveThen.Stay ? null : DrivenSavePath;
-            if (path is null)
+            var picker = new Windows.Storage.Pickers.FileSavePicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(
+                picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            picker.FileTypeChoices.Add("SVG", new List<string> { ".svg" });
+            picker.SuggestedFileName = System.IO.Path.GetFileNameWithoutExtension(name) is { Length: > 0 } stem ? stem : "drawing";
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
             {
-                var picker = new Windows.Storage.Pickers.FileSavePicker();
-                WinRT.Interop.InitializeWithWindow.Initialize(
-                    picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-                picker.FileTypeChoices.Add("SVG", new List<string> { ".svg" });
-                picker.SuggestedFileName = System.IO.Path.GetFileNameWithoutExtension(name) is { Length: > 0 } stem ? stem : "drawing";
-                var file = await picker.PickSaveFileAsync();
-                if (file is null)
-                {
-                    Report($"SAVE CANCELLED save=PICKER then={then}");
-                    return;
-                }
-                path = file.Path;
+                Report($"SAVE CANCELLED save=PICKER then={then}");
+                return;
             }
-            _canvas.Save(path, then);
+            _canvas.Save(file.Path, then);
         }
         catch (Exception ex)
         {
@@ -3741,9 +3724,6 @@ public sealed partial class MainWindow : Window
                  + "— set SB_SAVE_PATH to drive the same path without the picker");
         }
     }
-
-    private static readonly string? DrivenSavePath =
-        Environment.GetEnvironmentVariable("SB_SAVE_PATH") is { } p && !string.IsNullOrWhiteSpace(p) ? p : null;
 
     /// <summary>
     /// jas §642 (#738): apply the engine's pane state to the side columns. A

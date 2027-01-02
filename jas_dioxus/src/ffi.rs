@@ -2930,8 +2930,8 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 /// is opened (its pages, at least one artboard) and kept as what Revert returns
 /// to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
 /// file was open already, whose tab came forward with what was drawn in it
-/// since; 0, and nothing changed, for a text that is no drawing (or is not
-/// UTF-8), with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
+/// since; 0, and nothing changed, for a text that is no drawing, a path
+/// that names no file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
 /// ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
 /// another document's file.
 ///
