@@ -2596,6 +2596,31 @@ static class Program
         Check("panes: a frame of 1 and a title of 20 stand round what is in a pane, and nothing round a maximised canvas",
             PanesWire.Inside(new(72, 10, 100, 200), false) == new PanesWire.Box(73, 31, 98, 178) && PanesWire.Inside(new(0, 0, 9, 9), true) == new PanesWire.Box(0, 0, 9, 9)
             && PanesWire.Inside(new(0, 0, 1, 9), false) == new PanesWire.Box(1, 21, 0, 0), "wrong");
+        // Rows that are dragged: which row the pointer is over, what is asked, and where the mark stands.
+        var dragRows = new List<PanelWire.HitBox>
+        {
+            new("[3,0]", "", 0, 100, 240, 24, ["click", "drag_start", "drag_end"]),
+            new("[3,0,2]", "lp_eye", 0, 124, 16, 16, ["click"]),
+            new("[3,1]", "", 0, 124, 240, 24, ["click", "drag_start", "drag_end"]),
+        };
+        string ShowRow(double x, double y) => RowWire.RowAt(dragRows, x, y) is { } r ? $"{r.Path} {r.At}" : "(none)";
+        Eq("row drag: the row under the pointer and how far down it, and none beside or below the rows",
+            "[3,0] 0|[3,0] 0.5|[3,1] 0|(none)|(none)", string.Join("|", ShowRow(5, 100), ShowRow(239, 112), ShowRow(5, 124), ShowRow(5, 148), ShowRow(240, 112)));
+        Eq("row drag: what the hand does, and the row under it if there is one",
+            """{"panel":"layers_panel_content","hand":"over","row":[3,1],"at":0.25}|{"panel":"layers_panel_content","hand":"cancel"}""",
+            string.Join("|", RowWire.Ask("layers_panel_content", "over", ("[3,1]", 0.25)), RowWire.Ask("layers_panel_content", "cancel", null)));
+        string ShowMark(string json) => RowWire.Mark(RowWire.Read(json), dragRows) is { } m ? $"{m.X},{m.Y},{m.W},{m.H}" : "(none)";
+        const string markJson = """{"held":true,"doc_changed":false,"refused":false,"row":[3,1],"edge":"top","x":56}""";
+        Eq("row drag: a line at the top or the bottom of its row, an outline round it, and nothing where the rows may not go",
+            "56,124,184,2|56,146,184,2|0,124,240,24|(none)|(none)|(none)",
+            string.Join("|", ShowMark(markJson), ShowMark(markJson.Replace("top", "bottom")), ShowMark(markJson.Replace("top", "all").Replace("56", "0")),
+                ShowMark(markJson.Replace("\"refused\":false", "\"refused\":true")), ShowMark(markJson.Replace("[3,1]", "null")), ShowMark(markJson.Replace("[3,1]", "[3,9]"))));
+        Eq("row drag: a row deeper than the panel is wide has a line of no length", "296,124,0,2", ShowMark(markJson.Replace("56", "296")));
+        Check("row drag: the answer says whether the drag goes on and whether a closed row opens", RowWire.Read(markJson) is { Held: true, Opens: null }
+            && RowWire.Read("""{"held":false,"doc_changed":true}""") is { Held: false, DocChanged: true, Row: null }
+            && RowWire.Read(markJson.Replace("\"x\":56", "\"x\":0,\"opens\":[3,1],\"after_ms\":500")) is { Opens: "[3,1]", AfterMs: 500 } && RowWire.Read("") is null, "read it");
+        Check("row to show: the panel and the row's path, and nothing for the empty answer",
+            RowWire.ReadShow("""{"panel":"layers_panel_content","row":[3,1]}""") == ("layers_panel_content", "[3,1]") && RowWire.ReadShow("") is null, "read it");
         Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",
             """{"op":"clamp_floating_docks","viewport_w":1024.5,"viewport_h":600}""", LayoutWire.ClampFloatingDocks(1024.5, 600));
         Eq("floating: a floating group's pane key never starts with `dock`", "float2g0|float13g4",

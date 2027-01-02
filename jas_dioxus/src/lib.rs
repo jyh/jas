@@ -40,6 +40,9 @@ mod ffi_screen;
 // The panes: where a shell draws them, and a hand on their bars and edges.
 #[cfg(feature = "ffi")]
 mod ffi_panes;
+// A panel's rows: what is remembered of them over an edit, and a hand that drags them.
+#[cfg(feature = "ffi")]
+mod ffi_rows;
 // What is kept between two starts, and the Window menu's submenus.
 #[cfg(feature = "ffi")]
 mod ffi_keep;

@@ -9158,41 +9158,12 @@ fn layers_drop_rows(st: &mut crate::workspace::app_state::AppState) {
     });
 }
 
-/// What the tree draws while rows are dragged over it.
-struct DropMark {
-    /// The row the pointer is over.
-    over: Vec<usize>,
-    zone: crate::document::layers_drop::Zone,
-    refused: bool,
-    /// The row that the line is drawn on, when there is one: a drop after a row
-    /// lands under everything that the row holds, so its line is under the last
-    /// row of these.
-    line_at: Option<Vec<usize>>,
-    /// The depth of the row the pointer is over, which a line starts at.
-    depth: usize,
-}
-
-/// The drag's mark over the rows `rows` (path and depth, in the order drawn).
-fn layers_drop_mark<'a>(target: &Option<(Vec<usize>, crate::document::layers_drop::Landing)>,
-                        rows: impl Iterator<Item = (&'a [usize], usize)> + Clone) -> Option<DropMark> {
-    use crate::document::layers_drop::Zone;
-    let (over, landing) = target.as_ref()?;
-    let (_, depth) = rows.clone().find(|(p, _)| p == over)?;
-    let line_at = match landing.zone {
-        _ if landing.refused.is_some() => None,
-        Zone::Into => None,
-        Zone::Before => Some(over.clone()),
-        Zone::After => rows.filter(|(p, _)| p.starts_with(over)).last().map(|(p, _)| p.to_vec()),
-    };
-    Some(DropMark { over: over.clone(), zone: landing.zone, refused: landing.refused.is_some(), line_at, depth })
-}
-
 /// The line that says where dragged rows would land: at the top or the bottom
 /// edge of its row, from the depth `depth`. Both edges are always named: one
 /// that is absent from the new style stays from the old one (row 120).
 fn drop_line_style(top: bool, depth: usize) -> String {
     let (t, b) = if top { ("0", "auto") } else { ("auto", "0") };
-    format!("position:absolute;left:{}px;right:0;height:2px;top:{t};bottom:{b};pointer-events:none;background-color:var(--jas-accent,#3a7bd5);", 40 + depth * 16)
+    format!("position:absolute;left:{}px;right:0;height:2px;top:{t};bottom:{b};pointer-events:none;background-color:var(--jas-accent,#3a7bd5);", crate::document::layers_drop::line_from(depth))
 }
 
 /// The classes of a row's lock. The open lock of an unlocked row is blank until
@@ -10094,7 +10065,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
         });
     };
 
-    let drop_mark = layers_drop_mark(&rctx.app.borrow().layers_drag_target,
+    let drop_mark = crate::document::layers_drop::drop_mark(&rctx.app.borrow().layers_drag_target,
                                      rows.iter().map(|r| (r.path.as_slice(), r.depth)));
 
     rsx! {
@@ -15217,7 +15188,7 @@ mod tests {
         st.layers_drag_source = Some(vec![1, 0]);
         let mut mark = |row: &[usize], at: f64| {
             layers_drag_over(&mut st, row, at);
-            layers_drop_mark(&st.layers_drag_target, rows.iter().map(|(p, d)| (p.as_slice(), *d)))
+            crate::document::layers_drop::drop_mark(&st.layers_drag_target, rows.iter().map(|(p, d)| (p.as_slice(), *d)))
                 .map(|m| (m.refused, m.line_at, m.depth)).unwrap()
         };
         assert_eq!(mark(&[0, 1], 0.1), (false, Some(vec![0, 1]), 1));

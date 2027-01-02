@@ -804,7 +804,7 @@ const ROW_BINDINGS: &str = "__row_bindings";
 ///
 /// A row index past the rows the foreach expands to is refused `NoRow`; a
 /// declared index with no child is `MissingTarget`.
-fn resolve_path(content: &Value, path: &[usize], scope: &Value) -> Result<(Value, Value), Refusal> {
+pub(crate) fn resolve_path(content: &Value, path: &[usize], scope: &Value) -> Result<(Value, Value), Refusal> {
     let mut cur = content.clone();
     let mut sc = scope.clone();
     for (depth, &i) in path.iter().enumerate() {
@@ -1181,7 +1181,9 @@ fn run_widget_behavior_in(
     let mut chosen = 0usize;
     let mut declared = 0usize;
     for b in node.get("behavior").and_then(Value::as_array).into_iter().flatten() {
-        if b.get("event").and_then(Value::as_str).unwrap_or("click") != ev.event {
+        let on = b.get("event").and_then(Value::as_str).unwrap_or("click");
+        // `click_and_wait` is another name of `double_click`, in every app.
+        if on != ev.event && !(on == "click_and_wait" && ev.event == "double_click") {
             continue;
         }
         declared += 1;
