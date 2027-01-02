@@ -127,7 +127,7 @@ internal static class PanesWire
     /// <summary>What two rectangles share.</summary>
     internal static Box Cut(Box a, Box b)
     {
-        var (x, y) = (Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+        var (x, y) = (a.X > b.X ? a.X : b.X, a.Y > b.Y ? a.Y : b.Y);
         return new Box(x, y, AtLeast0(Math.Min(a.X + a.W, b.X + b.W) - x), AtLeast0(Math.Min(a.Y + a.H, b.Y + b.H) - y));
     }
 

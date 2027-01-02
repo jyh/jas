@@ -90,7 +90,7 @@ public sealed partial class MainWindow
         // Until the engine has answered: where the panes of a new window leave the drawing.
         _canvasCut = (ToolbarAvailW + 1, PanesWire.TitleHeight + 1, 241, 1);
         ApplySurfaceMargins();
-        FloatLayer.SizeChanged += (_, _) => AskPanes();
+        FloatLayer.SizeChanged += OnRoomSized;
         _canvas.PanesLaid = OnPanesLaid;
     }
 
@@ -138,6 +138,12 @@ public sealed partial class MainWindow
         Grab(strip, edge, pane);
         IntoRoom(strip, 0);
         return strip;
+    }
+
+    /// <summary>The window has another size. A room without one (a minimised window) is refused, and the panes stay.</summary>
+    private void OnRoomSized(object sender, SizeChangedEventArgs e)
+    {
+        if (SurfacePolicy.Decide((uint)e.NewSize.Width, (uint)e.NewSize.Height, hasSurface: true) == Decision.Accept) { AskPanes(); }
     }
 
     private void AskPanes() => _canvas.LayPanes(new PanesCmd { W = FloatLayer.ActualWidth, H = FloatLayer.ActualHeight });
