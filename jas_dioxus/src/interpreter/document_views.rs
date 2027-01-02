@@ -192,6 +192,19 @@ pub fn concept_view(
     })
 }
 
+/// The artboard rows the panel binds. `number` is 1-based LIST POSITION and is
+/// derived here rather than stored — `artboard.rs` says so, and a stored copy
+/// would be the one that drifts on reorder.
+pub(crate) fn artboards_json(doc: &Document) -> Value {
+    Value::Array(
+        doc.artboards
+            .iter()
+            .enumerate()
+            .map(|(i, a)| crate::interpreter::document_views::artboard_row(i, a))
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

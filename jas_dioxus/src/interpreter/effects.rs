@@ -1013,7 +1013,7 @@ fn run_one<'h>(
             (sps.get("panel").and_then(|v| v.as_str()), model.as_deref(), ctx["active_document"]["artboards"].is_array())
         {
             let mut now = ctx.clone();
-            now["active_document"]["artboards"] = crate::panel_scope::artboards_json(model.document());
+            now["active_document"]["artboards"] = super::document_views::artboards_json(model.document());
             live = Some(now);
         }
         let value = resolve_value_or_expr(sps.get("value"), store, live.as_ref().unwrap_or(ctx));
