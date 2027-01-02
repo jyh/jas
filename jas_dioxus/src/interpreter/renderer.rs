@@ -7027,14 +7027,7 @@ fn with_option_list(
     }
 }
 
-/// What a toggle or a checkbox shows and writes: `bind.value`, `bind.checked`,
-/// or a bare-string bind (`bind: "dialog.x"`).
-fn toggle_bind(el: &serde_json::Value) -> &str {
-    let bind = el.get("bind");
-    ["value", "checked"].iter().find_map(|k| bind?.get(*k)?.as_str())
-        .or_else(|| bind?.as_str())
-        .unwrap_or("")
-}
+use super::tile_selection::toggle_bind;
 
 /// A dash across the middle of the empty box, in its own colour.
 const MIXED_DASH: &str = "background:linear-gradient(currentColor,currentColor) center/45% 2px no-repeat;";

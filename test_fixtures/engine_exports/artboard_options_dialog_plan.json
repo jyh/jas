@@ -236,8 +236,7 @@
           "bind.value": "612"
         },
         "events": [
-          "commit",
-          "input"
+          "commit"
         ],
         "flags": {},
         "id": "ao_width",
@@ -468,8 +467,7 @@
           "bind.value": "792"
         },
         "events": [
-          "commit",
-          "input"
+          "commit"
         ],
         "flags": {},
         "id": "ao_height",

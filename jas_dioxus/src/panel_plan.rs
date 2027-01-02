@@ -334,6 +334,15 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
         if !node["alternates"].is_null() { out.insert("corner".to_string(), Value::String("true".to_string())); }
         return out;
     }
+    // Null is neither on nor off: what the box tells of differs, and it shows a
+    // dash. One with a picture is off then (WIDGET_EVENTS.md).
+    if matches!(node["type"].as_str(), Some("toggle" | "checkbox")) && node["icon"].is_null() {
+        let bind = crate::interpreter::tile_selection::toggle_bind(node);
+        if !bind.is_empty() && matches!(crate::interpreter::expr::eval(bind, ctx), crate::interpreter::expr_types::Value::Null) {
+            out.insert("differs".to_string(), Value::String("true".to_string()));
+        }
+        return out;
+    }
     if node.get("type").and_then(Value::as_str) == Some("color_bar") {
         out.insert("picture".to_string(), Value::String(crate::color_bar_picture::data_uri()));
         return out;
@@ -2856,6 +2865,20 @@ mod tests {
         let shown: Vec<_> = plan["leaves"].as_array().unwrap().iter().map(|l| l["display"].clone()).collect();
         assert_eq!(shown, [json!({"face": "none"}), json!({"face": "#102030", "hollow": "true"}), json!({"face": "#ff0000"}),
                            json!({"face": "empty"}), json!({"face": "#102030"}), json!({"face": "transparent"})]);
+    }
+
+    #[test]
+    fn a_box_says_when_what_it_tells_of_differs() {
+        let toggle = |id: &str, kind: &str, bind: Value| json!({"type": kind, "id": id, "label": "x", "bind": bind});
+        let mut picture = toggle("bold", "toggle", json!({"checked": "panel.differs"}));
+        picture["icon"] = json!("bold");
+        let panel = json!({"content": {"type": "col", "children": [
+            toggle("a", "checkbox", json!({"checked": "panel.differs"})), toggle("b", "toggle", json!({"value": "panel.differs"})),
+            toggle("c", "checkbox", json!({"checked": "panel.off"})), toggle("d", "checkbox", json!({"checked": "panel.on"})), picture,
+        ]}});
+        let (plan, _) = panel_plan(&panel, 228, 0, &json!({"panel": {"differs": null, "off": false, "on": true}}), &Value::Null, &Value::Null);
+        let shown: Vec<_> = plan["leaves"].as_array().unwrap().iter().map(|l| l["display"]["differs"].clone()).collect();
+        assert_eq!(shown, [json!("true"), json!("true"), Value::Null, Value::Null, Value::Null]);
     }
 
     #[test]

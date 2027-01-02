@@ -2368,6 +2368,8 @@ public sealed partial class MainWindow
 
                 case GradientSliderSurface slider when leaf.Type == "gradient_slider":
                     DrawGradientSlider(slider, leaf);
+                    // No shape has this gradient yet (WIDGET_EVENTS.md).
+                    slider.Surface.Opacity = leaf.Value("bind.pale") == "true" ? 0.5 : 1;
                     break;
 
                 case SwatchTile tile when leaf.Type == "gradient_tile":
@@ -2572,8 +2574,9 @@ public sealed partial class MainWindow
                 // `BuildToggle` makes.
                 case ToggleButton toggle:
                     off = off || !PanelWire.Addressable(leaf.Id, leaf.Path);
-                    toggle.Tag = on;
-                    toggle.IsChecked = on;
+                    // Neither on nor off, with a dash: what it tells of differs.
+                    toggle.Tag = leaf.Shown("differs") == "true" ? null : on;
+                    toggle.IsChecked = toggle.Tag as bool?;
                     toggle.IsEnabled = !off;
                     toggle.Opacity = pale;
                     break;
@@ -2991,7 +2994,7 @@ public sealed partial class MainWindow
             var id = leaf.Id;
             box.Click += (_, _) =>
             {
-                box.IsChecked = box.Tag is true;
+                box.IsChecked = box.Tag as bool?;
                 SendPane(id, "click", null, leaf.Path);
             };
             return box;
