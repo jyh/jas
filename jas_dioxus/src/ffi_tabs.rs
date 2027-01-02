@@ -105,6 +105,9 @@ fn same_file(a: &str, b: &str) -> bool {
     a == b
 }
 
+/// Whether a path ends in a name, which the tab can show.
+pub(crate) fn names_a_file(path: &str) -> bool { !name_of(path).is_empty() }
+
 /// The file's name, which the tab shows.
 fn name_of(path: &str) -> &str { path.rsplit(['/', '\\']).next().unwrap_or(path) }
 
@@ -164,7 +167,7 @@ impl JasEngine {
 
     /// The store's copy of the tabs' two keys, which a click on a tab writes
     /// (`set: {active_tab: …}`) and [`Self::adopt_active_tab`] reads.
-    fn write_tab_state(&self) {
+    pub(crate) fn write_tab_state(&self) {
         let (n, front) = { let t = self.tabs.borrow(); (t.behind.len(), if t.behind.is_empty() { -1 } else { t.front as i64 }) };
         let mut store = self.store.borrow_mut();
         store.set("tab_count", serde_json::json!(n));
@@ -523,7 +526,7 @@ mod tests {
         assert_eq!(read(), (5.into(), serde_json::json!([[0]]), "x".into()));
     }
 
-    /// A pen path begun in one tab is there when the tab comes back.
+    /// A text begun in one tab is there when the tab comes back.
     #[test]
     fn a_begun_gesture_waits_in_its_tab() {
         let _c = crate::ffi_instr::test_lock::lock();
@@ -539,5 +542,60 @@ mod tests {
         assert!(!editing(), "the other document has none");
         e.press("canvas_tab_1");
         assert!(editing(), "and here it goes on");
+    }
+
+    /// Whether Revert can be chosen hangs on the document's file, not on its
+    /// name: the name that Save suggests for a new one begins with `Untitled-`.
+    #[test]
+    fn a_file_called_untitled_is_a_file() {
+        let _c = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let has_file = || {
+            let s = take(unsafe { jas_menu_state(e.0, std::ptr::null(), 0) });
+            let rows: Value = serde_json::from_str(&s).unwrap();
+            rows.as_array().unwrap().iter().find(|r| r["action"] == "revert").unwrap()["enabled"].clone()
+        };
+        e.drag(100.0);
+        assert_eq!(has_file(), false, "a new drawing has no file");
+        assert_eq!(e.saved_to("C:\\art\\Untitled-1.svg"), 1);
+        e.drag(200.0);
+        assert_eq!(has_file(), true);
+        assert_eq!(e.saved_to("C:\\art\\"), 0, "a folder is no file");
+        assert_eq!(e.path(), "C:\\art\\Untitled-1.svg");
+    }
+
+    #[test]
+    fn a_text_that_is_no_drawing_is_refused_with_its_reason() {
+        let _c = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let why = || take(unsafe { jas_last_error_json(e.0) });
+        assert_eq!((e.open("no drawing", "/art/a.svg"), e.tabs().0.len()), (0, 1));
+        assert!(why().contains("NotADrawing") && why().contains("/art/a.svg"), "{}", why());
+        assert_eq!(e.open(RED, "/art/a.svg"), 1);
+        assert_eq!(why(), "", "the reason is gone with the next file that opens");
+    }
+
+    /// Ctrl+W is the chord that closes, and no other with a W is.
+    #[test]
+    fn only_ctrl_w_closes_a_tab() {
+        let _c = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        e.act(r#"{"action":"new_document"}"#);
+        for more in ["shift", "alt"] {
+            e.act(&format!(r#"{{"key":"w","mods":{{"ctrl":true,"{more}":true}}}}"#));
+            assert_eq!(e.tabs().0.len(), 2, "{more}");
+        }
+        assert_eq!(e.act(r#"{"key":"w","mods":{"ctrl":true}}"#)["remove_tab"], 1);
+    }
+
+    /// After the last tab closed, a shell's load is a tab again at once.
+    #[test]
+    fn a_load_after_the_last_tab_is_told_to_the_store() {
+        let _c = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        unsafe { jas_document_close(e.0, 0) };
+        assert!(e.engine().open_svg(RED));
+        let of = |k: &str| e.engine().with_store_mut(|s| s.get(k).as_f64());
+        assert_eq!((of("tab_count"), of("active_tab")), (Some(1.0), Some(0.0)));
     }
 }

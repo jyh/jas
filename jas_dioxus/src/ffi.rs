@@ -445,6 +445,7 @@ impl JasEngine {
     pub(crate) fn replace_document(&self, doc: crate::document::document::Document) {
         self.put_in_front(Model::new(doc, None));
         self.tabs.borrow_mut().replaced();
+        self.write_tab_state();
         *self.saved_svg.borrow_mut() = None;
     }
 
@@ -744,10 +745,10 @@ pub unsafe extern "C" fn jas_menu_state(
     // The facts are `panel_scope::document_facts`, which every panel scope
     // carries too, so a menu item and a panel button cannot disagree.
     active.extend(crate::panel_scope::document_facts(&engine.model.borrow()));
-    // The tabs and the name of the one in front are the engine's (`ffi_tabs`).
+    // The tabs and the file of the one in front are the engine's (`ffi_tabs`). A
+    // file may be called `Untitled-1.svg`, so the file is asked, not the name.
     let open = engine.open_documents();
-    let front = usize::try_from(open.front).ok().and_then(|i| open.documents.get(i));
-    active.insert("has_filename".into(), front.is_some_and(|d| !d.0.is_empty() && !d.0.starts_with("Untitled-")).into());
+    active.insert("has_filename".into(), engine.front_path().is_some().into());
     ctx.insert("active_document".into(), serde_json::Value::Object(active));
     let mut state = match ctx.remove("state") { Some(serde_json::Value::Object(m)) => m, _ => serde_json::Map::new() };
     state.insert("tab_count".into(), open.documents.len().into());
@@ -2083,7 +2084,7 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
     // `clipboard` on the key request and it is passed through.
     // Ctrl+W asks for what the × of the tab in front asks for. The menu has no
     // Close and `shortcuts.yaml` no row for it; the web has it natively too.
-    if mask & MOD_CMD != 0 && name.eq_ignore_ascii_case("w") && engine.document_is_open()
+    if mask == MOD_CMD && name.eq_ignore_ascii_case("w") && engine.document_is_open()
         && !engine.tool_slot().as_ref().is_some_and(|(_, t)| t.captures_keyboard()) {
         let front = engine.open_documents().front;
         let req = serde_json::json!({"action": "close_tab", "params": {"index": front}}).to_string();
@@ -2946,7 +2947,7 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 /// to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
 /// file was open already, whose tab came forward with what was drawn in it
 /// since; 0, and nothing changed, for a text that is no drawing (or is not
-/// UTF-8); 255 for a null engine. The path is the document's from here on
+/// UTF-8), with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
 /// ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
 /// another document's file.
 ///
@@ -2956,12 +2957,20 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 pub unsafe extern "C" fn jas_document_open(e: *mut JasEngine, svg: *const u8, svg_len: usize,
                                            path: *const u8, path_len: usize) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
-    let (Ok(text), Ok(path)) = (unsafe { utf8(svg, svg_len) }, unsafe { utf8(path, path_len) }) else { return 0 };
-    if path.is_empty() { return 0; }
-    match engine.open_file(text, path) {
+    let (Ok(text), Ok(path)) = (unsafe { utf8(svg, svg_len) }, unsafe { utf8(path, path_len) }) else {
+        set_panel_event_error(engine, "NotUtf8", "the text or the path");
+        return 0;
+    };
+    if !crate::ffi_tabs::names_a_file(path) {
+        set_panel_event_error(engine, "NoFileName", path);
+        return 0;
+    }
+    let opened = engine.open_file(text, path);
+    *engine.last_error.borrow_mut() = None;
+    match opened {
         Some(crate::ffi_tabs::Opened::New) => 1,
         Some(crate::ffi_tabs::Opened::AlreadyOpen) => 2,
-        None => 0,
+        None => { set_panel_event_error(engine, "NotADrawing", path); 0 }
     }
 }
 
@@ -2993,8 +3002,8 @@ pub unsafe extern "C" fn jas_document_name(e: *mut JasEngine) -> JasBytes {
 
 /// The shell wrote the document in front to `path`: that is its file from now
 /// on, its tab shows the name, and it counts as saved
-/// ([`jas_document_mark_saved`]). 1 when told, 0 for an empty or unreadable
-/// path, 255 for a null engine.
+/// ([`jas_document_mark_saved`]). 1 when told, 0 for a path that
+/// names no file or with no document open, 255 for a null engine.
 ///
 /// # Safety
 /// `e` must be NULL or live; `path` NULL or valid for `len` bytes.
@@ -3002,7 +3011,7 @@ pub unsafe extern "C" fn jas_document_name(e: *mut JasEngine) -> JasBytes {
 pub unsafe extern "C" fn jas_document_saved_to(e: *mut JasEngine, path: *const u8, len: usize) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
     let Ok(path) = (unsafe { utf8(path, len) }) else { return 0 };
-    if path.is_empty() { return 0; }
+    if !crate::ffi_tabs::names_a_file(path) || !engine.document_is_open() { return 0; }
     engine.set_front_path(path);
     unsafe { jas_document_mark_saved(e) }
 }
