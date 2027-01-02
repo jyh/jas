@@ -408,7 +408,7 @@ def _commit_picker_pick(widget: dict, value, store: StateStore, panel,
         if channel not in CHANNEL_MAX:
             return EventResult("refused", reason=WRONG_MODE)
         expr = bind.get("value")
-        if expr and channel != "h":
+        if expr and expr.startswith("dialog.") and channel != "h":
             expr = f"dialog.{channel}"
         writes = [(expr, _half_away(strip_value(value, CHANNEL_MAX[channel])))]
     else:

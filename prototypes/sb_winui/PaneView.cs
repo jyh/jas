@@ -3302,6 +3302,8 @@ public sealed partial class MainWindow
                     if (face.Parent is not null || TemplatePart<ContentPresenter>(combo, "ContentPresenter") is not { } words) { return; }
                     if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(words) is not Grid grid) { return; }
                     words.Opacity = 0;
+                    Grid.SetRow(face, Grid.GetRow(words));
+                    Grid.SetColumn(face, Grid.GetColumn(words));
                     grid.Children.Add(face);
                 };
             }
@@ -3721,7 +3723,17 @@ internal sealed partial class ColorBarSurface : Grid
         {
             var white = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White);
             _mark = square
-                ? new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 10, Height = 10, Stroke = white, StrokeThickness = 2 }
+                ? new Grid
+                {
+                    Width = 12,
+                    Height = 12,
+                    Children =
+                    {
+                        // A thin dark ring around the white one, for a place that is white itself.
+                        new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 12, Height = 12, Stroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x80, 0, 0, 0)), StrokeThickness = 1 },
+                        new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 10, Height = 10, Stroke = white, StrokeThickness = 2 },
+                    },
+                }
                 : new Border { Width = width, Height = 3, Background = white, BorderThickness = new Thickness(1), BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black) };
             (_mark.HorizontalAlignment, _mark.VerticalAlignment, _mark.IsHitTestVisible) = (HorizontalAlignment.Left, VerticalAlignment.Top, false);
             _mark.RenderTransform = new Microsoft.UI.Xaml.Media.TranslateTransform();
@@ -3730,7 +3742,7 @@ internal sealed partial class ColorBarSurface : Grid
         _mark.Visibility = Visibility.Visible;
         if (_mark.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform move)
         {
-            (move.X, move.Y) = square ? (place.X - 5, place.Y - 5) : (0, place.Y - 1);
+            (move.X, move.Y) = square ? (place.X - 6, place.Y - 6) : (0, place.Y - 1);
         }
     }
 

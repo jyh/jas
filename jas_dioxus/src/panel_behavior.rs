@@ -1545,7 +1545,7 @@ pub fn picker_pick_writes(node: &Value, value: &Value, channel: &str) -> Vec<(St
     let bind = |key: &str| node.get("bind").and_then(|b| b.get(key)).and_then(Value::as_str).map(str::to_string);
     let picks: Vec<(Option<String>, f64)> = if node.get("type").and_then(Value::as_str) == Some("color_hue_bar") {
         let max = crate::color_picker_picture::channel_max(channel).unwrap_or(0.0);
-        let target = bind("value").map(|own| if channel == "h" { own } else { format!("dialog.{channel}") });
+        let target = bind("value").map(|own| if channel == "h" || !own.starts_with("dialog.") { own } else { format!("dialog.{channel}") });
         vec![(target, strip_value(value.as_f64().unwrap_or(0.0), max))]
     } else {
         let (u, v) = (value[0].as_f64().unwrap_or(0.0), value[1].as_f64().unwrap_or(0.0));

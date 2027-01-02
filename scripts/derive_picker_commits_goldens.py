@@ -94,10 +94,11 @@ def vector(kind, name, text, mode):
         value = None if None in point else [clamp01(p) for p in point]
     if value is None:
         return {**out, "refusal": "BadValue"}
-    if kind == "color_hue_bar" and (mode or "h") not in MAX:
+    channel = "h" if mode is None else mode
+    if kind == "color_hue_bar" and channel not in MAX:
         return {**out, "value": value, "refusal": "WrongMode", "detail": f"radio_channel={mode}"}
     if kind == "color_hue_bar":
-        writes = {"value": half_away((1.0 - value) * MAX[mode or "h"], name)}
+        writes = {"value": half_away((1.0 - value) * MAX[channel], name)}
     else:
         writes = {"saturation": half_away(100.0 * value[0], f"{name}.s"),
                   "brightness": half_away(100.0 * (1.0 - value[1]), f"{name}.b")}
