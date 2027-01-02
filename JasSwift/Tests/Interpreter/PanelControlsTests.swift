@@ -19,6 +19,29 @@ import Testing
     }
 }
 
+/// The drawing's canvas has the keys after Enter. Tab, which SwiftUI tells the box as
+/// it tells it Enter, leaves them in the panel.
+@MainActor
+@Test func enterGivesTheKeysToTheCanvasAndTabDoesNot() throws {
+    for (code, command, toTheCanvas) in [(UInt16(36), #selector(NSResponder.insertNewline(_:)), true),
+                                         (48, #selector(NSResponder.insertTab(_:)), false)] {
+        let box = try HexBox(), canvas = CanvasNSView()
+        defer { box.close() }
+        box.shell.contentView?.addSubview(canvas)
+        try box.click()
+        try box.type("12ab34")
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: box.shell.windowNumber, context: nil, characters: code == 36 ? "\r" : "\t",
+            charactersIgnoringModifiers: code == 36 ? "\r" : "\t", isARepeat: false, keyCode: code))
+        AnsweredEvent.ofATest = key
+        defer { AnsweredEvent.ofATest = nil }
+        try box.editor().doCommand(by: command)
+        box.settle()
+        #expect(box.fill == "12ab34", "\(code): \(box.fill ?? "none")")
+        #expect((box.shell.firstResponder === canvas) == toTheCanvas, "\(code): \(String(describing: box.shell.firstResponder))")
+    }
+}
+
 /// A slider shows the value as it is, also when nobody moved it: the knobs of the
 /// Color panel stood where the first colour had put them. A panel whose colour has
 /// changed looks like a new one of that colour.

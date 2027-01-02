@@ -248,6 +248,15 @@ func giveTheKeysToTheCanvas(in window: NSWindow) {
     window.makeFirstResponder(canvas)
 }
 
+/// The event being answered; a test, which has no event loop, says it itself.
+@MainActor
+enum AnsweredEvent {
+    static var ofATest: NSEvent?
+    static var now: NSEvent? { ofATest ?? NSApp.currentEvent }
+    /// A text box's `onSubmit` comes for Tab as for Enter.
+    static var isTab: Bool { now.map { $0.type == .keyDown && $0.keyCode == 48 } ?? false }
+}
+
 @MainActor
 func firstView<T: NSView>(_ kind: T.Type, in view: NSView?) -> T? {
     if let found = view as? T { return found }

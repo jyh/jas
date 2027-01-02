@@ -238,6 +238,7 @@ private final class Box: NSTextView {
     try box.type("zzz")
     try box.enter()
     #expect(box.fill == "12ab34" && box.field.stringValue == "12ab34", "fixture: a word that names no colour: \(box.field.stringValue)")
+    try box.click()
     #expect(!(try box.takes("z")), "after a refused word too")
 }
 

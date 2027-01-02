@@ -413,7 +413,8 @@ pub(crate) fn make_keydown_handler(
         let is_the_boxes = !cmd
             || (chord_edits_text(&key, mods.shift(), mods.alt()) && focus_holds_text());
         if event_targets_input(&evt) && is_the_boxes {
-            if key == Key::Enter {
+            // The Enter that ends an input method's word is not the box's.
+            if key == Key::Enter && !evt.data().is_composing() {
                 leave_the_box();
             }
             return;

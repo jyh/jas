@@ -8083,7 +8083,7 @@ const SLIDER_STOP_PX: f64 = 14.0;
 /// The stop whose circle is at widget-local `(x, y)`, given the stops' locations
 /// in per cent; where two overlap the one drawn last, which is the one seen.
 fn slider_stop_at(x: f64, y: f64, width: f64, places: &[f64]) -> Option<usize> {
-    if !(SLIDER_STOP_TOP_PX..=SLIDER_STOP_TOP_PX + SLIDER_STOP_PX).contains(&y) { return None; }
+    if width <= 0.0 || !(SLIDER_STOP_TOP_PX..=SLIDER_STOP_TOP_PX + SLIDER_STOP_PX).contains(&y) { return None; }
     places.iter().rposition(|p| (x - width * p / 100.0).abs() <= SLIDER_STOP_PX / 2.0)
 }
 
@@ -16013,6 +16013,7 @@ mod tests {
     fn a_double_click_finds_the_stop_it_is_on() {
         let places = [0.0, 48.0, 50.0, 100.0];
         let at = |x, y| slider_stop_at(x, y, 200.0, &places);
+        assert_eq!(slider_stop_at(0.0, 37.0, 0.0, &places), None, "not measured yet");
         assert_eq!((at(0.0, 37.0), at(-7.0, 30.0), at(200.0, 44.0)), (Some(0), Some(0), Some(3)));
         assert_eq!((at(98.0, 37.0), at(91.0, 37.0)), (Some(2), Some(1)), "the one on top, where two overlap");
         assert_eq!((at(50.0, 37.0), at(0.0, 20.0), at(0.0, 50.0)), (None, None, None), "beside one, on the bar, below");

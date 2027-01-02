@@ -2383,7 +2383,7 @@ def enter_leaves_the_box(ctx: Ctx):
     a click on the drawing ran as commands.
     """
     p = ctx.p
-    for word in ("12ab34", "12ab34", "zz"):
+    for word, entered in (("12ab34", "12ab34"), ("56cd78", "56cd78"), ("zz", "56cd78")):
         p.click("cp_hex")
         p.cdp.evaluate("document.getElementById('cp_hex').select()")
         for ch in word:
@@ -2396,7 +2396,7 @@ def enter_leaves_the_box(ctx: Ctx):
             "[document.activeElement.id, document.getElementById('cp_hex').value]")
         ctx.note(f"{word} + Enter + l: focus={at!r} box={shown!r}")
         ctx.want(at == "jas-app-root", f"after {word} and Enter the app has the keys")
-        ctx.want(not shown.endswith("l"), "the tool's letter is not in the box")
+        ctx.want(shown == entered, f"the box shows {entered}, and not the tool's letter")
 
 
 @check("cold_start_tab",
