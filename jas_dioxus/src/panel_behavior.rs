@@ -1125,7 +1125,7 @@ fn run_widget_behavior_in(
     if panel_id == Some(COLOUR_PANEL) && writes_value {
         return Err(Refusal::new("PanelNotHosted", COLOUR_PANEL));
     }
-    if INPUT_KINDS.contains(&kind) && COMMIT_EVENTS.contains(&ev.event.as_str()) {
+    if (INPUT_KINDS.contains(&kind) || kind == "page_preview") && COMMIT_EVENTS.contains(&ev.event.as_str()) {
         return commit_value(panel_id, spec, node, ev, scope, store, model, actions, dialogs,
                             host);
     }

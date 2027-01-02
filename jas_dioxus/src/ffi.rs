@@ -193,6 +193,8 @@ pub struct JasEngine {
     /// The Layers row that the last change of the canvas selection asks the
     /// panel to scroll to, until a shell takes it ([`crate::ffi_rows::jas_row_to_show`]).
     pub(crate) row_to_show: RefCell<Option<Vec<usize>>>,
+    /// The Print dialog's picture, as it was last drawn ([`crate::ffi_page`]).
+    pub(crate) page_picture: RefCell<Option<crate::ffi_page::LastPicture>>,
     /// ⭐ ROW DU: physical pixels per DIP, as the shell's display reports it.
     ///
     /// ⛔ IT LIVES HERE, NOT IN THE SHELL. The shell sends the physical pixels
@@ -509,6 +511,7 @@ impl JasEngine {
             rows_remembered: RefCell::default(),
             row_hand: RefCell::default(),
             row_to_show: RefCell::default(),
+            page_picture: RefCell::default(),
             tabs: RefCell::new(crate::ffi_tabs::Tabs::one()),
             saved_svg: RefCell::new(None),
             last_error: RefCell::new(None),
@@ -2856,7 +2859,8 @@ pub unsafe extern "C" fn jas_dialog_plan(e: *mut JasEngine, avail_w: i64, avail_
     spec["id"] = serde_json::Value::String(id.clone());
     let ctx = dialog_ctx(engine, &scope);
     crate::interpreter::panel_layout::with_room_for_sentences(&mut spec, avail_w, &ctx);
-    let (plan, _rows) = crate::panel_plan::panel_plan(&spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
+    let (mut plan, _rows) = crate::panel_plan::panel_plan(&spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
+    crate::ffi_page::add_page_pictures(engine, &mut plan, &spec, &ctx);
     let reply = serde_json::json!({
         "open": true,
         "id": id,

@@ -337,6 +337,8 @@ pub fn parse_commit_with_ctx(
                 .map(|v| json!(clamp_to_declared(v, lo, hi)))
         }
         "text_input" => Some(json!(text)),
+        // The sheet to show, from 1: what the buttons under the picture commit.
+        "page_preview" => number_input_commit(text, Some(1.0), None).map(|v| json!(v)),
         // A number, clamped; snapped to `step` from `min`; clamped again, so a
         // `max` off the step grid is unreachable, as on an HTML range input.
         "slider" => number_input_commit(text, lo, hi).map(|v| {

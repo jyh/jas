@@ -46,6 +46,8 @@ mod ffi_rows;
 // The field over an artboard's name on the canvas.
 #[cfg(feature = "ffi")]
 mod ffi_name;
+#[cfg(feature = "ffi")]
+mod ffi_page;
 // What is kept between two starts, and the Window menu's submenus.
 #[cfg(feature = "ffi")]
 mod ffi_keep;
