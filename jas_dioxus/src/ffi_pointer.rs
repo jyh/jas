@@ -251,6 +251,8 @@ pub unsafe extern "C" fn jas_set_tool(e: *mut JasEngine, index: usize) -> JasSta
 /// writes `active_tool`, so the toolbar's checked button is the tool the pointer
 /// drives however the tool was picked: one truth, read by both.
 fn switch_tool(engine: &JasEngine, index: usize) -> JasStatus {
+    // Taking the tool that is already in use does nothing (TOOLS.md).
+    if engine.tool_slot().as_ref().is_some_and(|(i, _)| *i == index) { return JasStatus::Ok; }
     let Some(next) = take(engine, index) else { return JasStatus::MissingTarget };
     let was = change_tool(engine, (index, next), true);
     lay_down(engine, was);
