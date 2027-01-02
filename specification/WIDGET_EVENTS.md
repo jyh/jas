@@ -145,7 +145,7 @@ A name that has no value is null for every expression, so a widget may be disabl
 |---|---|---|
 | `container`, `row`, `col` | its children; `layout` `column` (also without one) or `row`, and in a repeat `wrap`; a `col` is `col` twelfths wide | `bind.background` lies over `style.background`; may have click and double click |
 | `grid` | its children in `cols` columns of one width, `gap` px apart | the tools of the toolbar |
-| `text` | `content` | clickable if it has a behavior |
+| `text` | `content` | clickable if it has a behavior; without one a click on it is one on the container that it stands in, and so for an `element_preview` |
 | `button` | `bind.label` if it gives a string, else `label` | ground `button_checked`, a border of 1 px, corners of 4 px |
 | `icon` | the picture `name` of `icons.yaml`, or the one `bind.icon` names, as large as its `style` says | takes no press; hidden from screen readers |
 | `icon_button` | the picture `bind.icon`, else `icon`, from `icons.yaml`; `label` at its right in 12 px when there is one; with neither, the `summary` | see *Buttons with a picture*; Enter and Space press it |

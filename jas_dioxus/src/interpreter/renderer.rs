@@ -8962,9 +8962,18 @@ fn render_panel_absolute(
 /// height, beside the middle of its field, in every app (row 656): at the top of
 /// the place, where a block puts it, each label stood above its field.
 /// Every other kind says so too: the box may be another kind's at the next draw.
+/// One that [`lets_the_pointer_through`] does not take the click of the
+/// container it is drawn over, which is its sibling here and not its parent.
 fn planned_leaf_style(node: &serde_json::Value, (x, y, w, h): (i64, i64, i64, i64)) -> String {
     let middle = if node.get("type").and_then(|t| t.as_str()) == Some("text") { "display:flex;align-items:center;" } else { "display:block;align-items:normal;" };
-    format!("position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;overflow:hidden;{middle}")
+    let pointer = if lets_the_pointer_through(node) { "none" } else { "auto" };
+    format!("position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;overflow:hidden;{middle}pointer-events:{pointer};")
+}
+
+/// Whether a planned leaf is only looked at: a label or a picture without a
+/// behaviour of its own. Mirrors Swift `YamlElementView.letsThePointerThrough`.
+fn lets_the_pointer_through(node: &serde_json::Value) -> bool {
+    matches!(node.get("type").and_then(|t| t.as_str()), Some("text" | "element_preview")) && node.get("behavior").is_none()
 }
 
 /// A planned field fills its place (row 665, the Mac's row 648): one that
@@ -21609,9 +21618,21 @@ mod path_b_scrollbar_tests {
         let at = (4, 30, 40, 20);
         let place = "position:absolute;left:4px;top:30px;width:40px;height:20px;overflow:hidden;";
         let text = planned_leaf_style(&serde_json::json!({"type": "text", "content": "Cap"}), at);
-        assert_eq!(text, format!("{place}display:flex;align-items:center;"));
+        assert_eq!(text, format!("{place}display:flex;align-items:center;pointer-events:none;"));
         for kind in ["select", "number_input", "icon_button", "checkbox"] {
-            assert_eq!(planned_leaf_style(&serde_json::json!({"type": kind}), at), format!("{place}display:block;align-items:normal;"), "{kind}");
+            assert_eq!(planned_leaf_style(&serde_json::json!({"type": kind}), at), format!("{place}display:block;align-items:normal;pointer-events:auto;"), "{kind}");
+        }
+    }
+
+    /// A row's label and picture lie over the row's own box, which takes the
+    /// click: only what has a behaviour of its own stops it.
+    #[test]
+    fn a_planned_leaf_that_is_only_looked_at_lets_the_pointer_through() {
+        let style = |node| planned_leaf_style(&node, (0, 0, 24, 24));
+        for kind in ["text", "element_preview"] {
+            assert!(style(serde_json::json!({"type": kind})).ends_with("pointer-events:none;"), "{kind}");
+            let own = serde_json::json!({"type": kind, "behavior": [{"event": "click", "action": "a"}]});
+            assert!(style(own).ends_with("pointer-events:auto;"), "{kind} with a click");
         }
     }
 
