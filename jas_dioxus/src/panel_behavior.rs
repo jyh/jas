@@ -1532,20 +1532,21 @@ fn value_event(ev: &UserEvent, value: Value) -> Value {
 /// The Color Picker's strip and field (finding 13, step 2b; WIDGET_EVENTS.md
 /// §The bound target): a commit writes the PICK, not the point.
 pub const PICKER_PICK_KINDS: [&str; 2] = ["color_hue_bar", "color_gradient"];
-/// The strip's hue max, the pick's own (`test_fixtures/algorithms/picker_picks.json`).
-const PICKER_HUE_MAX: f64 = 359.0;
 
 /// What a strip or field commit writes: each bound expression with the pick
-/// for it, rounded half away from zero (`f64::round`). The strip's
-/// `bind.value` takes `strip_value(v, 359)`; the field's `bind.saturation` and
+/// for it, rounded half away from zero (`f64::round`). The strip's takes
+/// `strip_value(v, max)` of `channel`, the one whose radio is on: on `h` at its
+/// `bind.value`, else at `dialog.<channel>`. The field's `bind.saturation` and
 /// `bind.brightness` take the two halves of `gradient_sb(u, v)`. `value` is the
 /// parsed commit (`v`, or `[u, v]`). A bind the widget does not declare is
 /// skipped.
-pub fn picker_pick_writes(node: &Value, value: &Value) -> Vec<(String, f64)> {
+pub fn picker_pick_writes(node: &Value, value: &Value, channel: &str) -> Vec<(String, f64)> {
     use crate::interpreter::color_util::{gradient_sb, strip_value};
     let bind = |key: &str| node.get("bind").and_then(|b| b.get(key)).and_then(Value::as_str).map(str::to_string);
     let picks: Vec<(Option<String>, f64)> = if node.get("type").and_then(Value::as_str) == Some("color_hue_bar") {
-        vec![(bind("value"), strip_value(value.as_f64().unwrap_or(0.0), PICKER_HUE_MAX))]
+        let max = crate::color_picker_picture::channel_max(channel).unwrap_or(0.0);
+        let target = bind("value").map(|own| if channel == "h" { own } else { format!("dialog.{channel}") });
+        vec![(target, strip_value(value.as_f64().unwrap_or(0.0), max))]
     } else {
         let (u, v) = (value[0].as_f64().unwrap_or(0.0), value[1].as_f64().unwrap_or(0.0));
         let (s, b) = gradient_sb(u, v);
@@ -1560,8 +1561,9 @@ pub fn picker_pick_writes(node: &Value, value: &Value) -> Vec<(String, f64)> {
 /// Then ONE batch: the bind write, then every `commit`/`change` behavior.
 /// A widget with neither is refused as `EmptyBehavior` (the contract's
 /// `inert`). A Color Picker strip or field (`PICKER_PICK_KINDS`) writes its
-/// pick instead of its point, and only in H mode (`dialog.radio_channel`,
-/// absent meaning h); off H it is refused `WrongMode`, naming the mode.
+/// pick instead of its point; the strip's to the channel whose radio is on
+/// (`dialog.radio_channel`, absent meaning h), and a name that is no channel is
+/// refused `WrongMode`, naming it.
 #[allow(clippy::too_many_arguments)]
 fn commit_value(
     panel_id: Option<&str>,
@@ -1585,12 +1587,11 @@ fn commit_value(
     };
     let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
     let mut batch: Vec<Value> = if PICKER_PICK_KINDS.contains(&kind) {
-        if let crate::interpreter::expr_types::Value::Str(mode) = eval("dialog.radio_channel", scope) {
-            if mode != "h" {
-                return Err(Refusal::new("WrongMode", format!("radio_channel={mode}")));
-            }
+        let channel = crate::color_picker_picture::channel_of(scope);
+        if kind == "color_hue_bar" && crate::color_picker_picture::channel_max(&channel).is_none() {
+            return Err(Refusal::new("WrongMode", format!("radio_channel={channel}")));
         }
-        picker_pick_writes(node, &value).into_iter()
+        picker_pick_writes(node, &value, &channel).into_iter()
             .filter_map(|(expr, pick)| match (widget_commit::writable_target(&expr), panel_id) {
                 (Some(("dialog", key)), None) => Some(json!({"set": {format!("dialog.{key}"): format!("{pick}")}})),
                 _ => None,
@@ -2922,12 +2923,12 @@ mod tests {
         for vec in doc["vectors"].as_array().unwrap() {
             if vec["function"] == "strip_value" && vec["max"] == json!(359.0) {
                 let v = vec["v"].as_f64().unwrap().clamp(0.0, 1.0);
-                assert_eq!(picker_pick_writes(&strip, &json!(v)),
+                assert_eq!(picker_pick_writes(&strip, &json!(v), "h"),
                            vec![("dialog.h".to_string(), vec["written"].as_f64().unwrap())], "{}", vec["name"]);
                 strips += 1;
             } else if vec["function"] == "gradient_sb" {
                 let (u, v) = (vec["u"].as_f64().unwrap().clamp(0.0, 1.0), vec["v"].as_f64().unwrap().clamp(0.0, 1.0));
-                assert_eq!(picker_pick_writes(&field, &json!([u, v])),
+                assert_eq!(picker_pick_writes(&field, &json!([u, v]), "h"),
                            vec![("dialog.s".to_string(), vec["written"][0].as_f64().unwrap()),
                                 ("dialog.b".to_string(), vec["written"][1].as_f64().unwrap())], "{}", vec["name"]);
                 fields += 1;
@@ -2948,17 +2949,19 @@ mod tests {
         let mut seen = 0;
         for vec in doc["vectors"].as_array().unwrap() {
             let Some(writes) = vec.get("writes") else { continue };
-            let (node, roles): (&Value, &[(&str, &str)]) = if vec["kind"] == "color_hue_bar" {
-                (&strip, &[("value", "dialog.h")])
+            let channel = vec["radio_channel"].as_str().unwrap_or("h");
+            let strips = format!("dialog.{channel}");
+            let (node, roles): (&Value, Vec<(&str, &str)>) = if vec["kind"] == "color_hue_bar" {
+                (&strip, vec![("value", &strips)])
             } else {
-                (&field, &[("saturation", "dialog.s"), ("brightness", "dialog.b")])
+                (&field, vec![("saturation", "dialog.s"), ("brightness", "dialog.b")])
             };
             let want: Vec<(String, f64)> = roles.iter()
                 .map(|(role, target)| (target.to_string(), writes[*role].as_f64().unwrap())).collect();
-            assert_eq!(picker_pick_writes(node, &vec["value"]), want, "{}", vec["name"]);
+            assert_eq!(picker_pick_writes(node, &vec["value"], channel), want, "{}", vec["name"]);
             seen += 1;
         }
-        assert!(seen >= 9, "the fixture's written vectors reached the arm ({seen})");
+        assert!(seen >= 14, "the fixture's written vectors reached the arm ({seen})");
     }
 }
 

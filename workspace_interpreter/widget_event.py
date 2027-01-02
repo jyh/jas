@@ -152,7 +152,7 @@ WRONG_EVENT = "WrongEvent"      # an event the kind's procedure does not take
 NO_PRESS = "NoPress"            # a drag or release with no press snapshot
 LAW_REFUSED = "LawRefused"      # the slider law refused the gesture
 NOT_WRITABLE = "NotWritable"    # a stops widget whose binds are not panel fields
-WRONG_MODE = "WrongMode"        # a Color Picker strip or field pick off H mode
+WRONG_MODE = "WrongMode"        # a Color Picker strip pick of a channel there is none of
 
 
 @dataclass(frozen=True)
@@ -387,9 +387,10 @@ _GLOBAL_RE = re.compile(r"state\.([A-Za-z0-9_]+)", re.ASCII)
 
 # The Color Picker's strip and field (finding 13, WIDGET_EVENTS.md §The bound
 # target): a commit writes the PICK, rounded half away from zero, to the
-# dialog's binds, and only in H mode (`dialog.radio_channel`, absent = h).
+# dialog's binds: the strip's to the channel whose radio is on
+# (`dialog.radio_channel`, absent = h), the field's to its two binds always.
 PICKER_PICK_KINDS = ("color_hue_bar", "color_gradient")
-HUE_MAX = 359.0
+CHANNEL_MAX = {"h": 359.0, "s": 100.0, "b": 100.0, "r": 255.0, "g": 255.0, "bl": 255.0}
 
 
 def _half_away(x: float) -> int:
@@ -398,14 +399,18 @@ def _half_away(x: float) -> int:
 
 def _commit_picker_pick(widget: dict, value, store: StateStore, panel,
                         run_kwargs: dict) -> EventResult:
-    # Only a TEXT mode other than h refuses; anything else reads as h, as
-    # the engine's door and its pictures read it (#794's LOW 2).
+    # A mode that is no text reads as h, as the engine's door and its
+    # pictures read it (#794's LOW 2).
     mode = evaluate_in(store, "dialog.radio_channel")
-    if isinstance(mode, str) and mode != "h":
-        return EventResult("refused", reason=WRONG_MODE)
+    channel = mode if isinstance(mode, str) else "h"
     bind = widget.get("bind") if isinstance(widget.get("bind"), dict) else {}
     if widget.get("type") == "color_hue_bar":
-        writes = [(bind.get("value"), _half_away(strip_value(value, HUE_MAX)))]
+        if channel not in CHANNEL_MAX:
+            return EventResult("refused", reason=WRONG_MODE)
+        expr = bind.get("value")
+        if expr and channel != "h":
+            expr = f"dialog.{channel}"
+        writes = [(expr, _half_away(strip_value(value, CHANNEL_MAX[channel])))]
     else:
         s, b = gradient_sb(value[0], value[1])
         writes = [(bind.get("saturation"), _half_away(s)), (bind.get("brightness"), _half_away(b))]

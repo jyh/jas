@@ -7058,12 +7058,10 @@ mod tests {
     /// (`cp_colorbar`) and field (`cp_gradient`) carry the ENGINE's pictures as
     /// `display.picture`, each pixel the pick there
     /// ([`crate::color_picker_picture`]), so a native shell draws what a click
-    /// picks. The strip's is static; the field's follows `dialog.h`. Off H mode
-    /// (`dialog.radio_channel` ≠ h) neither carries one: nothing is drawn that
-    /// a pick would contradict (§691 Q2 (b); the named refusal of a pick there
-    /// is step 2b's).
+    /// picks. The strip's is that of the channel whose radio is on; the field's
+    /// follows `dialog.h`. `display.mark` is where the colour is on each.
     #[test]
-    fn the_color_pickers_strip_and_field_carry_the_engines_pictures_in_h_mode() {
+    fn the_color_pickers_strip_and_field_carry_the_engines_pictures() {
         use crate::color_picker_picture::{field_data_uri, strip_data_uri};
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = engine_on("multi_layer.svg");
@@ -7084,11 +7082,28 @@ mod tests {
         assert!(!reply.is_empty(), "H committed: {err}");
         assert_eq!(picture(e, "cp_gradient"), serde_json::json!(field_data_uri(120.0)), "the field at the new hue");
         assert_eq!(picture(e, "cp_colorbar"), serde_json::json!(strip_data_uri()), "the strip is static");
-        // Off H mode: no picture on either.
-        let (reply, err) = dialog_event(e, r#"{"widget":"cp_radio_s","event":"toggle","value":"s"}"#);
-        assert!(!reply.is_empty(), "S picked: {err}");
-        assert_eq!(picture(e, "cp_colorbar"), serde_json::Value::Null, "no strip picture in S mode");
-        assert_eq!(picture(e, "cp_gradient"), serde_json::Value::Null, "no field picture in S mode");
+        // With another radio on, the strip shows that channel and the field
+        // stays as it is; each says where the colour is.
+        let mark = |e: *mut JasEngine, id: &str| -> Vec<f64> {
+            let v: serde_json::Value = serde_json::from_str(&take(unsafe { jas_dialog_plan(e, 720, 640) })).unwrap();
+            let leaf = v["plan"]["leaves"].as_array().unwrap().iter().find(|l| l["id"] == id).cloned().unwrap();
+            leaf["display"]["mark"].as_str().unwrap().split(',').map(|n| n.parse().unwrap()).collect()
+        };
+        assert_eq!((mark(e, "cp_gradient"), mark(e, "cp_colorbar")), (vec![1.0, 0.0], vec![1.0 - 120.0 / 359.0]));
+        let ends = |uri: serde_json::Value| {
+            let (w, h, rows) = crate::color_picker_picture::tests::decode(uri.as_str().unwrap());
+            (rows[0][w / 2], rows[h - 1][w / 2])
+        };
+        for (radio, top, last, at) in [("s", (0, 255, 0), (253, 255, 253), 0.0), ("b", (0, 255, 0), (0, 3, 0), 0.0),
+                                       ("r", (255, 255, 0), (1, 255, 0), 1.0), ("g", (0, 255, 0), (0, 1, 0), 0.0), ("bl", (0, 255, 255), (0, 255, 1), 1.0)] {
+            let (reply, err) = dialog_event(e, &format!(r#"{{"widget":"cp_radio_{radio}","event":"toggle","value":"{radio}"}}"#));
+            assert!(!reply.is_empty(), "{radio} picked: {err}");
+            let (t, b) = ends(picture(e, "cp_colorbar"));
+            let near = |a: (u8, u8, u8), b: (u8, u8, u8)| [a.0.abs_diff(b.0), a.1.abs_diff(b.1), a.2.abs_diff(b.2)].iter().all(|d| *d <= 2);
+            assert!(near(t, top) && near(b, last), "{radio}: {t:?} {b:?}");
+            assert_eq!(mark(e, "cp_colorbar"), vec![at], "{radio}");
+            assert_eq!(picture(e, "cp_gradient"), serde_json::json!(field_data_uri(120.0)), "{radio}: the field");
+        }
         // And back to H.
         let (reply, err) = dialog_event(e, r#"{"widget":"cp_radio_h","event":"toggle","value":"h"}"#);
         assert!(!reply.is_empty(), "H picked: {err}");
@@ -7100,11 +7115,11 @@ mod tests {
     /// FINDING 13, STEP 2b (WIDGET_EVENTS.md): at the dialog door, the Color
     /// Picker's strip takes ONE number `v` and writes `dialog.h`, and its field
     /// takes `u,v` and writes `dialog.s` and `dialog.b`, each the pick rounded
-    /// half away from zero. `commit` and `change` parse and write alike. Off H
-    /// mode a pick is refused `WrongMode`, naming the mode, and writes nothing.
+    /// half away from zero. `commit` and `change` parse and write alike. With
+    /// another radio on, the strip writes that channel.
     /// The points are ones the dialog's 8-bit colour reads back exactly.
     #[test]
-    fn the_color_pickers_strip_and_field_commit_their_pick_in_h_mode_and_refuse_off_it() {
+    fn the_color_pickers_strip_and_field_commit_their_pick() {
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = engine_on("multi_layer.svg");
         let _ = dispatch(e,
@@ -7138,14 +7153,14 @@ mod tests {
             let (reply, err) = commit(e, widget, "commit", text);
             assert!(reply.is_empty() && err.contains("BadValue"), "{widget} {text:?}: {reply} {err}");
         }
-        // Off H mode: refused by name, nothing written.
+        // With another radio on, the strip writes that channel, the field the same two.
         let _ = dialog_event(e, r#"{"widget":"cp_radio_s","event":"toggle","value":"s"}"#);
-        for (widget, text) in [("cp_colorbar", "0.5"), ("cp_gradient", "0.1,0.1")] {
-            let (reply, err) = commit(e, widget, "commit", text);
-            assert!(reply.is_empty() && err.contains(r#""panel_event":"WrongMode""#)
-                    && err.contains("radio_channel=s"), "{widget}: {reply} {err}");
-        }
-        assert_eq!(hsb(e), (120.0, 100.0, 73.0), "off H mode nothing was written");
+        let (reply, err) = commit(e, "cp_colorbar", "commit", "0.5");
+        assert!(!reply.is_empty(), "{err}");
+        assert!((hsb(e).1 - 50.0).abs() <= 1.0 && hsb(e).2 == 73.0, "{:?}", hsb(e));
+        let (reply, err) = commit(e, "cp_gradient", "commit", "1,0");
+        assert!(!reply.is_empty(), "{err}");
+        assert_eq!((hsb(e).1, hsb(e).2), (100.0, 100.0));
         unsafe { jas_engine_free(e) };
     }
 
@@ -7172,6 +7187,7 @@ mod tests {
         let mut seen = 0;
         for vec in doc["vectors"].as_array().unwrap() {
             let name = vec["name"].as_str().unwrap();
+            if name == "strip_of_no_such_channel" { continue; } // No radio says it.
             let e = engine_on("multi_layer.svg");
             let _ = dispatch(e,
                 r##"{"action":"open_color_picker","params":{"target":"dialog.color","color":"#ff0000"}}"##);
@@ -7192,7 +7208,8 @@ mod tests {
                 assert_eq!((read(e, "h"), read(e, "s"), read(e, "b")), before, "{name}: nothing written");
             } else {
                 assert!(!reply.is_empty(), "{name}: {err}");
-                for (role, key) in [("value", "h"), ("saturation", "s"), ("brightness", "b")] {
+                let strips = vec["radio_channel"].as_str().unwrap_or("h");
+                for (role, key) in [("value", strips), ("saturation", "s"), ("brightness", "b")] {
                     if let Some(want) = vec["writes"][role].as_f64() {
                         let got = read(e, key);
                         assert!((got - want).abs() <= 1.0, "{name}: dialog.{key} reads {got}, the pick is {want}");

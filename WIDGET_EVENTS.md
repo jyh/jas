@@ -250,8 +250,8 @@ Enter or focus loss, or the picked option's value for `select`,
    - the widget's `bind.disabled` expression is true (`Disabled`);
    - the commit carries no text (`MissingValue`);
    - the kind's parse refuses the text (`BadValue`, see §Parsing);
-   - the kind is `color_hue_bar` or `color_gradient` and the dialog is not
-     in H mode (`WrongMode`, naming the mode; see §The bound target).
+   - the kind is `color_hue_bar` and the dialog's radios name no channel
+     (`WrongMode`, naming the mode; see §The bound target).
    A refused commit writes nothing and runs no behavior.
 2. **Write the parsed value to the bound target**, when the target is
    writable, together with the global it is two-way bound to (see §The
@@ -563,20 +563,22 @@ agreed with one another, and every one of them showed the noise (STATUS-jas row 
     corpus (#170) and the engine's door (#171) were built without it, and
     all three are corrected together.)*
 - **The Color Picker's strip and field write their PICK, not their point**
-  (finding 13). Both are the dialog's, and both read `dialog.radio_channel`,
-  whose absence means `h`.
-  - In H mode, `color_hue_bar` writes its bound target (`bind.value`, the
-    dialog's `h`) with `strip_value(v, 359)`, and `color_gradient` writes
-    `bind.saturation` and `bind.brightness` with the two halves of
-    `gradient_sb(u, v)`. Each value is rounded half away from zero
-    (`color_util`; `test_fixtures/algorithms/picker_picks.json`, its
-    `written`). The pictures a native shell draws them from are the same
-    two functions (the plan's `display.picture`), so a pick lands on the
-    colour drawn under it.
-  - In any other mode the commit is REFUSED, `WrongMode`, naming the mode
-    (`radio_channel=<mode>`): nothing is written and no behavior runs. The other modes are deferred
-    (the finding 13 design, §4). Only a TEXT mode other than `h` refuses: a
-    `radio_channel` that is absent, or is not text, reads as `h`.
+  (finding 13). Both are the dialog's.
+  - `color_hue_bar` shows and writes the channel that `dialog.radio_channel`
+    names: `h` (which an absent one means, and one that is not text), `s`,
+    `b`, `r`, `g` or `bl`. It writes `strip_value(v, max)`, with 359 for `h`,
+    100 for `s` and `b`, 255 for the other three: on `h` to its bound target
+    (`bind.value`, the dialog's `h`), else to `dialog.<channel>`. A text that
+    names no channel is REFUSED, `WrongMode`, naming it
+    (`radio_channel=<mode>`): nothing is written and no behavior runs.
+  - `color_gradient` writes `bind.saturation` and `bind.brightness` with the
+    two halves of `gradient_sb(u, v)`, whatever the radios say
+    (`specification/DIALOGS.md`, "The colour picker").
+  - Each value is rounded half away from zero (`color_util`;
+    `test_fixtures/algorithms/picker_picks.json`, its `written`). The pictures
+    a native shell draws them from are the same functions (the plan's
+    `display.picture`), so a pick lands on the colour drawn under it, and
+    `display.mark` says where the present colour is.
   - A pick writes only a `dialog.` target, and only when the widget is not in
     a panel. Any other bind is not written, so a strip or field with no
     writable bind and no behavior is `inert` (`EmptyBehavior`).

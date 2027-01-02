@@ -349,23 +349,9 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
     }
     let kind = node.get("type").and_then(Value::as_str);
     if matches!(kind, Some("color_hue_bar" | "color_gradient")) {
-        use crate::interpreter::expr::eval;
-        use crate::interpreter::expr_types::Value as Ev;
-        let channel = match eval("dialog.radio_channel", ctx) { Ev::Str(s) => s, _ => "h".to_string() };
-        if channel == "h" {
-            // A field whose `bind.hue` is absent or not a number carries NO
-            // picture (#792's review): a field drawn at hue 0 would read as a
-            // valid red picture over a broken bind.
-            let picture = if kind == Some("color_hue_bar") {
-                Some(crate::color_picker_picture::strip_data_uri())
-            } else {
-                node.get("bind").and_then(|b| b.get("hue")).and_then(Value::as_str)
-                    .and_then(|e| match eval(e, ctx) { Ev::Number(n) => Some(n), _ => None })
-                    .map(crate::color_picker_picture::field_data_uri)
-            };
-            if let Some(picture) = picture {
-                out.insert("picture".to_string(), Value::String(picture));
-            }
+        if let Some((picture, mark)) = crate::color_picker_picture::shown(node, ctx) {
+            out.insert("picture".to_string(), Value::String(picture));
+            if let Some(mark) = mark { out.insert("mark".to_string(), Value::String(mark)); }
         }
         return out;
     }

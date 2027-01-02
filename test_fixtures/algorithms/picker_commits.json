@@ -3,11 +3,12 @@
     "A commit on the Color Picker's strip (`color_hue_bar`, ONE number",
     "`v`) and field (`color_gradient`, `u,v`), each coordinate clamped",
     "to [0,1] (WIDGET_EVENTS.md). `refusal` is the class a refused",
-    "commit names (`BadValue`, or `WrongMode` off H mode with its",
-    "`detail`); otherwise `writes` is the pick each bind ROLE stores,",
-    "rounded half away from zero: the strip's `value` (1 - v) 359, the",
-    "field's `saturation` 100 u and `brightness` 100 (1 - v). An absent",
-    "`radio_channel` is H mode. Derived from the spec by",
+    "commit names (`BadValue`, or `WrongMode` for a channel that there",
+    "is none of, with its `detail`); otherwise `writes` is the pick each",
+    "bind ROLE stores, rounded half away from zero: the strip's `value`",
+    "(1 - v) times the channel's maximum, in the channel that",
+    "`radio_channel` names (absent: h), the field's `saturation` 100 u",
+    "and `brightness` 100 (1 - v). Derived from the spec by",
     "scripts/derive_picker_commits_goldens.py, not captured from a port;",
     "no write lands on an exact .5."
   ],
@@ -100,22 +101,63 @@
       "refusal": "BadValue"
     },
     {
-      "name": "strip_off_h_is_wrong_mode",
+      "name": "strip_of_saturation",
       "kind": "color_hue_bar",
-      "text": "0.25",
+      "text": "0.27",
       "radio_channel": "s",
-      "value": 0.25,
-      "refusal": "WrongMode",
-      "detail": "radio_channel=s"
+      "value": 0.27,
+      "writes": {
+        "value": 73
+      }
     },
     {
-      "name": "strip_off_h_rgb_is_wrong_mode",
+      "name": "strip_of_brightness_top_is_max",
+      "kind": "color_hue_bar",
+      "text": "0",
+      "radio_channel": "b",
+      "value": 0.0,
+      "writes": {
+        "value": 100
+      }
+    },
+    {
+      "name": "strip_of_red",
       "kind": "color_hue_bar",
       "text": "0.25",
+      "radio_channel": "r",
+      "value": 0.25,
+      "writes": {
+        "value": 191
+      }
+    },
+    {
+      "name": "strip_of_green_bottom_is_zero",
+      "kind": "color_hue_bar",
+      "text": "1",
+      "radio_channel": "g",
+      "value": 1.0,
+      "writes": {
+        "value": 0
+      }
+    },
+    {
+      "name": "strip_of_blue",
+      "kind": "color_hue_bar",
+      "text": "0.6",
       "radio_channel": "bl",
+      "value": 0.6,
+      "writes": {
+        "value": 102
+      }
+    },
+    {
+      "name": "strip_of_no_such_channel",
+      "kind": "color_hue_bar",
+      "text": "0.25",
+      "radio_channel": "k",
       "value": 0.25,
       "refusal": "WrongMode",
-      "detail": "radio_channel=bl"
+      "detail": "radio_channel=k"
     },
     {
       "name": "field_interior",
@@ -208,7 +250,7 @@
       "refusal": "BadValue"
     },
     {
-      "name": "field_off_h_is_wrong_mode",
+      "name": "field_while_the_strip_is_brightness",
       "kind": "color_gradient",
       "text": "0.1,0.1",
       "radio_channel": "b",
@@ -216,8 +258,10 @@
         0.1,
         0.1
       ],
-      "refusal": "WrongMode",
-      "detail": "radio_channel=b"
+      "writes": {
+        "saturation": 10,
+        "brightness": 90
+      }
     }
   ]
 }
