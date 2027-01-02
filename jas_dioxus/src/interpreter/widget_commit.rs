@@ -74,7 +74,7 @@ pub fn snap_to_step(v: f64, min: Option<f64>, step: Option<f64>) -> f64 {
 pub fn wrap_to_declared(v: f64, min: Option<f64>, max: Option<f64>) -> f64 {
     let (Some(lo), Some(hi)) = (min, max) else { return clamp_to_declared(v, min, max) };
     let turn = hi - lo;
-    if turn <= 0.0 { return clamp_to_declared(v, min, max); }
+    if turn <= 0.0 || !v.is_finite() { return clamp_to_declared(v, min, max); }
     let turns = if v > hi { -((v - hi) / turn).ceil() } else if v < lo { ((lo - v) / turn).ceil() } else { 0.0 };
     clamp_to_declared(v + turns * turn, min, max)
 }

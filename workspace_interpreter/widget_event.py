@@ -219,7 +219,7 @@ def _wrap(v: float, lo: float | None, hi: float | None) -> float:
     number that goes round*): a number beyond a limit comes in again from the
     other one, by whole turns of ``max`` - ``min``. Within the limits, both
     included, it stays."""
-    if lo is not None and hi is not None and hi > lo:
+    if lo is not None and hi is not None and hi > lo and math.isfinite(v):
         turn = hi - lo
         if v > hi:
             v -= math.ceil((v - hi) / turn) * turn

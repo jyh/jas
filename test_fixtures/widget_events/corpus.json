@@ -2306,6 +2306,85 @@
         "state": {}
       },
       "event": {
+        "commit": "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+      },
+      "expected": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 180.0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "result": {
+          "behaviors_run": 1,
+          "bind_written": true,
+          "outcome": "committed",
+          "reason": null,
+          "value": 180.0
+        },
+        "state_changed": {
+          "gradient_angle": 180
+        }
+      },
+      "name": "gradient_angle_too_big_to_turn",
+      "panel": "gradient_panel_content",
+      "widget": "grad_angle_combo"
+    },
+    {
+      "before": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "state": {}
+      },
+      "event": {
         "commit": "points"
       },
       "expected": {

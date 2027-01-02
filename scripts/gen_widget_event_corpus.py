@@ -131,6 +131,8 @@ SEED = [
      {"panel": {"selected_stop_index": -1, "selected_midpoint_index": 0}}, {"commit": "30"}),
     ("gradient_method_option", GRADIENT, "grad_method_dropdown", {},
      {"commit": "smooth"}),
+    # A number too big to hold goes to the limit: it has no turns to take off.
+    ("gradient_angle_too_big_to_turn", GRADIENT, "grad_angle_combo", {}, {"commit": "9" * 400}),
     # The freeform methods are not offered.
     ("gradient_method_of_a_freeform_refused", GRADIENT, "grad_method_dropdown", {},
      {"commit": "points"}),

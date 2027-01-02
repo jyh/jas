@@ -45,7 +45,7 @@ public func snapToStep(_ v: Double, min minVal: Double?, step: Double?) -> Doubl
 /// goes round*): a number beyond a limit comes in again from the other one, by
 /// whole turns of `max` − `min`. Within the limits, both included, it stays.
 public func wrapToDeclared(_ v: Double, min lo: Double?, max hi: Double?) -> Double {
-    guard let lo, let hi, hi > lo else { return clampToDeclared(v, min: lo, max: hi) }
+    guard let lo, let hi, hi > lo, v.isFinite else { return clampToDeclared(v, min: lo, max: hi) }
     let turn = hi - lo
     let turns = v > hi ? -((v - hi) / turn).rounded(.up) : v < lo ? ((lo - v) / turn).rounded(.up) : 0
     return clampToDeclared(v + turns * turn, min: lo, max: hi)
