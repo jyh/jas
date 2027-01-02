@@ -42,9 +42,13 @@ private func presetApply(_ preset: String) -> (Any?, Any?) {
           let action = ws.actions()["apply_artboard_preset"] as? [String: Any],
           let effects = action["effects"] as? [Any] else { return (nil, nil) }
     let store = StateStore()
-    store.initDialog("artboard_options", defaults: ["width": 123.0, "height": 45.0, "preset": preset])
+    // With the real dialog's computed fields: the size is written through them.
+    let fields = (ws.dialogs()["artboard_options"] as? [String: Any])?["state"] as? [String: [String: Any]] ?? [:]
+    store.initDialog("artboard_options", defaults: ["width": 123.0, "height": 45.0, "x_stored": 0.0, "y_stored": 0.0],
+                     props: fields.filter { $0.value["get"] != nil })
     runEffects(effects, ctx: ["param": ["preset": preset]], store: store,
                actions: ws.actions(), dialogs: ws.dialogs())
+    #expect(store.getDialog("preset") as? String == preset, "the size names its preset")
     return (store.getDialog("width"), store.getDialog("height"))
 }
 

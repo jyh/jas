@@ -56,10 +56,14 @@ def _options() -> list[tuple[str, tuple[float, float] | None]]:
 def _apply(preset: str) -> tuple[object, object]:
     b = _bundle()
     store = StateStore()
-    store.init_dialog("artboard_options", {"width": 123.0, "height": 45.0, "preset": preset})
+    fields = b["dialogs"]["artboard_options"]["state"]
+    store.init_dialog("artboard_options", {"width": 123.0, "height": 45.0, "x_stored": 0.0, "y_stored": 0.0},
+                      props={k: v for k, v in fields.items() if "get" in v})
+    assert store.get_dialog("preset") == "custom"
     run_effects(b["actions"]["apply_artboard_preset"]["effects"],
                 {"param": {"preset": preset}}, store,
                 actions=b["actions"], dialogs=b["dialogs"])
+    assert store.get_dialog("preset") == preset, "the size names its preset"
     return store.get_dialog("width"), store.get_dialog("height")
 
 

@@ -3988,7 +3988,7 @@ actions:
       the selection. Example: selection {1, 3, 5} → result
       [1, 3, 2, 5, 4]. Single undo op.
     category: artboards
-    enabled_when: "active_document.artboards_panel_selection_ids.length > 0"
+    enabled_when: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number > 1 and not mem(active_document.artboards[ab.number - 2].id, active_document.artboards_panel_selection_ids)).length > 0"
     effects:
       - snapshot
       - doc.move_artboards_up: "active_document.artboards_panel_selection_ids"
@@ -4005,7 +4005,7 @@ actions:
       at the end or whose lower neighbor is itself selected. Single
       undo op.
     category: artboards
-    enabled_when: "active_document.artboards_panel_selection_ids.length > 0"
+    enabled_when: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number < active_document.artboards_count and not mem(active_document.artboards[ab.number].id, active_document.artboards_panel_selection_ids)).length > 0"
     effects:
       - snapshot
       - doc.move_artboards_down: "active_document.artboards_panel_selection_ids"
@@ -4088,8 +4088,8 @@ actions:
 
   apply_artboard_preset:
     description: >
-      Set dialog.width and dialog.height to the selected preset's size,
-      in points: Letter 612 x 792, Legal 612 x 1008, Tabloid 792 x 1224,
+      Give the artboard of the dialog the selected preset's size, about the
+      reference point (dialog.w_rp, dialog.h_rp), in points: Letter 612 x 792, Legal 612 x 1008, Tabloid 792 x 1224,
       A4 595.28 x 841.89, A3 841.89 x 1190.55, 1080p 1920 x 1080, 720p
       1280 x 720, iPhone 1179 x 2556, iPad Pro 11 1668 x 2388, Square
       1000 x 1000. Each size is the one the preset dropdown's own label
@@ -4108,43 +4108,43 @@ actions:
       - if:
           condition: "param.preset == 'letter'"
           then:
-            - set: { dialog.width: "612", dialog.height: "792" }
+            - set: { dialog.w_rp: "612", dialog.h_rp: "792" }
       - if:
           condition: "param.preset == 'legal'"
           then:
-            - set: { dialog.width: "612", dialog.height: "1008" }
+            - set: { dialog.w_rp: "612", dialog.h_rp: "1008" }
       - if:
           condition: "param.preset == 'tabloid'"
           then:
-            - set: { dialog.width: "792", dialog.height: "1224" }
+            - set: { dialog.w_rp: "792", dialog.h_rp: "1224" }
       - if:
           condition: "param.preset == 'a4'"
           then:
-            - set: { dialog.width: "595.28", dialog.height: "841.89" }
+            - set: { dialog.w_rp: "595.28", dialog.h_rp: "841.89" }
       - if:
           condition: "param.preset == 'a3'"
           then:
-            - set: { dialog.width: "841.89", dialog.height: "1190.55" }
+            - set: { dialog.w_rp: "841.89", dialog.h_rp: "1190.55" }
       - if:
           condition: "param.preset == 'hd1080'"
           then:
-            - set: { dialog.width: "1920", dialog.height: "1080" }
+            - set: { dialog.w_rp: "1920", dialog.h_rp: "1080" }
       - if:
           condition: "param.preset == 'hd720'"
           then:
-            - set: { dialog.width: "1280", dialog.height: "720" }
+            - set: { dialog.w_rp: "1280", dialog.h_rp: "720" }
       - if:
           condition: "param.preset == 'iphone'"
           then:
-            - set: { dialog.width: "1179", dialog.height: "2556" }
+            - set: { dialog.w_rp: "1179", dialog.h_rp: "2556" }
       - if:
           condition: "param.preset == 'ipad_pro_11'"
           then:
-            - set: { dialog.width: "1668", dialog.height: "2388" }
+            - set: { dialog.w_rp: "1668", dialog.h_rp: "2388" }
       - if:
           condition: "param.preset == 'square'"
           then:
-            - set: { dialog.width: "1000", dialog.height: "1000" }
+            - set: { dialog.w_rp: "1000", dialog.h_rp: "1000" }
 
   toggle_artboard_chain_link:
     description: >

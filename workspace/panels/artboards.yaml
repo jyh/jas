@@ -178,6 +178,7 @@ menu:
 
   - label: "Delete Empty Artboards"
     action: delete_empty_artboards
+    enabled_when: "active_document.deletable_empty_artboard_ids.length > 0"
     description: "Delete every artboard whose bounds don't intersect any element (position 1 preserved if all empty)"
 
   - separator
@@ -391,7 +392,8 @@ content:
           description: "Move panel-selected artboards one position earlier in the list"
           style: { size: 16 }
           bind:
-            disabled: "active_document.artboards_panel_selection_ids.length == 0"
+            # Grey when the press would move nothing.
+            disabled: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number > 1 and not mem(active_document.artboards[ab.number - 2].id, active_document.artboards_panel_selection_ids)).length == 0"
           behavior:
             - event: click
               action: move_artboard_up
@@ -404,7 +406,8 @@ content:
           description: "Move panel-selected artboards one position later in the list"
           style: { size: 16 }
           bind:
-            disabled: "active_document.artboards_panel_selection_ids.length == 0"
+            # Grey when the press would move nothing.
+            disabled: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number < active_document.artboards_count and not mem(active_document.artboards[ab.number].id, active_document.artboards_panel_selection_ids)).length == 0"
           behavior:
             - event: click
               action: move_artboard_down
@@ -442,5 +445,5 @@ keyboard:
   - { key: "F2",           action: rename_artboard, params: { artboard_id: "active_document.artboards_panel_selection_ids[0]" }, enabled_when: "active_document.artboards_panel_selection_ids.length == 1" }
   - { key: "Enter",        action: rename_artboard, params: { artboard_id: "active_document.artboards_panel_selection_ids[0]" }, enabled_when: "active_document.artboards_panel_selection_ids.length == 1" }
   - { key: "Ctrl+A",       action: artboards_select_all }
-  - { key: "Alt+ArrowUp",  action: move_artboard_up, enabled_when: "active_document.artboards_panel_selection_ids.length > 0" }
-  - { key: "Alt+ArrowDown", action: move_artboard_down, enabled_when: "active_document.artboards_panel_selection_ids.length > 0" }
+  - { key: "Alt+ArrowUp",  action: move_artboard_up, enabled_when: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number > 1 and not mem(active_document.artboards[ab.number - 2].id, active_document.artboards_panel_selection_ids)).length > 0" }
+  - { key: "Alt+ArrowDown", action: move_artboard_down, enabled_when: "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number < active_document.artboards_count and not mem(active_document.artboards[ab.number].id, active_document.artboards_panel_selection_ids)).length > 0" }

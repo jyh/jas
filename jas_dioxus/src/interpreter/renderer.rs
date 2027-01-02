@@ -11685,13 +11685,11 @@ mod tests {
         let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("custom"), dialog, &params, &serde_json::Value::Null);
         assert!(w.is_empty(), "Custom writes no field itself: {w:?}");
         assert!(rest.iter().any(|(e, _)| e.get("dispatch").is_some()), "Custom opens the picker: {rest:?}");
-        // A `dialog.preset` bind: the select's Dialog arm writes the pick into
-        // the dialog FIRST, and the behavior's `preset: "dialog.preset"` reads it.
-        let mut picked = dialog.clone();
-        picked.insert("preset".into(), serde_json::json!("letter"));
-        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), &picked, &params, &serde_json::Value::Null);
+        // `dialog.preset` is read-only, told by the size: the behavior reads the
+        // pick itself (`event.value`) and writes the two fields as they are edited.
+        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), dialog, &params, &serde_json::Value::Null);
         let got: std::collections::HashMap<_, _> = w.into_iter().collect();
-        assert_eq!((got.get("width").and_then(|v| v.as_f64()), got.get("height").and_then(|v| v.as_f64())),
+        assert_eq!((got.get("w_rp").and_then(|v| v.as_f64()), got.get("h_rp").and_then(|v| v.as_f64())),
                    (Some(612.0), Some(792.0)), "Letter is 612 x 792, the option's own label");
     }
 

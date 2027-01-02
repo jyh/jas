@@ -334,8 +334,11 @@ mod artboard_preset_tests {
         let mut defaults = std::collections::HashMap::new();
         defaults.insert("width".to_string(), json!(123.0));
         defaults.insert("height".to_string(), json!(45.0));
-        defaults.insert("preset".to_string(), json!(preset));
-        store.init_dialog("artboard_options", defaults, None);
+        // With the real dialog's computed fields: the size is written through them.
+        let props = ws.dialogs()["artboard_options"]["state"].as_object().expect("state").iter()
+            .filter(|(_, v)| v.get("get").is_some()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        defaults.extend([("x_stored".to_string(), json!(0.0)), ("y_stored".to_string(), json!(0.0))]);
+        store.init_dialog_with_props("artboard_options", defaults, None, props);
         let effects = ws.actions()["apply_artboard_preset"]["effects"].as_array().expect("effects").clone();
         run_effects(&effects, &json!({"param": {"preset": preset}}), &mut store,
                     None, Some(ws.actions()), Some(ws.dialogs()), None);

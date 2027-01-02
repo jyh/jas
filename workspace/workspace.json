@@ -4811,7 +4811,7 @@
     "move_artboard_up": {
       "description": "Move panel-selected artboards one position earlier in the list. Applies the swap-with-neighbor-skipping-selected-neighbors rule: iterate top-to-bottom; each selected row swaps with the row above it, skipping rows already at position 1 or whose upper neighbor is itself selected. Preserves relative order within the selection. Example: selection {1, 3, 5} \u2192 result [1, 3, 2, 5, 4]. Single undo op.\n",
       "category": "artboards",
-      "enabled_when": "active_document.artboards_panel_selection_ids.length > 0",
+      "enabled_when": "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number > 1 and not mem(active_document.artboards[ab.number - 2].id, active_document.artboards_panel_selection_ids)).length > 0",
       "effects": [
         "snapshot",
         {
@@ -4829,7 +4829,7 @@
     "move_artboard_down": {
       "description": "Move panel-selected artboards one position later in the list. Symmetric to move_artboard_up \u2014 iterate bottom-to-top; each selected row swaps with the row below it, skipping rows already at the end or whose lower neighbor is itself selected. Single undo op.\n",
       "category": "artboards",
-      "enabled_when": "active_document.artboards_panel_selection_ids.length > 0",
+      "enabled_when": "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number < active_document.artboards_count and not mem(active_document.artboards[ab.number].id, active_document.artboards_panel_selection_ids)).length > 0",
       "effects": [
         "snapshot",
         {
@@ -5014,7 +5014,7 @@
       ]
     },
     "apply_artboard_preset": {
-      "description": "Set dialog.width and dialog.height to the selected preset's size, in points: Letter 612 x 792, Legal 612 x 1008, Tabloid 792 x 1224, A4 595.28 x 841.89, A3 841.89 x 1190.55, 1080p 1920 x 1080, 720p 1280 x 720, iPhone 1179 x 2556, iPad Pro 11 1668 x 2388, Square 1000 x 1000. Each size is the one the preset dropdown's own label states (dialogs/artboard_options.yaml, ao_preset), and a test in every port derives its expectation from those labels, so a label and this table cannot drift apart. Custom has no size and leaves the dialog unchanged. Only the dialog's fields change; the artboard itself changes when the dialog is confirmed. The sizes are written as expression strings, not bare YAML numbers: the Rust `set` runner reads a value only as an expression string and turns a bare number into null.\n",
+      "description": "Give the artboard of the dialog the selected preset's size, about the reference point (dialog.w_rp, dialog.h_rp), in points: Letter 612 x 792, Legal 612 x 1008, Tabloid 792 x 1224, A4 595.28 x 841.89, A3 841.89 x 1190.55, 1080p 1920 x 1080, 720p 1280 x 720, iPhone 1179 x 2556, iPad Pro 11 1668 x 2388, Square 1000 x 1000. Each size is the one the preset dropdown's own label states (dialogs/artboard_options.yaml, ao_preset), and a test in every port derives its expectation from those labels, so a label and this table cannot drift apart. Custom has no size and leaves the dialog unchanged. Only the dialog's fields change; the artboard itself changes when the dialog is confirmed. The sizes are written as expression strings, not bare YAML numbers: the Rust `set` runner reads a value only as an expression string and turns a bare number into null.\n",
       "category": "artboards",
       "params": {
         "preset": {
@@ -5028,8 +5028,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "612",
-                  "dialog.height": "792"
+                  "dialog.w_rp": "612",
+                  "dialog.h_rp": "792"
                 }
               }
             ]
@@ -5041,8 +5041,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "612",
-                  "dialog.height": "1008"
+                  "dialog.w_rp": "612",
+                  "dialog.h_rp": "1008"
                 }
               }
             ]
@@ -5054,8 +5054,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "792",
-                  "dialog.height": "1224"
+                  "dialog.w_rp": "792",
+                  "dialog.h_rp": "1224"
                 }
               }
             ]
@@ -5067,8 +5067,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "595.28",
-                  "dialog.height": "841.89"
+                  "dialog.w_rp": "595.28",
+                  "dialog.h_rp": "841.89"
                 }
               }
             ]
@@ -5080,8 +5080,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "841.89",
-                  "dialog.height": "1190.55"
+                  "dialog.w_rp": "841.89",
+                  "dialog.h_rp": "1190.55"
                 }
               }
             ]
@@ -5093,8 +5093,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "1920",
-                  "dialog.height": "1080"
+                  "dialog.w_rp": "1920",
+                  "dialog.h_rp": "1080"
                 }
               }
             ]
@@ -5106,8 +5106,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "1280",
-                  "dialog.height": "720"
+                  "dialog.w_rp": "1280",
+                  "dialog.h_rp": "720"
                 }
               }
             ]
@@ -5119,8 +5119,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "1179",
-                  "dialog.height": "2556"
+                  "dialog.w_rp": "1179",
+                  "dialog.h_rp": "2556"
                 }
               }
             ]
@@ -5132,8 +5132,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "1668",
-                  "dialog.height": "2388"
+                  "dialog.w_rp": "1668",
+                  "dialog.h_rp": "2388"
                 }
               }
             ]
@@ -5145,8 +5145,8 @@
             "then": [
               {
                 "set": {
-                  "dialog.width": "1000",
-                  "dialog.height": "1000"
+                  "dialog.w_rp": "1000",
+                  "dialog.h_rp": "1000"
                 }
               }
             ]
@@ -10942,6 +10942,7 @@
         "selection_has_stroke_to_outline": false,
         "document_setup": {},
         "print_preferences": {},
+        "artboards": [],
         "artboards_count": 0,
         "artboards_panel_selection_ids": [],
         "deletable_empty_artboard_ids": [],
@@ -11111,6 +11112,11 @@
         "print_preferences": {
           "type": "object",
           "description": "The document's Print dialog preferences (PRINT.md \u00a7Phase 1B\u20136): top-level General settings (preset_name, printer_name, copies, collate, reverse_order, artboard_range_mode, artboard_range, ignore_artboards, skip_blank_artboards, media_size, media_width, media_height, orientation, auto_rotate, transverse, print_layers, placement_x, placement_y, scaling_mode, custom_scale, tile_overlap_h, tile_overlap_v, tile_range) and five nested sub-records (marks_and_bleed, output with its inks list, graphics, color_management, advanced), with enums encoded as their canonical strings. Built by every active port's active-document view; the Print dialog seeds its fields from it. Empty when no document is open, so every field reads as absent there.\n"
+        },
+        "artboards": {
+          "type": "list",
+          "item_type": "object",
+          "description": "The artboards of the active document in their order, each with its fields and its `number`, counted from 1.\n"
         },
         "artboards_count": {
           "type": "number",
@@ -13375,6 +13381,7 @@
         {
           "label": "Delete Empty Artboards",
           "action": "delete_empty_artboards",
+          "enabled_when": "active_document.deletable_empty_artboard_ids.length > 0",
           "description": "Delete every artboard whose bounds don't intersect any element (position 1 preserved if all empty)"
         },
         "separator",
@@ -13689,7 +13696,7 @@
                   "size": 16
                 },
                 "bind": {
-                  "disabled": "active_document.artboards_panel_selection_ids.length == 0"
+                  "disabled": "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number > 1 and not mem(active_document.artboards[ab.number - 2].id, active_document.artboards_panel_selection_ids)).length == 0"
                 },
                 "behavior": [
                   {
@@ -13708,7 +13715,7 @@
                   "size": 16
                 },
                 "bind": {
-                  "disabled": "active_document.artboards_panel_selection_ids.length == 0"
+                  "disabled": "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number < active_document.artboards_count and not mem(active_document.artboards[ab.number].id, active_document.artboards_panel_selection_ids)).length == 0"
                 },
                 "behavior": [
                   {
@@ -13790,12 +13797,12 @@
         {
           "key": "Alt+ArrowUp",
           "action": "move_artboard_up",
-          "enabled_when": "active_document.artboards_panel_selection_ids.length > 0"
+          "enabled_when": "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number > 1 and not mem(active_document.artboards[ab.number - 2].id, active_document.artboards_panel_selection_ids)).length > 0"
         },
         {
           "key": "Alt+ArrowDown",
           "action": "move_artboard_down",
-          "enabled_when": "active_document.artboards_panel_selection_ids.length > 0"
+          "enabled_when": "filter(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and ab.number < active_document.artboards_count and not mem(active_document.artboards[ab.number].id, active_document.artboards_panel_selection_ids)).length > 0"
         }
       ]
     },
@@ -31857,7 +31864,7 @@
     },
     "artboard_options": {
       "summary": "Artboard Options",
-      "description": "Modal dialog for editing the properties of a single artboard. ARTBOARDS.md \u00a7Artboard Options Dialogue.\nBatched commit: edits don't apply until OK; Cancel discards; a single undo entry records the OK (via snapshot inside the confirm action, plus the dialog-snapshot preview-restore for reversible preview_targets).\nLayout follows the reference image: Name / Preset rows, then a pair of rows with Width / Height on the left and X / Y on the right (with the reference-point widget and chain-link toggle in the middle column). Orientation button and Fill selector share the next row. Display section groups the three show_* toggles plus the Video Ruler Pixel Aspect Ratio input. Global section carries the document-wide fade_region_outside_artboard toggle with the indented update_while_dragging toggle. Info section displays the live Artboards count. Footer: Delete / Cancel / OK.\nPhase-1 deferrals: CHAIN_LINK_BUTTON state persists in dialog state but does not alter Width / Height edits (drag-resize is not wired). video_ruler_pixel_aspect_ratio round-trips but does not distort the canvas. fade_region_outside_artboard round-trips and is op-logged, but no native port paints a fade for it; its toggle stays ENABLED rather than greyed, because it edits real document state that survives undo/redo and serialization, so a click is not a no-op \u2014 only the canvas render is deferred. That is the same treatment video_ruler_pixel_aspect_ratio gets in this Dialogue, and it is the opposite of a control whose action declares no effects at all (those are marked disabled; see the fill/stroke widget's Gradient button). ARTBOARDS.md \u00a7Document-global display toggles carries why the first fade implementation was withdrawn and what a correct one requires.\n",
+      "description": "Modal dialog for editing the properties of a single artboard. ARTBOARDS.md \u00a7Artboard Options Dialogue.\nBatched commit: edits don't apply until OK; Cancel discards; a single undo entry records the OK (via snapshot inside the confirm action, plus the dialog-snapshot preview-restore for reversible preview_targets).\nLayout follows the reference image: Name / Preset rows, then a pair of rows with Width / Height on the left and X / Y on the right (with the reference-point widget and chain-link toggle in the middle column). Orientation button and Fill selector share the next row. Display section groups the three show_* toggles plus the Video Ruler Pixel Aspect Ratio input. Global section carries the document-wide fade_region_outside_artboard toggle with the indented update_while_dragging toggle. Info section displays the live Artboards count. Footer: Delete / Cancel / OK.\nPhase-1 deferrals: video_ruler_pixel_aspect_ratio round-trips but does not distort the canvas. fade_region_outside_artboard round-trips and is op-logged, but no native port paints a fade for it; its toggle stays ENABLED rather than greyed, because it edits real document state that survives undo/redo and serialization, so a click is not a no-op \u2014 only the canvas render is deferred. That is the same treatment video_ruler_pixel_aspect_ratio gets in this Dialogue, and it is the opposite of a control whose action declares no effects at all (those are marked disabled; see the fill/stroke widget's Gradient button). ARTBOARDS.md \u00a7Document-global display toggles carries why the first fade implementation was withdrawn and what a correct one requires.\n",
       "modal": true,
       "width": 400,
       "params": {
@@ -31915,21 +31922,8 @@
           "default": true
         },
         "preset": {
-          "type": "enum",
-          "values": [
-            "letter",
-            "legal",
-            "tabloid",
-            "a4",
-            "a3",
-            "hd1080",
-            "hd720",
-            "iphone",
-            "ipad_pro_11",
-            "square",
-            "custom"
-          ],
-          "default": "custom"
+          "type": "string",
+          "get": "let at = fun (w, h) -> abs(width - w) < 0.01 and abs(height - h) < 0.01 in if at(612, 792) then 'letter' else if at(612, 1008) then 'legal' else if at(792, 1224) then 'tabloid' else if at(595.28, 841.89) then 'a4' else if at(841.89, 1190.55) then 'a3' else if at(1920, 1080) then 'hd1080' else if at(1280, 720) then 'hd720' else if at(1179, 2556) then 'iphone' else if at(1668, 2388) then 'ipad_pro_11' else if at(1000, 1000) then 'square' else 'custom'"
         },
         "chain_link_engaged": {
           "type": "bool",
@@ -31946,6 +31940,14 @@
         "y_rp": {
           "get": "y_stored + anchor_offset_y(panel.reference_point, height)",
           "set": "fun new -> y_stored <- new - anchor_offset_y(panel.reference_point, height)"
+        },
+        "w_rp": {
+          "get": "width",
+          "set": "fun new -> x_stored <- x_stored + anchor_offset_x(panel.reference_point, width) - anchor_offset_x(panel.reference_point, new); width <- new"
+        },
+        "h_rp": {
+          "get": "height",
+          "set": "fun new -> y_stored <- y_stored + anchor_offset_y(panel.reference_point, height) - anchor_offset_y(panel.reference_point, new); height <- new"
         }
       },
       "init": {
@@ -32079,10 +32081,10 @@
                     "behavior": [
                       {
                         "event": "change",
-                        "description": "Selecting a preset sets dialog.width and dialog.height to the preset's dimensions. \"Custom\" is display-only (cannot be selected) and appears automatically when W/H match no preset. Native apps translate the selected value into W/H assignments.\n",
+                        "description": "Selecting a preset gives the artboard its size, about the reference point. \"Custom\" is shown when the size is no preset's; choosing it changes nothing.\n",
                         "action": "apply_artboard_preset",
                         "params": {
-                          "preset": "dialog.preset"
+                          "preset": "event.value"
                         }
                       }
                     ]
@@ -32120,7 +32122,7 @@
                       "width": 80
                     },
                     "bind": {
-                      "value": "dialog.width"
+                      "value": "dialog.w_rp"
                     },
                     "behavior": [
                       {
@@ -32132,7 +32134,7 @@
                               "then": [
                                 {
                                   "set": {
-                                    "dialog.height": "dialog.width / dialog.chain_link_ratio"
+                                    "dialog.h_rp": "dialog.width / dialog.chain_link_ratio"
                                   }
                                 }
                               ]
@@ -32257,7 +32259,7 @@
                       "width": 80
                     },
                     "bind": {
-                      "value": "dialog.height"
+                      "value": "dialog.h_rp"
                     },
                     "behavior": [
                       {
@@ -32269,7 +32271,7 @@
                               "then": [
                                 {
                                   "set": {
-                                    "dialog.width": "dialog.height * dialog.chain_link_ratio"
+                                    "dialog.w_rp": "dialog.height * dialog.chain_link_ratio"
                                   }
                                 }
                               ]
