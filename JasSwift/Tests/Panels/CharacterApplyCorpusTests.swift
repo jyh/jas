@@ -161,6 +161,10 @@ struct CharacterApplyCorpusTests {
             if t.textDecoration != nil { out.append("text_decoration") }
             if t.xmlLang != nil { out.append("xml_lang") }
             if t.jasAaMode != nil { out.append("jas_aa_mode") }
+            if t.jasScript != nil { out.append("jas_script") }
+            if t.jasKerningMode != nil { out.append("jas_kerning_mode") }
+            if t.horizontalScale != nil { out.append("horizontal_scale") }
+            if t.verticalScale != nil { out.append("vertical_scale") }
             return out.sorted()
         }
         let cases: [(String, [String])] = [
@@ -169,9 +173,9 @@ struct CharacterApplyCorpusTests {
             ("font_size", ["font_size"]),
             ("leading", ["line_height"]),
             ("tracking", ["letter_spacing"]),
-            ("baseline_shift", ["baseline_shift"]),
-            ("superscript", ["baseline_shift"]),
-            ("subscript", ["baseline_shift"]),
+            ("baseline_shift", ["baseline_shift", "jas_script"]),
+            ("superscript", ["baseline_shift", "jas_script"]),
+            ("subscript", ["baseline_shift", "jas_script"]),
             ("character_rotation", ["rotate"]),
             ("all_caps", ["font_variant", "text_transform"]),
             ("small_caps", ["font_variant", "text_transform"]),
@@ -179,10 +183,9 @@ struct CharacterApplyCorpusTests {
             ("strikethrough", ["text_decoration"]),
             ("language", ["xml_lang"]),
             ("anti_aliasing", ["jas_aa_mode"]),
-            // The three a piece can not hold.
-            ("kerning", []),
-            ("vertical_scale", []),
-            ("horizontal_scale", []),
+            ("kerning", ["jas_kerning_mode"]),
+            ("vertical_scale", ["vertical_scale"]),
+            ("horizontal_scale", ["horizontal_scale"]),
         ]
         for (field, want) in cases {
             guard let group = CharacterEditGroup.fromField(field) else {
@@ -191,7 +194,6 @@ struct CharacterApplyCorpusTests {
             var piece = Tspan.defaultTspan()
             pressOnPiece(&piece, drawn: base, store: store, group: group)
             #expect(setFields(piece) == want, "\(field)")
-            #expect(group.writesTspanField == !want.isEmpty, "\(field)")
         }
     }
 
@@ -442,21 +444,19 @@ private func modelWithTextRange(
     #expect(ranged.textDecoration?.sorted() == ["line-through", "underline"])
 }
 
-@Test func charRangeEditOfAGroupWithNoTspanFieldWritesNothing() {
-    // Tspan carries no kerning mode, so a per-range Kerning edit can express
-    // nothing — and must not push an undo step that changes nothing.
+@Test func charRangeKerningEditIsWrittenOnTheRangeAndNotTheText() {
     let model = modelWithTextRange()
-    let before = model.document.getElement([0, 0])
     model.stateStore.initPanel("character_panel_content",
                                defaults: charPanelDefaults.merging(
                                 ["kerning": "Optical"]) { _, b in b })
     applyCharacterPanelToSelection(store: model.stateStore,
                                    controller: Controller(model: model),
                                    edited: "kerning")
-    #expect(model.document.getElement([0, 0]) == before,
-            "the range must not even be split, and the element is not written")
-    #expect(!model.canUndo,
-            "a group with no tspan field pushes no undo step")
+    guard case .text(let t) = model.document.getElement([0, 0]) else {
+        Issue.record("expected Text"); return
+    }
+    #expect(t.tspans.map(\.content) == ["h", "ell", "o"] && t.tspans.map(\.jasKerningMode) == [nil, "Optical", nil])
+    #expect(t.kerning == "" && model.canUndo, "the text is not written, and it is one undo step")
 }
 
 @Test func charApplyToANonTextSelectionPushesNoUndoStep() {

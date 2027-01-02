@@ -4040,7 +4040,9 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
             let moved = |shift: &str, rest: [&str; 3]| !matches!(shift, "" | "super" | "sub") || rest.iter().any(|s| !s.is_empty());
             let spans = &e.tspans;
             if moved(&e.baseline_shift, [&e.rotate, &e.horizontal_scale, &e.vertical_scale])
-                || spans.iter().any(|t| t.baseline_shift.is_some() || t.rotate.is_some() || t.transform.is_some() || t.dx.is_some() || t.jas_list_style.is_some())
+                || spans.iter().any(|t| t.baseline_shift.is_some() || t.rotate.is_some() || t.transform.is_some() || t.dx.is_some() || t.jas_list_style.is_some()
+                    || t.jas_script.is_some() || t.horizontal_scale.is_some() || t.vertical_scale.is_some()
+                    || t.letter_spacing.is_some() || t.jas_kerning_mode.is_some())
             {
                 return None;
             }
@@ -4097,9 +4099,10 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
                 return None;
             } else {
                 let em = e.tspans.iter().filter_map(|t| t.font_size).fold(e.font_size, f64::max);
-                let ls_em = crate::geometry::tspan::parse_em_as_thousandths(&e.letter_spacing).unwrap_or(0.0)
-                    + crate::geometry::tspan::parse_em_as_thousandths(&e.kerning).unwrap_or(0.0);
-                let spacing = (ls_em * e.font_size / 1000.0).max(0.0);
+                let text_spacing = crate::algorithms::text_runs::path_spacing(e);
+                let spacing = e.tspans.iter()
+                    .map(|t| crate::algorithms::text_runs::run_spacing(t, t.font_size.unwrap_or(e.font_size), text_spacing))
+                    .fold(0.0_f64, f64::max);
                 let text_stroke_reach = e.tspans.iter().fold(stroke_reach(e.stroke.as_ref(), 0.0), |acc, t| {
                     acc.max(stroke_reach(t.effective_stroke(&e.stroke).as_ref(), 0.0))
                 });

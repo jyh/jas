@@ -301,18 +301,6 @@ impl CharacterEditGroup {
             _ => return None,
         })
     }
-
-    /// Whether this group has ANY tspan-level representation.
-    ///
-    /// `Tspan` carries no glyph scales and no kerning mode, so a per-range
-    /// write of those three groups can express nothing at all. The apply
-    /// returns before touching the document rather than pushing an undo step
-    /// that changes nothing — the same clause the `snap_*` flags get. (A
-    /// tspan-level kerning / scale is banked in CHARACTER.md's follow-ups.)
-    pub fn writes_tspan_field(self) -> bool {
-        use CharacterEditGroup as G;
-        !matches!(self, G::Kerning | G::VerticalScale | G::HorizontalScale)
-    }
 }
 /// The character attributes a Character-panel edit can reach, lifted out
 /// of a Text / TextPath element as a flat record.
@@ -449,7 +437,15 @@ pub fn attrs_over(base: &CharacterAttrs, t: &crate::geometry::tspan::Tspan) -> C
     if let Some(v) = &t.text_decoration { a.text_decoration = v.join(" "); }
     if let Some(v) = &t.text_transform { a.text_transform = v.clone(); }
     if let Some(v) = &t.font_variant { a.font_variant = v.clone(); }
-    if let Some(v) = t.baseline_shift { a.baseline_shift = unit(v, "pt"); }
+    match t.jas_script.as_deref() {
+        Some(word @ ("super" | "sub")) => a.baseline_shift = word.into(),
+        Some("none") => a.baseline_shift = unit(t.baseline_shift.unwrap_or(0.0), "pt"),
+        _ => if let Some(v) = t.baseline_shift { a.baseline_shift = unit(v, "pt"); },
+    }
+    let percent = |v: f64| match fmt_num(v).as_str() { "100" => String::new(), word => word.into() };
+    if let Some(v) = t.horizontal_scale { a.horizontal_scale = percent(v); }
+    if let Some(v) = t.vertical_scale { a.vertical_scale = percent(v); }
+    if let Some(v) = &t.jas_kerning_mode { a.kerning = v.clone(); }
     if let Some(v) = t.line_height { a.line_height = format!("{}pt", fmt_num(v)); }
     if let Some(v) = t.letter_spacing { a.letter_spacing = unit(v, "em"); }
     if let Some(v) = t.rotate { a.rotate = unit(v, ""); }
@@ -463,8 +459,9 @@ pub fn attrs_over(base: &CharacterAttrs, t: &crate::geometry::tspan::Tspan) -> C
 /// Nothing of another group is touched, and a setting equal to the text's is
 /// written too: `identity_omit_tspan` takes it out where the text is known.
 ///
-/// Super / sub writes nothing, for a piece holds its shift as a number
-/// (CHARACTER.md, Super / sub on a part of a text); nor does a shift the panel can not read.
+/// A shift the panel can not read stays as it is. Any other says both where the
+/// piece stands by itself and its number, so that what waits at a caret has the
+/// last word over the piece the letter joins.
 pub fn press_on_piece(
     t: &mut crate::geometry::tspan::Tspan, drawn: CharacterAttrs,
     cp: &CharacterPanelState, group: CharacterEditGroup,
@@ -480,8 +477,11 @@ pub fn press_on_piece(
         G::Tracking => t.letter_spacing =
             Some(parse_em_as_thousandths(&a.letter_spacing).unwrap_or(0.0) / 1000.0),
         G::BaselineShift(_) => match a.baseline_shift.as_str() {
-            "" => t.baseline_shift = Some(0.0),
-            word => if let Some(n) = parse_pt(word) { t.baseline_shift = Some(n) },
+            word @ ("super" | "sub") => { t.jas_script = Some(word.into()); t.baseline_shift = Some(0.0); }
+            word => if let Some(n) = if word.is_empty() { Some(0.0) } else { parse_pt(word) } {
+                t.jas_script = Some("none".into());
+                t.baseline_shift = Some(n);
+            },
         },
         G::Rotation => t.rotate = Some(a.rotate.parse().unwrap_or(0.0)),
         G::Case(_) => { t.text_transform = Some(a.text_transform); t.font_variant = Some(a.font_variant); }
@@ -490,7 +490,9 @@ pub fn press_on_piece(
         G::Language => t.xml_lang = Some(a.xml_lang),
         G::AaMode => t.jas_aa_mode = Some(a.aa_mode),
         G::NoBreak => t.jas_no_break = Some(a.no_break),
-        G::Kerning | G::VerticalScale | G::HorizontalScale => {}
+        G::Kerning => t.jas_kerning_mode = Some(a.kerning),
+        G::VerticalScale => t.vertical_scale = Some(a.vertical_scale.parse().unwrap_or(100.0)),
+        G::HorizontalScale => t.horizontal_scale = Some(a.horizontal_scale.parse().unwrap_or(100.0)),
     }
 }
 
@@ -511,6 +513,10 @@ pub fn plain_piece(t: &mut crate::geometry::tspan::Tspan) {
     t.xml_lang = Some(String::new());
     t.jas_aa_mode = Some(String::new());
     t.jas_no_break = Some(false);
+    t.jas_script = Some("none".into());
+    t.jas_kerning_mode = Some(String::new());
+    t.horizontal_scale = Some(100.0);
+    t.vertical_scale = Some(100.0);
 }
 
 /// The attributes of a text about which the panel says nothing.
@@ -1037,6 +1043,10 @@ pub fn reset_selection(model: &mut crate::document::model::Model) -> bool {
             t.xml_lang = None;
             t.jas_aa_mode = None;
             t.jas_no_break = None;
+            t.jas_script = None;
+            t.jas_kerning_mode = None;
+            t.horizontal_scale = None;
+            t.vertical_scale = None;
         }
         *pieces = crate::geometry::tspan::merge(pieces);
     })
@@ -1332,21 +1342,5 @@ mod tests {
         assert!(covered.len() >= 12,
                 "the nineteen edits touched only {} of the seventeen attributes \
                  {:?} — this arm is not exercising the law", covered.len(), covered);
-    }
-
-    /// The three groups with no tspan-level representation must say so, or a
-    /// per-range write pushes an undo step that can express nothing.
-    #[test]
-    fn exactly_three_groups_cannot_be_written_on_a_range() {
-        let cannot: Vec<&str> = ["font_family", "style_name", "font_size", "leading",
-                                 "kerning", "tracking", "vertical_scale",
-                                 "horizontal_scale", "baseline_shift", "superscript",
-                                 "subscript", "character_rotation", "all_caps",
-                                 "small_caps", "underline", "strikethrough",
-                                 "language", "anti_aliasing", "no_break"]
-            .into_iter()
-            .filter(|k| !CharacterEditGroup::from_field(k).unwrap().writes_tspan_field())
-            .collect();
-        assert_eq!(cannot, vec!["kerning", "vertical_scale", "horizontal_scale"]);
     }
 }

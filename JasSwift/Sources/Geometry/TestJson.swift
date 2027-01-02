@@ -574,6 +574,10 @@ private func tspanJson(_ t: Tspan) -> String {
     o.optBool("jas_fractional_widths", t.jasFractionalWidths)
     o.optStr("jas_kerning_mode", t.jasKerningMode)
     o.optBool("jas_no_break", t.jasNoBreak)
+    // Said only when set, as the fill above.
+    if t.jasScript != nil { o.optStr("jas_script", t.jasScript) }
+    if t.horizontalScale != nil { o.optNum("horizontal_scale", t.horizontalScale) }
+    if t.verticalScale != nil { o.optNum("vertical_scale", t.verticalScale) }
     // The paragraph attributes (the paragraph wrapper tspan carries them),
     // null when absent like every key here. `build` sorts the keys.
     o.optStr("jas_role", t.jasRole)
@@ -1405,6 +1409,9 @@ private func parseTspan(_ d: [String: Any]) -> Tspan {
         jasFractionalWidths: jsonBool(d["jas_fractional_widths"]),
         jasKerningMode: d["jas_kerning_mode"] as? String,
         jasNoBreak: jsonBool(d["jas_no_break"]),
+        jasScript: d["jas_script"] as? String,
+        horizontalScale: jsonDouble(d["horizontal_scale"]),
+        verticalScale: jsonDouble(d["vertical_scale"]),
         jasRole: d["jas_role"] as? String,
         jasLeftIndent: jsonDouble(d["jas_left_indent"]),
         jasRightIndent: jsonDouble(d["jas_right_indent"]),

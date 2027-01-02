@@ -87,6 +87,9 @@ public func tspansToJsonClipboard(_ tspans: [Tspan]) -> String {
         if let v = t.jasFractionalWidths { obj["jas_fractional_widths"] = v }
         if let v = t.jasKerningMode { obj["jas_kerning_mode"] = v }
         if let v = t.jasNoBreak { obj["jas_no_break"] = v }
+        if let v = t.jasScript { obj["jas_script"] = v }
+        if let v = t.horizontalScale { obj["horizontal_scale"] = v }
+        if let v = t.verticalScale { obj["vertical_scale"] = v }
         if let v = t.jasRole { obj["jas_role"] = v }
         if let v = t.jasLeftIndent { obj["jas_left_indent"] = v }
         if let v = t.jasRightIndent { obj["jas_right_indent"] = v }
@@ -322,6 +325,9 @@ public func tspansFromJsonClipboard(_ jsonStr: String) -> [Tspan]? {
             jasFractionalWidths: jsonBool(obj["jas_fractional_widths"]),
             jasKerningMode: obj["jas_kerning_mode"] as? String,
             jasNoBreak: jsonBool(obj["jas_no_break"]),
+            jasScript: obj["jas_script"] as? String,
+            horizontalScale: jsonNumber(obj["horizontal_scale"]),
+            verticalScale: jsonNumber(obj["vertical_scale"]),
             jasRole: obj["jas_role"] as? String,
             jasLeftIndent: jsonNumber(obj["jas_left_indent"]),
             jasRightIndent: jsonNumber(obj["jas_right_indent"]),
@@ -388,6 +394,9 @@ func mergeFields(_ t: Tspan,
                          jasFractionalWidths: Bool?? = .some(nil),
                          jasKerningMode: String?? = .some(nil),
                          jasNoBreak: Bool?? = .some(nil),
+                         jasScript: String?? = .some(nil),
+                         horizontalScale: Double?? = .some(nil),
+                         verticalScale: Double?? = .some(nil),
                          jasRole: String?? = .some(nil),
                          jasLeftIndent: Double?? = .some(nil),
                          jasRightIndent: Double?? = .some(nil),
@@ -452,6 +461,9 @@ func mergeFields(_ t: Tspan,
         jasFractionalWidths: pick(jasFractionalWidths, t.jasFractionalWidths),
         jasKerningMode: pick(jasKerningMode, t.jasKerningMode),
         jasNoBreak: pick(jasNoBreak, t.jasNoBreak),
+        jasScript: pick(jasScript, t.jasScript),
+        horizontalScale: pick(horizontalScale, t.horizontalScale),
+        verticalScale: pick(verticalScale, t.verticalScale),
         jasRole: pick(jasRole, t.jasRole),
         jasLeftIndent: pick(jasLeftIndent, t.jasLeftIndent),
         jasRightIndent: pick(jasRightIndent, t.jasRightIndent),
@@ -565,6 +577,9 @@ public func mergeTspanOverrides(_ target: Tspan, _ source: Tspan) -> Tspan {
         jasFractionalWidths: source.jasFractionalWidths ?? target.jasFractionalWidths,
         jasKerningMode: source.jasKerningMode ?? target.jasKerningMode,
         jasNoBreak: source.jasNoBreak ?? target.jasNoBreak,
+        jasScript: source.jasScript ?? target.jasScript,
+        horizontalScale: source.horizontalScale ?? target.horizontalScale,
+        verticalScale: source.verticalScale ?? target.verticalScale,
         jasRole: source.jasRole ?? target.jasRole,
         jasLeftIndent: source.jasLeftIndent ?? target.jasLeftIndent,
         jasRightIndent: source.jasRightIndent ?? target.jasRightIndent,
@@ -837,6 +852,9 @@ private func tspanAttrsEqual(_ a: Tspan, _ b: Tspan) -> Bool {
         && a.jasFractionalWidths == b.jasFractionalWidths
         && a.jasKerningMode == b.jasKerningMode
         && a.jasNoBreak == b.jasNoBreak
+        && a.jasScript == b.jasScript
+        && a.horizontalScale == b.horizontalScale
+        && a.verticalScale == b.verticalScale
         && a.letterSpacing == b.letterSpacing
         && a.lineHeight == b.lineHeight
         && a.rotate == b.rotate

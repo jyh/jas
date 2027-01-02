@@ -114,6 +114,12 @@ pub struct Tspan {
     pub jas_fractional_widths: Option<bool>,
     pub jas_kerning_mode: Option<String>,
     pub jas_no_break: Option<bool>,
+    /// `super`, `sub` or `none`: where the piece stands and at what size, whatever
+    /// the text's `baseline_shift` says (TEXT.md).
+    pub jas_script: Option<String>,
+    /// The piece's own scales in percent, in the place of the text's.
+    pub horizontal_scale: Option<f64>,
+    pub vertical_scale: Option<f64>,
     /// Marks a tspan as a paragraph wrapper when set to `Some("paragraph")`.
     /// Wrapper tspans implicitly group subsequent content tspans (until
     /// the next wrapper) into one paragraph for the Paragraph panel.
@@ -268,6 +274,9 @@ impl Tspan {
             && self.jas_fractional_widths.is_none()
             && self.jas_kerning_mode.is_none()
             && self.jas_no_break.is_none()
+            && self.jas_script.is_none()
+            && self.horizontal_scale.is_none()
+            && self.vertical_scale.is_none()
             && self.jas_role.is_none()
             && self.jas_left_indent.is_none()
             && self.jas_right_indent.is_none()
@@ -445,7 +454,7 @@ pub fn merge_tspan_overrides(target: &mut Tspan, source: &Tspan) {
     copy_if_some!(
         baseline_shift, dx, fill, stroke, font_family, font_size, font_style,
         font_variant, font_weight, jas_aa_mode, jas_fractional_widths,
-        jas_kerning_mode, jas_no_break, jas_role,
+        jas_kerning_mode, jas_no_break, jas_script, horizontal_scale, vertical_scale, jas_role,
         jas_left_indent, jas_right_indent, jas_hyphenate,
         jas_hanging_punctuation, jas_list_style,
         text_align, text_align_last, text_indent,
@@ -761,6 +770,9 @@ fn attrs_equal(a: &Tspan, b: &Tspan) -> bool {
         && a.jas_fractional_widths == b.jas_fractional_widths
         && a.jas_kerning_mode == b.jas_kerning_mode
         && a.jas_no_break == b.jas_no_break
+        && a.jas_script == b.jas_script
+        && a.horizontal_scale == b.horizontal_scale
+        && a.vertical_scale == b.vertical_scale
         && a.letter_spacing == b.letter_spacing
         && a.line_height == b.line_height
         && a.rotate == b.rotate
@@ -1872,7 +1884,7 @@ pub fn identity_omit_tspan(
     elem: &crate::geometry::element::Element,
 ) {
     use crate::geometry::element::Element;
-    let (elem_fill, elem_stroke, ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) = match elem {
+    let (elem_fill, elem_stroke, ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa, kern, scales) = match elem {
         Element::Text(te) => (
             te.fill,
             te.stroke,
@@ -1881,7 +1893,7 @@ pub fn identity_omit_tspan(
             &te.text_decoration, &te.text_transform, &te.font_variant,
             &te.xml_lang, &te.rotate,
             &te.line_height, &te.letter_spacing, &te.baseline_shift,
-            &te.aa_mode,
+            &te.aa_mode, &te.kerning, [&te.horizontal_scale, &te.vertical_scale],
         ),
         Element::TextPath(tp) => (
             tp.fill,
@@ -1891,7 +1903,7 @@ pub fn identity_omit_tspan(
             &tp.text_decoration, &tp.text_transform, &tp.font_variant,
             &tp.xml_lang, &tp.rotate,
             &tp.line_height, &tp.letter_spacing, &tp.baseline_shift,
-            &tp.aa_mode,
+            &tp.aa_mode, &tp.kerning, [&tp.horizontal_scale, &tp.vertical_scale],
         ),
         _ => return,
     };
@@ -1951,12 +1963,38 @@ pub fn identity_omit_tspan(
     }
     // baseline_shift numeric: element string may be "super" / "sub"
     // or a pt value. We can only collapse numeric values.
-    if let Some(v) = t.baseline_shift {
-        if let Some(elem_bs) = parse_pt(bs) {
-            if (v - elem_bs).abs() < 1e-6 { t.baseline_shift = None; }
-        } else if bs.is_empty() && v == 0.0 {
-            t.baseline_shift = None;
+    // A piece that stands by itself (`jas_script`) says the same only where it
+    // would stand in the same place at the same size without it.
+    match t.jas_script.as_deref() {
+        Some(word @ ("super" | "sub")) => {
+            t.baseline_shift = t.baseline_shift.filter(|v| *v != 0.0);
+            if word == bs && t.font_size.is_none() && t.baseline_shift.is_none() { t.jas_script = None; }
         }
+        Some("none") => {
+            t.baseline_shift = t.baseline_shift.filter(|v| *v != 0.0);
+            let own = t.baseline_shift.unwrap_or(0.0);
+            if bs.is_empty() {
+                t.jas_script = None;
+            } else if parse_pt(bs).is_some_and(|n| (own - n).abs() < 1e-6) {
+                t.jas_script = None;
+                t.baseline_shift = None;
+            }
+        }
+        _ => if let Some(v) = t.baseline_shift {
+            if let Some(elem_bs) = parse_pt(bs) {
+                if (v - elem_bs).abs() < 1e-6 { t.baseline_shift = None; }
+            } else if bs.is_empty() && v == 0.0 {
+                t.baseline_shift = None;
+            }
+        },
+    }
+    let auto = |k: &str| if k == "Auto" { String::new() } else { k.to_string() };
+    if t.jas_kerning_mode.as_deref().is_some_and(|k| auto(k) == auto(kern)) {
+        t.jas_kerning_mode = None;
+    }
+    for (own, text) in [&mut t.horizontal_scale, &mut t.vertical_scale].into_iter().zip(scales) {
+        let text = if text.is_empty() { Some(100.0) } else { text.trim().parse::<f64>().ok() };
+        if own.zip(text).is_some_and(|(a, b)| (a - b).abs() < 1e-6) { *own = None; }
     }
     // jas_aa_mode: element aa_mode "Sharp" / "" both mean inherit.
     if let Some(v) = &t.jas_aa_mode {

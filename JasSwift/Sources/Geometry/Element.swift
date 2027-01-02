@@ -2825,7 +2825,7 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
     case .text(let t):
         func moved(_ shift: String, _ rest: [String]) -> Bool { !["", "super", "sub"].contains(shift) || rest.contains { !$0.isEmpty } }
         if moved(t.baselineShift, [t.rotate, t.horizontalScale, t.verticalScale])
-            || t.tspans.contains(where: { $0.baselineShift != nil || $0.rotate != nil || $0.transform != nil || $0.dx != nil || $0.jasListStyle != nil }) {
+            || t.tspans.contains(where: { $0.baselineShift != nil || $0.rotate != nil || $0.transform != nil || $0.dx != nil || $0.jasListStyle != nil || standsAlone($0) }) {
             return nil
         }
         // A letter may lean or swing out of its line, by less than two ems.
@@ -2865,7 +2865,7 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
             return nil
         } else {
             let em = tp.tspans.compactMap(\.fontSize).reduce(tp.fontSize, max)
-            let spacing = max(letterSpacingPx(tp.letterSpacing, tp.kerning, fontSize: tp.fontSize), 0.0)
+            let spacing = pathSpacings(tp).reduce(0, max)
             let textStrokeReach = tp.tspans.reduce(strokeReach(tp.stroke, 0)) { max($0, strokeReach($1.effectiveStroke(tp.stroke), 0)) }
             inner = round(pathBounds(tp.d), 2 * em + spacing + textStrokeReach)
         }

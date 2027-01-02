@@ -593,8 +593,8 @@ def character_with_field(
 # piece's own settings laid over the text's for its base. So each piece
 # supplies its own siblings, as each text of a selection does.
 
-#: Character attribute -> the key a piece holds it under. The glyph scales and
-#: the kerning are not here: a piece can not hold them.
+#: Character attribute -> the key a piece holds it under. The shift has a second
+#: one, :data:`SCRIPT`.
 PIECE_KEYS: dict[str, str] = {
     "font_family": "font_family",
     "font_size": "font_size",
@@ -610,7 +610,18 @@ PIECE_KEYS: dict[str, str] = {
     "aa_mode": "jas_aa_mode",
     "rotate": "rotate",
     "no_break": "jas_no_break",
+    "kerning": "jas_kerning_mode",
+    "horizontal_scale": "horizontal_scale",
+    "vertical_scale": "vertical_scale",
 }
+
+#: ``super``, ``sub`` or ``none``: a piece with one stands by itself, whatever
+#: shift the text has, and its ``baseline_shift`` counts from there.
+SCRIPT = "jas_script"
+_SCRIPTS = ("super", "sub", "none")
+
+#: The two scales: a word of percent on a text, a number on a piece, 100 plain.
+_SCALES = ("horizontal_scale", "vertical_scale")
 
 #: The attributes a text holds as a word and a piece as a number, with the unit
 #: the word ends in.
@@ -629,10 +640,17 @@ def attrs_over(
     out = normalize_character(base)
     for attr, key in PIECE_KEYS.items():
         own = piece.get(key)
+        if attr == "baseline_shift" and piece.get(SCRIPT) in _SCRIPTS:
+            own = own or 0.0
+            if piece[SCRIPT] != "none":
+                out[attr] = piece[SCRIPT]
+                continue
         if own is None:
             continue
         if attr == "text_decoration":
             out[attr] = " ".join(own)
+        elif attr in _SCALES:
+            out[attr] = "" if fmt_num(own) == "100" else fmt_num(own)
         elif attr in _PIECE_UNITS:
             word = fmt_num(own)
             out[attr] = "" if word == "0" and attr != "line_height" else (
@@ -648,9 +666,9 @@ def _group_on_a_piece(
     """What a press of ``field`` writes on a piece drawn with ``drawn``: the
     settings of its group, in a piece's own shape.
 
-    Super / sub writes nothing: a piece holds its shift as a number
-    (CHARACTER.md, Super / sub on a part of a text). A shift the panel can not read (``30%``)
-    is no number either, and stays as it is."""
+    A shift says both where the piece stands by itself and its number, so that
+    what waits at a caret has the last word over the piece the letter joins. One
+    the panel can not read (``30%``) stays as it is."""
     now = character_with_field(drawn, panel, field)
     out: dict[str, Any] = {}
     for attr in CHARACTER_GROUP_ATTRS.get(CHARACTER_EDIT_GROUPS.get(field), ()):
@@ -661,11 +679,17 @@ def _group_on_a_piece(
             out[key] = [t for t in word.split() if t != "none"]
         elif attr == "line_height" and word == "":
             out[key] = now["font_size"] * 1.2
+        elif attr in _SCALES:
+            out[key] = float(word or 100.0)
+        elif attr == "baseline_shift" and word in ("super", "sub"):
+            out.update({SCRIPT: word, key: 0.0})
         elif attr in _PIECE_UNITS:
             try:
                 out[key] = float(word.removesuffix(_PIECE_UNITS[attr]) or 0.0)
             except ValueError:
-                pass
+                continue
+            if attr == "baseline_shift":
+                out[SCRIPT] = "none"
         else:
             out[key] = word
     return out
@@ -676,9 +700,25 @@ def without_the_texts_own(
 ) -> dict[str, Any]:
     """``piece`` with every setting left out that is the text's in any case."""
     text = normalize_character(base)
+    script = piece.get(SCRIPT) if piece.get(SCRIPT) in _SCRIPTS else None
     same = {key for attr, key in PIECE_KEYS.items()
-            if key in piece and _same_as_the_text(text, attr, piece[key])}
-    return {k: v for k, v in piece.items() if k not in same}
+            if key in piece and not (script and attr == "baseline_shift")
+            and _same_as_the_text(text, attr, piece[key])}
+    out = {k: v for k, v in piece.items() if k not in same}
+    if not script:
+        return out
+    # A piece that stands by itself says the same only where it would stand in
+    # the same place at the same size without its script.
+    own, word = out.pop("baseline_shift", 0.0), text["baseline_shift"]
+    if script == "none":
+        needless = word == "" or _same_as_the_text(text, "baseline_shift", own)
+        if needless and word:
+            own = 0.0
+    else:
+        needless = script == word and "font_size" not in out and not own
+    if needless:
+        del out[SCRIPT]
+    return {**out, **({"baseline_shift": own} if own else {})}
 
 
 def piece_with_field(
@@ -695,6 +735,11 @@ def _same_as_the_text(text: dict[str, Any], attr: str, own: Any) -> bool:
     if attr == "no_break":
         return not own  # no text has it, so a piece says it or nothing
     word = text[attr]
+    if attr == "kerning":
+        return ("" if own == "Auto" else own) == ("" if word == "Auto" else word)
+    if attr in _SCALES:
+        said = _number_opt(word) if word else 100.0
+        return said is not None and abs(own - said) < 1e-6
     if attr == "text_decoration":
         return sorted(own) == sorted(t for t in word.split() if t != "none")
     if attr == "line_height" and word == "":
@@ -725,7 +770,7 @@ def range_with_field(
 ) -> list[dict[str, Any]]:
     """The pieces after a press of ``field`` on the letters ``lo`` to ``hi``.
     Each piece inside keeps what it has of its own and takes the press; a
-    field no piece can hold (kerning, the glyph scales) changes nothing."""
+    field that owns no attribute changes nothing."""
     attrs = CHARACTER_GROUP_ATTRS.get(CHARACTER_EDIT_GROUPS.get(field), ())
     if not any(a in PIECE_KEYS for a in attrs):
         return pieces
@@ -748,7 +793,8 @@ PLAIN_PIECE: dict[str, Any] = {
     "font_style": "normal", "text_decoration": [], "text_transform": "",
     "font_variant": "", "baseline_shift": 0.0, "line_height": 12.0 * 1.2,
     "letter_spacing": 0.0, "xml_lang": "", "jas_aa_mode": "", "rotate": 0.0,
-    "jas_no_break": False,
+    "jas_no_break": False, SCRIPT: "none", "jas_kerning_mode": "",
+    "horizontal_scale": 100.0, "vertical_scale": 100.0,
 }
 
 
@@ -771,7 +817,7 @@ def text_reset(
     """Reset Panel on a whole text: plain attributes, and pieces that hold
     nothing of what the panel writes. A decoration ``none`` stays: it says the
     same as the empty one."""
-    mine = set(PIECE_KEYS.values())
+    mine = {*PIECE_KEYS.values(), SCRIPT}
     plain = dict(CHARACTER_DEFAULTS)
     if (base or {}).get("text_decoration") == "none":
         plain["text_decoration"] = "none"

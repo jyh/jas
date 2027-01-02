@@ -138,21 +138,6 @@ public enum CharacterEditGroup: Equatable {
         case .noBreak: return .noBreak
         }
     }
-
-    /// Whether this group has ANY tspan-level representation.
-    ///
-    /// `Tspan` carries no glyph scales and no kerning mode, so a per-range
-    /// write of those three groups can express nothing at all. The apply
-    /// returns before touching the document rather than pushing an undo step
-    /// that changes nothing — the same clause the `snap_*` flags get. (A
-    /// tspan-level kerning / scale is banked in CHARACTER.md's follow-ups.)
-    /// Mirrors the Rust `writes_tspan_field`.
-    public var writesTspanField: Bool {
-        switch kind {
-        case .kerning, .verticalScale, .horizontalScale: return false
-        default: return true
-        }
-    }
 }
 
 /// The character attributes a Character-panel edit can reach, lifted out of
@@ -573,7 +558,18 @@ func attrsOver(_ base: CharacterAttrs, _ t: Tspan) -> CharacterAttrs {
     if let v = t.textDecoration { a.textDecoration = v.joined(separator: " ") }
     if let v = t.textTransform { a.textTransform = v }
     if let v = t.fontVariant { a.fontVariant = v }
-    if let v = t.baselineShift { a.baselineShift = word(v, "pt") }
+    switch t.jasScript {
+    case let script? where script == "super" || script == "sub": a.baselineShift = script
+    case "none": a.baselineShift = word(t.baselineShift ?? 0, "pt")
+    default: if let v = t.baselineShift { a.baselineShift = word(v, "pt") }
+    }
+    func percent(_ n: Double) -> String {
+        let s = fmtNum(n)
+        return s == "100" ? "" : s
+    }
+    if let v = t.horizontalScale { a.horizontalScale = percent(v) }
+    if let v = t.verticalScale { a.verticalScale = percent(v) }
+    if let v = t.jasKerningMode { a.kerning = v }
     if let v = t.lineHeight { a.lineHeight = fmtNum(v) + "pt" }
     if let v = t.letterSpacing { a.letterSpacing = word(v, "em") }
     if let v = t.rotate { a.rotate = word(v, "") }
@@ -587,9 +583,9 @@ func attrsOver(_ base: CharacterAttrs, _ t: Tspan) -> CharacterAttrs {
 /// Nothing of another group is touched, and a setting equal to the text's is
 /// written too: `identityOmitTspan` takes it out where the text is known.
 ///
-/// A piece holds its shift as a number, so super / sub is written as 35 % of
-/// its size up or 20 % down (CHARACTER.md, Super / sub on a part of a text);
-/// a shift the panel can not read is left alone.
+/// A shift the panel can not read stays as it is. Any other says both where the
+/// piece stands by itself and its number, so that what waits at a caret has the
+/// last word over the piece the letter joins.
 func pressOnPiece(_ t: inout Tspan, drawn: CharacterAttrs, store: StateStore,
                   group: CharacterEditGroup) {
     let a = characterWithGroup(drawn, store: store, group: group)
@@ -603,10 +599,8 @@ func pressOnPiece(_ t: inout Tspan, drawn: CharacterAttrs, store: StateStore,
     case .tracking: t.letterSpacing = (parseEmAsThousandths(a.letterSpacing) ?? 0) / 1000
     case .baselineShift:
         switch a.baselineShift {
-        case "": t.baselineShift = 0
-        case "super": t.baselineShift = a.fontSize * 0.35
-        case "sub": t.baselineShift = -a.fontSize * 0.20
-        case let word: if let n = parsePt(word) { t.baselineShift = n }
+        case "super", "sub": (t.jasScript, t.baselineShift) = (a.baselineShift, 0)
+        case let word: if let n = word.isEmpty ? 0 : parsePt(word) { (t.jasScript, t.baselineShift) = ("none", n) }
         }
     case .rotation: t.rotate = Double(a.rotate) ?? 0
     case .textCase:
@@ -617,7 +611,9 @@ func pressOnPiece(_ t: inout Tspan, drawn: CharacterAttrs, store: StateStore,
     case .language: t.xmlLang = a.xmlLang
     case .aaMode: t.jasAaMode = a.aaMode
     case .noBreak: t.jasNoBreak = a.noBreak
-    case .kerning, .verticalScale, .horizontalScale: break
+    case .kerning: t.jasKerningMode = a.kerning
+    case .verticalScale: t.verticalScale = Double(a.verticalScale) ?? 100
+    case .horizontalScale: t.horizontalScale = Double(a.horizontalScale) ?? 100
     }
 }
 
@@ -638,6 +634,10 @@ func makePlainPiece(_ t: inout Tspan) {
     t.xmlLang = ""
     t.jasAaMode = ""
     t.jasNoBreak = false
+    t.jasScript = "none"
+    t.jasKerningMode = ""
+    t.horizontalScale = 100
+    t.verticalScale = 100
 }
 
 /// `pieces` without what the panel can write on a piece, equal ones joined.
@@ -658,6 +658,10 @@ func piecesWithoutCharacterSettings(_ pieces: [Tspan]) -> [Tspan] {
         t.xmlLang = nil
         t.jasAaMode = nil
         t.jasNoBreak = nil
+        t.jasScript = nil
+        t.jasKerningMode = nil
+        t.horizontalScale = nil
+        t.verticalScale = nil
         return t
     })
 }

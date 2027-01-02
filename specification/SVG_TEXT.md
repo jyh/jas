@@ -53,7 +53,7 @@ jas takes the words of its own texts letter by letter, spaces and line ends incl
 1. It has `font-family`, `font-size`, `fill` and `stroke` itself.
 2. It and its tspans say their paint as jas does: `none`, `url(#…)`, or `rgb…` without a space or `%` in it; plain numbers for opacities, widths, mitre limit and dash offset; dashes parted by commas.
 3. No `class`. A `style` only with `inline-size`, `white-space: pre-wrap`, `mix-blend-mode` and `text-transform` (one of jas's words) on the text, only with `text-transform` on a tspan.
-4. `x` and `y` are plain numbers, there is no `dx` or `dy` on the text, `letter-spacing` is in em and `line-height` in pt. On a tspan `letter-spacing` is in em, `line-height` a plain number, `baseline-shift` a plain number or in pt.
+4. `x` and `y` are plain numbers, there is no `dx` or `dy` on the text, `letter-spacing` is in em and `line-height` in pt. On a tspan `letter-spacing` is in em, `line-height` a plain number, `baseline-shift` a plain number or in pt, or the word `super` or `sub` beside a `jas:script`.
 5. No tspan or `a` inside a tspan; no `a` that says `baseline-shift`; stroke attributes on a tspan only beside a `stroke`; no tspan with `x`, `y` or `dy`.
 6. Nothing says `visibility`, `direction`, `alignment-baseline` or `dominant-baseline`, no tspan or `textPath` says `text-anchor`, and `paint-order` does not put the stroke first. For `direction`, `dominant-baseline`, `paint-order` and `visibility: hidden` the groups around the text count too, whatever word the first two have.
 7. If there is a `textPath`, it is the only content, the text has no `x` or `y`, and the `textPath` does not say `baseline-shift`.
@@ -77,7 +77,9 @@ An `a` in such a text is a stretch with its looks, but its paint is lost. `lette
 | `fill`, `stroke` | as on a shape; `none` is the word `"none"` |
 | `text_decoration` | `text-decoration`; the words sorted by the alphabet, `none` and nothing give an empty list |
 | `text_transform` | `text-transform` in the style; `none` stays `none` |
-| `baseline_shift` | `baseline-shift="3pt"`; a number without `pt` is px, so `4` gives 3 |
+| `baseline_shift` | `baseline-shift="3pt"`; a number without `pt` is px, so `4` gives 3; a word beside `jas:script` is null |
+| `jas_script` | `jas:script`, any word as it stands |
+| `horizontal_scale`, `vertical_scale` | `horizontal-scale="80"`, `vertical-scale="80"`: the number |
 | `dx`, `letter_spacing` | `dx="0.5em"`, `letter-spacing="0.1em"`: the number of em |
 | `line_height` | `line-height="14"`: the bare number, in points |
 | `rotate` | `rotate="10"` |
@@ -279,6 +281,7 @@ One piece without attributes is written as bare content. Otherwise each piece is
 
 - A `fill` of opacity 1 says `fill-opacity="1"` if the text's fill is translucent.
 - A `stroke` says its colour, width and mitre limit as always. Where the text's stroke has something that the piece's has not, the plain value must be said, since the piece would take it over: `stroke-linecap="butt"`, `stroke-linejoin="miter"`, `stroke-opacity="1"`, `stroke-dasharray="none"`, `stroke-dashoffset="0"`, `jas:stroke-align="center"`, `data-jas-dash-align-anchors="false"`. Arrowheads are not written.
+- A piece with `jas_script` `super` or `sub` and no `baseline_shift` also says `baseline-shift="super"` or `"sub"`, so that other programs raise or lower its letters, though at their full size. With a `baseline_shift` the number stands there alone.
 - An empty decoration is `text-decoration="none"`; an empty `text_transform` is written `none`.
 - **If the text has a decoration and some piece has one of its own**, the `text` does not say it, since SVG would draw it through every piece. Instead each row of neighbouring pieces without their own stands in `<tspan text-decoration="underline">…</tspan>`. If every piece has one of its own, the `text` says its decoration as `jas:text-decoration="underline"`, which only jas reads.
 

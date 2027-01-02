@@ -451,7 +451,8 @@ fn pack_tspan(t: &crate::geometry::tspan::Tspan) -> Value {
     // Slot 51: three-state per-range fill override; Slot 52: three-state
     // per-range stroke override. Both omitted when None/inherit so existing
     // binary wire goldens stay byte-identical.
-    if t.fill.is_some() || t.stroke.is_some() {
+    let scripted = t.jas_script.is_some() || t.horizontal_scale.is_some() || t.vertical_scale.is_some();
+    if t.fill.is_some() || t.stroke.is_some() || scripted {
         arr.push(match &t.fill {
             None => Value::Nil,
             Some(crate::geometry::tspan::TspanFill::None) => vstr("none"),
@@ -463,6 +464,11 @@ fn pack_tspan(t: &crate::geometry::tspan::Tspan) -> Value {
             crate::geometry::tspan::TspanStroke::None => vstr("none"),
             crate::geometry::tspan::TspanStroke::Paint(s) => pack_stroke(&Some(*s)),
         });
+    }
+    // Slots 53 to 55: the piece's script and scales, together where one is set.
+    if scripted {
+        if t.stroke.is_none() { arr.push(Value::Nil); }
+        arr.extend([opt_str(t.jas_script.as_ref()), opt_f64(t.horizontal_scale), opt_f64(t.vertical_scale)]);
     }
     Value::Array(arr)
 }
@@ -520,6 +526,9 @@ fn unpack_tspan(v: &Value) -> Result<crate::geometry::tspan::Tspan, String> {
         jas_fractional_widths: as_opt_bool(get(10)),
         jas_kerning_mode: as_opt_str(get(11))?,
         jas_no_break: as_opt_bool(get(12)),
+        jas_script: as_opt_str(get(53))?,
+        horizontal_scale: as_opt_f64(get(54))?,
+        vertical_scale: as_opt_f64(get(55))?,
         letter_spacing: as_opt_f64(get(13))?,
         line_height: as_opt_f64(get(14))?,
         rotate: as_opt_f64(get(15))?,
@@ -2794,6 +2803,7 @@ mod tests {
             font_weight: Some("700".to_string()),
             jas_aa_mode: Some("crisp".to_string()), jas_fractional_widths: Some(true),
             jas_kerning_mode: Some("optical".to_string()), jas_no_break: Some(true),
+            jas_script: Some("sub".to_string()), horizontal_scale: Some(50.5), vertical_scale: Some(150.5),
             jas_role: Some("paragraph".to_string()),
             jas_left_indent: Some(3.5), jas_right_indent: Some(4.5),
             jas_hyphenate: Some(true), jas_hanging_punctuation: Some(true),

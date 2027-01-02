@@ -682,7 +682,8 @@ private func packTspan(_ t: Tspan) -> MsgValue {
     // Slot 51: three-state per-range fill override; Slot 52: three-state
     // per-range stroke override. Both omitted when nil/inherit so existing
     // binary wire goldens stay byte-identical.
-    if t.fill != nil || t.stroke != nil {
+    let scripted = t.jasScript != nil || t.horizontalScale != nil || t.verticalScale != nil
+    if t.fill != nil || t.stroke != nil || scripted {
         if let fill = t.fill {
             switch fill {
             case .noFill: arr.append(vstr("none"))
@@ -697,6 +698,11 @@ private func packTspan(_ t: Tspan) -> MsgValue {
         case .noStroke: arr.append(vstr("none"))
         case .paint(let s): arr.append(packStroke(s))
         }
+    }
+    // Slots 53 to 55: the piece's script and scales, together where one is set.
+    if scripted {
+        if t.stroke == nil { arr.append(.nil) }
+        arr += [optStr(t.jasScript), optF64(t.horizontalScale), optF64(t.verticalScale)]
     }
     return .array(arr)
 }
@@ -753,6 +759,9 @@ private func unpackTspan(_ v: MsgValue) throws -> Tspan {
         jasFractionalWidths: asOptBool(get(10)),
         jasKerningMode: asOptStr(get(11)),
         jasNoBreak: asOptBool(get(12)),
+        jasScript: asOptStr(get(53)),
+        horizontalScale: asOptF64(get(54)),
+        verticalScale: asOptF64(get(55)),
         // Slots 22..50 (see packTspan). `get` is already tolerant of a short
         // array, so a pre-2026-07-27 blob -- including every .bin the frozen
         // Python writer produced -- still reads with these fields nil.
