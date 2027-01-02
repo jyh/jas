@@ -2016,7 +2016,7 @@ internal sealed unsafe class Canvas : IDisposable
                 if (!got)
                 {
                     if (_stallArmed || _handDeadlineMs >= 0) { FlushArmedTimeouts(); }
-                    else { StepMoves(); RepaintOnce(MovesCause, 0); }
+                    else if (StepMoves() && _swapChain is not null) { RepaintOnce(MovesCause, 0); }
                     continue;
                 }
 

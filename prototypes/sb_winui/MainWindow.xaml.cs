@@ -2278,8 +2278,11 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
+    private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _rightPress = false;
         EndGesture(_lastX, _lastY, 0, "CAPTURE-LOST");
+    }
 
     private void OnPointerCanceled(object sender, PointerRoutedEventArgs e)
     {
