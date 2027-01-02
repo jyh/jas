@@ -514,9 +514,14 @@ mod tests {
         e.press_key("p");
         click(20.0, 200.0, 0);
         click(60.0, 240.0, 0);
-        let (steps, shapes) = (e.engine().with_model(|m| m.can_undo()), fills().len());
         e.press_key("p");
-        assert_eq!((e.engine().with_model(|m| m.can_undo()), fills().len()), (steps, shapes), "nothing is ended");
+        assert_eq!(fills().len(), 2, "nothing is ended");
+        let pen = ffi_pointer::selectable_index("pen").unwrap();
+        assert_eq!(unsafe { ffi_pointer::jas_set_tool(e.0, pen) }, JasStatus::Ok);
+        click(100.0, 200.0, 0);
+        e.press_key("Enter");
+        assert_eq!(fills().len(), 3, "one path");
+        assert!((e.boxes()[2].2 - 80.0).abs() < 2.0, "and it has the first point and the last: {:?}", e.boxes()[2]);
 
         // Another document's Eyedropper holds nothing: Alt+click takes a look.
         e.press_key("i");
