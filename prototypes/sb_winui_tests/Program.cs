@@ -1992,8 +1992,8 @@ static class Program
             cvArms[cvCases[ci].Groups[1].Value] = cvBody[from..to].Contains("_probePending = true", StringComparison.Ordinal);
         }
         Check("probe census: ApplyBatch's cases were read from Canvas.cs", cvArms.Count >= 30, $"read {cvArms.Count} case(s)");
-        var probeKinds = new[] { "PointerCmd", "KeyCmd", "PanelClickCmd", "MenuActionCmd", "DialogEventCmd", "DialogDismissCmd", "PanelMenuCmd", "PanelValueSynthCmd" };
-        Eq("probe census: the table's probing kinds are the eight that can move the document by an act",
+        var probeKinds = new[] { "PointerCmd", "KeyCmd", "PanelClickCmd", "MenuActionCmd", "DialogEventCmd", "DialogDismissCmd", "PanelMenuCmd", "PanelValueSynthCmd", "RowDragCmd" };
+        Eq("probe census: the table's probing kinds are the nine that can move the document by an act",
             string.Join("|", probeKinds.OrderBy(k => k, StringComparer.Ordinal)),
             string.Join("|", ProbeWire.Kinds.Where(kv => kv.Value.Probes).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
         Eq("probe census: every kind the drain switches on is classified in ProbeWire.Kinds, and no stale kind is",
