@@ -76,26 +76,28 @@ What is written is worked out **for each piece, on what this piece looks like**:
 | `underline`, `strikethrough` | the whole list: foreign words first, in their order, then `line-through`, then `underline`. `[]` in an underlined text switches the line off |
 | `anti_aliasing` | the word; `Sharp` in a text of another mode is `""` |
 | `no_break` | `jas_no_break` true, or null when switched off |
-| `kerning`, `vertical_scale`, `horizontal_scale` | **write nothing**, no undo step: a piece has no such value |
-| `superscript`, `subscript` | **on: no value.** A piece can only hold a number. Off, in a text that is `super` or `sub`: the piece gets `baseline_shift` 0 |
+| `kerning` | `jas_kerning_mode`: the same words as on an element; Auto is `""` |
+| `vertical_scale`, `horizontal_scale` | the numbers, with four decimals |
+| `superscript`, `subscript` switched on | `jas_script` `super` or `sub`, and a `baseline_shift` is taken away |
+| the same switched off, or a number in `baseline_shift` | `jas_script` `none` and the number, which for a button switched off is 0. In a text without a `baseline_shift` the `none` is then taken off as needless, and so is a number 0 everywhere |
 
-A `baseline_shift` of 0 on a piece of a `super` text gives no value either, nor does an unknown style name.
+An unknown style name gives no value.
 
-**"No value" is not "nothing".** Kerning and the two scales leave the pieces alone. The other fields that give no value still do the rest: the range is cut, what says the same as the text is taken off its pieces, and equal pieces are joined; if that changes something, it is an undo step.
+**"No value" is not "nothing".** A field that gives no value still does the rest: the range is cut, what says the same as the text is taken off its pieces, and equal pieces are joined; if that changes something, it is an undo step.
 
 *Examples.* The text `abcd`, Arial 12, range 1 to 3:
 
 | edits | pieces |
 |---|---|
-| `font_size` 18, `tracking` 50, `underline`, `superscript` | `a`; `bc` with `font_size` 18, `letter_spacing` 0.05, `text_decoration` `["underline"]`; `d` |
-| `underline`, `superscript`, in a text that is underlined and `super` | `a`; `bc` with `text_decoration` `[]`, `baseline_shift` 0; `d` |
-| `kerning` `Optical`, `horizontal_scale` 50 | `abcd` |
+| `font_size` 18, `tracking` 50, `underline`, `superscript` | `a`; `bc` with `font_size` 18, `letter_spacing` 0.05, `text_decoration` `["underline"]`, `jas_script` `super`; `d` |
+| `underline`, `superscript`, in a text that is underlined and `super` | `a`; `bc` with `text_decoration` `[]`, `jas_script` `none`; `d` |
+| `kerning` `Optical`, `horizontal_scale` 50 | `a`; `bc` with `jas_kerning_mode` `Optical`, `horizontal_scale` 50; `d` |
 
 With `ab` of 12 and `cd` of its own size 20, `font_size` 12 on 2 to 4 gives one piece `abcd` again.
 
-**At a bare caret** the same is worked out on the piece that a typed letter would join, with what is pending already, and waits. Again kerning and the scales do nothing. A field that gives no value does start a pending style, an empty one: the letters typed next are cut out, and what says the same as the text is taken off them.
+**At a bare caret** the same is worked out on the piece that a typed letter would join, with what is pending already, and waits. A field that gives no value does start a pending style, an empty one: the letters typed next are cut out, and what says the same as the text is taken off them.
 
-*Example.* The text is `normal` in weight; `ab` is plain, `cd` says `normal` of its own. Superscript on the range 1 to 3 gives `abc` plain and `d` with `normal`. Superscript at caret 3, then `x`: `ab`; `c` with `normal`; `x` plain; `d` with `normal`. With kerning in place of Superscript the range stays as it was, and the `x` joins `c`.
+*Example.* The text is `normal` in weight; `ab` is plain, `cd` says `normal` of its own. A style name the panel does not know gives no value: on the range 1 to 3 it leaves `abc` plain and `d` with `normal`; at caret 3, and then `x` typed: `ab`; `c` with `normal`; `x` plain; `d` with `normal`. Superscript at caret 3, then `x`, gives the same pieces, and `x` has `jas_script` `super`.
 
 *Another.* `ab`, plain, the caret between them; Bold, then `x` and `y` typed, then Italic, then `z` typed: `a`; `xy` with `font_weight` `bold`; `z` with `font_style` `italic`; `b`. The panel shows `Italic`.
 
@@ -107,7 +109,7 @@ With `ab` of 12 and `cd` of its own size 20, `font_size` 12 on 2 to 4 gives one 
 
 **A caret:** what the next letter will look like: the piece it would join, and the pending style over it.
 
-How an attribute is shown (a piece's own leading, tracking in em, shift and rotation are first rounded to four decimals, its size is not):
+How an attribute is shown (a piece's own leading, tracking in em, shift, rotation and scales are first rounded to four decimals, its size is not):
 
 | field | shown |
 |---|---|
@@ -118,7 +120,7 @@ How an attribute is shown (a piece's own leading, tracking in em, shift and rota
 | `vertical_scale`, `horizontal_scale` | the number; 100 when empty or not to be read |
 | `baseline_shift` | the number of a pt value, bare numbers too; 0 for `super`, `sub` and what cannot be read |
 | `character_rotation` | the number, else 0 |
-| `superscript`, `subscript` | whether the attribute is `super`, `sub`. On a piece with a shift of its own both are off |
+| `superscript`, `subscript` | whether the attribute is `super`, `sub`. On a piece `jas_script` is asked first: with `super` or `sub` that button is on and `baseline_shift` shows 0, whatever number stands beside it; with `none`, or with a number alone, both are off and the number is shown |
 | `all_caps`, `small_caps` | whether `text_transform` is `uppercase`; whether `font_variant` is `small-caps` |
 | `underline`, `strikethrough` | whether the word is in the list |
 | `language` | the code, `""` for none |

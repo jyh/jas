@@ -495,10 +495,9 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
     }
     let emit_deco = |p: &mut dyn Painter, d: &crate::algorithms::text_runs::Decoration| {
         if d.fill.is_none() && d.stroke.is_none() { return; }
-        if d.rotate != 0.0 {
-            let (sin, cos) = d.rotate.to_radians().sin_cos();
-            p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: e.x + d.x0, f: e.y + d.origin_y });
-            emit_text_decoration_bar(p, 0.0, d.x1 - d.x0, d.y - d.origin_y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), eff);
+        if d.rotate != 0.0 || (d.h, d.v) != (1.0, 1.0) {
+            p.push_state(letter_frame(e.x + d.x0, e.y + d.origin_y, d.rotate, d.h, d.v));
+            emit_text_decoration_bar(p, 0.0, (d.x1 - d.x0) / d.h, d.y - d.origin_y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), eff);
             p.pop_state();
         } else {
             emit_text_decoration_bar(p, e.x + d.x0, e.x + d.x1, e.y + d.y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), eff);
@@ -518,14 +517,13 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
             // The plan resolves the run's size (a baseline shift scales it).
             let (font, _) = tspan_font(e, &e.tspans[r.tspan]);
             let (x, y) = (e.x + r.x, e.y + line.baseline_y + r.dy);
-            if r.rotate != 0.0 {
+            if r.rotate != 0.0 || (r.h, r.v) != (1.0, 1.0) {
                 // A rotated run is one glyph, drawn in the flat arm's frame:
-                // `translate(x, baseline) · rotate(θ)`.
-                let (sin, cos) = r.rotate.to_radians().sin_cos();
-                p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: x, f: y });
+                // `translate(x, baseline) · rotate(θ)`, and then its range's scale.
+                p.push_state(letter_frame(x, y, r.rotate, r.h, r.v));
                 emit_text_piece(
                     p,
-                    &TextRun::FastRun { font, size: r.size, text: r.text, letter_spacing: 0.0, x: 0.0, y: 0.0 },
+                    &TextRun::FastRun { font, size: r.size, text: r.text, letter_spacing: if r.rotate != 0.0 { 0.0 } else { r.spacing }, x: 0.0, y: 0.0 },
                     rf.as_ref(),
                     rs.as_ref(),
                     eff,
@@ -535,7 +533,7 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
             }
             emit_text_piece(
                 p,
-                &TextRun::FastRun { font, size: r.size, text: r.text, letter_spacing: plan.letter_spacing, x, y },
+                &TextRun::FastRun { font, size: r.size, text: r.text, letter_spacing: r.spacing, x, y },
                 rf.as_ref(),
                 rs.as_ref(),
                 eff,
@@ -562,6 +560,14 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
     if scaled {
         p.pop_state();
     }
+}
+
+/// The frame of letters or of their line: moved to where they begin on the baseline,
+/// scaled, and in that turned by `turn` degrees, as a text's own scales go over
+/// its own turn.
+fn letter_frame(x: f64, y: f64, turn: f64, h: f64, v: f64) -> super::Transform {
+    let (sin, cos) = turn.to_radians().sin_cos();
+    super::Transform { a: cos * h, b: sin * v, c: -sin * h, d: cos * v, e: x, f: y }
 }
 
 /// ⭐ NODE 27 (jas section 440): a flat text's baseline shift as
@@ -762,6 +768,11 @@ fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {
         || t.dx.is_some()
         || t.baseline_shift.is_some()
         || t.text_decoration.is_some()
+        || t.jas_script.is_some()
+        || t.horizontal_scale.is_some()
+        || t.vertical_scale.is_some()
+        || t.letter_spacing.is_some()
+        || t.jas_kerning_mode.is_some()
 }
 
 /// The segmented (multi-tspan) lowering — row DR, capability 1.
@@ -788,6 +799,7 @@ fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {
 /// where it starts, each line it wears in its frame. What the element says of its
 /// spacing or its scale is not, beside such a range ([`takes_the_runs`]).
 fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextElem, eff: f64) {
+    use crate::algorithms::text_runs::own_scale;
     let has_any_fill = e.fill.is_some()
         || e.tspans.iter().any(|t| matches!(t.fill, Some(crate::geometry::tspan::TspanFill::Paint(_))));
     let has_any_stroke = e.stroke.is_some()
@@ -797,26 +809,26 @@ fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextEl
     // element whose own font does not resolve, so this is a range's: after it every
     // place would be a guess, and nothing more is drawn.
     let parts: Vec<_> = e.tspans.iter().filter(|t| !t.content.is_empty()).map(|t| {
-        let (font, size) = tspan_font(e, t);
+        let (font, size) = walk_font(&crate::algorithms::text_runs::run_face(e, t, 1.0));
         let width = crate::text_measure::try_make_measurer(&font, size).map(|measure| measure(&t.content));
         (t, font, size, width)
     }).collect();
     let mut x = e.x;
     if !e.text_anchor.is_empty() {
-        let Some(total) = parts.iter().map(|(t, _, size, width)| width.map(|w| w + t.dx.unwrap_or(0.0) * size)).sum::<Option<f64>>() else { return };
+        let Some(total) = parts.iter().map(|(t, _, size, width)| width.map(|w| w * own_scale(t).0 + t.dx.unwrap_or(0.0) * size)).sum::<Option<f64>>() else { return };
         x += e.anchor_shift(total);
     }
     for (t, font, size, width) in parts {
         x += t.dx.unwrap_or(0.0) * size;
-        let y = e.y + e.font_size * 0.8 - t.baseline_shift.unwrap_or(0.0);
-        let turn = t.rotate.unwrap_or(0.0).to_radians();
-        let framed = t.transform.is_some() || turn != 0.0;
+        let y = e.y + e.font_size * 0.8 + crate::algorithms::text_runs::run_dy(e, t, 0.0);
+        let turn = t.rotate.unwrap_or(0.0);
+        let (h, v) = own_scale(t);
+        let framed = t.transform.is_some() || turn != 0.0 || (h, v) != (1.0, 1.0);
         let (sx, sy) = if framed { (0.0, 0.0) } else { (x, y) };
         if framed {
-            let (sin, cos) = turn.sin_cos();
             p.push_state(super::Transform { e: x, f: y, ..super::Transform::IDENTITY }
                 .multiply(&t.transform.unwrap_or(super::Transform::IDENTITY))
-                .multiply(&super::Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 }));
+                .multiply(&letter_frame(0.0, 0.0, turn, h, v)));
         }
         let rf = t.effective_fill(&e.fill);
         let rs = t.effective_stroke(&e.stroke);
@@ -846,7 +858,7 @@ fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextEl
         }
         if framed { p.pop_state(); }
         let Some(width) = width else { return };
-        x += width;
+        x += width * h;
     }
 }
 

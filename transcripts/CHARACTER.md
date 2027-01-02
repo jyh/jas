@@ -697,10 +697,13 @@ font size is not rounded.
 - **A letter already typed keeps what it has.** Bold, `x`, Underline,
   `y` gives a bold `x` and a bold, underlined `y`. A colour picked while
   typing follows the same rule.
-- **What a piece can not hold is not written.** The glyph scales and the
-  kerning have no place on a piece, so an edit of one while typing does
-  nothing at all, not even an undo step. Superscript and Subscript are in
-  the follow-ups below.
+- **Superscript and Subscript on a piece are a word of its own**
+  (`jas_script`: `super`, `sub` or `none`), as they are on a whole text.
+  A piece with that word stands by itself: at 0.7 of its own size, 0.35
+  of it up or 0.2 down, whatever the text's shift is. A number in the
+  Baseline Shift field, or the button switched off, writes `none` and the
+  number. The kerning and the two scales of a piece take the place of the
+  text's.
 
 **The panel shows those same letters.** A field shows what all the letters
 of the range share, and is blank where they differ; a button is on only if
@@ -709,8 +712,7 @@ get, so a button pressed there is seen on before anything is typed. A
 button writes the opposite of what is shown: a second press gives back
 what the first gave, and a press over letters of which some are
 underlined underlines them all. Letters are compared as they are shown,
-so a weight of 700 and a `bold` are both Bold. The kerning and the glyph
-scales are the text's own, for no piece holds one.
+so a weight of 700 and a `bold` are both Bold.
 
 A button that only some of the letters have is off (rule 3 above).
 
@@ -750,20 +752,6 @@ one press on one piece in a text whose value the panel can not write.
    `sync_paragraph_panel_from_selection` in Rust. Paragraph is the next
    panel in line; the STROKE → CHARACTER → PARAGRAPH baton is handed
    over in `transcripts/STROKE.md`'s follow-ups.
-2. **A range write cannot express three groups.** `Tspan` carries no
-   glyph scales and no kerning mode, so per-range Kerning / Horizontal
-   Scale / Vertical Scale write nothing at all (deliberately: stamping
-   the panel's OTHER attributes instead is what this law forbids).
-   Unblocked by adding those fields to the tspan model.
-3. **Super / sub on a part of a text is a live equivalence gap.** A
-   piece's `baseline_shift` is a number and cannot hold the keyword. So
-   Swift writes 35% of the piece's size up, or 20% down, on a range and
-   on the letter typed next, and leaves the size as it is (the shrink
-   belongs to the FONT_SIZE group), while Rust and the reference write
-   nothing. Neither is right: the honest fix is a shift on the piece that
-   can hold the keyword, after which every port writes the keyword and
-   the canvas shrinks the letters as it does for a whole text.
-
 ## Panel-to-selection wiring status
 
 Fully wired in Rust, Swift, OCaml, and Python. Editing a Character-

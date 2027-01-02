@@ -62,7 +62,8 @@ private func textDocJson(_ tspan: [String: Any]) -> String {
     }
     let fields = Set(Mirror(reflecting: Tspan(content: "t")).children.compactMap { $0.label.map(snake) })
     #expect(fields.count > 40, "the field census read too little of Tspan: \(fields.sorted())")
-    guard let back = firstTspan(documentToTestJson(testJsonToDocument(textDocJson(["id": 1, "content": "t", "fill": "none", "stroke": "none"])))) else {
+    guard let back = firstTspan(documentToTestJson(testJsonToDocument(textDocJson(["id": 1, "content": "t", "fill": "none", "stroke": "none",
+        "jas_script": "sub", "horizontal_scale": 50.0, "vertical_scale": 150.0])))) else {
         Issue.record("no tspan in the emitted document"); return
     }
     let keys = Set(back.keys)

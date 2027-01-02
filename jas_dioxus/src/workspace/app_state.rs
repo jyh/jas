@@ -2063,11 +2063,7 @@ impl AppState {
         // A field owning no element attribute must not reach the document.
         let Some(group) = CharacterEditGroup::from_field(edited) else { return };
         let cp = self.character_panel.clone();
-        let Some(tab) = self.tabs.get(self.active_tab) else { return };
-        // While a text is being typed in, the press is for a part of it. A
-        // group no piece can hold writes nothing there, not even an undo step.
-        let typing = tab.tools.get(&self.active_tool).is_some_and(|t| t.edit_session().is_some());
-        if typing && !group.writes_tspan_field() { return; }
+        // While a text is being typed in, the press is for a part of it.
         if self.write_while_typing(|t, drawn| press_on_piece(t, drawn, &cp, group)) { return; }
 
         // WHOLE-ELEMENT ROUTE: the one route the engine also has, so it is
@@ -4379,6 +4375,9 @@ mod character_panel_apply_tests {
     /// selection covers `[lo, hi)`.
     fn state_with_text_range(t: TextElem, lo: usize, hi: usize) -> AppState {
         use crate::tools::tool::ToolKind;
+        // On the letters, wherever a shift and a scale put them.
+        let (x, y, _, h) = Element::Text(t.clone()).bounds();
+        let (x, y) = (x + 5.0, y + h / 2.0);
         let mut st = state_with_element(Element::Text(t), true);
         st.active_tool = ToolKind::Type;
         {
@@ -4392,8 +4391,8 @@ mod character_panel_apply_tests {
             let tool = tools.get_mut(&ToolKind::Type).unwrap();
             // Click into the element to open a session, then extend the
             // caret into a range.
-            tool.on_press(model, 105.0, 105.0, false, false);
-            tool.on_release(model, 105.0, 105.0, false, false);
+            tool.on_press(model, x, y, false, false);
+            tool.on_release(model, x, y, false, false);
             let session = tool.edit_session_mut()
                 .expect("clicking existing text opens a session");
 
@@ -4481,36 +4480,15 @@ mod character_panel_apply_tests {
     }
 
     #[test]
-    fn a_range_edit_of_a_group_with_no_tspan_field_writes_nothing() {
-        // Tspan carries no kerning mode, so a per-range Kerning edit can
-        // express nothing — and must not push an undo step that changes
-        // nothing (the same clause a UI-only field gets).
+    fn a_range_kerning_edit_is_written_on_the_range_and_not_the_text() {
         let mut st = state_with_text_range(text_hello_at_100(), 1, 4);
-        let before = get_text(&st);
         st.character_panel.kerning = "Optical".into();
         st.apply_character_panel_to_selection("kerning");
         let t = get_text(&st);
-        assert_eq!(t.tspans.len(), before.tspans.len(),
-                   "the range must not even be split");
-        assert_eq!(t.kerning, "", "and the element is not written either");
-        assert!(!st.tabs[st.active_tab].model.can_undo(),
-                "a group with no tspan field pushes no undo step");
-    }
-
-    #[test]
-    fn writes_tspan_field_is_false_for_exactly_the_three_unrepresentable_groups() {
-        use CharacterEditGroup as G;
-        for group in [G::Kerning, G::VerticalScale, G::HorizontalScale] {
-            assert!(!group.writes_tspan_field(), "{group:?}");
-        }
-        for field in ["font_family", "style_name", "font_size", "leading",
-                      "tracking", "baseline_shift", "superscript", "subscript",
-                      "character_rotation", "all_caps", "small_caps",
-                      "underline", "strikethrough", "language",
-                      "anti_aliasing", "no_break"] {
-            let group = CharacterEditGroup::from_field(field).unwrap();
-            assert!(group.writes_tspan_field(), "{field}");
-        }
+        let said: Vec<_> = t.tspans.iter().map(|s| (s.content.as_str(), s.jas_kerning_mode.as_deref())).collect();
+        assert_eq!(said, [("h", None), ("ell", Some("Optical")), ("o", None)]);
+        assert_eq!(t.kerning, "");
+        assert!(st.tabs[st.active_tab].model.can_undo(), "one undo step");
     }
 
     #[test]
@@ -4649,6 +4627,8 @@ mod character_panel_apply_tests {
             letter_spacing: v["letter_spacing"].as_f64(), rotate: v["rotate"].as_f64(),
             xml_lang: word("xml_lang"), jas_aa_mode: word("jas_aa_mode"),
             jas_no_break: v["jas_no_break"].as_bool(),
+            jas_script: word("jas_script"), jas_kerning_mode: word("jas_kerning_mode"),
+            horizontal_scale: v["horizontal_scale"].as_f64(), vertical_scale: v["vertical_scale"].as_f64(),
             ..crate::geometry::tspan::Tspan::default_tspan()
         }
     }
@@ -4661,7 +4641,8 @@ mod character_panel_apply_tests {
             "font_variant": t.font_variant, "baseline_shift": t.baseline_shift,
             "line_height": t.line_height, "letter_spacing": t.letter_spacing,
             "rotate": t.rotate, "xml_lang": t.xml_lang, "jas_aa_mode": t.jas_aa_mode,
-            "jas_no_break": t.jas_no_break,
+            "jas_no_break": t.jas_no_break, "jas_script": t.jas_script, "jas_kerning_mode": t.jas_kerning_mode,
+            "horizontal_scale": t.horizontal_scale, "vertical_scale": t.vertical_scale,
         });
         all.as_object().unwrap().iter().filter(|(_, v)| !v.is_null())
             .map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()
@@ -4696,6 +4677,9 @@ mod character_panel_apply_tests {
                     "text_decoration" => t.text_decoration = v,
                     "baseline_shift" => t.baseline_shift = v,
                     "rotate" => t.rotate = v,
+                    "horizontal_scale" => t.horizontal_scale = v,
+                    "vertical_scale" => t.vertical_scale = v,
+                    "kerning" => t.kerning = v,
                     "xml_lang" => t.xml_lang = v,
                     other => panic!("a text setting this runner does not read: {other}"),
                 }

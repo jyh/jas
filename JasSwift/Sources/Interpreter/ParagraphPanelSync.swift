@@ -231,6 +231,7 @@ public func ensureParagraphWrapper(_ tspans: inout [Tspan]) -> [Int] {
             fontWeight: src.fontWeight,
             jasAaMode: src.jasAaMode, jasFractionalWidths: src.jasFractionalWidths,
             jasKerningMode: src.jasKerningMode, jasNoBreak: src.jasNoBreak,
+            jasScript: src.jasScript, horizontalScale: src.horizontalScale, verticalScale: src.verticalScale,
             jasRole: nil,
             // Paragraph attrs cleared (lifted onto the new wrapper):
             jasLeftIndent: nil, jasRightIndent: nil,
@@ -262,50 +263,11 @@ public func ensureParagraphWrapper(_ tspans: inout [Tspan]) -> [Int] {
     return [0]
 }
 
-/// Return a copy of `t` with `jasRole` replaced. Tspan fields are
-/// `let`, so we rebuild via the full initializer rather than mutate.
+/// Return a copy of `t` with `jasRole` replaced.
 public func withJasRole(_ t: Tspan, _ role: String?) -> Tspan {
-    Tspan(
-        id: t.id, content: t.content,
-        baselineShift: t.baselineShift, dx: t.dx,
-        fill: t.fill,
-        stroke: t.stroke,
-        fontFamily: t.fontFamily, fontSize: t.fontSize,
-        fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-        fontWeight: t.fontWeight,
-        jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-        jasRole: role,
-        jasLeftIndent: t.jasLeftIndent, jasRightIndent: t.jasRightIndent,
-        jasHyphenate: t.jasHyphenate,
-        jasHangingPunctuation: t.jasHangingPunctuation,
-        jasListStyle: t.jasListStyle,
-        textAlign: t.textAlign, textAlignLast: t.textAlignLast,
-        textIndent: t.textIndent,
-        jasSpaceBefore: t.jasSpaceBefore, jasSpaceAfter: t.jasSpaceAfter,
-        jasWordSpacingMin: t.jasWordSpacingMin,
-        jasWordSpacingDesired: t.jasWordSpacingDesired,
-        jasWordSpacingMax: t.jasWordSpacingMax,
-        jasLetterSpacingMin: t.jasLetterSpacingMin,
-        jasLetterSpacingDesired: t.jasLetterSpacingDesired,
-        jasLetterSpacingMax: t.jasLetterSpacingMax,
-        jasGlyphScalingMin: t.jasGlyphScalingMin,
-        jasGlyphScalingDesired: t.jasGlyphScalingDesired,
-        jasGlyphScalingMax: t.jasGlyphScalingMax,
-        jasAutoLeading: t.jasAutoLeading,
-        jasSingleWordJustify: t.jasSingleWordJustify,
-        jasHyphenateMinWord: t.jasHyphenateMinWord,
-        jasHyphenateMinBefore: t.jasHyphenateMinBefore,
-        jasHyphenateMinAfter: t.jasHyphenateMinAfter,
-        jasHyphenateLimit: t.jasHyphenateLimit,
-        jasHyphenateZone: t.jasHyphenateZone,
-        jasHyphenateBias: t.jasHyphenateBias,
-        jasHyphenateCapitalized: t.jasHyphenateCapitalized,
-        letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-        rotate: t.rotate, styleName: t.styleName,
-        textDecoration: t.textDecoration, textRendering: t.textRendering,
-        textTransform: t.textTransform, transform: t.transform,
-        xmlLang: t.xmlLang)
+    var t = t
+    t.jasRole = role
+    return t
 }
 
 /// Return a copy of `t` with the ten panel-surface paragraph attribute
@@ -319,47 +281,14 @@ public func withParagraphAttrs(
     jasHyphenate: Bool?, jasHangingPunctuation: Bool?,
     jasListStyle: String?
 ) -> Tspan {
-    Tspan(
-        id: t.id, content: t.content,
-        baselineShift: t.baselineShift, dx: t.dx,
-        fill: t.fill,
-        stroke: t.stroke,
-        fontFamily: t.fontFamily, fontSize: t.fontSize,
-        fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-        fontWeight: t.fontWeight,
-        jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-        jasRole: t.jasRole,
-        jasLeftIndent: jasLeftIndent, jasRightIndent: jasRightIndent,
-        jasHyphenate: jasHyphenate,
-        jasHangingPunctuation: jasHangingPunctuation,
-        jasListStyle: jasListStyle,
-        textAlign: textAlign, textAlignLast: textAlignLast,
-        textIndent: textIndent,
-        jasSpaceBefore: jasSpaceBefore, jasSpaceAfter: jasSpaceAfter,
-        jasWordSpacingMin: t.jasWordSpacingMin,
-        jasWordSpacingDesired: t.jasWordSpacingDesired,
-        jasWordSpacingMax: t.jasWordSpacingMax,
-        jasLetterSpacingMin: t.jasLetterSpacingMin,
-        jasLetterSpacingDesired: t.jasLetterSpacingDesired,
-        jasLetterSpacingMax: t.jasLetterSpacingMax,
-        jasGlyphScalingMin: t.jasGlyphScalingMin,
-        jasGlyphScalingDesired: t.jasGlyphScalingDesired,
-        jasGlyphScalingMax: t.jasGlyphScalingMax,
-        jasAutoLeading: t.jasAutoLeading,
-        jasSingleWordJustify: t.jasSingleWordJustify,
-        jasHyphenateMinWord: t.jasHyphenateMinWord,
-        jasHyphenateMinBefore: t.jasHyphenateMinBefore,
-        jasHyphenateMinAfter: t.jasHyphenateMinAfter,
-        jasHyphenateLimit: t.jasHyphenateLimit,
-        jasHyphenateZone: t.jasHyphenateZone,
-        jasHyphenateBias: t.jasHyphenateBias,
-        jasHyphenateCapitalized: t.jasHyphenateCapitalized,
-        letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-        rotate: t.rotate, styleName: t.styleName,
-        textDecoration: t.textDecoration, textRendering: t.textRendering,
-        textTransform: t.textTransform, transform: t.transform,
-        xmlLang: t.xmlLang)
+    var t = t
+    (t.textAlign, t.textAlignLast, t.textIndent) = (textAlign, textAlignLast, textIndent)
+    (t.jasLeftIndent, t.jasRightIndent) = (jasLeftIndent, jasRightIndent)
+    (t.jasSpaceBefore, t.jasSpaceAfter) = (jasSpaceBefore, jasSpaceAfter)
+    t.jasHyphenate = jasHyphenate
+    t.jasHangingPunctuation = jasHangingPunctuation
+    t.jasListStyle = jasListStyle
+    return t
 }
 
 /// Apply mutual exclusion side effects for a paragraph panel write.

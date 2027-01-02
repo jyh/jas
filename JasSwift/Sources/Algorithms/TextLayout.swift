@@ -360,6 +360,23 @@ func shapedSpacingAfterRuns(
     return out
 }
 
+/// The same where each run has a spacing of its own: a letter in two runs has the one of
+/// the run it ends in.
+func shapedSpacingAfterRuns(_ texts: [String], _ measurers: [(String) -> Double], spacings: [Double]) -> [Double] {
+    guard spacings.contains(where: { $0 != 0 }) else { return Array(repeating: 0, count: texts.joined().count) }
+    var out = shapedSpacingAfterRuns(texts, measurers, spacing: 1)
+    let owners = wholeLetterOwners(texts.joined())
+    var own = Array(repeating: 0.0, count: out.count), scalar = 0
+    for (text, spacing) in zip(texts, spacings) {
+        for _ in text.unicodeScalars {
+            own[owners[scalar]] = spacing
+            scalar += 1
+        }
+    }
+    for i in out.indices { out[i] *= own[i] }
+    return out
+}
+
 /// Add `spacing` once per visible shaped letter in `text` (`widths.count == text.count`),
 /// merging virama-joined clusters that `measure` joins and skipping invisible format
 /// clusters (row 709) and joined cursive scripts (row 701 (b)). When `spacing == 0.0`,
