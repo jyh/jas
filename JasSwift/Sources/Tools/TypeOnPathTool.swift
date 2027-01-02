@@ -146,9 +146,7 @@ class TypeOnPathTool: CanvasTool {
             case .path(let v):
                 let (ex, ey) = pointInElement(ctx.document, path, x, y) ?? (x, y)
                 let startOff = pathClosestOffset(v.d, px: ex, py: ey)
-                var tp = TextPath(d: v.d, content: "", startOffset: startOff,
-                                  fontSize: 16.0,
-                                  fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+                var tp = NewTextLook(ctx.model).textPath(d: v.d, startOffset: startOff)
                 // Its place and all that it wears: it is the same thing on the page.
                 (tp.name, tp.id, tp.opacity, tp.transform, tp.locked) = (v.name, v.id, v.opacity, v.transform, v.locked)
                 (tp.visibility, tp.blendMode, tp.mask) = (v.visibility, v.blendMode, v.mask)
@@ -249,9 +247,7 @@ class TypeOnPathTool: CanvasTool {
         } else {
             d = [.moveTo(sx, sy), .lineTo(x, y)]
         }
-        let tp = TextPath(d: d, content: "", startOffset: 0.0,
-                          fontSize: 16.0,
-                          fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+        let tp = NewTextLook(ctx.model).textPath(d: d)
         let li = ctx.document.selectedLayer
         let path: ElementPath = [li, ctx.document.layers[li].children.count]
         openSession(ctx, TextEditSession(path: path, target: .textPath, content: "", insertion: 0))
