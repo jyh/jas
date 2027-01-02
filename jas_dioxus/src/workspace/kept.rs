@@ -11,7 +11,8 @@ use super::workspace::{AppConfig, DockEdge, PaneKind, WorkspaceLayout, WORKSPACE
 /// forbidden does nothing, and work goes on.
 pub(crate) trait Shelf {
     fn get(&self, key: &str) -> Option<String>;
-    fn set(&self, key: &str, text: &str);
+    /// False when it could not be kept: a full or forbidden storage.
+    fn set(&self, key: &str, text: &str) -> bool;
     fn remove(&self, key: &str);
 }
 
@@ -135,7 +136,7 @@ pub(crate) mod tests {
     pub(crate) struct Memory(pub(crate) RefCell<BTreeMap<String, String>>);
     impl Shelf for Memory {
         fn get(&self, key: &str) -> Option<String> { self.0.borrow().get(key).cloned() }
-        fn set(&self, key: &str, text: &str) { self.0.borrow_mut().insert(key.into(), text.into()); }
+        fn set(&self, key: &str, text: &str) -> bool { self.0.borrow_mut().insert(key.into(), text.into()); true }
         fn remove(&self, key: &str) { self.0.borrow_mut().remove(key); }
     }
 
