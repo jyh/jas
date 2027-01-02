@@ -161,7 +161,7 @@ It takes its points as the pencil does, the repeated last one included, but a mo
 
 This happens when **Alt is held at the press** and `paintbrush_edit_selected_paths` is on.
 
-*Which path.* All elements of type `path` that have an entry of their own in the selection, whole or partial, are looked at in the order of the selection. That the active layer is locked or hidden does not matter here, for nothing new is drawn. Left out are: one that is locked, itself or by what it stands in (for the latter not so yet: EDITING.md, *Locked elements*), one with fewer than two commands, one whose frame cannot be turned back. Whether it is hidden does not matter. A path in a selected group does not count, nor does a rectangle.
+*Which path.* All elements of type `path` that have an entry of their own in the selection, whole or partial, or whose transformed element has one, are looked at in the order of the selection. That the active layer is locked or hidden does not matter here, for nothing new is drawn. Left out are: one that is locked, itself or by what it stands in (for the latter not so yet: EDITING.md, *Locked elements*), one with fewer than two commands, one whose frame cannot be turned back. Whether it is hidden does not matter. A path in a selected group does not count, nor does a rectangle.
 
 *Its flat points.* A path is taken in pieces (below, *Pieces*). In each piece `M` and `L` give one point, their end; `C` and `Q` give 20 points, at t = 1/20, 2/20 … 1; `S`, `T` and `A` give their end; `Z` gives none. All are mapped to the document, through every transform above them. **A straight side therefore has no points but its ends.**
 
@@ -230,7 +230,7 @@ Escape or another tool: nothing is painted or erased.
 
 ## Smooth
 
-It works at the press and again at every move with the button down (not at the release), on the paths that have an entry of their own in the selection. Left out are paths that are locked, themselves or by what they stand in (for the latter not so yet: EDITING.md, *Locked elements*), those whose frame cannot be turned back, and paths inside a selected group. The radius is **100 pt**, whatever the zoom. A thin grey circle round the pointer shows it.
+It works at the press and again at every move with the button down (not at the release), on the paths that have an entry of their own in the selection, or whose transformed element has one. Left out are paths that are locked, themselves or by what they stand in (for the latter not so yet: EDITING.md, *Locked elements*), those whose frame cannot be turned back, and paths inside a selected group. The radius is **100 pt**, whatever the zoom. A thin grey circle round the pointer shows it.
 
 At each of these moments, for each path, for each piece:
 1. Of its flat points (as above, *Redrawing*), mapped to the document, find the first and the last that are at most 100 pt from the pointer. None: the piece stays.
@@ -279,7 +279,7 @@ The closed square 0,0 – 100,0 – 100,100 – 0,100, clicked at 50, 0: one pat
 
 ## The three anchor tools
 
-**What they reach.** All look through every `path` at any depth of groups, selected or not, *undermost first*. Not: other types; what is locked, or in a locked group or layer; what is hidden, or in a hidden group or layer; a path whose frame cannot be turned back; a path inside a transformed element, unless that wrapper is the innermost entered container. Something lying on top does not matter: they work through it. Distances are measured where the path is drawn, in **px** of the screen, so 8 px are 4 pt at a zoom of 2.
+**What they reach.** All look through every `path` at any depth of groups, selected or not, *undermost first*. Not: other types; what is locked, or in a locked group or layer; what is hidden, or in a hidden group or layer; a path whose frame cannot be turned back. A path in a transformed element is reached, entered or not. Something lying on top does not matter: they work through it. Distances are measured where the path is drawn, in **px** of the screen, so 8 px are 4 pt at a zoom of 2.
 
 If nothing is within reach, nothing happens; the selection stays. Each change is one step and touches `d` only.
 

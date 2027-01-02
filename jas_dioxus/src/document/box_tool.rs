@@ -17,6 +17,7 @@ use crate::document::document::{Document, ElementPath, ElementSelection, Selecti
 use crate::document::evaluated_bounds::{accumulated_transform, element_box_on_page};
 use crate::document::id_index::DocResolver;
 use crate::document::model::Model;
+use crate::document::selection_geometry::wrapper_path;
 use crate::document::op_apply::{op_apply, page_matrix_in_parent, scale_elem_corners, PathRemap};
 use crate::geometry::element::{
     resolved_bounds_with, translate_element, with_fill_gradient, with_stroke_gradient, BlendMode, CommonProps, Element, PathCommand,
@@ -35,12 +36,13 @@ pub struct Boxed {
 }
 
 /// What the box takes hold of: the selected elements, for a layer its children,
+/// for a shape in a transformed element (one of its points is selected) that one,
 /// without what is locked or stands in something locked.
 fn held(doc: &Document) -> Vec<ElementPath> {
     let mut out: Vec<ElementPath> = Vec::new();
     for es in &doc.selection {
         let children = if es.path.len() == 1 { doc.get_element(&es.path).and_then(|l| l.children()).map_or(0, |c| c.len()) } else { 0 };
-        let of_it = if es.path.len() == 1 { (0..children).map(|i| vec![es.path[0], i]).collect() } else { vec![es.path.clone()] };
+        let of_it = if es.path.len() == 1 { (0..children).map(|i| vec![es.path[0], i]).collect() } else { vec![wrapper_path(doc, &es.path)] };
         for path in of_it {
             if doc.get_element(&path).is_some() && !doc.effective_locked(&path) {
                 out.push(path);
@@ -245,8 +247,17 @@ fn write(model: &mut Model, new: Vec<(ElementPath, Element, Vec<PathRemap>)>) ->
         steps.extend(remap);
         paths.push(path);
     }
-    doc.selection = doc.selection.iter().map(|es| {
-        if paths.contains(&es.path) { ElementSelection { path: es.path.clone(), kind: SelectionKind::All } } else { es.clone() }
+    // A point that was chosen in one of them stays chosen in the same shape.
+    let now = PathRemap::Sequence(steps.clone());
+    doc.selection = doc.selection.iter().filter_map(|es| {
+        if paths.contains(&es.path) {
+            return Some(ElementSelection::all(es.path.clone()));
+        }
+        let path = now.map_path(&es.path)?;
+        doc.get_element(&path)?;
+        let was = model.document().get_element(&es.path).map(std::mem::discriminant);
+        let same = was == doc.get_element(&path).map(std::mem::discriminant);
+        Some(if same { ElementSelection { path, kind: es.kind.clone() } } else { ElementSelection::all(path) })
     }).collect();
     if steps.is_empty() { model.edit_document(doc) } else { model.edit_document_with_remap(doc, PathRemap::Sequence(steps)) }
     targets
@@ -312,8 +323,9 @@ fn transformed(doc: &Document) -> Vec<ElementPath> {
     }
     let mut out = Vec::new();
     for es in &doc.selection {
-        if let Some(elem) = doc.get_element(&es.path).filter(|_| !doc.effective_locked(&es.path)) {
-            walk(elem, es.path.clone(), &mut out);
+        let path = wrapper_path(doc, &es.path);
+        if let Some(elem) = doc.get_element(&path).filter(|_| !doc.effective_locked(&path)) {
+            walk(elem, path, &mut out);
         }
     }
     let mut out = uncovered(out);

@@ -19,11 +19,12 @@ struct Boxed {
 }
 
 /// What the box takes hold of: the selected elements, for a layer its children,
+/// for a shape in a transformed element (one of its points is selected) that one,
 /// without what is locked or stands in something locked.
 private func held(_ doc: Document) -> [ElementPath] {
     var out: [ElementPath] = []
     for es in doc.selection {
-        var ofIt = [es.path]
+        var ofIt = [wrapperPath(doc, es.path)]
         if es.path.count == 1 {
             let n = es.path[0] < doc.layers.count ? doc.layers[es.path[0]].children.count : 0
             ofIt = (0..<n).map { [es.path[0], $0] }
@@ -198,13 +199,29 @@ private func under(_ elem: Element, _ m: Transform) -> (Element, Bool) {
 
 private typealias Written = (path: ElementPath, elem: Element, steps: [PathRemap])
 
-/// Write `new`, the selection taking its elements whole.
+private func sameKind(_ a: Element?, _ b: Element?) -> Bool {
+    switch (a, b) {
+    case (.line, .line), (.rect, .rect), (.ellipse, .ellipse), (.polyline, .polyline), (.polygon, .polygon), (.path, .path),
+         (.text, .text), (.textPath, .textPath), (.group, .group), (.layer, .layer), (.live, .live), (nil, nil): return true
+    default: return false
+    }
+}
+
+/// Write `new`, the selection taking its elements whole, and keeping the points
+/// that were chosen inside them.
 private func write(_ model: Model, _ new: [Written]) -> [String] {
     let targets = selectionToIds(model.document)
     var doc = model.document
     for n in new { doc = doc.replaceElement(n.path, with: n.elem) }
     let paths = Set(new.map(\.path)), steps = new.flatMap(\.steps)
-    doc = doc.replacing(selection: doc.selection.map { paths.contains($0.path) ? .all($0.path) : $0 })
+    // A point that was chosen in one of them stays chosen in the same shape.
+    let now = PathRemap.sequence(steps)
+    doc = doc.replacing(selection: doc.selection.compactMap { es in
+        if paths.contains(es.path) { return .all(es.path) }
+        guard let path = now.mapPath(es.path), let become = doc.tryGetElement(path) else { return nil }
+        let same = sameKind(model.document.tryGetElement(es.path), become)
+        return same ? ElementSelection(path: path, kind: es.kind) : .all(path)
+    })
     if steps.isEmpty { model.editDocument(doc) } else { model.editDocument(doc, remap: .sequence(steps)) }
     return targets
 }
@@ -259,8 +276,8 @@ private func transformed(_ doc: Document) -> [ElementPath] {
         default: break
         }
     }
-    for es in doc.selection where !doc.effectiveLocked(es.path) {
-        if let elem = doc.tryGetElement(es.path) { walk(elem, es.path) }
+    for path in doc.selection.map({ wrapperPath(doc, $0.path) }) where !doc.effectiveLocked(path) {
+        if let elem = doc.tryGetElement(path) { walk(elem, path) }
     }
     return uncovered(out).sorted { $1.lexicographicallyPrecedes($0) }
 }

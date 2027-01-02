@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 320 160" width="320" height="160">
+  <!-- A curve that the box with handles made 1.5 times as wide. A unit here is 0.75 pt: its ends are seen at 36,72 and 180,72, its handles at 36,24 and 180,24. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <g data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(1.5,0,0,1,0,0)" transform="matrix(1.5,0,0,1,0,0)" id="w">
+      <path d="M 32 96 C 32 32, 160 32, 160 96" fill="none" stroke="rgb(0,0,0)" stroke-width="2"/>
+    </g>
+  </g>
+</svg>

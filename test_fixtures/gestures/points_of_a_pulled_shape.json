@@ -1,0 +1,231 @@
+[
+  {
+    "_doc": "The rect 3,3, 12 by 12 stands under the matrix {2,0,0,3,0,0}, its last corner at 30,45. Partial Selection drags that by 6,6: in the drawn shape 3,2. The matrix stays, and the corner is what is selected.",
+    "name": "pulled_corner_dragged",
+    "setup_svg": "transformed_wrapper.svg",
+    "tool": "partial_selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 45
+      },
+      {
+        "kind": "move",
+        "x": 36,
+        "y": 51,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 36,
+        "y": 51
+      }
+    ],
+    "expected_json": "pulled_corner_dragged_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A marquee over the right side takes the two corners there.",
+    "name": "pulled_points_in_a_marquee",
+    "setup_svg": "transformed_wrapper.svg",
+    "tool": "partial_selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 24,
+        "y": 0
+      },
+      {
+        "kind": "move",
+        "x": 40,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 40,
+        "y": 60
+      }
+    ],
+    "expected_json": "pulled_points_in_a_marquee_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "A click on the left end selects it; then its handle is dragged by 12,6, in the drawn curve 8,6.",
+    "name": "pulled_handle_dragged",
+    "setup_svg": "pulled_curve.svg",
+    "tool": "partial_selection",
+    "events": [
+      {
+        "kind": "press",
+        "x": 36,
+        "y": 72
+      },
+      {
+        "kind": "release",
+        "x": 36,
+        "y": 72
+      },
+      {
+        "kind": "press",
+        "x": 36,
+        "y": 24
+      },
+      {
+        "kind": "move",
+        "x": 48,
+        "y": 30,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 48,
+        "y": 30
+      }
+    ],
+    "expected_json": "pulled_handle_dragged_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The curve is selected as it is after a pull, whole. Its handles are shown, and can be dragged.",
+    "name": "pulled_handle_dragged_when_selected_whole",
+    "setup_svg": "pulled_curve.svg",
+    "tool": "partial_selection",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 180,
+        "y": 24
+      },
+      {
+        "kind": "move",
+        "x": 168,
+        "y": 30,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 168,
+        "y": 30
+      }
+    ],
+    "expected_json": "pulled_handle_dragged_when_selected_whole_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The pulled rect is selected whole. A Shift click on its last corner takes this one away: the other three of the drawn rect are chosen.",
+    "name": "pulled_corner_taken_away_with_shift",
+    "setup_svg": "transformed_wrapper.svg",
+    "tool": "partial_selection",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 45,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 30,
+        "y": 45,
+        "shift": true
+      }
+    ],
+    "expected_json": "pulled_corner_taken_away_with_shift_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "Add Anchor Point in the middle of the curve as it is seen.",
+    "name": "pulled_anchor_added",
+    "setup_svg": "pulled_curve.svg",
+    "tool": "add_anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 108,
+        "y": 36
+      },
+      {
+        "kind": "release",
+        "x": 108,
+        "y": 36
+      }
+    ],
+    "expected_json": "pulled_anchor_added_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Anchor Point clicked on the left end: it has no handle afterwards.",
+    "name": "pulled_anchor_turned_into_a_corner",
+    "setup_svg": "pulled_curve.svg",
+    "tool": "anchor_point",
+    "events": [
+      {
+        "kind": "press",
+        "x": 36,
+        "y": 72
+      },
+      {
+        "kind": "release",
+        "x": 36,
+        "y": 72
+      }
+    ],
+    "expected_json": "pulled_anchor_turned_into_a_corner_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "What is selected is the drawn rect in its transformed element, as Partial Selection leaves it. The box lies round the whole: its right side is pulled by 24, the matrix doubles its width, and there is no second transformed element.",
+    "name": "pulled_boxed_after_a_point_was_chosen",
+    "setup_svg": "transformed_wrapper.svg",
+    "tool": "selection",
+    "selection": [
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 30,
+        "y": 27
+      },
+      {
+        "kind": "move",
+        "x": 54,
+        "y": 27,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 54,
+        "y": 27
+      }
+    ],
+    "expected_json": "pulled_boxed_after_a_point_was_chosen_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

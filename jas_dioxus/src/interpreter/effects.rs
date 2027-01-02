@@ -4479,10 +4479,9 @@ fn evaluate_field_value(
 /// a locked Path at any depth). Returns (element path, command index).
 fn find_path_anchor_near(
     doc: &crate::document::document::Document,
-    isolated: Option<&[usize]>,
     x: f64, y: f64, radius: f64,
 ) -> Option<(ElementPath, usize)> {
-    find_in_editable_paths(doc, isolated, &mut |path, pe, frame| {
+    find_in_editable_paths(doc, &mut |path, pe, frame| {
         anchor_index_near(pe, frame, x, y, radius).map(|idx| (path.to_vec(), idx))
     })
 }
@@ -4531,7 +4530,6 @@ fn anchor_index_near(
 /// on a collapsed path cannot be mapped back to one local point.
 fn find_in_editable_paths<R>(
     doc: &crate::document::document::Document,
-    isolated: Option<&[usize]>,
     visit: &mut dyn FnMut(&[usize], &PathElem, Option<crate::geometry::element::Transform>) -> Option<R>,
 ) -> Option<R> {
     use crate::geometry::element::{Transform, Visibility};
@@ -4543,7 +4541,6 @@ fn find_in_editable_paths<R>(
     }
     fn walk<R>(
         elem: &Element, path: &[usize], ancestor_vis: Visibility, frame: Option<Transform>,
-        isolated: Option<&[usize]>,
         visit: &mut dyn FnMut(&[usize], &PathElem, Option<Transform>) -> Option<R>,
     ) -> Option<R> {
         if elem.locked() { return None; }
@@ -4552,18 +4549,18 @@ fn find_in_editable_paths<R>(
         let vis = std::cmp::min(ancestor_vis, elem.visibility());
         if vis == Visibility::Invisible { return None; }
         if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem
-            && isolated == Some(path)
+            && crate::document::selection_geometry::reaches_in(t)
         {
             let mut child_path = path.to_vec();
             child_path.push(0);
-            return walk(&t.child, &child_path, vis, compose(frame, elem.child_frame_transform()), isolated, visit);
+            return walk(&t.child, &child_path, vis, compose(frame, elem.child_frame_transform()), visit);
         }
         if elem.is_group_or_layer() {
             let child_frame = compose(frame, elem.transform().copied());
             for (i, child) in elem.children().into_iter().flatten().enumerate() {
                 let mut child_path = path.to_vec();
                 child_path.push(i);
-                if let Some(r) = walk(child, &child_path, vis, child_frame, isolated, visit) {
+                if let Some(r) = walk(child, &child_path, vis, child_frame, visit) {
                     return Some(r);
                 }
             }
@@ -4579,7 +4576,7 @@ fn find_in_editable_paths<R>(
     for (li, layer) in doc.layers.iter().enumerate() {
         if layer.locked() { continue; }
         for (ci, child) in layer.children().into_iter().flatten().enumerate() {
-            if let Some(r) = walk(child, &[li, ci], layer.visibility(), layer.transform().copied(), isolated, visit) {
+            if let Some(r) = walk(child, &[li, ci], layer.visibility(), layer.transform().copied(), visit) {
                 return Some(r);
             }
         }
@@ -4597,11 +4594,10 @@ fn drawn_point(frame: Option<crate::geometry::element::Transform>, p: (f64, f64)
 /// (element path, PathElem clone, anchor index, "in" | "out").
 fn find_path_handle_near(
     doc: &crate::document::document::Document,
-    isolated: Option<&[usize]>,
     x: f64, y: f64, radius: f64,
 ) -> Option<(ElementPath, usize, &'static str, [(f64, f64); 2])> {
     use crate::geometry::element::{path_handle_positions, control_points};
-    find_in_editable_paths(doc, isolated, &mut |path, pe, frame| {
+    find_in_editable_paths(doc, &mut |path, pe, frame| {
         let anchors = control_points(&Element::Path(pe.clone()));
         for ai in 0..anchors.len() {
             let (h_in, h_out) = path_handle_positions(&pe.d, ai);
@@ -4623,11 +4619,10 @@ fn find_path_handle_near(
 /// (element path, PathElem clone, anchor index).
 fn find_path_anchor_by_cp_index(
     doc: &crate::document::document::Document,
-    isolated: Option<&[usize]>,
     x: f64, y: f64, radius: f64,
 ) -> Option<(ElementPath, PathElem, usize, (f64, f64))> {
     use crate::geometry::element::control_points;
-    find_in_editable_paths(doc, isolated, &mut |path, pe, frame| {
+    find_in_editable_paths(doc, &mut |path, pe, frame| {
         let anchors = control_points(&Element::Path(pe.clone()));
         for (i, &a) in anchors.iter().enumerate() {
             let (ax, ay) = drawn_point(frame, a);
@@ -4688,7 +4683,7 @@ fn path_probe_anchor_hit(
     use crate::geometry::element::is_smooth_point;
     // 1. handle hit
     if let Some((path, anchor_idx, handle_type, [handle, anchor])) =
-        find_path_handle_near(model.document(), model.isolation_stack.last().map(|p| p.as_slice()), x, y, radius)
+        find_path_handle_near(model.document(), x, y, radius)
     {
         store.set_tool("anchor_point", "mode",
             serde_json::json!("pressed_handle"));
@@ -4702,7 +4697,7 @@ fn path_probe_anchor_hit(
     }
     // 2. anchor hit — branch on smooth vs corner
     if let Some((path, pe, anchor_idx, anchor)) =
-        find_path_anchor_by_cp_index(model.document(), model.isolation_stack.last().map(|p| p.as_slice()), x, y, radius)
+        find_path_anchor_by_cp_index(model.document(), x, y, radius)
     {
         set_tool_handle_and_anchor(store, "anchor_point", anchor, anchor);
         let mode = if is_smooth_point(&pe.d, anchor_idx) {
@@ -5564,6 +5559,7 @@ fn path_probe_partial_hit(
     x: f64, y: f64, radius: f64,
     shift: bool,
 ) {
+    use crate::document::selection_geometry::{drawn_path, reaching_in};
     use crate::geometry::element::{
         control_point_count, control_points, path_handle_positions,
         PathElem, Transform, Visibility,
@@ -5572,12 +5568,14 @@ fn path_probe_partial_hit(
     {
         let doc = model.document().clone();
         for es in &doc.selection {
-            if let Some(Element::Path(pe)) = doc.get_element(&es.path) {
+            // A selected transformed element stands for the path it holds.
+            let path = drawn_path(&doc, &es.path);
+            if let Some(Element::Path(pe)) = doc.get_element(&path) {
                 let pe: &PathElem = &pe;
                 // A handle is compared where it is DRAWN, through the path's
                 // full frame; `Controller::move_path_handle` maps the drag
                 // back through the same frame.
-                let frame = crate::document::evaluated_bounds::accumulated_transform(&doc, &es.path, true);
+                let frame = crate::document::evaluated_bounds::accumulated_transform(&doc, &path, true);
                 let drawn = |h: Option<(f64, f64)>| h.map(|(hx, hy)| frame.map_or((hx, hy), |t| t.apply_point(hx, hy)));
                 let anchors = control_points(&Element::Path(pe.clone()));
                 for (ai, &anchor) in anchors.iter().enumerate() {
@@ -5593,7 +5591,7 @@ fn path_probe_partial_hit(
                             store.set_tool("partial_selection", "handle_type",
                                 serde_json::json!("in"));
                             set_tool_handle_and_anchor(store, "partial_selection", (hx, hy), anchor);
-                            let ids: Vec<serde_json::Value> = es.path.iter()
+                            let ids: Vec<serde_json::Value> = path.iter()
                                 .map(|&i| serde_json::json!(i as u64))
                                 .collect();
                             store.set_tool("partial_selection", "handle_path",
@@ -5610,7 +5608,7 @@ fn path_probe_partial_hit(
                             store.set_tool("partial_selection", "handle_type",
                                 serde_json::json!("out"));
                             set_tool_handle_and_anchor(store, "partial_selection", (hx, hy), anchor);
-                            let ids: Vec<serde_json::Value> = es.path.iter()
+                            let ids: Vec<serde_json::Value> = path.iter()
                                 .map(|&i| serde_json::json!(i as u64))
                                 .collect();
                             store.set_tool("partial_selection", "handle_path",
@@ -5629,12 +5627,13 @@ fn path_probe_partial_hit(
     // the parent frame and the element's own transform, which is where
     // `selection_handle_rects` draws its square.
     //
-    // `isolated` is the innermost isolation entry. A Transformed wrapper is
-    // ONE element unless it IS that entry; then the probe reaches its child,
-    // under the frame `W·M` it gives the child (route 4 slice 3b).
+    // A Transformed wrapper round a drawn shape has no points of its own: the
+    // probe goes through it (`reaches_in`) to the shape, under the frame `W·M`
+    // it gives its child. The box with handles leaves such a wrapper round
+    // whatever it pulls (BOX.md).
     fn cp_recursive(
         elem: &Element, path: &[usize], ancestor_vis: Visibility,
-        frame: Option<Transform>, isolated: Option<&[usize]>,
+        frame: Option<Transform>,
         x: f64, y: f64, radius: f64,
         resolver: &dyn crate::geometry::live::ElementResolver,
     ) -> Option<(Vec<usize>, usize)> {
@@ -5645,13 +5644,13 @@ fn path_probe_partial_hit(
         let eff = std::cmp::min(ancestor_vis, elem.visibility());
         if eff == Visibility::Invisible { return None; }
         if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem
-            && isolated == Some(path)
+            && crate::document::selection_geometry::reaches_in(t)
         {
             if t.child.locked() { return None; }
             let mut child_path = path.to_vec();
             child_path.push(0);
             return cp_recursive(&t.child, &child_path, eff,
-                compose(frame, elem.child_frame_transform()), isolated, x, y, radius, resolver);
+                compose(frame, elem.child_frame_transform()), x, y, radius, resolver);
         }
         if elem.is_group_or_layer() {
             let child_frame = compose(frame, elem.transform().copied());
@@ -5660,7 +5659,7 @@ fn path_probe_partial_hit(
                     if child.locked() { continue; }
                     let mut child_path = path.to_vec();
                     child_path.push(i);
-                    if let Some(r) = cp_recursive(child, &child_path, eff, child_frame, isolated, x, y, radius, resolver) {
+                    if let Some(r) = cp_recursive(child, &child_path, eff, child_frame, x, y, radius, resolver) {
                         return Some(r);
                     }
                 }
@@ -5681,7 +5680,6 @@ fn path_probe_partial_hit(
         None
     }
     let cp_hit = {
-        let isolated = model.isolation_stack.last().map(|p| p.as_slice());
         let doc = model.document();
         let index = crate::document::id_index::rebuild_id_index(doc);
         let resolver = crate::document::id_index::IndexResolver(&index);
@@ -5694,7 +5692,7 @@ fn path_probe_partial_hit(
                     if child.locked() { continue; }
                     let child_vis = std::cmp::min(layer_vis, child.visibility());
                     if child_vis == Visibility::Invisible { continue; }
-                    if let Some(r) = cp_recursive(child, &[li, ci], child_vis, layer.transform().copied(), isolated, x, y, radius, &resolver) {
+                    if let Some(r) = cp_recursive(child, &[li, ci], child_vis, layer.transform().copied(), x, y, radius, &resolver) {
                         hit = Some(r);
                         break 'outer;
                     }
@@ -5719,7 +5717,7 @@ fn path_probe_partial_hit(
             if shift {
                 use crate::document::document::{SelectionKind, SortedCps, ElementSelection};
                 let doc = model.document();
-                let mut sel = doc.selection.clone();
+                let mut sel = reaching_in(doc, &doc.selection, std::slice::from_ref(&path));
                 if let Some(pos) = sel.iter().position(|es| es.path == path) {
                     let es = &sel[pos];
                     let total = model.document().get_element(&path)
@@ -6102,7 +6100,9 @@ fn path_paintbrush_edit_start(
     let mut best: Option<(ElementPath, usize, f64)> = None;
 
     for es in &model.document().selection {
-        let elem = match model.document().get_element(&es.path) {
+        // A selected transformed element stands for the path it holds.
+        let path = crate::document::selection_geometry::drawn_path(model.document(), &es.path);
+        let elem = match model.document().get_element(&path) {
             Some(e) => e,
             None => continue,
         };
@@ -6119,7 +6119,7 @@ fn path_paintbrush_edit_start(
         // Compared where the path is DRAWN (transform-correct path verbs
         // S4b): each flat point through the path's full frame. A singular
         // frame is skipped. Twin of JasSwift `paintbrushEditStart`.
-        let frame = crate::document::evaluated_bounds::accumulated_transform(model.document(), &es.path, true);
+        let frame = crate::document::evaluated_bounds::accumulated_transform(model.document(), &path, true);
         if frame.is_some_and(|t| t.inverse().is_none()) {
             continue;
         }
@@ -6133,7 +6133,7 @@ fn path_paintbrush_edit_start(
             }
             match &best {
                 Some((_, _, bdsq)) if *bdsq <= dsq => {}
-                _ => best = Some((es.path.clone(), i, dsq)),
+                _ => best = Some((path.clone(), i, dsq)),
             }
         }
     }
@@ -7373,7 +7373,8 @@ fn path_smooth_at_cursor(
     let mut changed = false;
 
     for es in &doc.selection {
-        let path = &es.path;
+        // A selected transformed element stands for what it holds.
+        let path = &crate::document::selection_geometry::drawn_path(&doc, &es.path);
         let elem = match doc.get_element(path) {
             Some(e) => e,
             None => continue,
@@ -7543,9 +7544,8 @@ fn path_insert_anchor_on_segment_near(
         // Every editable Path at any depth (`find_in_editable_paths`, which
         // skips anything locked). The visitor never stops the walk: the
         // globally closest segment wins.
-        let isolated = model.isolation_stack.last().cloned();
         let doc = model.document();
-        find_in_editable_paths::<()>(doc, isolated.as_deref(), &mut |path, pe, frame| {
+        find_in_editable_paths::<()>(doc, &mut |path, pe, frame| {
             match frame {
                 Some(t) => try_path(&mut best, &crate::geometry::transformed::map_path_commands(&pe.d, &t), path, x, y),
                 None => try_path(&mut best, &pe.d, path, x, y),
@@ -7580,8 +7580,7 @@ fn path_insert_anchor_on_segment_near(
 /// Implementation of doc.path.delete_anchor_near.
 fn path_delete_anchor_near(model: &mut Model, x: f64, y: f64, radius: f64) {
     use crate::geometry::path_ops::delete_anchor_from_path;
-    let isolated = model.isolation_stack.last().cloned();
-    let (path, anchor_idx) = match find_path_anchor_near(model.document(), isolated.as_deref(), x, y, radius) {
+    let (path, anchor_idx) = match find_path_anchor_near(model.document(), x, y, radius) {
         Some(hit) => hit,
         None => return,
     };
@@ -14071,7 +14070,7 @@ mod tests {
     /// scales a rect (2, 2, 10 x 10) by (2, 3), so the child's corner 2
     /// (local 12, 12) is drawn at (24, 36).
     #[test]
-    fn the_probe_reaches_a_wrapped_childs_corner_only_while_isolated() {
+    fn the_probe_reaches_a_wrapped_childs_corner() {
         use crate::geometry::live::{LiveVariant, TransformedElem};
         let rect = Element::Rect(RectElem {
             x: 2.0, y: 2.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
@@ -14084,17 +14083,15 @@ mod tests {
             color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
-        let (_, sel) = cp_probe(&model, 24.0, 36.0);
-        assert!(sel.iter().all(|es| es.path != vec![0, 0, 0]), "not isolated: the child is not reachable: {sel:?}");
-        model.isolation_stack.push(vec![0, 0]);
-        let (mode, sel) = cp_probe(&model, 24.0, 36.0);
-        assert_eq!(mode, "moving_pending");
-        assert_eq!(sel, vec![ElementSelection::partial(vec![0, 0, 0], [2usize])], "isolated: the drawn corner");
-        let (mode, _) = cp_probe(&model, 12.0, 12.0);
-        assert_eq!(mode, "marquee", "isolated: the child's untransformed corner draws nothing");
-        model.isolation_stack = vec![vec![0]];
-        let (_, sel) = cp_probe(&model, 24.0, 36.0);
-        assert!(sel.iter().all(|es| es.path != vec![0, 0, 0]), "isolated into the LAYER only: {sel:?}");
+        // Entered or not: the box with handles leaves such a wrapper round all that it pulls.
+        for entered in [vec![], vec![vec![0, 0]], vec![vec![0]]] {
+            model.isolation_stack = entered;
+            let (mode, sel) = cp_probe(&model, 24.0, 36.0);
+            assert_eq!(mode, "moving_pending");
+            assert_eq!(sel, vec![ElementSelection::partial(vec![0, 0, 0], [2usize])], "the drawn corner");
+            let (mode, _) = cp_probe(&model, 12.0, 12.0);
+            assert_eq!(mode, "marquee", "the child's untransformed corner draws nothing");
+        }
     }
 
     /// A Bezier HANDLE is grabbed where it is DRAWN and dragged in DOCUMENT
@@ -14231,12 +14228,11 @@ mod tests {
             "the in-handle moved (10,0) locally: {:?}", d[1]);
     }
 
-    /// The Anchor Point tool reaches a Transformed wrapper's child only while
-    /// the wrapper is the innermost isolation entry (the `cp_recursive` rule),
-    /// under the frame W·M. The wrapper scales the corner path by (2,3), so
+    /// The Anchor Point tool reaches a Transformed wrapper's child, entered or
+    /// not, under the frame W·M. The wrapper scales the corner path by (2,3), so
     /// the corner (30,30) is drawn at (60,90).
     #[test]
-    fn the_anchor_point_tool_reaches_a_wrapped_path_only_while_isolated() {
+    fn the_anchor_point_tool_reaches_a_wrapped_path() {
         use crate::geometry::live::{LiveVariant, TransformedElem};
         let w = TransformedElem::new(std::rc::Rc::new(s1_corner_path()), crate::geometry::element::Transform::scale(2.0, 3.0), false);
         let layer = Element::Layer(LayerElem {
@@ -14245,10 +14241,11 @@ mod tests {
             color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
-        assert_eq!(s7_probe_mode(&model, 60.0, 90.0), "idle", "not isolated: a wrapper is one element");
-        model.isolation_stack.push(vec![0, 0]);
-        assert_eq!(s7_probe_mode(&model, 60.0, 90.0), "pressed_corner", "isolated: the drawn corner");
-        assert_eq!(s7_probe_mode(&model, 30.0, 30.0), "idle", "isolated: the local corner draws nothing");
+        for entered in [vec![], vec![vec![0, 0]]] {
+            model.isolation_stack = entered;
+            assert_eq!(s7_probe_mode(&model, 60.0, 90.0), "pressed_corner", "the drawn corner");
+            assert_eq!(s7_probe_mode(&model, 30.0, 30.0), "idle", "the local corner draws nothing");
+        }
     }
 
     /// A path whose frame is SINGULAR (a group scaled to zero width) is
@@ -14298,10 +14295,9 @@ mod tests {
         assert_eq!(d, vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 60.0, y: 0.0 }]);
     }
 
-    /// Delete reaches a Transformed wrapper's child only while isolated into
-    /// it. The wrapper scales the corner path by (2,3): corner drawn at (60,90).
+    /// Delete reaches a Transformed wrapper's child without entering it. The wrapper scales the corner path by (2,3): corner drawn at (60,90).
     #[test]
-    fn the_delete_anchor_point_tool_reaches_a_wrapped_path_only_while_isolated() {
+    fn the_delete_anchor_point_tool_reaches_a_wrapped_path() {
         use crate::geometry::live::{LiveVariant, TransformedElem};
         let w = TransformedElem::new(std::rc::Rc::new(s1_corner_path()), crate::geometry::element::Transform::scale(2.0, 3.0), false);
         let layer = Element::Layer(LayerElem {
@@ -14310,12 +14306,10 @@ mod tests {
             color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
-        let before = model.document().clone();
+        s2_click(&mut model, "doc.path.delete_anchor_near", 30.0, 30.0);
+        assert_eq!(path_at(&model, &[0, 0, 0]).d.len(), 3, "the local corner draws nothing");
         s2_click(&mut model, "doc.path.delete_anchor_near", 60.0, 90.0);
-        assert_eq!(model.document().layers, before.layers, "not isolated: a wrapper is one element");
-        model.isolation_stack.push(vec![0, 0]);
-        s2_click(&mut model, "doc.path.delete_anchor_near", 60.0, 90.0);
-        assert_eq!(path_at(&model, &[0, 0, 0]).d.len(), 2, "isolated: the drawn corner is deleted");
+        assert_eq!(path_at(&model, &[0, 0, 0]).d.len(), 2, "the drawn corner is deleted");
     }
 
     /// Add Anchor Point measures in DOCUMENT space. The segment (0,0)-(10,10)
@@ -14406,11 +14400,10 @@ mod tests {
         assert!(s3_marquee(&mut model, 10.0, 10.0, 20.0, 20.0).is_empty(), "the local body draws nothing");
     }
 
-    /// The marquee reaches a Transformed wrapper's child only while isolated
-    /// into it. The wrapper scales a rect (2,2,10x10) by (2,3), so its corner 2
+    /// The marquee reaches a Transformed wrapper's child, entered or not. The wrapper scales a rect (2,2,10x10) by (2,3), so its corner 2
     /// (local 12,12) is drawn at (24,36).
     #[test]
-    fn the_marquee_reaches_a_wrapped_childs_corner_only_while_isolated() {
+    fn the_marquee_reaches_a_wrapped_childs_corner() {
         use crate::geometry::live::{LiveVariant, TransformedElem};
         let rect = Element::Rect(RectElem {
             x: 2.0, y: 2.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
@@ -14423,11 +14416,11 @@ mod tests {
             color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
-        let sel = s3_marquee(&mut model, 22.0, 34.0, 26.0, 38.0);
-        assert!(sel.iter().all(|es| es.path != vec![0, 0, 0]), "not isolated: the child is unreachable: {sel:?}");
-        model.isolation_stack.push(vec![0, 0]);
-        assert_eq!(s3_marquee(&mut model, 22.0, 34.0, 26.0, 38.0),
-            vec![ElementSelection::partial(vec![0, 0, 0], [2usize])], "isolated: the drawn corner");
+        for entered in [vec![], vec![vec![0, 0]]] {
+            model.isolation_stack = entered;
+            assert_eq!(s3_marquee(&mut model, 22.0, 34.0, 26.0, 38.0),
+                vec![ElementSelection::partial(vec![0, 0, 0], [2usize])], "the drawn corner");
+        }
     }
 
     /// Under a SINGULAR frame (a group scaled to zero width) the marquee

@@ -4,8 +4,9 @@
 //! so the native frame draws the same squares the web canvas does -- the same
 //! move `evaluated_bounds` made for the same reason.
 
-use crate::document::document::Document;
-use crate::geometry::element::{Element, Transform};
+use crate::document::document::{Document, ElementSelection, Selection};
+use crate::geometry::element::{control_points, control_points_with, Element, Transform};
+use crate::geometry::live::{ElementResolver, LiveVariant, TransformedElem};
 use crate::tool_consts::HANDLE_DRAW_SIZE;
 
 /// Document-space control-point handle rects `(x, y, w, h)` for the element
@@ -89,7 +90,7 @@ pub fn selection_handle_rects_at_zoom(
     // `control_points` collapsed its four corners onto the document origin —
     // the selection BOX resolved (it goes through `element_evaluated_bbox`)
     // while its handles sat in the corner of the canvas.
-    crate::geometry::element::control_points_with(elem, resolver)
+    mark_points(elem, resolver)
         .into_iter()
         .map(|(mut px, mut py)| {
             for t in &chain {
@@ -100,6 +101,78 @@ pub fn selection_handle_rects_at_zoom(
             (px - half, py - half, size, size)
         })
         .collect()
+}
+
+/// Where the squares of `elem` stand, in its own coordinates: its control
+/// points, and for a transformed element round a drawn shape the shape's, so that
+/// a shape that was pulled keeps its marks on its points.
+fn mark_points(elem: &Element, resolver: &dyn ElementResolver) -> Vec<(f64, f64)> {
+    let (mut shape, mut through) = (elem, Transform::IDENTITY);
+    while let Element::Live(LiveVariant::Transformed(t)) = shape
+        && reaches_in(t)
+    {
+        through = through.multiply(&t.child_to_wrapper());
+        shape = &t.child;
+    }
+    match shape {
+        Element::Line(_) | Element::Rect(_) | Element::Ellipse(_) | Element::Polyline(_) | Element::Polygon(_) | Element::Path(_) => {
+            control_points(shape).into_iter().map(|(x, y)| through.apply_point(x, y)).collect()
+        }
+        _ => control_points_with(elem, resolver),
+    }
+}
+
+/// Whether the tools that choose single points go through `t` to what it holds:
+/// when that is a drawn shape, a text or a group, and a move can be turned back
+/// through it. Round an instance or another live element, and pressed flat, it
+/// is one element with the four corners of its box.
+pub fn reaches_in(t: &TransformedElem) -> bool {
+    if t.common.transform.unwrap_or_default().multiply(&t.matrix).inverse().is_none() {
+        return false;
+    }
+    match &*t.child {
+        Element::Live(LiveVariant::Transformed(inner)) => reaches_in(inner),
+        Element::Live(_) => false,
+        _ => true,
+    }
+}
+
+/// The path of what the transformed elements at `path` hold: the first thing
+/// down from there that is none, or `path` itself. It stops where the tools do
+/// not go through ([`reaches_in`]).
+pub fn drawn_path(doc: &Document, path: &[usize]) -> Vec<usize> {
+    let mut at = path.to_vec();
+    let mut elem = doc.get_element(&at);
+    while let Some(Element::Live(LiveVariant::Transformed(t))) = elem {
+        if !reaches_in(t) {
+            break;
+        }
+        at.push(0);
+        elem = Some(&t.child);
+    }
+    at
+}
+
+/// `selection` for a Shift press or marquee that met the elements at `met`: an
+/// entry of a transformed element that holds one of them becomes that one's, so
+/// that its points can be toggled. All other entries stay as they are.
+pub fn reaching_in(doc: &Document, selection: &Selection, met: &[Vec<usize>]) -> Selection {
+    selection.iter().map(|es| {
+        let path = drawn_path(doc, &es.path);
+        if met.contains(&path) { ElementSelection { path, kind: es.kind.clone() } } else { es.clone() }
+    }).collect()
+}
+
+/// The other way: the outermost transformed element whose drawn shape stands at
+/// `path`, or `path` itself.
+pub fn wrapper_path(doc: &Document, path: &[usize]) -> Vec<usize> {
+    let mut at = path.to_vec();
+    while at.len() > 1
+        && matches!(doc.get_element(&at[..at.len() - 1].to_vec()), Some(Element::Live(LiveVariant::Transformed(_))))
+    {
+        at.pop();
+    }
+    at
 }
 
 /// The zoom a handle square is divided by: `zoom` itself when it is a view

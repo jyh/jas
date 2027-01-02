@@ -696,12 +696,12 @@ private func modelWithPath(_ cmds: [PathCommand]) -> Model {
     #expect(missSel.isEmpty)
 }
 
-/// ROUTE 4 SLICE 3b: the probe reaches a Transformed wrapper's CHILD only while
-/// that wrapper is the innermost isolation entry, and hits the child's points
+/// The probe reaches a Transformed wrapper's CHILD, whatever container a person
+/// has entered, and hits the child's points
 /// where they are drawn (frame `W·M`). The wrapper scales a rect (2, 2, 10 x 10)
 /// by (2, 3), so corner 2 (local 12, 12) is drawn at (24, 36). Twin of Rust
-/// `the_probe_reaches_a_wrapped_childs_corner_only_while_isolated`.
-@Test func theProbeReachesAWrappedChildsCornerOnlyWhileIsolated() {
+/// `the_probe_reaches_a_wrapped_childs_corner`.
+@Test func theProbeReachesAWrappedChildsCorner() {
     func probe(_ stack: [[Int]], _ x: Double, _ y: Double) -> (String?, [ElementSelection]) {
         let w = TransformedElem(child: .rect(Rect(x: 2, y: 2, width: 10, height: 10)),
                                 matrix: .scale(2, 3), scaleStrokes: false)
@@ -713,12 +713,13 @@ private func modelWithPath(_ cmds: [PathCommand]) -> Model {
                    ctx: [:], store: store, platformEffects: buildYamlToolEffects(model: model))
         return (store.getTool("partial_selection", "mode") as? String, model.document.selection)
     }
-    #expect(probe([], 24, 36).1.allSatisfy { $0.path != [0, 0, 0] }, "not isolated: the child is unreachable")
-    let (mode, sel) = probe([[0, 0]], 24, 36)
-    #expect(mode == "moving_pending")
-    #expect(sel == [ElementSelection.partial([0, 0, 0], [2])], "isolated: the drawn corner")
-    #expect(probe([[0, 0]], 12, 12).0 == "marquee", "isolated: the untransformed corner draws nothing")
-    #expect(probe([[0]], 24, 36).1.allSatisfy { $0.path != [0, 0, 0] }, "isolated into the LAYER only")
+    // Entered or not: the box with handles leaves such a wrapper round all that it pulls.
+    for entered in [[], [[0, 0]], [[0]]] {
+        let (mode, sel) = probe(entered, 24, 36)
+        #expect(mode == "moving_pending")
+        #expect(sel == [ElementSelection.partial([0, 0, 0], [2])], "the drawn corner")
+        #expect(probe(entered, 12, 12).0 == "marquee", "the untransformed corner draws nothing")
+    }
 }
 
 /// A Bezier HANDLE is grabbed where it is DRAWN and dragged in DOCUMENT space,
@@ -814,10 +815,9 @@ private func s1Commands(_ model: Model, _ path: ElementPath) -> [PathCommand] {
     #expect((x2, y2) == (30, 10), "the in-handle moved (10,0) locally: \(d[1])")
 }
 
-/// The tool reaches a Transformed wrapper's child only while the wrapper is
-/// the innermost isolation entry, under W·M. The wrapper scales the corner
+/// The tool reaches a Transformed wrapper's child, entered or not, under W·M. The wrapper scales the corner
 /// path by (2,3), so the corner (30,30) is drawn at (60,90).
-@Test func theAnchorPointToolReachesAWrappedPathOnlyWhileIsolated() {
+@Test func theAnchorPointToolReachesAWrappedPath() {
     func probe(_ stack: [[Int]], _ x: Double, _ y: Double) -> String? {
         let w = TransformedElem(child: s1CornerPath, matrix: .scale(2, 3), scaleStrokes: false)
         let model = Model(document: Document(layers: [Layer(name: "L", children: [.live(.transformed(w))])],
@@ -828,9 +828,10 @@ private func s1Commands(_ model: Model, _ path: ElementPath) -> [PathCommand] {
                    ctx: [:], store: store, platformEffects: buildYamlToolEffects(model: model))
         return store.getTool("anchor_point", "mode") as? String
     }
-    #expect(probe([], 60, 90) == "idle", "not isolated: a wrapper is one element")
-    #expect(probe([[0, 0]], 60, 90) == "pressed_corner", "isolated: the drawn corner")
-    #expect(probe([[0, 0]], 30, 30) == "idle", "isolated: the local corner draws nothing")
+    for entered in [[], [[0, 0]]] {
+        #expect(probe(entered, 60, 90) == "pressed_corner", "the drawn corner")
+        #expect(probe(entered, 30, 30) == "idle", "the local corner draws nothing")
+    }
 }
 
 /// A path whose frame is SINGULAR (a group scaled to zero width) is skipped:
@@ -862,17 +863,16 @@ private func s2Click(_ model: Model, _ effect: String, _ x: Double, _ y: Double)
     #expect(s1Commands(model, [0, 0, 0, 0]) == [.moveTo(0, 0), .lineTo(60, 0)])
 }
 
-/// Delete reaches a Transformed wrapper's child only while isolated into it.
+/// Delete reaches a Transformed wrapper's child without entering it.
 /// The wrapper scales the corner path by (2,3): corner drawn at (60,90).
-@Test func theDeleteAnchorPointToolReachesAWrappedPathOnlyWhileIsolated() {
+@Test func theDeleteAnchorPointToolReachesAWrappedPath() {
     let w = TransformedElem(child: s1CornerPath, matrix: .scale(2, 3), scaleStrokes: false)
     let model = Model(document: Document(layers: [Layer(name: "L", children: [.live(.transformed(w))])],
                                          selectedLayer: 0, selection: []))
+    s2Click(model, "doc.path.delete_anchor_near", 30, 30)
+    #expect(s1Commands(model, [0, 0, 0]).count == 3, "the local corner draws nothing")
     s2Click(model, "doc.path.delete_anchor_near", 60, 90)
-    #expect(s1Commands(model, [0, 0, 0]).count == 3, "not isolated: a wrapper is one element")
-    model.layersIsolationStack = [[0, 0]]
-    s2Click(model, "doc.path.delete_anchor_near", 60, 90)
-    #expect(s1Commands(model, [0, 0, 0]).count == 2, "isolated: the drawn corner is deleted")
+    #expect(s1Commands(model, [0, 0, 0]).count == 2, "the drawn corner is deleted")
 }
 
 /// Add measures in DOCUMENT space. The segment (0,0)-(10,10) in a group scaled
@@ -919,15 +919,15 @@ private func s3Marquee(_ model: Model, _ x1: Double, _ y1: Double, _ x2: Double,
     #expect(s3Marquee(model, 10, 10, 20, 20).isEmpty, "the local body draws nothing")
 }
 
-/// The marquee reaches a Transformed wrapper's child only while isolated into
-/// it. The wrapper scales a rect (2,2,10x10) by (2,3): corner 2 drawn at (24,36).
-@Test func theMarqueeReachesAWrappedChildsCornerOnlyWhileIsolated() {
+/// The marquee reaches a Transformed wrapper's child, entered or not. The wrapper scales a rect (2,2,10x10) by (2,3): corner 2 drawn at (24,36).
+@Test func theMarqueeReachesAWrappedChildsCorner() {
     let w = TransformedElem(child: .rect(Rect(x: 2, y: 2, width: 10, height: 10)), matrix: .scale(2, 3), scaleStrokes: false)
     let model = Model(document: Document(layers: [Layer(name: "L", children: [.live(.transformed(w))])],
                                          selectedLayer: 0, selection: []))
-    #expect(s3Marquee(model, 22, 34, 26, 38).allSatisfy { $0.path != [0, 0, 0] }, "not isolated: the child is unreachable")
-    model.layersIsolationStack = [[0, 0]]
-    #expect(s3Marquee(model, 22, 34, 26, 38) == [ElementSelection.partial([0, 0, 0], [2])], "isolated: the drawn corner")
+    for entered in [[], [[0, 0]]] {
+        model.layersIsolationStack = entered
+        #expect(s3Marquee(model, 22, 34, 26, 38) == [ElementSelection.partial([0, 0, 0], [2])], "the drawn corner")
+    }
 }
 
 /// Under a SINGULAR frame (a group scaled to zero width) the marquee selects

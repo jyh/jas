@@ -319,6 +319,58 @@ mod tests {
         assert!(cmds.iter().any(|c| matches!(c, Command::StrokePath { .. })));
     }
 
+    /// A pulled and turned shape, selected whole, keeps its squares on its own
+    /// POINTS, also when the Scale tool had wrapped it before; round a group the
+    /// squares are the corners of the box. Twin of Swift
+    /// `aPulledShapesSquaresSitOnItsPoints`.
+    #[test]
+    fn a_pulled_shapes_squares_sit_on_its_points() {
+        use crate::geometry::element::{PolygonElem, Transform};
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let wrap = |child: Element, m: Transform, own: Option<Transform>, strokes: bool| {
+            let mut w = TransformedElem::new(std::rc::Rc::new(child), m, strokes);
+            w.common.transform = own;
+            Element::Live(LiveVariant::Transformed(w))
+        };
+        let centres = |e: Element| {
+            let m = model_with(vec![e], &[0]);
+            let h = HANDLE_DRAW_SIZE / 2.0;
+            fills(&drawn(m.document())).iter().map(|q| ((q.0 + h).round(), (q.1 + h).round())).collect::<Vec<_>>()
+        };
+        let triangle = Element::Polygon(PolygonElem {
+            points: vec![(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)], fill: None, stroke: None,
+            common: Default::default(), fill_gradient: None, stroke_gradient: None,
+        });
+        // Twice as wide and three times as high, a quarter turn, then moved.
+        let turned = Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 50.0, f: 7.0 };
+        let pulled = wrap(triangle.clone(), Transform::scale(2.0, 3.0), Some(turned), false);
+        assert_eq!(centres(pulled), vec![(50.0, 7.0), (50.0, 27.0), (20.0, 7.0)]);
+        let scaled = wrap(triangle.clone(), Transform::scale(2.0, 1.0), None, true);
+        assert_eq!(centres(wrap(scaled, Transform::scale(1.0, 3.0), Some(turned), false)), vec![(50.0, 7.0), (50.0, 27.0), (20.0, 7.0)]);
+        assert_eq!(centres(wrap(group(vec![triangle]), Transform::scale(2.0, 3.0), None, false)).len(), 4);
+    }
+
+    /// A shape pressed flat keeps the corners of its box, also inside a pulled
+    /// one; and a Shift press changes the entry that it met and no other. Twin
+    /// of Swift `aFlatShapeIsNotReachedAndShiftLeavesOtherEntriesAlone`.
+    #[test]
+    fn a_flat_shape_is_not_reached_and_shift_leaves_other_entries_alone() {
+        use crate::document::selection_geometry::{drawn_path, reaching_in};
+        use crate::geometry::element::Transform;
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let wrap = |child: Element, m: Transform| Element::Live(LiveVariant::Transformed(TransformedElem::new(std::rc::Rc::new(child), m, false)));
+        let flat = Transform::scale(0.0, 1.0);
+        let m = model_with(vec![
+            wrap(wrap(rect(0.0, 0.0, 10.0, 10.0), flat), Transform::scale(2.0, 2.0)),
+            wrap(group(vec![rect(0.0, 0.0, 10.0, 10.0)]), Transform::scale(2.0, 2.0)),
+            wrap(rect(0.0, 0.0, 10.0, 10.0), Transform::scale(2.0, 2.0)),
+        ], &[0, 1, 2]);
+        let doc = m.document();
+        assert_eq!(drawn_path(doc, &[0, 0]), vec![0, 0], "flat inside: one element");
+        let paths: Vec<_> = reaching_in(doc, &doc.selection, &[vec![0, 2, 0]]).into_iter().map(|es| es.path).collect();
+        assert_eq!(paths, vec![vec![0, 0], vec![0, 1], vec![0, 2, 0]]);
+    }
+
     /// A selected GROUP is one box around its contents, with no squares.
     #[test]
     fn a_selected_group_is_one_box_and_no_squares() {

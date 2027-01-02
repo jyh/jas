@@ -16,7 +16,7 @@ from document.document import (
 )
 from geometry.element import (
     ClosePath, Element, Fill, Gradient, Group, Layer, LineTo, Mask, MoveTo,
-    Path, PathCommand, Polygon, Stroke, StrokeWidthPoint, Transform,
+    LiveElement, Path, PathCommand, Polygon, Stroke, StrokeWidthPoint, Transform,
     TransformedElem, Visibility,
     clear_ids, control_point_count, control_points, move_control_points,
     remap_cp_selection_after_move, map_paintable, paintable_leaves,
@@ -1324,13 +1324,36 @@ class Controller:
             new_sel = self._toggle_selection(doc.selection, new_sel)
         self._model.set_document_unbracketed(replace(doc, selection=new_sel))
 
+    @staticmethod
+    def _reaches_in(t: TransformedElem) -> bool:
+        """Whether the tools that choose single points go through *t*: when it
+        holds a drawn shape, a text or a group, and a move can be turned back
+        through it. Mirrors Rust ``selection_geometry::reaches_in``."""
+        if (t.transform or Transform()).multiply(t.matrix).inverse() is None:
+            return False
+        if isinstance(t.child, TransformedElem):
+            return Controller._reaches_in(t.child)
+        return not isinstance(t.child, LiveElement)
+
+    def _points_reached(self, doc: Document, met: set[ElementPath]) -> Selection:
+        """The selection for a Shift marquee that met *met*: an entry of a
+        transformed element that holds one of them becomes that one's. Mirrors
+        Rust ``selection_geometry::reaching_in``."""
+        out = []
+        for es in doc.selection:
+            path, elem = es.path, doc.get_element_opt(es.path)
+            while isinstance(elem, TransformedElem) and self._reaches_in(elem):
+                path, elem = path + (0,), elem.child
+            out.append(replace(es, path=path) if path in met else es)
+        return frozenset(out)
+
     def _select_recursive(
         self,
         leaf_handler: Callable[
             [ElementPath, Element, Visibility, Transform | None],
             ElementSelection | None,
         ],
-        *, extend: bool = False,
+        *, extend: bool = False, reaching_in: bool = False,
     ) -> None:
         """Recursive selection traversal.
 
@@ -1338,6 +1361,9 @@ class Controller:
         the parent frame. When a non-container element is reached,
         *leaf_handler* is called with ``(path, element, effective_vis, frame)``
         and may return an :class:`ElementSelection` or ``None``.
+
+        With *reaching_in* it goes through a transformed element to the shape
+        it holds (``_reaches_in``), as the tools that choose points do.
         """
         doc = self._model.document
         entries: list[ElementSelection] = []
@@ -1356,6 +1382,10 @@ class Controller:
                 for i, child in enumerate(elem.children):
                     _walk(path + (i,), child, effective, child_frame)
                 return
+            if reaching_in and isinstance(elem, TransformedElem) and self._reaches_in(elem):
+                _walk(path + (0,), elem.child, effective,
+                      self._compose_frame(self._compose_frame(frame, elem.transform), elem.matrix))
+                return
             result = leaf_handler(path, elem, effective, frame)
             if result is not None:
                 entries.append(result)
@@ -1365,7 +1395,8 @@ class Controller:
 
         new_sel = frozenset(entries)
         if extend:
-            new_sel = self._toggle_selection(doc.selection, new_sel)
+            was = self._points_reached(doc, {es.path for es in entries}) if reaching_in else doc.selection
+            new_sel = self._toggle_selection(was, new_sel)
         # Selection-only: a non-undoable write (OP_LOG.md §7/§8).
         self._model.set_document_unbracketed(replace(doc, selection=new_sel))
 
@@ -1454,8 +1485,9 @@ class Controller:
                            *, extend: bool = False) -> None:
         """Direct selection marquee: select individual elements and only the
         control points that fall within the rectangle.  Groups are not
-        expanded — elements inside groups can be individually selected; a
-        TransformedElem wrapper answers by ``_selectable_unit_hits`` (row 879).
+        expanded — elements inside groups can be individually selected, and so
+        can the shape in a TransformedElem; one round a live element answers by
+        ``_selectable_unit_hits`` (row 879).
         """
         from algorithms.hit_test import element_intersects_polygon
         from geometry.live import DocResolver
@@ -1500,7 +1532,7 @@ class Controller:
                 # selected" (which is what `.all` would mean).
                 return ElementSelection.partial(path, ())
             return None
-        self._select_recursive(_leaf, extend=extend)
+        self._select_recursive(_leaf, extend=extend, reaching_in=True)
 
     def select_all(self) -> None:
         """Select every unlocked, visible TOP-LEVEL object, a group counting

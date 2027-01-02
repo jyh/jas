@@ -39,13 +39,13 @@
     {"name": "partial_wrap_locked_empty", "x": 58, "y": 4, "width": 30, "height": 18, "expect": []},
     {"name": "partial_wrap_group_hidden_member_empty", "x": 10, "y": 28, "width": 30, "height": 18, "expect": []},
     {"name": "partial_wrap_group_hidden_gap_empty", "x": 58, "y": 28, "width": 30, "height": 18, "expect": []},
-    {"name": "partial_wrap_group_hidden_visible_corners", "x": 118, "y": 28, "width": 30, "height": 18, "expect": [{"path": [0, 2], "cps": [1, 2]}]},
-    {"name": "partial_wrap_group_hidden_visible_body_only", "x": 126, "y": 33, "width": 12, "height": 6, "expect": [{"path": [0, 2], "cps": []}]},
+    {"name": "partial_wrap_group_hidden_visible_corners", "x": 118, "y": 28, "width": 30, "height": 18, "expect": [{"path": [0, 2, 0, 1], "cps": [0, 1, 2, 3]}]},
+    {"name": "partial_wrap_group_hidden_visible_body_only", "x": 126, "y": 33, "width": 12, "height": 6, "expect": [{"path": [0, 2, 0, 1], "cps": []}]},
     {"name": "partial_wrap_group_locked_member_empty", "x": 10, "y": 58, "width": 30, "height": 18, "expect": []},
-    {"name": "partial_wrap_group_locked_visible_corners", "x": 118, "y": 58, "width": 30, "height": 18, "expect": [{"path": [0, 3], "cps": [1, 2]}]},
+    {"name": "partial_wrap_group_locked_visible_corners", "x": 118, "y": 58, "width": 30, "height": 18, "expect": [{"path": [0, 3, 0, 1], "cps": [0, 1, 2, 3]}]},
     {"name": "partial_plain_group_hidden_and_locked_empty", "x": 10, "y": 88, "width": 80, "height": 18, "expect": []},
-    {"name": "partial_group_of_wrappers_body_only", "x": 154, "y": 87, "width": 10, "height": 6, "expect": [{"path": [0, 5, 0], "cps": []}]},
-    {"name": "partial_group_of_wrappers_all_corners", "x": 148, "y": 82, "width": 24, "height": 18, "expect": [{"path": [0, 5, 0], "cps": [0, 1, 2, 3]}]}
+    {"name": "partial_group_of_wrappers_body_only", "x": 154, "y": 87, "width": 10, "height": 6, "expect": [{"path": [0, 5, 0, 0, 0], "cps": []}]},
+    {"name": "partial_group_of_wrappers_all_corners", "x": 148, "y": 82, "width": 24, "height": 18, "expect": [{"path": [0, 5, 0, 0, 0], "cps": [0, 1, 2, 3]}]}
   ],
   "group_marquee_cases": [
     {"name": "group_wrap_hidden_empty", "x": 10, "y": 4, "width": 30, "height": 18, "expect": []},

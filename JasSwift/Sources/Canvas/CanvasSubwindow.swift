@@ -3365,7 +3365,7 @@ func selectionHandleRects(_ doc: Document, _ path: ElementPath, zoom: CGFloat = 
     // RESOLVED: a symbol instance measures its TARGET, so the resolver-less
     // form collapsed its four corners onto the document origin — the selection
     // BOX resolved while its handles sat in the corner of the canvas.
-    for (px0, py0) in elem.controlPointPositions(resolvedBy: resolver ?? DocResolver(doc)) {
+    for (px0, py0) in markPoints(elem, resolver ?? DocResolver(doc)) {
         var px = px0
         var py = py0
         for t in chain {

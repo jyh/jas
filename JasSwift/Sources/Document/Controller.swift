@@ -607,12 +607,12 @@ public class Controller {
     ///
     /// The handler's third argument is the element's PARENT frame: the
     /// transform mapping its parent's space to DOCUMENT space (`nil` is the
-    /// identity), composed from every ancestor. When `isolated` is given, a
-    /// Transformed wrapper that IS that entry is entered and its child is the
-    /// leaf, under the frame `W·M` (the `findElementCpNear` rule); otherwise a
-    /// wrapper is one leaf. Twin of Rust `select_recursive`.
+    /// identity), composed from every ancestor. With `reachingIn`, what a
+    /// Transformed wrapper holds is the leaf, under the frame `W·M`, where
+    /// `reachesIn` says so (the `findElementCpNear` rule); otherwise a wrapper
+    /// is one leaf. Twin of Rust `select_recursive`.
     private func selectRecursive(_ model: Model,
-                                 isolated: [Int]? = nil,
+                                 reachingIn: Bool = false,
                                  leafHandler: ([Int], Element, Visibility, Transform?) -> ElementSelection?,
                                  extend: Bool) {
         let doc = model.document
@@ -627,7 +627,7 @@ public class Controller {
             if elem.isLocked { return }
             let effective = min(ancestorVis, elem.visibility)
             if effective == .invisible { return }
-            if case .live(.transformed(let t)) = elem, let iso = isolated, iso == path {
+            if case .live(.transformed(let t)) = elem, reachingIn, reachesIn(t) {
                 check(path + [0], t.child, effective, compose(frame, elem.childFrameTransform))
                 return
             }
@@ -648,7 +648,7 @@ public class Controller {
         for (li, layer) in doc.layers.enumerated() {
             check([li], .layer(layer), .preview, nil)
         }
-        let finalSel = extend ? toggleSelection(doc.selection, selection) : selection
+        let finalSel = extend ? toggleSelection(reachingIn ? pointsReached(doc, doc.selection, met: selection.map(\.path)) : doc.selection, selection) : selection
         // Selection-only: a non-undoable write (OP_LOG.md §7/§8).
         model.setDocumentUnbracketed(doc.replacing(selection: finalSel), intent: .selection)
     }
@@ -736,8 +736,8 @@ public class Controller {
             guard let poly = polygonInParentSpace(corners, p) else { return false }
             return elementIntersectsPolygonWith(elem, poly, resolver)
         }
-        selectRecursive(model, isolated: model.layersIsolationStack.last, leafHandler: { [self] path, elem, vis, parent in
-            // A non-isolated TransformedElem wrapper follows the same
+        selectRecursive(model, reachingIn: true, leafHandler: { [self] path, elem, vis, parent in
+            // A wrapper that is one leaf (not `reachesIn`) follows the same
             // selectableUnitHits rule as selectFlat (row 879): if no free,
             // visible leaf inside intersects the marquee, neither its body nor
             // its raw bounding-box corners may be selected.

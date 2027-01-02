@@ -1937,9 +1937,9 @@ private func resolveStrokeField(
 /// locked Path at any depth). Returns `(element path, command index)`. Twin
 /// of Rust `find_path_anchor_near`.
 private func findPathAnchorNear(
-    _ doc: Document, isolated: [Int]?, x: Double, y: Double, radius: Double
+    _ doc: Document, x: Double, y: Double, radius: Double
 ) -> (ElementPath, Int)? {
-    findInEditablePaths(doc, isolated: isolated) { path, pe, frame in
+    findInEditablePaths(doc) { path, pe, frame in
         anchorIndexNear(pe.d, frame: frame, x: x, y: y, radius: radius).map { (path, $0) }
     }
 }
@@ -2097,7 +2097,7 @@ private func pathDeleteAnchorNear(
     model: Model, x: Double, y: Double, radius: Double
 ) {
     guard let (path, anchorIdx) = findPathAnchorNear(
-        model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
+        model.document, x: x, y: y, radius: radius
     ) else { return }
     guard case .path(let pe) = model.document.getElement(path) else { return }
     // Undoable edit: editDocument self-brackets one undo step (joins the
@@ -2142,7 +2142,7 @@ private func pathInsertAnchorOnSegmentNear(
     }
     // Every editable Path at any depth; the visitor never stops the walk, so
     // the globally closest segment wins.
-    let _: Bool? = findInEditablePaths(model.document, isolated: model.layersIsolationStack.last) { path, pe, frame in
+    let _: Bool? = findInEditablePaths(model.document) { path, pe, frame in
         tryPath(frame.map { mapPathCommands(pe.d, $0) } ?? pe.d, at: path)
         return nil
     }
@@ -2413,14 +2413,13 @@ func decodePath(_ v: Any?) -> ElementPath? {
 ///
 /// The walk is the Partial Selection probe's (`findElementCpNear`): any group
 /// depth, anything locked or hidden skipped (a hidden ancestor hides it too:
-/// INVISIBLE, 2026-10-17), and a Transformed wrapper entered only when
-/// it IS `isolated` (the innermost isolation entry), under the frame `W·M` it
-/// gives its child. The order stays FORWARD (the first hit is the bottom-most
+/// INVISIBLE, 2026-10-17), and a Transformed wrapper gone through
+/// (`reachesIn`) under the frame `W·M` it gives its child. The order stays FORWARD (the first hit is the bottom-most
 /// path), as these tools have always done; a path whose frame is SINGULAR is
 /// skipped, because a point drawn on a collapsed path cannot be mapped back.
 /// Twin of Rust `find_in_editable_paths`.
 private func findInEditablePaths<R>(
-    _ doc: Document, isolated: [Int]?,
+    _ doc: Document,
     _ visit: (ElementPath, Path, Transform?) -> R?
 ) -> R? {
     func compose(_ outer: Transform?, _ inner: Transform?) -> Transform? {
@@ -2434,7 +2433,7 @@ private func findInEditablePaths<R>(
         // hit, and returning here hides its whole subtree, as in
         // `findElementCpNear`.
         if elem.visibility == .invisible { return nil }
-        if case .live(.transformed(let t)) = elem, isolated == path {
+        if case .live(.transformed(let t)) = elem, reachesIn(t) {
             return walk(t.child, path + [0], compose(frame, elem.childFrameTransform))
         }
         if let members = elem.members {
@@ -2468,9 +2467,9 @@ private func drawnPoint(_ frame: Transform?, _ p: (Double, Double)) -> (Double, 
 /// `findInEditablePaths`): (element path, anchor index, "in"|"out", where the
 /// handle and its anchor are drawn).
 private func findPathHandleNear(
-    _ doc: Document, isolated: [Int]?, x: Double, y: Double, radius: Double
+    _ doc: Document, x: Double, y: Double, radius: Double
 ) -> (ElementPath, Int, String, handle: (Double, Double), anchor: (Double, Double))? {
-    findInEditablePaths(doc, isolated: isolated) { path, pe, frame in
+    findInEditablePaths(doc) { path, pe, frame in
         let anchors = Element.path(pe).controlPointPositions
         for ai in anchors.indices {
             let (hIn, hOut) = pathHandlePositions(pe.d, anchorIdx: ai)
@@ -2490,9 +2489,9 @@ private func findPathHandleNear(
 /// anchor where it is DRAWN (see `findInEditablePaths`). Returns (element
 /// path, anchor index within controlPointPositions, where it is drawn).
 private func findPathAnchorByCp(
-    _ doc: Document, isolated: [Int]?, x: Double, y: Double, radius: Double
+    _ doc: Document, x: Double, y: Double, radius: Double
 ) -> (ElementPath, Int, (Double, Double))? {
-    findInEditablePaths(doc, isolated: isolated) { path, pe, frame in
+    findInEditablePaths(doc) { path, pe, frame in
         for (i, a) in Element.path(pe).controlPointPositions.enumerated() {
             let d = drawnPoint(frame, a)
             if hypot(x - d.0, y - d.1) < radius { return (path, i, d) }
@@ -2520,7 +2519,7 @@ private func pathProbeAnchorHit(
     x: Double, y: Double, radius: Double
 ) {
     if let (path, anchorIdx, handleType, handle, anchor) = findPathHandleNear(
-        model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
+        model.document, x: x, y: y, radius: radius
     ) {
         store.setTool("anchor_point", "mode", "pressed_handle")
         store.setTool("anchor_point", "handle_type", handleType)
@@ -2530,7 +2529,7 @@ private func pathProbeAnchorHit(
         return
     }
     if let (path, anchorIdx, anchor) = findPathAnchorByCp(
-        model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
+        model.document, x: x, y: y, radius: radius
     ) {
         guard case .path(let pe) = model.document.getElement(path) else { return }
         let mode = isSmoothPoint(pe.d, anchorIdx: anchorIdx)
@@ -2608,10 +2607,12 @@ private func pathProbePartialHit(
 ) {
     // 1. Handle hit on a selected Path.
     for es in model.document.selection {
-        guard case .path(let pe) = model.document.getElement(es.path) else { continue }
+        // A selected transformed element stands for the path it holds.
+        let path = drawnPath(model.document, es.path)
+        guard case .path(let pe) = model.document.getElement(path) else { continue }
         // A handle is compared where it is DRAWN, through the path's full
         // frame; `Controller.movePathHandle` maps the drag back through it.
-        let frame = accumulatedTransform(model.document, es.path, includeOwn: true)
+        let frame = accumulatedTransform(model.document, path, includeOwn: true)
         func drawn(_ h: (Double, Double)?) -> (Double, Double)? {
             guard let h = h else { return nil }
             return frame.map { $0.applyPoint(h.0, h.1) } ?? h
@@ -2630,7 +2631,7 @@ private func pathProbePartialHit(
                 store.setTool("partial_selection", "mode", "handle")
                 store.setTool("partial_selection", "handle_anchor_idx", ai)
                 store.setTool("partial_selection", "handle_type", "in")
-                store.setTool("partial_selection", "handle_path", encodePath(es.path))
+                store.setTool("partial_selection", "handle_path", encodePath(path))
                 return
             }
             if matches(hOut) {
@@ -2639,14 +2640,14 @@ private func pathProbePartialHit(
                 store.setTool("partial_selection", "mode", "handle")
                 store.setTool("partial_selection", "handle_anchor_idx", ai)
                 store.setTool("partial_selection", "handle_type", "out")
-                store.setTool("partial_selection", "handle_path", encodePath(es.path))
+                store.setTool("partial_selection", "handle_path", encodePath(path))
                 return
             }
         }
     }
     // 2. Control-point hit on any unlocked element (recurses into groups).
     if let (path, cpIdx) = findElementCpNear(
-        model.document, isolated: model.layersIsolationStack.last, x: x, y: y, radius: radius
+        model.document, x: x, y: y, radius: radius
     ) {
         // In an element selected WHOLE no point is chosen: a press on one takes
         // that one alone, so that a drag moves the corner and not the shape.
@@ -2661,7 +2662,7 @@ private func pathProbePartialHit(
             // drops an empty transaction compares the selection too. Twin of
             // Rust `path_probe_partial_hit`.
             if shift {
-                var sel = Array(model.document.selection)
+                var sel = Array(pointsReached(model.document, model.document.selection, met: [path]))
                 if let pos = sel.firstIndex(where: { $0.path == path }) {
                     let elem = model.document.getElement(path)
                     let total = elem.controlPointCount
@@ -2689,7 +2690,7 @@ private func pathProbePartialHit(
 /// Recurse through layer / group children looking for a control-point
 /// hit on an unlocked, visible element.
 private func findElementCpNear(
-    _ doc: Document, isolated: [Int]? = nil, x: Double, y: Double, radius: Double
+    _ doc: Document, x: Double, y: Double, radius: Double
 ) -> (ElementPath, Int)? {
     let cpResolver = IdIndexResolver(index: rebuildIdIndex(doc))
     // `frame` maps the element's PARENT space to DOCUMENT space (`nil` is the
@@ -2701,12 +2702,12 @@ private func findElementCpNear(
         guard let i = inner else { return o }
         return o.multiply(i)
     }
-    // `isolated` is the innermost isolation entry. A Transformed wrapper is
-    // ONE element unless it IS that entry; then the probe reaches its child
-    // under the frame `W·M` (route 4 slice 3b). Twin of Rust `cp_recursive`.
+    // A Transformed wrapper round a drawn shape has no points of its own: the
+    // probe goes through it (`reachesIn`) to the shape, under the frame `W·M`
+    // it gives its child. Twin of Rust `cp_recursive`.
     func recurse(_ elem: Element, _ path: ElementPath, _ frame: Transform?) -> (ElementPath, Int)? {
         if elem.visibility == .invisible { return nil }
-        if case .live(.transformed(let t)) = elem, isolated == path {
+        if case .live(.transformed(let t)) = elem, reachesIn(t) {
             if t.child.isLocked { return nil }
             return recurse(t.child, path + [0], compose(frame, elem.childFrameTransform))
         }
@@ -2766,12 +2767,14 @@ private func paintbrushEditStart(
     let withinSq = within * within
     var best: (path: ElementPath, entryIdx: Int, dsq: Double)? = nil
     for es in model.document.selection {
-        guard case .path(let pe) = model.document.getElement(es.path),
+        // A selected transformed element stands for the path it holds.
+        let path = drawnPath(model.document, es.path)
+        guard case .path(let pe) = model.document.getElement(path),
               !pe.locked, pe.d.count >= 2 else { continue }
         // Compared where the path is DRAWN (transform-correct path verbs
         // S4b): each flat point through the path's full frame; a singular
         // frame is skipped. Twin of Rust `path_paintbrush_edit_start`.
-        let frame = accumulatedTransform(model.document, es.path, includeOwn: true)
+        let frame = accumulatedTransform(model.document, path, includeOwn: true)
         if let f = frame, f.inverse() == nil { continue }
         let pieces = flatPieces(pe.d) { p in frame.map { $0.applyPoint(p.0, p.1) } ?? p }
         // Counted over all the path's pieces.
@@ -2780,7 +2783,7 @@ private func paintbrushEditStart(
             let dsq = dx * dx + dy * dy
             if dsq > withinSq { continue }
             if let b = best, b.dsq <= dsq { continue }
-            best = (path: es.path, entryIdx: i, dsq: dsq)
+            best = (path: path, entryIdx: i, dsq: dsq)
         }
     }
     if let b = best {
@@ -2869,7 +2872,8 @@ private func pathSmoothAtCursor(
     var newDoc = model.document
     var changed = false
     for es in model.document.selection {
-        let path = es.path
+        // A selected transformed element stands for what it holds.
+        let path = drawnPath(model.document, es.path)
         guard case .path(let pe) = model.document.getElement(path),
               !pe.locked else { continue }
         // Hit and fit where the path is DRAWN (transform-correct path verbs
