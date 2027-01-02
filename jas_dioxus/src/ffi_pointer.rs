@@ -2448,6 +2448,7 @@ mod tests {
     /// TYPING.md, *A new text*: in the font, style and size of the Character panel.
     #[test]
     fn a_new_text_has_the_font_of_the_character_panel() {
+        let _counters = crate::ffi_instr::test_lock::lock();
         use crate::geometry::element::Element;
         use crate::interpreter::character_host::CHARACTER_PANEL;
         let e = jas_engine_new();
