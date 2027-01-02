@@ -688,7 +688,7 @@ falls back knowingly instead of showing a raw template.
 | `length_input` | Unit-aware length entry (pt / px / mm / cm / in / pc) | `unit`, `min`, `max`, `precision`, `placeholder`, `nullable`, `options`, `bind`, `bind.automatic`. See `UNIT_INPUTS.md`. |
 | `color_swatch` | Color display square. With a `click` in its `behavior` it is a button; see "A swatch that is pressed" below | `bind.color`, `bind.disabled`, `bind.selected_in`, `hollow`: bool |
 | `gradient_tile` | Gradient preview tile (applies on click) | `bind.gradient`, `size`: `small`/`medium`/`large` |
-| `gradient_slider` | 1-D color-stops editor (drag stops, add on bar-click, drag-off to delete, double-click opens color picker) | `bind.stops`, `bind.selected_stop_index`, `bind.selected_midpoint_index` |
+| `gradient_slider` | 1-D color-stops editor (drag stops, add on bar-click, drag-off to delete, double-click opens color picker) | `bind.stops`, `bind.selected_stop_index`, `bind.selected_midpoint_index`, `bind.pale`: the stops are a proposal, drawn at half opacity |
 | `slider` | Range slider | `min`, `max`, `step`, `bind` |
 | `select` | Dropdown | `options`, `bind` |
 | `canvas` | Freeform rendering surface | — |
@@ -726,6 +726,10 @@ committed as if its `value` were typed. `bind.automatic`, an expression, is for
 a `combo_box` or `length_input`: while it counts as true the field shows its
 text in parentheses, and the parentheses are taken off again when it is
 committed (`specification/WIDGET_EVENTS.md`).
+
+`wrap: true` on a `combo_box` with both `min` and `max` makes a number beyond a
+limit come in again from the other one instead of stopping there, as an angle
+does (`specification/WIDGET_EVENTS.md`, *A number that goes round*).
 
 `options` is either an expression (computed options, whose values are the
 strings it yields) or a literal list. Each item of a literal list is exactly

@@ -5451,6 +5451,19 @@
           1,
           1,
           1,
+          0
+        ],
+        "id": "grad_stroke_within_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
           1
         ],
         "id": "grad_stroke_along_button",
@@ -5564,6 +5577,16 @@
         ],
         "id": "grad_dither_checkbox",
         "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          5,
+          1
+        ],
+        "id": "grad_slider",
+        "key": "bind.pale",
         "type": "null",
         "value": ""
       },
@@ -5845,6 +5868,19 @@
           1,
           1,
           1,
+          0
+        ],
+        "id": "grad_stroke_within_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
           1
         ],
         "id": "grad_stroke_along_button",
@@ -5958,6 +5994,16 @@
         ],
         "id": "grad_dither_checkbox",
         "key": "bind.disabled",
+        "type": "null",
+        "value": ""
+      },
+      {
+        "path": [
+          5,
+          1
+        ],
+        "id": "grad_slider",
+        "key": "bind.pale",
         "type": "null",
         "value": ""
       },

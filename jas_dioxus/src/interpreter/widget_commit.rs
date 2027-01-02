@@ -68,6 +68,17 @@ pub fn snap_to_step(v: f64, min: Option<f64>, step: Option<f64>) -> f64 {
     }
 }
 
+/// What a field with `wrap: true` makes of `v` (WIDGET_EVENTS.md, *A number that
+/// goes round*): a number beyond a limit comes in again from the other one, by
+/// whole turns of `max` − `min`. Within the limits, both included, it stays.
+pub fn wrap_to_declared(v: f64, min: Option<f64>, max: Option<f64>) -> f64 {
+    let (Some(lo), Some(hi)) = (min, max) else { return clamp_to_declared(v, min, max) };
+    let turn = hi - lo;
+    if turn <= 0.0 { return clamp_to_declared(v, min, max); }
+    let turns = if v > hi { -((v - hi) / turn).ceil() } else if v < lo { ((lo - v) / turn).ceil() } else { 0.0 };
+    clamp_to_declared(v + turns * turn, min, max)
+}
+
 /// Clamp a widget commit to the bounds its YAML DECLARES, leaving an
 /// undeclared bound alone (Tracking is signed and declares neither).
 ///
@@ -365,6 +376,7 @@ pub fn parse_commit_with_ctx(
                 return None;
             }
             Some(match parse_numeric_string(text) {
+                Some(v) if widget.get("wrap") == Some(&Value::Bool(true)) => json!(wrap_to_declared(v, lo, hi)),
                 Some(v) => json!(clamp_to_declared(v, lo, hi)),
                 None => json!(text),
             })

@@ -7032,6 +7032,9 @@ fn toggle_bind(el: &serde_json::Value) -> &str {
         .unwrap_or("")
 }
 
+/// A dash across the middle of the empty box, in its own colour.
+const MIXED_DASH: &str = "background:linear-gradient(currentColor,currentColor) center/45% 2px no-repeat;";
+
 fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
@@ -7041,11 +7044,10 @@ fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     let style = build_style(el, ctx);
 
     let bind_expr = toggle_bind(el);
-    let checked = if !bind_expr.is_empty() {
-        expr::eval(bind_expr, ctx).to_bool()
-    } else {
-        false
-    };
+    let bound = (!bind_expr.is_empty()).then(|| expr::eval(bind_expr, ctx));
+    let checked = bound.as_ref().is_some_and(|v| v.to_bool());
+    // Null is neither on nor off: what the box tells of differs (WIDGET_EVENTS.md).
+    let mixed = matches!(bound, Some(Value::Null));
 
     let disabled = if let Some(dis_expr) = el.get("bind").and_then(|b| b.get("disabled")).and_then(|v| v.as_str()) {
         expr::eval(dis_expr, ctx).to_bool()
@@ -7196,16 +7198,20 @@ fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
         }
     } else {
         let check_icon = if checked { "\u{2611}" } else { "\u{2610}" };
+        // A fragment absent from the new style is RESTORED (row 120), so the
+        // other branch states its value.
+        let dash = if mixed { MIXED_DASH } else { "background:none;" };
+        let aria = if mixed { "mixed".to_string() } else { checked.to_string() };
         rsx! {
             div {
                 id: "{id}",
                 title: "{summary}",
                 role: "checkbox",
-                "aria-checked": "{checked}",
+                "aria-checked": "{aria}",
                 "aria-label": ax_name.clone(),
                 style: "display:flex;align-items:center;gap:4px;font-size:11px;color:var(--jas-text,#ccc);cursor:pointer;user-select:none;{dim}{style}",
                 onclick: onclick,
-                span { style: "font-size:14px;", "{check_icon}" }
+                span { style: "font-size:14px;{dash}", "{check_icon}" }
                 "{label_text}"
             }
         }
@@ -8179,6 +8185,11 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
         .map(|e| match expr::eval(e, ctx) { Value::Number(n) => n as i64, _ => -1 })
         .unwrap_or(-1);
 
+    // No element has this gradient yet (WIDGET_EVENTS.md, `gradient_slider`).
+    let pale = el.get("bind").and_then(|b| b.get("pale")).and_then(|v| v.as_str())
+        .is_some_and(|e| expr::eval(e, ctx).to_bool());
+    let opacity = if pale { "0.5" } else { "1" };
+
     // Build a linear preview of the stops for the bar background.
     let bar_bg = if stops_arr.len() >= 2 {
         let preview = serde_json::json!({
@@ -8329,7 +8340,7 @@ fn render_gradient_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx)
             "data-bind-selected-stop-index": "{sel_stop_bind}",
             "data-bind-selected-midpoint-index": "{sel_mid_bind}",
             tabindex: "0",
-            style: "position:relative;width:100%;height:44px;box-sizing:border-box;outline:none;",
+            style: "position:relative;width:100%;height:44px;box-sizing:border-box;outline:none;opacity:{opacity};",
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
             onpointermove: on_move,
             onpointerup: on_up,
@@ -22055,6 +22066,7 @@ mod unknown_effect_tests {
         {
             let ds = dialog.as_mut().expect("workspace_save_as opened");
             assert_eq!(ds.id, "workspace_save_as");
+            assert_eq!(ds.get_value("name"), json!(""), "no saved layout is in use");
             ds.set_value("name", json!("Pale"));
         }
 
@@ -22066,6 +22078,10 @@ mod unknown_effect_tests {
         assert!(dialog.is_none(), "workspace_save_as closes after Save");
         assert!(st.app_config.saved_layouts.iter().any(|n| n == "Pale"), "saved_layouts={:?}", st.app_config.saved_layouts);
         assert_eq!(st.app_config.active_layout, "Pale");
+        // Opened again it proposes the name of the layout in use.
+        let deferred = dispatch_action("save_workspace_as", &serde_json::Map::new(), &mut st);
+        apply_deferred_dialog_effects_to(&deferred, &st, &mut dialog);
+        assert_eq!(dialog.take().expect("opened again").get_value("name"), json!("Pale"));
         let entries = crate::interpreter::menu_state::workspace_entries(
             &st.app_config.saved_layouts,
             &st.app_config.active_layout,

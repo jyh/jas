@@ -10938,6 +10938,7 @@
         "symbol_usage": {},
         "redefinable_symbols": [],
         "selected_instances": 0,
+        "selection_holds_compound_shape": false,
         "selection_has_stroke_to_outline": false,
         "document_setup": {},
         "print_preferences": {},
@@ -11090,6 +11091,10 @@
         "redefinable_symbols": {
           "type": "list",
           "description": "The ids of the masters that Redefine Symbol can give the selected canvas element to, in the order of the document: every master that the element shows neither whole nor in part, directly or through other instances. Empty unless exactly one element, wholly selected and no layer, is the canvas selection.\n"
+        },
+        "selection_holds_compound_shape": {
+          "type": "bool",
+          "description": "Whether Release or Expand Compound Shape would take one apart: a compound shape is selected, or stands in a selected group or layer, and neither it nor what it stands in is locked.\n"
         },
         "selection_has_stroke_to_outline": {
           "type": "bool",
@@ -13798,7 +13803,7 @@
       "id": "boolean_panel_content",
       "type": "panel",
       "summary": "Boolean",
-      "description": "The Boolean panel performs boolean operations on the geometry of the current selection. Nine destructive operations and four compound- shape variants let the user combine overlapping paths into unified shapes or live (non-destructive) compound shapes.\nLayout (top to bottom):\nRow 1 \u2014 \"Shape Modes:\" label. Row 2 \u2014 four icon buttons (UNION, SUBTRACT_FRONT, INTERSECTION,\n  EXCLUDE) on the left half; an \"Expand\" button on the right half\n  that flattens the selected compound shape(s) to static polygons.\nRow 3 \u2014 five icon buttons (DIVIDE, TRIM, MERGE, CROP,\n  SUBTRACT_BACK). A sixth slot is reserved for OUTLINE, which is\n  deferred until the planar-graph / DCEL primitive ships.\n\nAlt/Option-clicking UNION, SUBTRACT_FRONT, INTERSECTION, or EXCLUDE creates a live compound shape that re-evaluates when its operands are edited. A plain click applies the boolean destructively.\nEnable / disable rules: - Every operation button requires at least 2 selected elements. - The Expand button and Release / Expand Compound Shape menu items\n  require the selection to contain at least one compound shape.\n- Repeat Boolean Operation enables only when last_operation is not\n  null and the current selection satisfies that op's gate.\n\nSee `transcripts/BOOLEAN.md` for the complete spec, operand and paint rules, Boolean Options dialog, and cross-language parity expectations.\n",
+      "description": "The Boolean panel performs boolean operations on the geometry of the current selection. Nine destructive operations and four compound- shape variants let the user combine overlapping paths into unified shapes or live (non-destructive) compound shapes.\nLayout (top to bottom):\nRow 1 \u2014 \"Shape Modes:\" label. Row 2 \u2014 four icon buttons (UNION, SUBTRACT_FRONT, INTERSECTION,\n  EXCLUDE) on the left half; an \"Expand\" button on the right half\n  that flattens the selected compound shape(s) to static polygons.\nRow 3 \u2014 five icon buttons (DIVIDE, TRIM, MERGE, CROP,\n  SUBTRACT_BACK). A sixth slot is reserved for OUTLINE, which is\n  deferred until the planar-graph / DCEL primitive ships.\n\nAlt/Option-clicking UNION, SUBTRACT_FRONT, INTERSECTION, or EXCLUDE creates a live compound shape that re-evaluates when its operands are edited. A plain click applies the boolean destructively.\nEnable / disable rules: - Every operation button requires at least 2 selected elements. - The Expand button requires a selected compound shape. - The Release and Expand Compound Shape menu items reach through groups:\n  they require a compound shape, not locked, in the selection or in a\n  selected group.\n- Repeat Boolean Operation enables only when last_operation is not\n  null and the current selection satisfies that op's gate.\n\nSee `transcripts/BOOLEAN.md` for the complete spec, operand and paint rules, Boolean Options dialog, and cross-language parity expectations.\n",
       "state": {
         "last_operation": {
           "type": "enum",
@@ -13829,7 +13834,8 @@
       "menu": [
         {
           "label": "Repeat Boolean Operation",
-          "action": "repeat_boolean_operation"
+          "action": "repeat_boolean_operation",
+          "enabled_when": "state.last_boolean_op != null and active_document.selection_count >= 2"
         },
         {
           "label": "Boolean Options\u2026",
@@ -13838,15 +13844,18 @@
         "separator",
         {
           "label": "Make Compound Shape",
-          "action": "make_compound_shape"
+          "action": "make_compound_shape",
+          "enabled_when": "active_document.selection_count >= 2"
         },
         {
           "label": "Release Compound Shape",
-          "action": "release_compound_shape"
+          "action": "release_compound_shape",
+          "enabled_when": "active_document.selection_holds_compound_shape"
         },
         {
           "label": "Expand Compound Shape",
-          "action": "expand_compound_shape"
+          "action": "expand_compound_shape",
+          "enabled_when": "active_document.selection_holds_compound_shape"
         },
         "separator",
         {
@@ -17913,7 +17922,7 @@
             "lines"
           ],
           "default": "classic",
-          "description": "Working interpolation/topology method. classic / smooth apply to linear/radial; points / lines apply to freeform. Smooth and freeform topologies are pending_renderer.\n"
+          "description": "Working interpolation/topology method. classic / smooth apply to linear/radial; points / lines apply to freeform, which the panel does not offer, so its list has the first two. Smooth and freeform topologies are pending_renderer.\n"
         },
         "dither": {
           "type": "bool",
@@ -17976,7 +17985,12 @@
         "preview_state": {
           "type": "bool",
           "default": false,
-          "description": "True when the active attribute (fill or stroke per state.fill_on_top) is solid or none and the panel is showing a seeded default gradient. Cleared on first edit (which promotes the attribute to a gradient \u2014 see Phase 5 fill-type coupling).\n"
+          "description": "True when the active attribute (fill or stroke per state.fill_on_top) is solid or none and the panel is showing a seeded default gradient. Cleared on first edit (which promotes the attribute to a gradient \u2014 see Phase 5 fill-type coupling). While it is true the slider is drawn pale.\n"
+        },
+        "stops_differ": {
+          "type": "bool",
+          "default": false,
+          "description": "True when the selected elements do not all have the same stops: the slider then shows those of the first.\n"
         }
       },
       "menu": [
@@ -18462,8 +18476,21 @@
                             "summary": "Within stroke",
                             "icon": "gradient_within_stroke",
                             "bind": {
-                              "checked": "panel.stroke_sub_mode == 'within'"
-                            }
+                              "checked": "panel.stroke_sub_mode == 'within'",
+                              "disabled": "state.fill_on_top or active_document.selection_is_only_text"
+                            },
+                            "behavior": [
+                              {
+                                "event": "click",
+                                "effects": [
+                                  {
+                                    "set": {
+                                      "gradient_stroke_sub_mode": "\"within\""
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
                           },
                           {
                             "id": "grad_stroke_along_button",
@@ -18508,6 +18535,7 @@
                         },
                         "min": -180,
                         "max": 180,
+                        "wrap": true,
                         "options": [
                           -135,
                           -90,
@@ -18607,14 +18635,6 @@
                           {
                             "value": "smooth",
                             "label": "Smooth"
-                          },
-                          {
-                            "value": "points",
-                            "label": "Points (freeform)"
-                          },
-                          {
-                            "value": "lines",
-                            "label": "Lines (freeform)"
                           }
                         ],
                         "behavior": [
@@ -18696,7 +18716,8 @@
                 "bind": {
                   "stops": "panel.stops",
                   "selected_stop_index": "panel.selected_stop_index",
-                  "selected_midpoint_index": "panel.selected_midpoint_index"
+                  "selected_midpoint_index": "panel.selected_midpoint_index",
+                  "pale": "panel.preview_state"
                 },
                 "behavior": [
                   {
@@ -18728,12 +18749,12 @@
                 "summary": "Delete selected stop",
                 "icon": "trash",
                 "bind": {
-                  "disabled": "panel.selected_stop_index < 0 or panel.stops.length <= 2"
+                  "disabled": "panel.selected_stop_index < 0 or panel.stops.length <= 2 or panel.stops_differ"
                 },
                 "behavior": [
                   {
                     "event": "click",
-                    "description": "Deletes the selected stop by the slider law's delete_stop (GRADIENT.md TRASH_BUTTON, The slider law (precisely)): the stop is removed without sorting, and the selection moves to the stop on its left, or to stop 0 when the first stop was deleted. Disabled when no stop is selected (a selected midpoint sets the stop index to -1) or when only two stops remain, the minimum. gradient_stop_delete edits the selected stop of the selection's gradient, as the two stop combos do; the value it carries is not read.",
+                    "description": "Deletes the selected stop by the slider law's delete_stop (GRADIENT.md TRASH_BUTTON, The slider law (precisely)): the stop is removed without sorting, and the selection moves to the stop on its left, or to stop 0 when the first stop was deleted. Disabled when no stop is selected (a selected midpoint sets the stop index to -1), when only two stops remain, the minimum, and when the selected elements have different stops, for then the one shown is the first element's alone. gradient_stop_delete edits the selected stop of the selection's gradient, as the two stop combos do; the value it carries is not read.",
                     "effects": [
                       {
                         "set": {
@@ -20361,7 +20382,7 @@
           "enabled_when": "selection_has_mask"
         },
         {
-          "label": "Unlink Opacity Mask",
+          "label": "{{if selection_has_mask and not selection_mask_linked then 'Link Opacity Mask' else 'Unlink Opacity Mask'}}",
           "action": "unlink_opacity_mask",
           "enabled_when": "selection_has_mask"
         },
@@ -43151,7 +43172,7 @@
                           },
                           {
                             "type": "text",
-                            "content": "",
+                            "content": "%",
                             "style": {
                               "font_size": 10
                             }
@@ -43193,7 +43214,7 @@
                             "type": "slider",
                             "summary": "Hue",
                             "min": 0,
-                            "max": 360,
+                            "max": 359,
                             "step": 1,
                             "style": {
                               "flex": 1
@@ -43208,7 +43229,7 @@
                             "type": "number_input",
                             "summary": "Hue",
                             "min": 0,
-                            "max": 360,
+                            "max": 359,
                             "style": {
                               "width": 56
                             },
@@ -43219,7 +43240,7 @@
                           },
                           {
                             "type": "text",
-                            "content": "",
+                            "content": "\u00b0",
                             "style": {
                               "font_size": 10
                             }
@@ -43274,7 +43295,7 @@
                           },
                           {
                             "type": "text",
-                            "content": "",
+                            "content": "%",
                             "style": {
                               "font_size": 10
                             }
@@ -43329,7 +43350,7 @@
                           },
                           {
                             "type": "text",
-                            "content": "",
+                            "content": "%",
                             "style": {
                               "font_size": 10
                             }
@@ -43575,7 +43596,7 @@
                           },
                           {
                             "type": "text",
-                            "content": "",
+                            "content": "%",
                             "style": {
                               "font_size": 10
                             }
@@ -43630,7 +43651,7 @@
                           },
                           {
                             "type": "text",
-                            "content": "",
+                            "content": "%",
                             "style": {
                               "font_size": 10
                             }
@@ -43685,7 +43706,7 @@
                           },
                           {
                             "type": "text",
-                            "content": "",
+                            "content": "%",
                             "style": {
                               "font_size": 10
                             }
@@ -43740,7 +43761,7 @@
                           },
                           {
                             "type": "text",
-                            "content": "",
+                            "content": "%",
                             "style": {
                               "font_size": 10
                             }
@@ -44806,7 +44827,7 @@
     },
     "workspace_save_as": {
       "summary": "Save Workspace As",
-      "description": "Text input dialog for naming a workspace layout. The Save button is disabled when the trimmed name is empty or matches the reserved name \"Workspace\" (in any case). A reserved-name warning appears for \"Workspace\" (trimmed, case-insensitive). When the trimmed name matches an existing saved workspace in `workspace.saved_layouts` (the Workspace submenu's saved entries), an overwrite warning appears and the primary button reads \"Overwrite\".\n",
+      "description": "Text input dialog for naming a workspace layout. It opens with the name of the layout in use, selected, and empty when that has none. The Save button is disabled when the trimmed name is empty or matches the reserved name \"Workspace\" (in any case). A reserved-name warning appears for \"Workspace\" (trimmed, case-insensitive). When the trimmed name matches an existing saved workspace in `workspace.saved_layouts` (the Workspace submenu's saved entries), an overwrite warning appears and the primary button reads \"Overwrite\".\n",
       "modal": true,
       "state": {
         "name": {
@@ -44814,6 +44835,9 @@
           "default": "",
           "description": "User-entered workspace name"
         }
+      },
+      "init": {
+        "name": "if workspace.active_layout_name == null then '' else workspace.active_layout_name"
       },
       "content": {
         "type": "container",
@@ -44832,6 +44856,7 @@
             "summary": "Workspace name",
             "type": "text_input",
             "placeholder": "My Layout",
+            "autofocus": true,
             "bind": {
               "value": "dialog.name"
             }

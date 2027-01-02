@@ -449,6 +449,8 @@ public func buildActiveDocumentView(
             if case .live(.compoundShape) = m.document.tryGetElement($0.path) { return true }
             return false
         },
+        // Release and Expand Compound Shape of the menu: they reach through groups.
+        "selection_holds_compound_shape": !Controller.selectedCompounds(m.document).isEmpty,
         // The Brushes panel's two gates (W2b-18; BRUSHES.md § Bottom toolbar):
         // a selected element is a brushed stroke when it is a path carrying a
         // non-empty stroke_brush. Only the selected elements are read. Mirrors

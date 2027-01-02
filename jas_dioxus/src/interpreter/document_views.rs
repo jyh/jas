@@ -997,6 +997,8 @@ pub fn active_document_view(
         "has_selection": !canvas_selection.is_empty(),
         "selection_count": canvas_selection.len(),
         "selection_has_compound_shape": selection_has_compound_shape,
+        "selection_holds_compound_shape":
+            crate::interpreter::boolean_host::selection_holds_compound_shape(model.document()),
         "element_selection": element_selection,
         "artboards": artboards_json,
         "artboard_options": {

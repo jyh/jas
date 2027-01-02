@@ -1354,6 +1354,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1387,6 +1388,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1431,6 +1433,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1443,7 +1446,7 @@
       "expected": {
         "panel": {
           "active_library_id": "neutrals",
-          "angle": 180.0,
+          "angle": 140.0,
           "aspect_ratio": 100,
           "dither": false,
           "method": "classic",
@@ -1464,6 +1467,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1473,13 +1477,13 @@
           "bind_written": true,
           "outcome": "committed",
           "reason": null,
-          "value": 180.0
+          "value": 140.0
         },
         "state_changed": {
-          "gradient_angle": 180
+          "gradient_angle": 140
         }
       },
-      "name": "gradient_angle_clamped",
+      "name": "gradient_angle_goes_round",
       "panel": "gradient_panel_content",
       "widget": "grad_angle_combo"
     },
@@ -1508,6 +1512,323 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "state": {}
+      },
+      "event": {
+        "commit": "180.5"
+      },
+      "expected": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": -179.5,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "result": {
+          "behaviors_run": 1,
+          "bind_written": true,
+          "outcome": "committed",
+          "reason": null,
+          "value": -179.5
+        },
+        "state_changed": {
+          "gradient_angle": -179.5
+        }
+      },
+      "name": "gradient_angle_just_beyond",
+      "panel": "gradient_panel_content",
+      "widget": "grad_angle_combo"
+    },
+    {
+      "before": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "state": {}
+      },
+      "event": {
+        "commit": "-190"
+      },
+      "expected": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 170.0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "result": {
+          "behaviors_run": 1,
+          "bind_written": true,
+          "outcome": "committed",
+          "reason": null,
+          "value": 170.0
+        },
+        "state_changed": {
+          "gradient_angle": 170
+        }
+      },
+      "name": "gradient_angle_goes_round_below",
+      "panel": "gradient_panel_content",
+      "widget": "grad_angle_combo"
+    },
+    {
+      "before": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "state": {}
+      },
+      "event": {
+        "commit": "-180"
+      },
+      "expected": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": -180.0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "result": {
+          "behaviors_run": 1,
+          "bind_written": true,
+          "outcome": "committed",
+          "reason": null,
+          "value": -180.0
+        },
+        "state_changed": {
+          "gradient_angle": -180
+        }
+      },
+      "name": "gradient_angle_at_the_limit",
+      "panel": "gradient_panel_content",
+      "widget": "grad_angle_combo"
+    },
+    {
+      "before": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "state": {}
+      },
+      "event": {
+        "commit": "900"
+      },
+      "expected": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 180.0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "result": {
+          "behaviors_run": 1,
+          "bind_written": true,
+          "outcome": "committed",
+          "reason": null,
+          "value": 180.0
+        },
+        "state_changed": {
+          "gradient_angle": 180
+        }
+      },
+      "name": "gradient_angle_turns_to_the_limit",
+      "panel": "gradient_panel_content",
+      "widget": "grad_angle_combo"
+    },
+    {
+      "before": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1541,6 +1862,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1585,6 +1907,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1618,6 +1941,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1662,6 +1986,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1695,6 +2020,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1737,6 +2063,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1770,6 +2097,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1812,6 +2140,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1845,6 +2174,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1889,6 +2219,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1922,6 +2253,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1966,6 +2298,84 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "state": {}
+      },
+      "event": {
+        "commit": "points"
+      },
+      "expected": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "result": {
+          "behaviors_run": 0,
+          "bind_written": false,
+          "outcome": "refused",
+          "reason": "BadValue",
+          "value": null
+        },
+        "state_changed": {}
+      },
+      "name": "gradient_method_of_a_freeform_refused",
+      "panel": "gradient_panel_content",
+      "widget": "grad_method_dropdown"
+    },
+    {
+      "before": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": false,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -1999,6 +2409,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -2041,6 +2452,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -2074,6 +2486,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -2090,6 +2503,85 @@
         }
       },
       "name": "gradient_dither_press",
+      "panel": "gradient_panel_content",
+      "widget": "grad_dither_checkbox"
+    },
+    {
+      "before": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": null,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "state": {}
+      },
+      "event": {
+        "press": true
+      },
+      "expected": {
+        "panel": {
+          "active_library_id": "neutrals",
+          "angle": 0,
+          "aspect_ratio": 100,
+          "dither": true,
+          "method": "classic",
+          "preview_state": false,
+          "selected_midpoint_index": -1,
+          "selected_stop_index": 0,
+          "stops": [
+            {
+              "color": "#000000",
+              "location": 0,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            },
+            {
+              "color": "#ffffff",
+              "location": 100,
+              "midpoint_to_next": 50,
+              "opacity": 100
+            }
+          ],
+          "stops_differ": false,
+          "stroke_sub_mode": "within",
+          "thumbnail_size": "large",
+          "type": "linear"
+        },
+        "result": {
+          "behaviors_run": 1,
+          "bind_written": false,
+          "outcome": "committed",
+          "reason": null,
+          "value": true
+        },
+        "state_changed": {
+          "gradient_dither": true
+        }
+      },
+      "name": "gradient_dither_press_on_a_dash",
       "panel": "gradient_panel_content",
       "widget": "grad_dither_checkbox"
     },
@@ -2118,6 +2610,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"
@@ -2153,6 +2646,7 @@
               "opacity": 100
             }
           ],
+          "stops_differ": false,
           "stroke_sub_mode": "within",
           "thumbnail_size": "large",
           "type": "linear"

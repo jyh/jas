@@ -1795,20 +1795,10 @@ public class Controller {
         }
     }
 
-    /// Put `partsOf(compound)` in place of every compound shape the selection
-    /// holds, each in the compound's OWN parent at its own place, at any depth,
-    /// and select the parts.
-    ///
-    /// The selection holds a compound THROUGH groups and layers, never into
-    /// another compound: a group selected around a compound answers as its sole
-    /// member would. A locked one, or one that stands in what is locked, is
-    /// neither released nor expanded. Mirrors Rust `replace_selected_compounds`.
-    ///
-    /// A transformed element holds one child. In it one part stands where the
-    /// compound stood, and several stand there in a group; when there is none,
-    /// the transformed element goes too.
-    private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]) {
-        let doc = model.document
+    /// The compound shapes that Release and Expand take apart: the selected ones
+    /// and those in selected groups and layers, in order, but for locked ones and
+    /// what is in something locked. Rust `Controller::selected_compounds`.
+    public static func selectedCompounds(_ doc: Document) -> [ElementPath] {
         var found: Set<ElementPath> = []
         func collect(_ elem: Element, _ path: ElementPath) {
             if elem.isLocked { return }
@@ -1823,12 +1813,29 @@ public class Controller {
             let within = (1..<max(1, es.path.count)).contains { doc.tryGetElement(Array(es.path[..<$0]))?.isLocked ?? false }
             if !within, let elem = doc.tryGetElement(es.path) { collect(elem, es.path) }
         }
-        guard !found.isEmpty else { return }
+        return found.sorted { $0.lexicographicallyPrecedes($1) }
+    }
+
+    /// Put `partsOf(compound)` in place of every compound shape the selection
+    /// holds, each in the compound's OWN parent at its own place, at any depth,
+    /// and select the parts.
+    ///
+    /// The selection holds a compound THROUGH groups and layers, never into
+    /// another compound: a group selected around a compound answers as its sole
+    /// member would. A locked one, or one that stands in what is locked, is
+    /// neither released nor expanded. Mirrors Rust `replace_selected_compounds`.
+    ///
+    /// A transformed element holds one child. In it one part stands where the
+    /// compound stood, and several stand there in a group; when there is none,
+    /// the transformed element goes too.
+    private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]) {
+        let doc = model.document
+        var paths = Self.selectedCompounds(doc)
+        guard !paths.isEmpty else { return }
         func isTransformed(_ path: ElementPath) -> Bool {
             if case .live(.transformed)? = doc.tryGetElement(path) { return true }
             return false
         }
-        var paths = found.sorted { $0.lexicographicallyPrecedes($1) }
         var newDoc = doc
         var counts: [ElementPath: Int] = [:]
         // Where the parts of each stand in a group of their own.

@@ -175,6 +175,23 @@ import Testing
     #expect(o["bullets"] as? String == "bullet-disc")
 }
 
+/// Where the paragraphs differ in Hyphenate its box shows a dash, which is a
+/// null; a marker that says nothing counts as off. Mirrors
+/// `hyphenate_is_null_where_the_paragraphs_differ`.
+@Test func hyphenateIsNullWhereTheParagraphsDiffer() {
+    for (a, b, shown) in [(true, true, true), (nil, false, false), (true, nil, nil), (false, true, nil)] as [(Bool?, Bool?, Bool?)] {
+        let model = Model()
+        let text = Element.text(Text(x: 0, y: 0, tspans: [
+            Tspan(id: 0, content: "", jasRole: "paragraph", jasHyphenate: a), Tspan(id: 1, content: "first "),
+            Tspan(id: 2, content: "", jasRole: "paragraph", jasHyphenate: b), Tspan(id: 3, content: "second"),
+        ], fontSize: 16, width: 200, height: 100))
+        model.setDocumentForTest(Document(layers: [Layer(children: [text])], selectedLayer: 0,
+                                          selection: [ElementSelection(path: [0, 0])]))
+        let o = paragraphPanelLiveOverrides(model: model)["hyphenate"]
+        #expect(shown == nil ? o is NSNull : o as? Bool == shown, "\(String(describing: a)) beside \(String(describing: b))")
+    }
+}
+
 @Test func paragraphPanelNumberOnWhichTheParagraphsDifferIsBlank() {
     // PARAGRAPH.md §Selection model rule 2: two wrappers that differ on
     // left_indent (12 vs 24) have no one value, so the field is blank, and

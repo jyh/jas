@@ -632,7 +632,8 @@ enum WidgetEvent {
         case "combo_box":
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return refused }
             if let n = numericStringValue(text) {
-                return (true, clampToDeclared(n, min: lo, max: hi))
+                return (true, jsonBool(widget["wrap"]) == true ? wrapToDeclared(n, min: lo, max: hi)
+                                                               : clampToDeclared(n, min: lo, max: hi))
             }
             return (true, text)
         default:
