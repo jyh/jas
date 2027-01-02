@@ -1405,6 +1405,7 @@ pub(crate) fn apply_set_panel_state_with_ctx(
         "artboards_panel_selection"
             | "panel_selection_anchor"
             | "renaming_artboard"
+            | "renaming_on_canvas"
             | "reference_point"
             | "rearrange_dirty"
     ) {
@@ -1454,6 +1455,7 @@ pub(crate) fn apply_set_panel_state_with_ctx(
             });
             let panel_json = serde_json::json!({
                 "artboards_panel_selection": st.artboards_panel_selection(),
+                "panel_selection_anchor": st.artboards_panel_anchor(),
                 "reference_point": st.artboards_reference_point.clone(),
                 "rearrange_dirty": st.artboards_rearrange_dirty,
             });
@@ -2330,7 +2332,7 @@ fn run_text_entry_behavior(
 
 /// The live text of the DOM input with `id`: a key event carries no form
 /// value, so the field is read where the user typed it. Empty off the web.
-fn field_text(id: &str) -> String {
+pub(crate) fn field_text(id: &str) -> String {
     #[cfg(target_arch = "wasm32")]
     {
         web_sys::window()
@@ -3677,13 +3679,14 @@ pub(crate) fn apply_artboards_panel_field(
                 };
             }
         }
-        "renaming_artboard" => {
+        "renaming_artboard" | "renaming_on_canvas" => {
             if let Some(v) = st.panel_view_mut() {
-                v.artboards_renaming = match value {
-                    serde_json::Value::Null => None,
-                    serde_json::Value::String(s) => Some(s.clone()),
-                    _ => v.artboards_renaming.clone(),
-                };
+                let held = if key == "renaming_artboard" { &mut v.artboards_renaming } else { &mut v.artboards_renaming_on_canvas };
+                match value {
+                    serde_json::Value::Null => *held = None,
+                    serde_json::Value::String(s) => *held = Some(s.clone()),
+                    _ => {}
+                }
             }
         }
         "reference_point" => {
@@ -9794,7 +9797,7 @@ pub(crate) fn panel_body_keydown(
 /// what is typed next replaces it. When the field goes away again they return to
 /// the panel it stood in, if that has keys: a Delete after a rename would be the
 /// drawing's otherwise.
-fn focus_new_field(evt: &Event<MountedData>) {
+pub(crate) fn focus_new_field(evt: &Event<MountedData>) {
     #[cfg(target_arch = "wasm32")]
     {
         use wasm_bindgen::{closure::Closure, JsCast};
@@ -17529,6 +17532,59 @@ mod tests {
         st.active_tab = 1;
         assert_eq!(st.layers_context_menu(), None, "B draws no row menu");
         assert!(!crate::workspace::dock_panel::build_live_state_map(&st).contains_key("_layers_context_menu"));
+    }
+
+    /// Convert to Artboards: the new ones are then the panel's selection, one
+    /// Undo takes all back, and with nothing to convert the selection stays.
+    #[test]
+    fn converted_elements_are_the_artboards_selected_in_the_panel() {
+        use crate::geometry::svg::svg_to_document;
+        let mut st = make_state_with_artboards(&["a"]);
+        let doc = svg_to_document(include_str!("../../../test_fixtures/svg/shapes_to_convert.svg"));
+        st.tabs[0].model.set_document_for_test(doc);
+        let first = st.tabs[0].model.document().artboards[0].id.clone();
+        st.panel_selections_mut().unwrap().artboards = vec![first.clone()];
+        dispatch(&mut st, "convert_to_artboards", Default::default());
+        assert_eq!(st.artboards_panel_selection(), vec![first.clone()], "nothing was selected on the canvas");
+        dispatch(&mut st, "select_all", Default::default());
+        dispatch(&mut st, "convert_to_artboards", Default::default());
+        let ids: Vec<String> = st.tabs[0].model.document().artboards.iter().map(|a| a.id.clone()).collect();
+        assert_eq!(ids.len(), 4);
+        assert_eq!(st.artboards_panel_selection(), ids[1..].to_vec());
+        assert_eq!(st.artboards_panel_anchor(), Some(ids[1].clone()));
+        st.tabs[0].model.undo();
+        assert_eq!(st.tabs[0].model.document().artboards.len(), 1);
+        assert!(!st.tabs[0].model.can_undo(), "one step");
+    }
+
+    /// The panel's menu switches what the Artboard tool is told.
+    #[test]
+    fn the_artboards_menu_switches_the_artwork_of_the_tool() {
+        let mut st = make_state_with_artboards(&["a"]);
+        let told = |st: &AppState| crate::workspace::dock_panel::build_tool_state_map(st)["artboard_move_artwork"].clone();
+        let ticked = |st: &AppState| {
+            let id = "artboards_panel_content";
+            crate::panels::panel_menu::is_checked_from_yaml(id, "toggle_artboard_move_artwork", &crate::panels::panel_menu::panel_menu_ctx(id, st))
+        };
+        let click = |st: &mut AppState| {
+            use crate::workspace::workspace::{GroupAddr, PanelAddr, PanelKind, DockId};
+            let addr = PanelAddr { group: GroupAddr { dock_id: DockId(0), group_idx: 0 }, panel_idx: 0 };
+            crate::panels::panel_dispatch(PanelKind::Artboards, "toggle_artboard_move_artwork", addr, st);
+        };
+        assert_eq!((told(&st), ticked(&st)), (serde_json::json!(true), true));
+        click(&mut st);
+        assert_eq!((told(&st), ticked(&st)), (serde_json::json!(false), false));
+        click(&mut st);
+        assert_eq!((told(&st), ticked(&st)), (serde_json::json!(true), true));
+    }
+
+    /// Opening the Rearrange dialog takes the panel's mark away.
+    #[test]
+    fn opening_rearrange_takes_the_mark_away() {
+        let mut st = make_state_with_artboards(&["a", "b"]);
+        st.artboards_rearrange_dirty = true;
+        dispatch(&mut st, "rearrange_artboards", Default::default());
+        assert!(!st.artboards_rearrange_dirty);
     }
 
     #[test]

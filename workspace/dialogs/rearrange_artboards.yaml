@@ -1,0 +1,134 @@
+rearrange_artboards:
+  summary: "Rearrange All Artboards"
+  description: >
+    Lays all artboards out anew, in the order of the Artboards panel's list; the
+    first stays where it is. OK is one undo step, Cancel leaves all as it was.
+    ARTBOARDS_PRINT.md, Rearranging all artboards.
+  modal: true
+  width: 340
+  params:
+    count: { type: number }
+  state:
+    layout:
+      type: enum
+      values: [grid_by_row, grid_by_column, row, column]
+      default: grid_by_row
+    columns:
+      type: number
+      default: 1
+    direction:
+      type: enum
+      values: [ltr, rtl]
+      default: ltr
+    spacing:
+      type: number
+      default: 20
+    artwork:
+      type: bool
+      default: true
+  init:
+    # The least whole number whose square is not less than the count.
+    columns: "0 - floor(0 - sqrt(param.count))"
+  content:
+    type: container
+    layout: column
+    style: { gap: 10, padding: 16 }
+    children:
+      - type: row
+        children:
+          - type: col
+            col: 4
+            children:
+              - { type: text, content: "Layout:", style: { font_size: 11 } }
+          - type: col
+            col: 8
+            children:
+              - id: ra_layout
+                summary: "Layout"
+                type: select
+                options:
+                  - { label: "Grid by Row",       value: grid_by_row }
+                  - { label: "Grid by Column",    value: grid_by_column }
+                  - { label: "Arrange by Row",    value: row }
+                  - { label: "Arrange by Column", value: column }
+                bind:
+                  value: "dialog.layout"
+      - type: row
+        children:
+          - type: col
+            col: 4
+            children:
+              - { type: text, content: "Columns:", style: { font_size: 11 } }
+          - type: col
+            col: 8
+            children:
+              - id: ra_columns
+                summary: "Columns"
+                type: number_input
+                min: 1
+                step: 1
+                style: { width: 80 }
+                bind:
+                  value: "dialog.columns"
+                  disabled: "dialog.layout == 'row' or dialog.layout == 'column'"
+      - type: row
+        children:
+          - type: col
+            col: 4
+            children:
+              - { type: text, content: "Direction:", style: { font_size: 11 } }
+          - type: col
+            col: 8
+            children:
+              - id: ra_direction
+                summary: "Direction"
+                type: select
+                options:
+                  - { label: "Left to Right", value: ltr }
+                  - { label: "Right to Left", value: rtl }
+                bind:
+                  value: "dialog.direction"
+      - type: row
+        children:
+          - type: col
+            col: 4
+            children:
+              - { type: text, content: "Spacing:", style: { font_size: 11 } }
+          - type: col
+            col: 8
+            children:
+              - id: ra_spacing
+                summary: "Spacing"
+                type: number_input
+                min: 0
+                style: { width: 80 }
+                bind:
+                  value: "dialog.spacing"
+      - type: row
+        children:
+          - type: col
+            col: 12
+            children:
+              - id: ra_artwork
+                type: toggle
+                label: "Move Artwork with Artboard"
+                bind:
+                  checked: "dialog.artwork"
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
+        children:
+          - type: spacer
+            style: { flex: 1 }
+          - { id: ra_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: ra_ok
+            type: button
+            label: "OK"
+            action: rearrange_artboards_confirm
+            variant: primary
+            params:
+              layout: "dialog.layout"
+              columns: "dialog.columns"
+              direction: "dialog.direction"
+              spacing: "dialog.spacing"
+              artwork: "dialog.artwork"

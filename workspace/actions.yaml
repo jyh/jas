@@ -3979,6 +3979,10 @@ actions:
           panel: artboards
           key: renaming_artboard
           value: "null"
+      - set_panel_state:
+          panel: artboards
+          key: renaming_on_canvas
+          value: "null"
 
   cancel_artboard_rename:
     description: >
@@ -3990,6 +3994,19 @@ actions:
           panel: artboards
           key: renaming_artboard
           value: "null"
+      - set_panel_state:
+          panel: artboards
+          key: renaming_on_canvas
+          value: "null"
+
+  toggle_artboard_move_artwork:
+    description: >
+      Switch whether the Artboard tool takes along the elements that lie on an
+      artboard when it moves or copies it.
+    category: artboards
+    effects:
+      # A document that has not switched it yet may have no value: that is on.
+      - set: { artboard_move_artwork: "state.artboard_move_artwork == false" }
 
   reset_artboards_panel:
     description: >
@@ -4282,49 +4299,64 @@ actions:
 
   convert_to_artboards:
     description: >
-      Turn selected artwork into artboards. NOT BUILT YET: it is deferred
-      by the artboards specification, so the Artboards panel menu shows
-      it greyed out with the tooltip "Coming soon", it is never enabled,
-      and its effect is only a log line marking it unbuilt.
-
-      What it will do when built. It acts on the canvas SELECTION, not on
-      the artboards selected in the panel. For each selected top-level
-      object that has a non-zero size and does not sit inside a locked
-      layer or group, it creates an artboard exactly covering that
-      object's visible bounding box, and deletes the object. The new
-      artboards are added at the end of the artboard list, lowest-stacked
-      object first, so the object lowest in the layer order gets the
-      lowest new artboard number. Afterwards nothing is selected on the
-      canvas, and the new artboards are the ones selected in the panel.
+      Turn selected artwork into artboards. Each selected element becomes an
+      artboard that covers exactly its painted box on the page, and is deleted;
+      the new artboards go to the end of the list, from the undermost element
+      up, and are then the ones selected in the panel. Layers, locked elements
+      and elements without a width or a height are passed over and stay
+      selected. Single undo op; ARTBOARDS_PRINT.md, Converting elements to
+      artboards.
     category: artboards
-    enabled_when: "false"
+    enabled_when: "active_document.has_selection"
     effects:
-      - log: "convert_to_artboards (deferred)"
+      - let:
+          were: "map(active_document.artboards, fun ab -> ab.id)"
+      - snapshot
+      - doc.convert_to_artboards: {}
+      # With nothing converted there is none that was not there: all stays.
+      - set_panel_state:
+          panel: artboards
+          key: panel_selection_anchor
+          value: "if all(active_document.artboards, fun ab -> mem(ab.id, were)) then panel.panel_selection_anchor else filter(active_document.artboards, fun ab -> not mem(ab.id, were))[0].id"
+      - set_panel_state:
+          panel: artboards
+          key: artboards_panel_selection
+          value: "if all(active_document.artboards, fun ab -> mem(ab.id, were)) then active_document.artboards_panel_selection_ids else map(filter(active_document.artboards, fun ab -> not mem(ab.id, were)), fun ab -> ab.id)"
 
   rearrange_artboards:
     description: >
-      Open the Rearrange All Artboards dialog. NOT BUILT YET: the dialog is
-      deferred by the artboards specification, so the Artboards panel
-      menu's "Rearrange..." item and the panel's Rearrange footer button
-      are greyed out with the tooltip "Coming soon", this action is never
-      enabled, and its effect is only a log line marking it unbuilt.
-
-      What it will do when built. It opens a dialog that lays every
-      artboard out again on a grid, in the order the artboards panel
-      lists them: the first goes top-left (top-right when the direction
-      is right-to-left). The dialog chooses one of four layouts (a grid
-      filled row by row, which is the default; a grid filled column by
-      column; one horizontal row; one vertical column), a number of
-      columns for the two grid layouts (by default the square root of
-      the artboard count, rounded up), a direction (left-to-right by
-      default, or mirrored), one spacing in points used both across and
-      down (20 by default), and whether the artwork on each artboard
-      moves with it (on by default). It will be enabled only when the
-      document has at least two artboards.
+      Open the Rearrange All Artboards dialog, which lays every artboard out
+      anew in the order of the panel's list. Opening it takes away the panel's
+      mark that the list has changed.
     category: artboards
-    enabled_when: "false"
+    enabled_when: "active_document.artboards_count >= 2"
     effects:
-      - log: "rearrange_artboards (deferred)"
+      - set_panel_state: { panel: artboards, key: rearrange_dirty, value: "false" }
+      - open_dialog:
+          id: rearrange_artboards
+          params: { count: "active_document.artboards_count" }
+
+  rearrange_artboards_confirm:
+    description: >
+      The OK of Rearrange All Artboards. Single undo op, and none when every
+      artboard already stands where it would go.
+    category: artboards
+    params:
+      layout: { type: string }
+      columns: { type: number }
+      direction: { type: string }
+      spacing: { type: number }
+      artwork: { type: bool }
+    effects:
+      - snapshot
+      - doc.op:
+          op: rearrange_artboards
+          layout: "param.layout"
+          columns: "max(1, floor(param.columns))"
+          direction: "param.direction"
+          spacing: "max(0, param.spacing)"
+          artwork: "param.artwork"
+      - close_dialog
 
   # ─── Document Setup dialog (PRINT.md §1A) ────────────────
 

@@ -1306,6 +1306,22 @@ public enum LayersPanel {
             return nil
         }
 
+        // One artboard for each element that ``convertibleToArtboards`` names, then
+        // those elements are deleted, the last first so that the paths of the
+        // others stay. One op each. Rust's `artboard_effects::convert`.
+        let docConvertToArtboardsHandler: PlatformEffect = { _, _, _ in
+            let found = convertibleToArtboards(model.document)
+            for (_, box) in found {
+                var existing = Set(model.document.artboards.map(\.id))
+                guard let id = mintUniqueIds(1, existing: &existing, mint: { generateArtboardId() })?[0] else { return nil }
+                opApply(model, controller, ["op": "create_artboard", "id": id, "fields": [
+                    "name": nextArtboardName(model.document.artboards),
+                    "x": box.x, "y": box.y, "width": box.width, "height": box.height] as [String: Any]])
+            }
+            for (path, _) in found.reversed() { opApply(model, controller, ["op": "delete_at", "path": path]) }
+            return nil
+        }
+
         var platformEffects: [String: PlatformEffect] = [
             "snapshot": snapshotHandler,
             "doc.set": docSetHandler,
@@ -1332,6 +1348,7 @@ public enum LayersPanel {
             "doc.set_advanced_field": docSetAdvancedFieldHandler,
             "doc.move_artboards_up": docMoveArtboardsUpHandler,
             "doc.move_artboards_down": docMoveArtboardsDownHandler,
+            "doc.convert_to_artboards": docConvertToArtboardsHandler,
             "doc.delete_selection": docDeleteSelectionHandler,
             "doc.op": docOpHandler,
             "doc.make_instance": docMakeInstanceHandler,

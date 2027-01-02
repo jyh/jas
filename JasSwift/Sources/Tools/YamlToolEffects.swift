@@ -1614,6 +1614,12 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         }
     }
 
+    // The double click on an artboard's name: the canvas lays a field over it.
+    effects["doc.artboard.rename_on_canvas"] = { _, _, store in
+        if let id = artboardToolId(store, "hit_artboard_id") { artboardsPanelWrite(model, "renaming_on_canvas", id) }
+        return nil
+    }
+
     // doc.artboard.click_narrow — the mouseup half of a plain click on an
     // artboard that was already selected (tool.artboard.click_narrows,
     // latched by probe_hit): the selection narrows to it. A no-op when the
@@ -4520,6 +4526,18 @@ private func readEyedropperConfig(
 
 // MARK: - Artboard tool helpers (ARTBOARD_TOOL.md)
 
+/// The artboard at `(x, y)` (document points), and whether the point is on its
+/// name. The names are asked first, as they are drawn over every artboard; of
+/// several names, and of several artboards, the last in the list counts. Twin of
+/// Rust `artboard_at`.
+private func artboardAt(_ doc: Document, _ x: Double, _ y: Double) -> (artboard: Artboard, onName: Bool)? {
+    func on(_ b: (Double, Double, Double, Double)) -> Bool { x >= b.0 && x <= b.0 + b.2 && y >= b.1 && y <= b.1 + b.3 }
+    if let (_, ab) = doc.artboards.enumerated().reversed().first(where: { on(artboardNameBox($0.offset, $0.element)) }) {
+        return (ab, true)
+    }
+    return doc.artboards.reversed().first { on(($0.x, $0.y, $0.width, $0.height)) }.map { ($0, false) }
+}
+
 /// Implementation of doc.artboard.probe_hit per
 /// ARTBOARD_TOOL.md §Mousedown disambiguation order. Mirrors the
 /// Rust artboard_probe_hit. Sets tool state and writes panel-
@@ -4534,6 +4552,7 @@ private func artboardProbeHit(
     store.setTool("artboard", "hit_artboard_id", nil)
     store.setTool("artboard", "hit_handle_pos", nil)
     store.setTool("artboard", "click_narrows", nil)
+    store.setTool("artboard", "hit_name", false)
 
     let doc = model.document
 
@@ -4545,12 +4564,9 @@ private func artboardProbeHit(
         return
     }
 
-    // 2. Artboard interior (highest position wins on overlap —
-    //    iterate in reverse for top-most-first hit).
-    if let hit = doc.artboards.reversed().first(where: { ab in
-        x >= ab.x && x <= ab.x + ab.width
-            && y >= ab.y && y <= ab.y + ab.height
-    }) {
+    // 2. An artboard, by its name or its interior (``artboardAt``).
+    if let (hit, onName) = artboardAt(doc, x, y) {
+        store.setTool("artboard", "hit_name", onName)
         let mode = altHeld ? "duplicating_pending" : "moving_pending"
         store.setTool("artboard", "mode", mode)
         store.setTool("artboard", "hit_artboard_id", hit.id)
@@ -4643,14 +4659,10 @@ private func artboardProbeHover(
         return
     }
 
-    // 2. Interior.
-    for ab in doc.artboards.reversed() {
-        if x >= ab.x && x <= ab.x + ab.width
-            && y >= ab.y && y <= ab.y + ab.height
-        {
-            store.setTool("artboard", "hover_kind", "interior")
-            return
-        }
+    // 2. An artboard, by its name or its interior.
+    if artboardAt(doc, x, y) != nil {
+        store.setTool("artboard", "hover_kind", "interior")
+        return
     }
 
     // 3. Empty canvas.
@@ -4711,6 +4723,8 @@ private func artboardContainsBounds(
 private struct ArtboardDrag {
     let pressX, pressY, cursorX, cursorY: Double
     let shift, alt: Bool
+    /// Whether the elements on the artboard go along (`artwork`; not given, they do).
+    let artwork: Bool
 
     init(_ args: [String: Any], store: StateStore, ctx: [String: Any]) {
         func num(_ k: String) -> Double { evalNumber(args[k], store: store, ctx: ctx) }
@@ -4718,6 +4732,7 @@ private struct ArtboardDrag {
         (cursorX, cursorY) = (num("cursor_x"), num("cursor_y"))
         shift = evalBool(args["shift_held"], store: store, ctx: ctx)
         alt = evalBool(args["alt_held"], store: store, ctx: ctx)
+        artwork = args["artwork"].map { evalBool($0, store: store, ctx: ctx) } ?? true
     }
 
     /// Cursor minus press; Shift keeps the longer axis only. A commit rounds
@@ -4756,38 +4771,6 @@ private func artboardToolId(_ store: StateStore, _ key: String) -> String? {
     ((store.evalContext()["tool"] as? [String: Any])?["artboard"] as? [String: Any])?[key] as? String
 }
 
-/// Rebuild `elem` at `path`, moving every path in `carried` by `(dx, dy)` on
-/// the page and settling live copies via `moves`. Twin of Rust
-/// `apply_artboard_move_to_elem`.
-private func applyArtboardMoveToElem(
-    _ doc: Document, _ path: inout [Int], _ elem: Element,
-    carried: Set<[Int]>, moves: Moves, dx: Double, dy: Double
-) -> Element {
-    if carried.contains(path) {
-        return moves.settle(movedOnPage(doc, path, elem, dx: dx, dy: dy))
-    }
-    switch elem {
-    case .group(let g):
-        let children = g.children.enumerated().map { ci, child -> Element in
-            path.append(ci)
-            let out = applyArtboardMoveToElem(doc, &path, child, carried: carried, moves: moves, dx: dx, dy: dy)
-            path.removeLast()
-            return out
-        }
-        return .group(g.withChildren(children))
-    case .layer(let l):
-        let children = l.children.enumerated().map { ci, child -> Element in
-            path.append(ci)
-            let out = applyArtboardMoveToElem(doc, &path, child, carried: carried, moves: moves, dx: dx, dy: dy)
-            path.removeLast()
-            return out
-        }
-        return .layer(l.withChildren(children))
-    default:
-        return elem
-    }
-}
-
 /// §Drag-to-move: the panel-selected artboards (the one pressed when none is)
 /// and the artwork each wholly contains, moved together (recursing into
 /// straddling groups leaf-by-leaf per Row 530). Twin of Rust `artboard_move`.
@@ -4798,19 +4781,7 @@ private func artboardMove(model: Model, store: StateStore, ctx: [String: Any], d
     if ids.isEmpty { return }
     artboardDragWrite(model, commit: commit) { doc in
         if dx == 0 && dy == 0 { return doc }
-        let carried = artworkCarriedByDrag(doc, ids: ids)
-        let moves = Moves(onPage: doc, carried.map { ($0, (dx, dy)) })
-        // T4: a layer is a bystander this rebuild only passes through.
-        let layers = doc.layers.enumerated().map { li, layer in
-            var path = [li, 0]
-            return layer.withChildren(layer.children.enumerated().map { ci, child in
-                path[1] = ci
-                return applyArtboardMoveToElem(doc, &path, child, carried: carried, moves: moves, dx: dx, dy: dy)
-            })
-        }
-        return doc.replacing(layers: layers, artboards: doc.artboards.map {
-            ids.contains($0.id) ? $0.with(x: $0.x + dx, y: $0.y + dy) : $0
-        })
+        return withArtboardsMoved(doc, by: Dictionary(ids.map { ($0, (dx, dy)) }, uniquingKeysWith: { a, _ in a }), artwork: drag.artwork)
     }
 }
 
@@ -5012,8 +4983,8 @@ private func artboardDuplicateInit(model: Model, store: StateStore) {
 }
 
 /// §Alt-drag duplicate, one frame: the original stays where it is; its copy,
-/// and a copy of each element it alone contains, stand at the drag's
-/// displacement. Only the pressed artboard is copied, whatever else is
+/// and unless `artwork` is off a copy of each element it alone contains, stand
+/// at the drag's displacement. Only the pressed artboard is copied, whatever else is
 /// panel-selected. Until 2026-12-18 the drag moved the panel-selected
 /// artboards, which the press had just made the ORIGINAL. Twin of Rust
 /// `artboard_duplicate`.
@@ -5031,8 +5002,8 @@ private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDr
     else { return nil }
     let (dx, dy) = drag.displacement(commit: commit)
     artboardDragWrite(model, commit: commit) { doc in
-        let paths = artworkCarriedByDrag(doc, ids: [sourceId])
-        let layers = layersWithCopies(doc, paths, dx: dx, dy: dy)
+        let layers = drag.artwork
+            ? layersWithCopies(doc, artworkCarriedByDrag(doc, ids: [sourceId]), dx: dx, dy: dy) : doc.layers
         let copy = Artboard(
             id: copyId,
             name: nextArtboardName(doc.artboards),

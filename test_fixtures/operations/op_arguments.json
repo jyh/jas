@@ -270,6 +270,23 @@
         "boolean"
       ]
     },
+    "rearrange_artboards": {
+      "artwork": [
+        "boolean"
+      ],
+      "columns": [
+        "number"
+      ],
+      "direction": [
+        "string"
+      ],
+      "layout": [
+        "string"
+      ],
+      "spacing": [
+        "number"
+      ]
+    },
     "redefine": {
       "master_id": [
         "string"
@@ -714,6 +731,13 @@
     },
     "promote_to_gradient": {
       "fill_on_top": "witnessed"
+    },
+    "rearrange_artboards": {
+      "artwork": "witnessed",
+      "columns": "witnessed",
+      "direction": "witnessed",
+      "layout": "witnessed",
+      "spacing": "witnessed"
     },
     "redefine": {
       "master_id": "witnessed",

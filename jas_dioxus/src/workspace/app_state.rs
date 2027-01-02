@@ -137,6 +137,8 @@ pub(crate) struct TabPanelView {
     pub(crate) layers_context_menu: Option<(f64, f64, Vec<usize>)>,
     /// Id of the artboard currently being renamed inline, or None.
     pub(crate) artboards_renaming: Option<String>,
+    /// Id of the artboard whose name is being changed in a field on the canvas.
+    pub(crate) artboards_renaming_on_canvas: Option<String>,
     /// The Layers solo's soloed row (`panel.solo_path`), as the YAML wrote it;
     /// None reads as null. An eye's second Option-click on it restores
     /// `layers_solo_saved` (actions.yaml `solo_element_visibility`).
@@ -1108,6 +1110,11 @@ impl AppState {
     /// The artboard being renamed inline in the ACTIVE document, by id.
     pub(crate) fn artboards_renaming(&self) -> Option<String> {
         self.tabs.get(self.active_tab)?.panel_view.artboards_renaming.clone()
+    }
+
+    /// The artboard whose name is being changed on the canvas of the ACTIVE document.
+    pub(crate) fn artboards_renaming_on_canvas(&self) -> Option<String> {
+        self.tabs.get(self.active_tab)?.panel_view.artboards_renaming_on_canvas.clone()
     }
 
     /// The ACTIVE document's panel display state, to change (`None` with no

@@ -540,6 +540,18 @@
       var absVal = resolve(fnMatch[2].trim(), ctx);
       return typeof absVal === "number" ? Math.abs(absVal) : null;
     }
+    if (fnMatch && (fnMatch[1] === "floor" || fnMatch[1] === "sqrt")) {
+      var oneVal = resolve(fnMatch[2].trim(), ctx);
+      if (typeof oneVal !== "number" || (fnMatch[1] === "sqrt" && oneVal < 0)) return null;
+      return fnMatch[1] === "floor" ? Math.floor(oneVal) : Math.sqrt(oneVal);
+    }
+    // `max` passes over what is no number, as the reference does.
+    if (fnMatch && fnMatch[1] === "max") {
+      var maxVals = _splitTopLevel(fnMatch[2], ",")
+        .map(function (a) { return /^\s*-?\d+(\.\d+)?\s*$/.test(a) ? Number(a) : resolve(a.trim(), ctx); })
+        .filter(function (v) { return typeof v === "number"; });
+      return maxVals.length ? Math.max.apply(null, maxVals) : null;
+    }
     if (fnMatch && fnMatch[1] === "mem") {
       var memArgStr = fnMatch[2];
       var memDepth = 0, memSplit = -1;

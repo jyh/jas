@@ -770,5 +770,36 @@
     "expected_json": "move_artboards_to_with_none_selected_is_no_step_expected.json",
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "name": "convert_to_artboards_makes_one_of_each_element",
+    "_doc": "From the undermost up: the rect with its stroke, the group as one, the ellipse of the turned layer where it is drawn. The line without a stroke has no height and stays.",
+    "setup_svg": "shapes_to_convert.svg",
+    "actions": [
+      {
+        "action": "select_all",
+        "params": {}
+      },
+      {
+        "action": "convert_to_artboards",
+        "params": {}
+      }
+    ],
+    "expected_json": "convert_to_artboards_makes_one_of_each_element_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "convert_to_artboards_of_nothing_is_no_step",
+    "setup_svg": "shapes_to_convert.svg",
+    "actions": [
+      {
+        "action": "convert_to_artboards",
+        "params": {}
+      }
+    ],
+    "expected_json": "convert_to_artboards_of_nothing_is_no_step_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
 ]
