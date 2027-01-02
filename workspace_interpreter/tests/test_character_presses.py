@@ -117,10 +117,10 @@ def test_every_field_that_owns_a_setting_is_shown():
 
 
 def test_the_cases_are_not_vacuous():
-    assert len(CASES) >= 64
+    assert len(CASES) >= 82
     assert sum("shown" in c for c in CASES) >= 30
     assert {"range", "caret"} <= {k for c in CASES for k in c}
-    known = {"content", *PIECE_KEYS.values()}
+    known = {"content", "jas_script", *PIECE_KEYS.values()}
     for c in CASES:
         assert not ("range" in c and "caret" in c), c["name"]
         assert "expected" in c or "shown" in c, c["name"]

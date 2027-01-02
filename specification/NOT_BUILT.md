@@ -61,8 +61,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | No. | Wanted | Today | Asked in |
 |---|---|---|---|
 | 70 | The computer's own fonts and their styles, with a search, each name in its own face | nine fixed fonts, four styles | CHARACTER.md |
-| 71 | Superscript and Subscript on a part of a text | nothing happens | CHARACTER.md |
-| 72 | Kerning and the two scales on a part of a text | they belong to the whole text | CHARACTER.md |
 | 73 | Snap to Glyph on the canvas, with a menu on selected text | the buttons in the panel do nothing | CHARACTER.md |
 | 75 | Tab stops, drop caps, styles of paragraphs, a list that goes on counting, a choice of how lines are broken | none | PARAGRAPH.md |
 | 76 | Digits of other scripts in numbered lists | European digits | PARAGRAPH.md |

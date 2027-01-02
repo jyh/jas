@@ -40,17 +40,20 @@ A piece has an `id`, its `content`, and any of the attributes below. **null mean
 | `text_decoration` | a list of words | `text_decoration`. `[]` means none, even in an underlined text |
 | `rotate` | degrees | `rotate` |
 | `line_height` | points | `line_height`; stored, not used (below) |
-| `letter_spacing` | em | `letter_spacing`; stored, not used |
-| `baseline_shift` | points, up is positive | **adds** to the raise of the whole text's lines, since that one moves the lines |
+| `letter_spacing` | em of the piece's own drawn size | `letter_spacing` |
+| `jas_kerning_mode` | a number of em with `em`, or a word | `jas_kerning_mode`; `""` is Auto, also in a text with a kerning |
+| `horizontal_scale`, `vertical_scale` | percent | the fields of the same names |
+| `jas_script` | `super`, `sub`, `none` | the text's `baseline_shift`, whatever that says: with any of the three the piece stands by itself, and the text's raise and smaller size do not count for it |
+| `baseline_shift` | points, up is positive | nothing: it **adds** to where the piece stands otherwise |
 | `dx` | em of the piece's own size | nothing: a step to the right before the piece |
 | `transform` | a transform | nothing: turns or scales the piece about its start |
 | `jas_no_break` | true or false | nothing: no line ends between its letters (TEXT_LAYOUT.md, *Letters held together*) |
-| `style_name`, `text_rendering`, `jas_kerning_mode`, `jas_fractional_widths` | | stored, not used |
+| `style_name`, `text_rendering`, `jas_fractional_widths` | | stored, not used |
 | `jas_role` and the paragraph attributes | | see *Paragraphs* |
 
 On the element the same things are strings with units (DATA.md). A string is read as a number after its unit is taken off: `pt` from `line_height` and `baseline_shift`, `em` from `letter_spacing` and `jas_kerning_mode`; `rotate` and the two scales are bare numbers. `"14"` is therefore 14 pt, and `"14px"` or `"25%"` cannot be read. What a value that cannot be read does is at the end of this page.
 
-An element has no `dx`, `style_name`, `text_rendering`, `jas_no_break` or `jas_fractional_widths` of its own: these keys are always null there, whatever a document says.
+An element has no `dx`, `style_name`, `text_rendering`, `jas_no_break`, `jas_script` or `jas_fractional_widths` of its own: these keys are always null there, whatever a document says.
 
 **Ids.** The ids of the pieces are whole numbers, each once in its text; they are not part of a file. A file read gives 0, 1, 2, … A new piece gets the greatest id there is plus 1. Ids are not renumbered: after editing they can be 0, 2, 5.
 
@@ -82,11 +85,14 @@ What "the same as the text" means:
 
 | attribute | same when |
 |---|---|
-| words | equal; a decoration compares the words as a set, and the text's `none` counts as no word |
-| `font_size`, `line_height`, `letter_spacing`, `rotate`, `baseline_shift` | less than 0.000001 apart |
+| words | equal; a decoration compares the words as a set, and the text's `none` counts as no word; a kerning of `Auto` counts as an empty word |
+| `font_size`, `line_height`, `letter_spacing`, `rotate`, `baseline_shift`, `horizontal_scale`, `vertical_scale` | less than 0.000001 apart |
 | `line_height` | against 120 % of the text's size when the text has none |
 | `letter_spacing`, `rotate` | against 0 when the text has none |
-| `baseline_shift` | against the text's number, or 0 when the text has none; beside `super` or `sub` never the same |
+| `horizontal_scale`, `vertical_scale` | against 100 when the text has none |
+| `baseline_shift` of a piece without `jas_script` | against the text's number, or 0 when the text has none; beside `super` or `sub` never the same |
+| `jas_script` `super`, `sub` | the text's `baseline_shift` is the same word, and the piece has no `font_size` of its own and no `baseline_shift` |
+| `jas_script` `none` | the text has no `baseline_shift`, or its number is that of the piece, whose `baseline_shift` then goes too |
 | `fill`, `stroke` | the resulting paint is equal in all its parts; `"none"` in a text without that paint is the same |
 | `jas_aa_mode` | equal, where `Sharp` on the text counts as an empty word |
 
@@ -172,22 +178,30 @@ Sizes and widths below are those of the font at a size; in jas without a browser
 
 The smaller size is that of the letters, the widths, letter spacing, list markers and automatic leading. A piece with a `font_size` of its own keeps that size and is not made smaller, but is moved with the lines. **`baseline_shift` of a piece** moves its letters and their decoration up; it changes no size, no width and no line.
 
+**`jas_script` of a piece.** Let P be the piece's own size, or the text's full size where it has none. `super` draws the piece at 0.7 · P and 0.35 · P above the plain baseline, `sub` at 0.7 · P and 0.2 · P below it, `none` at P on it. The plain baseline is the one the line has without the `baseline_shift` of the text. So a later change of the size takes the raised letters along. The widths, the spacing and the decoration are those of the drawn size; the line and its leading stay. A `baseline_shift` of the piece comes on top.
+
+*Example.* In a text of 20 a piece with `super` is drawn at 14, 7 above the baseline; with a `font_size` of 40 beside it at 28, 14 above.
+
 **`font_variant` and `text_transform`.** `small-caps` and `uppercase` both draw capitals of the **full** size; there are no smaller capitals. `lowercase` draws small letters. Capitals win over `lowercase`. Each piece uses its own two values where it has them. (Only the picture has an exception: in the simplest texts of several pieces a case that stands on a piece is not painted; which texts these are is in CANVAS.md. Box, caret and press use the widths of the capitals there too.) Other words do nothing. The content does not change, only what is measured and drawn.
 
 **Letters that grow.** The capitals are Unicode's full ones, so `ß` becomes `SS` and `ﬁ` becomes `FI`. Lines, places and the caret are then worked out on the drawn letters, and positions are translated: a place in the content is before the first drawn letter of its code point. A drawn place inside a grown letter goes to the nearer side, and from the middle to the end. Paragraph ranges, too, are counted in drawn letters.
 
-**`letter_spacing` (tracking) and `jas_kerning_mode` (kerning) of the text.** Both are numbers of em and are added: after every user-seen letter, also the last of a line and spaces, stands (tracking + kerning) × size more, where the size is the text's after `super` or `sub`, for all pieces alike, whatever their own size. It is part of the width for breaking, centring and the box. The words `Optical` and `Metrics` are kept but have no meaning; an empty value is Auto. In every mode the pairs of the font are set as the font has them. No spacing is added
+**`letter_spacing` (tracking) and `jas_kerning_mode` (kerning).** Both are numbers of em and are added: after every user-seen letter, also the last of a line and spaces, stands tracking + kerning more. What the text says is measured by the text's size after `super` or `sub`, for all pieces alike, whatever their own size. **What a piece says takes the place of the text's**, each of the two for itself, and is measured by the size the piece is drawn at. A letter in two pieces gets the spacing of the piece it ends in. It is part of the width for breaking, centring and the box. The words `Optical` and `Metrics` are kept but have no meaning; an empty value is Auto. On a piece a value that cannot be read adds nothing. In every mode the pairs of the font are set as the font has them. No spacing is added
 
 - after a letter that consists only of invisible signs: U+00AD, U+034F, U+061C, U+115F–1160, U+17B4–17B5, U+180E, U+200B–200F, U+202A–202E, U+2060–206F, U+3164, U+FE00–FE0F, U+FEFF, U+FFA0, U+FFFC; or that begins with U+200C or U+200D;
 - after a letter of a joined script (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi Rohingya), their digits and signs included. Combining Arabic marks that stand alone, U+064B–0655 and U+0670, do get it. Adlam and Hebrew letters are not joined in this sense and get it.
 
-**`letter_spacing`, `line_height`, `jas_kerning_mode` of a piece** are kept, shown in the panel and written to files, but the layout uses only the text's. A piece with `letter_spacing` 1 is as wide as without it.
+**`line_height` of a piece** is kept, shown in the panel and written to files, but the layout uses only the text's.
 
 **`horizontal_scale`, `vertical_scale`** (percent) scale the whole drawing of the text, letters, spaces between lines, decoration, strokes and indents alike, about the point `x`, `y`. Lines are broken **before** the scale: an area text of 100 pt with a horizontal scale of 150 draws lines up to 150 wide, while its box stays 100. 0, negative and unreadable values count as 100.
 
+**The scales of a piece take the place of the text's**, each for itself: the piece is drawn as if the text had its scales. Each run of its letters is scaled about its beginning on the baseline, with its strokes and its decoration. As with the text's own scales, letters with a `rotate` are turned first and the turned letters are scaled: across and down the line, not along the letter. The horizontal scale makes the letters and the spacing after them wider, and so counts where lines are broken; the vertical one moves no line. Since the whole drawing has the text's scales already, the piece's share is its own value divided by the text's.
+
+*Example.* A text with a horizontal scale of 200 and in it a piece of 100: the piece's letters are measured at half their width, and come out at their plain width. Without a scale on the text, `ab` of 10 each with 150 is 30 wide.
+
 **`rotate`.** Each user-seen letter turns by itself about its own start on the baseline, clockwise for positive degrees. The letters stay where they were, so neither lines, widths nor the box change. A piece's own `rotate` replaces the text's, also with 0. List markers do not turn.
 
-**`text_decoration`.** `underline` draws a line whose middle is 0.12 of the size below the baseline, `line-through` one 0.3 of the size above it. Both are 0.07 of the size thick, but at least 1. The size is that of the piece. `overline` and `blink` are kept and draw nothing.
+**`text_decoration`.** `underline` draws a line whose middle is 0.12 of the size below the baseline, `line-through` one 0.3 of the size above it. Both are 0.07 of the size thick, but at least 1. The size is the one the piece is drawn at. `overline` and `blink` are kept and draw nothing.
 
 - The line goes with its letters: up with a piece's `baseline_shift`, turned with a turned letter, along the widened spaces of a justified line. It does not run under the spaces at which a line wrapped, nor under an added hyphen.
 - **Its paint is that of whoever says it**: the piece's when the piece has a `text_decoration` of its own, else the text's, also under pieces of another colour.
@@ -220,12 +234,12 @@ A piece is painted when it has a fill or a stroke after falling back to the text
 
 Piece after piece on one baseline, `y` + 0.8 · the text's size. A pen begins at `x`, moved left for the anchor by half or all of the total (all widths and all `dx`). For each piece with letters:
 
-1. the pen goes on by `dx` · the piece's size;
-2. the piece's frame is: move to the pen and to the baseline less the piece's `baseline_shift`, then its `transform`, then its `rotate`. The piece turns **as a whole** about its start, not letter by letter;
+1. the pen goes on by `dx` · the size the piece is drawn at;
+2. the piece's frame is: move to the pen and to the baseline, moved by the piece's `jas_script` and `baseline_shift`, then its `transform`, then its `rotate`, then its own scales. The piece turns **as a whole** about its start, not letter by letter;
 3. letters and decoration are drawn from 0 in that frame;
-4. the pen goes on by the piece's plain width, whatever the transform does.
+4. the pen goes on by the piece's width times its horizontal scale, whatever the transform does.
 
-What the text itself says of spacing, kerning, scales, `baseline_shift`, `rotate` and capitals is **not** drawn in a moved text. The box, the caret and the press use the widths of the capitals all the same.
+What the text itself says of spacing, kerning, scales, `baseline_shift`, `rotate` and capitals is **not** drawn in a moved text, nor is the spacing and kerning of a piece. The box, the caret and the press use the widths of the capitals all the same.
 
 ### Values that cannot be read
 

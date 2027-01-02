@@ -4750,6 +4750,9 @@ fn tspan_svg_around(
     // number of points, which only this app writes as an attribute.
     if let Some(v) = t.baseline_shift {
         attrs.push_str(&format!(" baseline-shift=\"{}pt\"", fmt(v)));
+    } else if let Some(word @ ("super" | "sub")) = t.jas_script.as_deref() {
+        // For other programs, which raise the letters by it; here `jas:script` counts.
+        attrs.push_str(&format!(" baseline-shift=\"{word}\""));
     }
     if let Some(v) = t.dx {
         attrs.push_str(&format!(" dx=\"{}em\"", fmt(v)));
@@ -4781,6 +4784,14 @@ fn tspan_svg_around(
     }
     if let Some(v) = t.jas_no_break {
         attrs.push_str(&format!(" jas:no-break=\"{}\"", v));
+    }
+    if let Some(v) = &t.jas_script {
+        attrs.push_str(&format!(" jas:script=\"{}\"", escape_xml(v)));
+    }
+    for (name, v) in [("horizontal-scale", t.horizontal_scale), ("vertical-scale", t.vertical_scale)] {
+        if let Some(v) = v {
+            attrs.push_str(&format!(" {}=\"{}\"", name, fmt(v)));
+        }
     }
     attrs.push_str(&transform_attr(&t.transform));
     if let Some(v) = &t.jas_role {
@@ -5238,6 +5249,9 @@ fn parse_tspan(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Vec<crate::geo
         jas_kerning_mode: jas_attr(&node.attrs, "kerning-mode").cloned(),
         jas_fractional_widths: jas_attr(&node.attrs, "fractional-widths").map(|v| v == "true"),
         jas_no_break: jas_attr(&node.attrs, "no-break").map(|v| v == "true"),
+        jas_script: jas_attr(&node.attrs, "script").cloned(),
+        horizontal_scale: node.attrs.get("horizontal-scale").and_then(|s| parse_svg_number(s)),
+        vertical_scale: node.attrs.get("vertical-scale").and_then(|s| parse_svg_number(s)),
         transform: parse_transform(node),
         jas_role: jas_attr(&node.attrs, "role").cloned(),
         jas_left_indent: jas_attr(&node.attrs, "left-indent")
@@ -21616,6 +21630,9 @@ mod tests {
             jas_fractional_widths: Some(false),
             jas_kerning_mode: Some("optical".into()),
             jas_no_break: Some(true),
+            jas_script: Some("none".into()),
+            horizontal_scale: Some(50.5),
+            vertical_scale: Some(150.0),
             jas_role: Some("paragraph".into()),
             jas_left_indent: Some(4.0),
             jas_right_indent: Some(5.0),
@@ -21673,7 +21690,9 @@ mod tests {
         assert_eq!(Tspan { id: t.id, ..saved.tspans[0].clone() }, t, "saved: {}", document_to_svg(&doc));
         // And ONE field alone on a text's only tspan, which the writer could
         // otherwise take for an override-free flat text: each survives.
-        let alone: [(&str, Tspan); 7] = [
+        let alone: [(&str, Tspan); 9] = [
+            ("super", Tspan { content: "W".into(), jas_script: Some("super".into()), ..Tspan::default_tspan() }),
+            ("a scale", Tspan { content: "W".into(), horizontal_scale: Some(50.0), ..Tspan::default_tspan() }),
             ("baseline shift", Tspan { content: "W".into(), baseline_shift: Some(-2.0), ..Tspan::default_tspan() }),
             ("all caps", Tspan { content: "W".into(), text_transform: Some("uppercase".into()), ..Tspan::default_tspan() }),
             ("language", Tspan { content: "W".into(), xml_lang: Some("de".into()), ..Tspan::default_tspan() }),

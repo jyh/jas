@@ -187,13 +187,13 @@ Lines, words and the places of letters are TEXT_LAYOUT.md's. This is how they ge
 
 **Paint.** Each run of letters is filled, then stroked. The stroke lies *over* the fill, centred on the edges of the letters; its `align` is not used, its dashes are, but aligned dashes come out solid. A piece's `fill` or `stroke` replaces the text's, and `none` takes it away. A text with neither is not seen. Text has no gradients.
 
-**Runs.** A line is given to the browser whole, or piece by piece where it has pieces, so that the font's own kerning and ligatures show. A line stretched by justification is drawn word by word. Tracking and numeric kerning are added after each letter as the canvas's letter spacing. A hyphen made by hyphenation is drawn at the end of its line, a list's marker before its paragraph in the text's own font and paint.
+**Runs.** A line is given to the browser whole, or piece by piece where it has pieces, so that the font's own kerning and ligatures show. A line stretched by justification is drawn word by word. Tracking and numeric kerning, the text's or the piece's own, are added after each letter as the canvas's letter spacing. A hyphen made by hyphenation is drawn at the end of its line, a list's marker before its paragraph in the text's own font and paint.
 
 **Case.** `uppercase` and `lowercase` change the letters drawn. `small-caps` is drawn as capitals of **full** size.
 
-**Superscript.** `super` draws at 0.7 of the size, 0.35 of the size higher; `sub` at 0.7, 0.2 lower; a number keeps the size and raises by so many points. A piece's own `baseline_shift` raises it further.
+**Superscript.** `super` draws at 0.7 of the size, 0.35 of the size higher; `sub` at 0.7, 0.2 lower; a number keeps the size and raises by so many points. A piece's own `baseline_shift` raises it further, and a piece with a `jas_script` stands by that alone, at its own size (TEXT.md).
 
-**Scaling.** `horizontal_scale` and `vertical_scale` stretch everything, strokes and underlines included, about the text's `x`, `y`. A value that is no number above 0 counts as 100.
+**Scaling.** `horizontal_scale` and `vertical_scale` stretch everything, strokes and underlines included, about the text's `x`, `y`. A value that is no number above 0 counts as 100. The scales of a piece take the place of the text's: each run of its letters is stretched about its own beginning on the baseline, with its strokes and its line. A turned letter is turned first, and stretched as it then lies.
 
 **Turned letters.** `rotate`, of the text or of a piece, turns each letter for itself about its own beginning on the baseline, clockwise on the screen. The line stays level, and the letters keep their advance.
 
@@ -201,11 +201,11 @@ Lines, words and the places of letters are TEXT_LAYOUT.md's. This is how they ge
 
 **Area text is not clipped:** lines that do not fit the box are drawn below it. The box is not drawn.
 
-**Not painted:** `jas_aa_mode` (letters are smoothed as the browser does it), `jas_kerning_mode` when it is one of the words `Auto`, `Optical` and `Metrics` or stands on a piece (a number in the text's own is added as spacing), `jas_fractional_widths`, `text_rendering`, `xml_lang`, `style_name`.
+**Not painted:** `jas_aa_mode` (letters are smoothed as the browser does it), `jas_kerning_mode` when it is one of the words `Auto`, `Optical` and `Metrics` (a number is added as spacing), `jas_fractional_widths`, `text_rendering`, `xml_lang`, `style_name`.
 
-**Shifted pieces.** When a piece of a one-line point text has a `dx` or a `transform`, the text is drawn piece by piece in a simple way: every piece stands `dx` times its size further on, under its own transform, and a turned piece turns *as one block* about its beginning. The text's own tracking, kerning, scaling, case, turn and baseline shift are not painted then. In area text and in text of several lines it is the other way round: all these are painted, but `dx` and `transform` of pieces are not.
+**Shifted pieces.** When a piece of a one-line point text has a `dx` or a `transform`, the text is drawn piece by piece in a simple way: every piece stands `dx` times its size further on, under its own transform, and a turned piece turns *as one block* about its beginning. Its `jas_script`, `baseline_shift` and scales are painted, its tracking and kerning are not, and neither are the text's own tracking, kerning, scaling, case, turn and baseline shift. In area text and in text of several lines it is the other way round: all these are painted, but `dx` and `transform` of pieces are not.
 
-**A case given to a piece only** (`text_transform`, `font_variant` on the piece) is not painted when the line can be drawn piece by piece in the plain way. That is so in a one-line point text whose pieces differ in nothing else than family, size, weight, style and paint, and which itself has no tracking, kerning, scaling, turn, leading, baseline shift, case, underline or line through it, and no paragraph setting besides an alignment. In all other texts a piece's case is painted.
+**A case given to a piece only** (`text_transform`, `font_variant` on the piece) is not painted when the line can be drawn piece by piece in the plain way. That is so in a one-line point text whose pieces differ in nothing else than family, size, weight, style and paint (a script, a scale or a spacing of a piece is something else), and which itself has no tracking, kerning, scaling, turn, leading, baseline shift, case, underline or line through it, and no paragraph setting besides an alignment. In all other texts a piece's case is painted.
 
 ### Text on a path
 

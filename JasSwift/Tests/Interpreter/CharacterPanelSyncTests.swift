@@ -673,6 +673,10 @@ private func pieceFrom(_ settings: [String: Any]) -> Tspan {
         case "xml_lang": t.xmlLang = v as? String
         case "jas_aa_mode": t.jasAaMode = v as? String
         case "jas_no_break": t.jasNoBreak = v as? Bool
+        case "jas_script": t.jasScript = v as? String
+        case "jas_kerning_mode": t.jasKerningMode = v as? String
+        case "horizontal_scale": t.horizontalScale = jsonNumber(v)
+        case "vertical_scale": t.verticalScale = jsonNumber(v)
         default: Issue.record("a piece's setting this runner does not read: \(key)")
         }
     }
@@ -686,7 +690,8 @@ private func settings(_ t: Tspan) -> [String: Any] {
         "font_style": t.fontStyle, "text_decoration": t.textDecoration, "text_transform": t.textTransform,
         "font_variant": t.fontVariant, "baseline_shift": t.baselineShift, "line_height": t.lineHeight,
         "letter_spacing": t.letterSpacing, "rotate": t.rotate, "xml_lang": t.xmlLang, "jas_aa_mode": t.jasAaMode,
-        "jas_no_break": t.jasNoBreak,
+        "jas_no_break": t.jasNoBreak, "jas_script": t.jasScript, "jas_kerning_mode": t.jasKerningMode,
+        "horizontal_scale": t.horizontalScale, "vertical_scale": t.verticalScale,
     ]
     return all.compactMapValues { $0 }
 }
@@ -702,8 +707,10 @@ private func settings(_ t: Tspan) -> [String: Any] {
         hitTestSelection: { _ in false }, hitTestHandle: { _ in nil }, hitTestText: { _ in nil },
         hitTestPathCurve: { _, _ in nil }, requestUpdate: {}, drawElementOverlay: { _, _, _ in })
     let tool = TypeTool()
-    tool.onPress(ctx, x: text.x + 5, y: text.y + 5, shift: false, alt: false)
-    tool.onRelease(ctx, x: text.x + 5, y: text.y + 5, shift: false, alt: false)
+    // On the letters, wherever a shift and a scale put them.
+    let box = Element.text(text).bounds
+    tool.onPress(ctx, x: box.x + 5, y: box.y + box.height / 2, shift: false, alt: false)
+    tool.onRelease(ctx, x: box.x + 5, y: box.y + box.height / 2, shift: false, alt: false)
     let session = try #require(model.currentEditSession, "the press opened the text")
     session.setInsertion(lo, extend: false)
     session.setInsertion(hi, extend: true)
@@ -722,7 +729,7 @@ private func pieces(_ model: Model) -> [Tspan] {
 /// panel shows at the end.
 @MainActor @Test func pressesOnAPartOfATextFollowTheSharedCases() throws {
     let cases = try readFixture("character_apply/panel_presses.json")
-    #expect(cases.count >= 64)
+    #expect(cases.count >= 82)
     for c in cases {
         let name = try #require(c["name"] as? String)
         var text = Text(x: 20, y: 40, tspans: [], fontFamily: "Helvetica", fontSize: 30,
@@ -735,6 +742,9 @@ private func pieces(_ model: Model) -> [Tspan] {
             case "baseline_shift": text.baselineShift = v
             case "rotate": text.rotate = v
             case "xml_lang": text.xmlLang = v
+            case "horizontal_scale": text.horizontalScale = v
+            case "vertical_scale": text.verticalScale = v
+            case "kerning": text.kerning = v
             default: Issue.record("a text setting this runner does not read: \(key)")
             }
         }
@@ -873,14 +883,16 @@ private func pieces(_ model: Model) -> [Tspan] {
         "font_family": "Futura", "font_size": 7.0, "font_weight": "300", "font_style": "oblique",
         "text_decoration": ["overline", "underline"], "text_transform": "capitalize", "font_variant": "petite-caps",
         "baseline_shift": -2.5, "line_height": 9.0, "letter_spacing": 0.125, "rotate": 33.0,
-        "xml_lang": "de", "jas_aa_mode": "Strong"]))
+        "xml_lang": "de", "jas_aa_mode": "Strong", "jas_kerning_mode": "0.2em", "horizontal_scale": 50.0, "vertical_scale": 100.0]))
     #expect(drawn == CharacterAttrs(
         fontFamily: "Futura", fontSize: 7, fontWeight: "300", fontStyle: "oblique",
         textDecoration: "overline underline", textTransform: "capitalize", fontVariant: "petite-caps",
         baselineShift: "-2.5pt", lineHeight: "9pt", letterSpacing: "0.125em", xmlLang: "de", aaMode: "Strong",
-        rotate: "33", horizontalScale: "120", verticalScale: "80", kerning: "Optical"))
+        rotate: "33", horizontalScale: "50", verticalScale: "", kerning: "0.2em"))
     let zero = attrsOver(base, Tspan(baselineShift: 0, letterSpacing: 0, rotate: 0))
     #expect([zero.baselineShift, zero.letterSpacing, zero.rotate] == ["", "", ""])
+    #expect(attrsOver(base, Tspan(baselineShift: 3, jasScript: "super")).baselineShift == "super")
+    #expect(attrsOver(base, Tspan(jasScript: "none")).baselineShift == "")
 }
 
 /// The first letter of a paragraph joins its first letters and not its marker;
@@ -893,37 +905,22 @@ private func pieces(_ model: Model) -> [Tspan] {
     #expect(pieceALetterJoins([Tspan(id: 0, content: "ab")], 3) == nil)
 }
 
-/// Superscript and Subscript on a piece: 35 % of ITS size up, 20 % down, on a
-/// range and for the letter typed next. The Mac's alone until a piece can hold
-/// the word (CHARACTER.md, Super / sub on a part of a text).
+/// Superscript and Subscript on a piece: the word, and nothing of its size, on a
+/// range and for the letter typed next.
 @MainActor @Test func aPieceIsRaisedByItsOwnSize() throws {
     let own = [Tspan(id: 0, content: "ab", fontSize: 20), Tspan(id: 1, content: "cd")]
     func text() -> Text { Text(x: 20, y: 40, tspans: own, fontFamily: "Helvetica", fontSize: 30) }
-    for (field, up) in [("superscript", 0.35), ("subscript", -0.20)] {
+    for (field, word) in [("superscript", "super"), ("subscript", "sub")] {
         let (range, _) = try typing(text(), 0, 4)
         commitPanelWidgetValue(model: range, panelId: characterPanel, key: field, value: true)
-        let shifts = pieces(range).map { $0.baselineShift ?? 0 }
-        #expect(shifts.count == 2 && abs(shifts[0] - 20 * up) < 1e-9 && abs(shifts[1] - 30 * up) < 1e-9, "\(field): \(shifts)")
+        #expect(pieces(range).map(\.jasScript) == [word, word] && pieces(range).map(\.baselineShift) == [nil, nil], "\(field)")
         #expect(pieces(range).map(\.fontSize) == [20, nil], "\(field): the size is not the shift's to change")
         let (caret, letter) = try typing(text(), 2, 2)
         commitPanelWidgetValue(model: caret, panelId: characterPanel, key: field, value: true)
         letter("x")
         let typed = pieces(caret)
         #expect(typed.map(\.content) == ["ab", "x", "cd"] && typed.map(\.fontSize) == [20, 20, nil], "\(field)")
-        #expect(typed.count == 3 && abs((typed[1].baselineShift ?? 0) - 20 * up) < 1e-9, "\(field): \(typed.map(\.baselineShift))")
-    }
-}
-
-/// A group no piece can hold costs no undo step, on a range or at a caret, and
-/// leaves nothing waiting.
-@MainActor @Test func aKerningWhileTypingDoesNothingAtAll() throws {
-    for hi in [0, 2] {
-        let (model, _) = try typing(Text(x: 20, y: 40, content: "abcd", fontFamily: "Helvetica", fontSize: 30), 0, hi)
-        for (field, value) in [("kerning", "Optical"), ("vertical_scale", 50.0), ("horizontal_scale", 50.0)] as [(String, Any)] {
-            commitPanelWidgetValue(model: model, panelId: characterPanel, key: field, value: value)
-        }
-        #expect(!model.canUndo && model.currentEditSession?.hasPendingOverride == false, "to \(hi)")
-        #expect(CharacterAttrs(element: model.document.getElement([0, 0]))?.kerning == "")
+        #expect(typed.map(\.jasScript) == [nil, word, nil], "\(field)")
     }
 }
 

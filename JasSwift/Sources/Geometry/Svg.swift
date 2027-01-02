@@ -729,6 +729,9 @@ private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool =
     // em; leading is a bare number of points, which only this app writes as an attribute.
     if let v = t.baselineShift {
         attrs += " baseline-shift=\"\(fmt(v))pt\""
+    } else if let word = t.jasScript, word == "super" || word == "sub" {
+        // For other programs, which raise the letters by it; here `jas:script` counts.
+        attrs += " baseline-shift=\"\(word)\""
     }
     if let v = t.dx {
         attrs += " dx=\"\(fmt(v))em\""
@@ -758,6 +761,12 @@ private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool =
     }
     if let v = t.jasNoBreak {
         attrs += " jas:no-break=\"\(v)\""
+    }
+    if let v = t.jasScript {
+        attrs += " jas:script=\"\(escapeXml(v))\""
+    }
+    for (name, v) in [("horizontal-scale", t.horizontalScale), ("vertical-scale", t.verticalScale)] {
+        if let v { attrs += " \(name)=\"\(fmt(v))\"" }
     }
     attrs += transformAttr(t.transform)
     if let v = t.jasRole {
@@ -3201,6 +3210,9 @@ private func parseTspan(_ node: XMLElement, parentStroke: Stroke? = nil) -> [Tsp
             jasFractionalWidths: .some(a("jas:fractional-widths").map { $0 == "true" }),
             jasKerningMode: .some(a("jas:kerning-mode")),
             jasNoBreak: .some(a("jas:no-break").map { $0 == "true" }),
+            jasScript: .some(a("jas:script")),
+            horizontalScale: .some(a("horizontal-scale").flatMap(parseSvgNumber)),
+            verticalScale: .some(a("vertical-scale").flatMap(parseSvgNumber)),
             letterSpacing: .some(a("letter-spacing").flatMap(emValue)),
             lineHeight: .some(a("line-height").flatMap(parseSvgNumber)),
             styleName: .some(a("jas:style-name")),
@@ -3401,49 +3413,7 @@ private func collectTspanChildren(_ elem: XMLElement, parentStroke: Stroke? = ni
     // Assign fresh sequential ids across the whole list so any
     // split-on-parse (multi-value rotate) gets consistent ids.
     for i in 0..<result.count {
-        var t = result[i]
-        t = Tspan(
-            id: UInt32(i), content: t.content,
-            baselineShift: t.baselineShift, dx: t.dx,
-            fill: t.fill,
-            stroke: t.stroke,
-            fontFamily: t.fontFamily, fontSize: t.fontSize,
-            fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-            fontWeight: t.fontWeight,
-            jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-            jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-            jasRole: t.jasRole,
-            jasLeftIndent: t.jasLeftIndent, jasRightIndent: t.jasRightIndent,
-            jasHyphenate: t.jasHyphenate,
-            jasHangingPunctuation: t.jasHangingPunctuation,
-            jasListStyle: t.jasListStyle,
-            textAlign: t.textAlign, textAlignLast: t.textAlignLast,
-            textIndent: t.textIndent,
-            jasSpaceBefore: t.jasSpaceBefore, jasSpaceAfter: t.jasSpaceAfter,
-            jasWordSpacingMin: t.jasWordSpacingMin,
-            jasWordSpacingDesired: t.jasWordSpacingDesired,
-            jasWordSpacingMax: t.jasWordSpacingMax,
-            jasLetterSpacingMin: t.jasLetterSpacingMin,
-            jasLetterSpacingDesired: t.jasLetterSpacingDesired,
-            jasLetterSpacingMax: t.jasLetterSpacingMax,
-            jasGlyphScalingMin: t.jasGlyphScalingMin,
-            jasGlyphScalingDesired: t.jasGlyphScalingDesired,
-            jasGlyphScalingMax: t.jasGlyphScalingMax,
-            jasAutoLeading: t.jasAutoLeading,
-            jasSingleWordJustify: t.jasSingleWordJustify,
-            jasHyphenateMinWord: t.jasHyphenateMinWord,
-            jasHyphenateMinBefore: t.jasHyphenateMinBefore,
-            jasHyphenateMinAfter: t.jasHyphenateMinAfter,
-            jasHyphenateLimit: t.jasHyphenateLimit,
-            jasHyphenateZone: t.jasHyphenateZone,
-            jasHyphenateBias: t.jasHyphenateBias,
-            jasHyphenateCapitalized: t.jasHyphenateCapitalized,
-            letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-            rotate: t.rotate, styleName: t.styleName,
-            textDecoration: t.textDecoration, textRendering: t.textRendering,
-            textTransform: t.textTransform, transform: t.transform,
-            xmlLang: t.xmlLang)
-        result[i] = t
+        result[i].id = UInt32(i)
     }
     return result
 }
