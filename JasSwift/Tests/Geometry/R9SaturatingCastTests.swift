@@ -191,7 +191,7 @@ struct R9SaturatingConversionTests {
     /// It is reachable with no GUI at all: OpApply feeds this function a
     /// RESOLVED op-payload literal with no range vetting, so an op carrying a
     /// non-finite `copies` crashed replay here and clamped there. The widget
-    /// route is `pr_copies`, which declares `min: 1` and no `max`.
+    /// route was `pr_copies`, which declared `min: 1` and no `max`.
     @Test func printCopiesSaturatesLikeRust() {
         let p = PrintPreferences()
         #expect(applyPrintPrefField(p, field: "copies", val: .number(.nan))?.copies == 0)

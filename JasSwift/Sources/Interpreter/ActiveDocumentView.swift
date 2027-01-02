@@ -164,6 +164,27 @@ public func treeVisibleRows(
     return out
 }
 
+/// `active_document.artboards`: one map for each artboard, in the list's order
+/// (ARTBOARDS.md §Artboard data model).
+func artboardsFacts(_ document: Document) -> [[String: Any]] {
+    document.artboards.enumerated().map { (i, ab) in
+        [
+            "id": ab.id,
+            "name": ab.name,
+            "number": i + 1,
+            "x": ab.x,
+            "y": ab.y,
+            "width": ab.width,
+            "height": ab.height,
+            "fill": ab.fill.asCanonical,
+            "show_center_mark": ab.showCenterMark,
+            "show_cross_hairs": ab.showCrossHairs,
+            "show_video_safe_areas": ab.showVideoSafeAreas,
+            "video_ruler_pixel_aspect_ratio": ab.videoRulerPixelAspectRatio,
+        ]
+    }
+}
+
 public func buildActiveDocumentView(
     model: Model?,
     layersPanelSelection: [[Int]] = [],
@@ -203,6 +224,7 @@ public func buildActiveDocumentView(
             "symbol_usage": [String: Any](),
             "redefinable_symbols": [String](),
             "selected_instances": 0,
+            "selection_has_stroke_to_outline": false,
             "has_selection": false,
             "selection_count": 0,
             "element_selection": [] as [Any],
@@ -320,23 +342,7 @@ public func buildActiveDocumentView(
     let elementSelection: [[String: Any]] = sortedSelection.map {
         ["__path__": $0.path]
     }
-    // Artboard view (ARTBOARDS.md §Artboard data model).
-    let artboardsView: [[String: Any]] = m.document.artboards.enumerated().map { (i, ab) in
-        [
-            "id": ab.id,
-            "name": ab.name,
-            "number": i + 1,
-            "x": ab.x,
-            "y": ab.y,
-            "width": ab.width,
-            "height": ab.height,
-            "fill": ab.fill.asCanonical,
-            "show_center_mark": ab.showCenterMark,
-            "show_cross_hairs": ab.showCrossHairs,
-            "show_video_safe_areas": ab.showVideoSafeAreas,
-            "video_ruler_pixel_aspect_ratio": ab.videoRulerPixelAspectRatio,
-        ]
-    }
+    let artboardsView = artboardsFacts(m.document)
     // THE shared rule (Document/Artboard.swift `currentArtboard`), not a
     // second copy of it — this used to be the only place the rule was
     // written, so every other site that wanted "the current artboard"
@@ -431,6 +437,7 @@ public func buildActiveDocumentView(
         "symbol_usage": symbolUsage(m.document),
         "redefinable_symbols": SymbolsPanel.redefinableSymbols(m.document),
         "selected_instances": SymbolsPanel.selectedInstances(m.document).count,
+        "selection_has_stroke_to_outline": Controller.hasStrokeToOutline(m.document),
         "element_selection": elementSelection,
         // The per-document recent colours, the one writable document list
         // (`runtime_contexts.yaml`), which Color and Swatches both read.
@@ -447,6 +454,8 @@ public func buildActiveDocumentView(
             if case .live(.compoundShape) = m.document.tryGetElement($0.path) { return true }
             return false
         },
+        // Release and Expand Compound Shape of the menu: they reach through groups.
+        "selection_holds_compound_shape": !Controller.selectedCompounds(m.document).isEmpty,
         // The Brushes panel's two gates (W2b-18; BRUSHES.md § Bottom toolbar):
         // a selected element is a brushed stroke when it is a path carrying a
         // non-empty stroke_brush. Only the selected elements are read. Mirrors

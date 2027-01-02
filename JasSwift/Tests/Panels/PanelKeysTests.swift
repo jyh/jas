@@ -38,7 +38,7 @@ private func ids(_ m: Model) -> [String] { m.document.artboards.map(\.id) }
     let model = twoArtboards()
     let two = ids(model)
     model.stateStore.setPanel(panel, "artboards_panel_selection", [two[1]])
-    for other in ["V", "Escape", "ArrowUp"] {
+    for other in ["V", "Escape", "ArrowLeft"] {
         #expect(!PanelKeys.take(KeyChord(key: other), contentId: panel, model: model), "\(other)")
     }
     model.stateStore.setPanel(panel, "renaming_artboard", two[1])

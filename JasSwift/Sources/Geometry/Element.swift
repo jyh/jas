@@ -4151,22 +4151,18 @@ public struct Polygon: Equatable {
     }
 }
 
-/// Return t-values in (0,1) where a cubic Bezier is at an extremum.
+/// The t in (0,1) where a cubic Bezier turns in one coordinate. The roots of
+/// a·t² + b·t + c are found without a difference of almost equal numbers: in a
+/// quadratic curve written as a cubic, a is nothing but rounding.
 private func cubicExtrema(_ p0: Double, _ p1: Double, _ p2: Double, _ p3: Double) -> [Double] {
     let a = -3*p0 + 9*p1 - 9*p2 + 3*p3
     let b = 6*p0 - 12*p1 + 6*p2
     let c = -3*p0 + 3*p1
-    if Swift.abs(a) < 1e-12 {
-        if Swift.abs(b) > 1e-12 {
-            let t = -c / b
-            return (t > 0 && t < 1) ? [t] : []
-        }
-        return []
-    }
     let disc = b*b - 4*a*c
     guard disc >= 0 else { return [] }
-    let sq = disc.squareRoot()
-    return [(-b + sq) / (2*a), (-b - sq) / (2*a)].filter { $0 > 0 && $0 < 1 }
+    let root = disc.squareRoot()
+    let q = -0.5 * (b + (b.sign == .minus ? -root : root))
+    return [(q, a), (c, q)].filter { $0.1 != 0 }.map { $0.0 / $0.1 }.filter { $0 > 0 && $0 < 1 }
 }
 
 private func quadraticExtremum(_ p0: Double, _ p1: Double, _ p2: Double) -> [Double] {

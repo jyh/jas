@@ -90,6 +90,11 @@ def duplicate_ledger_keys(src: str) -> list[str]:
 
 
 LEDGER: dict[str, dict[str, str]] = {
+    "workspace/menu_bar.rs": {
+        "let (_, y, _, h) = model.document().layers[0].children().unwrap()[0].geometric_bounds();":
+            "An assertion in `mod tests`: the box of the outline that Outline "
+            "Stroke has just made, which is a path.",
+    },
     "interpreter/properties_host.rs": {
         "let local = e.geometric_bounds();":
             "REACHABLE, UNCONVERTED — the Properties panel's single-selection "

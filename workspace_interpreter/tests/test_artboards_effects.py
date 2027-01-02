@@ -1535,10 +1535,9 @@ class TestRearrangeDirtyBlueDot:
         assert store.get_panel("artboards", "rearrange_dirty") is True
 
 
-class TestPhase1DeferralsPanelYaml:
-    """Structural tests against workspace/panels/artboards.yaml that
-    the deferred menu / footer / context-menu entries are present
-    and grayed."""
+class TestConvertAndRearrangePanelYaml:
+    """Structural tests against workspace/panels/artboards.yaml: when its
+    menu, footer and context menu offer Convert to Artboards and Rearrange."""
 
     @pytest.fixture
     def panel(self) -> dict:
@@ -1548,25 +1547,22 @@ class TestPhase1DeferralsPanelYaml:
         with open(path, encoding="utf-8") as f:
             return yaml.safe_load(f)
 
-    def test_menu_convert_grayed(self, panel):
+    def test_menu_convert_needs_a_selection(self, panel):
         menu = panel.get("menu", [])
         entry = next(m for m in menu if isinstance(m, dict) and m.get("label") == "Convert to Artboards")
-        assert entry.get("enabled_when") == "false"
-        assert "Coming soon" in entry.get("description", "")
+        assert entry.get("enabled_when") == "active_document.has_selection"
 
-    def test_menu_rearrange_grayed(self, panel):
+    def test_menu_rearrange_needs_two(self, panel):
         menu = panel.get("menu", [])
         entry = next(m for m in menu if isinstance(m, dict) and m.get("label") == "Rearrange...")
-        assert entry.get("enabled_when") == "false"
-        assert "Coming soon" in entry.get("description", "")
+        assert entry.get("enabled_when") == "active_document.artboards_count >= 2"
 
-    def test_footer_rearrange_grayed_with_badge(self, panel):
+    def test_footer_rearrange_needs_two_and_has_a_badge(self, panel):
         content = panel.get("content", {})
         footer = next(c for c in content.get("children", []) if isinstance(c, dict) and c.get("id") == "ap_footer")
         rearrange = next(ch for ch in footer.get("children", []) if isinstance(ch, dict) and ch.get("id") == "ap_rearrange")
-        assert rearrange.get("bind", {}).get("disabled") == "true"
+        assert rearrange.get("bind", {}).get("disabled") == "active_document.artboards_count < 2"
         assert rearrange.get("bind", {}).get("badge") == "panel.rearrange_dirty"
-        assert rearrange.get("description") == "Coming soon"
 
     def test_context_menu_exists_on_rows(self, panel):
         content = panel.get("content", {})
@@ -1581,14 +1577,13 @@ class TestPhase1DeferralsPanelYaml:
         assert "Delete Artboards" in labels
         assert "Convert to Artboards" in labels
 
-    def test_context_menu_convert_is_grayed(self, panel):
+    def test_context_menu_convert_needs_a_selection(self, panel):
         content = panel.get("content", {})
         list_container = next(c for c in content.get("children", []) if isinstance(c, dict) and c.get("id") == "ap_list")
         row = list_container.get("do", {})
         ctx_menu = row.get("context_menu", [])
         convert = next(m for m in ctx_menu if isinstance(m, dict) and m.get("label") == "Convert to Artboards")
-        assert convert.get("enabled_when") == "false"
-        assert convert.get("tooltip") == "Coming soon"
+        assert convert.get("enabled_when") == "active_document.has_selection"
 
 
 class TestDeleteArtboardFromDialog:

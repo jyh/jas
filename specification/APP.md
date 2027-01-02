@@ -175,7 +175,8 @@ With no document the facts of `active_document` are false and 0. An item without
 - **While a text is typed,** Undo, Redo, Cut, Copy, Paste and Select All go to the text, as their keys would. Any other item works on the document (OP_LOG.md, *Gestures and live edits*).
 - **Cut** asks first when instances would lose their original (DIALOGS.md, *Questions before something is lost*).
 - **A panel of the Window menu** that is brought up is also scrolled into view in its dock.
-- **Simplify** (`menu_simplify`, the action `simplify`) stands in the Object menu between Show All and Make Instance, with a separator on each side. It can be chosen while something is selected. It opens no dialog: it works at once, with a precision of 0.5 pt (EDITING.md, *Simplify*).
+- **Simplify** (`menu_simplify`, the action `simplify`) stands in the Object menu after Show All and a separator. It can be chosen while something is selected. It opens no dialog: it works at once, with a precision of 0.5 pt (EDITING.md, *Simplify*).
+- **Outline Stroke** (`menu_outline_stroke`, the action `outline_stroke`) stands below Simplify, and a separator below it. It can be chosen while something with a stroke that can be outlined is selected (STROKES.md, *Outline Stroke*). It opens no dialog.
 - **Tile** ends a maximised canvas and counts 36 px for a collapsed dock (WORKSPACE.md).
 
 ### Submenus of the Window menu

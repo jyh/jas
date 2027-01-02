@@ -23,8 +23,10 @@ description: >
 
   Enable / disable rules:
   - Every operation button requires at least 2 selected elements.
-  - The Expand button and Release / Expand Compound Shape menu items
-    require the selection to contain at least one compound shape.
+  - The Expand button requires a selected compound shape.
+  - The Release and Expand Compound Shape menu items reach through groups:
+    they require a compound shape, not locked, in the selection or in a
+    selected group.
   - Repeat Boolean Operation enables only when last_operation is not
     null and the current selection satisfies that op's gate.
 
@@ -55,15 +57,19 @@ init:
 menu:
   - label: "Repeat Boolean Operation"
     action: repeat_boolean_operation
+    enabled_when: "state.last_boolean_op != null and active_document.selection_count >= 2"
   - label: "Boolean Options…"
     action: open_boolean_options
   - separator
   - label: "Make Compound Shape"
     action: make_compound_shape
+    enabled_when: "active_document.selection_count >= 2"
   - label: "Release Compound Shape"
     action: release_compound_shape
+    enabled_when: "active_document.selection_holds_compound_shape"
   - label: "Expand Compound Shape"
     action: expand_compound_shape
+    enabled_when: "active_document.selection_holds_compound_shape"
   - separator
   - label: "Reset Panel"
     action: reset_boolean_panel

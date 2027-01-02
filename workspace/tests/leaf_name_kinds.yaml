@@ -41,6 +41,7 @@ kinds:
   - { kind: placeholder, takes_summary: true, decoration: false, why: "a preview tile shows only a picture" }
   - { kind: element_preview, takes_summary: false, decoration: true, why: "drawn only as the Layers row's thumbnail (lp_preview), beside the name text that names the row (row 338)" }
   - { kind: brush_preview, takes_summary: true, decoration: false, why: "a preview shows only a picture" }
+  - { kind: page_preview, takes_summary: true, decoration: false, why: "the picture of a printed page shows only a picture; its two buttons have names of their own" }
   - { kind: color_bar, takes_summary: true, decoration: false, why: "a colour bar shows only colour" }
   - { kind: color_hue_bar, takes_summary: true, decoration: false, why: "a hue bar shows only colour" }
   - { kind: color_gradient, takes_summary: true, decoration: false, why: "a gradient field shows only colour" }

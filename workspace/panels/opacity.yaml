@@ -139,7 +139,7 @@ menu:
   - label: "Disable Opacity Mask"
     action: disable_opacity_mask
     enabled_when: "selection_has_mask"
-  - label: "Unlink Opacity Mask"
+  - label: "{{if selection_has_mask and not selection_mask_linked then 'Link Opacity Mask' else 'Unlink Opacity Mask'}}"
     action: unlink_opacity_mask
     enabled_when: "selection_has_mask"
   - separator

@@ -1,8 +1,8 @@
 [
   {
-    "name": "print_done_stores_the_edited_copies",
+    "name": "print_done_stores_the_edited_placement",
     "setup_svg": "rect_with_stroke.svg",
-    "note": "print_dialog_done writes every dialog field into the document's print preferences; Copies (General, the first tab) is edited to 3, so the golden carries copies 3.",
+    "note": "print_dialog_done writes the dialog's fields into the document's print preferences; Placement X (General, the first tab) is edited to 3, so the golden carries placement_x 3.",
     "actions": [
       {
         "action": "open_print_dialog",
@@ -11,7 +11,7 @@
       {
         "dialog_event": {
           "address": {
-            "id": "pr_copies"
+            "id": "pr_placement_x"
           },
           "event": "commit",
           "value": "3"
@@ -28,11 +28,11 @@
     ],
     "expected_dialog": null,
     "expected_document": "changed",
-    "expected_json": "print_done_stores_the_edited_copies_expected.json",
+    "expected_json": "print_done_stores_the_edited_placement_expected.json",
     "expected_can_undo": true
   },
   {
-    "name": "print_print_stores_the_edited_copies_and_exports_a_pdf",
+    "name": "print_print_stores_the_edited_placement_and_exports_a_pdf",
     "setup_svg": "rect_with_stroke.svg",
     "note": "print_dialog_print makes Done's field writes, asks for the PDF save (geometry.export_pdf) and closes the dialog, so it is held to the Done case's golden. The save is the shell's: Rust's engine NAMES it in the reply (export_pdf), Swift's PdfExport seam records it in the test. expected_pdf_export says a save was asked for.",
     "actions": [
@@ -43,7 +43,7 @@
       {
         "dialog_event": {
           "address": {
-            "id": "pr_copies"
+            "id": "pr_placement_x"
           },
           "event": "commit",
           "value": "3"
@@ -60,14 +60,14 @@
     ],
     "expected_dialog": null,
     "expected_document": "changed",
-    "expected_json": "print_done_stores_the_edited_copies_expected.json",
+    "expected_json": "print_done_stores_the_edited_placement_expected.json",
     "expected_pdf_export": true,
     "expected_can_undo": true
   },
   {
     "name": "print_cancel_stores_nothing",
     "setup_svg": "rect_with_stroke.svg",
-    "note": "Cancel runs dismiss_dialog: the edit to Copies is dropped and the document is as it opened.",
+    "note": "Cancel runs dismiss_dialog: the edit to Placement X is dropped and the document is as it opened.",
     "actions": [
       {
         "action": "open_print_dialog",
@@ -76,7 +76,7 @@
       {
         "dialog_event": {
           "address": {
-            "id": "pr_copies"
+            "id": "pr_placement_x"
           },
           "event": "commit",
           "value": "3"
@@ -98,7 +98,7 @@
   {
     "name": "print_a_tab_switch_keeps_the_edits",
     "setup_svg": "rect_with_stroke.svg",
-    "note": "The dialog is tabbed: Copies is on General, Flatness on Graphics. A tab switch writes dialog.active_tab and nothing else, so both edits survive switching away and back. A widget is addressable only while its page is the active one.",
+    "note": "The dialog is tabbed: Placement X is on General, Flatness on Graphics. A tab switch writes dialog.active_tab and nothing else, so both edits survive switching away and back. A widget is addressable only while its page is the active one.",
     "actions": [
       {
         "action": "open_print_dialog",
@@ -107,7 +107,7 @@
       {
         "dialog_event": {
           "address": {
-            "id": "pr_copies"
+            "id": "pr_placement_x"
           },
           "event": "commit",
           "value": "3"
@@ -145,7 +145,7 @@
       "id": "print",
       "state": {
         "active_tab": "general",
-        "copies": 3,
+        "placement_x": 3,
         "gfx_flatness": 2
       }
     },

@@ -216,7 +216,7 @@ use crate::tools::tool::OpenedDialog;
 
 /// Give the active tool a double click at (`x`, `y`) of the canvas; the dialog
 /// it opened, if any (the Artboard tool's options).
-fn double_click_tool(st: &mut AppState, x: f64, y: f64) -> OpenedDialog {
+pub(crate) fn double_click_tool(st: &mut AppState, x: f64, y: f64) -> OpenedDialog {
     let kind = st.active_tool;
     let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
     let facts = st.artboard_tool_facts();
@@ -1099,6 +1099,7 @@ pub fn App() -> Element {
             .unwrap_or_else(|| active_tool.cursor_css().to_string());
         yaml_cursor_to_css(&raw).to_string()
     };
+    let name_field = crate::workspace::name_field::name_field(&app.borrow());
     // --- Tab bar ---
     let borrowed = app.borrow();
     // Row 302: each tab and its close button carry the ids the engine's plan
@@ -1745,6 +1746,12 @@ pub fn App() -> Element {
                             onmouseup: on_mouseup,
                             ondoubleclick: on_dblclick,
                             onwheel: on_wheel,
+                        }
+                        for field in name_field {
+                            {crate::workspace::name_field::name_field_view(field, {
+                                let act = act.clone();
+                                move |f| (act.borrow_mut())(f)
+                            })}
                         }
                     } else {
                         span {

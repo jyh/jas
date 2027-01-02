@@ -1085,6 +1085,55 @@ public class Controller {
         if changed { model.editDocument(newDoc) }
     }
 
+    /// `Object > Outline Stroke` (specification/STROKES.md): in the place of each
+    /// selected element what it becomes with its stroke as a shape,
+    /// ``outlinedStroke(_:_:brushes:)``. The selection stays on them, whole.
+    public func outlineStroke(brushes: [String: Any]) {
+        let doc = model.document
+        let resolver = DocResolver(doc)
+        let made: [(ElementPath, Element)] = doc.selection.compactMap { es in
+            guard !doc.effectiveLocked(es.path), let elem = doc.tryGetElement(es.path) else { return nil }
+            return outlinedStroke(elem, resolver, brushes: brushes).map { (es.path, $0) }
+        }
+        if made.isEmpty { return }
+        var newDoc = doc
+        for (path, elem) in made { newDoc = newDoc.replaceElement(path, with: elem) }
+        let paths = Set(made.map(\.0))
+        model.editDocument(newDoc.replacing(selection: doc.selection.map { paths.contains($0.path) ? .all($0.path) : $0 }))
+    }
+
+    /// The op of Outline Stroke: with the brushes that the selected strokes are
+    /// drawn with, so that it does the same wherever it is done again. nil when
+    /// there is nothing to outline. Rust `Controller::outline_stroke_op`.
+    static func outlineStrokeOp(_ doc: Document, _ libraries: [String: Any]) -> [String: Any]? {
+        guard hasStrokeToOutline(doc) else { return nil }
+        let resolver = DocResolver(doc)
+        var used = Set<String>()
+        func note(_ e: Element) {
+            e.forEachPart { if case .path(let p) = $0, let slug = p.strokeBrush { used.insert(slug) } }
+        }
+        for e in doc.selection.compactMap({ doc.tryGetElement($0.path) }) {
+            note(e)
+            for id in idsShown(by: e, in: doc) { resolver.resolve(ElementRef(id)).map(note) }
+        }
+        var brushes: [String: [String: Any]] = [:]
+        for slug in used.sorted() {
+            guard let found = brush(slug, in: libraries) else { continue }
+            let library = String(slug[..<(slug.firstIndex(of: "/") ?? slug.endIndex)])
+            brushes[library] = ["brushes": (brushes[library]?["brushes"] as? [[String: Any]] ?? []) + [found]]
+        }
+        return brushes.isEmpty ? ["op": "outline_stroke"] : ["op": "outline_stroke", "brushes": brushes]
+    }
+
+    /// `active_document.selection_has_stroke_to_outline`.
+    static func hasStrokeToOutline(_ doc: Document) -> Bool {
+        let resolver = DocResolver(doc)
+        return doc.selection.contains { es in
+            !doc.effectiveLocked(es.path)
+                && doc.tryGetElement(es.path).map { JasLib.hasStrokeToOutline($0, resolver) } == true
+        }
+    }
+
     /// `Object > Lock` (Ctrl+2, `workspace/actions.yaml` §lock): set the
     /// `locked` flag on each selected element and clear the selection.
     ///
@@ -1746,20 +1795,10 @@ public class Controller {
         }
     }
 
-    /// Put `partsOf(compound)` in place of every compound shape the selection
-    /// holds, each in the compound's OWN parent at its own place, at any depth,
-    /// and select the parts.
-    ///
-    /// The selection holds a compound THROUGH groups and layers, never into
-    /// another compound: a group selected around a compound answers as its sole
-    /// member would. A locked one, or one that stands in what is locked, is
-    /// neither released nor expanded. Mirrors Rust `replace_selected_compounds`.
-    ///
-    /// A transformed element holds one child. In it one part stands where the
-    /// compound stood, and several stand there in a group; when there is none,
-    /// the transformed element goes too.
-    private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]) {
-        let doc = model.document
+    /// The compound shapes that Release and Expand take apart: the selected ones
+    /// and those in selected groups and layers, in order, but for locked ones and
+    /// what is in something locked. Rust `Controller::selected_compounds`.
+    public static func selectedCompounds(_ doc: Document) -> [ElementPath] {
         var found: Set<ElementPath> = []
         func collect(_ elem: Element, _ path: ElementPath) {
             if elem.isLocked { return }
@@ -1774,12 +1813,29 @@ public class Controller {
             let within = (1..<max(1, es.path.count)).contains { doc.tryGetElement(Array(es.path[..<$0]))?.isLocked ?? false }
             if !within, let elem = doc.tryGetElement(es.path) { collect(elem, es.path) }
         }
-        guard !found.isEmpty else { return }
+        return found.sorted { $0.lexicographicallyPrecedes($1) }
+    }
+
+    /// Put `partsOf(compound)` in place of every compound shape the selection
+    /// holds, each in the compound's OWN parent at its own place, at any depth,
+    /// and select the parts.
+    ///
+    /// The selection holds a compound THROUGH groups and layers, never into
+    /// another compound: a group selected around a compound answers as its sole
+    /// member would. A locked one, or one that stands in what is locked, is
+    /// neither released nor expanded. Mirrors Rust `replace_selected_compounds`.
+    ///
+    /// A transformed element holds one child. In it one part stands where the
+    /// compound stood, and several stand there in a group; when there is none,
+    /// the transformed element goes too.
+    private func replaceSelectedCompounds(with partsOf: (CompoundShape) -> [Element]) {
+        let doc = model.document
+        var paths = Self.selectedCompounds(doc)
+        guard !paths.isEmpty else { return }
         func isTransformed(_ path: ElementPath) -> Bool {
             if case .live(.transformed)? = doc.tryGetElement(path) { return true }
             return false
         }
-        var paths = found.sorted { $0.lexicographicallyPrecedes($1) }
         var newDoc = doc
         var counts: [ElementPath: Int] = [:]
         // Where the parts of each stand in a group of their own.

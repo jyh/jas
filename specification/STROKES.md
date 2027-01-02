@@ -1,6 +1,6 @@
 # Strokes: dashes, arrowheads, profiles, brushes
 
-This page says how a stroke is drawn when it is more than a plain line: dashes and their alignment to the anchors, arrowheads, width profiles, the four kinds of brush, and what an edit of the stroke writes into the document. At the end it says what becomes of a gradient when an element is cut in parts. The fields of a stroke are in DATA.md and DOCUMENT.md; the Stroke and Brushes panels are in PANELS.md; how the picture is put together, with the painting of gradients, is in CANVAS.md.
+This page says how a stroke is drawn when it is more than a plain line: dashes and their alignment to the anchors, arrowheads, width profiles, the four kinds of brush, and what an edit of the stroke writes into the document, and Outline Stroke, which makes a shape of a stroke. At the end it says what becomes of a gradient when an element is cut in parts. The fields of a stroke are in DATA.md and DOCUMENT.md; the Stroke and Brushes panels are in PANELS.md; how the picture is put together, with the painting of gradients, is in CANVAS.md.
 
 Widths and lengths are points, y grows downward. **The normal** used here is (−sin θ, cos θ) for the direction θ. It points to the right hand of one who walks along the path: below a line that runs to the right.
 
@@ -41,7 +41,7 @@ Quarter curves are cubic with the factor 0.5522847498. The width points and arro
 
 The pattern runs from the start of the piece to its end, over the corners, the closing side of a `Z` included. The last dash is cut off at the end. A closed piece does not join its last dash to its first.
 
-When painted, the pattern is shifted by `dash_offset`: the piece begins that far inside the pattern.
+When painted, the pattern is shifted by `dash_offset`: the piece begins that far inside the pattern. On a closed piece that begins and ends in a dash, the browser paints these two as one, with the stroke's join at the start. Apple's canvas and most PDF readers paint two with their caps.
 
 ### Aligned (`dash_align_anchors` true)
 
@@ -217,6 +217,35 @@ A field of the Stroke panel, and the effects that set `state.stroke_…` (EFFECT
 *Example.* A line of 3 pt, a path of 6 pt and a rect without a stroke are selected, and the profile is set to `taper_both`. The line gets 0, 1.5, 0, the path 0, 3, 0, and the rect a stroke of 3 pt without width points. If the weight is then set to 10, the points become 0, 5, 0.
 
 *Example.* Of two selected paths one has the pattern 12, 6, the other 6, 6, 3, 3. The panel shows the first gap, 6, and five blank fields. The first gap is set to 9: both have 12, 9.
+
+## Outline Stroke
+
+**Outline Stroke of the Object menu** makes of every stroke in the selection a shape of its own, filled as the stroke was painted. **The picture stays as it was;** from then on the stroke's edge is an outline like any other. It can be chosen when `active_document.selection_has_stroke_to_outline` is true: a stroke is drawn on a selected element, or on something in a selected group or instance, that is no text and is not locked. It opens no dialog and is one undo step, and none when nothing changes. The operation is `outline_stroke` (OP_LOG.md).
+
+**What it goes through.** Each selected element, and in a group all that is in it, each in its own coordinates, so a stroke in a scaled group stays as thick as it looks. Texts, locked elements and what is in a locked group stay as they are, wherever they stand.
+
+**What a shape becomes:**
+
+| the element | becomes |
+|---|---|
+| with a stroke and no fill | the stroke's shape, in its place |
+| with a fill and a stroke | a group of two: the element without its stroke, and above it the stroke's shape |
+| with a hollow arrowhead (`open_…`) | a group: the line with what else is filled with its colour, then each head's white middle with its edge above it |
+| painted by a bristle brush | a group of the bristles' shapes, for they are seen through each other |
+| a compound shape or another live shape with a fill and a stroke | a group of two: the live shape, still live, without its stroke, and the stroke's shape. Without a fill only the stroke's shape stays, as in the first row, and it is no longer live |
+| an instance | a group of what it shows, with the strokes outlined, in its place and no longer tied to its original. The original keeps its stroke. An instance that shows no stroke stays an instance |
+
+What takes the element's place also takes its id, name, lock, visibility, opacity, blend mode, transform and mask. It stays selected, whole.
+
+**The stroke's shape** is exactly the area that is painted, by the rules of this page: weight, caps, joins, mitre limit, `align`, dashes with their alignment and offset, arrowheads, width profile and brush. The curves of the edge are curves, at most 0.01 pt beside the true line, and straight edges are straight. Dashes that meet at the start of a closed piece are one, as the browser paints them. It is a polygon when it is one ring of straight sides, else a path. Parts that lie over each other are one: where a faded stroke's arrowhead lay over its line, or two stamps of a pattern brush over each other, it is no longer darker there.
+
+**What it is filled with.** The stroke's colour and opacity; of a brush, the colour it paints in. A stroke's gradient is fitted to the new shape's box by the formulas of BOOLEAN.md, *Gradients*, so that it lies where it did.
+
+**Nothing to outline.** A stroke of no weight and without width points, dashes that cover nothing, and a shape that reaches farther than 1 000 000 pt from the start of its coordinates stay as they are. So does a stroke of more than 5 000 dashes (its length over that of the pattern, times the dashes in the pattern) or stamps of a pattern brush: to join them would take too long. The same holds for dashes much finer than the line is wide round many corners, when more than 300 000 pairs of their edges would have to be looked at in one step. A brush that is not found leaves the plain stroke, as when it is painted.
+
+*Example.* A rect at 12, 12, 48 × 36, yellow with a blue stroke of 6 pt and the opacity 0.5, becomes a group with the rect's id, name and opacity 0.5. In it lie the yellow rect and the blue path `M9,9 L63,9 L63,51 L9,51 Z M15,15 L57,15 L57,45 L15,45 Z`.
+
+*Example.* A line from 90, 30 to 150, 30 of 6 pt with a simple arrow at its end becomes one polygon of seven corners: 90,27 126,27 126,18 150,30 126,42 126,33 90,33.
 
 ## Gradients on a part of an element
 

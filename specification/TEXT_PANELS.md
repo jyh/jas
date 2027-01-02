@@ -207,7 +207,8 @@ Every marker of the selected texts counts as one paragraph, and a text without a
 - A field shows the value on which **all** paragraphs agree.
 - **Where the alignments differ, in `text_align` or in `text_align_last`, all seven buttons are off**, and a press on any of them writes. `text_align` `justify` lights the button of its last line; without a `text_align_last` that jas knows, and for `text_align` `left` with any last line, it is Align Left.
 - **Where a number differs**, its field is blank. Left as it is it writes nothing; a number typed there goes to all paragraphs.
-- **Where the list style or Hyphenate differs**, there is no blank. The panel shows what it held after the last edit made in it, and the plain value if there was none. A press on Hyphenate writes the opposite of that: it turns it on in all paragraphs when the box is empty, and off in all when it is ticked.
+- **Where Hyphenate differs**, its box shows a dash. A press turns it on in all paragraphs, and the next one off.
+- **Where the list style differs**, there is no blank. The panel shows what it held after the last edit made in it, and the plain value if there was none.
 - The list fields show the style in the list it belongs to and None in the other. A style that begins neither with `bullet-` nor with `num-` shows None in both.
 
 **What is greyed.** `text_selected` is true when any entry of the selection is a `text` or `text_path`; other elements in the selection do not matter. `area_text_selected` is true when there is one and **every** selected text is area text; a `text_path` never is. The four Justify buttons, the three indents, Hyphenate and the menu's Hanging Punctuation need the second, all others in the panel the first. A press on a greyed one does nothing. What stands in the document stays: a text that had an indent keeps it when it becomes point text.
@@ -221,7 +222,7 @@ Every marker of the selected texts counts as one paragraph, and a text without a
 
 ## The dialogs Justification and Hyphenation
 
-**On opening** each field looks at the markers of the selected texts: an attribute that is missing counts as its plain value; the shared value is shown, and a field on which they differ is blank. Without any marker the plain values stand there. Here a text without a marker beside one with a marker does not count.
+**On opening** each field looks at the markers of the selected texts: an attribute that is missing counts as its plain value; the shared value is shown, and a field on which they differ is blank, a tick box with a dash in it. Without any marker the plain values stand there. Here a text without a marker beside one with a marker does not count.
 
 | dialog field | plain | limits |
 |---|---|---|

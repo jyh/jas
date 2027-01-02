@@ -2104,7 +2104,7 @@ fn draw_artboard_labels(ctx: &CanvasRenderingContext2d, doc: &Document) {
     ctx.set_text_baseline("bottom");
     ctx.set_text_align("left");
     for (i, ab) in doc.artboards.iter().enumerate() {
-        let label = format!("{}  {}", i + 1, ab.name);
+        let label = crate::document::artboard::name_label(i, ab);
         // Label sits just above the top-left corner, offset a few
         // document units up.
         let _ = ctx.fill_text(&label, ab.x, ab.y - 3.0);
@@ -2168,6 +2168,17 @@ fn draw_artboard_display_marks(ctx: &CanvasRenderingContext2d, doc: &Document) {
 // ---------------------------------------------------------------------------
 // Public render function
 // ---------------------------------------------------------------------------
+
+/// The layers of a drawing that is no model's, on a canvas `w` by `h` pixels: the
+/// Print dialog's picture ([`super::page_picture`]).
+pub(super) fn render_layers(ctx: &CanvasRenderingContext2d, w: u32, h: u32, doc: &Document, brush_libraries: &serde_json::Value) {
+    let _brush_guard = register_brush_libraries(brush_libraries.clone());
+    let _ref_index_guard = register_ref_index(doc);
+    // What the live elements remember is the open drawing's, and must be again.
+    crate::geometry::live::clear_recompute_cache();
+    draw_page_layers(ctx, TargetSize { w, h }, doc);
+    crate::geometry::live::clear_recompute_cache();
+}
 
 /// Render the entire document to the canvas.
 ///

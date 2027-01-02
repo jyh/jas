@@ -1209,10 +1209,10 @@
       "checker": null,
       "checker_gap": "None needed: each runner makes the PDF and reads its page; the Mac's draws it too.",
       "claim_style": {
-        "rust": "path reference (print/fit_to_page.json and print/which_layers.json, include_str!)",
-        "swift": "path reference (print/fit_to_page.json and print/which_layers.json)"
+        "rust": "path reference (print/sheets.json and print/which_layers.json, include_str!)",
+        "swift": "path reference (print/sheets.json and print/which_layers.json)"
       },
-      "notes": "What fit_to_page makes of an artboard larger than the paper (EXPORT.md, Scale and place), and which layers print_layers prints (What is drawn). The reference makes no PDF."
+      "notes": "Which artboards a job prints, on which sheets, and where a page lies on them (EXPORT.md, The pages), and which layers print_layers prints (What is drawn). The reference makes no PDF."
     },
     "test_fixtures/preference_actions": {
       "kind": "fixtures",

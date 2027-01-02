@@ -160,6 +160,22 @@ private func menu(_ model: [MenuModel], _ label: String) -> MenuModel? {
     #expect(s?.key == "g")
 }
 
+/// Every fact of the document that an item of `menubar.yaml` asks for is built,
+/// with a document and without: one left out reads as null, and its item is grey
+/// for ever.
+@Test func theMenuBuildsEveryFactItsItemsAskFor() throws {
+    let bar = try #require(WorkspaceData.load()).menubar()
+    let text = String(decoding: try JSONSerialization.data(withJSONObject: bar), as: UTF8.self)
+    let asked = Set(text.components(separatedBy: "active_document.").dropFirst()
+        .map { String($0.prefix { $0.isLetter || $0.isNumber || $0 == "_" }) })
+    #expect(asked.count >= 7)
+    for model in [nil, Model(document: Document(layers: []))] {
+        let ctx = buildMenuContext(model: model, tabCount: 1, hasSelection: nil, canUndo: nil, canRedo: nil, workspace: nil)
+        let facts = try #require(ctx["active_document"] as? [String: Any])
+        for fact in asked { #expect(facts[fact] != nil, "active_document.\(fact) is not built") }
+    }
+}
+
 // ── Live menu enabled / checked wiring ───────────────────────────
 //
 // The live menu (`JasCommands.actionButton`) builds the menu ctx via

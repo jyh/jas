@@ -433,6 +433,14 @@ state:
       categorical. Default false (the reference design ships
       this checkbox unchecked).
 
+  # ── Artboard tool ─────────────────────────────────────────────
+  artboard_move_artwork:
+    type: bool
+    default: true
+    description: >
+      Whether an artboard that the Artboard tool moves or copies takes along
+      the elements that lie on it. Switched in the Artboards panel's menu.
+
   # ── Eyedropper tool options ───────────────────────────────────
   # Per-document persistence for the Eyedropper Tool Options
   # dialog. 25 boolean toggles gating which attribute groups and

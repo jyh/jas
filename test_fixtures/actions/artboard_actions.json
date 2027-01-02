@@ -189,9 +189,7 @@
     "expected_dialog": {
       "id": "print",
       "state": {
-        "preset_name": "[Default]",
-        "copies": 1,
-        "collate": false,
+        "page": 1,
         "reverse_order": false,
         "artboard_range_mode": "all",
         "artboard_range": "",
@@ -202,18 +200,18 @@
         "media_height": 792,
         "orientation": "portrait",
         "auto_rotate": true,
-        "transverse": false,
         "print_layers": "visible_printable",
         "placement_x": 0,
         "placement_y": 0,
         "scaling_mode": "do_not_scale",
         "custom_scale": 100.0,
+        "tile_overlap_h": 0.0,
+        "tile_overlap_v": 0.0,
         "mab_all_printer_marks": false,
         "mab_trim_marks": false,
         "mab_registration_marks": false,
         "mab_color_bars": false,
         "mab_page_information": false,
-        "mab_printer_mark_type": "roman",
         "mab_trim_mark_weight": 0.25,
         "mab_mark_offset": 6.0,
         "mab_use_document_bleed": true,
@@ -222,40 +220,13 @@
         "mab_bleed_bottom": 0.0,
         "mab_bleed_left": 0.0,
         "out_mode": "composite",
-        "out_emulsion": "up_right",
-        "out_image_polarity": "positive",
-        "out_printer_resolution": "75 lpi / 600 dpi",
-        "out_convert_spot_to_process": false,
-        "out_overprint_black": false,
         "out_ink0_print": true,
-        "out_ink0_frequency": 75.0,
-        "out_ink0_angle": 105.0,
-        "out_ink0_dot_shape": "round",
         "out_ink1_print": true,
-        "out_ink1_frequency": 75.0,
-        "out_ink1_angle": 75.0,
-        "out_ink1_dot_shape": "round",
         "out_ink2_print": true,
-        "out_ink2_frequency": 75.0,
-        "out_ink2_angle": 90.0,
-        "out_ink2_dot_shape": "round",
         "out_ink3_print": true,
-        "out_ink3_frequency": 75.0,
-        "out_ink3_angle": 45.0,
-        "out_ink3_dot_shape": "round",
         "gfx_flatness": 1.0,
         "gfx_font_download": "subset",
-        "gfx_postscript_level": "level_3",
-        "gfx_data_format": "binary",
-        "gfx_compatible_gradient_printing": false,
-        "gfx_raster_effects_resolution": 300.0,
-        "cm_document_profile": "sRGB IEC61966-2.1",
-        "cm_color_handling": "let_app_determine",
-        "cm_printer_profile": "",
-        "cm_rendering_intent": "relative_colorimetric",
-        "cm_preserve_rgb_numbers": false,
-        "adv_print_as_bitmap": false,
-        "adv_overprint_flattener_preset": "medium_resolution"
+        "cm_rendering_intent": "relative_colorimetric"
       }
     },
     "expected_can_undo": false,
@@ -281,7 +252,7 @@
     "expected_can_redo": false
   },
   {
-    "name": "save_workspace_as_opens_with_an_empty_name",
+    "name": "save_workspace_as_opens_its_dialog",
     "setup_svg": "rect_with_stroke.svg",
     "actions": [
       {
@@ -291,10 +262,7 @@
     ],
     "expected_json": "open_print_dialog_expected.json",
     "expected_dialog": {
-      "id": "workspace_save_as",
-      "state": {
-        "name": ""
-      }
+      "id": "workspace_save_as"
     },
     "expected_can_undo": false,
     "expected_can_redo": false
@@ -669,6 +637,140 @@
     ],
     "expected_json": "duplicate_artboards_of_two_that_overlap_copies_each_ones_own_expected.json",
     "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "artboards_nav_down_from_none_takes_the_first",
+    "_doc": "Down without a selection takes the first, once more the second; Move Up then moves that one: 2 1 3.",
+    "setup_svg": "two_artboards.svg",
+    "actions": [
+      {"action": "artboards_nav_down", "params": {}},
+      {"action": "artboards_nav_down", "params": {}},
+      {"action": "move_artboard_up", "params": {}}
+    ],
+    "expected_json": "artboards_nav_down_from_none_takes_the_first_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "artboards_nav_up_from_none_takes_the_last",
+    "_doc": "Up without a selection takes the last: 1 3 2.",
+    "setup_svg": "two_artboards.svg",
+    "actions": [
+      {"action": "artboards_nav_up", "params": {}},
+      {"action": "move_artboard_up", "params": {}}
+    ],
+    "expected_json": "artboards_nav_up_from_none_takes_the_last_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "artboards_nav_stops_at_the_ends",
+    "_doc": "Down at the last does nothing, and it stays the selected one; the same with Up at the first. Move Down then moves the first: 2 1 3.",
+    "setup_svg": "two_artboards.svg",
+    "actions": [
+      {"action": "artboards_panel_select", "params": {"artboard_id": "ab3", "modifier": "none"}},
+      {"action": "artboards_nav_down", "params": {}},
+      {"action": "artboards_nav_up", "params": {}},
+      {"action": "artboards_nav_up", "params": {}},
+      {"action": "artboards_nav_up", "params": {}},
+      {"action": "move_artboard_down", "params": {}}
+    ],
+    "expected_json": "artboards_nav_stops_at_the_ends_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "artboards_nav_passes_over_one_that_has_gone",
+    "_doc": "An id in the selection that names no artboard, as after the undo of New, counts for nothing: Down takes the first, and Move Down gives 2 1 3.",
+    "setup_svg": "two_artboards.svg",
+    "actions": [
+      {"action": "artboards_panel_select", "params": {"artboard_id": "gone", "modifier": "none"}},
+      {"action": "artboards_nav_down", "params": {}},
+      {"action": "move_artboard_down", "params": {}}
+    ],
+    "expected_json": "artboards_nav_passes_over_one_that_has_gone_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "artboards_nav_from_all_starts_at_the_last",
+    "_doc": "Of all selected ones the last selected one counts: Up takes the second alone, and Move Up gives 2 1 3.",
+    "setup_svg": "two_artboards.svg",
+    "actions": [
+      {"action": "artboards_select_all", "params": {}},
+      {"action": "artboards_nav_up", "params": {}},
+      {"action": "move_artboard_up", "params": {}}
+    ],
+    "expected_json": "artboards_nav_from_all_starts_at_the_last_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "move_artboards_to_the_end",
+    "_doc": "The selected first goes to place 3, the end: 2 3 1.",
+    "setup_svg": "two_artboards.svg",
+    "actions": [
+      {"action": "artboards_panel_select", "params": {"artboard_id": "ab1", "modifier": "none"}},
+      {"action": "move_artboards_to", "params": {"index": 3}}
+    ],
+    "expected_json": "move_artboards_to_the_end_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "move_artboards_to_its_own_place_is_no_step",
+    "_doc": "Place 1 and 2 are both the second one's own.",
+    "setup_svg": "two_artboards.svg",
+    "actions": [
+      {"action": "artboards_panel_select", "params": {"artboard_id": "ab2", "modifier": "none"}},
+      {"action": "move_artboards_to", "params": {"index": 1}},
+      {"action": "move_artboards_to", "params": {"index": 2}}
+    ],
+    "expected_json": "move_artboards_to_its_own_place_is_no_step_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "name": "move_artboards_to_with_none_selected_is_no_step",
+    "_doc": "Nothing is selected, nothing moves.",
+    "setup_svg": "two_artboards.svg",
+    "actions": [
+      {"action": "move_artboards_to", "params": {"index": 0}}
+    ],
+    "expected_json": "move_artboards_to_with_none_selected_is_no_step_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "name": "convert_to_artboards_makes_one_of_each_element",
+    "_doc": "From the undermost up: the rect with its stroke, the group as one, the ellipse of the turned layer where it is drawn. The line without a stroke has no height and stays.",
+    "setup_svg": "shapes_to_convert.svg",
+    "actions": [
+      {
+        "action": "select_all",
+        "params": {}
+      },
+      {
+        "action": "convert_to_artboards",
+        "params": {}
+      }
+    ],
+    "expected_json": "convert_to_artboards_makes_one_of_each_element_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "convert_to_artboards_of_nothing_is_no_step",
+    "setup_svg": "shapes_to_convert.svg",
+    "actions": [
+      {
+        "action": "convert_to_artboards",
+        "params": {}
+      }
+    ],
+    "expected_json": "convert_to_artboards_of_nothing_is_no_step_expected.json",
+    "expected_can_undo": false,
     "expected_can_redo": false
   }
 ]

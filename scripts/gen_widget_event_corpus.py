@@ -109,7 +109,13 @@ SEED = [
     # Gradient: `change` behaviors copy the new value into the render keys,
     # and Dither's owns its press. Each render key must hold the edit.
     ("gradient_angle_commit", GRADIENT, "grad_angle_combo", {}, {"commit": "45"}),
-    ("gradient_angle_clamped", GRADIENT, "grad_angle_combo", {}, {"commit": "500"}),
+    # An angle goes round (`wrap: true`): beyond a limit it comes in again from
+    # the other one; the limits themselves stay.
+    ("gradient_angle_goes_round", GRADIENT, "grad_angle_combo", {}, {"commit": "500"}),
+    ("gradient_angle_just_beyond", GRADIENT, "grad_angle_combo", {}, {"commit": "180.5"}),
+    ("gradient_angle_goes_round_below", GRADIENT, "grad_angle_combo", {}, {"commit": "-190"}),
+    ("gradient_angle_at_the_limit", GRADIENT, "grad_angle_combo", {}, {"commit": "-180"}),
+    ("gradient_angle_turns_to_the_limit", GRADIENT, "grad_angle_combo", {}, {"commit": "900"}),
     ("gradient_aspect_commit", GRADIENT, "grad_aspect_combo", {}, {"commit": "150"}),
     # The stop combos (an indexed bind, read never written): the behavior
     # copies the value into the stop key. Disabled per GRADIENT.md: opacity
@@ -125,9 +131,17 @@ SEED = [
      {"panel": {"selected_stop_index": -1, "selected_midpoint_index": 0}}, {"commit": "30"}),
     ("gradient_method_option", GRADIENT, "grad_method_dropdown", {},
      {"commit": "smooth"}),
+    # A number too big to hold goes to the limit: it has no turns to take off.
+    ("gradient_angle_too_big_to_turn", GRADIENT, "grad_angle_combo", {}, {"commit": "9" * 400}),
+    # The freeform methods are not offered.
+    ("gradient_method_of_a_freeform_refused", GRADIENT, "grad_method_dropdown", {},
+     {"commit": "points"}),
     ("gradient_method_by_label_refused", GRADIENT, "grad_method_dropdown", {},
      {"commit": "Smooth"}),
     ("gradient_dither_press", GRADIENT, "grad_dither_checkbox", {}, {"press": True}),
+    # The selected gradients differ in it: a dash, and a press sets it on.
+    ("gradient_dither_press_on_a_dash", GRADIENT, "grad_dither_checkbox",
+     {"panel": {"dither": None}}, {"press": True}),
     ("gradient_dither_press_when_checked", GRADIENT, "grad_dither_checkbox",
      {"panel": {"dither": True}, "state": {"gradient_dither": True}},
      {"press": True}),

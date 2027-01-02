@@ -1080,6 +1080,7 @@ internal static class PanelWire
             ["placeholder"] = (true, "a preview tile shows only a picture"),
             ["element_preview"] = (false, "drawn only as the Layers row's thumbnail (lp_preview), beside the name text that names the row (row 338)"),
             ["brush_preview"] = (true, "a preview shows only a picture"),
+            ["page_preview"] = (true, "the picture of a printed page shows only a picture; its two buttons have names of their own"),
             ["color_bar"] = (true, "a colour bar shows only colour"),
             ["color_hue_bar"] = (true, "a hue bar shows only colour"),
             ["color_gradient"] = (true, "a gradient field shows only colour"),

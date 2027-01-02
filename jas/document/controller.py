@@ -501,6 +501,37 @@ def selected_instances(doc: Document) -> list:
     return found
 
 
+def has_stroke_to_outline(doc: Document) -> bool:
+    """``active_document.selection_has_stroke_to_outline`` (STROKES.md, Outline
+    Stroke): a stroke on something selected, at any depth, that is no text and
+    not locked. Rust ``Controller::has_stroke_to_outline``."""
+    from dataclasses import replace
+    from geometry.element import Group, ReferenceElem, Text, TextPath, TransformedElem
+    from geometry.live import DocResolver
+    resolver = DocResolver(doc)
+
+    def seen(elem, open_targets) -> bool:
+        if elem.locked or isinstance(elem, (Text, TextPath)):
+            return False
+        if isinstance(elem, Group):
+            return any(seen(c, open_targets) for c in elem.children)
+        if isinstance(elem, ReferenceElem):
+            original = None if elem.target in open_targets else elem.drawn(resolver)
+            # The copy has a lock of its own; its original's does not count.
+            return original is not None and seen(replace(original, locked=False), open_targets | {elem.target})
+        if isinstance(elem, TransformedElem):
+            return seen(elem.child, open_targets)
+        stroke = getattr(elem, "stroke", None)
+        return stroke is not None and bool(
+            stroke.width > 0 or getattr(elem, "width_points", ()) or getattr(elem, "stroke_brush", None))
+
+    def found(es) -> bool:
+        elem = None if doc.effective_locked(es.path) else doc.get_element_opt(es.path)
+        return elem is not None and seen(elem, frozenset())
+
+    return any(found(es) for es in doc.selection)
+
+
 def detach_instances_ops(doc: Document) -> list[dict]:
     """Detach Instance (LIVE.md): ``detach`` of each of
     :func:`selected_instances`, which then gets the instance's id again. Rust

@@ -32,7 +32,6 @@ _PRINT_FIELD_EFFECTS = {
     "doc.set_graphics_field": "set_graphics_field",
     "doc.set_color_management_field": "set_color_management_field",
     "doc.set_document_setup_field": "set_document_setup_field",
-    "doc.set_advanced_field": "set_advanced_field",
 }
 
 

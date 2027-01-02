@@ -167,8 +167,8 @@ The panel edits the gradient of the active side. What a gradient is made of is i
 The selected leaves are compared on the active side. Texts take part with none.
 
 1. **All have the same gradient:** its fields.
-2. **None has a gradient:** a proposal from the colour C of the first leaf: C at 0 and white at 100, both with opacity 100 and midpoint 50, `linear`, angle 0, aspect 100, `classic`, no dither, `within`. From none it is black to white. `preview_state` is true.
-3. **Some have one, or they differ:** the stops of the first leaf (its own, or its proposal). Each other field shows the value that all leaves share, and is blank where they differ; a leaf without a gradient counts with its proposal. `preview_state` is false. *Example.* Beside a red rectangle without a gradient stands one with a linear gradient at 45 degrees: the angle is blank, and Linear is lit.
+2. **None has a gradient:** a proposal from the colour C of the first leaf: C at 0 and white at 100, both with opacity 100 and midpoint 50, `linear`, angle 0, aspect 100, `classic`, no dither, `within`. From none it is black to white. `preview_state` is true, and **the strip of stops is pale**: no element has this gradient until the first edit.
+3. **Some have one, or they differ:** the stops of the first leaf (its own, or its proposal). Each other field shows the value that all leaves share, and is blank where they differ; a leaf without a gradient counts with its proposal. A Dither that differs is a dash in its box. `preview_state` is false. `stops_differ` is true when the leaves do not all have the same stops. *Example.* Beside a red rectangle without a gradient stands one with a linear gradient at 45 degrees: the angle is blank, and Linear is lit.
 4. **Nothing is selected:** the panel's own state, plainly black at 0 to white at 100, `linear`, angle 0, aspect 100, `classic`.
 
 Stop 0 is selected at first and no midpoint (−1). A selected stop that the gradient now shown does not have, because a longer one was shown before, becomes stop 0. A selected stop and a selected midpoint exclude each other.
@@ -185,9 +185,10 @@ Stop 0 is selected at first and no midpoint (−1). A selected stop that the gra
 The colour under a gradient stays as it was. Lines have no fill, and texts take no gradient; they are passed over. While nothing but texts is selected, alone or in groups, the type buttons, the fields and the tiles are grey and cannot be used.
 
 - **Linear, Radial** set the type and nothing else; no centre or radius is written.
-- **Angle** −180 to 180, **Aspect** 1 to 1000 per cent. A number beyond is moved to the limit: 400 gives 180. A radial gradient without a `radius` whose aspect is not 100 gets `radius` 100.
-- **Method** `classic`, `smooth`, `points`, `lines`; **Dither** on or off. They are stored; CANVAS.md says what is painted.
-- **Freeform**, the three stroke buttons and **Add to Swatches** do nothing.
+- **Angle** −180 to 180. It goes round: 370 gives 10, −190 gives 170 (WIDGET_EVENTS.md, *A number that goes round*). **Aspect** 1 to 1000 per cent; a number beyond is moved to the limit. A radial gradient without a `radius` whose aspect is not 100 gets `radius` 100.
+- **Method** `classic` or `smooth`; **Dither** on or off. They are stored; CANVAS.md says what is painted. A gradient whose file says `points` or `lines`, which belong to freeform ones, keeps that, and the list is blank.
+- **Within, Along, Across** are about a stroke: all three are grey while the fill is edited. Within sets `within`, which is what is painted in any case. Along and Across are always grey, for nothing draws them.
+- **Freeform** and **Add to Swatches** do nothing.
 
 **A tile** gives the whole gradient of the library to every selected leaf, on the active side, in one undo step: type, angle, placement and all. Without a selection the panel shows it from then on. The first list picks the library, the second the size of the tiles; both change nothing else.
 
@@ -198,7 +199,7 @@ Stops are counted from 0 in the order of their locations. The gestures on the sl
 - **Opacity and Location** of the selected stop take 0 to 100 and are held there. **A new location sorts the stops again;** equal ones stay in the order they had, and the selection goes with its stop. Every stop whose next neighbour is now another one gets the midpoint 50. *Example.* Stops at 0, 40, 60, 100; the first is set to 50: 40, 50, 60, 100, and stop 1 is selected.
 - **With a midpoint selected,** Location shows and takes its place on the whole bar: a + (b − a)·m/100 between the stops at a and b. A typed place L gives m = 100·(L − a)/(b − a), held in 0 to 100. When a = b nothing changes.
 - **Adding** a stop at L between neighbours a and b with the midpoint m: t = (L − a)/(b − a), p = m/100; u = 0.5·t/p when t < p, else 0.5 + 0.5·(t − p)/(1 − p). Each part of the colour (0 to 255) is the left one plus u times the difference, rounded, a half upwards; the opacity likewise, unrounded. Left of the first and right of the last stop it is a copy of that stop. The new stop stands after all with a location up to L, has the midpoint 50 and is selected.
-- **Deleting** with the trash button: disabled with two stops left or no stop selected. The stop to its left is selected next, or stop 0.
+- **Deleting** with the trash button: disabled with two stops left, with no stop selected, and when the selected elements have different stops (`stops_differ`), for then the one that is shown is the first one's alone. The stop to its left is selected next, or stop 0.
 - **The eyedropper** waits for the next press on the canvas and takes the colour of the topmost element there, also inside groups: its solid fill, or its stroke if the stroke is active. Where there is none, or a gradient, nothing is written, but the waiting ends. Escape ends it too. The press does not reach the tool.
 - A double click on a stop opens the colour picker for it.
 
@@ -245,7 +246,7 @@ What each field writes into the document is in STROKES.md, *What an edit of the 
 - **Nothing selected:** the stroke for new elements; plainly 1 pt, `butt`, `miter`, limit 10, `center`, no dashes, no arrowheads, scales 100.
 - **Never from the selection:** the link of the arrow scales, the profile and its flip. These are the panel's own. An element with a profile shows `uniform` if that was chosen last.
 
-**Dashes.** A stroke with a pattern shows it in the six fields, first dash, first gap and so on. A pattern of odd length is shown twice in a row: 6, 3, 1.5 shows 6, 3, 1.5, 6, 3, 1.5. Fields beyond the pattern are blank. A stroke without a pattern shows Dashed off and the lengths the panel holds, plainly 12 and 12. For several strokes the six lengths are compared one by one: 6, 3, 1.5, 3 beside 6, 1.5, 3, 3 shows the first dash 6, the second gap 3 and four blanks. When one stroke is dashed and another is not, Dashed and all six are blank.
+**Dashes.** A stroke with a pattern shows it in the six fields, first dash, first gap and so on. A pattern of odd length is shown twice in a row: 6, 3, 1.5 shows 6, 3, 1.5, 6, 3, 1.5. Fields beyond the pattern are blank. A stroke without a pattern shows Dashed off and the lengths the panel holds, plainly 12 and 12. For several strokes the six lengths are compared one by one: 6, 3, 1.5, 3 beside 6, 1.5, 3, 3 shows the first dash 6, the second gap 3 and four blanks. When one stroke is dashed and another is not, all six are blank and Dashed shows a dash.
 
 ### The fields
 
@@ -291,7 +292,7 @@ The panel has a mask to show only when **every** selected element has one. Clip,
 
 All but the last two rows are one undo step each; switching masks off with Shift is one as well. Which picture is being edited shows by an outline of 2 px in `#4a90d9`; a picture that cannot be used is dimmed to half. EDITING.md, *Masks*, says what each step does to the document.
 
-**The menu.** Hide Thumbnails hides the row with the pictures and the mask's buttons. Show Options only keeps its tick; it shows nothing. Make, Release, Disable and Unlink Opacity Mask do what their names say; Disable and Unlink turn round what the first mask has, so a second time they enable and link again. The two switches for new masks change no mask that exists and are kept for each document. **Page Isolated Blending** and **Page Knockout Group** are fields of the document's setup (ARTBOARDS_PRINT.md): one undo step each, with or without a selection.
+**The menu.** Hide Thumbnails hides the row with the pictures and the mask's buttons. Show Options only keeps its tick; it shows nothing. Make, Release, Disable and Unlink Opacity Mask do what their names say; Disable and Unlink turn round what the first mask has, so a second time they enable and link again. While the first mask is unlinked the item reads **Link Opacity Mask**. The two switches for new masks change no mask that exists and are kept for each document. **Page Isolated Blending** and **Page Knockout Group** are fields of the document's setup (ARTBOARDS_PRINT.md): one undo step each, with or without a selection.
 
 ## The Properties panel
 
@@ -341,22 +342,22 @@ The operations, their boxes and the key object are in ALIGN.md. For the panel:
 
 ## The Boolean panel
 
-The nine buttons need two selected elements. Alt with one of the first four makes a compound shape. The button **Expand** needs a compound shape that is itself in the selection; Expand Compound Shape in the menu also reaches one inside a selected group. The menu items are never greyed out; without what they need they do nothing. Repeat, the options and the results are in BOOLEAN.md. `state.last_boolean_op` holds the last one, such as `union` or `union_compound`; undo does not bring back the one before.
+The nine buttons need two selected elements. Alt with one of the first four makes a compound shape. The button **Expand** needs a compound shape that is itself in the selection; Expand Compound Shape in the menu also reaches one inside a selected group. In the menu, Make Compound Shape needs two selected elements; Release and Expand a compound shape that they would take apart, selected or in a selected group and not locked (`selection_holds_compound_shape`); Repeat a remembered operation and two selected elements. What lacks what it needs is grey. Repeat, the options and the results are in BOOLEAN.md. `state.last_boolean_op` holds the last one, such as `union` or `union_compound`; undo does not bring back the one before.
 
 ## The Artboards panel
 
 ARTBOARDS_PRINT.md has the selection, the actions and the names. For the panel:
 
 - A row is 24 px high: number, name, options button. The number always selects its row alone, whatever keys are held; the name takes Shift, Ctrl and Cmd. The button opens the options of its own row and leaves the selection.
-- Up and Down are disabled without a selection, Delete without one or when all are selected. Delete, Duplicate and Rename in the menu follow the same rule; Rename needs exactly one.
+- Up and Down, buttons and keys, are disabled when they would move nothing: without a selection, and when the selected ones all stand at that end of the list. *Example.* Of 1 2 3, with 1 and 3 selected both are live, with 1 and 2 only Down. Delete is disabled without a selection or when all are selected. Delete, Duplicate and Rename in the menu follow the same rule; Rename needs exactly one. Delete Empty Artboards is disabled when it would delete none (`deletable_empty_artboard_ids` is empty).
 - A double click on the name renames, as does the menu.
-- Rearrange and Convert to Artboards are always disabled. The mark `rearrange_dirty`, which the YAML means as a dot on Rearrange and jas does not draw, is set by the first New, Duplicate, Delete, Up or Down, also when that changed nothing, and by Delete Empty Artboards when it deleted something. It stays, also after an undo and after Reset Panel. Renaming does not set it.
+- Rearrange, button and menu, needs two artboards; Convert to Artboards needs a selected element on the canvas. Move Artwork with Artboard is a tick for the Artboard tool (TOOLS.md). The mark `rearrange_dirty`, which the YAML means as a dot on Rearrange and jas does not draw, is set by the first New, Duplicate, Delete, Up or Down, also when that changed nothing, and by Delete Empty Artboards, Convert to Artboards or a drag of rows when it changed something. Opening Rearrange takes it away; else it stays, also after an undo and after Reset Panel. Renaming does not set it.
 - Reset Panel ends the selection and sets the reference point to `center`.
 - For the action `artboards_panel_select` the `modifier` is `none`, `shift` or `meta`; any other word does nothing. With `none` an id that does not exist is selected all the same.
 - Undoing New or Duplicate leaves the id of the artboard that has gone in the selection, if it was selected.
 - **Artboard Options…** of the menu opens for the selected one that was selected first.
-- A row cannot be dragged to another place. Up and Down move the selected ones.
-- After a click on a row (on the page: anywhere in the panel but on a button) the panel has the keys, until a click elsewhere: Delete and Backspace delete the selected artboards, F2 and Enter rename, Ctrl+A selects all, Alt with Up and Down moves. A key of these that can do nothing just now, as Delete with all artboards selected, does nothing in the drawing either.
+- **Rows are dragged to another place.** A drag begins when the main button is pressed on a row, outside a name that is being edited, and the pointer leaves the row. A row that is not selected becomes the only selected one; all selected rows go together and keep their order. A line, 2 px high, stands where they would go: above a row while the pointer is in its upper half, below it in the lower one, at the end below them all. *Example.* Of 1 2 3 4 5, with 1 and 5 selected and the line below 3, the list becomes 2 3 1 5 4. The selection stays on the same artboards. One undo step, and none when the list stays as it is. Escape ends the drag, and so does letting go outside the panel.
+- After a click on a row (on the page: anywhere in the panel but on a button) the panel has the keys, until a click elsewhere: Delete and Backspace delete the selected artboards, F2 and Enter rename, Ctrl+A selects all, Alt with Up and Down moves. The arrows Up and Down alone select the artboard above or below the one that was selected last, alone, as a plain click does; without a selection Up takes the last and Down the first, and at the end of the list nothing happens. These make no undo step. A key of these that can do nothing just now, as Delete with all artboards selected, does nothing in the drawing either.
 - The field for a new name has the keys as soon as it appears, on the page with the old name selected. After it the panel has them again.
 
 ## The Symbols panel

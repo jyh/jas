@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd" viewBox="0 0 800 800" width="800" height="800">
+  <sodipodi:namedview id="namedview1">
+    <inkscape:page x="0" y="0" width="800" height="800" id="ab1" inkscape:label="Artboard 1"/>
+  </sodipodi:namedview>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <rect id="r_stroked" x="20" y="40" width="80" height="40" fill="rgb(255,0,0)" stroke="rgb(0,0,0)" stroke-width="4"/>
+    <line id="l_flat" x1="200" y1="40" x2="300" y2="40" stroke="none"/>
+    <g id="g_two">
+      <rect id="r_a" x="200" y="200" width="40" height="40" fill="rgb(0,128,0)" stroke="none"/>
+      <rect id="r_b" x="280" y="240" width="40" height="40" fill="rgb(0,128,0)" stroke="none"/>
+    </g>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 2" transform="matrix(0,1,-1,0,600,400)">
+    <ellipse id="e_turned" cx="40" cy="20" rx="40" ry="20" fill="rgb(0,0,255)" stroke="none"/>
+  </g>
+</svg>

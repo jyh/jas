@@ -2,7 +2,7 @@
   {
     "name": "artboard_options_a4_preset_sets_the_size",
     "setup_svg": "paragraph_justified.svg",
-    "note": "apply_artboard_preset: A4 is 595.28 x 841.89, the size its dropdown label states.",
+    "note": "apply_artboard_preset: A4 is 595.28 x 841.89, the size its dropdown label states. The reference point, the centre, stays at 306, 396.",
     "actions": [
       {
         "action": "open_artboard_options",
@@ -24,7 +24,10 @@
       "id": "artboard_options",
       "state": {
         "width": 595.28,
-        "height": 841.89
+        "height": 841.89,
+        "preset": "a4",
+        "x_stored": 8.360000000000014,
+        "y_stored": -24.944999999999993
       }
     },
     "expected_document": "unchanged",
@@ -378,13 +381,306 @@
     },
     "expected_can_undo": false
   },
- {
-  "name": "artboard_options_delete_removes_the_board_it_opened_on",
-  "setup_svg": "two_artboards.svg",
-  "note": "artboard_options.yaml Delete (ao_delete, enabled while more than one board exists) runs delete_artboard_from_dialog on the board the dialog opened on: ab2 goes, ab1 and ab3 stay, and the dialog closes.",
-  "actions": [{"action": "open_artboard_options", "params": {"artboard_id": "ab2"}}, {"dialog_event": {"address": {"id": "ao_delete"}, "event": "click"}}],
-  "expected_dialog": null,
-  "expected_json": "artboard_options_delete_removes_the_board_it_opened_on_expected.json",
-  "expected_can_undo": true
- }
+  {
+    "name": "artboard_options_delete_removes_the_board_it_opened_on",
+    "setup_svg": "two_artboards.svg",
+    "note": "artboard_options.yaml Delete (ao_delete, enabled while more than one board exists) runs delete_artboard_from_dialog on the board the dialog opened on: ab2 goes, ab1 and ab3 stay, and the dialog closes.",
+    "actions": [
+      {
+        "action": "open_artboard_options",
+        "params": {
+          "artboard_id": "ab2"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_delete"
+          },
+          "event": "click"
+        }
+      }
+    ],
+    "expected_dialog": null,
+    "expected_json": "artboard_options_delete_removes_the_board_it_opened_on_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "name": "artboard_options_a_width_grows_about_the_centre",
+    "setup_svg": "paragraph_justified.svg",
+    "note": "The reference point, plainly the centre, stays at 306: 112 less in width moves the corner by 56.",
+    "actions": [
+      {
+        "action": "open_artboard_options",
+        "params": {
+          "artboard_id": "zs8ap4x3"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_width"
+          },
+          "event": "commit",
+          "value": "500"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "artboard_options",
+      "state": {
+        "width": 500,
+        "height": 792,
+        "x_stored": 56,
+        "y_stored": 0,
+        "x_rp": 306,
+        "y_rp": 396,
+        "preset": "custom"
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "artboard_options_a_size_keeps_the_bottom_right_corner",
+    "setup_svg": "paragraph_justified.svg",
+    "note": "612 x 792 at 0, 0 has its corner at 612, 792, and keeps it.",
+    "actions": [
+      {
+        "action": "set_artboard_reference_point",
+        "params": {
+          "anchor": "bottom_right"
+        }
+      },
+      {
+        "action": "open_artboard_options",
+        "params": {
+          "artboard_id": "zs8ap4x3"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_width"
+          },
+          "event": "commit",
+          "value": "500"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_height"
+          },
+          "event": "commit",
+          "value": "700"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "artboard_options",
+      "state": {
+        "x_stored": 112,
+        "y_stored": 92,
+        "x_rp": 612,
+        "y_rp": 792
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "artboard_options_a_size_keeps_the_top_left_corner",
+    "setup_svg": "paragraph_justified.svg",
+    "note": "With the top left corner chosen the stored place does not move.",
+    "actions": [
+      {
+        "action": "set_artboard_reference_point",
+        "params": {
+          "anchor": "top_left"
+        }
+      },
+      {
+        "action": "open_artboard_options",
+        "params": {
+          "artboard_id": "zs8ap4x3"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_width"
+          },
+          "event": "commit",
+          "value": "500"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_height"
+          },
+          "event": "commit",
+          "value": "700"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "artboard_options",
+      "state": {
+        "width": 500,
+        "height": 700,
+        "x_stored": 0,
+        "y_stored": 0
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "artboard_options_the_chain_keeps_the_point_both_ways",
+    "setup_svg": "paragraph_justified.svg",
+    "note": "The linked height changes about the centre too: 306 wide makes it 396 high.",
+    "actions": [
+      {
+        "action": "open_artboard_options",
+        "params": {
+          "artboard_id": "zs8ap4x3"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_chain_link"
+          },
+          "event": "click"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_width"
+          },
+          "event": "commit",
+          "value": "306"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "artboard_options",
+      "state": {
+        "width": 306,
+        "height": 396,
+        "x_stored": 153,
+        "y_stored": 198
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "artboard_options_the_preset_follows_the_size",
+    "setup_svg": "paragraph_justified.svg",
+    "note": "Two typed numbers that are a preset's size name it.",
+    "actions": [
+      {
+        "action": "open_artboard_options",
+        "params": {
+          "artboard_id": "zs8ap4x3"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_width"
+          },
+          "event": "commit",
+          "value": "1000"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_height"
+          },
+          "event": "commit",
+          "value": "1000"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "artboard_options",
+      "state": {
+        "preset": "square"
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "artboard_options_opens_with_the_presets_name",
+    "setup_svg": "paragraph_justified.svg",
+    "note": "612 x 792 is Letter; choosing Custom changes nothing.",
+    "actions": [
+      {
+        "action": "open_artboard_options",
+        "params": {
+          "artboard_id": "zs8ap4x3"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_preset"
+          },
+          "event": "commit",
+          "value": "custom"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "artboard_options",
+      "state": {
+        "preset": "letter",
+        "width": 612,
+        "height": 792,
+        "x_stored": 0,
+        "y_stored": 0
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  },
+  {
+    "name": "artboard_options_a_landscape_sheet_is_no_preset",
+    "setup_svg": "paragraph_justified.svg",
+    "note": "792 x 612 is Letter turned, which the list does not have.",
+    "actions": [
+      {
+        "action": "open_artboard_options",
+        "params": {
+          "artboard_id": "zs8ap4x3"
+        }
+      },
+      {
+        "dialog_event": {
+          "address": {
+            "id": "ao_orientation"
+          },
+          "event": "commit",
+          "value": "landscape"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "artboard_options",
+      "state": {
+        "preset": "custom",
+        "width": 792,
+        "height": 612
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
+  }
 ]

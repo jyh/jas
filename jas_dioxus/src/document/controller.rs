@@ -1969,6 +1969,39 @@ impl Controller {
         done.told
     }
 
+    /// The compound shapes that Release and Expand take apart: the selected ones
+    /// and those in selected groups and layers, in order, but for locked ones and
+    /// what is in something locked.
+    pub fn selected_compounds(doc: &Document) -> Vec<ElementPath> {
+        use crate::geometry::live::LiveVariant;
+        fn compounds(elem: &Element, path: &ElementPath, out: &mut Vec<ElementPath>) {
+            let children = match elem {
+                // A locked one is neither released nor expanded.
+                e if e.locked() => return,
+                Element::Live(LiveVariant::CompoundShape(_)) => return out.push(path.clone()),
+                Element::Group(g) => &g.children,
+                Element::Layer(l) => &l.children,
+                _ => return,
+            };
+            for (i, c) in children.iter().enumerate() {
+                compounds(c, &[&path[..], &[i]].concat(), out);
+            }
+        }
+        let mut paths: Vec<ElementPath> = Vec::new();
+        for es in &doc.selection {
+            let locked = |n: usize| doc.get_element(&es.path[..n].to_vec()).is_some_and(|e| e.locked());
+            if (1..es.path.len()).any(locked) {
+                continue;
+            }
+            if let Some(elem) = doc.get_element(&es.path) {
+                compounds(elem, &es.path, &mut paths);
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
     /// Put `parts_of(compound)` in place of every compound shape the selection
     /// holds, each in the compound's OWN parent at its own place, at any depth,
     /// and select the parts.
@@ -1985,32 +2018,8 @@ impl Controller {
         parts_of: impl Fn(&crate::geometry::live::CompoundShape) -> Vec<Rc<Element>>,
     ) {
         use crate::geometry::live::LiveVariant;
-        fn compounds(elem: &Element, path: &ElementPath, out: &mut Vec<ElementPath>) {
-            let children = match elem {
-                // A locked one is neither released nor expanded.
-                e if e.locked() => return,
-                Element::Live(LiveVariant::CompoundShape(_)) => return out.push(path.clone()),
-                Element::Group(g) => &g.children,
-                Element::Layer(l) => &l.children,
-                _ => return,
-            };
-            for (i, c) in children.iter().enumerate() {
-                compounds(c, &[&path[..], &[i]].concat(), out);
-            }
-        }
         let doc = model.document();
-        let mut paths: Vec<ElementPath> = Vec::new();
-        for es in &doc.selection {
-            let locked = |n: usize| doc.get_element(&es.path[..n].to_vec()).is_some_and(|e| e.locked());
-            if (1..es.path.len()).any(locked) {
-                continue;
-            }
-            if let Some(elem) = doc.get_element(&es.path) {
-                compounds(elem, &es.path, &mut paths);
-            }
-        }
-        paths.sort();
-        paths.dedup();
+        let mut paths = Self::selected_compounds(doc);
         if paths.is_empty() {
             return;
         }
@@ -2510,6 +2519,64 @@ impl Controller {
         if changed {
             model.edit_document(new_doc);
         }
+    }
+
+    /// `Object > Outline Stroke` (specification/STROKES.md): each selected
+    /// element in the place of which something with its stroke as a shape
+    /// stands, [`crate::geometry::outline_stroke::outlined`]. The selection
+    /// stays on them, whole. `brushes` is the library the strokes are drawn with.
+    pub fn outline_stroke(model: &mut Model, brushes: serde_json::Value) {
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(brushes);
+        let doc = model.document();
+        let resolver = crate::document::id_index::DocResolver::new(doc);
+        let made: Vec<(ElementPath, Element)> = doc.selection.iter().filter(|es| !doc.effective_locked(&es.path)).filter_map(|es|
+            Some((es.path.clone(), crate::geometry::outline_stroke::outlined(doc.get_element(&es.path)?, &resolver)?))).collect();
+        if made.is_empty() {
+            return;
+        }
+        let mut new_doc = doc.clone();
+        for (path, elem) in made {
+            new_doc.replace_element_mut(&path, elem);
+            new_doc.selection.iter_mut().filter(|es| es.path == path).for_each(|es| es.kind = SelectionKind::All);
+        }
+        model.edit_document(new_doc);
+    }
+
+    /// The op of Outline Stroke: with the brushes that the selected strokes are
+    /// drawn with, so that it does the same wherever it is done again. None
+    /// when there is nothing to outline.
+    pub fn outline_stroke_op(doc: &Document, libraries: &serde_json::Value) -> Option<serde_json::Value> {
+        use crate::geometry::live::{ElementRef, ElementResolver};
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(libraries.clone());
+        if !Self::has_stroke_to_outline(doc) {
+            return None;
+        }
+        let resolver = crate::document::id_index::DocResolver::new(doc);
+        let mut used = std::collections::BTreeSet::new();
+        let mut note = |e: &Element| crate::geometry::element::for_each_part(e, &mut |e| {
+            if let Element::Path(p) = e { used.extend(p.stroke_brush.clone()); }
+        });
+        for e in doc.selection.iter().filter_map(|es| doc.get_element(&es.path)) {
+            note(e);
+            crate::document::dependency_index::ids_shown_by(doc, e).into_iter()
+                .filter_map(|id| resolver.resolve(&ElementRef(id))).for_each(|e| note(&e));
+        }
+        let mut op = serde_json::json!({"op": "outline_stroke"});
+        for (slug, brush) in used.iter().filter_map(|slug| Some((slug, crate::algorithms::brush_json::lookup_brush(slug)?))) {
+            let library = slug.split('/').next().unwrap_or("");
+            if op["brushes"][library].is_null() {
+                op["brushes"][library] = serde_json::json!({"brushes": []});
+            }
+            op["brushes"][library]["brushes"].as_array_mut()?.push(brush);
+        }
+        Some(op)
+    }
+
+    /// `active_document.selection_has_stroke_to_outline`.
+    pub fn has_stroke_to_outline(doc: &Document) -> bool {
+        let resolver = crate::document::id_index::DocResolver::new(doc);
+        doc.selection.iter().any(|es| !doc.effective_locked(&es.path)
+            && doc.get_element(&es.path).is_some_and(|e| crate::geometry::outline_stroke::has_stroke(e, &resolver)))
     }
 
     /// `Object > Lock` (Ctrl+2, `workspace/actions.yaml` §lock): set the

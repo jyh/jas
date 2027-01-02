@@ -12,29 +12,16 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 2 | The whole panel grey while no text is selected | its fields stay live | CHARACTER.md |
 | 3 | **Optical kerning** worked out from the shapes of the letters | the word is kept and drawn like Auto | CHARACTER.md |
 | 9 | **Gradient:** Add to Swatches puts the gradient into the library | the button does nothing | GRADIENT.md |
-| 10 | An angle goes round: 370 is stored as 10 | the field stops at −180 and 180, and 370 is stored as 180 | GRADIENT.md |
-| 11 | Within, Along and Across grey while the fill is edited; Within works | never grey for that; Within does nothing | GRADIENT.md |
-| 12 | The list of methods follows the type | always all four | GRADIENT.md |
-| 13 | The bin grey while the selected gradients differ | live | GRADIENT.md |
-| 14 | A sign that the gradient shown is only a proposal | none | GRADIENT.md |
-| 15 | **Opacity:** "Unlink Opacity Mask" reads "Link Opacity Mask" when the mask is unlinked | the words never change | OPACITY.md |
 | 16 | No link picture where there is no mask | it is there, greyed | OPACITY.md |
 | 17 | A caption that names the kind of the selected element | none | OPACITY.md |
 | 18 | The artwork's picture dragged onto the mask's picture makes the mask | no such drag | OPACITY.md |
 | 19 | **Color, Swatches, Gradient:** a double click on the fill and stroke squares opens nothing | it opens the colour picker | COLOR.md, SWATCHES.md, GRADIENT.md |
-| 20 | **Swatch Options:** `°` and `%` after the numbers, the hue to 359 | no units, the hue to 360 | SWATCHES.md |
 | 21 | Preview in Swatch Options shows the colour before OK | the box changes nothing | `workspace/dialogs/swatch_options.yaml` |
 | 22 | A global swatch: change it, and all that wears it changes; spot colours | both boxes are grey | SWATCHES.md |
-| 23 | **Boolean:** the four menu items about compound shapes grey when they cannot act | always live | BOOLEAN.md |
 | 24 | A Defaults button in Boolean Options | none | BOOLEAN.md |
-| 30 | **Artboards:** the arrows grey at the ends of the list | grey only with nothing selected | ARTBOARDS.md, which also has an example against it |
-| 31 | Delete Empty Artboards grey when there is none | always live | ARTBOARDS.md |
 | 32 | Artboard Options opens the topmost of several selected | the one that was clicked first | ARTBOARDS.md |
 | 33 | A new artboard stands above the selected one and has the size of the topmost | it stands at the end and has the size of the selected one | ARTBOARDS.md |
-| 34 | The preset in the dialog follows width and height | it opens at Custom | ARTBOARDS.md |
-| 35 | Another size in the dialog keeps the chosen reference point in its place | the artboard grows from its top left corner | ARTBOARDS.md |
 | 37 | New Layer asks first, with the next colour proposed | a layer at once, without a colour | LAYERS.md |
-| 42 | **Save Workspace As** opens with the arrangement's name filled in | empty | `WORKSPACE.md` at the root |
 
 ## Tools
 
@@ -53,7 +40,7 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 | 62 | A **Vertical Type tool** | none | CHARACTER.md |
 | 63 | **Gradient tool:** the stops on the canvas; nodes of a freeform gradient | the handles only | GRADIENT_TOOL.md |
 | 66 | **Hand:** Shift keeps to one direction; turning the view | neither | HAND_TOOL.md |
-| 68 | **Artboard tool:** Shift and Alt while drawing one, several resized at once, a box to leave the artwork behind, its measures shown while dragging, renaming on the canvas | none | ARTBOARD_TOOL.md |
+| 68 | **Artboard tool:** several resized at once, its measures shown while dragging | none | ARTBOARD_TOOL.md |
 | 69 | Snapping to edges, middles, a grid or guides, in any tool | jas snaps nothing on the canvas | ARTBOARD_TOOL.md |
 
 ## Text
@@ -71,11 +58,9 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 |---|---|---|---|
 | 77 | Freeform gradients | the type is stored, nothing is drawn; the button looks live and does nothing | GRADIENT.md |
 | 78 | A library of gradients that belongs to the document | three fixed libraries | GRADIENT.md |
-| 79 | A third state of a checkbox where the selection differs | on or off | PARAGRAPH.md, GRADIENT.md |
 | 80 | Patterns as a fill; scaling them apart from the shape | none; both boxes in Scale Options are grey | SCALE_TOOL.md |
 | 81 | Making Scatter, Art, Pattern and Bristle brushes in the dialog, with a sample stroke | Calligraphic only, no sample | BRUSH_OPTIONS_DIALOG.md |
 | 82 | Brushes dragged into the panel and out of it | none | BRUSHES.md |
-| 83 | Outline Stroke, the stroke as a shape of its own | none | `DASH_ALIGN.md` at the root |
 | 84 | The Boolean operations Outline and Trap | none | BOOLEAN.md |
 | 85 | Effects that stay live, such as a shadow | none | BOOLEAN.md, SCALE_TOOL.md |
 | 86 | **Symbols:** a change to a part of one instance | an instance shows its master whole, in its own paint or the master's | `SYMBOLS.md` at the root |
@@ -86,16 +71,13 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 |---|---|---|---|
 | 88 | Isolation hides the other layers and brings them back | it dims them | LAYERS.md |
 | 89 | Dim Images is kept with the layer | the box is not kept | LAYERS.md |
-| 90 | **Artboards panel:** the arrow keys move the selection; rows are dragged to another place, several together | neither; the buttons Up and Down move rows | ARTBOARDS.md |
-| 91 | Convert to Artboards; Rearrange, with its dialog | both are grey | ARTBOARDS.md |
 | 92 | The canvas is faded outside the artboards | the box is stored, nothing is faded | ARTBOARDS.md |
 | 93 | The pixel shape for video changes the picture | the number is stored | ARTBOARDS.md |
 | 94 | Show Options of the Opacity panel shows two boxes for the page | only its check mark changes; the menu has both | OPACITY.md |
 | 95 | A grid, coloured paper and the two display switches of Document Setup | stored, nothing is seen | PRINT.md |
 | 96 | **Print:** a choice of printer, Page Setup and Setup | grey | PRINT.md |
-| 97 | A small picture of the page in the Print dialog | none | PRINT.md |
-| 98 | Copies, ranges of artboards, paper size, tiling, screens, profiles and the other settings that EXPORT.md, *Which settings count*, names as without effect | stored, the PDF does not heed them | PRINT.md |
-| 99 | Printing presets that a person saves | one built-in preset | PRINT.md |
+| 98 | Copies, screens, colour profiles, printers' languages and the other settings that EXPORT.md, *Which settings count*, names as without effect | kept in the document, not in the dialog | EXPORT.md |
+| 99 | Printing presets that a person saves | none | PRINT.md |
 
 ## The large ideas
 

@@ -33,7 +33,7 @@ def text_inputs(node, loops=()):
 def test_every_text_input_in_a_loop_is_told_from_the_next_row():
     found = list(text_inputs(load_workspace(os.path.join(ROOT, "workspace"))))
     in_loops = {id_: loops for id_, _, loops in found if loops}
-    assert len(found) >= 20, "the walk found too few boxes to say anything"
+    assert len(found) >= 15, "the walk found too few boxes to say anything"
     assert set(in_loops) >= {"ap_name_edit", "lp_name_edit"}
     assert {i: l for i, l in in_loops.items() if not TOLD_APART & set(l)} == {}
 

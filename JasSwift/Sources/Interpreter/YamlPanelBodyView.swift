@@ -618,6 +618,13 @@ struct YamlElementView: View {
             renderBrushPreview()
         case "tabs":
             renderTabs()
+        case "page_preview":
+            if let model {
+                let target = writeBackTarget((element["bind"] as? [String: Any])?["value"] as? String)
+                PagePreviewView(model: model, element: element, context: context) { n in
+                    if let target { commitWidgetWrite(target: target, value: n) }
+                }
+            }
         case "icon":
             renderIcon()
         // The Layers element-type filter is `lp_filter_button`, a YAML
@@ -2705,6 +2712,8 @@ struct YamlElementView: View {
             .coordinateSpace(name: gradientSliderSpace)
         }
         .frame(height: 44)
+        // No element has this gradient yet (WIDGET_EVENTS.md, `gradient_slider`).
+        .opacity((bind?["pale"] as? String).map { evaluate($0, context: context).toBool() } == true ? 0.5 : 1)
         .focusable()
         .modifier(GradientSliderKeys { key, shift in
             widgetEvents?.gesture(element, name: "key", params: ["key": key, "shift": shift])
@@ -3356,12 +3365,10 @@ struct YamlElementView: View {
         let stateExpr = (bind?["value"] as? String)
             ?? (bind?["checked"] as? String)
             ?? (element["bind"] as? String)
-        let isChecked: Bool = {
-            if let e = stateExpr {
-                return evaluate(e, context: context).toBool()
-            }
-            return false
-        }()
+        let bound = stateExpr.map { evaluate($0, context: context) }
+        let isChecked = bound?.toBool() ?? false
+        // Null is neither on nor off: what the box tells of differs (WIDGET_EVENTS.md).
+        let isMixed: Bool = { if case .null? = bound { return true } else { return false } }()
         let isDisabled: Bool = {
             if let disExpr = bind?["disabled"] as? String {
                 return evaluate(disExpr, context: context).toBool()
@@ -3421,10 +3428,12 @@ struct YamlElementView: View {
             let labelColor: SwiftUI.Color = theme.map {
                 SwiftUI.Color(nsColor: $0.text)
             } ?? .primary
-            Toggle(isOn: Binding<Bool>(
-                get: { isChecked },
-                set: onToggle
-            )) {
+            // A Toggle of several sources shows the system's dash while they
+            // disagree, and a press then sets each of them on: the first tells.
+            let sources = isMixed
+                ? [Binding<Bool>(get: { false }, set: onToggle), Binding<Bool>(get: { true }, set: { _ in })]
+                : [Binding<Bool>(get: { isChecked }, set: onToggle)]
+            Toggle(sources: sources, isOn: \.self) {
                 SwiftUI.Text(label)
                     .foregroundColor(labelColor)
                     // An explicit colour is not dimmed with its box.
@@ -5075,6 +5084,8 @@ struct YamlPanelBodyView: View {
         let chrome: [PathBLeaf]
         let leaves: [PathBLeaf]
         let panelH: Int
+        /// The rows that can be dragged to another place (`RowDrag.swift`).
+        let dragged: [DragRow]
     }
 
     /// Run the shared layout pass and project it into placeable leaves via
@@ -5104,7 +5115,7 @@ struct YamlPanelBodyView: View {
                       x: leaf.x, y: leaf.y, w: leaf.w, h: leaf.h,
                       chain: iterationChain(leafPath: leaf.path, repeats: plan.repeats))
         }
-        return PathBLayout(chrome: chrome, leaves: leaves, panelH: plan.height)
+        return PathBLayout(chrome: chrome, leaves: leaves, panelH: plan.height, dragged: DragRow.rows(plan.chrome))
     }
 
     /// The top and the height of each row the panel repeats, for its keys.
@@ -5112,6 +5123,17 @@ struct YamlPanelBodyView: View {
         Dictionary(grouping: leaves.filter { !$0.chain.isEmpty }, by: { $0.chain[0] }).values.map { row in
             let top = row.map(\.y).min() ?? 0
             return (y: top, h: (row.map { $0.y + $0.h }.max() ?? top) - top)
+        }
+    }
+
+    /// A panel whose rows are dragged to another place in it.
+    @ViewBuilder
+    private func withDraggedRows(_ body: some View, _ pid: String, _ layout: PathBLayout) -> some View {
+        if let model, !layout.dragged.isEmpty {
+            body.modifier(RowsDragged(panel: pid, rows: layout.dragged,
+                                      size: CGSize(width: 228, height: layout.panelH), model: model))
+        } else {
+            body
         }
     }
 
@@ -5174,7 +5196,7 @@ struct YamlPanelBodyView: View {
     var body: some View {
         if pathBEnabled(), let pid = panelId, !Self.pathBExcluded.contains(pid) {
             let layout = pathBLayout()
-            withKeys(ZStack(alignment: .topLeading) {
+            withKeys(withDraggedRows(ZStack(alignment: .topLeading) {
                 // Chrome boxes first (behind): a layout container's
                 // border/background (incl. bind.background selection
                 // highlights). The node is rendered with its content keys
@@ -5196,7 +5218,7 @@ struct YamlPanelBodyView: View {
                 }
                 pathBLayer(layout.leaves, depth: 0, panelH: layout.panelH)
             }
-            .frame(width: 228, height: CGFloat(layout.panelH), alignment: .topLeading), pid, layout)
+            .frame(width: 228, height: CGFloat(layout.panelH), alignment: .topLeading), pid, layout), pid, layout)
             // Default foreground = theme.text, cascaded to all leaves. The flat
             // Path B ZStack has no ancestor container to inherit it from (unlike
             // the normal nested render), so widgets that rely on the inherited

@@ -33,7 +33,7 @@ let canonical_widget_kinds =
     "color_swatch"; "color_gradient"; "color_hue_bar"; "color_bar";
     "radio_group"; "radio"; "gradient_tile"; "gradient_slider";
     "separator"; "spacer"; "disclosure"; "panel";
-    "fill_stroke_widget"; "tree_view"; "element_preview"; "tabs";
+    "fill_stroke_widget"; "tree_view"; "element_preview"; "tabs"; "page_preview";
     "icon_button_group"; "reference_point_widget";
     "brush_preview";
     "placeholder" ]

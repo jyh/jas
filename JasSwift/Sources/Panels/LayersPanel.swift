@@ -981,6 +981,15 @@ public enum LayersPanel {
             return nil
         }
 
+        // doc.outline_stroke: {}: Object > Outline Stroke, the op
+        // ``Controller/outlineStrokeOp`` builds. Rust's `doc.outline_stroke`.
+        let docOutlineStrokeHandler: PlatformEffect = { _, _, store in
+            if let op = Controller.outlineStrokeOp(model.document, store.getDataPath("brush_libraries") as? [String: Any] ?? [:]) {
+                opApply(model, controller, op)
+            }
+            return nil
+        }
+
         // doc.apply_concept_operation: { op_id: <expr> }: a Concepts-panel
         // operation button, the op ``ConceptsPanel/applyConceptOperationOps``
         // resolves for the one selected generated instance. Rust's
@@ -1259,7 +1268,6 @@ public enum LayersPanel {
         let docSetOutputInkFieldHandler = printConfigHandler("set_output_ink_field")
         let docSetGraphicsFieldHandler = printConfigHandler("set_graphics_field")
         let docSetColorManagementFieldHandler = printConfigHandler("set_color_management_field")
-        let docSetAdvancedFieldHandler = printConfigHandler("set_advanced_field")
 
         // geometry.export_pdf — PRINT.md §1B. Generates a PDF from the
         // current document and presents an NSSavePanel for the user to
@@ -1297,6 +1305,22 @@ public enum LayersPanel {
             return nil
         }
 
+        // One artboard for each element that ``convertibleToArtboards`` names, then
+        // those elements are deleted, the last first so that the paths of the
+        // others stay. One op each. Rust's `artboard_effects::convert`.
+        let docConvertToArtboardsHandler: PlatformEffect = { _, _, _ in
+            let found = convertibleToArtboards(model.document)
+            for (_, box) in found {
+                var existing = Set(model.document.artboards.map(\.id))
+                guard let id = mintUniqueIds(1, existing: &existing, mint: { generateArtboardId() })?[0] else { return nil }
+                opApply(model, controller, ["op": "create_artboard", "id": id, "fields": [
+                    "name": nextArtboardName(model.document.artboards),
+                    "x": box.x, "y": box.y, "width": box.width, "height": box.height] as [String: Any]])
+            }
+            for (path, _) in found.reversed() { opApply(model, controller, ["op": "delete_at", "path": path]) }
+            return nil
+        }
+
         var platformEffects: [String: PlatformEffect] = [
             "snapshot": snapshotHandler,
             "doc.set": docSetHandler,
@@ -1320,9 +1344,9 @@ public enum LayersPanel {
             "doc.set_output_ink_field": docSetOutputInkFieldHandler,
             "doc.set_graphics_field": docSetGraphicsFieldHandler,
             "doc.set_color_management_field": docSetColorManagementFieldHandler,
-            "doc.set_advanced_field": docSetAdvancedFieldHandler,
             "doc.move_artboards_up": docMoveArtboardsUpHandler,
             "doc.move_artboards_down": docMoveArtboardsDownHandler,
+            "doc.convert_to_artboards": docConvertToArtboardsHandler,
             "doc.delete_selection": docDeleteSelectionHandler,
             "doc.op": docOpHandler,
             "doc.make_instance": docMakeInstanceHandler,
@@ -1339,6 +1363,7 @@ public enum LayersPanel {
             "doc.redefine_symbol": docRedefineSymbolHandler,
             "doc.duplicate_symbol": docDuplicateSymbolHandler,
             "doc.detach_instances": docDetachInstancesHandler,
+            "doc.outline_stroke": docOutlineStrokeHandler,
             "doc.copy_selection_to_clipboard": docCopySelectionToClipboardHandler,
             "doc.revert": docRevertHandler,
             "make_compound_shape": makeCompoundShapeHandler,

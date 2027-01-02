@@ -294,6 +294,79 @@ pub fn current_artboard<'a>(
         .or_else(|| artboards.first())
 }
 
+/// Where the artboards come to stand when they are rearranged, each one's top
+/// left corner, in the order of the list (ARTBOARDS_PRINT.md, *Rearranging all
+/// artboards*). The first stays. `layout` is `grid_by_row`, `grid_by_column`,
+/// `row` or `column`; none for another word.
+pub fn rearranged(artboards: &[Artboard], layout: &str, columns: usize, rtl: bool, spacing: f64) -> Option<Vec<(f64, f64)>> {
+    let n = artboards.len().max(1);
+    let rows = n.div_ceil(columns.max(1));
+    let cell = |i: usize| match layout {
+        "grid_by_row" => Some((i % columns.max(1), i / columns.max(1))),
+        "grid_by_column" => Some((i / rows, i % rows)),
+        "row" => Some((i, 0)),
+        "column" => Some((0, i)),
+        _ => None,
+    };
+    let cells: Vec<(usize, usize)> = (0..artboards.len()).map(cell).collect::<Option<_>>()?;
+    let (mut wide, mut high) = (vec![0.0_f64; n], vec![0.0_f64; n]);
+    for (&(c, r), a) in cells.iter().zip(artboards) {
+        wide[c] = wide[c].max(a.width);
+        high[r] = high[r].max(a.height);
+    }
+    let (x, y) = artboards.first().map_or((0.0, 0.0), |a| (a.x, a.y));
+    Some(cells.iter().map(|&(c, r)| {
+        // To the left each column makes room for itself, not for the one before.
+        let along: f64 = if rtl { -wide[..=c].iter().skip(1).map(|w| w + spacing).sum::<f64>() }
+            else { wide[..c].iter().map(|w| w + spacing).sum() };
+        (x + along, y + high[..r].iter().map(|h| h + spacing).sum::<f64>())
+    }).collect())
+}
+
+/// What the canvas writes above the artboard at `index`: its number, two blanks
+/// and its name (CANVAS.md, layer 7).
+pub fn name_label(index: usize, ab: &Artboard) -> String {
+    format!("{}  {}", index + 1, ab.name)
+}
+
+/// The size of that label's letters, in points.
+pub(crate) const NAME_SIZE: f64 = 11.0;
+
+/// The width of a piece of that label.
+pub fn name_width(text: &str) -> f64 {
+    crate::text_measure::make_measurer("11px sans-serif", NAME_SIZE)(text)
+}
+
+/// Where that label takes a press, in points: (left, top, width, height), from
+/// the artboard's top edge up over the letters.
+pub fn name_box(index: usize, ab: &Artboard) -> (f64, f64, f64, f64) {
+    let h = 3.0 + NAME_SIZE * 1.2;
+    (ab.x, ab.y - h, name_width(&name_label(index, ab)), h)
+}
+
+/// Where the field for a new name lies, in canvas pixels: `bottom` is its lower
+/// edge, `size` that of its letters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NameFieldPlace {
+    pub left: f64,
+    pub bottom: f64,
+    pub width: f64,
+    pub size: f64,
+}
+
+/// The field lies over the name, behind the number, in letters as large as the
+/// view shows them but at least [`NAME_SIZE`] pixels; it is 24 pixels wider than
+/// the name and at least 120.
+pub fn name_field_place(index: usize, ab: &Artboard, zoom: f64, offset_x: f64, offset_y: f64) -> NameFieldPlace {
+    let size = (NAME_SIZE * zoom).max(NAME_SIZE);
+    NameFieldPlace {
+        left: (ab.x + name_width(&format!("{}  ", index + 1))) * zoom + offset_x,
+        bottom: ab.y * zoom + offset_y,
+        width: (name_width(&ab.name) * size / NAME_SIZE + 24.0).max(120.0),
+        size,
+    }
+}
+
 /// Pick the next unused ``Artboard N`` name.
 pub fn next_artboard_name(artboards: &[Artboard]) -> String {
     let mut used: std::collections::HashSet<u32> = std::collections::HashSet::new();
@@ -329,6 +402,24 @@ pub fn ensure_artboards_invariant(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The field for a new name lies behind the number, in letters as the view
+    /// shows them, and keeps them readable in a small view.
+    #[test]
+    fn the_name_field_lies_over_the_name() {
+        let mut ab = Artboard::default_with_id("a".into());
+        (ab.x, ab.y, ab.name) = (100.0, 50.0, "A long enough name of it".into());
+        let w = |t: &str| name_width(t);
+        let p = name_field_place(0, &ab, 2.0, 7.0, 9.0);
+        assert_eq!((p.left, p.bottom, p.size), ((100.0 + w("1  ")) * 2.0 + 7.0, 109.0, 22.0));
+        assert!((p.width - (w(&ab.name) * 2.0 + 24.0)).abs() < 1e-9);
+        ab.name = "B".into();
+        let p = name_field_place(0, &ab, 0.1, 0.0, 0.0);
+        assert_eq!((p.width, p.size), (120.0, 11.0));
+        let (x, y, width, h) = name_box(0, &ab);
+        assert_eq!((x, y + h, width), (100.0, 50.0, w("1  B")));
+    }
+
 
     #[test]
     fn default_artboard_has_canonical_fields() {

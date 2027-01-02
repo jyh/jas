@@ -228,7 +228,8 @@ RUST_CMD_PREFIX = ("toggle_pane", "toggle_panel")
 # its tab's), Swift through the `HostDocument` seam; the dialog-action
 # corpus's `revert.json` drives all three.
 # 5 on 2026-12-31: pick_color_from_screen came, a picker of the system or browser.
-MIN_LOG_ONLY = 5
+# 3 on 2027-01-01: rearrange_artboards and convert_to_artboards run their effects.
+MIN_LOG_ONLY = 3
 # Of those, the ones that DECLARE `native: <reason>` (host acts: an OS dialog,
 # the dock), each verified native in both ports. EXACT, as MIN_LOG_ONLY is.
 # 4 on 2026-10-26: open_file, save_as, revert, toggle_panel (item 8 class H;
@@ -619,15 +620,9 @@ def self_test() -> int:
         # bypassed: both ports run it as render behaviour) and
         # `layers_nav_left` until 2026-10-28 (it runs its YAML now) and
         # `save_brush_library` until 2026-11-17 (it opens its dialog, row 8).
-        # Verified 2026-11-17: `rearrange_artboards` is in 0 files of
-        # JasSwift/Sources, and jas_dioxus/src names it only in
-        # artboards_panel.rs, which hands it to the YAML pipeline (its log),
-        # and in a test that pins the log; `open_file` is found native in both
-        # as the control.
-        # Since 2026-11-20 it is `deferred` (enabled_when: "false"), like
-        # convert_to_artboards, so no live action holds `dead_both`; arm (d)
-        # holds that class on a fixture.
-        "rearrange_artboards": "deferred",
+        # `rearrange_artboards` until 2027-01-01 (it opens its dialog; it was
+        # `deferred` from 2026-11-20). No live action holds `dead_both` or
+        # `deferred` now; arm (d) holds both on fixtures.
         # save_as was DIVERGENT:swift when this gate was written and is
         # native_both since council O1.1 wired jas_dioxus's picker. The anchor
         # MOVED WITH THE FIX -- an anchor is a claim about the tree like any

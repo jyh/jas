@@ -710,6 +710,10 @@ fn live_panel_state(
                 "renaming_artboard",
                 st.artboards_renaming().map(J::String).unwrap_or(J::Null),
             ),
+            (
+                "renaming_on_canvas",
+                st.artboards_renaming_on_canvas().map(J::String).unwrap_or(J::Null),
+            ),
         ],
         "layers_panel_content" => {
             // A HashSet has no order and the bundle's only expression that

@@ -791,7 +791,7 @@ public struct ContentView: View {
             return ["workspace": wsFacts]
         }
         let store = model.stateStore
-        let abPanel = store.getPanelState("artboards")
+        let abPanel = store.artboardsPanelState()
         let abSel = (abPanel["artboards_panel_selection"] as? [Any])?
             .compactMap { $0 as? String } ?? []
         let activeDoc = buildActiveDocumentView(
@@ -943,6 +943,7 @@ struct FocusedModelProvider: View {
         SwiftUI.Color.clear
             .focusedSceneValue(\.jasModel, model)
             .focusedSceneValue(\.hasSelection, !model.document.selection.isEmpty)
+            .focusedSceneValue(\.strokeToOutline, Controller.hasStrokeToOutline(model.document))
             .focusedSceneValue(\.canUndo, model.editHistory.canUndo)
             .focusedSceneValue(\.canRedo, model.editHistory.canRedo)
             .allowsHitTesting(false)

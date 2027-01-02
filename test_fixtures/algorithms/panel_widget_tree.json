@@ -11227,7 +11227,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -11246,7 +11247,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -11265,7 +11267,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -11511,6 +11514,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
+          "pale",
           "selected_midpoint_index",
           "selected_stop_index",
           "stops"
@@ -15305,7 +15309,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -15324,7 +15329,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -15343,7 +15349,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -15589,6 +15596,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
+          "pale",
           "selected_midpoint_index",
           "selected_stop_index",
           "stops"
@@ -16434,7 +16442,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -16453,7 +16462,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -16472,7 +16482,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "checked"
+          "checked",
+          "disabled"
         ],
         "style": []
       },
@@ -16718,6 +16729,7 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
+          "pale",
           "selected_midpoint_index",
           "selected_stop_index",
           "stops"

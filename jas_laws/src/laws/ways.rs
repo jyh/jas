@@ -39,6 +39,7 @@ pub fn check(doc: &Document, choice: u64, found: &mut Found) {
         SAME.iter().map(|(action, op)| (*action, json!({}), json!({"op": op}))).collect();
     pairs.push(("nudge_selection", json!({"dx": 1, "dy": 0}), json!({"op": "move_selection", "dx": 1.0, "dy": 0.0})));
     pairs.push(("swap_fill_stroke", json!({}), json!({"op": "edit_selection_color", "edit": "swap"})));
+    pairs.push(("outline_stroke", json!({}), super::outline::OP.clone()));
     for (action, offset, keep_layers) in
         [("paste", 24.0, false), ("paste_in_place", 0.0, false), ("paste_preserving_layers", 24.0, true)]
     {

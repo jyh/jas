@@ -38,6 +38,22 @@
     "expected_json": "print_config_preferences_root.json"
   },
   {
+    "name": "print_config_several_sheets",
+    "setup_svg": "rect_basic.svg",
+    "txns": [
+      {
+        "name": "print_options_confirm",
+        "ops": [
+          { "op": "set_print_preferences_field", "field": "scaling_mode", "value": "tile" },
+          { "op": "set_print_preferences_field", "field": "custom_scale", "value": 300 },
+          { "op": "set_print_preferences_field", "field": "tile_overlap_h", "value": 18 },
+          { "op": "set_print_preferences_field", "field": "tile_overlap_v", "value": 9.5 }
+        ]
+      }
+    ],
+    "expected_json": "print_config_several_sheets.json"
+  },
+  {
     "name": "print_config_output_and_inks",
     "setup_svg": "rect_basic.svg",
     "txns": [

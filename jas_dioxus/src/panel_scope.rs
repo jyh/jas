@@ -362,6 +362,8 @@ pub fn document_facts(model: &Model) -> Map<String, Value> {
     m.insert("is_modified".into(), model.is_modified().into());
     m.insert("selection_has_compound_shape".into(),
              crate::interpreter::boolean_host::selection_has_compound_shape(model.document()).into());
+    m.insert("selection_holds_compound_shape".into(),
+             crate::interpreter::boolean_host::selection_holds_compound_shape(model.document()).into());
     m.insert("selection_is_only_text".into(),
              crate::interpreter::document_views::selection_is_only_text(model.document()).into());
     let (has_brushed, single_brushed) =

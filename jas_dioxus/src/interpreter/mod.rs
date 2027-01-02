@@ -64,9 +64,13 @@ pub mod user_libraries;
 // A panel row's `context_menu:` as a shell draws it: the web's renderer and
 // the engine's FFI read it (row 257). NOT gated.
 pub mod row_menu;
+pub mod print_job;
 
 #[cfg(feature = "web")]
 pub mod renderer;
+// Rows dragged to another place in their panel.
+#[cfg(feature = "web")]
+pub(crate) mod row_drag;
 #[cfg(feature = "web")]
 pub mod dialog_view;
 // A dialog's state and its open law. NOT gated: the corpus runner's FFI lane
