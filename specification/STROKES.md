@@ -232,12 +232,12 @@ A field of the Stroke panel, and the effects that set `state.stroke_…` (EFFECT
 | with a fill and a stroke | a group of two: the element without its stroke, and above it the stroke's shape |
 | with a hollow arrowhead (`open_…`) | a group: the line with what else is filled with its colour, then each head's white middle with its edge above it |
 | painted by a bristle brush | a group of the bristles' shapes, for they are seen through each other |
-| a compound shape or another live shape with a stroke | a group of two: the live shape, still live, without its stroke, and the stroke's shape |
+| a compound shape or another live shape with a fill and a stroke | a group of two: the live shape, still live, without its stroke, and the stroke's shape. Without a fill only the stroke's shape stays, as in the first row, and it is no longer live |
 | an instance | a group of what it shows, with the strokes outlined, in its place and no longer tied to its original. The original keeps its stroke. An instance that shows no stroke stays an instance |
 
 What takes the element's place also takes its id, name, lock, visibility, opacity, blend mode, transform and mask. It stays selected, whole.
 
-**The stroke's shape** is exactly the area that is painted, by the rules of this page: weight, caps, joins, mitre limit, `align`, dashes with their alignment and offset, arrowheads, width profile and brush. The curves of the edge are curves, at most 0.01 pt beside the true line, and straight edges are straight. It is a polygon when it is one ring of straight sides, else a path. Parts that lie over each other are one: where a faded stroke's arrowhead lay over its line, or two stamps of a pattern brush over each other, it is no longer darker there.
+**The stroke's shape** is exactly the area that is painted, by the rules of this page: weight, caps, joins, mitre limit, `align`, dashes with their alignment and offset, arrowheads, width profile and brush. The curves of the edge are curves, at most 0.01 pt beside the true line, and straight edges are straight. Dashes that meet at the start of a closed piece are one, as the browser paints them. It is a polygon when it is one ring of straight sides, else a path. Parts that lie over each other are one: where a faded stroke's arrowhead lay over its line, or two stamps of a pattern brush over each other, it is no longer darker there.
 
 **What it is filled with.** The stroke's colour and opacity; of a brush, the colour it paints in. A stroke's gradient is fitted to the new shape's box by the formulas of BOOLEAN.md, *Gradients*, so that it lies where it did.
 

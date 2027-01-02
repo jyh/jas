@@ -2793,7 +2793,7 @@ pub(crate) mod tests {
             // join the last dash of a closed line to its first as the browser does.
             if name.contains("bristle") || name.contains("hollow_arrow") || name.starts_with("dashes_round_a_box") { continue }
             let after = doc.replace_element(&vec![0, 0], new);
-            let (Some((width, a)), Some((_, b))) = (printed_page(&doc), printed_page(&after)) else { return };
+            let (Some((width, a)), Some((_, b))) = (printed_page(&doc), printed_page(&after)) else { break };
             let inked = a.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
             let off = apart(width, 3, &a, &b);
             if inked < 50 || off > 2 { wrong.push(format!("{name}: {off} pixels differ of {inked} inked")) }

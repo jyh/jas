@@ -99,3 +99,19 @@ import Testing
         #expect((new != nil) == done, "\(dash)")
     }
 }
+
+/// A line too short to measure has no dashes to lay, wherever the pattern
+/// begins. Rust `a_speck_of_a_line_is_not_dashed`.
+@Test func aSpeckOfALineIsNotDashed() {
+    let speck = DrawnLine(sides: [.line((10, 10), (10 + 1e-10, 10))], closed: false, cap: .round, at: (10, 10), way: (1, 0))
+    for offset in [0.0, 1, 4] { #expect(dashesOf(speck, [3, 2], offset).count == 1, "from \(offset)") }
+}
+
+/// An arrowhead that covers nothing does not change how finely a thin line is
+/// joined. Rust `what_is_empty_has_no_say`.
+@Test func whatIsEmptyHasNoSay() {
+    let pen = StrokePen(width: 0.02, join: .round, miter: 10)
+    let line = strokePieces(linesOf([.moveTo(30, 150), .curveTo(x1: 30, y1: 30, x2: 180, y2: 30, x: 180, y: 150), .closePath], .round), pen)
+    func with(_ beside: [Outline]) -> [PathCommand]? { strokeArea(StrokeCovering(line: line, beside: beside), pen.width)?.toPath() }
+    #expect(with([.evenOdd([])]) == with([]))
+}

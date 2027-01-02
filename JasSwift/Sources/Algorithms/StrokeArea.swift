@@ -100,6 +100,7 @@ func dashesOf(_ line: DrawnLine, _ given: [Double], _ offset: Double) -> [DrawnL
         return [line]
     }
     let parts = line.sides.map { Measured($0) }.filter { $0.long > none }
+    if parts.isEmpty { return [line] }
     var begins = [0.0]
     for m in parts {
         begins.append(begins[begins.count - 1] + m.long)
@@ -405,7 +406,7 @@ func strokeArea(_ c: StrokeCovering, _ width: Double) -> Outline? {
     let large = 20.0
     let given = c.line + (c.within.map { [$0] } ?? []) + c.without + c.beside
     guard given.allSatisfy({ $0.isFinite && $0.isInReach }), width > 0.0 else { return nil }
-    let far = given.map(boxOf).reduce(1.0) { fmax(fmax(fmax(fmax($0, abs($1.x0)), abs($1.y0)), abs($1.x1)), abs($1.y1)) }
+    let far = given.filter { !$0.isEmpty }.map(boxOf).reduce(1.0) { fmax(fmax(fmax(fmax($0, abs($1.x0)), abs($1.y0)), abs($1.x1)), abs($1.y1)) }
     let by = fmax(fmin(large / width, 0.5 * outlineReach / far), 1.0)
     let up = Transform.scale(by, by)
     func all(_ from: [Outline]) -> [Outline] { from.filter { !$0.isEmpty }.map { $0.mapped(up) } }

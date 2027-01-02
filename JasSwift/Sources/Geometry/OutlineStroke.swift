@@ -32,9 +32,10 @@ private func made(_ elem: Element, _ resolver: ElementResolver, _ open: [Element
         guard case .live(.transformed(let t)) = plain else { return made(plain, resolver, open, brushes) }
         // What keeps its operation is taken as the shape it shows.
         guard var (shown, within) = drawnKept(t, resolver) else { return nil }
-        if case .live(.reference) = t.child, case .group(let g) = shown.clearingIds() {
+        if case .live(.reference) = t.child {
             // As above: no id of the original's, and not its lock.
-            shown = .group(g.withChildren(g.children.map { $0.withLocked(false) }))
+            shown = shown.clearingIds()
+            if case .group(let g) = shown { shown = .group(g.withChildren(g.children.map { $0.withLocked(false) })) }
         }
         guard let new = made(shown, within, open, brushes) else { return nil }
         return wearing(t, new.id == nil ? new.withId(t.child.id) : new, transform: t.transform)

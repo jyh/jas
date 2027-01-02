@@ -106,6 +106,9 @@ pub fn dashes(line: &Drawn, pattern: &[f64], offset: f64) -> Vec<Drawn> {
         return vec![line.clone()];
     }
     let parts: Vec<Measured> = line.sides.iter().map(|s| Measured::new(*s)).filter(|m| m.long() > NONE).collect();
+    if parts.is_empty() {
+        return vec![line.clone()];
+    }
     let mut begins = vec![0.0];
     for m in &parts {
         begins.push(begins[begins.len() - 1] + m.long());
@@ -432,7 +435,7 @@ pub fn area(c: &Covering, width: f64) -> Option<Outline> {
     if !given().all(|o| o.is_finite() && o.is_in_reach()) || !(width > 0.0) {
         return None;
     }
-    let far = given().map(box_of).fold(1.0, |w: f64, b| w.max(b.0.abs()).max(b.1.abs()).max(b.2.abs()).max(b.3.abs()));
+    let far = given().filter(|o| !o.is_empty()).map(box_of).fold(1.0, |w: f64, b| w.max(b.0.abs()).max(b.1.abs()).max(b.2.abs()).max(b.3.abs()));
     let by = (LARGE / width).min(0.5 * REACH / far).max(1.0);
     let up = Transform::scale(by, by);
     let all = |from: &[Outline]| -> Vec<Outline> { from.iter().filter(|o| !o.is_empty()).map(|o| o.mapped(&up)).collect() };
@@ -618,5 +621,24 @@ mod tests {
         let wave: String = (0..600).map(|i| format!("{}{},{} ", if i == 0 { "M" } else { "L" }, i, 100.0 + 50.0 * (i as f64 * 0.05).sin())).collect();
         let (_, o) = of(&wave, &pen, LineCap::Round, &[], 0.0);
         assert_eq!(o.rings.len(), 1);
+    }
+
+    /// A line too short to measure has no dashes to lay, wherever the pattern begins.
+    #[test]
+    fn a_speck_of_a_line_is_not_dashed() {
+        let way = (1.0, 0.0);
+        let speck = Drawn { sides: vec![Side::line((10.0, 10.0), (10.0 + 1e-10, 10.0))], closed: false, cap: LineCap::Round, at: (10.0, 10.0), way };
+        for offset in [0.0, 1.0, 4.0] {
+            assert_eq!(dashes(&speck, &[3.0, 2.0], offset).len(), 1, "from {offset}");
+        }
+    }
+
+    /// An arrowhead that covers nothing does not change how finely a thin line is joined.
+    #[test]
+    fn what_is_empty_has_no_say() {
+        let pen = Pen { width: 0.02, join: LineJoin::Round, miter: 10.0 };
+        let line = strokes(&lines_of(&parse_path_d("M40,200 C40,40 240,40 240,200 Z"), LineCap::Round), &pen);
+        let with = |beside| area(&Covering { line: line.clone(), beside, ..Covering::default() }, pen.width).map(|o| o.to_path());
+        assert_eq!(with(vec![Outline::even_odd(vec![])]), with(vec![]));
     }
 }
