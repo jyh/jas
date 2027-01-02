@@ -179,12 +179,12 @@ When any bleed is not 0 the canvas shows it around each artboard (CANVAS.md).
 | `transverse` | flag | false |
 | `print_layers` | `visible_printable`, `visible`, `all` | `visible_printable` |
 | `placement_x`, `placement_y` | number, points | 0 |
-| `scaling_mode` | `do_not_scale`, `fit_to_page`, `custom` | `do_not_scale` |
+| `scaling_mode` | `do_not_scale`, `fit_to_page`, `custom`, `tile` | `do_not_scale` |
 | `custom_scale` | number, percent | 100 |
 | `tile_overlap_h`, `tile_overlap_v` | number, points | 0 |
 | `tile_range` | text | `""` |
 
-A `media_size` does not change `media_width` and `media_height`. The range is stored unread.
+A `media_size` does not change `media_width` and `media_height`. The range is stored as it was typed; what it means is in EXPORT.md.
 
 ### Marks and bleed: `set_marks_and_bleed_field`
 
@@ -250,9 +250,23 @@ A `media_size` does not change `media_width` and `media_height`. The range is st
 
 ### The Print dialog
 
-It opens on copies of all these fields but `printer_name` and the three `tile_` fields, which no dialog sets. **Done** writes them and closes; **Print** writes them, closes and makes the PDF. Both are one undo step, none when nothing was changed. Cancel writes nothing. The dialog's own limits: copies, media width and height and the scale at least 1; bleeds, trim mark weight, mark offset, ink frequency and raster resolution at least 0; flatness at least 0.2. Off limits while they have no effect: the range field unless the mode is `range`, media width and height unless the size is `custom`, the scale unless the mode is `custom`, the four bleeds while the document's are used. The Page Setup and Setup buttons are never usable.
+It opens on copies of the fields that change the PDF, and shows no others. They stand on five pages:
 
-What of all this changes the PDF is in EXPORT.md; the rest is kept for the person and for other programs.
+| page | fields |
+|---|---|
+| General | `artboard_range_mode`, `artboard_range`, `ignore_artboards`, `skip_blank_artboards`, `reverse_order`; `media_size`, `media_width`, `media_height`, `orientation`, `auto_rotate`; `print_layers`, `placement_x`, `placement_y`, `scaling_mode`, `custom_scale`, `tile_overlap_h`, `tile_overlap_v` |
+| Marks and Bleed | all of `marks_and_bleed` but `printer_mark_type` |
+| Output | `mode`, and of each ink `print` |
+| Graphics | `flatness`, `font_download` |
+| Color Management | `rendering_intent` |
+
+**Done** writes them and closes; **Print** writes them, closes and makes the PDF. Both are one undo step, none when nothing was changed. Cancel writes nothing. **The fields that the dialog does not show keep what the document has**, whether another program wrote it or an older jas. The Page Setup and Setup buttons are never usable.
+
+The dialog's own limits: media width and height and the scale at least 1; bleeds, trim mark weight, mark offset and the overlaps at least 0; flatness at least 0.2. Off limits while they have no effect: the range field unless the mode is `range`; the range's mode, its field and Skip Blank Artboards while artboards are ignored; media width and height unless the size is `custom`, or `defined_by_driver` with `fit_to_page` or `tile`; the scale unless the mode is `custom` or `tile`; the overlaps unless it is `tile`; the inks unless the mode is `separations`; the four bleeds while the document's are used.
+
+**The picture of the page** stands to the left of the pages and stays while one goes from one to the other. It shows one sheet of the PDF that Print would make now, from the dialog's fields as they stand, written or not: as large as fits into its place, on white, with a thin line around it, with the marks, and cut where the paper cuts. Below it stand `‹`, `1 of 3` and `›`, which go through the sheets; the one that leads nowhere is off limits. When a change leaves fewer sheets than the one shown, the last is shown. The dialog begins with the first. The letters are the screen's, not the fonts that the PDF takes.
+
+What of all this changes the PDF, and how, is in EXPORT.md; the rest is kept for other programs.
 
 ## Worked examples
 

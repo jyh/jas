@@ -2169,6 +2169,16 @@ fn draw_artboard_display_marks(ctx: &CanvasRenderingContext2d, doc: &Document) {
 // Public render function
 // ---------------------------------------------------------------------------
 
+/// The layers of a drawing that is no model's, on a canvas `w` by `h` pixels: the
+/// Print dialog's picture ([`super::page_picture`]).
+pub(super) fn render_layers(ctx: &CanvasRenderingContext2d, w: u32, h: u32, doc: &Document, brush_libraries: &serde_json::Value) {
+    let _brush_guard = register_brush_libraries(brush_libraries.clone());
+    let _ref_index_guard = register_ref_index(doc);
+    // What the live elements remember is the open drawing's.
+    crate::geometry::live::set_recompute_cache_generation(u64::MAX);
+    draw_page_layers(ctx, TargetSize { w, h }, doc);
+}
+
 /// Render the entire document to the canvas.
 ///
 /// `panel_selected_artboards` is the

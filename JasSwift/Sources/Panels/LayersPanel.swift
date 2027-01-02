@@ -1268,7 +1268,6 @@ public enum LayersPanel {
         let docSetOutputInkFieldHandler = printConfigHandler("set_output_ink_field")
         let docSetGraphicsFieldHandler = printConfigHandler("set_graphics_field")
         let docSetColorManagementFieldHandler = printConfigHandler("set_color_management_field")
-        let docSetAdvancedFieldHandler = printConfigHandler("set_advanced_field")
 
         // geometry.export_pdf — PRINT.md §1B. Generates a PDF from the
         // current document and presents an NSSavePanel for the user to
@@ -1345,7 +1344,6 @@ public enum LayersPanel {
             "doc.set_output_ink_field": docSetOutputInkFieldHandler,
             "doc.set_graphics_field": docSetGraphicsFieldHandler,
             "doc.set_color_management_field": docSetColorManagementFieldHandler,
-            "doc.set_advanced_field": docSetAdvancedFieldHandler,
             "doc.move_artboards_up": docMoveArtboardsUpHandler,
             "doc.move_artboards_down": docMoveArtboardsDownHandler,
             "doc.convert_to_artboards": docConvertToArtboardsHandler,

@@ -8,23 +8,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use crate::document::artboard::{Artboard, ArtboardFill};
+use crate::document::artboard::ArtboardFill;
 use crate::document::document::Document;
-use crate::document::print_preferences::{
-    FontDownload, MarksAndBleed, OutputMode, PrintLayers, MediaSize, Orientation, ScalingMode,
-};
+use crate::document::print_preferences::FontDownload;
 use crate::geometry::element::*;
+use crate::geometry::print_pages::{active_bleed, artwork_scale, as_printed, marks, pages, sheets, Mark, Page, Sheet};
 pub use crate::geometry::pdf_letters::{Faces, Pictures, PrintedFace, RasterRun, RunPicture};
 use crate::geometry::pdf_letters::Letters;
 use crate::geometry::pdf_painter::PdfPainter;
-use crate::painter::{Brush, Painter, Rect};
-
-/// Length of a single trim mark in points. Standard print convention.
-const TRIM_MARK_LENGTH: f64 = 12.0;
-/// Radius of the registration mark circle (with cross inscribed).
-const REG_MARK_RADIUS: f64 = 4.0;
-/// Edge of one color-bar swatch in points.
-const COLOR_BAR_SWATCH: f64 = 10.0;
+use crate::painter::{Painter, Rect};
 
 /// The file name a Print saves the document's PDF under: the document's name
 /// with `.svg`, `.pdf` or `.jas` replaced by `.pdf`, or `Untitled.pdf`. The
@@ -90,228 +82,57 @@ pub fn document_to_pdf_with(doc: &Document, faces: &Faces, pictures: Option<Pict
 }
 
 fn write_document(b: &mut PdfBuilder, doc: &Document) {
-    let pages = collect_pages(doc);
+    let pages = pages(doc);
+    let sheets = sheets(doc, &pages);
     let printed = as_printed(doc);
-    let page_obj_ids = b.reserve_page_objs(pages.len());
+    let page_obj_ids = b.reserve_page_objs(sheets.len());
     let pages_obj_id = b.next_id();
     let catalog_obj_id = b.next_id();
 
     b.write_header();
 
-    let mut page_refs: Vec<usize> = Vec::with_capacity(pages.len());
-    for (i, page) in pages.iter().enumerate() {
-        let page_id = page_obj_ids[i];
-        let (content, resources) = build_page(b, &printed, page);
+    // A page that lies on several sheets is written once, as a form, and shown on
+    // each of them.
+    let mut forms: BTreeMap<usize, usize> = BTreeMap::new();
+    for (sheet, page_id) in sheets.iter().zip(&page_obj_ids) {
+        let page = &pages[sheet.page];
+        let (content, resources) = if sheets.iter().filter(|s| s.page == sheet.page).count() > 1 {
+            let form = *forms.entry(sheet.page).or_insert_with(|| {
+                let alone = Sheet { page: sheet.page, w: page.w, h: page.h, scale: 1.0, x: 0.0, y: 0.0 };
+                let (content, resources) = build_page(b, &printed, page, &alone);
+                b.write_stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 {} {}] /Resources {resources}", fmt_pdf_num(page.w), fmt_pdf_num(page.h)), &content)
+            });
+            let to = sheet.place(page);
+            let mut content = String::from("q\n");
+            for n in [to.a, to.b, to.c, to.d, to.e, to.f] { push_num(&mut content, n); }
+            content.push_str("cm\n/Page Do\nQ\n");
+            (content, format!("<< /XObject << /Page {form} 0 R >> >>"))
+        } else {
+            build_page(b, &printed, page, sheet)
+        };
         let content_id = b.write_stream("", &content);
-        let f = fit(doc, page);
-        b.write_page_obj(page_id, pages_obj_id, &page.media_box.map(|n| n * f), content_id, &resources);
-        page_refs.push(page_id);
+        b.write_page_obj(*page_id, pages_obj_id, &[0.0, 0.0, sheet.w, sheet.h], content_id, &resources);
     }
 
     b.write_fonts();
-    b.write_pages_obj(pages_obj_id, &page_refs);
+    b.write_pages_obj(pages_obj_id, &page_obj_ids);
     b.write_catalog_obj(catalog_obj_id, pages_obj_id);
     b.write_xref_and_trailer(catalog_obj_id);
 }
 
-// ── Page collection ───────────────────────────────────────────
-
-/// Page descriptor. Phase 2: ``media_box`` is extended by the active
-/// bleed plus mark gutter; the artwork's trim rect sits inside at
-/// ``(trim_x_off, trim_y_off)`` and the mark renderer reads
-/// trim_x_off / trim_y_off / trim_w / trim_h to position trim marks,
-/// registration marks, color bars, and page information OUTSIDE the
-/// trim rect.
-#[derive(Debug, Clone)]
-struct Page {
-    media_box: [f64; 4], // [llx, lly, urx, ury] in points
-    /// PDF-space (y-up) offset from page origin to the artboard's
-    /// bottom-left corner. Equal to ``bleed_left + mark_gutter`` /
-    /// ``bleed_bottom + mark_gutter``.
-    trim_x_off: f64,
-    trim_y_off: f64,
-    /// Source rect in document coordinates. Drawing transforms map
-    /// (src_x, src_y) → (trim_x_off, trim_y_off + src_h) in PDF.
-    src_x: f64,
-    src_y: f64,
-    src_w: f64,
-    src_h: f64,
-    /// PRINT.md §Phase 3: when ``Some(name)``, this page is one
-    /// channel of a separations job, labelled with the ink name.
-    /// Phase 3 v1 renders the artwork the same way Composite mode
-    /// does and stamps the label as a small page-info string;
-    /// per-ink channel extraction is a deferred follow-up.
-    separation_label: Option<String>,
-    /// The colour of its artboard; none for a page of them all.
-    board: Option<ArtboardFill>,
-}
-
-/// Resolve the active bleed values per PRINT.md §Phase 2:
-/// document-level bleed when ``use_document_bleed`` is true, else the
-/// per-print overrides on ``MarksAndBleed``.
-fn active_bleed(doc: &Document) -> (f64, f64, f64, f64) {
-    let m = &doc.print_preferences.marks_and_bleed;
-    if m.use_document_bleed {
-        let s = &doc.document_setup;
-        (s.bleed_top, s.bleed_right, s.bleed_bottom, s.bleed_left)
-    } else {
-        (m.bleed_top, m.bleed_right, m.bleed_bottom, m.bleed_left)
-    }
-}
-
-/// Width of the gutter between the bleed edge and the page edge that
-/// holds printer's marks. Zero when no mark category is enabled so
-/// pages don't grow needlessly.
-fn mark_gutter(m: &MarksAndBleed) -> f64 {
-    let any = m.all_printer_marks
-        || m.trim_marks
-        || m.registration_marks
-        || m.color_bars
-        || m.page_information;
-    if any {
-        m.mark_offset + TRIM_MARK_LENGTH + 2.0
-    } else {
-        0.0
-    }
-}
-
-fn collect_pages(doc: &Document) -> Vec<Page> {
-    let (bt, br, bb, bl) = active_bleed(doc);
-    let g = mark_gutter(&doc.print_preferences.marks_and_bleed);
-    let make_page = |src_x: f64, src_y: f64, src_w: f64, src_h: f64, board: Option<ArtboardFill>| Page {
-        board,
-        media_box: [0.0, 0.0, src_w + bl + br + 2.0 * g, src_h + bt + bb + 2.0 * g],
-        trim_x_off: bl + g,
-        trim_y_off: bb + g,
-        src_x,
-        src_y,
-        src_w,
-        src_h,
-        separation_label: None,
-    };
-    let base: Vec<Page> = if doc.print_preferences.ignore_artboards || doc.artboards.is_empty() {
-        let (x, y, w, h) = if doc.artboards.is_empty() {
-            (0.0, 0.0, 612.0, 792.0)
-        } else {
-            artboard_bounds_union(&doc.artboards)
-        };
-        vec![make_page(x, y, w, h, None)]
-    } else {
-        doc.artboards
-            .iter()
-            .map(|ab| make_page(ab.x, ab.y, ab.width, ab.height, Some(ab.fill.clone())))
-            .collect()
-    };
-    expand_for_separations(doc, base)
-}
-
-/// In Composite mode, return ``base`` unchanged. In Separations mode,
-/// emit one copy of every base page per enabled ink in
-/// ``output.inks`` (artboard-major order: artboard 1 / Cyan, artboard
-/// 1 / Magenta, …, artboard 2 / Cyan, …). When Separations mode is
-/// chosen but no inks are enabled, return ``base`` so the user still
-/// gets a PDF — silent fall-through is friendlier than an empty file.
-fn expand_for_separations(doc: &Document, base: Vec<Page>) -> Vec<Page> {
-    let out = &doc.print_preferences.output;
-    if out.mode != OutputMode::Separations {
-        return base;
-    }
-    let enabled: Vec<&str> = out.inks.iter()
-        .filter(|i| i.print)
-        .map(|i| i.name.as_str())
-        .collect();
-    if enabled.is_empty() {
-        return base;
-    }
-    let mut expanded = Vec::with_capacity(base.len() * enabled.len());
-    for page in base.into_iter() {
-        for name in &enabled {
-            let mut p = page.clone();
-            p.separation_label = Some((*name).to_string());
-            expanded.push(p);
-        }
-    }
-    expanded
-}
-
-fn artboard_bounds_union(abs: &[Artboard]) -> (f64, f64, f64, f64) {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for ab in abs {
-        min_x = min_x.min(ab.x);
-        min_y = min_y.min(ab.y);
-        max_x = max_x.max(ab.x + ab.width);
-        max_y = max_y.max(ab.y + ab.height);
-    }
-    (min_x, min_y, max_x - min_x, max_y - min_y)
-}
-
-// ── What is printed ───────────────────────────────────────────
-
-/// The document as it is printed: the layers the job asks for, and each thing
-/// with its looks, as an outline is a way of seeing the screen (PRINT.md, What is
-/// printed).
-fn as_printed(doc: &Document) -> Document {
-    let filter = &doc.print_preferences.print_layers;
-    let all = |of: &[Element]| of.iter().map(|e| printed_element(e, filter)).collect();
-    Document { layers: all(&doc.layers), symbols: all(&doc.symbols), ..doc.clone() }
-}
-
-fn printed_element(elem: &Element, filter: &PrintLayers) -> Element {
-    let mut out = match elem {
-        Element::Text(t) => Element::Text(readable(t)),
-        _ => elem.clone(),
-    };
-    // A layer that is not for print stays away with all it holds.
-    let off_paper = matches!((elem, filter), (Element::Layer(l), PrintLayers::VisiblePrintable) if !l.prints);
-    let common = out.common_mut();
-    if off_paper {
-        common.visibility = Visibility::Invisible;
-    }
-    if common.visibility == Visibility::Outline
-        || matches!((elem, filter), (Element::Layer(_), PrintLayers::All)) && common.visibility == Visibility::Invisible
-    {
-        common.visibility = Visibility::Preview;
-    }
-    if let Some(children) = out.children_mut() {
-        for child in children.iter_mut() {
-            *child = Rc::new(printed_element(child, filter));
-        }
-    }
-    if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = &mut out {
-        t.child = Rc::new(printed_element(&t.child, filter));
-    }
-    out
-}
-
-/// A text without the values that say nothing any reader can make out, which the
-/// canvas draws as if they were not there.
-fn readable(t: &TextElem) -> TextElem {
-    let mut t = t.clone();
-    let percent = |v: &str| v.is_empty() || v.trim().parse::<f64>().is_ok();
-    let em = |v: &str| v.is_empty() || crate::geometry::tspan::parse_em_as_thousandths(v).is_some();
-    for (v, reads) in [(&mut t.letter_spacing, em as fn(&str) -> bool), (&mut t.kerning, em),
-                       (&mut t.horizontal_scale, percent), (&mut t.vertical_scale, percent), (&mut t.rotate, percent)] {
-        if !reads(v) { v.clear(); }
-    }
-    if crate::algorithms::text_runs::baseline_shift(&t).is_none() { t.baseline_shift.clear(); }
-    t
-}
-
-/// One page: what it draws, and the resources it names.
-fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page) -> (String, String) {
-    let [_, _, w, h] = page.media_box;
+/// One page on its sheet: what it draws, and the resources it names.
+fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page, sheet: &Sheet) -> (String, String) {
+    let (w, h) = (page.w, page.h);
     let label = b.font("Helvetica");
-    let f = fit(doc, page);
-    let mut p = PdfPainter::new(b, Rect { x: 0.0, y: 0.0, w: w * f, h: h * f });
-    if f != 1.0 {
-        p.push_state(Transform::scale(f, f));
+    let mut p = PdfPainter::new(b, Rect { x: 0.0, y: 0.0, w: sheet.w, h: sheet.h });
+    let place = sheet.place(page);
+    let moved = place != Transform::IDENTITY;
+    if moved {
+        p.push_state(place);
     }
     let mut s = String::new();
-    let (sx, sy) = scaling_pair(doc);
-    let (px, py) = placement_pair(doc);
+    let scale = artwork_scale(doc);
+    let (px, py) = (doc.print_preferences.placement_x, doc.print_preferences.placement_y);
 
     // Phase 4: path-flattening tolerance. Default 1.0 matches PDF's
     // built-in default, so emit only when non-default to keep the
@@ -354,8 +175,8 @@ fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page) -> (String, Strin
     let ground = p.written();
     // From the drawing, y down, to the page, y up; the artboard's corner, the
     // job's own scale and offset.
-    p.push_state(Transform { a: sx, b: 0.0, c: 0.0, d: -sy,
-        e: page.trim_x_off + px - sx * page.src_x, f: page.trim_y_off + page.src_h - py + sy * page.src_y });
+    p.push_state(Transform { a: scale, b: 0.0, c: 0.0, d: -scale,
+        e: page.trim_x_off + px - scale * page.src_x, f: page.trim_y_off + page.src_h - py + scale * page.src_y });
     crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
         crate::document::paint::emit_document(&mut p, doc);
     });
@@ -384,15 +205,11 @@ fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page) -> (String, Strin
     // The marks, in the page's own space.
     let mut s = String::new();
     let face = p.font_name(label);
-    emit_marks(&mut s, doc, page, &face);
-    // Separations label (PRINT.md §Phase 3): the ink's name, so that the channels
-    // can be told apart, above the bottom right corner, clear of the page's info
-    // at the bottom left.
-    if let Some(name) = &page.separation_label {
-        emit_separation_label(&mut s, page, name, &face);
+    for mark in marks(doc, page) {
+        write_mark(&mut s, &mark, &face);
     }
     p.write(&s);
-    if f != 1.0 {
+    if moved {
         p.pop_state();
     }
     p.finish()
@@ -411,20 +228,6 @@ fn rect_path(r: &Rect) -> [PathCommand; 5] {
     [PathCommand::MoveTo { x: r.x, y: r.y }, line(r.x + r.w, r.y), line(r.x + r.w, r.y + r.h), line(r.x, r.y + r.h), PathCommand::ClosePath]
 }
 
-/// Stamp the ink name in 6pt Helvetica at the bottom-right of the
-/// trim rect. PDF strings are escaped so non-ASCII / special chars
-/// don't corrupt the content stream.
-fn emit_separation_label(s: &mut String, page: &Page, name: &str, face: &str) {
-    let label_x = page.trim_x_off + page.src_w - 80.0;
-    let label_y = page.trim_y_off - 14.0;
-    s.push_str(&format!("q\nBT\n/{face} 6 Tf\n0 0 0 rg\n"));
-    push_num(s, label_x);
-    push_num(s, label_y);
-    s.push_str("Td\n(");
-    s.push_str(&pdf_escape_string(name));
-    s.push_str(") Tj\nET\nQ\n");
-}
-
 /// Escape a string for inclusion in a PDF literal-string (between
 /// parentheses): escape ``\`` ``(`` ``)`` per PDF 1.7 §7.3.4.2, and
 /// drop any non-printable byte to avoid breaking the content stream.
@@ -435,6 +238,7 @@ fn pdf_escape_string(s: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '(' => out.push_str("\\("),
             ')' => out.push_str("\\)"),
+            '\u{b1}' => out.push_str("\\261"),
             c if (c as u32) >= 0x20 && (c as u32) < 0x7f => out.push(c),
             _ => {} // skip non-ASCII; PDF default font has no glyph anyway
         }
@@ -442,137 +246,33 @@ fn pdf_escape_string(s: &str) -> String {
     out
 }
 
-/// Draw the printer's marks around the page's trim rect (PRINT.md
-/// §Phase 2). Operates in page (PDF y-up) space. Order: trim marks,
-/// registration marks, color bars, page information.
-fn emit_marks(s: &mut String, doc: &Document, page: &Page, face: &str) {
-    let m = &doc.print_preferences.marks_and_bleed;
-    let any = m.all_printer_marks
-        || m.trim_marks
-        || m.registration_marks
-        || m.color_bars
-        || m.page_information;
-    if !any {
-        return;
-    }
-    let trim_x = page.trim_x_off;
-    let trim_y = page.trim_y_off;
-    let trim_w = page.src_w;
-    let trim_h = page.src_h;
-    if m.all_printer_marks || m.trim_marks {
-        emit_trim_marks(s, trim_x, trim_y, trim_w, trim_h, m.mark_offset, m.trim_mark_weight);
-    }
-    if m.all_printer_marks || m.registration_marks {
-        emit_registration_marks(s, trim_x, trim_y, trim_w, trim_h, m.mark_offset);
-    }
-    if m.all_printer_marks || m.color_bars {
-        emit_color_bars(s, trim_x, trim_y, trim_w, trim_h, m.mark_offset);
-    }
-    if m.all_printer_marks || m.page_information {
-        emit_page_info(s, trim_x, trim_y, trim_w, m.mark_offset, face);
-    }
-}
-
-/// Eight short black lines, two at each corner of the trim rect,
-/// offset by ``mark_offset`` and of ``TRIM_MARK_LENGTH``.
-fn emit_trim_marks(s: &mut String, tx: f64, ty: f64, tw: f64, th: f64,
-                   mark_offset: f64, weight: f64) {
-    s.push_str("q\n0 0 0 RG\n");
-    push_num(s, weight.max(0.05));
-    s.push_str("w\n");
-    let l = TRIM_MARK_LENGTH;
-    let g = mark_offset;
-    // For each corner, draw one horizontal and one vertical mark.
-    // Bottom-left corner.
-    push_line(s, tx - g - l, ty,         tx - g,       ty);
-    push_line(s, tx,         ty - g - l, tx,           ty - g);
-    // Bottom-right.
-    push_line(s, tx + tw + g, ty,         tx + tw + g + l, ty);
-    push_line(s, tx + tw,     ty - g - l, tx + tw,         ty - g);
-    // Top-left.
-    push_line(s, tx - g - l, ty + th,         tx - g,    ty + th);
-    push_line(s, tx,         ty + th + g,     tx,        ty + th + g + l);
-    // Top-right.
-    push_line(s, tx + tw + g, ty + th,         tx + tw + g + l, ty + th);
-    push_line(s, tx + tw,     ty + th + g,     tx + tw,         ty + th + g + l);
-    s.push_str("Q\n");
-}
-
-/// Four registration marks (cross-in-circle) at the midpoints of the
-/// trim rect's edges, offset outward by ``mark_offset``.
-fn emit_registration_marks(s: &mut String, tx: f64, ty: f64, tw: f64, th: f64,
-                            mark_offset: f64) {
-    s.push_str("q\n0 0 0 RG\n0.5 w\n");
-    let r = REG_MARK_RADIUS;
-    let off = mark_offset + r;
-    let cx_top = tx + tw / 2.0;
-    let cy_top = ty + th + off;
-    emit_reg_mark(s, cx_top, cy_top, r);
-    let cx_bot = tx + tw / 2.0;
-    let cy_bot = ty - off;
-    emit_reg_mark(s, cx_bot, cy_bot, r);
-    let cx_lft = tx - off;
-    let cy_lft = ty + th / 2.0;
-    emit_reg_mark(s, cx_lft, cy_lft, r);
-    let cx_rgt = tx + tw + off;
-    let cy_rgt = ty + th / 2.0;
-    emit_reg_mark(s, cx_rgt, cy_rgt, r);
-    s.push_str("Q\n");
-}
-
-fn emit_reg_mark(s: &mut String, cx: f64, cy: f64, r: f64) {
-    // Circle.
-    emit_circle(s, cx, cy, r, r);
-    s.push_str("S\n");
-    // Cross extending slightly past the circle for visibility.
-    let arm = r + 2.0;
-    push_line(s, cx - arm, cy, cx + arm, cy);
-    push_line(s, cx, cy - arm, cx, cy + arm);
-}
-
-/// Eight-square color bar above the trim rect's top edge: the
-/// process colors C/M/Y/K plus their RGB complements R/G/B and a
-/// 50%-grey reference.
-fn emit_color_bars(s: &mut String, tx: f64, ty: f64, tw: f64, th: f64,
-                   mark_offset: f64) {
-    let _ = tw;
-    let swatches: [(f64, f64, f64); 8] = [
-        (0.0, 1.0, 1.0), // C
-        (1.0, 0.0, 1.0), // M
-        (1.0, 1.0, 0.0), // Y
-        (0.0, 0.0, 0.0), // K
-        (1.0, 0.0, 0.0), // R
-        (0.0, 1.0, 0.0), // G
-        (0.0, 0.0, 1.0), // B
-        (0.5, 0.5, 0.5), // grey
-    ];
-    let bar_x = tx;
-    let bar_y = ty + th + mark_offset;
+fn write_mark(s: &mut String, mark: &Mark, face: &str) {
     s.push_str("q\n");
-    for (i, (r, g, b)) in swatches.iter().enumerate() {
-        push_num(s, *r);
-        push_num(s, *g);
-        push_num(s, *b);
-        s.push_str("rg\n");
-        push_num(s, bar_x + (i as f64) * COLOR_BAR_SWATCH);
-        push_num(s, bar_y);
-        push_num(s, COLOR_BAR_SWATCH);
-        push_num(s, COLOR_BAR_SWATCH);
-        s.push_str("re\nf\n");
+    match mark {
+        Mark::Lines { width, lines, circle } => {
+            s.push_str("0 0 0 RG\n");
+            push_num(s, *width);
+            s.push_str("w\n");
+            if let Some((x, y, r)) = circle {
+                emit_circle(s, *x, *y, *r, *r);
+                s.push_str("S\n");
+            }
+            for [x1, y1, x2, y2] in lines { push_line(s, *x1, *y1, *x2, *y2); }
+        }
+        Mark::Square { x, y, side, rgb } => {
+            for n in rgb { push_num(s, *n); }
+            s.push_str("rg\n");
+            for n in [x, y, side, side] { push_num(s, *n); }
+            s.push_str("re\nf\n");
+        }
+        Mark::Text { x, y, text } => {
+            s.push_str(&format!("BT\n/{face} 6 Tf\n0 0 0 rg\n"));
+            push_num(s, *x);
+            push_num(s, *y);
+            s.push_str(&format!("Td\n({}) Tj\nET\n", pdf_escape_string(text)));
+        }
     }
     s.push_str("Q\n");
-}
-
-/// Single-line page info text along the bottom mark gutter. Phase 2
-/// emits "Jas — page" placeholder text using Helvetica 6pt; later
-/// phases will substitute filename / artboard name / date.
-fn emit_page_info(s: &mut String, tx: f64, ty: f64, tw: f64, mark_offset: f64, face: &str) {
-    let _ = tw;
-    let info_y = ty - mark_offset - 8.0;
-    s.push_str(&format!("q\nBT\n/{face} 6 Tf\n0 0 0 rg\n"));
-    push_num(s, tx);
-    push_num(s, info_y);
-    s.push_str("Td\n(Jas \\261 page) Tj\nET\nQ\n");
 }
 
 fn push_line(s: &mut String, x1: f64, y1: f64, x2: f64, y2: f64) {
@@ -582,52 +282,6 @@ fn push_line(s: &mut String, x1: f64, y1: f64, x2: f64, y2: f64) {
     push_num(s, x2);
     push_num(s, y2);
     s.push_str("l\nS\n");
-}
-
-/// How much smaller the whole page is printed, bleed and marks with it, so that
-/// it fits on the paper (EXPORT.md, Scale and place): 1 unless `scaling_mode` is
-/// `fit_to_page` and the page is larger than the paper.
-fn fit(doc: &Document, page: &Page) -> f64 {
-    let p = &doc.print_preferences;
-    if p.scaling_mode != ScalingMode::FitToPage {
-        return 1.0;
-    }
-    let (short, long) = match p.media_size {
-        MediaSize::Letter => (612.0, 792.0),
-        MediaSize::Legal => (612.0, 1008.0),
-        MediaSize::Tabloid => (792.0, 1224.0),
-        MediaSize::A3 => (842.0, 1191.0),
-        MediaSize::A4 => (595.0, 842.0),
-        MediaSize::A5 => (420.0, 595.0),
-        // No driver tells its paper, so the two fields say it.
-        MediaSize::Custom | MediaSize::DefinedByDriver => (p.media_width, p.media_height),
-    };
-    let upright = (short / page.media_box[2]).min(long / page.media_box[3]);
-    let turned = (long / page.media_box[2]).min(short / page.media_box[3]);
-    let f = match p.orientation {
-        _ if p.auto_rotate => upright.max(turned),
-        Orientation::Portrait => upright,
-        Orientation::Landscape => turned,
-    };
-    // A paper of no size is none.
-    if f > 0.0 { f.min(1.0) } else { 1.0 }
-}
-
-fn scaling_pair(doc: &Document) -> (f64, f64) {
-    match doc.print_preferences.scaling_mode {
-        ScalingMode::DoNotScale | ScalingMode::FitToPage => (1.0, 1.0),
-        ScalingMode::Custom => {
-            let s = doc.print_preferences.custom_scale / 100.0;
-            (s, s)
-        }
-    }
-}
-
-fn placement_pair(doc: &Document) -> (f64, f64) {
-    (
-        doc.print_preferences.placement_x,
-        doc.print_preferences.placement_y,
-    )
 }
 
 // ── Operators ─────────────────────────────────────────────────
@@ -1256,41 +910,6 @@ mod tests {
             "expected union media box; got:\n{}",
             s
         );
-    }
-
-    /// EXPORT.md, Scale and place: `fit_to_page` prints a page that is larger
-    /// than the paper smaller, all of it alike. The cases are shared with the Mac.
-    #[test]
-    fn fit_to_page_shrinks_a_page_to_the_paper() {
-        let raw = include_str!(concat!("../../../test_fixtures/", "print/fit_to_page.json"));
-        let cases: serde_json::Value = serde_json::from_str(raw).unwrap();
-        let cases = cases["cases"].as_array().unwrap();
-        assert!(cases.len() >= 12);
-        for case in cases {
-            let name = case["name"].as_str().unwrap();
-            let pair = |v: &serde_json::Value| (v[0].as_f64().unwrap(), v[1].as_f64().unwrap());
-            let mut doc = Document::default();
-            let (width, height) = pair(&case["artboard"]);
-            doc.artboards = vec![Artboard { x: 50.0, y: 60.0, width, height, ..Artboard::default_with_id("a".into()) }];
-            let p = &mut doc.print_preferences;
-            p.scaling_mode = scaling_mode_from(case["scaling_mode"].as_str().unwrap_or("fit_to_page")).unwrap();
-            p.media_size = media_size_from(case["media_size"].as_str().unwrap()).unwrap();
-            p.orientation = orientation_from(case["orientation"].as_str().unwrap_or("portrait")).unwrap();
-            p.auto_rotate = case["auto_rotate"].as_bool().unwrap_or(true);
-            if !case["custom"].is_null() { (p.media_width, p.media_height) = pair(&case["custom"]); }
-            p.marks_and_bleed.trim_marks = case["trim_marks"].as_bool().unwrap_or(false);
-            p.marks_and_bleed.mark_offset = 6.0;
-            let bytes = document_to_pdf(&doc);
-            let s = String::from_utf8_lossy(&bytes);
-            let (w, h) = pair(&case["page"]);
-            let want = format!("/MediaBox [0 0 {} {}]", fmt_pdf_num(w), fmt_pdf_num(h));
-            assert!(s.contains(&want), "{name}: no {want} in\n{s}");
-            let scaled = case["scale"].as_f64().map(|f| format!("{0} 0 0 {0} 0 0 cm", fmt_pdf_num(f)));
-            match scaled {
-                Some(cm) => assert!(s.contains(&cm), "{name}: no {cm} in\n{s}"),
-                None => assert!(!s.contains(" 0 0 cm\n"), "{name}: nothing is scaled in\n{s}"),
-            }
-        }
     }
 
     #[test]

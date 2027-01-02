@@ -227,6 +227,10 @@
         "name": {
           "type": "string",
           "description": "An icon's glyph name (`type: icon, name: char_size`)."
+        },
+        "job": {
+          "type": "string",
+          "description": "A `page_preview`'s print job: the action whose field writes say which dialog field is which print setting."
         }
       }
     },
@@ -264,6 +268,7 @@
                 "icon_select",
                 "length_input",
                 "number_input",
+                "page_preview",
                 "panel",
                 "placeholder",
                 "radio",
@@ -325,6 +330,7 @@
                 "icon_select",
                 "length_input",
                 "number_input",
+                "page_preview",
                 "panel",
                 "placeholder",
                 "radio",

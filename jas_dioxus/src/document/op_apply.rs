@@ -64,14 +64,30 @@ pub fn apply_print_config_field(
     value: &serde_json::Value,
     index: usize,
 ) -> bool {
+    let mut new_doc = model.document().clone();
+    let applied = set_print_config_field(&mut new_doc, verb, field, value, index);
+    if applied {
+        model.edit_document(new_doc);
+    }
+    applied
+}
+
+/// The field itself, on a document that is no model's: the Print dialog's picture
+/// has its own (`crate::page_picture`). Returns whether it was taken.
+pub fn set_print_config_field(
+    new_doc: &mut crate::document::document::Document,
+    verb: &str,
+    field: &str,
+    value: &serde_json::Value,
+    index: usize,
+) -> bool {
     use crate::document::print_preferences as pp;
     // Hardened reads: a malformed production payload never panics — a
     // type-mismatch yields `None`, which the per-field arms treat as "skip".
     let as_num = value.as_f64();
     let as_bool = value.as_bool();
     let as_str = value.as_str();
-    let mut new_doc = model.document().clone();
-    let applied: bool = match verb {
+    match verb {
         "set_print_preferences_field" => {
             let p = &mut new_doc.print_preferences;
             match field {
@@ -249,11 +265,7 @@ pub fn apply_print_config_field(
             }
         }
         _ => false,
-    };
-    if applied {
-        model.edit_document(new_doc);
     }
-    applied
 }
 
 // ── Artboard doc.* setters (OP_LOG.md §9 Phase P2) ────────────────────────────

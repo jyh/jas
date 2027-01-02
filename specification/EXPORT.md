@@ -14,12 +14,24 @@ Print in the dialog and Export to PDF give the same file for the same document. 
 
 | settings | pages |
 |---|---|
-| `ignore_artboards` false | one for each artboard |
+| `ignore_artboards` false | one for each artboard that is chosen (below) |
 | `ignore_artboards` true | one, as large as the box around all artboards |
 | no artboard in the document | one, 612 by 792 from 0,0 |
 | `output.mode` `separations` | each of these pages once for every ink with `print` true, in the order of the inks: page 1 for all inks, then page 2 |
+| `scaling_mode` `tile` | each of these on as many sheets as it needs (below), one after the other |
+| `reverse_order` true | the same, the last first and the first last |
 
 **Separations are not separated.** Every such page shows the same full colours; only the ink's name on it tells them apart. With no ink switched on the pages are as in `composite`.
+
+### Which artboards
+
+**A range.** With `artboard_range_mode` `range`, `artboard_range` says which artboards are printed, each by its place in the list, from 1. The text is cut at its commas; each piece is a number, `3`, or two with a hyphen or an en dash between them, `2-4`, which also means what lies between. `5-2` is `2-5`, `3-` goes to the last artboard and `-3` begins with the first. Blanks do not matter. A piece that says none of this is passed over, and so is a number that no artboard has. The artboards come in the order of the list, each once, however the text has them. **A range that names no artboard counts as all.**
+
+**Empty ones.** With `skip_blank_artboards` an artboard on which nothing is printed has no page. Something is printed there if the box of an element that is printed (*What is drawn*, below), with its stroke and where scale and placement put it, shares an area with the artboard. The bleed does not count, nor does the artboard's own colour. When all the chosen ones are empty, the first of them is printed.
+
+With `ignore_artboards` neither plays a part.
+
+*Example.* Five artboards, the range `4-9, 2, x, 4`: the second, the fourth and the fifth. If the fourth is empty and `skip_blank_artboards` is on, the second and the fifth; with `reverse_order` too, the fifth and then the second.
 
 ### Size
 
@@ -28,9 +40,46 @@ w and h are the artboard's width and height.
 - **The bleed** on each side is the document setup's while `use_document_bleed` is true, else that of `marks_and_bleed`.
 - **The room for marks** r is 0 when none of the five mark switches is on, else `mark_offset` + 14, on all four sides, whichever marks are on.
 
-The page is w + left bleed + right bleed + 2r wide and h + top bleed + bottom bleed + 2r high. The artboard's corner lies r + left bleed from the left edge and r + top bleed from the top. The paper plays no part, but for `fit_to_page` (below).
+The page is w + left bleed + right bleed + 2r wide and h + top bleed + bottom bleed + 2r high. The artboard's corner lies r + left bleed from the left edge and r + top bleed from the top. The page of the PDF is as large, unless a paper is chosen (below).
 
 *Example.* An artboard of 200 by 100, a bleed of 9 all round, trim marks on, `mark_offset` 6: r is 20, the page 258 by 158, and the artboard's upper left corner lies 29 from the left and 29 from the top. Without marks the page is 218 by 118.
+
+### The paper
+
+| `media_size` | the paper, upright |
+|---|---|
+| `letter` | 612 by 792 |
+| `legal` | 612 by 1008 |
+| `tabloid` | 792 by 1224 |
+| `a3` | 842 by 1191 |
+| `a4` | 595 by 842 |
+| `a5` | 420 by 595 |
+| `custom` | `media_width` by `media_height` |
+| `defined_by_driver` | none: the paper is as large as what is printed. `fit_to_page` and `tile` need one, and take `media_width` by `media_height` |
+
+If `media_width` or `media_height` is not above 0 and would be needed, there is no paper.
+
+**On a paper the page lies in the middle,** and the page of the PDF is as large as the paper. What of the page reaches beyond the paper is cut off. So an artboard of 300 by 200 on `letter` has white around it, and of one of 2000 by 2000 the middle is printed.
+
+`landscape` exchanges the paper's width and height. **With `auto_rotate`** the paper is taken upright or turned, whichever shows the page larger by the f of `fit_to_page` (below); where both show it alike, as when it fits both ways, `orientation` decides.
+
+**With `fit_to_page`** a page that is larger than the paper is printed smaller, width and height alike, so that all of it fits: the whole page, with its bleed, its marks, the ink's name and the placement, is taken f times as large, f being the smaller of paper width / page width and paper height / page height. A page that fits stays as it is; none is made larger. With `defined_by_driver` the page of the PDF is then f times as large too, so it fills the paper in one direction and may be smaller in the other.
+
+*Example.* An artboard of 2000 by 2000 on `letter` with `fit_to_page`: f is 0.306, and the artboard, now 612 by 612, lies 90 from the top and the bottom. With `defined_by_driver` and the plain 612 by 792, f is the same and the page is 612 by 612.
+
+### Several sheets
+
+**With `tile`** the whole page, its bleed and marks with it, is taken s times as large, s being `custom_scale` / 100, and laid over as many sheets of the paper as it needs, to be glued together. A scale that is not above 0 counts as 100.
+
+- The first sheet begins at the page's upper left corner. Then come the sheets to its right, then the next row.
+- **Neighbours repeat a strip**: `tile_overlap_h` wide between two that lie side by side, `tile_overlap_v` high between two that lie one above the other. Each is held between 0 and half the paper.
+- So there are ⌈(W − o) / (p − o)⌉ sheets side by side, at least one, where W is the width of the page s times as large, p the paper's and o the overlap; and likewise downwards. What remains of the last sheets is empty. A hundredth of a point more than fits needs no further sheet.
+- There are at most 20 in either direction. s is made smaller where it would need more.
+- With `auto_rotate` the paper is taken the way in which s has to be made smaller less, then the one that needs fewer sheets, then as `orientation` says.
+
+Without a paper the page is one sheet, s times as large. `tile_range` changes nothing.
+
+*Example.* An artboard of 1000 by 700 at 100 on `letter` with overlaps of 20: upright it takes 2 by 1 sheets; turned, 2 by 2. So it is printed on two upright sheets. The second begins 592 from the artboard's left edge.
 
 ### What of the drawing is on a page
 
@@ -42,22 +91,6 @@ The whole document is drawn on every page and cut off at the edge of the artboar
 - s · (Y − y) + `placement_y`
 
 where x, y is the artboard's corner (with `ignore_artboards` the corner of the box) and s is `custom_scale` / 100 when `scaling_mode` is `custom`, else 1. The page, its cut, the artboard's colour and the marks neither move nor grow with this; strokes and letters grow with s.
-
-**With `fit_to_page`** a page that is larger than the paper is printed smaller, width and height alike, so that all of it fits on the paper: the whole page, with its bleed, its marks, the ink's name and the placement, is taken f times as large, f being the smaller of paper width / page width and paper height / page height. The page of the PDF is then f times as large too, so it fills the paper in one direction and may be smaller in the other. A page that fits stays as it is; none is made larger.
-
-| `media_size` | the paper, upright |
-|---|---|
-| `letter` | 612 by 792 |
-| `legal` | 612 by 1008 |
-| `tabloid` | 792 by 1224 |
-| `a3` | 842 by 1191 |
-| `a4` | 595 by 842 |
-| `a5` | 420 by 595 |
-| `custom`, `defined_by_driver` | `media_width` by `media_height`; if either is not above 0, nothing is made smaller |
-
-`landscape` exchanges the paper's width and height. With `auto_rotate` the paper is taken upright or turned, whichever gives the larger f, whatever `orientation` says.
-
-*Example.* An artboard of 2000 by 2000 on `letter`: f is 0.306, the page 612 by 612. One of 1584 by 612 with `auto_rotate`: the paper is turned, f is 0.5, the page 792 by 306.
 
 *Example.* An artboard at 300,0; `custom` with 50; placement 10 and 20. The point 320,40 lies 20 to the right of the artboard's left edge and 40 below its top.
 
@@ -86,16 +119,18 @@ A document that is exported while a text is being typed has the drawing as it is
 | `color_bars` | above the top edge, from the left edge on, eight squares of 10 by 10 without gaps, their lower side o above the edge: cyan, magenta, yellow, black, red, green, blue, half grey |
 | `page_information` | the words `Jas ± page` in 6 pt Helvetica, black, from the left edge on, the baseline o + 8 below the bottom edge. It names neither the document nor the artboard |
 
-`printer_mark_type` changes nothing. The name of the ink of a separation stands there with or without marks: 6 pt Helvetica, black, from 80 left of the right edge on, the baseline 14 below the bottom edge. Without marks and with a bleed under 14 it therefore lies off the page. Letters of the name beyond plain ASCII are dropped.
+`printer_mark_type` changes nothing. All eight squares are drawn, also above a narrower artboard. The name of the ink of a separation stands there with or without marks: 6 pt Helvetica, black, from 80 left of the right edge on, the baseline 14 below the bottom edge. Without marks and with a bleed under 14 it therefore lies off the page. Letters of the name beyond plain ASCII are dropped.
 
 ## Which settings count
 
 | setting | effect |
 |---|---|
 | the artboards' order, place, size, `fill` | as above |
+| `artboard_range_mode`, `artboard_range`, `skip_blank_artboards`, `reverse_order` | as above |
 | `ignore_artboards`, `print_layers` | as above |
 | `placement_x`, `placement_y`, `scaling_mode`, `custom_scale` | as above |
-| `media_size`, `media_width`, `media_height`, `orientation`, `auto_rotate` | with `fit_to_page` only, as above |
+| `media_size`, `media_width`, `media_height`, `orientation`, `auto_rotate` | as above |
+| `tile_overlap_h`, `tile_overlap_v` | with `tile` only, as above |
 | all of `marks_and_bleed` but `printer_mark_type`; the setup's four bleeds | as above |
 | `output.mode`, the inks' `name` and `print` | as above |
 | `page_isolated_blending`, `page_knockout_group` | as on the canvas |
@@ -103,7 +138,7 @@ A document that is exported while a text is being typed has the drawing as it is
 | `graphics.flatness` | when it is not 1, handed to the reader of the PDF, held between 0 and 100: how far a curve may be off. Mostly nothing is seen of it |
 | `color_management.rendering_intent` | when it is not `relative_colorimetric`, handed to the reader |
 
-**Without any effect on the PDF:** `copies`, `collate`, `reverse_order`, `artboard_range_mode` and `artboard_range`, `skip_blank_artboards`, `transverse`, the tiling fields, `preset_name`, `printer_name`, `emulsion`, `image_polarity`, `printer_resolution`, `convert_spot_to_process`, `overprint_black`, the inks' `angle`, `frequency` and `dot_shape`, `postscript_level`, `data_format`, `compatible_gradient_printing`, `raster_effects_resolution`, the profiles, `color_handling`, `preserve_rgb_numbers`, both fields of `advanced`; and of the document setup the grid, the paper colour with its switch, the flattener, `discard_white_overprint`, `show_images_outline` and `highlight_substituted_glyphs`. A range of `2` with three artboards still gives three pages.
+**Without any effect on the PDF**, and therefore not in the dialog (ARTBOARDS_PRINT.md), but kept in the document: `copies` and `collate`, which the system asks for when the PDF is printed, `transverse`, `tile_range`, `preset_name`, `printer_name`, `printer_mark_type`, `emulsion`, `image_polarity`, `printer_resolution`, `convert_spot_to_process`, `overprint_black`, the inks' `angle`, `frequency` and `dot_shape`, `postscript_level`, `data_format`, `compatible_gradient_printing`, `raster_effects_resolution`, the profiles, `color_handling`, `preserve_rgb_numbers`, both fields of `advanced`. Of the document setup the grid, the paper colour with its switch, the flattener, `discard_white_overprint`, `show_images_outline` and `highlight_substituted_glyphs` have none either.
 
 ## The letters
 

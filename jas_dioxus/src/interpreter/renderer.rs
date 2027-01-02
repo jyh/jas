@@ -213,6 +213,7 @@ fn render_el_settled(
         "brush_preview" => render_brush_preview(el, ctx, rctx),
         "dropdown" => render_layers_filter_dropdown(el, ctx, rctx),
         "tabs" => render_tabs(el, ctx, rctx),
+        "page_preview" => render_page_preview(el, ctx, rctx),
         _ => render_placeholder(el, ctx, rctx),
     }
 }
@@ -10953,6 +10954,107 @@ fn render_brush_preview(el: &serde_json::Value, ctx: &Scope, _rctx: &RenderCtx) 
             }
         }
         None => rsx! { div { id: "{id}", style: "width:100%;height:100%;pointer-events:none;" } },
+    }
+}
+
+/// The pictures of the last job that was shown, and how many sheets it has: a
+/// dialog draws itself anew far more often than its job changes.
+struct PagePictures {
+    job: String,
+    sheets: Vec<(crate::geometry::print_pages::Sheet, Option<String>)>,
+}
+
+thread_local! {
+    static PAGE_PICTURES: std::cell::RefCell<Option<PagePictures>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The picture of sheet `asked` of the job that the dialog's fields make (drawn
+/// twice as fine as it is shown), its size in the place of `place`, which sheet it
+/// is, and how many there are.
+fn page_picture(app: &crate::workspace::app_state::AppState, dialog: &crate::interpreter::dialog_state::DialogState, action: &str, asked: f64, place: (f64, f64)) -> Option<(Option<String>, (f64, f64), usize, usize)> {
+    use crate::geometry::print_pages;
+    let tab = app.tab()?;
+    let ws = crate::interpreter::workspace::Workspace::load()?;
+    let doc = crate::interpreter::print_job::with_dialog_fields(tab.model.document(), ws.actions().get(action)?, &dialog.state);
+    let job = format!("{} {} {:?}", app.active_tab, tab.model.generation(), doc.print_preferences);
+    PAGE_PICTURES.with(|last| {
+        let mut last = last.borrow_mut();
+        let pages = std::cell::OnceCell::new();
+        let pages = || pages.get_or_init(|| print_pages::pages(&doc));
+        if last.as_ref().is_none_or(|l| l.job != job) {
+            let sheets = print_pages::sheets(&doc, pages()).into_iter().map(|s| (s, None)).collect();
+            *last = Some(PagePictures { job, sheets });
+        }
+        let sheets = &mut last.as_mut()?.sheets;
+        let (count, shown) = (sheets.len(), crate::interpreter::print_job::sheet_shown(asked, sheets.len()));
+        let (sheet, url) = sheets.get_mut(shown - 1)?;
+        let k = (place.0 / sheet.w).min(place.1 / sheet.h);
+        let size = ((sheet.w * k).max(1.0), (sheet.h * k).max(1.0));
+        if url.is_none() {
+            *url = crate::canvas::page_picture::data_url(&doc, &pages()[sheet.page], sheet,
+                (size.0 * 2.0).round() as u32, (size.1 * 2.0).round() as u32, &app.brush_libraries);
+        }
+        Some((url.clone(), size, shown, count))
+    })
+}
+
+/// Render a page_preview widget: a sheet of the print job that the dialog's fields
+/// make, and the two buttons that go through its sheets (ARTBOARDS_PRINT.md, The
+/// picture of the page). `job` names the action that would write the fields,
+/// `bind.value` the field with the sheet's number.
+fn render_page_preview(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
+    let id = get_id(el);
+    let name = crate::interpreter::foreach::leaf_ax_label(el, ctx).unwrap_or_default();
+    let length = |key: &str, plain: f64| el.get("style").and_then(|s| s.get(key)).and_then(|v| v.as_f64()).unwrap_or(plain);
+    let (w, h) = (length("width", 200.0), length("height", 260.0));
+    let bound = el.get("bind").and_then(|b| b.get("value")).and_then(|v| v.as_str()).unwrap_or("");
+    let asked = match expr::eval(bound, ctx) { Value::Number(n) => n, _ => 1.0 };
+    let mut signal = rctx.dialog_ctx.0;
+    let dialog = signal();
+    let action = el.get("job").and_then(|a| a.as_str()).unwrap_or("");
+    let Some((url, (pw, ph), shown, count)) = dialog.as_ref().and_then(|d| page_picture(&rctx.app.borrow(), d, action, asked, (w, h))) else {
+        return rsx! { div { id: "{id}", style: "width:{w}px;height:{h}px;" } };
+    };
+    let words = format!("{shown} of {count}");
+    let field = match classify_bind(bound) { BindTarget::Dialog(f) => f, _ => String::new() };
+    let mut revision = rctx.revision;
+    let mut go = move |to: usize| {
+        if let Some(mut d) = signal() {
+            d.set_value(&field, serde_json::json!(to));
+            signal.set(Some(d));
+        }
+        revision += 1;
+    };
+    let mut back = go.clone();
+    let arrow = |off: bool| if off { "opacity:0.35;pointer-events:none;" } else { "opacity:1;pointer-events:auto;" };
+    let (first, last) = (shown == 1, shown == count);
+    rsx! {
+        div {
+            id: "{id}",
+            style: "width:{w}px;display:flex;flex-direction:column;align-items:center;gap:8px;",
+            div {
+                style: "width:{w}px;height:{h}px;display:flex;align-items:center;justify-content:center;",
+                img {
+                    id: "{id}_picture",
+                    alt: "{name}, {words}",
+                    src: url.unwrap_or_default(),
+                    draggable: false,
+                    style: "width:{pw}px;height:{ph}px;background:#fff;outline-width:1px;outline-style:solid;outline-color:var(--jas-border,#555);",
+                }
+            }
+            div {
+                style: "display:flex;flex-direction:row;align-items:center;gap:8px;font-size:12px;color:var(--jas-text,#ccc);",
+                button {
+                    id: "{id}_previous", class: "jas-focusable jas-text-button", "aria-label": "Previous Page", disabled: first,
+                    style: arrow(first), onclick: move |_| back(shown - 1), "\u{2039}"
+                }
+                span { id: "{id}_count", "{words}" }
+                button {
+                    id: "{id}_next", class: "jas-focusable jas-text-button", "aria-label": "Next Page", disabled: last,
+                    style: arrow(last), onclick: move |_| go(shown + 1), "\u{203a}"
+                }
+            }
+        }
     }
 }
 

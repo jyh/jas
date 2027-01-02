@@ -106,8 +106,8 @@ come additively from `native_intercepts`.)
 | `paste_preserving_layers` | `doc.paste` |
 | `place_concept_instance` | `doc.place_concept_instance` |
 | `place_instance` | `doc.place_instance` |
-| `print_dialog_done` | `doc.set_advanced_field`, `doc.set_color_management_field`, `doc.set_graphics_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_output_ink_field`, `doc.set_print_preferences_field` |
-| `print_dialog_print` | `doc.set_advanced_field`, `doc.set_color_management_field`, `doc.set_graphics_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_output_ink_field`, `doc.set_print_preferences_field` |
+| `print_dialog_done` | `doc.set_color_management_field`, `doc.set_graphics_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_output_ink_field`, `doc.set_print_preferences_field` |
+| `print_dialog_print` | `doc.set_color_management_field`, `doc.set_graphics_field`, `doc.set_marks_and_bleed_field`, `doc.set_output_field`, `doc.set_output_ink_field`, `doc.set_print_preferences_field` |
 | `promote_to_concept` | `doc.promote_to_concept` |
 | `rearrange_artboards_confirm` | `doc.op` |
 | `redefine_symbol` | `doc.redefine_symbol` |
@@ -263,7 +263,6 @@ none carries a line number, so a moved arm needs no regeneration.
 | `doc.promote_to_gradient` | always | `promote_to_gradient` | yes | effects.rs `"doc.promote_to_gradient" =>`; op_apply.rs `"promote_to_gradient" =>` |
 | `doc.redefine_symbol` | always | `redefine` | yes | effects.rs `"doc.redefine_symbol" \| "doc.duplicate_symbol" =>`; op_apply.rs `"redefine" =>` |
 | `doc.select_in_rect` | always (selection-only / non-undoable: op_apply records it only into an ALREADY-OPEN transaction and never opens one (op_apply.rs:1329-1336), so a bare marquee stays journal-neutral) | `select_rect` | no (tool YAML only) | effects.rs `"doc.select_in_rect" =>`; op_apply.rs `"select_rect" =>` |
-| `doc.set_advanced_field` | always | `set_advanced_field` | yes | effects.rs `("doc.set_advanced_field", "set_advanced_field")`; op_apply.rs `v if PRINT_CONFIG_VERBS.contains(&v) =>` |
 | `doc.set_artboard_field` | always | `set_artboard_field` | yes | artboard_effects.rs `"doc.set_artboard_field" =>`; op_apply.rs `"set_artboard_field" =>` |
 | `doc.set_artboard_options_field` | always | `set_artboard_options_field` | yes | artboard_effects.rs `"doc.set_artboard_options_field" =>`; op_apply.rs `"set_artboard_options_field" =>` |
 | `doc.set_attr_on_selection` | always | `set_attr_on_selection` | yes | effects.rs `"doc.set_attr_on_selection" =>`; op_apply.rs `"set_attr_on_selection" =>` |
