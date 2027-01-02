@@ -73,13 +73,15 @@ fn outline_of(samples: &[Sample], brush: &CalligraphicBrush) -> Vec<(f64, f64)> 
 /// touches it. A closed piece has no ends, and a dot is one tip.
 pub fn calligraphic_shapes(commands: &[PathCommand], brush: &CalligraphicBrush) -> Vec<Vec<(f64, f64)>> {
     const PARTS: u32 = 32;
+    const DOT: f64 = 1e-6;
     let samples = sample_stroke_path(commands);
     let (Some(first), Some(last)) = (samples.first(), samples.last()) else { return Vec::new() };
     let tip = |s: &Sample| (0..PARTS).map(|k| {
         let (x, y) = brush.edge(brush.touch(s.tangent) - std::f64::consts::TAU * f64::from(k) / f64::from(PARTS));
         (s.x + x, s.y + y)
     }).collect();
-    if samples.iter().all(|s| s == first) {
+    // Not `==`: a place on the curve of a click can be off in its last digit.
+    if samples.iter().all(|s| (s.x - first.x).abs() < DOT && (s.y - first.y).abs() < DOT) {
         return vec![tip(first)];
     }
     let mut shapes = vec![outline_of(&samples, brush)];
@@ -262,6 +264,12 @@ mod tests {
         assert_eq!(reach(&[move_to(0.0, 0.0), line_to(20.0, 0.0)]), (-5.0, 25.0));
         let here = PathCommand::CurveTo { x1: 7.0, y1: 3.0, x2: 7.0, y2: 3.0, x: 7.0, y: 3.0 };
         assert_eq!(reach(&[move_to(7.0, 3.0), here]), (2.0, 12.0));
+        // Most places are no whole number, and a place on the curve is then off
+        // in its last digit.
+        let (x, y) = (120.3, 100.7);
+        let here = PathCommand::CurveTo { x1: x, y1: y, x2: x, y2: y, x, y };
+        assert_eq!(calligraphic_shapes(&[move_to(x, y), here], &brush).len(), 1, "a click is one tip");
+        assert_eq!(reach(&[move_to(x, y), here]), (x - 5.0, x + 5.0));
         assert!(calligraphic_shapes(&[move_to(7.0, 3.0)], &brush).is_empty(), "no stroke, no tip");
         let closed = [move_to(0.0, 0.0), line_to(20.0, 0.0), line_to(20.0, 20.0), PathCommand::ClosePath];
         assert_eq!(calligraphic_shapes(&closed, &brush).len(), 1, "a closed piece has no ends");

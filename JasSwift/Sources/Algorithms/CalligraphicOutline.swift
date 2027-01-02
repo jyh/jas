@@ -87,7 +87,8 @@ public func calligraphicShapes(_ commands: [PathCommand],
             return (s.x + x, s.y + y)
         }
     }
-    if samples.allSatisfy({ $0 == first }) { return [tip(first)] }
+    // Not `==`: a place on the curve of a click can be off in its last digit.
+    if samples.allSatisfy({ abs($0.x - first.x) < 1e-6 && abs($0.y - first.y) < 1e-6 }) { return [tip(first)] }
     return [outline(of: samples, brush)] + (first == last ? [] : [tip(first), tip(last)])
 }
 

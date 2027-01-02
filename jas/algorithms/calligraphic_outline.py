@@ -87,7 +87,8 @@ def calligraphic_shapes(commands, brush: CalligraphicBrush):
 
     def tip(s):
         return [_at(brush, s, _touch(brush, s[2]) - 2.0 * math.pi * k / 32) for k in range(32)]
-    if all(s == samples[0] for s in samples):
+    # Not `==`: a place on the curve of a click can be off in its last digit.
+    if all(abs(s[0] - samples[0][0]) < 1e-6 and abs(s[1] - samples[0][1]) < 1e-6 for s in samples):
         return [tip(samples[0])]
     ends = [] if samples[0] == samples[-1] else [tip(samples[0]), tip(samples[-1])]
     return [calligraphic_outline(commands, brush)] + ends

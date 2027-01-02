@@ -167,7 +167,7 @@ A brush draws each piece of the path for itself, the closing side of a `Z` too; 
 
   w = √( (size/2 · cos φ)² + (size·roundness/200 · sin φ)² ).
 - The outline is the edge of what the oval sweeps over: at each place the point of the oval that lies furthest to the side of the normal (−sin θ, cos θ), w away from the line through the place in the direction θ, and then all those of the other side backwards. For an oval that lies askew these points are not straight across from each other.
-- **The tip itself is laid down at the first and at the last place** of an open piece: the whole oval, in 32 parts that begin where the outline touches it and go round the way the outline does (else the two would cut holes in each other). So a round brush ends round, and a click with the Pencil or the Paintbrush makes a dot, which is one oval. A closed piece has no ends: its outline goes on to its first place again, as at any other corner.
+- **The tip itself is laid down at the first and at the last place** of an open piece: the whole oval, in 32 parts that begin where the outline touches it and go round the way the outline does (else the two would cut holes in each other). So a round brush ends round, and a click with the Pencil or the Paintbrush makes a dot, which is one oval: a piece whose places all lie within a millionth of a point of the first is one. A closed piece has no ends: its outline goes on to its first place again, as at any other corner.
 - All outlines and tips are filled together, nonzero, with the stroke's opacity.
 
 An `angle` is measured in the page's x to y sense, so a positive one turns clockwise on the screen. At a corner no join is made: the outline goes straight from the last place before it to the first after it.

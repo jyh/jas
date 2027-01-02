@@ -55,4 +55,15 @@ import Foundation
                 — the walk ran on into the second subpath
                 """)
     }
+
+    /// A click is one tip, also at a place that is no whole number, where a
+    /// place on the curve is off in its last digit.
+    @Test func aClickIsOneTipWhereverItIs() {
+        for (x, y) in [(7.0, 3.0), (120.3, 100.7)] {
+            let shapes = calligraphicShapes([.moveTo(x, y), .curveTo(x1: x, y1: y, x2: x, y2: y, x: x, y: y)],
+                                            CalligraphicBrush(angle: 0, roundness: 100, size: 10))
+            #expect(shapes.count == 1)
+            #expect(abs((shapes[0].map(\.0).max() ?? 0) - x - 5) < 1e-9)
+        }
+    }
 }
