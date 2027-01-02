@@ -93,11 +93,13 @@ def not_shown(gaps):
 
 def derive(menubar, actions, dialog_ids, absent=()):
     """-> {"covered": [{dialog, opener, action}], "uncovered": [{dialog, why}]}."""
-    first, conditional = {}, {}
+    first, conditional, hidden = {}, {}, {}
     for item, act in menubar_items(menubar):
-        if item in absent:
-            continue
         eff = effects_of(actions.get(act))
+        if item in absent:
+            for d in top_level_opens(eff):
+                hidden.setdefault(d, item)
+            continue
         for d in top_level_opens(eff):
             first.setdefault(d, (item, act))
         for d, cond in nested_opens(eff):
@@ -110,6 +112,8 @@ def derive(menubar, actions, dialog_ids, absent=()):
         elif d in conditional:
             item, cond = conditional[d]
             uncovered.append({"dialog": d, "why": f"opened only under `{cond}` by {item}"})
+        elif d in hidden:
+            uncovered.append({"dialog": d, "why": f"opened only by {hidden[d]}, which the Windows app is known not to show"})
         else:
             uncovered.append({"dialog": d, "why": "no menubar opener (a panel menu, a widget, a tool, or another dialog)"})
     for d in sorted(set(first) - known):
@@ -187,7 +191,8 @@ def self_test():
             {"app": "windows", "kind": "panel", "id": "menu_setup"}]
     less = derive(mb, acts, ids, not_shown(gaps))
     check("an item that Windows is known not to show opens nothing, one that another app lacks does",
-          [c["dialog"] for c in less["covered"]] == ["setup"] and "print" in [u["dialog"] for u in less["uncovered"]])
+          [c["dialog"] for c in less["covered"]] == ["setup"]
+          and any(u["dialog"] == "print" and "menu_print" in u["why"] for u in less["uncovered"]))
     check("covered is in dialog-id order, so the nightly's order is the spec's",
           [c["dialog"] for c in got["covered"]] == sorted(cov))
     check("a dialog id an action opens that no spec defines is uncovered as UNDEFINED, never run",
