@@ -2200,11 +2200,11 @@ static class Program
         // the AutomationId and Name are set; BuildIcon then marks only its
         // children (the text face and the Image LoadIcon swaps in).
         var llStart = lnSrc.IndexOf("SetAutomationId(el, leaf.Id)", StringComparison.Ordinal);
-        var llEnd = llStart < 0 ? -1 : lnSrc.IndexOf("host.Children.Add(el)", llStart, StringComparison.Ordinal);
+        var llEnd = llStart < 0 ? -1 : lnSrc.IndexOf(" Put(el);", llStart, StringComparison.Ordinal);
         var llBody = llStart < 0 || llEnd < 0 ? "" : lnSrc[llStart..llEnd];
         Check("332: the leaf loop hides every decoration kind in one place",
             System.Text.RegularExpressions.Regex.IsMatch(llBody, @"if \(PanelWire\.IsDecoration\(leaf\.Type\)\)\s*\{\s*HideFromReaders\(el\);\s*\}"),
-            "no `if (PanelWire.IsDecoration(leaf.Type)) { HideFromReaders(el); }` between SetAutomationId and host.Children.Add");
+            "no `if (PanelWire.IsDecoration(leaf.Type)) { HideFromReaders(el); }` between SetAutomationId and Put(el)");
         Eq("332: BuildIcon marks only its children (the text face and the swapped Image), not its host",
             "host=False|content=True|swapped=True",
             $"host={biBody.Contains("HideFromReaders(host)", StringComparison.Ordinal)}"
