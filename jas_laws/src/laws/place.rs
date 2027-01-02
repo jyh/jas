@@ -5,6 +5,7 @@ use crate::drawing::{Path, a_container_has_instances, has_tame_transforms, path_
 use crate::found::Found;
 use crate::on_page::{first_change, leaves};
 use crate::random::Random;
+use jas_dioxus::document::dependency_index::ids_shown_by;
 use jas_dioxus::document::evaluated_bounds::element_evaluated_bbox;
 use jas_dioxus::document::document::{Document, ElementSelection};
 use jas_dioxus::geometry::element::Element;
@@ -94,6 +95,9 @@ pub fn check_symbols(doc: &Document, choice: u64, found: &mut Found) {
             Some(Element::Layer(_)) | None => {}
             // Without a path its letters lie nowhere and cannot be moved.
             Some(Element::TextPath(t)) if t.d.is_empty() => {}
+            // A shape made of itself shows as much as the reader has patience for,
+            // and an instance more in the ring changes that.
+            Some(e) if e.common().id.as_ref().is_some_and(|id| ids_shown_by(doc, e).contains(id)) => {}
             // What a transform in it flattens does not move with the rest.
             Some(e) => shapes.extend(has_tame_transforms(e).then_some(p)),
         }
