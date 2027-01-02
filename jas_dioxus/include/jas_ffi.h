@@ -523,12 +523,11 @@ struct JasBytes jas_menu_structure(void);
  *   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
  *   assert `can_undo` would be holding document state, which is **BL1**;
  * * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
- *   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
- *   menu's Toolbar / Panels run on that layout, so their checkmarks read it;
+ *   `panes.*`, `panels.*` and `workspace.*` from the arrangement it holds, and
+ *   **WINS** on them: the Window menu runs on it, so its check marks read it;
  * * the **engine** supplies `state.tab_count` and `active_document.has_filename`
  *   too, since it holds the open documents (`ffi_tabs`), and **WINS** on them;
- * * the **shell** supplies everything else (`workspace.has_saved_layout`,
- *   `panels.*`, and `panes.*` before a layout load).
+ * * the **shell** supplies those three before a layout load.
  *
  * A NULL or empty ctx is therefore **not** "empty scope": it is "the shell
  * supplies nothing", and every session predicate falls to the evaluator's own
@@ -1527,6 +1526,46 @@ JasStatus jas_wheel_event(struct JasEngine *e,
                           double dx,
                           double dy,
                           uint32_t mods);
+
+/**
+ * **Keep the arrangement, the preferences and the open drawings in the folder
+ * `dir`**, and take up what an earlier start left there: the engine then holds
+ * that arrangement ([`crate::ffi::jas_layout_state`]), its saved workspaces and
+ * its drawings in their tabs, unsaved ones still marked. To be called once,
+ * before anything is opened. The arrangement and the preferences are stored by
+ * the act that changes them, the drawings by [`jas_keep_documents`]. 1 when the
+ * folder is there or could be made, 0 and nothing changed when not, 255 for a
+ * null engine.
+ *
+ * # Safety
+ * `e` must be NULL or live; `dir` NULL or valid for `len` bytes.
+ */
+uint8_t jas_keep_in(struct JasEngine *e, const uint8_t *dir, uintptr_t len);
+
+/**
+ * **Store the open drawings** where [`jas_keep_in`] said, saved or not: every 30
+ * seconds and when the window closes, as the web page does. With none open the
+ * stored ones are taken away. On a full or forbidden disk nothing is said: what
+ * then comes back is in APP.md, "What is kept between visits".
+ *
+ * # Safety
+ * `e` must be NULL or live.
+ */
+void jas_keep_documents(struct JasEngine *e);
+
+/**
+ * **The rows of the submenus** that the menu structure marks `dynamic`, which
+ * stand before the lines the structure itself gives them:
+ * `{"<submenu id>": [{"kind": "item", "label", "checked", "enabled"} |
+ * {"kind": "separator"}]}`. A chosen row goes back as `{"menu_item": "<submenu
+ * id>", "row": <its number, from 0, separators counted>}` by
+ * [`crate::ffi::jas_dispatch_action`]. A submenu not named here has no rows yet.
+ * **BL4**: copy the span, then release with [`crate::ffi::jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or live.
+ */
+struct JasBytes jas_menu_rows(struct JasEngine *e);
 
 #if (defined(JAS_WITH_D2D) && defined(_WIN32))
 /**

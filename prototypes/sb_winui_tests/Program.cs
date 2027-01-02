@@ -1472,6 +1472,17 @@ static class Program
             (ActWire.NeedsClipboard("") ?? "(null)") + "|" + (ActWire.NeedsClipboard("{") ?? "(null)"));
         Eq("needs clipboard: a refusal with no detail still asks, unnamed", "",
             ActWire.NeedsClipboard("""{"panel_event":"NeedsClipboard"}""") ?? "(null)");
+        // The submenus whose rows the engine gives: drawn as they come, and a
+        // chosen one goes back by its number, the separators counted.
+        {
+            const string menuRows = """{"menu_workspace":[{"kind":"item","label":"Mine","checked":true,"enabled":true},{"kind":"separator"},{"kind":"item","label":"Revert to Saved","checked":null,"enabled":false}]}""";
+            Eq("menu rows: labels, marks and what can be chosen", "0:Mine:True:True|1:-::False|2:Revert to Saved::False",
+                string.Join("|", MenuWire.Rows(menuRows, "menu_workspace")!.Select(r => $"{r.Row}:{r.Label ?? "-"}:{r.Checked}:{r.Enabled}")));
+            Eq("menu rows: a submenu with none, and no answer", "none|none",
+                (MenuWire.Rows(menuRows, "menu_appearance") is null ? "none" : "some") + "|" + (MenuWire.Rows("", "menu_workspace") is null ? "none" : "some"));
+            Eq("menu request: an item, and a row", """{"menu_item":"menu_tile"}|{"menu_item":"menu_workspace","row":2}""",
+                MenuWire.Request("menu_tile", null) + "|" + MenuWire.Request("menu_workspace", 2));
+        }
         // The resend is THE SAME request with `clipboard` added: the text, or
         // a JSON null when the clipboard holds none or the read threw.
         Eq("with clipboard: the text is added to the same request",

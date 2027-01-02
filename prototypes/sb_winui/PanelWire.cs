@@ -1819,6 +1819,41 @@ internal static class MenuWire
         }
         return (text.ToString(), key);
     }
+
+    /// <summary>What a chosen item sends: its id, and in a submenu whose rows the
+    /// engine gives the number of the row.</summary>
+    internal static string Request(string itemId, int? row)
+    {
+        var request = new System.Text.Json.Nodes.JsonObject { ["menu_item"] = itemId };
+        if (row is { } n) { request["row"] = n; }
+        return request.ToJsonString();
+    }
+
+    /// <summary>
+    /// The rows that the engine gives the submenu <paramref name="id"/>
+    /// (`jas_menu_rows`), each with the number it goes back by; null when it
+    /// gives none. A row with no label is a separator.
+    /// </summary>
+    internal static List<(int Row, string? Label, bool? Checked, bool Enabled)>? Rows(string rowsJson, string id)
+    {
+        if (rowsJson.Length == 0) { return null; }
+        using var doc = System.Text.Json.JsonDocument.Parse(rowsJson);
+        if (!doc.RootElement.TryGetProperty(id, out var rows)) { return null; }
+        return rows.EnumerateArray().Select((r, i) =>
+        {
+            if (r.GetProperty("kind").GetString() != "item") { return (i, (string?)null, (bool?)null, false); }
+            return (i, r.GetProperty("label").GetString(), Mark(r), r.GetProperty("enabled").GetBoolean());
+        }).ToList();
+    }
+
+    /// <summary>A row's check mark: null for one that never has any.</summary>
+    internal static bool? Mark(System.Text.Json.JsonElement row) =>
+        row.TryGetProperty("checked", out var c) ? c.ValueKind switch
+        {
+            System.Text.Json.JsonValueKind.True => true,
+            System.Text.Json.JsonValueKind.False => false,
+            _ => null,
+        } : null;
 }
 
 /// <summary>
@@ -3913,6 +3948,7 @@ internal static class ProbeWire
             ["UiStallDoneCmd"] = (false, "a timing receipt"),
             ["MenuRefreshCmd"] = (false, "a read of enablement"),
             ["SaveCmd"] = (false, "writes a file, not the document"),
+            ["KeepCmd"] = (false, "stores the open drawings and changes none"),
             ["KeyHeldCmd"] = (false, "a tool lent, or a drag's next look; the release probes"),
             ["WheelCmd"] = (false, "the view, not the document"),
             ["SaveRequestCmd"] = (false, "writes a file, not the document"),

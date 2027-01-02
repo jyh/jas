@@ -35,6 +35,9 @@ pub mod ffi_pointer;
 // The open documents behind the one in front.
 #[cfg(feature = "ffi")]
 mod ffi_hands;
+// What is kept between two starts, and the Window menu's submenus.
+#[cfg(feature = "ffi")]
+mod ffi_keep;
 #[cfg(feature = "ffi")]
 pub(crate) mod ffi_tabs;
 // Boundary instrumentation for S-C's chatter measurement. Behind the same gate

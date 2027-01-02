@@ -48,13 +48,13 @@ pub struct JasBytes {
 }
 
 impl JasBytes {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         JasBytes { ptr: std::ptr::null(), len: 0 }
     }
 
     /// Leak a `String` into a caller-owned span. The capacity is dropped to the
     /// length first so `jas_free` can reconstitute the exact allocation.
-    fn from_string(s: String) -> Self {
+    pub(crate) fn from_string(s: String) -> Self {
         Self::from_vec(s.into_bytes())
     }
 
@@ -211,7 +211,9 @@ pub struct JasEngine {
     /// The tools that a held key has put aside (Space, Z).
     pub(crate) loans: RefCell<crate::ffi_hands::Loans>,
     /// The dock layout a shell draws (FP-2): `None` until `jas_layout_load`.
-    layout: RefCell<Option<crate::workspace::workspace::WorkspaceLayout>>,
+    pub(crate) layout: RefCell<Option<crate::workspace::workspace::WorkspaceLayout>>,
+    /// Where the arrangement and the open drawings are kept (`ffi_keep`).
+    pub(crate) keep: RefCell<crate::ffi_keep::Keep>,
     /// The PENDING timers (finding 1 of the 10-30 sitting), by (panel, timer
     /// id): the effects a `start_timer` keeps until the shell's tick. The
     /// shell holds only the clock, so a tick for an id not here (cancelled,
@@ -506,6 +508,7 @@ impl JasEngine {
             tool: RefCell::new(None),
             loans: RefCell::default(),
             layout: RefCell::new(None),
+            keep: RefCell::default(),
             timers: RefCell::new(std::collections::BTreeMap::new()),
             timer_seq: std::cell::Cell::new(0),
             mcp: RefCell::new(crate::mcp::SessionState::new()),
@@ -697,12 +700,11 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
 ///   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
 ///   assert `can_undo` would be holding document state, which is **BL1**;
 /// * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
-///   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
-///   menu's Toolbar / Panels run on that layout, so their checkmarks read it;
+///   `panes.*`, `panels.*` and `workspace.*` from the arrangement it holds, and
+///   **WINS** on them: the Window menu runs on it, so its check marks read it;
 /// * the **engine** supplies `state.tab_count` and `active_document.has_filename`
 ///   too, since it holds the open documents (`ffi_tabs`), and **WINS** on them;
-/// * the **shell** supplies everything else (`workspace.has_saved_layout`,
-///   `panels.*`, and `panes.*` before a layout load).
+/// * the **shell** supplies those three before a layout load.
 ///
 /// A NULL or empty ctx is therefore **not** "empty scope": it is "the shell
 /// supplies nothing", and every session predicate falls to the evaluator's own
@@ -755,11 +757,11 @@ pub unsafe extern "C" fn jas_menu_state(
     ctx.insert("state".into(), serde_json::Value::Object(state));
     // The panes, once the engine holds a pane layout ([`jas_layout_load`]):
     // the layout's, and they win over the shell's, as the document facts do.
-    let held_panes = engine.layout.borrow().as_ref()
-        .map(|l| crate::layout_seed::shell_state(l)["panes"].clone())
-        .filter(|p| p.is_object());
-    if let Some(panes) = held_panes {
-        ctx.insert("panes".into(), panes);
+    if let Some(l) = engine.layout.borrow().as_ref() {
+        let panes = crate::layout_seed::shell_state(l)["panes"].clone();
+        if panes.is_object() { ctx.insert("panes".into(), panes); }
+        ctx.insert("panels".into(), crate::workspace::kept::panels_on_screen(l));
+        ctx.insert("workspace".into(), engine.workspace_names());
     }
 
     let Some(ws) = crate::interpreter::workspace::Workspace::load() else {
@@ -834,9 +836,13 @@ fn tool_param_literal(v: &serde_json::Value) -> Option<String> {
 }
 
 fn engine_scope_of(engine: &JasEngine, panel_id: &str) -> serde_json::Value {
-    crate::panel_scope::engine_scope_open(
+    let mut scope = crate::panel_scope::engine_scope_open(
         &engine.panel.borrow(), &engine.store.borrow(), &engine.model.borrow(), panel_id,
-        &engine.open_documents())
+        &engine.open_documents());
+    if let (Some(all), serde_json::Value::Object(names)) = (scope["workspace"].as_object_mut(), engine.workspace_names()) {
+        all.extend(names);
+    }
+    scope
 }
 
 fn panel_ctx_for(
@@ -1187,7 +1193,7 @@ pub unsafe extern "C" fn jas_dock_layout(name: *const u8, len: usize) -> JasByte
 /// The viewport the engine's pane layout is seeded at. Nominal: no reply
 /// carries pane geometry, only visibility and maximization. A shell that needs
 /// geometry passes its own cell ([`jas_layout_edge_rects`], jas 823).
-const ENGINE_PANE_VIEWPORT: (f64, f64) = (1200.0, 900.0);
+pub(crate) const ENGINE_PANE_VIEWPORT: (f64, f64) = (1200.0, 900.0);
 
 fn layout_reply(engine: &JasEngine) -> JasBytes {
     match engine.layout.borrow().as_ref() {
@@ -1299,6 +1305,7 @@ pub unsafe extern "C" fn jas_layout_apply(e: *mut JasEngine, op: *const u8, len:
         }
         *layout = next;
     }
+    engine.keep_arrangement();
     let out = layout_reply(engine);
     ffi_instr::record_out(Crossing::LayoutApply, out.len);
     out
@@ -1589,6 +1596,7 @@ pub unsafe extern "C" fn jas_panel_behavior(
         Ok(ran) => ran,
         Err(r) => return refuse(r),
     };
+    engine.keep_arrangement();
     ran.doc_changed |= settle_tabs(engine, &ws, &mut named);
     let timers = apply_timers(engine, id, &timer_ops);
     // A toolbar click wrote `active_tool`; the pointer must now drive that tool.
@@ -1991,6 +1999,8 @@ struct Named {
     /// The layout after a `layout:` effect (Window > Toolbar), as
     /// [`jas_layout_state`] answers it; the engine has already committed it.
     layout: Option<serde_json::Value>,
+    /// Save in the dialog `workspace_save_as` ([`jas_dialog_event`] stores it).
+    save_layout_as: Option<String>,
 }
 
 impl Named {
@@ -1998,7 +2008,7 @@ impl Named {
         Named { remove_tab: host.removed_tab, close_window: host.closed_window,
                 ask_to_close: host.ask_to_close, save_then_close_tab: host.save_then_close_tab,
                 save_all_then_close: host.save_all_then_close, clipboard_write: host.clipboard_write,
-                export_pdf: host.export_pdf,
+                export_pdf: host.export_pdf, save_layout_as: host.save_layout_as,
                 layout: host.layout.filter(|_| host.layout_ran).map(|l| crate::layout_seed::shell_state(&l)) }
     }
 }
@@ -2271,7 +2281,7 @@ pub unsafe extern "C" fn jas_dispatch_action(
 ) -> JasBytes {
     // Row 78 step 3: the crossing, then the Layers reveal if it moved the selection.
     let out = unsafe { jas_dispatch_action_inner(e, action_json, action_len) };
-    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); engine.harvest_align_key(); }
+    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); engine.harvest_align_key(); engine.keep_arrangement(); }
     out
 }
 
@@ -2348,6 +2358,19 @@ unsafe fn jas_dispatch_action_inner(
             set_panel_event_error(engine, "UnknownPanel", pid);
             return JasBytes::empty();
         }
+    }
+    // What the Window menu does by itself ([`JasEngine::choose_menu_row`]): a row
+    // of a submenu, `{"menu_item": <submenu id>, "row": <n>}`, and a few items.
+    if let (None, Some(id)) = (panel, req.get("menu_item").and_then(serde_json::Value::as_str))
+        && let Some(done) = engine.choose_menu_row(id, req.get("row").and_then(serde_json::Value::as_u64)) {
+        if !done {
+            set_panel_event_error(engine, "UnknownMenuItem", &format!("{id}.row[{}]", req["row"]));
+            return JasBytes::empty();
+        }
+        *engine.last_error.borrow_mut() = None;
+        let layout = engine.layout.borrow().as_ref().map(crate::layout_seed::shell_state);
+        let reply = act_reply(engine, &serde_json::json!([]), false, Named { layout, ..Named::default() });
+        return JasBytes::from_string(reply.to_string());
     }
     let panel_menu = panel.map(|pid| ws.panel_menu(pid));
     // `{"menu_item": <id>}`: the item's own action and params, from the menubar.
@@ -2903,6 +2926,8 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
         Ok(ran) => ran,
         Err(r) => return refuse(r),
     };
+    if let Some(name) = &named.save_layout_as { engine.save_workspace(name); }
+    engine.keep_arrangement();
     // A tool-alternates flyout's pick wrote `active_tool`; the pointer must
     // now drive that tool, as after a toolbar click.
     let tool = crate::ffi_pointer::sync_tool_to_state(engine);
@@ -9239,11 +9264,9 @@ mod tests {
             // Dialogs open in the engine now (the dialog door, 2026-10-14), so
             // `open_document_setup`, `open_print_dialog`, `save_appearance_as`
             // and `save_workspace_as` left this list.
-            // Effects no engine runs yet: the pane layout. `new_document` left
-            // this list on 2026-11-27: it opens a document in a tab of its own.
-            "reset_workspace -> UnknownEffect:reset_layout",
-            "revert_workspace -> UnknownEffect:revert_layout",
-            "tile_panes -> UnknownEffect:tile",
+            // `new_document` left this list on 2026-11-27: it opens a document in a
+            // tab of its own. Reset, Revert and Tile left it on 2027-01-01: the
+            // engine does them by their menu items (`choose_menu_row`).
             // Window > Toolbar / Panels and Window > <panel>: `layout:`
             // effects, refused by name because this census loads no layout
             // (after `jas_layout_load` they run:

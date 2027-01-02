@@ -480,6 +480,26 @@ internal static unsafe class JasCore
     internal static extern int jas_wheel_event(IntPtr engine, double x, double y, double dx, double dy, uint mods);
 
     /// <summary>
+    /// Keep the arrangement, the preferences and the open drawings in a folder,
+    /// and take up what an earlier start left there (`jas_keep_in`). 1 when the
+    /// folder is there or could be made. Once, before anything is opened.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern byte jas_keep_in(IntPtr engine, byte[] dir, nuint len);
+
+    /// <summary>Store the open drawings in that folder (`jas_keep_documents`), saved or not.</summary>
+    [DllImport(Lib)]
+    internal static extern void jas_keep_documents(IntPtr engine);
+
+    /// <summary>
+    /// The rows of the menubar's submenus that change (`jas_menu_rows`), by the
+    /// submenu's id. A chosen row goes back through <see cref="jas_dispatch_action"/>
+    /// as `{"menu_item":"<submenu id>","row":n}`.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_menu_rows(IntPtr engine);
+
+    /// <summary>
     /// Close the document at tab <paramref name="index"/> without asking
     /// (`jas_document_close`): the answer to a reply that names
     /// <c>"remove_tab"</c>. The one to its left comes to the front; after the

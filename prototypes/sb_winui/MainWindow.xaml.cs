@@ -3542,8 +3542,10 @@ public sealed partial class MainWindow : Window
         // path -> enabled, from the DYNAMIC half. Absent means "the core did not
         // evaluate this node", which is true of menus, submenus and separators.
         var enabled = new Dictionary<string, bool>();
+        var marks = new Dictionary<string, bool>();
         foreach (var row in menuState.RootElement.EnumerateArray())
         {
+            if (MenuWire.Mark(row) is { } mark) { marks[PathKey(row)] = mark; }
             enabled[PathKey(row)] = row.TryGetProperty("enabled", out var e)
                                     && e.ValueKind == System.Text.Json.JsonValueKind.True;
         }
@@ -3598,6 +3600,14 @@ public sealed partial class MainWindow : Window
                     var (subText, subKey) = MenuWire.Label(label);
                     var node_sub = new MenuFlyoutSubItem { Text = subText, AccessKey = subKey };
                     AddTo(top, sub, node_sub);
+                    // The rows that change are the engine's, before the lines of
+                    // the menu file. One that it gives no rows yet cannot be opened.
+                    if (node.TryGetProperty("dynamic", out var dyn) && dyn.ValueKind == System.Text.Json.JsonValueKind.True)
+                    {
+                        var subId = Str(node, "id") ?? "";
+                        if (subId.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(node_sub, subId); }
+                        node_sub.IsEnabled = AddRows(node_sub, subId, snap.RowsJson);
+                    }
                     sub = node_sub;
                     subPath = PathKey(path);
                     break;
@@ -3608,14 +3618,12 @@ public sealed partial class MainWindow : Window
                     items++;
                     if (isOn) { onCount++; }
                     var (itemText, itemKey) = MenuWire.Label(label);
-                    var item = new MenuFlyoutItem
-                    {
-                        Text = itemText,
-                        AccessKey = itemKey,
-                        // ⛔ THE BOOLEAN IS THE CORE'S. This shell evaluates no
-                        // `enabled_when`; it reads the answer.
-                        IsEnabled = isOn,
-                    };
+                    // ⛔ BOTH BOOLEANS ARE THE CORE'S. This shell evaluates no
+                    // `enabled_when` and no `checked_when`; it reads the answers.
+                    var itemId = Str(node, "id") ?? "";
+                    // jas §392: a menu step names the item by this node id.
+                    var item = MenuRow(itemId, itemText, marks.TryGetValue(PathKey(path), out var m) ? m : null, isOn);
+                    item.AccessKey = itemKey;
                     var shortcut = Str(node, "shortcut");
                     var accel = Accelerator(shortcut);
                     if (accel is not null) { item.KeyboardAccelerators.Add(accel); }
@@ -3626,13 +3634,10 @@ public sealed partial class MainWindow : Window
                     {
                         item.KeyboardAcceleratorTextOverride = shortcut;
                     }
-                    var itemId = Str(node, "id") ?? "";
                     if (itemId.Length > 0)
                     {
                         _menuActions[itemId] = action;
                         _menuItems[itemId] = item;
-                        // jas §392: a menu step names the item by this node id.
-                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, itemId);
                     }
                     item.Click += (_, _) => Invoke(action, itemId);
                     AddTo(top, sub, item);
@@ -3647,6 +3652,34 @@ public sealed partial class MainWindow : Window
             }
         }
         return (items, onCount);
+    }
+
+    /// <summary>A menu line, with room for its check mark where it can have one.</summary>
+    private static MenuFlyoutItem MenuRow(string id, string text, bool? mark, bool isEnabled)
+    {
+        if (mark is { } on)
+        {
+            var marked = new ToggleMenuFlyoutItem { Text = text, IsChecked = on, IsEnabled = isEnabled };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(marked, id);
+            return marked;
+        }
+        var plain = new MenuFlyoutItem { Text = text, IsEnabled = isEnabled };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(plain, id);
+        return plain;
+    }
+
+    /// <summary>Draw the engine's rows of a submenu; false when it gives none.</summary>
+    private bool AddRows(MenuFlyoutSubItem sub, string id, string rowsJson)
+    {
+        if (MenuWire.Rows(rowsJson, id) is not { Count: > 0 } rows) { return false; }
+        foreach (var (row, label, mark, isEnabled) in rows)
+        {
+            if (label is null) { sub.Items.Add(new MenuFlyoutSeparator()); continue; }
+            var item = MenuRow($"{id}_{row}", label, mark, isEnabled);
+            item.Click += (_, _) => _canvas.MenuAction(new MenuActionCmd { ItemId = id, Row = row });
+            sub.Items.Add(item);
+        }
+        return true;
     }
 
     private static void AddTo(MenuBarItem top, MenuFlyoutSubItem? sub, MenuFlyoutItemBase item)
