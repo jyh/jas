@@ -208,6 +208,8 @@ pub struct JasEngine {
     /// Built lazily: a `YamlTool` costs a workspace lookup and a state-store
     /// init, and most engines never take a pointer at all.
     tool: RefCell<Option<(usize, Box<dyn crate::tools::tool::CanvasTool>)>>,
+    /// The tools that a held key has put aside (Space, Z).
+    pub(crate) loans: RefCell<crate::ffi_hands::Loans>,
     /// The dock layout a shell draws (FP-2): `None` until `jas_layout_load`.
     layout: RefCell<Option<crate::workspace::workspace::WorkspaceLayout>>,
     /// The PENDING timers (finding 1 of the 10-30 sitting), by (panel, timer
@@ -365,6 +367,8 @@ impl JasEngine {
         self.tool.borrow_mut()
     }
 
+    pub(crate) fn a_dialog_is_open(&self) -> bool { self.store.borrow().dialog_id().is_some() }
+
     /// The workspace's `active_tool` state (the toolbar's `checked` binding
     /// reads it, `select_tool` writes it), as a string; `None` when unset.
     pub(crate) fn active_tool_state(&self) -> Option<String> {
@@ -500,6 +504,7 @@ impl JasEngine {
             dpi_scale: std::cell::Cell::new(1.0),
             surface_px: std::cell::Cell::new(None),
             tool: RefCell::new(None),
+            loans: RefCell::default(),
             layout: RefCell::new(None),
             timers: RefCell::new(std::collections::BTreeMap::new()),
             timer_seq: std::cell::Cell::new(0),
@@ -524,7 +529,7 @@ unsafe fn span(ptr: *const u8, len: usize) -> Option<&'static [u8]> {
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
-unsafe fn utf8(ptr: *const u8, len: usize) -> Result<&'static str, JasStatus> {
+pub(crate) unsafe fn utf8(ptr: *const u8, len: usize) -> Result<&'static str, JasStatus> {
     let bytes = unsafe { span(ptr, len) }.ok_or(JasStatus::BadUtf8)?;
     std::str::from_utf8(bytes).map_err(|_| JasStatus::BadUtf8)
 }
@@ -2072,7 +2077,8 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
     }
     let mask = if flag("shift") { MOD_SHIFT } else { 0 }
         | if flag("alt") { MOD_ALT } else { 0 }
-        | if flag("ctrl") { MOD_CMD } else { 0 };
+        | if flag("ctrl") { MOD_CMD } else { 0 }
+        | if flag("repeat") { crate::ffi_pointer::MOD_REPEAT } else { 0 };
     // A clipboard chord runs its ACTION, so the key and the menu item give the
     // same reply and the same `NeedsClipboard`; the shell's resend carries
     // `clipboard` on the key request and it is passed through.
@@ -2134,6 +2140,16 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
             }
             let req = serde_json::json!({"action": cmd.action, "params": cmd.params}).to_string();
             return unsafe { jas_dispatch_action(e, req.as_ptr(), req.len()) };
+        }
+        // A letter bound to another action than `select_tool` (D, X, Shift+X)
+        // runs it, when no tool takes the letter.
+        if matches!(route, crate::workspace::resolve_key::KeyRoute::Unhandled) {
+            let chord = crate::workspace::resolve_key::KeyChord::new(name, false, km.shift, km.alt, false);
+            if let Some(cmd) = crate::workspace::resolve_key::resolve_key(&chord)
+                && !matches!(cmd.action.as_str(), "select_tool" | "nudge_selection") {
+                let req = serde_json::json!({"action": cmd.action, "params": cmd.params}).to_string();
+                return unsafe { jas_dispatch_action(e, req.as_ptr(), req.len()) };
+            }
         }
     }
     let generation = engine.model.borrow().generation();

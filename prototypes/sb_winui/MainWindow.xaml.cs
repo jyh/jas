@@ -1837,6 +1837,7 @@ public sealed partial class MainWindow : Window
         target.PointerMoved += OnPointerMoved;
         target.PointerReleased += OnPointerReleased;
         target.DoubleTapped += OnCanvasDoubleTapped;
+        target.PointerWheelChanged += OnPointerWheel;
         target.PointerCaptureLost += OnPointerCaptureLost;
         target.PointerCanceled += OnPointerCanceled;
 
@@ -1845,6 +1846,15 @@ public sealed partial class MainWindow : Window
         if (this.Content is UIElement root)
         {
             root.KeyDown += OnKeyDown;
+            // Also a key whose going up something else has used: Alt's is the menu's.
+            root.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(OnKeyUp), handledEventsToo: true);
+            AccessKeyManager.IsDisplayModeEnabledChanged += (_, _) => OnMenuLettersChanged();
+            // A window that loses the keyboard hears no key go up.
+            this.Activated += (_, e) =>
+            {
+                if (e.WindowActivationState == WindowActivationState.Deactivated) { _canvas.KeyHeld("", false, 0); }
+                else { FocusTheCanvas("activated"); }
+            };
             root.CharacterReceived += OnCharacterReceived;
         }
 
@@ -1877,6 +1887,7 @@ public sealed partial class MainWindow : Window
             if (_canvasStripWanted && !_canvasStripSettled) { return; }
             reported = true;
             el.LayoutUpdated -= OnceLaidOut;
+            FocusTheCanvas("start");
             try
             {
                 var origin = el.TransformToVisual(this.Content).TransformPoint(new Windows.Foundation.Point(0, 0));
@@ -1950,6 +1961,36 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// The drawing has the keyboard when nothing else does, as at the start: a
+    /// tool's letter works before the first press. A focused control keeps it.
+    /// </summary>
+    private void FocusTheCanvas(string cause)
+    {
+        if (Content is not UIElement content || content.XamlRoot is not { } root) { return; }
+        // The window's own scroller around the content hands no key to it. An open
+        // menu or list stands outside the content too, and keeps the focus.
+        var at = FocusManager.GetFocusedElement(root) as DependencyObject;
+        if (at is not null && at is not ScrollViewer && !ReferenceEquals(at, content)) { return; }
+        var took = CanvasFocus.Focus(FocusState.Programmatic);
+        Report($"FOCUS TO CANVAS cause={cause} was={at?.GetType().Name ?? "none"} took={(took ? "true" : "false")}");
+    }
+
+    /// <summary>Alt was held for something else than the menu: a drag, the wheel.</summary>
+    private bool _altUsed;
+
+    /// <summary>The wheel, or two fingers on a trackpad. What it does is the engine's.</summary>
+    private void OnPointerWheel(object sender, PointerRoutedEventArgs e)
+    {
+        var p = e.GetCurrentPoint(this.Canvas).Properties;
+        var mods = Mods(e);
+        if ((mods & JasCore.ModAlt) != 0) { _altUsed = true; LeaveMenuLetters(); }
+        var (dx, dy) = KeyWire.WheelWay(p.MouseWheelDelta, p.IsHorizontalMouseWheel, (mods & JasCore.ModShift) != 0);
+        var (x, y) = Physical(e);
+        _canvas.Wheel(x, y, dx, dy, mods);
+        e.Handled = true;
+    }
+
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         // Finding 13: a value typed into a panel and clicked away from onto the
@@ -1983,6 +2024,8 @@ public sealed partial class MainWindow : Window
         _pressY = y;
         _lastX = x;
         _lastY = y;
+        if ((Mods(e) & JasCore.ModAlt) != 0) { _altUsed = true; }
+        LeaveMenuLetters();
         _canvas.Pointer(JasCore.PointerPress, x, y, Mods(e));
         e.Handled = true;
     }
@@ -2215,6 +2258,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Alt that goes down in the middle of a drag belongs to the drag.
+        if (e.Key == Windows.System.VirtualKey.Menu && !e.KeyStatus.WasKeyDown) { _altUsed = _gestureOpen; }
         // S2: while a dialog is shown, no key reaches the document. Escape
         // dismisses it (`jas_dialog_dismiss`), from a dialog text box too, and an
         // Enter that the focused control has no use of its own for presses the
@@ -2234,6 +2279,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (e.OriginalSource is TextBox || !DocumentShown) { return; }
+        if (!e.KeyStatus.WasKeyDown && HeldName(e, sender) is { } held) { _canvas.KeyHeld(held, true, KeyMods()); }
         uint code = e.Key switch
         {
             Windows.System.VirtualKey.Escape => JasCore.KeyEscape,
@@ -2311,6 +2357,34 @@ public sealed partial class MainWindow : Window
         if (code != 0) { _canvas.Key(code, mods); }
     }
 
+    /// <summary>A key that counts while it is held went up, wherever the focus is by now.</summary>
+    private void OnKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (KeyWire.HeldName((int)e.Key, onSurface: true) is { } held) { _canvas.KeyHeld(held, false, KeyMods()); }
+    }
+
+    /// <summary>
+    /// Alt alone opens the menu's letters (Alt, E, L runs Edit > Paste Preserving
+    /// Layers). Alt held for a drag or the wheel must not: the next letter would
+    /// run a menu line instead of taking a tool. WinUI keeps Alt's going up for
+    /// itself then, so the engine is told here that the key is up.
+    /// </summary>
+    private void OnMenuLettersChanged()
+    {
+        var on = AccessKeyManager.IsDisplayModeEnabled;
+        Report($"MENU LETTERS on={(on ? "true" : "false")} alt-used={(_altUsed ? "true" : "false")}");
+        if ((KeyMods() & JasCore.ModAlt) == 0) { _canvas.KeyHeld("Alt", false, KeyMods()); }
+        if (on && _altUsed) { DispatcherQueue.TryEnqueue(LeaveMenuLetters); }
+    }
+
+    private static void LeaveMenuLetters()
+    {
+        if (AccessKeyManager.IsDisplayModeEnabled) { AccessKeyManager.ExitDisplayMode(); }
+    }
+
+    private string? HeldName(KeyRoutedEventArgs e, object root) =>
+        KeyWire.HeldName((int)e.Key, ReferenceEquals(e.OriginalSource, CanvasFocus) || ReferenceEquals(e.OriginalSource, root));
+
     /// <summary>
     /// flask §1146 (spec #1241): the engine left a canvas Tab unhandled (no tool
     /// captures the keyboard), so it goes on as WinUI's own focus traversal from
@@ -2355,7 +2429,7 @@ public sealed partial class MainWindow : Window
     {
         if (DialogShown || !DocumentShown || e.OriginalSource is TextBox) { return; }
         if (KeyWire.Joined(ref _firstHalf, e.Character) is not uint c || c < 0x20 || c == 0x7F) { return; }
-        _canvas.Key(c, KeyMods());
+        _canvas.Key(c, KeyMods(), repeat: e.KeyStatus.WasKeyDown);
     }
 
     /// <summary>The first half of a character that comes in two (<see cref="KeyWire.Joined"/>).</summary>

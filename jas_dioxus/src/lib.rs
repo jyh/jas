@@ -34,6 +34,8 @@ pub mod ffi;
 pub mod ffi_pointer;
 // The open documents behind the one in front.
 #[cfg(feature = "ffi")]
+mod ffi_hands;
+#[cfg(feature = "ffi")]
 pub(crate) mod ffi_tabs;
 // Boundary instrumentation for S-C's chatter measurement. Behind the same gate
 // as the surface it counts: a counter that could be compiled without the
