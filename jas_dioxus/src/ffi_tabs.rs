@@ -555,8 +555,9 @@ mod tests {
             let rows: Value = serde_json::from_str(&s).unwrap();
             rows.as_array().unwrap().iter().find(|r| r["action"] == "revert").unwrap()["enabled"].clone()
         };
+        e.act(r#"{"action":"select_tool","params":{"tool":"rect"}}"#);
         e.drag(100.0);
-        assert_eq!(has_file(), false, "a new drawing has no file");
+        assert_eq!((e.shapes(), has_file()), (1, false.into()), "a new drawing has no file");
         assert_eq!(e.saved_to("C:\\art\\Untitled-1.svg"), 1);
         e.drag(200.0);
         assert_eq!(has_file(), true);
