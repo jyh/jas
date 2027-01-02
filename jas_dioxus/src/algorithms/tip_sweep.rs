@@ -156,6 +156,10 @@ pub fn way_round(line: &[Side], tip: &Tip) -> Option<Ring> {
         .map(straightened)
         .map(|s| Side { a: round(s.a), h: s.h.map(|(h, k)| (round(h), round(k))), b: round(s.b) })
         .collect();
+    // A very flat tip stretches the plane.
+    if sides.iter().any(|s| s.hull().size() > 100.0 * REACH) {
+        return None;
+    }
     let pen = Pen { r: rx, flat, near: HAIR.min(ry / 50.0) };
     let ring = pen.ring(&pen.legs(&sides));
     Some(ring.iter().map(|s| s.mapped(&to_page)).collect())

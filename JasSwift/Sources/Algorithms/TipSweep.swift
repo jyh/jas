@@ -158,6 +158,8 @@ func wayRound(_ line: [OutlineSide], _ tip: BrushTip) -> OutlineRing? {
         guard let (h, k) = side.h else { return .line(round(side.a), round(side.b)) }
         return .curve(round(side.a), round(h), round(k), round(side.b))
     }
+    // A very flat tip stretches the plane.
+    if sides.contains(where: { $0.hull.size > 100.0 * outlineReach }) { return nil }
     let pen = Pen(r: rx, flat: flat, near: fmin(sweepHair, ry / 50.0))
     return pen.ring(pen.legs(sides)).map { $0.mapped(toPage) }
 }

@@ -147,12 +147,15 @@ fn a_click_is_an_oval_of_four_curves() {
 fn a_line_or_a_tip_out_of_reach_covers_nothing_and_says_so_at_once() {
     let curve = |l: f64| [Side::curve((0.0, 0.0), (0.0, l), (l, l), (l, 0.0))];
     let tip = |r: f64| Tip { rx: r, ry: r, turned: 0.0 };
-    for (line, tip) in [(curve(1e15), tip(5.0)), (curve(1e200), tip(5.0)), (curve(100.0), tip(1e15))] {
+    // So flat that the line is out of reach where the tip is a circle.
+    let flat = Tip { rx: 5e5, ry: 0.005, turned: 0.0 };
+    for (line, tip) in [(curve(1e15), tip(5.0)), (curve(1e200), tip(5.0)), (curve(100.0), tip(1e15)), (curve(5e5), flat)] {
         let start = std::time::Instant::now();
         assert!(swept(&line, &tip).is_empty());
         assert!(start.elapsed().as_secs() < 2);
     }
     assert!(!swept(&curve(9e5), &tip(5.0)).is_empty());
+    assert!(!swept(&curve(1e5), &Tip { rx: 5.0, ry: 0.05, turned: 0.0 }).is_empty());
 }
 
 #[test]

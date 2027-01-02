@@ -183,13 +183,11 @@ pub fn check(events: &Value, state: &Map<String, Value>, before: &Document, afte
     }
     let erases = events[0]["alt"] == json!(true);
     let layer = vec![before.selected_layer.min(before.layers.len().saturating_sub(1))];
-    // An instance can stand where a layer stood. Nothing is painted into it.
-    let Some(active @ Element::Layer(_)) = before.layers.get(layer[0]) else { return };
-    // In a layer pressed flat nothing can be seen.
-    if active.common().transform.is_some_and(|t| t.inverse().is_none()) {
-        return;
-    }
-    if !erases && (is_locked(before, &layer) || is_hidden(before, &layer)) {
+    // Nothing is painted into an instance, which can stand where a layer stood,
+    // and in a layer pressed flat nothing can be seen. The eraser does not ask.
+    let takes_paint = matches!(before.layers.get(layer[0]), Some(l @ Element::Layer(_))
+        if l.common().transform.is_none_or(|t| t.inverse().is_some()));
+    if before.layers.is_empty() || !erases && (!takes_paint || is_locked(before, &layer) || is_hidden(before, &layer)) {
         return;
     }
     let Some(stroke) = Stroke::new(events, state) else { return };

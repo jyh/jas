@@ -190,7 +190,7 @@ It paints an area, not a stroke: a filled path marked with `tool_origin` `blob_b
 
 **The mark stays.** It decides which paths later strokes join and the eraser reaches. No menu, panel or tool takes it off.
 
-**The tip** is an oval: `blob_brush_size` (10 pt at first), `blob_brush_angle` (0°) and `blob_brush_roundness` (100 %). Half its length is rx = size/2, half its width ry = size·roundness/200, and it is turned by the angle, positive clockwise on the screen. A tip with rx or ry under 0.005 pt covers nothing: nothing is painted or erased.
+**The tip** is an oval: `blob_brush_size` (10 pt at first), `blob_brush_angle` (0°) and `blob_brush_roundness` (100 %). Half its length is rx = size/2, half its width ry = size·roundness/200, and it is turned by the angle, positive clockwise on the screen. A tip with rx or ry under 0.005 pt covers nothing: nothing is painted or erased. Nor is anything by a stroke that reaches farther than an operation does (BOOLEAN.md: a million points from the origin; with a roundness under 3 %, somewhat less far).
 
 The brush chosen in the Brushes panel changes nothing here, whatever the YAML says.
 
@@ -201,7 +201,7 @@ The brush chosen in the Brushes panel changes nothing here, whatever the YAML sa
 
 So a stroke has round ends and round outer corners, by the shape of the tip, and its width between them. Where it runs over itself the area is one, and what it runs round stays free: a hole. Where it turns more sharply than the tip is wide, the inner side has a corner.
 
-**The outline has few anchors.** They stand where an end or a corner begins and ends, and at every quarter turn of it; where the outline crosses itself; and along a curved side as many as the curves need to stay within that distance. A straight stretch has none between its ends, however many points the pointer gave. Where exactly the anchors of a curved side stand is free.
+**The outline has few anchors.** They stand where an end or a corner begins and ends, and between, in equal parts, where it is more than a quarter turn; where the outline crosses itself; and along a curved side as many as the curves need to stay within that distance. A straight stretch has none between its ends, however many points the pointer gave. Where exactly the anchors of a curved side stand is free.
 
 **Fidelity** (`blob_brush_fidelity`, 1 to 5, at first 3) says how much a painted drag is smoothed. If three or more points remain, they are fitted (*Curve fitting*) with the same e as the paintbrush's: 0.5 for 1, else 2.5·(f − 1). One thing differs, as in Simplify (EDITING.md, *Fitting cubics to a stretch*): D counts as 0 when it is at most 10⁻¹²·c₀₀·c₁₁, for three points in one line have such a D, and dividing by it can throw the line far beyond its ends. The line is then these curves. So the middle of the stroke strays from the pointer's way by at most √e at the points: 0.7 pt at 1, 2.2 at 3, 3.2 at 5. The outline itself is not smoothed: the stroke keeps its width and a dot stays round.
 
