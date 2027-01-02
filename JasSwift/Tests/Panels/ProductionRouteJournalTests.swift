@@ -567,8 +567,7 @@ private func makeModelWithTwoArtboards() -> Model {
     #expect(model.journal.count == before + 1)
     guard let txn = model.journal.last else { Issue.record("txn"); return }
     #expect(txn.name == "new_layer")
-    #expect(txn.ops.count == 1, "one insert_at op")
-    #expect(txn.ops.first?.op == "insert_at")
+    #expect(txn.ops.map(\.op) == ["insert_at", "set_target_layer"])
     #expect(model.document.layers.count == 2)
     #expect(model.document.layers[1].name == "Layer 2")
 

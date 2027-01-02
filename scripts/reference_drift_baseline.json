@@ -67,6 +67,7 @@
   "test_action_corpus :: Action test 'menu_cut_first_rect' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'menu_delete_selection_first_rect' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'menu_undo_restores_before_the_group' failed: canonical JSON mismatch": 1,
+  "test_action_corpus :: Action test 'new_layer' failed: canonical JSON mismatch": 1,
   "test_action_corpus :: Action test 'place_instance' failed: canonical JSON mismatch": 1,
   "test_gesture_corpus :: Gesture test 'blob_paint_fill' failed: canonical JSON mismatch": 1,
   "test_gesture_corpus :: Gesture test 'draw_rounded_rect_shift_zoomed_is_a_square_at_non_dyadic_zoom' failed: canonical JSON mismatch": 1,

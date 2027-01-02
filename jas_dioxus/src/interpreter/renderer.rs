@@ -14116,11 +14116,10 @@ mod tests {
     }
 
     /// `new_layer` = `create_layer` (NON-JOURNALED deterministic Layer factory,
-    /// bound as ctx JSON) → `insert_at` (the ONLY journaled op). Journals exactly
-    /// ONE `insert_at` op carrying the created Layer as literal JSON. Proves the
-    /// create_layer binder journals NOTHING.
+    /// bound as ctx JSON) → `insert_at`, carrying the created Layer as literal
+    /// JSON → `set_target_layer`. Proves the create_layer binder journals NOTHING.
     #[test]
-    fn production_route_new_layer_journals_one_insert_at() {
+    fn production_route_new_layer_journals_its_insert_and_its_target() {
         let mut st = make_state_with_layers(vec![
             ("Layer 1".into(), Visibility::Preview, false),
         ]);
@@ -14132,14 +14131,13 @@ mod tests {
         dispatch_action("new_layer", &params, &mut st);
 
         let model = &st.tabs[st.active_tab].model;
-        // (1) exactly one new, named transaction journaling exactly ONE op...
+        // (1) exactly one new, named transaction...
         assert_eq!(model.journal().len(), before + 1,
             "new_layer commits one transaction");
         let txn = model.journal().last().expect("a committed transaction");
         assert_eq!(txn.name.as_deref(), Some("new_layer"));
-        // ...and that ONE op is insert_at — create_layer is NON-JOURNALED.
-        assert_eq!(txn.ops.len(), 1,
-            "exactly ONE op journaled (create_layer is non-journaled; only insert_at journals)");
+        // ...an insert_at and then the target layer — create_layer is NON-JOURNALED.
+        assert_eq!(txn.ops.iter().map(|o| o.op.as_str()).collect::<Vec<_>>(), ["insert_at", "set_target_layer"]);
         let op = &txn.ops[0];
         assert_eq!(op.op, "insert_at", "the journaled verb is insert_at");
         // The op carries the created Layer as literal JSON (value-in-op).
@@ -15396,6 +15394,31 @@ mod tests {
         let names: Vec<_> = st.tabs[st.active_tab].model.document().layers.iter()
             .map(|l| l.common().name.clone().unwrap()).collect();
         assert_eq!(names, ["A", "B", "C", "Layer 1", "D"]);
+    }
+
+    /// LAYERS.md, *New Layer*: what is drawn next goes into the new layer, and its
+    /// row is the selected one. One undo takes the layer away and brings the old
+    /// target back, and a layer made then, its row still selected, is drawn in too.
+    #[test]
+    fn a_new_layer_is_the_one_drawn_in() {
+        for (rows, at) in [(vec![vec![2], vec![0]], 3), (vec![], 4), (vec![vec![1, 0]], 4)] {
+            let mut st = make_state_with_layers(["A", "B", "C", "D"].map(|n| (n.to_string(), Visibility::Preview, false)).to_vec());
+            *st.layers_panel_selection_mut().unwrap() = rows.clone();
+            let target = |st: &AppState| st.tabs[st.active_tab].model.document().selected_layer;
+            let active = st.active_tab;
+            let mut doc = st.tabs[active].model.document().clone();
+            doc.selected_layer = 1;
+            st.tabs[active].model.set_document_unbracketed(doc, crate::document::model::NonUndoableIntent::TestOnly);
+            let was = target(&st);
+            dispatch_action("new_layer", &serde_json::Map::new(), &mut st);
+            assert_eq!(target(&st), at, "{rows:?}");
+            assert_eq!(st.layers_panel_selection(), [vec![at]], "{rows:?}");
+            st.tabs[active].model.undo();
+            assert_eq!((target(&st), st.tabs[active].model.document().layers.len()), (was, 4), "{rows:?}: one undo");
+            dispatch_action("new_layer", &serde_json::Map::new(), &mut st);
+            let names: Vec<String> = (0..5).map(|i| tab_layer(&st, i).name().to_string()).collect();
+            assert_eq!(names[target(&st)], "Layer 1", "{rows:?}: again");
+        }
     }
 
     #[test]
