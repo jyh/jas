@@ -3620,7 +3620,9 @@ public sealed partial class MainWindow : Window
                     var (itemText, itemKey) = MenuWire.Label(label);
                     // ⛔ BOTH BOOLEANS ARE THE CORE'S. This shell evaluates no
                     // `enabled_when` and no `checked_when`; it reads the answers.
-                    var item = MenuRow(itemText, marks.TryGetValue(PathKey(path), out var m) ? m : null, isOn);
+                    var itemId = Str(node, "id") ?? "";
+                    // jas §392: a menu step names the item by this node id.
+                    var item = MenuRow(itemId, itemText, marks.TryGetValue(PathKey(path), out var m) ? m : null, isOn);
                     item.AccessKey = itemKey;
                     var shortcut = Str(node, "shortcut");
                     var accel = Accelerator(shortcut);
@@ -3632,13 +3634,10 @@ public sealed partial class MainWindow : Window
                     {
                         item.KeyboardAcceleratorTextOverride = shortcut;
                     }
-                    var itemId = Str(node, "id") ?? "";
                     if (itemId.Length > 0)
                     {
                         _menuActions[itemId] = action;
                         _menuItems[itemId] = item;
-                        // jas §392: a menu step names the item by this node id.
-                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, itemId);
                     }
                     item.Click += (_, _) => Invoke(action, itemId);
                     AddTo(top, sub, item);
@@ -3656,9 +3655,18 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>A menu line, with room for its check mark where it can have one.</summary>
-    private static MenuFlyoutItem MenuRow(string text, bool? mark, bool isEnabled) =>
-        mark is { } on ? new ToggleMenuFlyoutItem { Text = text, IsChecked = on, IsEnabled = isEnabled }
-                       : new MenuFlyoutItem { Text = text, IsEnabled = isEnabled };
+    private static MenuFlyoutItem MenuRow(string id, string text, bool? mark, bool isEnabled)
+    {
+        if (mark is { } on)
+        {
+            var marked = new ToggleMenuFlyoutItem { Text = text, IsChecked = on, IsEnabled = isEnabled };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(marked, id);
+            return marked;
+        }
+        var plain = new MenuFlyoutItem { Text = text, IsEnabled = isEnabled };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(plain, id);
+        return plain;
+    }
 
     /// <summary>Draw the engine's rows of a submenu; false when it gives none.</summary>
     private bool AddRows(MenuFlyoutSubItem sub, string id, string rowsJson)
@@ -3667,8 +3675,7 @@ public sealed partial class MainWindow : Window
         foreach (var (row, label, mark, isEnabled) in rows)
         {
             if (label is null) { sub.Items.Add(new MenuFlyoutSeparator()); continue; }
-            var item = MenuRow(label, mark, isEnabled);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, $"{id}_{row}");
+            var item = MenuRow($"{id}_{row}", label, mark, isEnabled);
             item.Click += (_, _) => _canvas.MenuAction(new MenuActionCmd { ItemId = id, Row = row });
             sub.Items.Add(item);
         }
