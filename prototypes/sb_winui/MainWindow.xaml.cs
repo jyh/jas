@@ -805,6 +805,10 @@ public sealed partial class MainWindow : Window
             WireFloatGestures(f.DockId, frame, title);
         }
         PlaceFloating(floating, "draw");
+        if (_freePanes)
+        {
+            foreach (var (key, width) in LayoutWire.FloatPaneWidths(floating, PanePad, 1)) { _canvas.PaneWidth(new PaneWidthCmd { Key = key, AvailW = width }); }
+        }
     }
 
     /// <summary>The title drag in progress: the dock, and the press's offset inside its frame.</summary>

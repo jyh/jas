@@ -1923,6 +1923,8 @@ static class Program
             string.Join("|", LayoutWire.EdgePaneWidths(q2Docks, q2Rects, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
         Eq("edge pane widths: a collapsed (36) left column still plans; an edge with no rect plans nothing", "edgeL1g0=27|edgeL1g1=27",
             string.Join("|", LayoutWire.EdgePaneWidths(q2Docks, LayoutWire.EdgeRects("""{"edge_rects":{"left":{"x":0,"y":0,"w":36,"h":900},"bottom":null,"canvas":{"x":36,"y":0,"w":964,"h":900}}}""")!, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
+        Eq("float pane widths: each floating group at its own frame's width, less both borders and the padding", "float7g0=210|float7g1=210|float9g0=290",
+            string.Join("|", LayoutWire.FloatPaneWidths(new[] { new LayoutWire.Floated(7, 0, 0, 220, 0, s3G), new LayoutWire.Floated(9, 0, 0, 300, 1, new[] { s3G[0] }) }, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
         // (A) W1a (flask 853): the agent session's wire on the C# side. The
         // bar reads `jas_mcp_pending`, `{"id","name"}` or `null`; anything else
         // is refused by name, never drawn as "no proposal".

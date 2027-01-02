@@ -3022,6 +3022,12 @@ internal static class LayoutWire
         return widths;
     }
 
+    /// <summary>The same of the floating docks: a frame's width less its border on both sides and the pane's padding.</summary>
+    internal static IReadOnlyList<KeyValuePair<string, long>> FloatPaneWidths(IReadOnlyList<Floated> floating, double pad, double border) =>
+        floating.SelectMany(f => Enumerable.Range(0, f.Groups.Count)
+                .Select(gi => new KeyValuePair<string, long>(FloatKey(f.DockId, gi), (long)Math.Floor(f.Width - 2 * border - 2 * pad))))
+            .Where(w => w.Value >= 1).ToList();
+
     /// <summary>
     /// Rule 6 (WORKSPACE.md "Where each edge dock is drawn"): a Bottom dock lays
     /// its <paramref name="n"/> groups out left to right in equal shares of its row.
