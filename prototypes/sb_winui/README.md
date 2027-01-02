@@ -778,6 +778,7 @@ the standalone 4K re-measurement and is referenced by nothing here):
 | `verify_assertions.ps1` | the assertion bodies, dot-sourced by the one above |
 | `harness_common.ps1` | launch / wait / stop / row-reading / cross-run receipts, shared by both entry points |
 | `send_hand.ps1` | the session-1 `SendInput` gesture the real-input observable needs |
+| `screen_saver.ps1` | whether a screen saver is up, which would take every press; ends one that asks for no password |
 | `sample_liveness.ps1` | the session-1 `Responding` sampler O3 needs — see below, the session-0 reading was measured VACUOUS |
 | `harness_selftest.ps1` | the row and document readers, driven with no app, no window and no session — **the only part of this harness CI can exercise**, and the part the box has twice measured wrong |
 
