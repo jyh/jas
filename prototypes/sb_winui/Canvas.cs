@@ -2458,6 +2458,7 @@ internal sealed unsafe class Canvas : IDisposable
         }
 
         RefreshCursor();
+        TellNameField();
         // A step or a blink that fell due among these commands needs its frame too,
         // the last one of a glide above all.
         if (StepMoves() && !dirty) { dirty = true; cause = MovesCause; }
@@ -5754,6 +5755,20 @@ internal sealed unsafe class Canvas : IDisposable
     internal void PanelMenu(PanelMenuCmd cmd) => _queue.Add(cmd);
 
     internal void RowMenu(RowMenuCmd cmd) => _queue.Add(cmd);
+
+    /// <summary>The field over an artboard's name has come, moved or gone: `jas_name_field`'s answer, on the UI thread.</summary>
+    internal Action<string>? NameFieldChanged { get; set; }
+
+    private string _nameFieldLast = "";
+
+    private void TellNameField()
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var now = JasCore.TakeString(JasCore.jas_name_field(_engine));
+        if (now == _nameFieldLast) { return; }
+        _nameFieldLast = now;
+        PostToUi(() => NameFieldChanged?.Invoke(now));
+    }
 
     /// <summary>A panel's row that should be scrolled to: the panel and the row's plan path, on the UI thread.</summary>
     internal Action<string, string>? RowToShow { get; set; }

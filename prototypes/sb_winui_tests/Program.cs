@@ -2619,6 +2619,16 @@ static class Program
         Check("row drag: the answer says whether the drag goes on and whether a closed row opens", RowWire.Read(markJson) is { Held: true, Opens: null }
             && RowWire.Read("""{"held":false,"doc_changed":true}""") is { Held: false, DocChanged: true, Row: null }
             && RowWire.Read(markJson.Replace("\"x\":56", "\"x\":0,\"opens\":[3,1],\"after_ms\":500")) is { Opens: "[3,1]", AfterMs: 500 } && RowWire.Read("") is null, "read it");
+        const string nameJson = """{"id":"ab01","tab":0,"name":"Cover","left":30.5,"bottom":20.0,"width":120.0,"size":12.0}""";
+        var naming = NameFieldWire.Read(nameJson);
+        Check("name field: the artboard, its name and the place are read, and nothing for the empty answer",
+            naming is { Id: "ab01", Tab: 0, Name: "Cover", Left: 30.5, Bottom: 20, Width: 120, Size: 12, Height: 20 } && NameFieldWire.Read("") is null, naming?.ToString() ?? "(null)");
+        Check("name field: the same one wherever the view goes, and another for another artboard or drawing", naming is not null
+            && naming.Same(NameFieldWire.Read(nameJson.Replace("30.5", "-4"))) && !naming.Same(NameFieldWire.Read(nameJson.Replace("ab01", "ab02")))
+            && !naming.Same(NameFieldWire.Read(nameJson.Replace("\"tab\":0", "\"tab\":1"))) && !naming.Same(null), "wrong");
+        Eq("name field: what is run when it is left, with a text and with Escape",
+            """{"action":"confirm_artboard_rename","params":{"artboard_id":"ab01","new_name":"New"}}|{"action":"cancel_artboard_rename","params":{"artboard_id":"ab01"}}""",
+            NameFieldWire.Left("ab01", "New") + "|" + NameFieldWire.Left("ab01", null));
         Check("row to show: the panel and the row's path, and nothing for the empty answer",
             RowWire.ReadShow("""{"panel":"layers_panel_content","row":[3,1]}""") == ("layers_panel_content", "[3,1]") && RowWire.ReadShow("") is null, "read it");
         Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",

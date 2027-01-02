@@ -797,6 +797,10 @@ internal static unsafe class JasCore
     [DllImport(Lib)]
     internal static extern JasBytes jas_row_drag(IntPtr engine, byte[] req, nuint len);
 
+    /// <summary>The name that is being changed on the canvas (`jas_name_field`): <see cref="NameFieldWire.Read"/>; empty for none.</summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_name_field(IntPtr engine);
+
     /// <summary>
     /// The row that its panel should scroll to (`jas_row_to_show`), once after the
     /// selection on the canvas has changed: <see cref="RowWire.ReadShow"/>; else empty.
