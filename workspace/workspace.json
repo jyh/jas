@@ -4699,6 +4699,80 @@
         }
       ]
     },
+    "artboards_nav_up": {
+      "description": "Panel-select the artboard above the one that was selected last, alone, as a plain click on its row does. Without a selection the last of the list. At the top nothing.\n",
+      "category": "artboards",
+      "effects": [
+        {
+          "let": {
+            "marked": "filter(active_document.artboards_panel_selection_ids, fun id -> any(active_document.artboards, fun ab -> ab.id == id))"
+          }
+        },
+        {
+          "let": {
+            "next": "if marked.length == 0 then active_document.artboards_count - 1 else filter(active_document.artboards, fun ab -> ab.id == marked[marked.length - 1])[0].number - 2"
+          }
+        },
+        {
+          "if": {
+            "condition": "next >= 0",
+            "then": [
+              {
+                "set_panel_state": {
+                  "panel": "artboards",
+                  "key": "artboards_panel_selection",
+                  "value": "[active_document.artboards[next].id]"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "artboards",
+                  "key": "panel_selection_anchor",
+                  "value": "active_document.artboards[next].id"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "artboards_nav_down": {
+      "description": "Panel-select the artboard below the one that was selected last, alone. Without a selection the first of the list. At the end nothing.\n",
+      "category": "artboards",
+      "effects": [
+        {
+          "let": {
+            "marked": "filter(active_document.artboards_panel_selection_ids, fun id -> any(active_document.artboards, fun ab -> ab.id == id))"
+          }
+        },
+        {
+          "let": {
+            "next": "if marked.length == 0 then 0 else filter(active_document.artboards, fun ab -> ab.id == marked[marked.length - 1])[0].number"
+          }
+        },
+        {
+          "if": {
+            "condition": "next < active_document.artboards_count",
+            "then": [
+              {
+                "set_panel_state": {
+                  "panel": "artboards",
+                  "key": "artboards_panel_selection",
+                  "value": "[active_document.artboards[next].id]"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "artboards",
+                  "key": "panel_selection_anchor",
+                  "value": "active_document.artboards[next].id"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
     "artboards_select_all": {
       "description": "Select every artboard in the panel (Command-A). Reads the ids from active_document.artboards via map.\n",
       "category": "artboards",
@@ -4840,6 +4914,39 @@
             "panel": "artboards",
             "key": "rearrange_dirty",
             "value": "true"
+          }
+        }
+      ]
+    },
+    "move_artboards_to": {
+      "description": "Move the panel-selected artboards together to a place in the list, in the order they stand in: the end of a drag of their rows. `index` is the place, counted in the list as it is: how many artboards stand above it, 0 for the top, all of them for the end. Single undo op. When the list would stay as it is, nothing happens.\n",
+      "category": "artboards",
+      "params": {
+        "index": {
+          "type": "number"
+        }
+      },
+      "effects": [
+        {
+          "if": {
+            "condition": "any(active_document.artboards, fun rest -> not mem(rest.id, active_document.artboards_panel_selection_ids) and any(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and (if rest.number <= param.index then ab.number < rest.number else ab.number > rest.number)))",
+            "then": [
+              "snapshot",
+              {
+                "doc.op": {
+                  "op": "move_artboards_to",
+                  "ids": "active_document.artboards_panel_selection_ids",
+                  "index": "param.index"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "artboards",
+                  "key": "rearrange_dirty",
+                  "value": "true"
+                }
+              }
+            ]
           }
         }
       ]
@@ -13301,7 +13408,7 @@
       "id": "artboards_panel_content",
       "type": "panel",
       "summary": "Artboards",
-      "description": "Artboards panel \u2014 every document has at least one artboard (print page region) with a unique internal id, a positional 1-based number, a user-editable name, position/size, and a fill. New documents seed a single 612\u00d7792pt (US Letter) artboard; subsequent New Artboard actions inherit size from the topmost existing artboard. See transcripts/ARTBOARDS.md for the full specification.\n=== Row Layout ===\nEach row is laid out left to right as:\nARTBOARD_NUMBER \u2014 ARTBOARD_NAME \u2014 ARTBOARD_OPTIONS_BUTTON\nARTBOARD_NUMBER is the 1-based position of the row in the list. It is a derived value, not a stored identifier. Delete, reorder, and undo all renumber automatically so the column is always dense (1..N with no gaps). Clicking the number cell makes that row the sole panel-selected row \u2014 a shortcut for \"make current\".\nARTBOARD_NAME is the artboard's user-editable name. Click selects the row using standard click / shift-click / cmd-click rules. Click-and-wait on the name, F2, Enter, or the Rename menu entry enters inline rename mode; Enter or blur commits, Escape cancels. Trim-on-commit strips whitespace; empty names silently revert. Duplicate names are allowed.\nARTBOARD_OPTIONS_BUTTON opens the Artboard Options Dialogue for that row's artboard regardless of panel-selection. No selection side effects.\n=== Panel Selection ===\nPanel-selection is a set of 0..N artboards tracked by stable id. Click replaces the selection with that row; shift-click extends from the anchor to the clicked row; cmd-click toggles the clicked row in or out of the selection. Clicking empty panel area (below the last row) is a no-op. Panel-selection survives reorder because it keys on id, not position.\n=== Current Artboard ===\nCurrent is exactly one artboard, always. Derived as `topmost panel-selected artboard, else artboard at position 1`. Used by ALIGN_TO_ARTBOARD_BUTTON and any future fit-to-artboard / zoom-to-artboard commands. There is no canvas indicator for current \u2014 it's a tiebreaker for commands, not a UI state.\n=== Reordering ===\nDrag panel-selected rows to a new position, use MOVE_UP_BUTTON / MOVE_DOWN_BUTTON in the footer, or press Option+Up / Option+Down. For discontiguous selections the swap-with-neighbor-skipping- selected-neighbors rule applies: iterate top-to-bottom; each selected row swaps with the row above it, skipping rows that are themselves selected or already at position 1. Move Down is symmetric. Each reorder is a single undo op.\n=== Footer ===\nREARRANGE_BUTTON sits at the bottom-left; the remaining buttons cluster at the bottom-right in order MOVE_UP_BUTTON, MOVE_DOWN_ BUTTON, NEW_ARTBOARD_BUTTON, DELETE_ARTBOARD_BUTTON.\nREARRANGE_BUTTON is phase-1 deferred; it opens the Rearrange Dialogue which does not exist yet. An accent dot appears on the button when the artboards list has changed since the Dialogue was last opened; the dot clears on Dialogue open. Because the Dialogue is deferred, the dot lights on first list change and remains lit.\nDELETE_ARTBOARD_BUTTON is grayed when deletion would violate the at-least-one-artboard invariant (see below).\nNEW_ARTBOARD_BUTTON creates silently (no Dialogue). Default size inherits from the topmost existing artboard, else 612\u00d7792 pt. Default position offset `(20, 20)` pt from the topmost panel- selected artboard's top-left, else `(0, 0)`. All display toggles off, transparent fill, name `Artboard N` with smallest unused N.\n=== At-Least-One-Artboard Invariant ===\n`document.artboards.length >= 1` is enforced at every observable state. `Delete Artboards` (menu, footer, Delete / Backspace) is grayed when panel-selection spans all existing artboards. Load- time repair inserts a default artboard when the document has `artboards: []` or no `artboards:` key at all, logging `Document had no artboards; inserted default.`\n=== Phase-1 Deferrals ===\nArtboard Tool (canvas-side create / move / resize), Convert to Artboards (menu grayed), Rearrange Dialogue (menu + footer button grayed), `update_while_dragging` behavior, `video_ruler_pixel_aspect_ratio` visual effect, and all printing. Values for deferred stored fields persist and round-trip.\n",
+      "description": "Artboards panel \u2014 every document has at least one artboard (print page region) with a unique internal id, a positional 1-based number, a user-editable name, position/size, and a fill. New documents seed a single 612\u00d7792pt (US Letter) artboard; subsequent New Artboard actions inherit size from the topmost existing artboard. See transcripts/ARTBOARDS.md for the full specification.\n=== Row Layout ===\nEach row is laid out left to right as:\nARTBOARD_NUMBER \u2014 ARTBOARD_NAME \u2014 ARTBOARD_OPTIONS_BUTTON\nARTBOARD_NUMBER is the 1-based position of the row in the list. It is a derived value, not a stored identifier. Delete, reorder, and undo all renumber automatically so the column is always dense (1..N with no gaps). Clicking the number cell makes that row the sole panel-selected row \u2014 a shortcut for \"make current\".\nARTBOARD_NAME is the artboard's user-editable name. Click selects the row using standard click / shift-click / cmd-click rules. Click-and-wait on the name, F2, Enter, or the Rename menu entry enters inline rename mode; Enter or blur commits, Escape cancels. Trim-on-commit strips whitespace; empty names silently revert. Duplicate names are allowed.\nARTBOARD_OPTIONS_BUTTON opens the Artboard Options Dialogue for that row's artboard regardless of panel-selection. No selection side effects.\n=== Panel Selection ===\nPanel-selection is a set of 0..N artboards tracked by stable id. Click replaces the selection with that row; shift-click extends from the anchor to the clicked row; cmd-click toggles the clicked row in or out of the selection. Clicking empty panel area (below the last row) is a no-op. Panel-selection survives reorder because it keys on id, not position.\n=== Current Artboard ===\nCurrent is exactly one artboard, always. Derived as `topmost panel-selected artboard, else artboard at position 1`. Used by ALIGN_TO_ARTBOARD_BUTTON and any future fit-to-artboard / zoom-to-artboard commands. There is no canvas indicator for current \u2014 it's a tiebreaker for commands, not a UI state.\n=== Reordering ===\nDrag panel-selected rows to a new position, use MOVE_UP_BUTTON / MOVE_DOWN_BUTTON in the footer, or press Option+Up / Option+Down. The arrow keys alone move the selection, one row at a time. For discontiguous selections the swap-with-neighbor-skipping- selected-neighbors rule applies: iterate top-to-bottom; each selected row swaps with the row above it, skipping rows that are themselves selected or already at position 1. Move Down is symmetric. Each reorder is a single undo op.\n=== Footer ===\nREARRANGE_BUTTON sits at the bottom-left; the remaining buttons cluster at the bottom-right in order MOVE_UP_BUTTON, MOVE_DOWN_ BUTTON, NEW_ARTBOARD_BUTTON, DELETE_ARTBOARD_BUTTON.\nREARRANGE_BUTTON is phase-1 deferred; it opens the Rearrange Dialogue which does not exist yet. An accent dot appears on the button when the artboards list has changed since the Dialogue was last opened; the dot clears on Dialogue open. Because the Dialogue is deferred, the dot lights on first list change and remains lit.\nDELETE_ARTBOARD_BUTTON is grayed when deletion would violate the at-least-one-artboard invariant (see below).\nNEW_ARTBOARD_BUTTON creates silently (no Dialogue). Default size inherits from the topmost existing artboard, else 612\u00d7792 pt. Default position offset `(20, 20)` pt from the topmost panel- selected artboard's top-left, else `(0, 0)`. All display toggles off, transparent fill, name `Artboard N` with smallest unused N.\n=== At-Least-One-Artboard Invariant ===\n`document.artboards.length >= 1` is enforced at every observable state. `Delete Artboards` (menu, footer, Delete / Backspace) is grayed when panel-selection spans all existing artboards. Load- time repair inserts a default artboard when the document has `artboards: []` or no `artboards:` key at all, logging `Document had no artboards; inserted default.`\n=== Phase-1 Deferrals ===\nArtboard Tool (canvas-side create / move / resize), Convert to Artboards (menu grayed), Rearrange Dialogue (menu + footer button grayed), `update_while_dragging` behavior, `video_ruler_pixel_aspect_ratio` visual effect, and all printing. Values for deferred stored fields persist and round-trip.\n",
       "state": {
         "artboards_panel_selection": {
           "type": "list",
@@ -13462,6 +13569,7 @@
                 {
                   "event": "drag_start",
                   "description": "Panel-select this artboard (if not already) and begin drag",
+                  "condition": "not mem(ab.id, active_document.artboards_panel_selection_ids)",
                   "action": "artboards_panel_select",
                   "params": {
                     "artboard_id": "ab.id",
@@ -13474,7 +13582,11 @@
                 },
                 {
                   "event": "drag_end",
-                  "description": "Reorder the panel-selected artboards to land at the drop point (single undo op)"
+                  "description": "Reorder the panel-selected artboards to land at the drop point (single undo op). event.value is the place: how many rows stand above it",
+                  "action": "move_artboards_to",
+                  "params": {
+                    "index": "event.value"
+                  }
                 }
               ],
               "children": [
@@ -13793,6 +13905,14 @@
         {
           "key": "Ctrl+A",
           "action": "artboards_select_all"
+        },
+        {
+          "key": "ArrowUp",
+          "action": "artboards_nav_up"
+        },
+        {
+          "key": "ArrowDown",
+          "action": "artboards_nav_down"
         },
         {
           "key": "Alt+ArrowUp",

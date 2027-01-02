@@ -437,6 +437,11 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
         },
     );
     m.insert("rearrange_dirty".into(), J::Bool(st.artboards_rearrange_dirty));
+    // Where a dragged row would land: no widget reads it, but the panel is
+    // drawn again only when something in here has changed.
+    if let Some(place) = st.row_drag.as_ref().and_then(|d| d.place) {
+        m.insert("_row_drag_place".into(), serde_json::json!(place));
+    }
     m.insert(
         "reference_point".into(),
         J::String(st.artboards_reference_point.clone()),

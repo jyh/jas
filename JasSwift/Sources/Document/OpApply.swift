@@ -459,6 +459,19 @@ func moveArtboardsDownInPlace(_ abs: inout [Artboard], _ selectedIds: [String]) 
     return changed
 }
 
+/// The list with the artboards `ids` moved, in the order they stand in, to the
+/// place before the artboard at `index` of the list as it is; `index` is the
+/// list's length for the end (ARTBOARDS.md, Reordering). An id that names none
+/// is passed over. Nil when `index` is no place. Mirrors Rust
+/// `move_artboards_to`.
+func moveArtboardsTo(_ abs: [Artboard], _ ids: [String], _ index: Int) -> [Artboard]? {
+    guard (0...abs.count).contains(index) else { return nil }
+    let moving = Set(ids)
+    return abs[..<index].filter { !moving.contains($0.id) }
+        + abs.filter { moving.contains($0.id) }
+        + abs[index...].filter { !moving.contains($0.id) }
+}
+
 /// Apply Move Up. Returns `true` iff any swap occurred.
 func applyMoveArtboardsUp(_ model: Model, _ ids: [String]) -> Bool {
     var abs = model.document.artboards
@@ -3068,6 +3081,16 @@ public func opApply(
             // Benign no-op (see move_artboards_up).
             return nil
         }
+        targets = ids
+    // The Artboards panel's drop.
+    case "move_artboards_to":
+        let ids = strListField(op, "ids")
+        guard let index = jsonInt(op["index"]), index >= 0 else { return reqErr(op, "index") }
+        guard let moved = moveArtboardsTo(model.document.artboards, ids, index) else {
+            return .missingTarget(id: "place \(index)")
+        }
+        if moved.map(\.id) == model.document.artboards.map(\.id) { return nil }
+        model.setDocument(withArtboards(model.document, moved))
         targets = ids
     // Artboard id-minting verbs (OP_LOG.md §9 Phase P3). VALUE-IN-OP: the id was
     // minted ONCE at production capture time and recorded as a LITERAL; this arm

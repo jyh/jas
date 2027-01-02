@@ -3889,6 +3889,43 @@ actions:
           else:
             - log: "artboards_panel_select non-none modifier (sub-phase 4 / native)"
 
+  artboards_nav_up:
+    description: >
+      Panel-select the artboard above the one that was selected last, alone,
+      as a plain click on its row does. Without a selection the last of the
+      list. At the top nothing.
+    category: artboards
+    effects:
+      # The selected ones that are still there: undoing New leaves the id of
+      # the artboard that has gone in the selection.
+      - let:
+          marked: "filter(active_document.artboards_panel_selection_ids, fun id -> any(active_document.artboards, fun ab -> ab.id == id))"
+      - let:
+          next: "if marked.length == 0 then active_document.artboards_count - 1 else filter(active_document.artboards, fun ab -> ab.id == marked[marked.length - 1])[0].number - 2"
+      - if:
+          condition: "next >= 0"
+          then:
+            - set_panel_state: { panel: artboards, key: artboards_panel_selection, value: "[active_document.artboards[next].id]" }
+            - set_panel_state: { panel: artboards, key: panel_selection_anchor, value: "active_document.artboards[next].id" }
+
+  artboards_nav_down:
+    description: >
+      Panel-select the artboard below the one that was selected last, alone.
+      Without a selection the first of the list. At the end nothing.
+    category: artboards
+    effects:
+      # The selected ones that are still there: undoing New leaves the id of
+      # the artboard that has gone in the selection.
+      - let:
+          marked: "filter(active_document.artboards_panel_selection_ids, fun id -> any(active_document.artboards, fun ab -> ab.id == id))"
+      - let:
+          next: "if marked.length == 0 then 0 else filter(active_document.artboards, fun ab -> ab.id == marked[marked.length - 1])[0].number"
+      - if:
+          condition: "next < active_document.artboards_count"
+          then:
+            - set_panel_state: { panel: artboards, key: artboards_panel_selection, value: "[active_document.artboards[next].id]" }
+            - set_panel_state: { panel: artboards, key: panel_selection_anchor, value: "active_document.artboards[next].id" }
+
   artboards_select_all:
     description: >
       Select every artboard in the panel (Command-A). Reads the ids
@@ -4013,6 +4050,25 @@ actions:
           panel: artboards
           key: rearrange_dirty
           value: "true"
+
+  move_artboards_to:
+    description: >
+      Move the panel-selected artboards together to a place in the list, in
+      the order they stand in: the end of a drag of their rows. `index` is the
+      place, counted in the list as it is: how many artboards stand above it, 0
+      for the top, all of them for the end. Single undo op. When the list would
+      stay as it is, nothing happens.
+    category: artboards
+    params:
+      index: { type: number }
+    effects:
+      - if:
+          # An artboard that stays would change sides with one that moves.
+          condition: "any(active_document.artboards, fun rest -> not mem(rest.id, active_document.artboards_panel_selection_ids) and any(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and (if rest.number <= param.index then ab.number < rest.number else ab.number > rest.number)))"
+          then:
+            - snapshot
+            - doc.op: { op: move_artboards_to, ids: "active_document.artboards_panel_selection_ids", index: "param.index" }
+            - set_panel_state: { panel: artboards, key: rearrange_dirty, value: "true" }
 
   open_artboard_options:
     description: >

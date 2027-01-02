@@ -261,6 +261,10 @@ impl Maker {
                 "op": "duplicate_artboard", "id": id, "new_id": self.id_with("b"), "name": "Copy",
                 "offset_x": 20.0, "offset_y": 20.0
             }),
+            3 if self.random.below(3) == 0 => json!({
+                "op": "move_artboards_to", "ids": [id, self.random.of(artboards)],
+                "index": self.random.below(artboards.len() + 1)
+            }),
             3 => json!({"op": self.random.of(&["move_artboards_up", "move_artboards_down"]), "ids": [id]}),
             4 => json!({"op": "set_artboard_field", "id": id, "field": "x", "value": dx}),
             _ => json!({"op": "set_artboard_field", "id": id, "field": "name", "value": "New"}),

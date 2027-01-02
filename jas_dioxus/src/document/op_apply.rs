@@ -401,6 +401,23 @@ pub fn move_artboards_down_in_place(
     changed
 }
 
+/// The list with the artboards `ids` moved, in the order they stand in, to the
+/// place before the artboard at `index` of the list as it is; `index` is the
+/// list's length for the end (ARTBOARDS.md, Reordering). An id that names none
+/// is passed over. `None` when `index` is no place.
+pub fn move_artboards_to(
+    artboards: &[crate::document::artboard::Artboard],
+    ids: &[String],
+    index: usize,
+) -> Option<Vec<crate::document::artboard::Artboard>> {
+    let (before, after) = artboards.split_at_checked(index)?;
+    let moves = |a: &&crate::document::artboard::Artboard| ids.contains(&a.id);
+    Some(before.iter().filter(|a| !moves(a))
+        .chain(artboards.iter().filter(moves))
+        .chain(after.iter().filter(|a| !moves(a)))
+        .cloned().collect())
+}
+
 /// Apply Move Up to `model`'s artboards. Returns `true` iff any swap occurred.
 pub fn apply_move_artboards_up(model: &mut Model, ids: &[String]) -> bool {
     let mut new_doc = model.document().clone();
@@ -4043,6 +4060,24 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
                 // Benign no-op (see move_artboards_up).
                 return Ok(());
             }
+            targets = ids;
+        }
+        // The Artboards panel's drop.
+        "move_artboards_to" => {
+            let ids = str_list_field(op, "ids");
+            let Some(index) = op.get("index").and_then(|v| v.as_u64()) else {
+                return Err(req_err(op, "index"));
+            };
+            let Some(moved) = move_artboards_to(&model.document().artboards, &ids, index as usize) else {
+                return Err(OpError::MissingTarget { id: format!("place {index}") });
+            };
+            if moved.iter().map(|a| &a.id).eq(model.document().artboards.iter().map(|a| &a.id)) {
+                // Benign no-op (see move_artboards_up).
+                return Ok(());
+            }
+            let mut new_doc = model.document().clone();
+            new_doc.artboards = moved;
+            model.edit_document(new_doc);
             targets = ids;
         }
         // Artboard id-minting verbs (OP_LOG.md §9 Phase P3). VALUE-IN-OP: the id
