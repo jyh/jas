@@ -419,6 +419,13 @@ unsafe fn jas_pointer_event_inner(
     // The tool runs on its own store, so tell it the Artboards panel's facts
     // (selection, anchor), the paint and its options before every event.
     let mut news = engine.tool_news();
+    // A new text is made at a press or a release, in what the Character panel shows.
+    if matches!(kind, KIND_PRESS | KIND_RELEASE) {
+        use crate::interpreter::character_host::{live_values, CharacterPanelState, NewTextLook, NEW_TEXT};
+        let own = engine.with_store_mut(|s| CharacterPanelState::from_store(s));
+        let shown = engine.with_model(|m| live_values(m.document()));
+        news.1.insert(NEW_TEXT.into(), NewTextLook::fields(&own, &shown));
+    }
     let mut slot = engine.tool_slot();
     if slot.is_none() {
         // Default to the first tool rather than refusing: a shell that never
@@ -433,13 +440,6 @@ unsafe fn jas_pointer_event_inner(
         *slot = Some((0, built));
     }
     let (_, tool) = slot.as_mut().expect("just built");
-    // A new text is made at a press or a release, in what the Character panel shows.
-    if matches!(kind, KIND_PRESS | KIND_RELEASE) {
-        use crate::interpreter::character_host::{live_values, CharacterPanelState, NewTextLook, NEW_TEXT};
-        let own = engine.with_store_mut(|s| CharacterPanelState::from_store(s));
-        let shown = engine.with_model(|m| live_values(m.document()));
-        news.1.insert(NEW_TEXT.into(), NewTextLook::fields(&own, &shown));
-    }
     tell(tool.as_ref(), &news);
 
     engine.with_model_mut(|m| match kind {

@@ -4360,7 +4360,7 @@ mod character_panel_apply_tests {
     }
 
     /// TYPING.md, *A new text*: in the font, style and size that the panel shows; where
-    /// the selected texts differ, in the panel's own. By the two places that tell a tool.
+    /// the selected texts differ, in the panel's own, each of the three by itself.
     #[test]
     fn a_new_text_has_the_font_that_the_panel_shows() {
         use crate::document::document::ElementSelection;
@@ -4377,6 +4377,8 @@ mod character_panel_apply_tests {
             (0, ToolKind::Type, ("Georgia", 30.0, "bold", "italic")),
             (1, ToolKind::Type, ("Courier", 48.0, "normal", "normal")),
             (2, ToolKind::Type, ("Georgia", 48.0, "normal", "normal")),
+            (3, ToolKind::Type, ("Georgia", 30.0, "bold", "italic")),
+            (1, ToolKind::TypeOnPath, ("Courier", 48.0, "normal", "normal")),
             (0, ToolKind::TypeOnPath, ("Georgia", 30.0, "bold", "italic")),
         ] {
             let mut st = state_with_element(was("Courier", 48.0), false);
@@ -4388,6 +4390,9 @@ mod character_panel_apply_tests {
             let mut doc = model.document().clone();
             let all = doc.layers[0].children_mut().unwrap();
             all.push(std::rc::Rc::new(was("Arial", 48.0)));
+            let mut third = text12();
+            third.font_weight = "bold".into();
+            all.push(std::rc::Rc::new(Element::Text(third)));
             all.push(std::rc::Rc::new(Element::Path(PathElem { d: line(), ..Default::default() })));
             doc.selection = (0..selected).map(|i| ElementSelection::all(vec![0, i])).collect();
             model.set_document_for_test(doc);

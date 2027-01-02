@@ -74,15 +74,18 @@ private func makeCtx(_ model: Model = Model(),
     for (selected, tool, want) in [(0, TypeTool(), ("Georgia", 30, "bold", "italic")),
                                    (1, TypeTool(), ("Courier", 48, "normal", "normal")),
                                    (2, TypeTool(), ("Georgia", 48, "normal", "normal")),
+                                   (3, TypeTool(), ("Georgia", 30, "bold", "italic")),
+                                   (1, TypeOnPathTool(), ("Courier", 48, "normal", "normal")),
                                    (0, TypeOnPathTool(), ("Georgia", 30, "bold", "italic"))]
         as [(Int, CanvasTool, (String, Double, String, String))] {
         let model = Model(document: Document(layers: [Layer(children: [
             .text(Text(x: 0, y: 0, content: "a", fontFamily: "Courier", fontSize: 48)),
             .text(Text(x: 0, y: 100, content: "b", fontFamily: "Arial", fontSize: 48)),
+            .text(Text(x: 0, y: 200, content: "c", fontFamily: "Arial", fontSize: 12, fontWeight: "bold")),
             .path(Path(d: line, fillRule: .nonzero))])], selection: (0..<selected).map { ElementSelection.all([0, $0]) }))
         model.stateStore.initPanel("character_panel_content",
             defaults: ["font_family": "Georgia", "font_size": 30.0, "style_name": "Bold Italic"])
-        let (ctx, _, _) = makeCtx(model, hitTestPathCurve: { _, _ in ([0, 2], model.document.getElement([0, 2])) })
+        let (ctx, _, _) = makeCtx(model, hitTestPathCurve: { _, _ in ([0, 3], model.document.getElement([0, 3])) })
         tool.onPress(ctx, x: 350, y: 300, shift: false, alt: false)
         tool.onRelease(ctx, x: 350, y: 300, shift: false, alt: false)
         let made: (String, Double, String, String)
