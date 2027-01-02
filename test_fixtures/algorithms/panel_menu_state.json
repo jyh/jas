@@ -1296,7 +1296,10 @@
           "artboards_panel_selection_ids": [
             "ab-1"
           ],
-          "artboards_count": 2
+          "artboards_count": 2,
+          "deletable_empty_artboard_ids": [
+            "ab-2"
+          ]
         }
       }
     },
@@ -1415,7 +1418,8 @@
             "ab-1",
             "ab-2"
           ],
-          "artboards_count": 2
+          "artboards_count": 2,
+          "deletable_empty_artboard_ids": []
         }
       }
     },
@@ -1467,7 +1471,7 @@
         ],
         "action": "delete_empty_artboards",
         "label": "Delete Empty Artboards",
-        "enabled": true,
+        "enabled": false,
         "checked": null
       },
       {

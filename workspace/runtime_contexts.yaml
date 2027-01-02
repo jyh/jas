@@ -43,6 +43,7 @@ runtime_contexts:
       selection_has_stroke_to_outline: false
       document_setup: {}
       print_preferences: {}
+      artboards: []
       artboards_count: 0
       artboards_panel_selection_ids: []
       deletable_empty_artboard_ids: []
@@ -311,6 +312,12 @@ runtime_contexts:
       # every port's active-document view since the artboards work landed and
       # read by artboards.yaml's menu, context menu and keyboard rows; declared
       # here only when the panel-menu read census found them undeclared.
+      artboards:
+        type: list
+        item_type: object
+        description: >
+          The artboards of the active document in their order, each with its
+          fields and its `number`, counted from 1.
       artboards_count:
         type: number
         description: "Number of artboards in the active document"

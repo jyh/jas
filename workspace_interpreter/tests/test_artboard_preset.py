@@ -56,10 +56,14 @@ def _options() -> list[tuple[str, tuple[float, float] | None]]:
 def _apply(preset: str) -> tuple[object, object]:
     b = _bundle()
     store = StateStore()
-    store.init_dialog("artboard_options", {"width": 123.0, "height": 45.0, "preset": preset})
+    fields = b["dialogs"]["artboard_options"]["state"]
+    store.init_dialog("artboard_options", {"width": 123.0, "height": 45.0, "x_stored": 0.0, "y_stored": 0.0},
+                      props={k: v for k, v in fields.items() if "get" in v})
+    assert store.get_dialog("preset") == "custom"
     run_effects(b["actions"]["apply_artboard_preset"]["effects"],
                 {"param": {"preset": preset}}, store,
                 actions=b["actions"], dialogs=b["dialogs"])
+    assert store.get_dialog("preset") == preset, "the size names its preset"
     return store.get_dialog("width"), store.get_dialog("height")
 
 
@@ -81,3 +85,20 @@ def test_every_sized_preset_sets_its_labelled_size():
 
 def test_custom_leaves_the_size_alone():
     assert _apply("custom") == (123.0, 45.0)
+
+
+def test_the_reference_point_counts_whichever_panel_is_active():
+    """The point is the Artboards panel's; a typed size or place goes by it
+    also while another panel is the active one (DIALOGS.md)."""
+    fields = _bundle()["dialogs"]["artboard_options"]["state"]
+    store = StateStore()
+    store.init_panel("artboards", {"reference_point": "bottom_right"})
+    store.init_panel("color", {"mode": "hsb"})
+    store.set_active_panel("color")
+    store.init_dialog("artboard_options", {"width": 100.0, "height": 50.0, "x_stored": 10.0, "y_stored": 20.0},
+                      props={k: v for k, v in fields.items() if "get" in v})
+    assert (store.get_dialog("x_rp"), store.get_dialog("y_rp")) == (110, 70)
+    store.set_dialog("w_rp", 60.0)
+    store.set_dialog("y_rp", 100.0)
+    got = [store.get_dialog(k) for k in ("width", "x_stored", "x_rp", "y_stored")]
+    assert got == [60, 50, 110, 50]

@@ -73,6 +73,10 @@
       "kind": "frontend",
       "reason": "The Dioxus renderer and dispatch_action's view half."
     },
+    "jas_dioxus/src/interpreter/mod.rs::row_drag": {
+      "kind": "frontend",
+      "reason": "The pointer over a panel's rows on the web: AppState holds the drag and the renderer runs the row's behaviors. What a drop does is the YAML action and the op `move_artboards_to`, which every build tests."
+    },
     "jas_dioxus/src/interpreter/mod.rs::dialog_view": {
       "kind": "frontend",
       "reason": "Renders the YAML dialog system as Dioxus components."

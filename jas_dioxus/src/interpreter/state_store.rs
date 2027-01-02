@@ -283,8 +283,9 @@ impl StateStore {
     }
 
     /// The scope a dialog getter or setter reads: the dialog's stored values
-    /// by bare name, plus `state`, the active panel's `panel` and `param`, as
-    /// the reference's `eval_context` builds it.
+    /// by bare name, plus `state`, `param` and `panel`: the active panel's values
+    /// over the Artboards panel's, for the reference point of Artboard Options
+    /// counts whichever panel is active (DIALOGS.md).
     fn dialog_local_scope(&self) -> serde_json::Map<String, serde_json::Value> {
         let mut local: serde_json::Map<String, serde_json::Value> = self.dialog.iter()
             .flatten()
@@ -292,10 +293,9 @@ impl StateStore {
             .collect();
         local.insert("state".to_string(), serde_json::Value::Object(
             self.state.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
-        let panel = self.active_panel.as_ref()
-            .and_then(|pid| self.panels.get(pid))
-            .map(|scope| scope.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-            .unwrap_or_default();
+        let panel = [Some(&"artboards_panel_content".to_string()), self.active_panel.as_ref()].into_iter().flatten()
+            .filter_map(|pid| self.panels.get(pid))
+            .flat_map(|scope| scope.iter().map(|(k, v)| (k.clone(), v.clone()))).collect();
         local.insert("panel".to_string(), serde_json::Value::Object(panel));
         if let Some(params) = &self.dialog_params {
             local.insert("param".to_string(), serde_json::Value::Object(

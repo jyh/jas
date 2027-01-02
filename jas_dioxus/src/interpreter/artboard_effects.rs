@@ -334,8 +334,11 @@ mod artboard_preset_tests {
         let mut defaults = std::collections::HashMap::new();
         defaults.insert("width".to_string(), json!(123.0));
         defaults.insert("height".to_string(), json!(45.0));
-        defaults.insert("preset".to_string(), json!(preset));
-        store.init_dialog("artboard_options", defaults, None);
+        // With the real dialog's computed fields: the size is written through them.
+        let props = ws.dialogs()["artboard_options"]["state"].as_object().expect("state").iter()
+            .filter(|(_, v)| v.get("get").is_some()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        defaults.extend([("x_stored".to_string(), json!(0.0)), ("y_stored".to_string(), json!(0.0))]);
+        store.init_dialog_with_props("artboard_options", defaults, None, props);
         let effects = ws.actions()["apply_artboard_preset"]["effects"].as_array().expect("effects").clone();
         run_effects(&effects, &json!({"param": {"preset": preset}}), &mut store,
                     None, Some(ws.actions()), Some(ws.dialogs()), None);
@@ -357,6 +360,24 @@ mod artboard_preset_tests {
             let (gw, gh) = apply(&value);
             assert_eq!((gw.as_f64(), gh.as_f64()), (Some(w), Some(h)), "{value}: dialog {gw} x {gh}");
         }
+    }
+
+    /// The point is the Artboards panel's; a typed size or place goes by it also
+    /// while another panel is the active one (DIALOGS.md).
+    #[test]
+    fn the_reference_point_counts_whichever_panel_is_active() {
+        let ws = Workspace::load().expect("bundle");
+        let props = ws.dialogs()["artboard_options"]["state"].as_object().expect("state").iter()
+            .filter(|(_, v)| v.get("get").is_some()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut store = StateStore::new();
+        store.init_panel("artboards", [("reference_point".to_string(), json!("bottom_right"))].into());
+        store.init_panel("color", [("mode".to_string(), json!("hsb"))].into());
+        store.set_active_panel(Some("color"));
+        store.init_dialog_with_props("artboard_options", [("width", 100.0), ("height", 50.0), ("x_stored", 10.0), ("y_stored", 20.0)]
+            .map(|(k, v)| (k.to_string(), json!(v))).into(), None, props);
+        store.set_dialog("w_rp", json!(60.0));
+        store.set_dialog("y_rp", json!(100.0));
+        assert_eq!(["width", "x_stored", "y_stored"].map(|k| store.get_dialog(k).as_f64()), [Some(60.0), Some(50.0), Some(50.0)]);
     }
 
     #[test]

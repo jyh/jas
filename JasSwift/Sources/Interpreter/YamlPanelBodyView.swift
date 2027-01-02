@@ -5077,6 +5077,8 @@ struct YamlPanelBodyView: View {
         let chrome: [PathBLeaf]
         let leaves: [PathBLeaf]
         let panelH: Int
+        /// The rows that can be dragged to another place (`RowDrag.swift`).
+        let dragged: [DragRow]
     }
 
     /// Run the shared layout pass and project it into placeable leaves via
@@ -5106,7 +5108,7 @@ struct YamlPanelBodyView: View {
                       x: leaf.x, y: leaf.y, w: leaf.w, h: leaf.h,
                       chain: iterationChain(leafPath: leaf.path, repeats: plan.repeats))
         }
-        return PathBLayout(chrome: chrome, leaves: leaves, panelH: plan.height)
+        return PathBLayout(chrome: chrome, leaves: leaves, panelH: plan.height, dragged: DragRow.rows(plan.chrome))
     }
 
     /// The top and the height of each row the panel repeats, for its keys.
@@ -5114,6 +5116,17 @@ struct YamlPanelBodyView: View {
         Dictionary(grouping: leaves.filter { !$0.chain.isEmpty }, by: { $0.chain[0] }).values.map { row in
             let top = row.map(\.y).min() ?? 0
             return (y: top, h: (row.map { $0.y + $0.h }.max() ?? top) - top)
+        }
+    }
+
+    /// A panel whose rows are dragged to another place in it.
+    @ViewBuilder
+    private func withDraggedRows(_ body: some View, _ pid: String, _ layout: PathBLayout) -> some View {
+        if let model, !layout.dragged.isEmpty {
+            body.modifier(RowsDragged(panel: pid, rows: layout.dragged,
+                                      size: CGSize(width: 228, height: layout.panelH), model: model))
+        } else {
+            body
         }
     }
 
@@ -5176,7 +5189,7 @@ struct YamlPanelBodyView: View {
     var body: some View {
         if pathBEnabled(), let pid = panelId, !Self.pathBExcluded.contains(pid) {
             let layout = pathBLayout()
-            withKeys(ZStack(alignment: .topLeading) {
+            withKeys(withDraggedRows(ZStack(alignment: .topLeading) {
                 // Chrome boxes first (behind): a layout container's
                 // border/background (incl. bind.background selection
                 // highlights). The node is rendered with its content keys
@@ -5198,7 +5211,7 @@ struct YamlPanelBodyView: View {
                 }
                 pathBLayer(layout.leaves, depth: 0, panelH: layout.panelH)
             }
-            .frame(width: 228, height: CGFloat(layout.panelH), alignment: .topLeading), pid, layout)
+            .frame(width: 228, height: CGFloat(layout.panelH), alignment: .topLeading), pid, layout), pid, layout)
             // Default foreground = theme.text, cascaded to all leaves. The flat
             // Path B ZStack has no ancestor container to inherit it from (unlike
             // the normal nested render), so widgets that rely on the inherited

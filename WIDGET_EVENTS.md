@@ -445,8 +445,8 @@ on blur, and cancel on Escape. The reference's procedure is
 
 A behavior entry can declare an `event` and a `description` and nothing
 else: no `action`, and no `effects` (or an empty list). The shipped ones
-are the Layers and Artboards rows' `drag_move` and `drag_end`, which
-describe what the shell does natively.
+are the Layers rows' `drag_move` and `drag_end` and the Artboards rows'
+`drag_move`, which describe what the shell does natively.
 
 - **A body-less entry runs nothing, and it is not counted.** It does not
   add to `behaviors_run`, and it does not turn the result into

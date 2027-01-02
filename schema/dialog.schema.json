@@ -124,7 +124,7 @@
             "type": "number"
           }
         },
-        "description": "A dialog state entry is STORED (`type` + `default`) or DERIVED (`get` + `set`, an expression pair over the stored entries \u2014 the colour channels of the pickers, Artboard Options' reference-point X/Y); a derived entry may still declare its `type`.",
+        "description": "A dialog state entry is STORED (`type` + `default`) or DERIVED (`get`, and `set` unless it is read-only: expressions over the stored entries \u2014 the colour channels of the pickers, Artboard Options' reference-point X/Y); a derived entry may still declare its `type`.",
         "anyOf": [
           {
             "required": [
@@ -134,8 +134,7 @@
           },
           {
             "required": [
-              "get",
-              "set"
+              "get"
             ]
           }
         ]

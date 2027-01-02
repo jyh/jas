@@ -306,11 +306,14 @@ class TestDialogStructural:
 
     def test_stored_entry_without_default_is_refused(self):
         errs = _validate_structural("dialog", self._dialog(state={"v": {"type": "number"}}), "probe")
-        assert errs, "stored state needs a default; derived state needs get AND set"
+        assert errs, "stored state needs a default; derived state needs get"
 
-    def test_derived_entry_with_get_alone_is_refused(self):
-        errs = _validate_structural("dialog", self._dialog(state={"v": {"get": "1"}}), "probe")
-        assert errs
+    def test_derived_entry_with_get_alone_is_read_only(self):
+        """SCHEMA.md, Reactive state: without `set` a write is ignored."""
+        assert _validate_structural("dialog", self._dialog(state={"v": {"get": "1"}}), "probe") == []
+
+    def test_derived_entry_with_set_alone_is_refused(self):
+        assert _validate_structural("dialog", self._dialog(state={"v": {"set": "fun n -> v <- n"}}), "probe")
 
     def test_modal_must_be_boolean_and_params_typed(self):
         assert _validate_structural("dialog", self._dialog(modal="yes"), "probe")

@@ -350,6 +350,8 @@ pub(crate) struct AppState {
     pub(crate) layers_drag_target: Option<(Vec<usize>, crate::document::layers_drop::Landing)>,
     /// Row the layers-panel press started on (set on mousedown).
     pub(crate) layers_drag_source: Option<Vec<usize>>,
+    /// The drag of a row in another panel's list (the Artboards panel).
+    pub(crate) row_drag: Option<crate::interpreter::row_drag::RowDrag>,
     /// Layers panel search query (case-insensitive name filter).
     pub(crate) layers_search_query: String,
     /// Isolation mode stack. Each entry is the path of a container that
@@ -771,6 +773,7 @@ impl AppState {
             swatches_panel: SwatchesPanelState::default(),
             layers_drag_target: None,
             layers_drag_source: None,
+            row_drag: None,
             layers_search_query: String::new(),
             layers_type_filter: std::collections::HashSet::new(),
             layers_filter_dropdown_open: false,

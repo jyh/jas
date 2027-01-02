@@ -194,6 +194,14 @@
         "array"
       ]
     },
+    "move_artboards_to": {
+      "ids": [
+        "array"
+      ],
+      "index": [
+        "number"
+      ]
+    },
     "move_artboards_up": {
       "ids": [
         "array"
@@ -669,6 +677,10 @@
     },
     "move_artboards_down": {
       "ids": "witnessed"
+    },
+    "move_artboards_to": {
+      "ids": "witnessed",
+      "index": "witnessed"
     },
     "move_artboards_up": {
       "ids": "witnessed"

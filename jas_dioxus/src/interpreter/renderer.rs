@@ -8959,18 +8959,86 @@ fn render_panel_absolute(
     let leaves = iteration_layer_elements(
         crate::interpreter::panel_layout::iteration_layers(&chains), &mut placed);
 
-    let outer = format!("position:relative;width:{avail_w}px;height:{panel_h}px;color:var(--jas-text,#ccc);");
+    // A list whose rows are dragged to another place (row_drag.rs).
+    let rows = std::rc::Rc::new(crate::interpreter::row_drag::drag_rows(&plan.chrome));
+    let drags = !rows.is_empty();
+    let panel_id = panel_el.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rows_id = format!("{panel_id}_rows");
+    let drop_line = rctx.app.borrow().row_drag.as_ref()
+        .filter(|d| d.panel == panel_id).and_then(|d| d.place)
+        .and_then(|p| crate::interpreter::row_drag::line_top(&rows, p));
+    // What the pointer does, with its height in the panel.
+    let on_pointer = {
+        let (app, revision) = (rctx.app.clone(), rctx.revision);
+        move |does: RowPointer, evt: Event<MouseData>| {
+            use crate::interpreter::row_drag::{cancel, over, press, release};
+            let evt = evt.data();
+            let primary = dioxus::html::input_data::MouseButton::Primary;
+            if rows.is_empty() || match does {
+                RowPointer::Down => evt.trigger_button() != Some(primary),
+                _ => app.try_borrow().map_or(true, |st| st.row_drag.is_none()),
+            } { return; }
+            let held = evt.held_buttons().contains(primary);
+            let y = evt.client_coordinates().y - top_of(&format!("{panel_id}_rows"));
+            let (app, rows, panel_id, mut revision) = (app.clone(), rows.clone(), panel_id.clone(), revision);
+            spawn(async move {
+                let changed = {
+                    let st = &mut app.borrow_mut();
+                    match does {
+                        RowPointer::Down => { press(st, &panel_id, &rows, y); false }
+                        // The button was let go outside the panel.
+                        RowPointer::Move if !held => cancel(st),
+                        RowPointer::Move => over(st, &panel_id, &rows, Some(y)),
+                        RowPointer::Leave => over(st, &panel_id, &rows, None),
+                        RowPointer::Up => release(st, &panel_id, &rows),
+                    }
+                };
+                if changed { revision += 1; }
+            });
+        }
+    };
+    let (down, moved, left, up) = (on_pointer.clone(), on_pointer.clone(), on_pointer.clone(), on_pointer);
+
+    // Both values are always named: one absent from the new style stays from the
+    // old one (row 120).
+    let select = if drags { "none" } else { "auto" };
+    let outer = format!("position:relative;width:{avail_w}px;height:{panel_h}px;color:var(--jas-text,#ccc);user-select:{select};");
     rsx! {
         div {
+            id: drags.then_some(rows_id),
             style: "{outer}",
+            onmousedown: move |evt| down(RowPointer::Down, evt),
+            onmousemove: move |evt| moved(RowPointer::Move, evt),
+            onmouseleave: move |evt| left(RowPointer::Leave, evt),
+            onmouseup: move |evt| up(RowPointer::Up, evt),
             for entry in chrome {
                 {entry}
             }
             for leaf in leaves {
                 {leaf}
             }
+            if let Some(top) = drop_line {
+                div {
+                    id: "ap_drop_line",
+                    style: "position:absolute;left:0;right:0;top:{top}px;height:2px;pointer-events:none;background-color:var(--jas-accent,#3a7bd5);",
+                }
+            }
         }
     }
+}
+
+/// What the pointer does over a panel whose rows are dragged.
+#[derive(Clone, Copy, PartialEq)]
+enum RowPointer { Down, Move, Leave, Up }
+
+/// The top of the element `id` in the window.
+fn top_of(id: &str) -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(e) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(id)) {
+        return e.get_bounding_client_rect().top();
+    }
+    let _ = id;
+    0.0
 }
 
 /// The box of a planned leaf. A `text` stands in the middle of its place's
@@ -9708,6 +9776,12 @@ pub(crate) fn panel_body_keydown(
 ) {
     if !has_dom_focus(content_id) { return; }
     let Some(chord) = panel_chord(evt) else { return };
+    // Escape ends a drag of its rows first, as in the Layers tree.
+    if chord.key == "Escape" && crate::interpreter::row_drag::cancel(&mut app.borrow_mut()) {
+        evt.stop_propagation();
+        revision += 1;
+        return;
+    }
     if !panel_owns_key(&app.borrow(), content_id, &chord, dialog.peek().is_some()) { return; }
     evt.stop_propagation();
     evt.prevent_default();
@@ -11685,13 +11759,11 @@ mod tests {
         let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("custom"), dialog, &params, &serde_json::Value::Null);
         assert!(w.is_empty(), "Custom writes no field itself: {w:?}");
         assert!(rest.iter().any(|(e, _)| e.get("dispatch").is_some()), "Custom opens the picker: {rest:?}");
-        // A `dialog.preset` bind: the select's Dialog arm writes the pick into
-        // the dialog FIRST, and the behavior's `preset: "dialog.preset"` reads it.
-        let mut picked = dialog.clone();
-        picked.insert("preset".into(), serde_json::json!("letter"));
-        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), &picked, &params, &serde_json::Value::Null);
+        // `dialog.preset` is read-only, told by the size: the behavior reads the
+        // pick itself (`event.value`) and writes the two fields as they are edited.
+        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), dialog, &params, &serde_json::Value::Null);
         let got: std::collections::HashMap<_, _> = w.into_iter().collect();
-        assert_eq!((got.get("width").and_then(|v| v.as_f64()), got.get("height").and_then(|v| v.as_f64())),
+        assert_eq!((got.get("w_rp").and_then(|v| v.as_f64()), got.get("h_rp").and_then(|v| v.as_f64())),
                    (Some(612.0), Some(792.0)), "Letter is 612 x 792, the option's own label");
     }
 

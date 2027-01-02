@@ -23,17 +23,6 @@
       "value": "false"
     },
     {
-      "id": "ap_move_down",
-      "key": "bind.disabled",
-      "panel": "artboards_panel_content",
-      "path": [
-        2,
-        3
-      ],
-      "type": "bool",
-      "value": "false"
-    },
-    {
       "id": "ap_delete",
       "key": "bind.disabled",
       "panel": "artboards_panel_content",

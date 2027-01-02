@@ -40,6 +40,8 @@ They read their parameters as OP_LOG.md says. The `id` of `create_artboard` and 
 
 **`move_artboards_up`** and **`move_artboards_down`** `ids`. Up means one place nearer to the beginning of the list. Up goes through the list from the second to the last, and each named artboard changes places with the one before it, unless that one is named too. Down goes from the last but one to the first and looks at the one after. So a block of neighbours moves as one, and at the end of the list stays. Of 1 2 3 4 5 with 1, 3 and 5 named, up gives 1 3 2 5 4. Never refused: unknown ids, no ids, nothing that can move all do nothing.
 
+**`move_artboards_to`** `ids`, `index`. The named artboards go together, in the order of the list and not in that of `ids`, to one place. `index` counts the list as it is: so many artboards stand above the place, 0 at the top, all of them at the end. Of 1 2 3 4 5 with 5 and 1 named, 3 gives 2 3 1 5 4. An id that is not there is passed over, and a place beside its own block moves nothing. An `index` greater than the number of artboards is refused (`MissingTarget`), and so is one that is missing or no whole number from 0 up. The panel's drag uses it (PANELS.md).
+
 **`set_artboard_field`** `id`, `field`, `value`. Checked in this order: the three are there and `id` and `field` are texts; there is such an artboard (`MissingTarget`); `field` is one of the table, without `id`, and `value` has its type (`BadParamType`). The first artboard with the id is changed.
 
 **`set_artboard_options_field`** `field`, `value`. One of the two options and a flag; anything else is `BadParamType`.
@@ -63,8 +65,8 @@ They read their parameters as OP_LOG.md says. The `id` of `create_artboard` and 
 | `new_artboard` | always | an artboard of the size of the current one, with the next name; 20 to the right of and 20 below the current one when something is selected in the panel, else at 0,0. All other fields are plain. Without any artboard: 612 by 792 at 0,0 |
 | `duplicate_artboards` | something is selected | each selected one copied with the artwork on it, 20 right and 20 down of its original, with the next free name; the copies go to the end of the list in the order in which the originals were selected. The originals stay selected |
 | `delete_artboards` | at least one is selected, and not all | the selected ones go; the panel's selection is empty afterwards |
-| `delete_empty_artboards` | | see below |
-| `move_artboard_up`, `move_artboard_down` | something is selected | as the operations |
+| `delete_empty_artboards` | there is one that can go | see below |
+| `move_artboard_up`, `move_artboard_down` | a selected one can move that way | as the operations |
 | `confirm_artboard_rename` | while renaming | writes the typed name, see below |
 
 That the last one cannot be deleted is held by the menu item and the button, which are greyed out. The keys of the panel are in PANELS.md, *The Artboards panel*, and APP.md, *Keys on the page*.
@@ -83,7 +85,7 @@ Rearranging artboards and turning elements into artboards stand greyed out in th
 
 It opens for one artboard and works on copies; only OK writes. OK is one undo step for all fields together, none when nothing has changed.
 
-- **Preset** always opens as Custom, whatever the size. Picking one sets width and height; Custom changes nothing. Typing a size afterwards leaves the picked name standing.
+- **Preset** is told by width and height, whatever changed them: 612 by 792 is Letter, and a typed 1000 by 1000 becomes Square. A difference under 0.01 does not count, for a file keeps four decimals of a pixel. Every other size is Custom, a preset turned on its side too. Picking a preset sets width and height; picking Custom changes nothing.
 
 | preset | size | preset | size |
 |---|---|---|---|
@@ -94,7 +96,7 @@ It opens for one artboard and works on copies; only OK writes. OK is one undo st
 | `a3` | 841.89 × 1190.55 | `custom` | |
 | `hd1080` | 1920 × 1080 | | |
 
-- **Width and height** are at least 1: a smaller number becomes 1.
+- **Width and height** are at least 1: a smaller number becomes 1. **The reference point stays in its place,** whether a size is typed, comes from the chain or from a preset: the stored x grows by the point's part of (old width − new width), y likewise. *Example.* 612 by 792 at 0,0 with the plain `center`: a typed width of 500 moves the artboard to 56,0, and the centre stays at 306,396. With `bottom_right` it goes to 112,0, with `top_left` it stays at 0,0.
 - **The chain** is off whenever the dialog opens. Switching it on keeps the ratio width / height of that moment. While it is on, a typed width sets the height to width / ratio, a typed height the width to height · ratio. A preset does not ask the chain, nor does it change the ratio. With 225 by 150 the ratio is 1.5, and a typed width of 100 gives a height of 66.666667.
 - **X and Y** are shown for the reference point, one of nine (`top_left` to `bottom_right`; plain `center`), which the panel remembers: shown X is x plus 0, half the width or the width, shown Y is y plus 0, half the height or the height. What is typed is converted back. An artboard at 300,0 of 225 by 150 shows 412.5 and 75 for `center`.
 - **Orientation** shows portrait when height ≥ width. Pressing the other one exchanges width and height and turns the rectangle about the reference point: x grows by the point's part of (width − height) before the exchange, y by its part of (height − width). Pressing the one that is shown does nothing.

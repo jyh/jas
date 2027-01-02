@@ -42,9 +42,13 @@ private func presetApply(_ preset: String) -> (Any?, Any?) {
           let action = ws.actions()["apply_artboard_preset"] as? [String: Any],
           let effects = action["effects"] as? [Any] else { return (nil, nil) }
     let store = StateStore()
-    store.initDialog("artboard_options", defaults: ["width": 123.0, "height": 45.0, "preset": preset])
+    // With the real dialog's computed fields: the size is written through them.
+    let fields = (ws.dialogs()["artboard_options"] as? [String: Any])?["state"] as? [String: [String: Any]] ?? [:]
+    store.initDialog("artboard_options", defaults: ["width": 123.0, "height": 45.0, "x_stored": 0.0, "y_stored": 0.0],
+                     props: fields.filter { $0.value["get"] != nil })
     runEffects(effects, ctx: ["param": ["preset": preset]], store: store,
                actions: ws.actions(), dialogs: ws.dialogs())
+    #expect(store.getDialog("preset") as? String == preset, "the size names its preset")
     return (store.getDialog("width"), store.getDialog("height"))
 }
 
@@ -71,4 +75,28 @@ private func num(_ v: Any?) -> Double? {
 @Test func artboardPresetCustomLeavesTheSizeAlone() {
     let (w, h) = presetApply("custom")
     #expect(num(w) == 123 && num(h) == 45)
+}
+
+/// The point is the Artboards panel's; a typed size or place goes by it also
+/// while another panel is the active one, and when that panel was never shown
+/// (DIALOGS.md).
+@Test func theReferencePointCountsWhicheverPanelIsActive() throws {
+    let ws = try #require(WorkspaceData.load())
+    let fields = try #require((ws.dialogs()["artboard_options"] as? [String: Any])?["state"] as? [String: [String: Any]])
+    for (point, x, y) in [("bottom_right", 50.0, 50.0), (nil, 30.0, 75.0)] as [(String?, Double, Double)] {
+        let store = StateStore()
+        if let point { store.initPanel("artboards", defaults: ["reference_point": point]) }
+        store.initPanel("color", defaults: ["mode": "hsb"])
+        store.setActivePanel("color")
+        store.initDialog("artboard_options", defaults: ["width": 100.0, "height": 50.0, "x_stored": 10.0, "y_stored": 20.0],
+                         props: fields.filter { $0.value["get"] != nil })
+        store.setDialog("w_rp", 60.0)
+        store.setDialog("y_rp", 100.0)
+        #expect(num(store.getDialog("width")) == 60)
+        #expect(num(store.getDialog("x_stored")) == x && num(store.getDialog("y_stored")) == y, "\(point ?? "plain")")
+        // A view that hands in a panel of its own takes nothing away.
+        let outer = ["panel": ["mode": "hsb"]]
+        let read = num(store.getDialogWithOuter("x_rp", outer: outer))
+        #expect(read == num(store.getDialog("x_rp")) && read != x, "\(point ?? "plain")")
+    }
 }

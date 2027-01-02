@@ -56,6 +56,14 @@
         "doc.set_artboard_options_field"
       ]
     },
+    "artboards_nav_down": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
+    "artboards_nav_up": {
+      "class": "ui-state",
+      "doc_verbs": []
+    },
     "artboards_panel_select": {
       "class": "ui-state",
       "doc_verbs": []
@@ -596,6 +604,12 @@
       "class": "journaling",
       "doc_verbs": [
         "doc.move_artboards_up"
+      ]
+    },
+    "move_artboards_to": {
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
       ]
     },
     "new_artboard": {
@@ -1492,11 +1506,11 @@
     ],
     "by_class": {
       "doc-direct": 5,
-      "journaling": 76,
+      "journaling": 77,
       "native-intercept": 1,
       "preview": 5,
       "tool-lifecycle": 1,
-      "ui-state": 188,
+      "ui-state": 190,
       "view": 7
     },
     "doc_verbs_outside_action_seam": [
@@ -1552,11 +1566,11 @@
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 76,
+    "journaling_actions": 77,
     "native_intercepts": [
       "export_to_pdf"
     ],
-    "total_actions": 282,
+    "total_actions": 285,
     "verb_table": {
       "always": [
         "doc.apply_concept_operation",
