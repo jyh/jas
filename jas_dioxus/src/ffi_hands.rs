@@ -215,7 +215,8 @@ impl JasEngine {
 /// the answer says: 0, at once, for a view on its way; n, in n milliseconds,
 /// when the caret comes or goes; -1, not until something happened. Before the
 /// first call nothing glides and no caret blinks, so a shell whose pictures are
-/// compared leaves it out. A NULL engine answers -1.
+/// compared leaves it out. The clock is the thread's: one thread draws, and has
+/// one engine that is looked at so. A NULL engine answers -1.
 ///
 /// # Safety
 /// `e` must be NULL or live.
@@ -366,12 +367,16 @@ mod tests {
 
     thread_local!(static HANDS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) });
     fn by_hand() -> f64 { HANDS.get() }
+    /// However a test ends, the next one on its thread finds no clock.
+    struct NoClock;
+    impl Drop for NoClock { fn drop(&mut self) { text_edit::blink_by(None); } }
 
     #[test]
     fn a_step_of_the_view_glides_when_the_shell_looks_again() {
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = E::new();
         let look = |at: f64, glide: bool| { HANDS.set(at); e.engine().step_moves(by_hand, glide) };
+        let _clock = NoClock;
         let (_, _, z) = e.view();
         assert_eq!(look(1000.0, true), -1, "nothing moves");
         let zoom_in = || { unsafe { jas_wheel_event(e.0, 300.0, 200.0, 0.0, -3.0, MOD_ALT) }; };
@@ -401,6 +406,7 @@ mod tests {
     fn the_caret_blinks_when_the_shell_looks_again() {
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = E::new();
+        let _clock = NoClock;
         let look = |at: f64| { HANDS.set(at); e.engine().step_moves(by_hand, true) };
         let caret = || {
             let slot = e.engine().tool_slot();
@@ -420,10 +426,8 @@ mod tests {
         assert_eq!(look(10_531.0), 530);
         look(11_062.0);
         assert!(!caret());
-        text_edit::blink_by(None);
         assert_eq!(unsafe { jas_step_moves(std::ptr::null_mut(), 1) }, -1);
         assert!((1..=530).contains(&unsafe { jas_step_moves(e.0, 1) }));
-        text_edit::blink_by(None);
     }
 
     #[test]
