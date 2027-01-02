@@ -300,6 +300,16 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
         }
         return out;
     }
+    // The edge and the ground that a box declares for itself, with the colours of
+    // the appearance; a bound one is in `values`.
+    if node["children"].is_array() {
+        for key in ["border", "background"] {
+            let Some(said) = node["style"][key].as_str() else { continue };
+            let said = crate::interpreter::expr::eval_text(said, ctx);
+            if !said.contains("{{") && !said.is_empty() { out.insert(key.to_string(), Value::String(said)); }
+        }
+        return out;
+    }
     // The colour that a text declares: a name that is only a type is paler, a
     // warning is red. Without one the shell's own ink draws it.
     if node["type"] == "text" {
@@ -2300,6 +2310,22 @@ mod tests {
         assert_eq!(plan["leaves"][1]["id"], "plain", "{plan}");
         checks::nothing_interpretable(&serde_json::to_string(&plan).unwrap())
             .expect("nothing interpretable crossed");
+    }
+
+    /// A box that frames a group says its edge in the appearance's own colour.
+    #[test]
+    fn a_box_says_the_edge_that_it_declares() {
+        let panel = json!({"content": {"type": "col", "children": [
+            {"type": "container", "style": {"border": "1px solid {{theme.colors.border}}", "background": "#102030"},
+             "children": [{"type": "text", "content": "x"}]},
+            {"type": "container", "style": {"padding": 2}, "children": [{"type": "text", "content": "x"}]},
+        ]}});
+        let ctx = json!({"theme": {"colors": {"border": "#555555"}}});
+        let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);
+        assert_eq!(plan["chrome"][0]["display"], json!({"border": "1px solid #555555", "background": "#102030"}), "{plan}");
+        // A colour that is not known here is not sent as its template.
+        let (plan, _) = panel_plan(&panel, 228, 0, &json!({}), &Value::Null, &Value::Null);
+        assert!(!plan["chrome"][0]["display"].to_string().contains("{{"), "{plan}");
     }
 
     /// ⛔ A VALUE THAT RESOLVES TO A TEMPLATE NEVER CROSSES RAW EITHER. Found

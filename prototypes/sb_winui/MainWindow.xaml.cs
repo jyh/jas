@@ -1027,6 +1027,23 @@ public sealed partial class MainWindow : Window
         Report($"LOOK name={look.Name} dark={(look.Dark ? "true" : "false")} colours={look.Colors.Count}");
     }
 
+    /// <summary>
+    /// Give the drawing the keyboard when something in the dock's groups holds it.
+    /// The id of the group's button that was reached by keys, or null.
+    /// </summary>
+    private string? LeaveTheDock()
+    {
+        if (Content?.XamlRoot is not { } root || FocusManager.GetFocusedElement(root) is not DependencyObject focused) { return null; }
+        for (var at = focused; at is not null; at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at))
+        {
+            if (!_dockGroups.Values.Any(g => ReferenceEquals(g.Frame, at))) { continue; }
+            var id = focused is Button { FocusState: FocusState.Keyboard } b ? Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(b) : null;
+            CanvasFocus.Focus(FocusState.Programmatic);
+            return id is { Length: > 0 } ? id : null;
+        }
+        return null;
+    }
+
     /// <summary>The core published the dock's groups: build one frame per group, on the UI thread.</summary>
     private void OnDockChanged()
     {
@@ -1054,6 +1071,10 @@ public sealed partial class MainWindow : Window
             }
             _dockId = read.DockId;
             _panelLabels = labels;
+            // What holds the keyboard goes with the old groups, and the platform would
+            // hand it to the next field. The drawing takes it, or, from a person who
+            // moves by keys, the button in the same place.
+            var keyed = LeaveTheDock();
             _dockStack.Children.Clear();
             _dockGroups.Clear();
             // One builder for a group's frame, anchored or floating (FP-4a).
@@ -1195,6 +1216,14 @@ public sealed partial class MainWindow : Window
             }
             var i = 0;
             foreach (var g in read.Groups) { BuildGroup(SbWinUi.Canvas.DockPaneKey(i++), g, _dockStack); }
+            if (keyed is not null)
+            {
+                foreach (var b in _dockGroups.Values.SelectMany(d => d.Tabs.Select(t => t.Item2).Append(d.Chevron).Append(d.Menu)))
+                {
+                    if (Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(b) != keyed) { continue; }
+                    b.Loaded += (_, _) => b.Focus(FocusState.Keyboard);
+                }
+            }
             // jas row 111 (spec #912): an ACT (Window > <panel>) that left a panel
             // newly on screen scrolls its group into the dock's view. A view act:
             // the layout is unchanged. It settles as the groups' plans arrive.
@@ -2108,7 +2137,7 @@ public sealed partial class MainWindow : Window
         // Finding 13: a value typed into a panel and clicked away from onto the
         // canvas is committed BEFORE the press reaches the engine (the press may
         // deselect), then focus leaves the panel for the canvas's own.
-        _dock.CommitFocusedEdit();
+        foreach (var view in DrawnViews()) { view.CommitFocusedEdit(); }
         CanvasFocus.Focus(FocusState.Pointer);
         // The right button draws nothing: where it goes up, the menu opens.
         _rightPress = !_gestureOpen && e.GetCurrentPoint(Canvas).Properties.IsRightButtonPressed;

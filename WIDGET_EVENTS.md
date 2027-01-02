@@ -512,6 +512,13 @@ expression that reads another root, or that does not parse.
   `^…$` with `re.match`). A widget commit takes the narrow form, which is
   what both active ports already do.
 
+- **Up and Down step a field** (the web's browser and the Windows shell). A
+  commit that carries `key: "ArrowUp"` or `"ArrowDown"` on a `number_input`
+  commits the field's text one `step:` further: to the next whole step counted
+  from `min:` (from 0 without one), by 1 when no step is declared, and never
+  past a bound. An empty field counts as 0. A shell sends the text and the key
+  and computes nothing.
+
 ## Showing a number (`number_input`)
 
 A `number_input` SHOWS its bound number as at most four decimals with trailing

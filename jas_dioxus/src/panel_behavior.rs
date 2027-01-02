@@ -1582,6 +1582,7 @@ fn commit_value(
         Some(Value::String(t)) => t,
         Some(_) => return Err(Refusal::new("BadValue", ev.widget.clone())),
     };
+    let text = &widget_commit::arrow_text(node, text, ev.key.as_deref(), Some(scope));
     let Some(value) = widget_commit::parse_commit_with_ctx(node, text, Some(scope)) else {
         return Err(Refusal::new("BadValue", ev.widget.clone()));
     };
@@ -2841,6 +2842,15 @@ mod tests {
                               json!({"widget": "b"}), json!({"on": false}));
         assert_eq!(r, Err(Refusal::new("EmptyBehavior", "b")));
         assert_eq!(store.get_panel(PROBE, "on"), &json!(false), "no bind write behind it");
+    }
+
+    /// A commit that carries an arrow key writes the field's text one step on.
+    #[test]
+    fn an_arrow_key_commits_the_next_step() {
+        let node = json!({"type": "number_input", "id": "w", "step": 5, "max": 20, "bind": {"value": "panel.n"}});
+        let (r, store) = door(node, json!({"widget": "w", "event": "commit", "value": "12", "key": "ArrowUp"}), json!({"n": 1}));
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(store.get_panel(PROBE, "n"), &json!(15), "the text, not the value that was shown, goes on");
     }
 
     #[test]
