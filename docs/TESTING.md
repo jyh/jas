@@ -143,7 +143,7 @@ What exists:
   web app (live, in a browser), on the Mac and on Windows, or has a row in `test_fixtures/three_apps/known_gaps.json`
   (`docs/THREE_APPS.md`).
 * **CI:** levels 1 and the below-the-app half of 2, on macOS, Linux and Windows. Only that check
-  launches an app in CI, and no CI job compares a screenshot.
+  and the web's level 2 (advisory) launch an app in CI, and no CI job compares a screenshot.
 
 What level 2 needs, in the order the census prices it:
 1. An input script driven through the **live** app, with the document read back. On Windows it runs:

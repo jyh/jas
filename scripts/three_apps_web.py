@@ -4,7 +4,8 @@
 
 Every menu command, shortcut, panel and dialog of the shared file is used in the
 LIVE web app, in a headless browser, each in a fresh page: the start drawing is
-opened, its round shape clicked, the entry used with a real mouse or keyboard,
+opened, its round shape clicked, the entry used with a real mouse or keyboard
+(a dialog through the page's test hook, since not every one has a menu line),
 and something that a person sees, or is handed, must change. What does not
 change must have a row in known_gaps.json, and a row whose gap is closed is red too.
 
