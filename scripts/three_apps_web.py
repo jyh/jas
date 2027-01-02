@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The web app's part of the check that keeps the three apps together
-(test_fixtures/three_apps/README.md).
+(docs/THREE_APPS.md).
 
 Every menu command, shortcut, panel and dialog of the shared file is used in the
 LIVE web app, in a headless browser, each in a fresh page: the start drawing is
 opened, its round shape clicked, the entry used with a real mouse or keyboard,
 and something that a person sees, or is handed, must change. What does not
-change must have a row in known_gaps.tsv, and a row whose gap is closed is red too.
+change must have a row in known_gaps.json, and a row whose gap is closed is red too.
 
   python3 scripts/three_apps_web.py --url URL             (the check)
   python3 scripts/three_apps_web.py --url URL --plant     (entries that nothing
@@ -214,12 +214,12 @@ def main():
         want = [("menu", "menu_planted"), ("key", "Ctrl+Alt+J"), ("panel", "planted_panel_content"), ("dialog", "planted")]
         print("the planted gaps are told" if told == want else f"PLANTED GAPS MISSED: told {told}")
         return 0 if told == want else 1
-    known = {tuple(r.split("\t")[1:3]) for r in text("known_gaps.tsv").splitlines() if r.startswith("web\t")}
+    known = {(r["kind"], r["id"]) for r in json.loads(text("known_gaps.json")) if r["app"] == "web"}
     gaps = {(k, i) for k, i, _ in found}
     for k, i in sorted(gaps - known):
-        print(f"RED: the web app lacks {k} {i}, and known_gaps.tsv has no row for it")
+        print(f"RED: the web app lacks {k} {i}, and known_gaps.json has no row for it")
     for k, i in sorted(known - gaps):
-        print(f"RED: known_gaps.tsv says the web app lacks {k} {i}; that gap is closed, take the row out")
+        print(f"RED: known_gaps.json says the web app lacks {k} {i}; that gap is closed, take the row out")
     return 1 if gaps != known else 0
 
 

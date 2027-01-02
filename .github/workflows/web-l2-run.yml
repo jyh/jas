@@ -85,7 +85,7 @@ jobs:
 
   # NOT advisory: every menu command, shortcut, panel and dialog of the shared
   # file does something in the live web app, or has a row in
-  # test_fixtures/three_apps/known_gaps.tsv (README.md there). The Mac's half runs
+  # test_fixtures/three_apps/known_gaps.json (docs/THREE_APPS.md). The Mac's half runs
   # in "Swift tests", Windows' in the two jobs with `--features ffi`.
   three-apps:
     name: The web app has every entry of the shared file

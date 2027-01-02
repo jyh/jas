@@ -4,20 +4,20 @@ import Testing
 @testable import JasLib
 
 // The Mac's part of the check that keeps the three apps together
-// (`test_fixtures/three_apps/README.md`): every menu command, shortcut, panel and
+// (`docs/THREE_APPS.md`): every menu command, shortcut, panel and
 // dialog of the shared file is used on the start drawing with its round shape
 // selected, and something that a person sees, or is asked, must change. What
-// does not change must have a row in `known_gaps.tsv`.
+// does not change must have a row in `known_gaps.json`.
 
-private func fixture(_ name: String) throws -> String {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent()
-    return try String(contentsOf: root.appendingPathComponent("test_fixtures/three_apps/\(name)"), encoding: .utf8)
-}
+private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures")
+private let start = fixtures.appendingPathComponent("three_apps/start.svg")
+private let before = fixtures.appendingPathComponent("three_apps/before.json")
+private let knownGaps = fixtures.appendingPathComponent("three_apps/known_gaps.json")
 
 /// The start drawing, as File > Open makes it.
 private func opened() throws -> Model {
-    guard case .document(let document) = openSvgOrRefuse(try fixture("start.svg"), filename: "start.svg") else {
+    guard case .document(let document) = openSvgOrRefuse(try String(contentsOf: start, encoding: .utf8), filename: "start.svg") else {
         throw CocoaError(.fileReadCorruptFile)
     }
     return Model(document: document, filename: "/art/start.svg")
@@ -59,7 +59,7 @@ private func commands(_ items: [Any]) -> [Command] {
         #expect(model.document.selection.count == 1, "the round shape is selected")
     }
 
-    func close() { window.contentView = nil; workspace.resetToDefault(); pasteboard.releaseGlobally() }
+    func close() { window.contentView = nil; workspace.resetToDefault() }
 
     private var line: MenuLine {
         MenuLine(model: model, workspace: workspace, addCanvas: { self.workspace.addCanvas($0) },
@@ -147,13 +147,13 @@ private func commands(_ items: [Any]) -> [Command] {
 
 /// What the Mac app lacks of a shared file's entries: `kind id`.
 @MainActor private func lacks(_ shared: [String: Any]) throws -> [String] {
-    let before = try #require(try JSONSerialization.jsonObject(with: Data(fixture("before.json").utf8)) as? [String: [String]])
+    let first = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: before)) as? [String: [String]])
     let all = commands((shared["menubar"] as? [[String: Any]] ?? []).flatMap { $0["items"] as? [Any] ?? [] })
     var lacks: [String] = []
     func check(_ kind: String, _ entry: String, like same: String) throws {
         let app = try App(all)
         defer { app.close() }
-        for first in before[same] ?? [] { try app.use(first) }
+        for entry in first[same] ?? [] { try app.use(entry) }
         let a = app.sight()
         try app.use(entry)
         if a == app.sight() { lacks.append("\(kind) \(entry)") }
@@ -186,9 +186,9 @@ private func commands(_ items: [Any]) -> [Command] {
 @MainActor @Suite(.serialized) struct ThreeAppsTests {
     @Test func theMacHasEveryEntryOfTheSharedFile() throws {
         let found = Set(try lacks(try #require(WorkspaceData.load()).data))
-        let known = Set(try fixture("known_gaps.tsv").split(separator: "\n").map { $0.components(separatedBy: "\t") }
-            .filter { $0[0] == "mac" }.map { "\($0[1]) \($0[2])" })
-        #expect(found.subtracting(known).sorted() == [], "the Mac lacks these, and known_gaps.tsv has no row for them")
+        let gaps = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: knownGaps)) as? [[String: String]])
+        let known = Set(gaps.filter { $0["app"] == "mac" }.map { "\($0["kind"]!) \($0["id"]!)" })
+        #expect(found.subtracting(known).sorted() == [], "the Mac lacks these, and known_gaps.json has no row for them")
         #expect(known.subtracting(found).sorted() == [], "these rows' gaps are closed")
     }
 

@@ -1,5 +1,5 @@
 //! Windows' part of the check that keeps the three apps together
-//! (`test_fixtures/three_apps/README.md`): every menu command, shortcut, panel
+//! (`docs/THREE_APPS.md`): every menu command, shortcut, panel
 //! and dialog of the shared file is used through the doors the shell uses, and
 //! something that a person sees, or is handed, must change.
 
@@ -12,9 +12,9 @@ use crate::ffi_pointer::*;
 /// of this crate runs it.
 const WINDOW: &str = include_str!("../../prototypes/sb_winui/MainWindow.xaml.cs");
 const PANE: &str = include_str!("../../prototypes/sb_winui/PaneView.cs");
-const START: &str = include_str!("../../test_fixtures/three_apps/start.svg");
-const BEFORE: &str = include_str!("../../test_fixtures/three_apps/before.json");
-const GAPS: &str = include_str!("../../test_fixtures/three_apps/known_gaps.tsv");
+const START: &str = include_str!(concat!("../../test_fixtures/", "three_apps/start.svg"));
+const BEFORE: &str = include_str!(concat!("../../test_fixtures/", "three_apps/before.json"));
+const GAPS: &str = include_str!(concat!("../../test_fixtures/", "three_apps/known_gaps.json"));
 
 fn take(b: JasBytes) -> String {
     if b.ptr.is_null() { return String::new(); }
@@ -202,14 +202,13 @@ fn shared() -> Value { serde_json::from_str(include_str!("../../workspace/worksp
 fn windows_has_every_entry_of_the_shared_file() {
     let _counters = crate::ffi_instr::test_lock::lock();
     let lacks = lacks(&shared());
-    let known: Vec<(&str, &str)> = GAPS.lines().filter_map(|l| {
-        let row: Vec<&str> = l.split('\t').collect();
-        (row[0] == "windows").then(|| (row[1], row[2]))
-    }).collect();
+    let gaps: Vec<Value> = serde_json::from_str(GAPS).unwrap();
+    let known: Vec<(&str, &str)> = gaps.iter().filter(|g| g["app"] == "windows")
+        .map(|g| (g["kind"].as_str().unwrap(), g["id"].as_str().unwrap())).collect();
     let new: Vec<_> = lacks.iter().filter(|(k, i, _)| !known.contains(&(k, i))).collect();
     let closed: Vec<_> = known.iter().filter(|(k, i)| !lacks.iter().any(|(a, b, _)| a == k && b == i)).collect();
     assert!(new.is_empty() && closed.is_empty(),
-        "Windows lacks these entries of the shared file, and known_gaps.tsv has no row for them:\n{new:#?}\nrows whose gap is closed:\n{closed:#?}");
+        "Windows lacks these entries of the shared file, and known_gaps.json has no row for them:\n{new:#?}\nrows whose gap is closed:\n{closed:#?}");
 }
 
 /// An entry of each kind that the app knows nothing of is told.
@@ -231,8 +230,8 @@ fn each_known_gap_names_an_entry_and_a_reason() {
     let ws = shared();
     let mut items = vec![];
     commands(&ws["menubar"], &mut items);
-    for row in GAPS.lines().skip(1) {
-        let [app, kind, id, reason] = row.split('\t').collect::<Vec<_>>()[..] else { panic!("four columns: {row}") };
+    for row in serde_json::from_str::<Vec<Value>>(GAPS).unwrap() {
+        let [app, kind, id, reason] = ["app", "kind", "id", "reason"].map(|k| row[k].as_str().unwrap_or(""));
         let is = match kind {
             "menu" => items.iter().any(|(i, _)| i == id),
             "key" => ws["shortcuts"].as_array().unwrap().iter().any(|s| s["key"] == *id),
