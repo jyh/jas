@@ -176,18 +176,18 @@
    "reason": "a key router returning .selectTool, not a run of the action"
   },
   {
+   "file": "JasSwift/Sources/Panels/ColorPanel.swift",
+   "action": "pick_color_from_screen",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML is a log stub; the picker is the system's or the browser's, and its answer comes later"
+  },
+  {
    "file": "JasSwift/Sources/Panels/LayersPanel.swift",
    "action": "concepts_panel_select",
    "sites": 1,
    "class": "J",
    "reason": "set_panel_state no-ops on an uninitialized scope; the panel seeds it natively"
-  },
-  {
-   "file": "JasSwift/Sources/Panels/LayersPanel.swift",
-   "action": "toggle_all_layers_visibility",
-   "sites": 1,
-   "class": "Y",
-   "reason": "runs the action's YAML (dispatchYamlAction)"
   },
   {
    "file": "JasSwift/Sources/Panels/ParagraphPanel.swift",
@@ -393,11 +393,11 @@
    "reason": "runs the action's YAML (dispatch_yaml_menu, row 400)"
   },
   {
-   "file": "jas_dioxus/src/panels/layers_panel.rs",
-   "action": "collect_in_new_layer",
+   "file": "jas_dioxus/src/panels/panel_menu_view.rs",
+   "action": "pick_color_from_screen",
    "sites": 1,
-   "class": "Y",
-   "reason": "runs the action's YAML (dispatch_action)"
+   "class": "J",
+   "reason": "the YAML is a log stub; the picker is the system's or the browser's, and its answer comes later"
   },
   {
    "file": "jas_dioxus/src/panels/paragraph_panel.rs",
@@ -514,6 +514,13 @@
   {
    "file": "jas_dioxus/src/workspace/menu_bar.rs",
    "action": "fit_in_window",
+   "sites": 1,
+   "class": "Y",
+   "reason": "runs the action's YAML (dispatch_action)"
+  },
+  {
+   "file": "jas_dioxus/src/workspace/menu_bar.rs",
+   "action": "fit_selection",
    "sites": 1,
    "class": "Y",
    "reason": "runs the action's YAML (dispatch_action)"

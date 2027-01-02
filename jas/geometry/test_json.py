@@ -612,6 +612,8 @@ def _extended_element_fields(o: _JsonObj, elem: Element):
     # every shipped golden byte-identical.
     if isinstance(elem, Layer) and elem.color is not None:
         o.str("color", elem.color)
+    if isinstance(elem, Layer) and not elem.prints:
+        o.bool_("print", False)
     # The paint a live element holds itself, only when set. A Transformed
     # wrapper has none: it answers with its child's.
     if isinstance(elem, LiveElement) and not isinstance(elem, TransformedElem):
@@ -1458,6 +1460,7 @@ def _apply_extended_element_fields(elem: Element, d: dict) -> Element:
         "isolated_blending": bool(d.get("isolated_blending", False)),
         "knockout_group": bool(d.get("knockout_group", False)),
         "color": normalize_layer_color(d.get("color")),
+        "prints": d.get("print") is not False,
     }
     changes = {k: v for k, v in wanted.items()
                if k in have and getattr(elem, k) != v}

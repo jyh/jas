@@ -402,7 +402,17 @@
       {
         "path": [
           3,
-          7
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          3,
+          8
         ],
         "action": "toggle_bounding_box",
         "label": "Show &Bounding Box",
@@ -1048,7 +1058,17 @@
       {
         "path": [
           3,
-          7
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          3,
+          8
         ],
         "action": "toggle_bounding_box",
         "label": "Show &Bounding Box",
@@ -1694,7 +1714,17 @@
       {
         "path": [
           3,
-          7
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          3,
+          8
         ],
         "action": "toggle_bounding_box",
         "label": "Show &Bounding Box",
@@ -2340,7 +2370,17 @@
       {
         "path": [
           3,
-          7
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          3,
+          8
         ],
         "action": "toggle_bounding_box",
         "label": "Show &Bounding Box",
@@ -2986,7 +3026,17 @@
       {
         "path": [
           3,
-          7
+          6
+        ],
+        "action": "fit_selection",
+        "label": "&Zoom to Selection",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          3,
+          8
         ],
         "action": "toggle_bounding_box",
         "label": "Show &Bounding Box",

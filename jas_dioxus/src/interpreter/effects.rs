@@ -490,7 +490,16 @@ fn apply_select(spec: &serde_json::Map<String, serde_json::Value>, ctx: &serde_j
         },
         "extend" => match (cur.first().and_then(|a| a.as_i64()), target.as_i64()) {
             (Some(a), Some(t)) => (a.min(t)..=a.max(t)).map(|i| serde_json::json!(i)).collect(),
-            _ => vec![target],
+            _ => {
+                // The members in the order in which they are shown (`order`).
+                let order = value_to_json(&eval_expr(str_of("order"), store, ctx));
+                let order = order.as_array().map(Vec::as_slice).unwrap_or_default();
+                let at = |v: &serde_json::Value| order.iter().position(|o| o == v);
+                match (cur.first().and_then(at), at(&target)) {
+                    (Some(a), Some(t)) => order[a.min(t)..=a.max(t)].to_vec(),
+                    _ => vec![target],
+                }
+            }
         },
         _ => vec![target],
     };
@@ -747,6 +756,16 @@ fn run_one<'h>(
         .find(|(k, _)| k.starts_with("doc."))
     {
         match model.as_deref_mut() {
+            // A step of the view starts from where the last one leads, and
+            // glides there from what is shown when it says so.
+            Some(m) if name.starts_with("doc.zoom.") || name == "doc.pan.apply" => {
+                let shown = m.view();
+                m.finish_glide();
+                run_doc_effect(name, spec, ctx, store, m, dialogs, report);
+                if eval_bool(spec.get("glide"), store, ctx) {
+                    m.glide_from(shown);
+                }
+            }
             Some(m) => run_doc_effect(name, spec, ctx, store, m, dialogs, report),
             None => report.unhandled.push(Unhandled::NoModel(name.clone())),
         }
@@ -1297,6 +1316,30 @@ fn run_one<'h>(
         return;
     }
 
+    // anchor.take: { buffer: <name>, x: <expr>, y: <expr>, radius: <expr> }
+    //   Hold the handle or the anchor there (Pen).
+    // anchor.move_taken: { buffer: <name>, x: <expr>, y: <expr>, shift: <expr> }
+    //   What is held follows the pointer. The last anchor's place goes into
+    //   the state `last_x`, `last_y` of the tool that the buffer is named for.
+    if let Some(serde_json::Value::Object(a)) = effect.get("anchor.take") {
+        if let Some(name) = a.get("buffer").and_then(|v| v.as_str()) {
+            let at = |k: &str| eval_number(a.get(k), store, ctx);
+            super::anchor_buffers::take(name, at("x"), at("y"), at("radius"));
+        }
+        return;
+    }
+    if let Some(serde_json::Value::Object(a)) = effect.get("anchor.move_taken") {
+        if let Some(name) = a.get("buffer").and_then(|v| v.as_str()) {
+            let at = |k: &str| eval_number(a.get(k), store, ctx);
+            let shift = eval_bool(a.get("shift"), store, ctx);
+            if let Some((x, y)) = super::anchor_buffers::move_taken(name, at("x"), at("y"), shift) {
+                store.set_tool(name, "last_x", serde_json::json!(x));
+                store.set_tool(name, "last_y", serde_json::json!(y));
+            }
+        }
+        return;
+    }
+
     // anchor.clear: { buffer: <name> }
     if let Some(serde_json::Value::Object(ac)) = effect.get("anchor.clear") {
         if let Some(name) = ac.get("buffer").and_then(|v| v.as_str()) {
@@ -1355,6 +1398,21 @@ fn run_one<'h>(
             };
             let new_val = serde_json::json!(!cur);
             paragraph_host::apply_field_value(m, field, &new_val);
+        }
+        return;
+    }
+    // reset_character_panel: the Character panel menu's Reset Panel. The panel's
+    // own fields go back to their defaults, but for the Snap to Glyph boxes,
+    // and the selected texts become plain. The web renderer runs it before
+    // reaching here, for there it can also be a part of the text typed in.
+    if effect.contains_key("reset_character_panel") {
+        use super::character_host::{is_field_key, reset_selection, CHARACTER_PANEL};
+        let defaults = crate::interpreter::workspace::Workspace::load()
+            .map(|ws| ws.panel_state_defaults(CHARACTER_PANEL)).unwrap_or_default();
+        // Not reported: a host would write each field on the texts once more.
+        store.adopt_panel(CHARACTER_PANEL, defaults.into_iter().filter(|(k, _)| is_field_key(k)));
+        if let Some(m) = model.as_deref_mut() {
+            reset_selection(m);
         }
         return;
     }
@@ -3032,6 +3090,15 @@ fn run_doc_effect(
                 }
             }
         }
+        "doc.zoom.fit_selection" => {
+            // Fit the box around what is selected. Used by fit_selection.
+            if let serde_json::Value::Object(args) = spec {
+                let padding = eval_number(args.get("padding"), store, ctx);
+                if let Some((x, y, w, h)) = model.document().selection_bounds() {
+                    fit_box_into_viewport(model, x, y, w, h, padding);
+                }
+            }
+        }
         "doc.zoom.fit_all_artboards" => {
             // Fit the union of all artboard rectangles into the
             // visible canvas area with padding. The
@@ -4014,6 +4081,20 @@ pub(crate) fn fit_rect_into_viewport(
     padding: f64,
 ) {
     if rect_w <= 0.0 || rect_h <= 0.0 { return; }
+    fit_box_into_viewport(model, rect_x, rect_y, rect_w, rect_h, padding);
+}
+
+/// [`fit_rect_into_viewport`] for a box that may be flat: one without a width or
+/// without a height is fitted by the other, and a point comes to the middle at
+/// the zoom there is.
+fn fit_box_into_viewport(
+    model: &mut Model,
+    rect_x: f64,
+    rect_y: f64,
+    rect_w: f64,
+    rect_h: f64,
+    padding: f64,
+) {
     let vw = model.viewport_w;
     let vh = model.viewport_h;
     if vw <= 0.0 || vh <= 0.0 { return; }
@@ -4022,7 +4103,9 @@ pub(crate) fn fit_rect_into_viewport(
     if avail_w <= 0.0 || avail_h <= 0.0 { return; }
     let min_zoom = read_pref_number(&serde_json::Value::Null, "min_zoom", 0.1);
     let max_zoom = read_pref_number(&serde_json::Value::Null, "max_zoom", 64.0);
-    let z = (avail_w / rect_w).min(avail_h / rect_h).clamp(min_zoom, max_zoom);
+    let fit = |avail: f64, size: f64| if size > 0.0 { avail / size } else { f64::INFINITY };
+    let z = fit(avail_w, rect_w).min(fit(avail_h, rect_h));
+    let z = if z.is_finite() { z.clamp(min_zoom, max_zoom) } else { model.zoom_level };
     // Center the rect in the viewport.
     let rect_cx = rect_x + rect_w / 2.0;
     let rect_cy = rect_y + rect_h / 2.0;
@@ -6173,13 +6256,19 @@ fn path_paintbrush_edit_commit(
         return; // degenerate range
     }
 
+    // A closed piece has two ways round: the drag goes along one of them.
+    let over_start = piece.runs_over_start(lo, hi, &drag_points);
     // A drag that went against the path's flow is turned round, so the splice
     // matches it.
     let mut through = drag_points;
-    if exit_idx < entry_idx {
+    if (exit_idx < entry_idx) != over_start {
         through.reverse();
     }
-    pieces[k].cmds = piece.refit((lo, hi), through, fit_error, place, back);
+    pieces[k].cmds = if over_start {
+        piece.refit_over_start((lo, hi), through, fit_error, place, back)
+    } else {
+        piece.refit((lo, hi), through, fit_error, place, back)
+    };
     let new_cmds: Vec<PathCommand> = pieces.into_iter().flat_map(|piece| piece.cmds).collect();
 
     // Struct update, not a field list: only `d` changes (Ship of Theseus law,
@@ -8315,7 +8404,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9241,7 +9330,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = crate::document::document::Document {
             layers: vec![layer],
@@ -9543,7 +9632,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9873,7 +9962,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9929,7 +10018,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9986,7 +10075,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -10114,7 +10203,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -10194,7 +10283,7 @@ mod tests {
             ],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -10303,7 +10392,7 @@ mod tests {
             ],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -10374,7 +10463,7 @@ mod tests {
             ],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -10697,7 +10786,7 @@ mod tests {
             common: CommonProps::default(),
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })];
         model.set_document_for_test(doc);
         assert_eq!(model.document().bounds(), (0.0, 0.0, 200.0, 100.0),
@@ -10708,6 +10797,40 @@ mod tests {
         assert!((model.zoom_level - 3.8).abs() < 1e-12, "z = {}", model.zoom_level);
         assert!((model.view_offset_x - 20.0).abs() < 1e-12);
         assert!((model.view_offset_y - 110.0).abs() < 1e-12);
+    }
+
+    /// Zoom to Selection on a flat box: the side there is decides, and a point
+    /// comes to the middle at the zoom there is. Swift's `zoomToAFlatSelection`.
+    #[test]
+    fn zoom_to_a_flat_selection() {
+        for ((x2, y2), want) in [
+            ((500.0, 400.0), (560.0 / 300.0, 400.0 - 500.0 * (560.0 / 300.0), 300.0 - 250.0 * (560.0 / 300.0))),
+            ((500.0, 100.0), (4.0, 400.0 - 2000.0, 300.0 - 400.0)),
+        ] {
+            let mut model = Model::default();
+            (model.viewport_w, model.viewport_h, model.zoom_level) = (800.0, 600.0, 4.0);
+            let mut doc = model.document().clone();
+            doc.layers = vec![Element::Layer(LayerElem {
+                children: vec![std::rc::Rc::new(Element::Line(LineElem {
+                    x1: 500.0, y1: 100.0, x2, y2,
+                    stroke: None,
+                    width_points: Vec::new(),
+                    common: CommonProps::default(),
+                    stroke_gradient: None,
+                }))],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None, prints: true,
+                common: CommonProps::default(),
+            })];
+            doc.selection = vec![ElementSelection::all(vec![0, 0])];
+            model.set_document_for_test(doc);
+            run_effects(&[serde_json::json!({ "doc.zoom.fit_selection": { "padding": 20 } })],
+                &serde_json::json!({}), &mut StateStore::new(), Some(&mut model), None, None, None);
+            let got = (model.zoom_level, model.view_offset_x, model.view_offset_y);
+            assert!((got.0 - want.0).abs() < 1e-9 && (got.1 - want.1).abs() < 1e-9 && (got.2 - want.2).abs() < 1e-9,
+                "{got:?} for {want:?}");
+        }
     }
 
     /// F13 — CHARACTERISATION, NOT ENDORSEMENT. **BANKED FOR JYH.**
@@ -10751,7 +10874,7 @@ mod tests {
             common: CommonProps::default(),
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })];
         model.set_document_for_test(doc);
         let b = model.document().bounds();
@@ -13871,7 +13994,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0, selection: vec![],
@@ -13923,7 +14046,7 @@ mod tests {
             children: vec![std::rc::Rc::new(group)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None)
     }
@@ -13958,7 +14081,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         let (_, sel) = cp_probe(&model, 24.0, 36.0);
@@ -13995,7 +14118,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(group)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document {
             layers: vec![layer], selected_layer: 0,
@@ -14059,7 +14182,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(outer)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None)
     }
@@ -14119,7 +14242,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         assert_eq!(s7_probe_mode(&model, 60.0, 90.0), "idle", "not isolated: a wrapper is one element");
@@ -14140,7 +14263,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(group)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         assert_eq!(s7_probe_mode(&model, 0.0, 30.0), "idle");
@@ -14184,7 +14307,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         let before = model.document().clone();
@@ -14215,7 +14338,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(group)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         s2_click(&mut model, "doc.path.insert_anchor_on_segment_near", 4.0, 4.0);
@@ -14274,7 +14397,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(group)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         assert_eq!(s3_marquee(&mut model, 80.0, 50.0, 90.0, 60.0),
@@ -14297,7 +14420,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         let sel = s3_marquee(&mut model, 22.0, 34.0, 26.0, 38.0);
@@ -14319,7 +14442,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(group)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         assert!(s3_marquee(&mut model, -5.0, 25.0, 5.0, 35.0).is_empty());
@@ -14362,7 +14485,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(child)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document {
             layers: vec![layer], selected_layer: 0,
@@ -14426,7 +14549,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(child)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document {
             layers: vec![layer], selected_layer: 0,
@@ -14498,7 +14621,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(group)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         let mut store = StateStore::new();
@@ -14542,7 +14665,7 @@ mod tests {
             children: vec![std::rc::Rc::new(child)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { transform: layer_t, ..CommonProps::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None)
     }
@@ -14595,7 +14718,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(path)],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() }, None);
         path_erase_at_rect(&mut model, x, y, x, y, 2.0);
@@ -14776,7 +14899,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             });
             Model::new(
                 Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() },
@@ -16916,7 +17039,7 @@ mod batch_action_name_tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })],
             ..Document::default()
         }

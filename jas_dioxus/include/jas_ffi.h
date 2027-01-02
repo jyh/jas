@@ -1075,7 +1075,8 @@ JasStatus jas_dialog_open(struct JasEngine *e,
  * # The reply
  *
  * `{"open": false}` when no dialog is open. Otherwise `{"open": true, "id",
- * "summary", "modal", "depth", "width", "plan"}`: `depth` is how many dialogs
+ * "summary", "title", "modal", "depth", "width", "plan"}`: `title` is what the
+ * title bar says ([`dialog_title`](crate::interpreter::dialog_state::dialog_title)), `depth` is how many dialogs
  * are open (2 when the Color Picker sits over Layer Options), `width` is the
  * dialog's declared width or null (the web sizes an undeclared one to its
  * content), and `plan` is [`jas_panel_plan`]'s shape for the TOP dialog,
@@ -1087,7 +1088,9 @@ JasStatus jas_dialog_open(struct JasEngine *e,
  * # Safety
  * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
  */
-struct JasBytes jas_dialog_plan(struct JasEngine *e, int64_t avail_w, int64_t avail_h);
+struct JasBytes jas_dialog_plan(struct JasEngine *e,
+                                int64_t avail_w,
+                                int64_t avail_h);
 
 /**
  * **A widget of the open dialog, acted on** (the dialog door, design

@@ -49,7 +49,7 @@ Otherwise the **first primary button** is looked for: the first object in the di
 
 ## How it looks and where it stands
 
-A **modal** dialog stands in the middle of the window over a veil, black with the opacity 0.15. Its corners have a radius of 8 px. It has a title bar with the logo, the dialog's `summary` and a ×; `width` is its whole width. A **flyout** (`modal: false`, the tool alternates) has no title bar and no veil and stands with its corner where the pointer was when the button was pressed; without such a place it stands in the middle. The box has the DOM id `<dialog id>_dialog` and the role `dialog`.
+A **modal** dialog stands in the middle of the window over a veil, black with the opacity 0.15. Its corners have a radius of 8 px. It has a title bar with the logo, the dialog's title and a ×; the title is `title`, a text with expressions in the scope of the body, or `summary` if there is none or it comes out empty; `width` is its whole width. A **flyout** (`modal: false`, the tool alternates) has no title bar and no veil and stands with its corner where the pointer was when the button was pressed; without such a place it stands in the middle. The box has the DOM id `<dialog id>_dialog` and the role `dialog`.
 
 On opening, the box takes the focus, or a field that asks for it with `autofocus`. After the last dialog has closed the app has it again.
 
@@ -123,7 +123,7 @@ Both follow the pointer while the button is held.
 
 The action `open_layer_options` opens it with `mode` and `layer_id`, a tree path as text or null.
 
-- **`create`**: empty name, unlocked, shown, preview. The colour is one of the nine presets in the order of the list, by the number of top layers modulo 9, counted from 0. In a document with one layer that is the second, red `#d94a4a`.
+- **`create`**: empty name, unlocked, shown, printed, preview. The colour is one of the nine presets in the order of the list, by the number of top layers modulo 9, counted from 0. In a document with one layer that is the second, red `#d94a4a`.
 - **`edit`**: the values of the layer. No name shows as empty, no colour as `#4a90d9`. Show is off when it is hidden, Preview when it is shown as outline.
 
 | Preset | Colour | Preset | Colour | Preset | Colour |
@@ -132,11 +132,11 @@ The action `open_layer_options` opens it with `mode` and `layer_id`, a tree path
 | `red` | `#d94a4a` | `yellow` | `#d9d94a` | `light_gray` | `#b0b0b0` |
 | `green` | `#4ad94a` | `magenta` | `#d94ad9` | `dark_green` | `#2a7a2a` |
 
-A colour that is none of these opens as `custom`. Picking a preset sets the colour; picking `custom` keeps it. Changing the colour with the picker leaves the name of the preset standing.
+The list always names the colour that is there: the preset, or `custom` for a colour that is none of these, also after the picker has changed it. Picking a preset sets the colour. `custom` cannot be picked.
 
-Preview is greyed out while Show is off. Template and Print are always greyed out. Dim Images and its percentage can be set and are kept nowhere.
+Preview is greyed out while Show is off. **Print** says whether the layer is meant for paper (EXPORT.md, *What is drawn*). For a drawing to trace over that should not be printed, Print off and Lock do the work. Dim Images and its percentage can be set and are kept nowhere.
 
-**OK** in `create` puts a new, empty layer at `active_document.new_layer_insert_index` (LAYERS.md); in `edit` it writes the same to the layer, wherever that stands. It writes name, lock, colour, and visibility: `invisible` without Show, `preview` with Show and Preview, `outline` with Show alone. The name is stored as typed, blanks and the empty text too. One undo step. The new layer does not become the selected one.
+**OK** in `create` puts a new, empty layer at `active_document.new_layer_insert_index` (LAYERS.md); in `edit` it writes the same to the layer, wherever that stands. It writes name, lock, print, colour, and visibility: `invisible` without Show, `preview` with Show and Preview, `outline` with Show alone. The name is stored as typed, blanks and the empty text too. One undo step. The new layer does not become the selected one.
 
 ## Swatch Options
 
@@ -153,10 +153,11 @@ One dialog, three modes. Only the type Calligraphic can be used; the others are 
 
 | Mode | Starts from | OK |
 |---|---|---|
-| `create` | plain values, empty name | greyed out while the name is empty (one blank will do); adds a brush to the library |
+| `create` | plain values, and the name `Brush N`, N the smallest number from 1 whose name no brush of the library has | greyed out while the name is empty (one blank will do); adds a brush to the library |
 | `library_edit` | the brush named by `library` and `brush_slug`; all fields null if there is none | opens Apply to Strokes over this dialog; nothing is written yet |
 | `instance_edit` | the same; without parameters the brush of the selected element | writes the element's own values |
 
+- **The title** says what is edited: `New Brush`; `5 pt. Flat Options`, with the name that the brush has in the library; and in `instance_edit` `5 pt. Flat Options — This Stroke Only`. Without a brush of that name it is `Brush Options`.
 - **Each of angle, roundness, size** has a base value and a variation: `fixed`, `random`, or one that waits for a pen (`pressure`, `tilt`, `bearing`, `rotation`), which can be picked. Random shows two fields for the least and the greatest value; with a pen variation the base field is greyed out.
 - The boxes for the base values take any text. What is no number is stored as the plain value (angle 0).
 - **Apply to Strokes** changes the brush, and so every stroke that uses it, and closes both dialogs. Cancel there goes back to Brush Options with what was typed. A new name does not change the slug.
@@ -167,7 +168,7 @@ One dialog, three modes. Only the type Calligraphic can be used; the others are 
 They open by a double click on the slot of the tool in use (TOOLS.md). OK stores the values in `state`, Cancel nothing, Reset sets the dialog's fields to plain values. None of this is an undo step.
 
 - **Paintbrush**: fidelity 1 to 5, edit distance 1 to 50.
-- **Blob Brush**: angle, roundness and size are boxes that store any text, even `x`. The fields of the variations can be filled in and are not stored.
+- **Blob Brush**: angle, roundness and size are boxes that store any text, even `x`. Each has a variation as in Brush Options, but Rotation is greyed out for size and roundness: only an angle can follow the pen's turn. The variations are stored with the rest, are shown again when the dialog opens, and go back to Fixed with blank bounds by Reset. Like those of a brush they change no picture (STROKES.md, *What the brush files hold and jas leaves out*).
 - **Eyedropper**: a group's boxes are greyed out while its own box is off. What the choices do on the canvas is in TOOLS.md.
 - **Boolean Options** opens from the menu of the Boolean panel and writes the two keys `state.boolean_remove_redundant_points` and `state.boolean_divide_remove_unpainted` (BOOLEAN.md, *The options*). It holds nothing but their two boxes, Remove Redundant Points and Divide and Outline Will Remove Unpainted Artwork, Cancel and OK.
 
@@ -209,6 +210,6 @@ They open by a double click on the slot of the tool in use (TOOLS.md). OK stores
 
 - **Brush Options** says that `instance_edit` lies over the element's own values; it starts from the brush alone.
 - **Swatch Options** has a Preview tick; it changes nothing.
-- **Layer Options** offers Template, Print and Dim Images; no layer keeps them.
+- **Layer Options** offers Dim Images; no layer keeps it.
 - **Save Appearance As** says that it saves; it does not.
 - `save_swatch_library_confirm` closes the dialog twice in its effects; the second has nothing to close.

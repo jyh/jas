@@ -329,6 +329,39 @@ fn dialog_chord(c: &str, shift: bool, alt: bool) -> Option<&'static str> {
     ["open_print_dialog", "quit"].into_iter().find(|a| *a == action)
 }
 
+/// A key that the tool in use claims (`claims_keys`) goes to its `on_keydown`.
+/// The tool runs on its own store, so it is handed the Artboards panel's
+/// selection; a dialog it opens (an orphaning delete) moves to the app's dialog
+/// signal, as a pointer event's does.
+fn give_claimed_key(
+    act: &Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>>,
+    mut dialog_sig: Signal<Option<crate::interpreter::dialog_view::DialogState>>,
+    name: &'static str,
+    mods: &Modifiers,
+) {
+    let km = crate::tools::tool::KeyMods {
+        shift: mods.shift(), ctrl: mods.ctrl(), alt: mods.alt(), meta: mods.meta(),
+    };
+    (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+        let kind = st.active_tool;
+        let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
+        let facts = st.artboard_tool_facts();
+        let opened = if let Some(tab) = st.tab_mut()
+            && let Some(tool) = tab.tools.get_mut(&kind) {
+                tool.sync_global_state(&app_state);
+                tool.set_document_facts(&facts);
+                tool.on_key_event(&mut tab.model, name, km);
+                tool.take_opened_dialog()
+            } else {
+                None
+            };
+        if let Some((id, params)) = opened {
+            let live_state = crate::workspace::dock_panel::build_live_state_map(st);
+            crate::interpreter::dialog_view::open_dialog(&mut dialog_sig, &id, &params, &live_state);
+        }
+    }));
+}
+
 /// Build the `onkeydown` closure for the main application.
 pub(crate) fn make_keydown_handler(
     act: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>>,
@@ -827,7 +860,14 @@ pub(crate) fn make_keydown_handler(
                     });
                     (route, st.tab().is_some_and(|tab| !tab.model.document().selection.is_empty()))
                 };
-                if let crate::workspace::resolve_key::KeyRoute::Action(cmd) = route
+                let claimed = {
+                    let st = app_for_keys.borrow();
+                    st.tab().and_then(|tab| tab.tools.get(&st.active_tool)).is_some_and(|t| t.claims_key(name))
+                };
+                if claimed {
+                    evt.prevent_default();
+                    give_claimed_key(&act, dialog_sig, name, &mods);
+                } else if let crate::workspace::resolve_key::KeyRoute::Action(cmd) = route
                     && selected
                 {
                     evt.prevent_default();
@@ -851,28 +891,7 @@ pub(crate) fn make_keydown_handler(
                 };
                 if claimed {
                     evt.prevent_default();
-                    let km = crate::tools::tool::KeyMods {
-                        shift: mods.shift(), ctrl: mods.ctrl(), alt: mods.alt(), meta: mods.meta(),
-                    };
-                    let mut dialog_sig = dialog_sig;
-                    (act.borrow_mut())(Box::new(move |st: &mut AppState| {
-                        let kind = st.active_tool;
-                        let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
-                        let facts = st.artboard_tool_facts();
-                        let opened = if let Some(tab) = st.tab_mut()
-                            && let Some(tool) = tab.tools.get_mut(&kind) {
-                                tool.sync_global_state(&app_state);
-                                tool.set_document_facts(&facts);
-                                tool.on_key_event(&mut tab.model, name, km);
-                                tool.take_opened_dialog()
-                            } else {
-                                None
-                            };
-                        if let Some((id, params)) = opened {
-                            let live_state = crate::workspace::dock_panel::build_live_state_map(st);
-                            crate::interpreter::dialog_view::open_dialog(&mut dialog_sig, &id, &params, &live_state);
-                        }
-                    }));
+                    give_claimed_key(&act, dialog_sig, name, &mods);
                     return;
                 }
                 // Through the YAML `delete_selection`, the reference-aware
@@ -914,15 +933,22 @@ pub(crate) fn make_keydown_handler(
                 if let Some(resolved) = crate::workspace::resolve_key::resolve_key(&chord) {
                     if resolved.action == "select_tool" {
                         let params = resolved.params.clone();
+                        let code = evt.data().code().to_string();
+                        // A key held down says itself again.
+                        if evt.data().is_auto_repeating() { return; }
                         (act.borrow_mut())(Box::new(move |st: &mut AppState| {
                             // Space has lent the Hand: a tool's key does nothing until
                             // it is let go (HAND_TOOL.md, "Edge cases").
                             if st.prior_tool_for_spacebar.is_some() { return; }
+                            // A key whose going up was not heard is up.
+                            st.give_back_key_tool(None);
+                            let prior = st.active_tool;
                             crate::interpreter::renderer::dispatch_action(
                                 "select_tool",
                                 &params,
                                 st,
                             );
+                            st.key_took_tool(&code, prior);
                         }));
                     }
                 }
@@ -935,6 +961,7 @@ pub(crate) fn make_keydown_handler(
 /// Build the `onkeyup` closure for the main application.
 pub(crate) fn make_keyup_handler(
     act: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>>,
+    app: Rc<RefCell<AppState>>,
 ) -> impl FnMut(Event<KeyboardData>) {
     move |evt: Event<KeyboardData>| {
         let key = evt.data().key();
@@ -969,6 +996,11 @@ pub(crate) fn make_keyup_handler(
                         }
                     crate::workspace::app::modifiers_in_tool(st, mods.shift() && key_str != "Shift", mods.alt() && key_str != "Alt");
                 }));
+            }
+            // Whatever the key says now: with Alt it can be another sign or none.
+            _ if app.borrow().key_loan.is_some() => {
+                let code = evt.data().code().to_string();
+                (act.borrow_mut())(Box::new(move |st: &mut AppState| { st.give_back_key_tool(Some(&code)); }));
             }
             _ => {}
         }
@@ -1184,7 +1216,7 @@ mod tests {
             let act: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>> =
                 Rc::new(RefCell::new(move |f: Box<dyn FnOnce(&mut AppState)>| f(&mut on.borrow_mut())));
             let mut down = make_keydown_handler(act.clone(), app.clone(), Signal::new(0), Signal::new(None));
-            let mut up = make_keyup_handler(act);
+            let mut up = make_keyup_handler(act, app.clone());
             let key = |k, m| Event::new(Rc::new(KeyboardData::new(Pressed(k, m))), true);
             let tool = || app.borrow().active_tool;
             app.borrow_mut().set_tool(ToolKind::Pen);

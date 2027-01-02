@@ -3026,7 +3026,7 @@ mod unknown_effect_census_tests {
         let w = TransformedElem::new(std::rc::Rc::new(rect), Transform::scale(2.0, 3.0), false);
         let layer = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(Element::Live(LiveVariant::Transformed(w)))],
-            isolated_blending: false, knockout_group: false, common: CommonProps::default(), color: None,
+            isolated_blending: false, knockout_group: false, common: CommonProps::default(), color: None, prints: true,
         });
         let mut doc = Document { layers: vec![layer], ..Document::default() };
         doc.selection = vec![ElementSelection::all(vec![0, 0])];

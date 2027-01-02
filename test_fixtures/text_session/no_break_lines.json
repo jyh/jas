@@ -1,0 +1,24 @@
+{
+  "_doc": "Where lines end when letters have No Break (TEXT_LAYOUT.md, Letters held together). `pieces` are the parts of an area text: `text`, `held` when the piece has jas:no-break; `marker` begins a paragraph, with `align` and `hyphenate`. Every code point and the hyphen is 10 wide, and the text is `width` wide. `lines` are the letters of each line, [first, past the last], its blanks counted and a line end in the text not; `hyphens` the lines that end in one (absent: none); `rights`, where it is asked, the right edge of each line's last letter that is no blank. The reference breaks no lines with No Break: the two apps read this.",
+  "cases": [
+    {"name": "without No Break the words part", "pieces": [{"text": "in new york now"}], "width": 90, "lines": [[0, 7], [7, 15]]},
+    {"name": "held words go to the next line together", "pieces": [{"text": "in "}, {"text": "new york", "held": true}, {"text": " now"}], "width": 90, "lines": [[0, 3], [3, 12], [12, 15]]},
+    {"name": "held words wider than the box stand on one line", "pieces": [{"text": "in "}, {"text": "new york", "held": true}, {"text": " now"}], "width": 50, "lines": [[0, 3], [3, 12], [12, 15]]},
+    {"name": "two held pieces side by side hold together", "pieces": [{"text": "in "}, {"text": "new ", "held": true}, {"text": "york", "held": true}], "width": 50, "lines": [[0, 3], [3, 11]]},
+    {"name": "a line may end at the blank at the end of the held letters", "pieces": [{"text": "in "}, {"text": "new ", "held": true}, {"text": "york"}], "width": 60, "lines": [[0, 7], [7, 11]]},
+    {"name": "a line may end at the blank at the beginning of the held letters", "pieces": [{"text": "new"}, {"text": " york", "held": true}], "width": 50, "lines": [[0, 4], [4, 8]]},
+    {"name": "a held blank alone holds nothing", "pieces": [{"text": "new"}, {"text": " ", "held": true}, {"text": "york"}], "width": 50, "lines": [[0, 4], [4, 8]]},
+    {"name": "several blanks between held words", "pieces": [{"text": "in "}, {"text": "new   york", "held": true}], "width": 50, "lines": [[0, 3], [3, 13]]},
+    {"name": "a word too long parts only between letters that are not held", "pieces": [{"text": "ab"}, {"text": "cdef", "held": true}, {"text": "gh"}], "width": 30, "lines": [[0, 2], [2, 6], [6, 8]]},
+    {"name": "held letters at the beginning of a long word", "pieces": [{"text": "abcd", "held": true}, {"text": "efgh"}], "width": 30, "lines": [[0, 4], [4, 7], [7, 8]]},
+    {"name": "a line end in the text ends the line", "pieces": [{"text": "ab\ncd ef", "held": true}], "width": 30, "lines": [[0, 2], [3, 8]]},
+    {"name": "held letters before the first marker", "pieces": [{"text": "in "}, {"text": "new york", "held": true}, {"marker": {}}, {"text": "zz"}], "width": 50, "lines": [[0, 3], [3, 11], [11, 13]]},
+    {"name": "held letters over the end of a paragraph", "pieces": [{"marker": {}}, {"text": "ab cd", "held": true}, {"marker": {}}, {"text": "ef gh", "held": true}], "width": 30, "lines": [[0, 5], [5, 10]]},
+    {"name": "a hyphenated paragraph parts a long word", "pieces": [{"marker": {"hyphenate": true}}, {"text": "in hyphenation"}], "width": 100, "lines": [[0, 8], [8, 14]], "hyphens": [0]},
+    {"name": "no hyphen in a word with a held letter", "pieces": [{"marker": {"hyphenate": true}}, {"text": "in "}, {"text": "h", "held": true}, {"text": "yphenation"}], "width": 100, "lines": [[0, 3], [3, 13], [13, 14]]},
+    {"name": "a justified paragraph", "pieces": [{"marker": {"align": "justify"}}, {"text": "a b cc dd ee"}], "width": 70, "lines": [[0, 7], [7, 12]], "rights": [70.0, 50.0]},
+    {"name": "held words in a justified paragraph", "pieces": [{"marker": {"align": "justify"}}, {"text": "a b "}, {"text": "cc dd", "held": true}, {"text": " ee"}], "width": 70, "lines": [[0, 4], [4, 10], [10, 12]], "rights": [70.0, 70.0, 20.0]},
+    {"name": "a justified paragraph with a hyphen", "pieces": [{"marker": {"align": "justify", "hyphenate": true}}, {"text": "a b hyphenation cc"}], "width": 110, "lines": [[0, 9], [9, 18]], "rights": [110.0, 90.0], "hyphens": [0]},
+    {"name": "no hyphen in a held word of a justified paragraph", "pieces": [{"marker": {"align": "justify", "hyphenate": true}}, {"text": "a b "}, {"text": "hyphenation", "held": true}, {"text": " cc"}], "width": 110, "lines": [[0, 4], [4, 16], [16, 18]], "rights": [110.0, 110.0, 20.0]}
+  ]
+}

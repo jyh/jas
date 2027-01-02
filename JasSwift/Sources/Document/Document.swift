@@ -482,6 +482,28 @@ public struct Document: Equatable {
         return (x: ax, y: ay, width: bx - ax, height: by - ay)
     }
 
+    /// The smallest box around the painted boxes of what is selected, on the
+    /// page: what Zoom to Selection frames. What occupies nothing gives nothing;
+    /// nil when nothing does.
+    public var selectionBounds: BBox? {
+        let resolver = IdIndexResolver(index: rebuildIdIndex(self))
+        var acc: (Double, Double, Double, Double)?
+        for es in selection {
+            guard let e = tryGetElement(es.path),
+                  resolvedBoundsWith(e, resolver, { $0.bounds }) != nil,
+                  let b = elementBoxOnPage(self, es.path, resolver, { $0.bounds })
+            else { continue }
+            if let (ax, ay, bx, by) = acc {
+                acc = (min(ax, b.x), min(ay, b.y),
+                       max(bx, b.x + b.width), max(by, b.y + b.height))
+            } else {
+                acc = (b.x, b.y, b.x + b.width, b.y + b.height)
+            }
+        }
+        guard let (ax, ay, bx, by) = acc else { return nil }
+        return (x: ax, y: ay, width: bx - ax, height: by - ay)
+    }
+
     /// Return the element at the given path.
     public func getElement(_ path: ElementPath) -> Element {
         guard !path.isEmpty else { fatalError("Path must be non-empty") }

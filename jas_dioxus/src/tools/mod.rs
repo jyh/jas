@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod overlay_corpus_test;
+#[cfg(test)]
 mod overlay_seam_test;
 
 pub mod tool;

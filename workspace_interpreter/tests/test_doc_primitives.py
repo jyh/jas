@@ -327,6 +327,16 @@ class TestAnchorBuffers:
         assert v2.value is False
         anchor_buffers.clear("test_anc_d")
 
+    def test_hit_finds_handles_and_anchors(self):
+        anchor_buffers.clear("test_anc_h")
+        anchor_buffers.push("test_anc_h", 0.0, 0.0)
+        anchor_buffers.set_last_out_handle("test_anc_h", 50.0, 0.0)
+        for x, there in ((3, True), (53, True), (-53, True), (25, False)):
+            v = evaluate(f"anchor_buffer_hit('test_anc_h', {x}, 0, 8)", {})
+            assert v.value is there, x
+        assert evaluate("anchor_buffer_hit('test_anc_none', 0, 0, 8)", {}).value is False
+        anchor_buffers.clear("test_anc_h")
+
     def test_close_hit_uses_hypot_not_naive_squares(self):
         # The reference computes the close-hit distance with math.hypot, which
         # does not overflow on the intermediate square. First anchor at the

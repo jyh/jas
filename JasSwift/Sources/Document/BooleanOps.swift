@@ -29,7 +29,10 @@ struct BooleanOutcome {
 
 /// Why an element takes no part.
 private enum Why {
-    case text, line, locked, nothing
+    case text, line, locked
+    /// It reaches farther than the operations can tell places apart.
+    case far
+    case nothing
 }
 
 /// A selected element, or a member of a selected group.
@@ -133,6 +136,9 @@ private struct Entry {
     var shapes: [ShapePart] = []
     var lines: [LinePart] = []
     var texts = 0
+    /// The shapes that reach too far, and the lines.
+    var far = 0
+    var farLines = 0
 
     init(path: ElementPath, elem: Element, resolver: ElementResolver) {
         self.path = path
@@ -198,7 +204,11 @@ private struct Entry {
             let (own, painted) = piecesOf(elem, frame)
             let pieces = own.map { LinePiece(sides: placedSides($0.sides, frame), closed: $0.closed) }
             let sides = pieces.flatMap(\.sides)
-            if sides.isEmpty || !sides.allSatisfy(\.isFinite) { return .rest(was, .line) }
+            if sides.isEmpty { return .rest(was, .line) }
+            if !sides.allSatisfy(\.isInReach) {
+                farLines += 1
+                return .rest(was, .line)
+            }
             lines.append(LinePart(elem: elem, frame: frame, own: own, pieces: pieces, painted: painted))
             return .line(lines.count - 1, was)
         default:
@@ -218,7 +228,11 @@ private struct Entry {
         // As it is shown.
         default: leaf = Leaf(elem: elem, frame: composedFrames(around.over, elem.transform), outline: unitedLeaves(found))
         }
-        guard outlineHasArea([leaf.outline]) else { return .rest(was, .nothing) }
+        guard outlineHasArea([leaf.outline]) else {
+            if leaf.outline.isInReach { return .rest(was, .nothing) }
+            far += 1
+            return .rest(was, .far)
+        }
         shapes.append(ShapePart(leaf: leaf, opacity: around.opacity * elem.opacity, transformed: around.transformed,
                                 paint: shownPaint(elem, around.over, resolver), id: elem.id))
         return .shape(shapes.count - 1, was)
@@ -397,9 +411,11 @@ private func reason(_ node: Node) -> Why {
 /// What the notice `boolean_left_out_notice` tells. Its sentences are in the
 /// YAML, one for each of these.
 public enum BooleanTold: Equatable {
-    /// The cutter cannot cut: "text", "line", "locked", "nothing".
+    /// The cutter cannot cut: "text", "line", "locked", "far", "nothing".
     case cannotCut(String)
     case texts(Int)
+    /// So many reach too far.
+    case far(Int)
     case lines(Int)
 
     /// The parameters of the notice.
@@ -407,6 +423,7 @@ public enum BooleanTold: Equatable {
         switch self {
         case .cannotCut(let who): return ["what": "cutter_\(who)", "many": false]
         case .texts(let n): return ["what": "texts", "many": n > 1]
+        case .far(let n): return ["what": "far", "many": n > 1]
         case .lines(let n): return ["what": "lines", "many": n > 1]
         }
     }
@@ -417,11 +434,19 @@ private func cannotCut(_ node: Node) -> BooleanTold {
     case .text: return .cannotCut("text")
     case .line: return .cannotCut("line")
     case .locked: return .cannotCut("locked")
+    case .far: return .cannotCut("far")
     case .nothing: return .cannotCut("nothing")
     }
 }
 
-private func textsLeft(_ n: Int) -> BooleanTold? { n > 0 ? .texts(n) : nil }
+/// The texts of what takes no part, else what reaches too far; of lines only
+/// `withLines`, where a line would have taken part.
+private func textsOrFar(_ left: [Entry], withLines: Bool) -> BooleanTold? {
+    let texts = left.reduce(0) { $0 + $1.texts }
+    let far = left.reduce(0) { $0 + $1.far + (withLines ? $1.farLines : 0) }
+    return texts > 0 ? .texts(texts) : far > 0 ? .far(far) : nil
+}
+
 private func linesLeft(_ n: Int) -> BooleanTold? { n > 0 ? .lines(n) : nil }
 
 // MARK: - The nine operations
@@ -448,7 +473,7 @@ func booleanOperate(_ doc: Document, _ op: String, _ options: BooleanOptions, mi
     if let c = cutter, entries[c].shapes.isEmpty {
         return BooleanOutcome(told: cannotCut(entries[c].node))
     }
-    let told = textsLeft(entries.reduce(0) { $0 + $1.texts })
+    let told = textsOrFar(entries, withLines: op != "union")
     // In Union every line takes no part.
     let operands = entries.indices.filter { !entries[$0].shapes.isEmpty || op != "union" && !entries[$0].lines.isEmpty }
     let shapes = entries.indices.filter { !entries[$0].shapes.isEmpty }
@@ -1246,7 +1271,7 @@ func booleanMakeCompound(_ doc: Document, _ operation: CompoundOperation) -> Boo
         return BooleanOutcome(told: cannotCut(last.node))
     }
     let left = entries.filter { $0.shapes.isEmpty }
-    let told = textsLeft(left.reduce(0) { $0 + $1.texts })
+    let told = textsOrFar(left, withLines: false)
         ?? (operation == .union ? nil : linesLeft(left.reduce(0) { $0 + linesIn($1.node) }))
     let operands = entries.filter { !$0.shapes.isEmpty }
     guard operands.count >= 2, let top = operands.last else { return BooleanOutcome(told: told) }

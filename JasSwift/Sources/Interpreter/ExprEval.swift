@@ -1078,7 +1078,7 @@ private func applyClosure(_ closureVal: Value, _ evaluatedArgs: [Value], _ calle
 /// (dx, dy) held to steps of 45 degrees: the point nearest to it on the nearest
 /// of the eight directions. Exactly between two steps the level or the upright
 /// one wins. Rust `hold_45`.
-private func hold45(_ dx: Double, _ dy: Double) -> (Double, Double) {
+func hold45(_ dx: Double, _ dy: Double) -> (Double, Double) {
     let a = abs(dx), b = abs(dy)
     let halfStep = 2.0.squareRoot() - 1  // the tangent of 22.5 degrees
     if b <= a * halfStep { return (dx, 0) }
@@ -1801,6 +1801,16 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         let v = evalNode(args[0], ctx)
         guard case .string(let name) = v else { return .number(0) }
         return .number(Double(anchorBuffersLength(name)))
+
+    case "anchor_buffer_hit":
+        // Whether a handle or an anchor of the buffer lies within r of
+        // (x, y): what a press of the Pen takes hold of.
+        guard args.count == 4,
+              case .string(let name) = evalNode(args[0], ctx),
+              case .number(let x) = evalNode(args[1], ctx),
+              case .number(let y) = evalNode(args[2], ctx),
+              case .number(let r) = evalNode(args[3], ctx) else { return .bool(false) }
+        return .bool(anchorBuffersHit(name, x, y, r) != nil)
 
     case "anchor_buffer_close_hit":
         guard args.count == 4 else { return .bool(false) }

@@ -805,7 +805,7 @@ pub(crate) mod display_corpus {
             layers: vec![Element::Layer(LayerElem {
                 children: elements.into_iter().map(std::rc::Rc::new).collect(), isolated_blending: false, knockout_group: false,
                 common: CommonProps { name: Some("L".into()), ..Default::default() },
-                color: None,
+                color: None, prints: true,
             })],
             ..Document::default()
         }
@@ -1221,7 +1221,7 @@ mod tests {
             children: vec![Rc::new(txt)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],

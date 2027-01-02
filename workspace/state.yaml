@@ -293,6 +293,66 @@ state:
       narrower oval). Consulted only when no Calligraphic brush
       is active.
 
+  blob_brush_size_variation_mode:
+    type: string
+    default: fixed
+    description: >
+      How the tip's size varies along a stroke (fixed / random / pressure /
+      tilt / bearing / rotation), as a brush's own size_variation does. Kept
+      and shown in the options; no mode but fixed changes the picture.
+
+  blob_brush_size_variation_min:
+    type: number
+    default: null
+    nullable: true
+    description: "Least size of a random variation, in percent of the base; null for none."
+
+  blob_brush_size_variation_max:
+    type: number
+    default: null
+    nullable: true
+    description: "Greatest size of a random variation, in percent of the base; null for none."
+
+  blob_brush_angle_variation_mode:
+    type: string
+    default: fixed
+    description: >
+      How the tip's angle varies along a stroke (fixed / random / pressure /
+      tilt / bearing / rotation), as a brush's own angle_variation does. Kept
+      and shown in the options; no mode but fixed changes the picture.
+
+  blob_brush_angle_variation_min:
+    type: number
+    default: null
+    nullable: true
+    description: "Least angle of a random variation, in percent of the base; null for none."
+
+  blob_brush_angle_variation_max:
+    type: number
+    default: null
+    nullable: true
+    description: "Greatest angle of a random variation, in percent of the base; null for none."
+
+  blob_brush_roundness_variation_mode:
+    type: string
+    default: fixed
+    description: >
+      How the tip's roundness varies along a stroke (fixed / random / pressure /
+      tilt / bearing / rotation), as a brush's own roundness_variation does. Kept
+      and shown in the options; no mode but fixed changes the picture.
+
+  blob_brush_roundness_variation_min:
+    type: number
+    default: null
+    nullable: true
+    description: "Least roundness of a random variation, in percent of the base; null for none."
+
+  blob_brush_roundness_variation_max:
+    type: number
+    default: null
+    nullable: true
+    description: "Greatest roundness of a random variation, in percent of the base; null for none."
+
   # ── Magic Wand tool ───────────────────────────────────────────
   # Per-document persistence for the Magic Wand Panel's five
   # criteria (Fill Color, Stroke Color, Stroke Weight, Opacity,

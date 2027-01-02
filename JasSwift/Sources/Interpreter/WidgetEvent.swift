@@ -119,6 +119,9 @@ enum WidgetEvent {
         /// scope's own names, never a store namespace.
         var dispatch: ((_ action: String, _ params: [String: Any],
                         _ ctx: [String: Any]) -> Void)? = nil
+        /// The document whose undo steps the effects make, when `snapshot`
+        /// among them asks for one (``inOneStepIfAsked(_:model:_:)``).
+        var steps: Model? = nil
     }
 
     static func commit(
@@ -552,9 +555,27 @@ enum WidgetEvent {
         return nil
     }
 
+    /// The text a field shows for `text`: in parentheses while `bind.automatic`
+    /// counts as true (WIDGET_EVENTS.md, *An automatic value*). A blank stays blank.
+    static func automaticText(_ widget: [String: Any], _ text: String, context: [String: Any]) -> String {
+        guard !text.isEmpty, let e = (widget["bind"] as? [String: Any])?["automatic"] as? String,
+              evaluate(e, context: context).toBool() else { return text }
+        return "(\(text))"
+    }
+
+    /// The text such a field commits for what is in it: without one pair of
+    /// parentheses around it. On every other widget the text itself.
+    static func withoutAutomatic(_ widget: [String: Any], _ text: String) -> String {
+        guard let automatic = (widget["bind"] as? [String: Any])?["automatic"], !(automatic is NSNull) else { return text }
+        let inner = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard inner.count > 1, inner.hasPrefix("("), inner.hasSuffix(")") else { return text }
+        return String(inner.dropFirst().dropLast())
+    }
+
     static func parseCommit(widget: [String: Any], text: String,
                             context: [String: Any]? = nil) -> (accepted: Bool, value: Any?) {
         let refused: (accepted: Bool, value: Any?) = (false, nil)
+        let text = withoutAutomatic(widget, text)
         let lo = resolvedBound(widget, "min", context: context)
         let hi = resolvedBound(widget, "max", context: context)
         switch widget["type"] as? String {
@@ -600,8 +621,9 @@ enum WidgetEvent {
                 // produced, so the text is the value.
                 return (true, text)
             }
-            // A divider is not a row a commit can match (SCHEMA.md, `options`).
-            for row in rows where !row.isDivider {
+            // A divider is not a row a commit can match, and a disabled option
+            // takes none (SCHEMA.md, `options`).
+            for row in rows where !row.isDivider && !row.disabled {
                 if let value = row.value, optionText(value) == text {
                     return (true, value)
                 }
@@ -631,12 +653,15 @@ enum WidgetEvent {
         let value: Any?
         let label: String
         let glyph: String?
+        /// Shown grey: no commit takes it.
+        var disabled = false
 
         /// The row in the shared corpus's form (`option_rows.json`).
         func asJSON() -> [String: Any] {
             if isDivider { return ["kind": "separator"] }
             var d: [String: Any] = ["kind": "option", "value": value ?? NSNull(), "label": label]
             if let g = glyph { d["glyph"] = g }
+            if disabled { d["disabled"] = true }
             return d
         }
     }
@@ -667,7 +692,8 @@ enum WidgetEvent {
                 let text = optionText(v)
                 rows.append(OptionRow(isDivider: false, value: v,
                                       label: o["label"] as? String ?? text,
-                                      glyph: o["glyph"] as? String))
+                                      glyph: o["glyph"] as? String,
+                                      disabled: jsonBool(o["disabled"]) ?? false))
                 continue
             }
             if item is NSNull { continue }
@@ -925,8 +951,10 @@ enum WidgetEvent {
                 continue
             }
             if let effects = b["effects"] as? [Any] {
-                runEffects(effects, ctx: ctx, store: store, actions: actions,
-                           dialogs: dialogs, platformEffects: platformEffects, model: model)
+                inOneStepIfAsked(effects, model: model ?? host.steps) {
+                    runEffects(effects, ctx: ctx, store: store, actions: actions,
+                               dialogs: dialogs, platformEffects: platformEffects, model: model)
+                }
             }
             if let action = b["action"] as? String {
                 let params = b["params"] as? [String: Any] ?? [:]
@@ -1180,4 +1208,15 @@ extension WidgetEvent {
 private func gestureNumber(_ value: Any?) -> Double? {
     guard let n = value as? NSNumber, !n.isBool else { return nil }
     return n.doubleValue
+}
+
+/// Runs `run`, the effects of an action or of a widget's behavior, as one undo
+/// step when they hold `snapshot`. The panels' own table gives that name no
+/// handler that opens a step, for each of its handlers brackets its own write;
+/// the brackets inside join this one.
+func inOneStepIfAsked(_ effects: [Any], model: Model?, _ run: () -> Void) {
+    let asked = effects.contains {
+        $0 as? String == "snapshot" || ($0 as? [String: Any])?["snapshot"] != nil
+    }
+    if asked, let model { model.withTxn(run) } else { run() }
 }

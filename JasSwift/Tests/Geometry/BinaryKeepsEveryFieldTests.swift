@@ -40,7 +40,7 @@ private func wornElements() -> [Element] {
     return [
         .layer(Layer(name: "a name", children: [kid], opacity: 0.5, transform: turn, locked: true,
                      visibility: .outline, blendMode: .multiply, isolatedBlending: true,
-                     knockoutGroup: true, mask: mask, id: "an id", color: "#4a90d9")),
+                     knockoutGroup: true, mask: mask, id: "an id", color: "#4a90d9", prints: false)),
         .group(Group(children: [kid], opacity: 0.5, transform: turn, locked: true, visibility: .outline,
                      blendMode: .multiply, isolatedBlending: true, knockoutGroup: true, mask: mask,
                      name: "a name", id: "an id")),

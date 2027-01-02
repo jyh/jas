@@ -41,10 +41,10 @@ There is one row for each element; `active_document.element_tree` has them all, 
 
 ## How a row looks
 
-A row is 24 px high. From left to right: a gap of 16 px for each level of depth, the eye, the lock, the triangle (an empty gap for leaves), a thumbnail of 24 px, the name, and at the right a square of 12 px.
+A row is 24 px high. From left to right: the eye, the lock, a gap of 16 px for each level of depth, the triangle (an empty gap for leaves), a thumbnail of 24 px, the name, and at the right a square of 12 px.
 
 - **Name:** the name, or `<Rectangle>`, `<Text Path>` … in a paler colour. What does not fit ends in an ellipsis.
-- **Eye:** open for preview, dashed for outline, struck through for hidden. **It shows what is in force**: the most restricted state among the element and its containers. **Lock:** the element's own.
+- **Eye:** open for preview, dashed for outline, struck through for hidden. **It shows what is in force**: the most restricted state among the element and its containers. **Lock:** the element's own. An unlocked row shows none; the open lock appears while the pointer is over the row or the lock has the focus. The place can be pressed all the same. So the eyes and the locks stand in two straight columns, whatever the depth, and only what is locked has a lock.
 - **Square:** filled when `element_selected`, with the colour of its layer.
 - An instance that has lost its original has a mark in its row (not so yet: LIVE.md, *What depends on what*).
 - A selected row has `rgba(51,122,183,0.4)` behind it, in every appearance. Of a row that is there only because of what it holds (see *Filter* and *Search*) the name is drawn at half opacity.
@@ -87,7 +87,8 @@ While a search or a filter is on, rows can be selected and changed as always, bu
 | eye | Alt | solo, see below |
 | lock | plain | locks or unlocks |
 | square | plain | selects the element on the canvas |
-| square | Cmd | adds it to the selection of elements, or takes it out |
+| square | Cmd or Ctrl | adds it to the selection of elements, or takes it out |
+| | Shift | selects the elements of all rows from the last one to this one, see below |
 
 **A Shift range over a collapsed container** takes only the rows that are shown. It changes nothing when the last member of the row selection is not among them. The action `layers_panel_select` with `modifier` `shift`, called by a script of the YAML, differs: it takes in everything that the collapsed containers in the range hold, and leaves nothing selected when one end of the range is itself hidden in a collapsed container.
 
@@ -95,7 +96,9 @@ While a search or a filter is on, rows can be selected and changed as always, bu
 
 **The target layer.** After a click or an arrow key that leaves something selected, the top layer that holds its *last* member becomes `selected_layer`, the layer into which new elements are drawn. For a row in a nested layer that is still the top layer. When the last row is taken out, and after Ctrl+A, the target layer stays. This makes no undo step. When layers are inserted, moved or removed, the target goes along with its layer; if that is collected into a new layer, the new one is the target. If it is deleted, the place in the list stays, or the topmost layer is taken where that place no longer exists. Undo brings back the target layer from before the step. While the target layer is locked or hidden, the tools draw nothing (TOOLS_DRAWING.md).
 
-**The square** selects exactly the element of the row, also a member of a group, a locked or hidden element, and a layer; it is not lifted to the group as a click on the canvas would be. Shift does nothing special. No undo step.
+**The square** selects exactly the element of the row, also a member of a group, a locked or hidden element, and a layer; it is not lifted to the group as a click on the canvas would be. No undo step.
+
+**Shift on a square** makes the selection of elements all the rows that are shown from the row *last selected* to this one, both included. The row last selected is that of the last member of the selection of elements that has a row showing; the canvas may have selected it. It stays the last member, so another Shift click begins at the same row. Of a container and what it holds, both in the range, only the container is selected, as everything in it is with it. With no such row it is a plain click. *Example.* A layer has from bottom to top a, the group G with b and c, and e. The square of e, then Shift and the square of a: a, G and e are selected.
 
 There is no dragging across several eyes or locks. Each eye or lock is one click and one undo step.
 
@@ -158,12 +161,16 @@ Each needs exactly the modifiers given: Shift with an arrow does nothing. Escape
 
 ## The commands
 
-All but the two for isolation are one undo step. The selected rows are here always those that are showing (*Search*). Items that are greyed out cannot be picked; "can be used" says when they are not.
+The panel's menu has these. All but the two for isolation are one undo step. The selected rows are here always those that are showing (*Search*). Items that are greyed out cannot be picked; "can be used" says when they are not.
 
 | command | can be used | result |
 |---|---|---|
 | New Layer… | always | see below. **No dialog opens**, in spite of the dots |
 | New Group | one row or more, all in the same container, no top layers | see below |
+| Duplicate | something is selected | see below |
+| Delete Selection | something is selected, but not every top layer | see below |
+| Delete Hidden Layers | a layer is hidden, and not every top layer is | see below |
+| Options for Layer… | a layer is among the selected rows | opens the Layer Options dialog for the topmost of them; no undo step until OK |
 | Hide / Show All Layers | always | if any top layer is not hidden, all are hidden; else all are set to preview. Which of them were in outline is forgotten |
 | Outline / Preview All Layers | always | if any top layer is in preview, all are set to outline, hidden ones too; else all to preview |
 | Lock / Unlock All Layers | always | if any top layer is unlocked, all are locked; else all are unlocked |
@@ -174,6 +181,8 @@ All but the two for isolation are one undo step. The selected rows are here alwa
 The three "All" commands write only on the top layers, not on what they hold, and not on a group that stands among the top layers. Each has the label of what it will do; but the label also looks at a group among the top layers, so with such a group shown and all layers hidden it says Hide All Layers, and the layers are shown.
 
 **The context menu** has Options for Layer… (only on a layer; it opens the Layer Options dialog for the clicked row), Duplicate, Delete Selection, Enter Isolation Mode for the row that was clicked (while anything is isolated, Exit Isolation Mode instead), Flatten Artwork and Collect in New Layer.
+
+**Three buttons** under the list are New Layer, New Group and Delete Selection. They do what the menu items do and are greyed out when those are. They stay in place when the list scrolls.
 
 ### New layer
 
@@ -202,6 +211,8 @@ Exactly the selected elements go, whatever the order in which their rows were se
 - Afterwards the row selection is empty. The menu item and the key are off when all top layers are selected, so that one layer always stays. Deleting the last element of a layer leaves the empty layer.
 - Elements that go also leave the selection of elements, and the others in it stay selected at their new paths.
 
+**Delete Hidden Layers** deletes every layer whose own eye is closed, at any depth, with all it holds, whatever rows are selected and whatever a search or a filter leaves out. Hidden groups and other elements stay, and so does a layer that is hidden only by the layer it stands in, unless that one goes. It asks as above when instances would lose their original. The row selection keeps the rows that are still there.
+
 ### Collect in New Layer
 
 A new layer, named as above (the names are counted before anything moves), is put on top of all, and the selected elements move into it, in the order of the document. Of a container and a member of it only the container is moved. Selected layers are moved in as nested layers. Layers that become empty stay. The row selection and the selection of elements follow the elements.
@@ -214,7 +225,7 @@ Each selected **group** is dissolved: its children take its place, in their orde
 
 - **Begin.** The main button is pressed on a row that is not being renamed, and the pointer leaves that row. The selected rows are dragged; a row that was not selected becomes the only selected one first.
 - **Where it lands** goes by the row under the pointer and the height in it: EDITING.md, *Dropping rows in the Layers panel*. A search or a filter that is on refuses every drop.
-- **Marks.** Before a row: a line of 2 px at its upper edge. After it: at the lower edge of the last shown row that belongs to it. The line begins 4 px from the left plus 16 px for each level. Into a container: an outline of 2 px round its row. Where the drop is refused nothing is drawn, and the pointer shows `not-allowed`.
+- **Marks.** Before a row: a line of 2 px at its upper edge. After it: at the lower edge of the last shown row that belongs to it. The line begins 40 px from the left, after the eye and the lock, plus 16 px for each level. Into a container: an outline of 2 px round its row. Where the drop is refused nothing is drawn, and the pointer shows `not-allowed`.
 - **Unfolding.** After the pointer has rested for 500 ms on the middle of a collapsed container, the container unfolds.
 - **Let go:** the elements move as by `move_elements`, one undo step, none when nothing moves. The moved rows stay selected, and the selection of elements keeps its elements. Escape, or letting go outside the tree, ends the drag without a change.
 
@@ -229,7 +240,6 @@ All collapsed containers above every newly selected element are unfolded, and th
 | New Layer… opens the Layer Options dialog | the layer is made at once |
 | new layers take the next of nine colours, `next_layer_color_index` counts them | they have no colour; the count is not used |
 | Flatten Artwork dissolves groups at every depth | one level of the selected groups |
-| Shift on the square selects a range | it acts as a plain click |
 | a selected row has the colour `selection` of the theme | one blue in every appearance |
 | a search looks into collapsed containers and unfolds them | it does not |
 | the row selection is bound to the isolated container | it is not |

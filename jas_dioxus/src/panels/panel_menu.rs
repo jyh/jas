@@ -225,10 +225,12 @@ pub fn action_and_params(
 
 /// Run a panel menu command the generic way: `close_panel` closes the panel at
 /// `addr`, and any other command runs the entry's YAML action with its declared
-/// params, in that panel's scope ([`panel_menu_ctx`]).
+/// params, in that panel's scope ([`panel_menu_ctx`]). A param that is text is
+/// an expression, evaluated there too; a bare name that stands for nothing is
+/// itself (`mode: create`).
 ///
 /// This is the whole dispatch for a panel with no bespoke menu commands
-/// (Brushes, Gradient, Concepts). Until 2026-09-26 Gradient and Concepts had an
+/// (Brushes, Layers, Gradient, Concepts). Until 2026-09-26 Gradient and Concepts had an
 /// empty arm in `panel_dispatch`, so every item in their menus did nothing in
 /// this app, including Close and the Concepts "Place Instance".
 pub fn dispatch_yaml_menu(
@@ -246,8 +248,9 @@ pub fn dispatch_yaml_menu(
     }
     let (action, params) = action_and_params(content_id, cmd)
         .unwrap_or_else(|| (cmd.to_string(), serde_json::Map::new()));
-    let scope = panel_menu_ctx(content_id, state)
-        .get("panel").cloned().unwrap_or(serde_json::Value::Null);
+    let ctx = panel_menu_ctx(content_id, state);
+    let params = crate::interpreter::renderer::resolve_dispatch_params(&params, &ctx);
+    let scope = ctx.get("panel").cloned().unwrap_or(serde_json::Value::Null);
     let outer = state.menu_panel.replace(content_id.to_string());
     let deferred = crate::interpreter::renderer::dispatch_action_in(&action, &params, Some(&scope), state);
     state.menu_panel = outer;
@@ -513,6 +516,10 @@ pub fn panel_menu_ctx(
     ctx.insert("preferences".into(), preferences);
     ctx.insert("state".into(), J::Object(state));
     ctx.insert("active_document".into(), active_document);
+    // What the browser lends (`runtime_contexts.yaml`).
+    ctx.insert("host".into(), serde_json::json!({
+        "picks_screen_color": crate::workspace::screen_color::can_pick(),
+    }));
     // The data namespace, read from the app's own libraries (the store the
     // library effects write), so an `items_from` source such as
     // `keys(data.brush_libraries)` lists what is there now, a saved library
@@ -562,6 +569,7 @@ pub fn typed_panel_slot_keys() -> Vec<(&'static str, &'static str)> {
         ("character_panel_content", "small_caps"),
         ("character_panel_content", "superscript"),
         ("character_panel_content", "subscript"),
+        ("character_panel_content", "no_break"),
         ("magic_wand_panel_content", "fill_color"),
         ("magic_wand_panel_content", "fill_tolerance"),
         ("magic_wand_panel_content", "stroke_color"),
@@ -619,7 +627,7 @@ fn live_panel_state(
             ("new_masks_inverted", b(st.opacity_panel.new_masks_inverted)),
         ],
         "character_panel_content" => {
-            // The four toggles describe the SELECTION, as the panel body shows
+            // The five toggles describe the SELECTION, as the panel body shows
             // them (`AppState::shown_character_values`); the typed slot is the
             // fallback with no text selected. The slot keeps a stale sibling,
             // because a toggle writes one key, so reading it checked All Caps
@@ -634,6 +642,7 @@ fn live_panel_state(
                 ("small_caps", shown("small_caps", cp.small_caps)),
                 ("superscript", shown("superscript", cp.superscript)),
                 ("subscript", shown("subscript", cp.subscript)),
+                ("no_break", shown("no_break", cp.no_break)),
             ]
         }
         "paragraph_panel_content" => {
@@ -651,7 +660,9 @@ fn live_panel_state(
             } else {
                 b(st.paragraph_panel.hanging_punctuation)
             };
-            vec![("hanging_punctuation", shown)]
+            // The row itself can be pressed for area text alone (TEXT_PANELS.md).
+            let area = live.get("area_text_selected").cloned().unwrap_or(b(false));
+            vec![("hanging_punctuation", shown), ("area_text_selected", area)]
         }
         "align_panel_content" => vec![
             ("use_preview_bounds", b(st.align_panel.use_preview_bounds)),

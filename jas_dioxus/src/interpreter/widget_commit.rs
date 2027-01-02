@@ -255,8 +255,9 @@ pub fn option_item(
 /// computed options (an expression), which have no declared rows.
 ///
 /// One row per offered item, in order: `{"kind": "option", "value": v,
-/// "label": s}` (plus `"glyph"` when declared) or `{"kind": "separator"}`. An
-/// item [`option_item`] cannot write is not offered. Pinned by
+/// "label": s}` (plus `"glyph"` when declared, and `"disabled": true` for one
+/// that is shown grey) or `{"kind": "separator"}`. An item [`option_item`]
+/// cannot write is not offered. Pinned by
 /// `test_fixtures/algorithms/option_rows.json`.
 pub fn option_rows(options: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
     use serde_json::{json, Value};
@@ -271,11 +272,31 @@ pub fn option_rows(options: &serde_json::Value) -> Option<Vec<serde_json::Value>
                 if let Some(g) = glyph {
                     row["glyph"] = Value::String(g.to_string());
                 }
+                if item.get("disabled") == Some(&Value::Bool(true)) {
+                    row["disabled"] = Value::Bool(true);
+                }
                 rows.push(row);
             }
         }
     }
     Some(rows)
+}
+
+/// The text a field shows for `text`: in parentheses while `bind.automatic`
+/// counts as true (WIDGET_EVENTS.md, *An automatic value*). A blank stays blank.
+pub fn automatic_text(widget: &serde_json::Value, text: String, ctx: &serde_json::Value) -> String {
+    let automatic = widget.get("bind").and_then(|b| b.get("automatic")).and_then(serde_json::Value::as_str);
+    match automatic {
+        Some(e) if !text.is_empty() && crate::interpreter::expr::eval(e, ctx).to_bool() => format!("({text})"),
+        _ => text,
+    }
+}
+
+/// The text such a field commits for what is in it: without one pair of
+/// parentheses around it. On every other widget the text itself.
+pub fn without_automatic<'a>(widget: &serde_json::Value, text: &'a str) -> &'a str {
+    if widget.get("bind").and_then(|b| b.get("automatic")).is_none_or(serde_json::Value::is_null) { return text; }
+    text.trim().strip_prefix('(').and_then(|t| t.strip_suffix(')')).unwrap_or(text)
 }
 
 /// The text a person committed, parsed by the widget's kind. `None` is a
@@ -292,6 +313,7 @@ pub fn parse_commit_with_ctx(
     ctx: Option<&serde_json::Value>,
 ) -> Option<serde_json::Value> {
     use serde_json::{json, Value};
+    let text = without_automatic(widget, text);
     let (lo, hi) = (resolved_bound(widget, "min", ctx), resolved_bound(widget, "max", ctx));
     match widget.get("type").and_then(Value::as_str).unwrap_or("") {
         "number_input" => number_input_commit(text, lo, hi).map(|v| json!(v)),
@@ -328,10 +350,11 @@ pub fn parse_commit_with_ctx(
             }
         }
         "reference_point_widget" => REFERENCE_POINT_ANCHORS.contains(&text).then(|| Value::String(text.to_string())),
-        // A divider is not a row a commit can match (SCHEMA.md, `options`).
+        // A divider is not a row a commit can match, and a disabled option takes
+        // none (SCHEMA.md, `options`).
         "select" | "icon_select" | "icon_button_group" => match widget.get("options").and_then(option_rows) {
             Some(rows) => rows.into_iter().find_map(|r| {
-                (r["kind"] == "option" && option_text(&r["value"]).as_deref() == Some(text))
+                (r["kind"] == "option" && r["disabled"] != true && option_text(&r["value"]).as_deref() == Some(text))
                     .then(|| r["value"].clone())
             }),
             // Computed options: the shell offered what the expression produced.
@@ -458,6 +481,20 @@ mod tests {
             let got = parse_commit_with_ctx(&c["widget"], c["text"].as_str().unwrap(), Some(&c["ctx"]));
             let want = c["expect"].as_f64().unwrap();
             assert_eq!(got.and_then(|v| v.as_f64()), Some(want), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_automatic_value_stands_in_parentheses() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "widget_events/automatic_value.json"));
+        let data: Value = serde_json::from_str(raw).expect("valid automatic_value.json");
+        for c in data["shown"].as_array().expect("shown") {
+            let got = automatic_text(&c["widget"], c["text"].as_str().unwrap().to_string(), &c["ctx"]);
+            assert_eq!(Some(got.as_str()), c["expect"].as_str(), "{}", c["name"]);
+        }
+        for c in data["committed"].as_array().expect("committed") {
+            let got = parse_commit(&c["widget"], c["text"].as_str().unwrap());
+            assert_eq!(got.as_ref(), c.get("expect"), "{}", c["name"]);
         }
     }
 

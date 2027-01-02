@@ -21,6 +21,7 @@ variation_widget:
     base_max:     { type: number, default: 1000 }
     base_step:    { type: number, default: 1 }
     base_unit:    { type: string, default: "" }
+    rotation_off: { type: bool, default: false }   # Rotation is offered but grey
   content:
     type: container
     layout: row
@@ -58,7 +59,7 @@ variation_widget:
           - { label: "Pressure", value: pressure,  status: pending_stylus }
           - { label: "Tilt",     value: tilt,      status: pending_stylus }
           - { label: "Bearing",  value: bearing,   status: pending_stylus }
-          - { label: "Rotation", value: rotation,  status: pending_stylus }
+          - { label: "Rotation", value: rotation,  status: pending_stylus, disabled: "${rotation_off}" }
         style: { width: 90 }
         bind:
           value: "${mode_path}"

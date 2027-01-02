@@ -89,6 +89,15 @@ struct OutlineBox: Equatable {
     }
 }
 
+/// Nearer than this two points are one in every number that jas writes.
+private let hair = 1e-7
+
+/// What reaches farther than this from the origin takes no part in a boolean
+/// operation. It is 350 metres. The operations tell places apart by hundredths
+/// and ten thousandths of a point, whatever the size; for two curves many
+/// millions of points long that is less than their numbers can hold together.
+let outlineReach = 1e6
+
 /// One side of a ring: from `a` to `b`, straight, or by the cubic curve with
 /// the two handles `h`.
 struct OutlineSide {
@@ -182,11 +191,19 @@ struct OutlineSide {
         return h.map { f($0.0) && f($0.1) } ?? true
     }
 
+    /// Whether the side lies where the arithmetic holds (`outlineReach`). What is
+    /// no number does not.
+    var isInReach: Bool {
+        func f(_ p: Pt) -> Bool { abs(p.0) <= outlineReach && abs(p.1) <= outlineReach }
+        guard f(a) && f(b) else { return false }
+        return h.map { f($0.0) && f($0.1) } ?? true
+    }
+
     /// So short that its two ends are one place in every number that jas
     /// writes. A round rect whose radius is half a side has such sides, by the
     /// rounding of its numbers.
     var isHair: Bool {
-        hull.size < 1e-7
+        hull.size < hair
     }
 
     /// A side without length: all its points are one.
@@ -225,11 +242,13 @@ struct OutlineSide {
         func on(_ p: Pt) -> Pt { (ptDot(d, ptSub(p, a)) / l, 0.0) }
         let line = OutlineSide.curve(on(a), on(h), on(k), on(b))
         let turns = line.turns(0)
-        // One that only stands still for a moment goes on the same way.
+        // One that only stands still for a moment goes on the same way, and one
+        // that stands still at an end, as at a corner of the Pen, turns there
+        // only by the rounding of its numbers: all of it up to the end is a hair.
         if turns.count == 2, abs(line.at(turns[0]).0 - line.at(turns[1]).0) < 1e-6 {
             return []
         }
-        return turns
+        return turns.filter { !line.part(0.0, $0).isHair && !line.part($0, 1.0).isHair }
     }
 
     /// The box of the side itself.
@@ -707,6 +726,9 @@ struct Outline: Equatable {
     }
     var isFinite: Bool {
         sides.allSatisfy(\.isFinite)
+    }
+    var isInReach: Bool {
+        sides.allSatisfy(\.isInReach)
     }
     var isStraight: Bool {
         sides.allSatisfy(\.isStraight)

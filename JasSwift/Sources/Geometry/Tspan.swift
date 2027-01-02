@@ -47,6 +47,12 @@ public struct Tspan: Equatable {
     public internal(set) var jasFractionalWidths: Bool?
     public internal(set) var jasKerningMode: String?
     public internal(set) var jasNoBreak: Bool?
+    /// `super`, `sub` or `none`: where the piece stands and at what size, whatever
+    /// the text's `baselineShift` says (TEXT.md).
+    public internal(set) var jasScript: String?
+    /// The piece's own scales in percent, in the place of the text's.
+    public internal(set) var horizontalScale: Double?
+    public internal(set) var verticalScale: Double?
     /// Marks a tspan as a paragraph wrapper when set to `"paragraph"`.
     /// Wrapper tspans implicitly group subsequent content tspans (until
     /// the next wrapper) into one paragraph for the Paragraph panel.
@@ -125,6 +131,7 @@ public struct Tspan: Equatable {
                 fontWeight: String? = nil,
                 jasAaMode: String? = nil, jasFractionalWidths: Bool? = nil,
                 jasKerningMode: String? = nil, jasNoBreak: Bool? = nil,
+                jasScript: String? = nil, horizontalScale: Double? = nil, verticalScale: Double? = nil,
                 jasRole: String? = nil,
                 jasLeftIndent: Double? = nil, jasRightIndent: Double? = nil,
                 jasHyphenate: Bool? = nil, jasHangingPunctuation: Bool? = nil,
@@ -163,6 +170,7 @@ public struct Tspan: Equatable {
         self.fontWeight = fontWeight
         self.jasAaMode = jasAaMode; self.jasFractionalWidths = jasFractionalWidths
         self.jasKerningMode = jasKerningMode; self.jasNoBreak = jasNoBreak
+        self.jasScript = jasScript; self.horizontalScale = horizontalScale; self.verticalScale = verticalScale
         self.jasRole = jasRole
         self.jasLeftIndent = jasLeftIndent
         self.jasRightIndent = jasRightIndent
@@ -233,6 +241,7 @@ public struct Tspan: Equatable {
             && fontStyle == nil && fontVariant == nil && fontWeight == nil
             && jasAaMode == nil && jasFractionalWidths == nil
             && jasKerningMode == nil && jasNoBreak == nil
+            && jasScript == nil && horizontalScale == nil && verticalScale == nil
             && jasRole == nil
             && jasLeftIndent == nil && jasRightIndent == nil
             && jasHyphenate == nil && jasHangingPunctuation == nil

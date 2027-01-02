@@ -2825,7 +2825,7 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
     case .text(let t):
         func moved(_ shift: String, _ rest: [String]) -> Bool { !["", "super", "sub"].contains(shift) || rest.contains { !$0.isEmpty } }
         if moved(t.baselineShift, [t.rotate, t.horizontalScale, t.verticalScale])
-            || t.tspans.contains(where: { $0.baselineShift != nil || $0.rotate != nil || $0.transform != nil || $0.dx != nil || $0.jasListStyle != nil }) {
+            || t.tspans.contains(where: { $0.baselineShift != nil || $0.rotate != nil || $0.transform != nil || $0.dx != nil || $0.jasListStyle != nil || standsAlone($0) }) {
             return nil
         }
         // A letter may lean or swing out of its line, by less than two ems.
@@ -2865,7 +2865,7 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
             return nil
         } else {
             let em = tp.tspans.compactMap(\.fontSize).reduce(tp.fontSize, max)
-            let spacing = max(letterSpacingPx(tp.letterSpacing, tp.kerning, fontSize: tp.fontSize), 0.0)
+            let spacing = pathSpacings(tp).reduce(0, max)
             let textStrokeReach = tp.tspans.reduce(strokeReach(tp.stroke, 0)) { max($0, strokeReach($1.effectiveStroke(tp.stroke), 0)) }
             inner = round(pathBounds(tp.d), 2 * em + spacing + textStrokeReach)
         }
@@ -3680,7 +3680,7 @@ public func pathHandlePositions(_ d: [PathCommand], anchorIdx: Int)
 }
 
 /// Rotate the opposite handle to be collinear, preserving its distance from the anchor.
-private func reflectHandleKeepDistance(ax: Double, ay: Double,
+func reflectHandleKeepDistance(ax: Double, ay: Double,
                                        nhx: Double, nhy: Double,
                                        oppHx: Double, oppHy: Double) -> (Double, Double) {
     let dnx = nhx - ax, dny = nhy - ay
@@ -4918,6 +4918,9 @@ public struct Layer: Equatable {
     /// Group has no such field. Every codec reads through
     /// ``normalizeLayerColor(_:)``.
     public internal(set) var color: String?
+    /// Whether the layer, with all it holds, is meant for paper (DOCUMENT.md,
+    /// `print`). Layer Options writes it and the PDF writer heeds it.
+    public internal(set) var prints: Bool
 
     /// Convenience accessor that returns the empty string when the
     /// layer is unnamed. Most callers should use `name ?? ""` directly,
@@ -4933,7 +4936,8 @@ public struct Layer: Equatable {
                 knockoutGroup: Bool = false,
                 mask: Mask? = nil,
                 id: String? = nil,
-                color: String? = nil) {
+                color: String? = nil,
+                prints: Bool = true) {
         self.name = Layer.normalizedName(name)
         self.id = id
         self.children = children
@@ -4945,6 +4949,7 @@ public struct Layer: Equatable {
         self.knockoutGroup = knockoutGroup
         self.mask = mask
         self.color = color
+        self.prints = prints
     }
 
     public var bounds: BBox {
@@ -5089,6 +5094,11 @@ extension Layer {
     /// Clone-then-mutate the layer's own colour (STATUS-jas row 53(b)).
     public func withColor(_ color: String?) -> Layer {
         var v = self; v.color = color; return v
+    }
+
+    /// Clone-then-mutate whether the layer is meant for paper.
+    public func withPrints(_ prints: Bool) -> Layer {
+        var v = self; v.prints = prints; return v
     }
 }
 

@@ -489,6 +489,13 @@ impl StateStore {
         self.state.extend(values);
     }
 
+    /// [`Self::adopt`] for a panel's fields. Nothing for a panel with no scope.
+    pub fn adopt_panel(&mut self, panel_id: &str, values: impl IntoIterator<Item = (String, serde_json::Value)>) {
+        if let Some(scope) = self.panels.get_mut(&panel_content_id(panel_id)) {
+            scope.extend(values);
+        }
+    }
+
     pub fn get_all(&self) -> &HashMap<String, serde_json::Value> {
         &self.state
     }

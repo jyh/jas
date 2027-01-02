@@ -6,24 +6,84 @@
 import SwiftUI
 import AppKit
 
-private struct PickerEntry: Identifiable {
+struct PickerEntry: Identifiable {
     let id: Int
     let val: String
     let displayLabel: String
     /// A divider between groups (SCHEMA.md `options`): drawn as a rule,
     /// never a pickable value.
     var isDivider: Bool = false
+    /// Shown grey; the commit parse takes it no more than a divider.
+    var disabled: Bool = false
+}
+
+/// A menu with a choice that is shown grey and cannot be picked. SwiftUI's
+/// `Picker` has no such choice on the Mac (`selectionDisabled` is for the rows
+/// of a list), so AppKit's own button draws it.
+struct PopUpWithGreyChoices: NSViewRepresentable {
+    let entries: [PickerEntry]
+    let current: String
+    let small: Bool
+    let pick: (String) -> Void
+
+    func makeCoordinator() -> Target { Target() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.target = context.coordinator
+        button.action = #selector(Target.picked(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.owner = self
+        fill(button)
+        button.isEnabled = context.environment.isEnabled
+    }
+
+    /// The choices, the grey ones not to be picked, and the current one shown.
+    func fill(_ button: NSPopUpButton) {
+        button.controlSize = small ? .small : .regular
+        button.font = .systemFont(ofSize: NSFont.systemFontSize(for: button.controlSize))
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for e in entries {
+            if e.isDivider { menu.addItem(.separator()); continue }
+            let item = NSMenuItem(title: e.displayLabel, action: nil, keyEquivalent: "")
+            item.representedObject = e.val
+            item.isEnabled = !e.disabled
+            menu.addItem(item)
+        }
+        button.autoenablesItems = false
+        button.menu = menu
+        show(button)
+    }
+
+    private func show(_ button: NSPopUpButton) {
+        button.select(button.itemArray.first { $0.representedObject as? String == current })
+    }
+
+    final class Target: NSObject {
+        var owner: PopUpWithGreyChoices?
+        /// The button shows the stored choice; a pick that is taken is stored
+        /// and drawn again from there.
+        @objc func picked(_ button: NSPopUpButton) {
+            guard let owner, let val = button.selectedItem?.representedObject as? String else { return }
+            owner.show(button)
+            owner.pick(val)
+        }
+    }
 }
 
 /// A literal `options` list as picker entries, read by
 /// `WidgetEvent.optionRows` (a bare item is an option, a bare `separator` is
 /// a divider). `val` is the text the commit parse matches.
-private func pickerEntries(_ options: Any?) -> [PickerEntry] {
+func pickerEntries(_ options: Any?) -> [PickerEntry] {
     (WidgetEvent.optionRows(options) ?? []).enumerated().map { i, row in
         row.isDivider
             ? PickerEntry(id: i, val: "", displayLabel: "", isDivider: true)
             : PickerEntry(id: i, val: row.value.map { WidgetEvent.optionText($0) } ?? "",
-                          displayLabel: row.label)
+                          displayLabel: row.label, disabled: row.disabled)
     }
 }
 
@@ -1692,7 +1752,7 @@ struct YamlElementView: View {
         // through cmyk()/hsb()/rgb() — losing precision and visibly
         // shifting the color. Buffering commits only on actual
         // user input (Enter / blur after typing).
-        BufferedTextField(
+        withPanelLook(BufferedTextField(
             placeholder: "",
             // Same number → string rule the expression language uses (and so
             // the same string jas_dioxus's `value: "{value}"` renders from an
@@ -1707,8 +1767,7 @@ struct YamlElementView: View {
                 // param editor) has only its behavior.
                 widgetEvents?.commit(element, text: newVal)
             }
-        )
-            .modifier(PanelFieldLook())
+        ))
             .frame(maxWidth: fillsParent || plannedWidth != nil ? .infinity
                    : inDialog ? styleDimension((element["style"] as? [String: Any])?["width"], context) ?? 60 : 45)
             .disabled(evalBindDisabled())
@@ -1799,7 +1858,8 @@ struct YamlElementView: View {
             default: return nil
             }
         }()
-        let displayValue = Length.format(ptValue, unit: unit, precision: precision)
+        let displayValue = WidgetEvent.automaticText(
+            element, Length.format(ptValue, unit: unit, precision: precision), context: context)
 
         // Identity-coupled key forces remount when the bound pt value
         // changes (clamp-on-commit, external writes), pulling the
@@ -1816,13 +1876,12 @@ struct YamlElementView: View {
         // A blank entry clears a nullable field and is refused otherwise;
         // a refused entry writes nothing, and the remount on the next
         // write redisplays the prior value.
-        BufferedTextField(
+        withPanelLook(BufferedTextField(
             placeholder: placeholder,
             externalValue: displayValue,
             commit: { newVal in widgetEvents?.commit(element, text: newVal) }
         )
-            .id(stableId)
-            .modifier(PanelFieldLook())
+            .id(stableId))
             .disabled(evalBindDisabled())
             // Text follows the window color scheme (see renderNumberInput):
             // legible on the light field under a light theme and the dark field
@@ -3150,19 +3209,7 @@ struct YamlElementView: View {
         // dialog's enum dropdowns rely on this), but never more than its
         // place gives it (row 646, the web's rows 66 (3) and 193).
         let fillsParent = (element["style"] as? [String: Any])?["width"] as? String == "100%"
-        let picker = Picker("", selection: Binding<String>(
-            get: { currentValue },
-            set: { newVal in widgetEvents?.commit(element, text: newVal) }
-        )) {
-            ForEach(entries) { e in
-                if e.isDivider {
-                    Divider()
-                } else {
-                    SwiftUI.Text(e.displayLabel).tag(e.val)
-                }
-            }
-        }
-        .labelsHidden()
+        let picker = selectButton(entries, currentValue)
         // Row 656: a panel's menu is the small one, 20 points high with words of
         // 11. That is the height the shared plan gives a menu, and the size of
         // the web's and Windows' words; the regular one is 24 and 13, and cut
@@ -3172,6 +3219,30 @@ struct YamlElementView: View {
             picker.frame(maxWidth: .infinity).padding(.trailing, columnGap)
         } else {
             NaturalWidthInItsPlace { picker }
+        }
+    }
+
+    /// The button of a `select`: AppKit's own where a choice is grey.
+    @ViewBuilder
+    private func selectButton(_ entries: [PickerEntry], _ currentValue: String) -> some View {
+        if entries.contains(where: { $0.disabled }) {
+            PopUpWithGreyChoices(entries: entries, current: currentValue, small: panelId != nil) {
+                widgetEvents?.commit(element, text: $0)
+            }
+        } else {
+            Picker("", selection: Binding<String>(
+                get: { currentValue },
+                set: { newVal in widgetEvents?.commit(element, text: newVal) }
+            )) {
+                ForEach(entries) { e in
+                    if e.isDivider {
+                        Divider()
+                    } else {
+                        SwiftUI.Text(e.displayLabel).tag(e.val)
+                    }
+                }
+            }
+            .labelsHidden()
         }
     }
 
@@ -3349,6 +3420,57 @@ struct YamlElementView: View {
 
     // MARK: - Combo Box
 
+    /// The menu of a field's proposals (WIDGET_EVENTS.md): a pick is committed
+    /// as if its value were typed.
+    @ViewBuilder
+    private func optionMenu(_ entries: [PickerEntry], color: SwiftUI.Color) -> some View {
+        if !entries.isEmpty {
+            Menu {
+                ForEach(entries) { e in
+                    if e.isDivider {
+                        Divider()
+                    } else {
+                        Button(e.displayLabel) {
+                            widgetEvents?.commit(element, text: e.val)
+                        }
+                    }
+                }
+            } label: {
+                SwiftUI.Text("\u{2304}").foregroundColor(color).opacity(0.6)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            // Row 357: a Tab stop titled only by its glyph. It takes the
+            // field's name, so no string is invented.
+            .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
+        }
+    }
+
+    /// A number or length field as it looks in a panel. With `options` its menu of
+    /// proposals stands beside it in the same border, both as one accessibility
+    /// element, like the combo box.
+    @ViewBuilder
+    private func withPanelLook<Field: View>(_ field: Field) -> some View {
+        let entries = pickerEntries(element["options"])
+        if entries.isEmpty {
+            field.modifier(PanelFieldLook())
+        } else {
+            HStack(spacing: 0) {
+                field
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .padding(.leading, 3)
+                    .padding(.vertical, 3)
+                    .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
+                optionMenu(entries, color: theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary)
+            }
+                .overlay(RoundedRectangle(cornerRadius: 3)
+                    .stroke(SwiftUI.Color(white: 0.33), lineWidth: 1))
+                .accessibilityElement(children: .contain)
+        }
+    }
+
     @ViewBuilder
     private func renderComboBox() -> some View {
         let bind = element["bind"] as? [String: Any]
@@ -3368,14 +3490,13 @@ struct YamlElementView: View {
             return ""
         }()
 
-        // A combo is free entry plus presets, as the Rust web combo is an
-        // `<input>` with a `<datalist>`: a text field the person can type ANY
-        // value into, beside a menu of the declared options. Both commit
+        // A combo is free entry plus presets, as on the web: a text field the
+        // person can type ANY value into, beside a menu of the declared options. Both commit
         // through the one door (WIDGET_EVENTS.md: a number by the number
         // grammar, clamped to the declared bounds, else the text; the bind
         // write first, then every `commit` / `change` behavior). The field
         // shows the RAW value ("100") and the menu lists the option LABELS
-        // ("100%"), as the reference's input and datalist do. The field
+        // ("100%"). The field
         // commits on Enter or focus loss and only when the text changed, the
         // HTML `change` event's rule (BufferedTextField). Until 2026-11-09 this
         // was a menu alone, so a value that is not an option (or any value of
@@ -3392,7 +3513,7 @@ struct YamlElementView: View {
         let combo = HStack(spacing: 0) {
             BufferedTextField(
                 placeholder: "",
-                externalValue: currentValue,
+                externalValue: WidgetEvent.automaticText(element, currentValue, context: context),
                 commit: { typed in widgetEvents?.commit(element, text: typed) }
             )
                 .textFieldStyle(.plain)
@@ -3405,29 +3526,7 @@ struct YamlElementView: View {
                 // name the web's `render_combo_box` puts on its input; the
                 // identifier stays on the container alone.
                 .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
-            if !entries.isEmpty {
-                Menu {
-                    ForEach(entries) { e in
-                        if e.isDivider {
-                            Divider()
-                        } else {
-                            Button(e.displayLabel) {
-                                widgetEvents?.commit(element, text: e.val)
-                            }
-                        }
-                    }
-                } label: {
-                    SwiftUI.Text("\u{2304}").foregroundColor(textColor).opacity(0.6)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                // Row 357: a Tab stop titled only by its glyph. It takes the
-                // combo's name, the field's: the web's presets are part of
-                // its named input (a datalist), so the one spec name covers
-                // both and no string is invented.
-                .modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))
-            }
+            optionMenu(entries, color: textColor)
         }
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
@@ -4184,6 +4283,10 @@ struct ElementThumbnail: View {
     }
 }
 
+/// Whether a row's lock is drawn: a closed one always, an open one under the
+/// pointer or with the focus (LAYERS.md, A row).
+func lockShows(locked: Bool, hovered: Bool, focused: Bool) -> Bool { locked || hovered || focused }
+
 /// Flat row descriptor used when rendering the tree. Pre-computing this
 /// list lets us apply filters (search, type, isolation) without recursive
 /// SwiftUI views.
@@ -4318,6 +4421,8 @@ struct TreeViewContent: View {
     /// this the field appears, looks editable, and swallows every keystroke
     /// because focus is still on the tree.
     @FocusState private var renameFieldFocused: Bool
+    /// The row whose lock has the keyboard's focus.
+    @FocusState private var focusedLock: ElementPath?
     @State private var editingName: String = ""
     /// The row under a drag of rows of this tree, and where they would land.
     @State private var dropMark: LayersPanel.DropMark? = nil
@@ -4624,6 +4729,23 @@ struct TreeViewContent: View {
         }
     }
 
+    /// The square: this element alone; with Cmd or Ctrl it comes in or goes
+    /// out; with Shift the rows shown from the one last selected to this one.
+    private func handleSquareTap(path: ElementPath) {
+        let keys = modifierFlags
+        let had = model.document.selection
+        let now: Selection
+        if keys.contains(.shift) {
+            now = layersSquareRange(applyFilters(flatten(model.document)).map(\.path),
+                                    selected: had.map(\.path), clicked: path).map { ElementSelection.all($0) }
+        } else if keys.contains(.command) || keys.contains(.control) {
+            now = had.contains { $0.path == path } ? had.filter { $0.path != path } : had + [.all(path)]
+        } else {
+            now = [.all(path)]
+        }
+        Controller(model: model).setSelection(now)
+    }
+
     private func handleEyeTap(path: ElementPath) {
         LayersPanel.eyeClick(path: path, option: modifierFlags.contains(.option), model: model)
     }
@@ -4650,9 +4772,8 @@ struct TreeViewContent: View {
         let vis = elem.visibility
         let locked = elem.isLocked
         HStack(spacing: 2) {
-            if row.depth > 0 {
-                Spacer().frame(width: CGFloat(row.depth * 16))
-            }
+            // The eye and the lock stand before the indent, so that both are
+            // straight columns whatever the depth (LAYERS.md, A row).
             // Row 353: the eye, lock and twirl take keyboard focus and Space
             // (`buttonKeyPress`), and stay Texts with a tap gesture. A
             // SwiftUI Button takes the mouse-down, so a row drag that starts
@@ -4678,12 +4799,20 @@ struct TreeViewContent: View {
                 .treeRowButton(btn[0]) { handleEyeTap(path: path) }
                 .buttonKeyPress { handleEyeTap(path: path) }
                 .fifoTarget("layers_eye_" + path.map(String.init).joined(separator: "_"))
-            // Lock
+            // Lock. The open one of an unlocked row is blank until the pointer
+            // is over the row or the lock has the focus; its place takes the
+            // press all the same.
             SwiftUI.Text(locked ? "\u{1F512}" : "\u{1F513}")
+                .opacity(lockShows(locked: locked, hovered: hoveredRow == path, focused: focusedLock == path) ? 1 : 0)
                 .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
                 .onTapGesture { toggleLock() }
                 .treeRowButton(btn[1]) { toggleLock() }
                 .buttonKeyPress { toggleLock() }
+                .focused($focusedLock, equals: path)
+            if row.depth > 0 {
+                Spacer().frame(width: CGFloat(row.depth * 16))
+            }
             // Twirl or gap
             if row.isContainer {
                 let isColl = collapsed.contains(path)
@@ -4779,16 +4908,7 @@ struct TreeViewContent: View {
                 .accessibilityElement(children: .ignore)
                 .modifier(YamlElementView.YamlAxLabelModifier(label: ax.square))
                 .onTapGesture {
-                    // Selection-only row-select: non-undoable (OP_LOG.md §7/§8).
-                    // Copy-with-selection so the row click carries the FULL
-                    // document forward (symbols / documentSetup /
-                    // printPreferences included) rather than defaulting away
-                    // the fields the designated initializer does not name — the
-                    // class of drop the `.selection` intent teeth catch.
-                    model.setDocumentUnbracketed(
-                        model.document.replacing(
-                            selection: [ElementSelection.all(path)]),
-                        intent: .selection)
+                    handleSquareTap(path: path)
                 }
         }
         .frame(height: 24)
@@ -4850,7 +4970,7 @@ struct TreeViewContent: View {
                 if mark.over == row.path { Rectangle().strokeBorder(SwiftUI.Color.blue, lineWidth: 2) }
             } else if lineAt == row.path {
                 Rectangle().fill(SwiftUI.Color.blue).frame(height: 2)
-                    .padding(.leading, CGFloat(4 + mark.landing.parent.count * 16 - isolationDepth * 16))
+                    .padding(.leading, CGFloat(40 + mark.landing.parent.count * 16 - isolationDepth * 16))
                     .frame(maxHeight: .infinity, alignment: mark.landing.zone == .before ? .top : .bottom)
             }
         }

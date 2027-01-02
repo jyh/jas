@@ -25,6 +25,9 @@ struct TextLine: Equatable {
     /// Row 754: the stroke of whoever declares `text-decoration` (the tspan's
     /// effective stroke when `t.textDecoration != nil`, else the element's stroke).
     let stroke: Stroke?
+    /// The range's share of the scales: the line is drawn in a frame of the angle and
+    /// then this scale about its beginning, `(x1 - x0) / h` long.
+    var h = 1.0, v = 1.0
 }
 
 /// The lines of one laid-out line of `v`, its letters drawn at `size` and turned by
@@ -43,20 +46,21 @@ func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double,
         owner += Array(repeating: i, count: rangeEdges[i + 1] - rangeEdges[i])
     }
     let glyphs = layout.glyphs[line.glyphStart..<line.glyphEnd].filter { $0.idx < line.end && !$0.isTrailingSpace && $0.idx < owner.count }
+    let lineDown = parseBaselineShift(v.baselineShift, fontSize: v.fontSize).1
     var out: [TextLine] = []
     for kind in 0..<2 {
         var open: Int? = nil
         for g in glyphs {
-            let t = v.tspans[owner[g.idx]], own = t.fontSize ?? size
+            let t = v.tspans[owner[g.idx]], own = pieceSize(t, text: v.fontSize, drawn: size), scale = pieceScale(v, t)
             let worn = linesWorn(v.textDecoration, t, own).first { ($0.below < 0) == (kind == 1) }
             guard let worn else { open = nil; continue }
             let decoFill: Fill? = t.textDecoration != nil ? t.effectiveFill(v.fill) : v.fill
             let decoStroke: Stroke? = t.textDecoration != nil ? t.effectiveStroke(v.stroke) : v.stroke
-            let piece = TextLine(x0: g.x, x1: g.right, baseline: line.baselineY - (t.baselineShift ?? 0), below: worn.below, thick: worn.thick,
-                                 angle: t.rotate.map { $0 * (Double.pi / 180) } ?? turn, fill: decoFill, stroke: decoStroke)
+            let piece = TextLine(x0: g.x, x1: g.right, baseline: line.baselineY + pieceDown(t, text: v.fontSize, lineDown: lineDown), below: worn.below, thick: worn.thick,
+                                 angle: t.rotate.map { $0 * (Double.pi / 180) } ?? turn, fill: decoFill, stroke: decoStroke, h: scale.h, v: scale.v)
             let continuesTurned = begins != nil && g.idx < begins!.count && !begins![g.idx]
             if let i = open,
-               out[i].angle == piece.angle,
+               out[i].angle == piece.angle, out[i].h == piece.h, out[i].v == piece.v,
                (piece.angle == 0 || continuesTurned),
                out[i].baseline == piece.baseline, out[i].below == piece.below, out[i].fill == piece.fill, out[i].stroke == piece.stroke {
                 out[i].x1 = max(out[i].x1, piece.x1)

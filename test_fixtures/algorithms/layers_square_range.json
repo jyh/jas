@@ -1,0 +1,13 @@
+{
+  "_doc": "Shift and a click on a square of the Layers panel (LAYERS.md, Clicks on a row). `rows` are the rows as they are shown, `selected` the selection of elements in its order, `picks` what is selected then: the range, with the row it began at last. What stands in another of the picks goes when the selection is written.",
+  "cases": [
+    {"name": "down_the_panel", "rows": [[1], [1, 1], [1, 0], [0]], "selected": [[1, 1]], "clicked": [0], "picks": [[0], [1, 0], [1, 1]]},
+    {"name": "up_the_panel", "rows": [[1], [1, 1], [1, 0], [0]], "selected": [[0]], "clicked": [1, 1], "picks": [[1, 1], [1, 0], [0]]},
+    {"name": "from_the_one_selected_last", "rows": [[0, 3], [0, 2], [0, 1], [0, 0]], "selected": [[0, 0], [0, 2]], "clicked": [0, 3], "picks": [[0, 3], [0, 2]]},
+    {"name": "the_next_one_begins_at_the_same_row", "rows": [[0, 3], [0, 2], [0, 1], [0, 0]], "selected": [[0, 0], [0, 1], [0, 2]], "clicked": [0, 3], "picks": [[0, 3], [0, 2]]},
+    {"name": "the_last_one_has_no_row", "rows": [[0, 3], [0, 2], [0, 1]], "selected": [[0, 1], [5, 0]], "clicked": [0, 3], "picks": [[0, 3], [0, 2], [0, 1]]},
+    {"name": "none_of_them_has_a_row", "rows": [[0, 3], [0, 2]], "selected": [[5, 0]], "clicked": [0, 2], "picks": [[0, 2]]},
+    {"name": "nothing_was_selected", "rows": [[0, 3], [0, 2]], "selected": [], "clicked": [0, 2], "picks": [[0, 2]]},
+    {"name": "the_row_it_begins_at", "rows": [[0, 3], [0, 2]], "selected": [[0, 2]], "clicked": [0, 2], "picks": [[0, 2]]}
+  ]
+}

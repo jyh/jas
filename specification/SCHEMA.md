@@ -219,7 +219,7 @@ In all but the last two, something that is no list gives null; so does an `f` th
 | Function | Elsewhere |
 |---|---|
 | `hit_test(x, y)`, `hit_test(x, y, root)`, `hit_test_deep(x, y)`, `hit_test_deep(x, y, include_locked)` | null |
-| `is_group(p)`, `selection_contains(p)`, `anchor_buffer_close_hit(name, x, y, r)` | false |
+| `is_group(p)`, `selection_contains(p)`, `anchor_buffer_close_hit(name, x, y, r)`, `anchor_buffer_hit(name, x, y, r)` | false |
 | `selection_empty()` | true |
 | `buffer_length(name)`, `anchor_buffer_length(name)` | 0 |
 
@@ -244,7 +244,7 @@ For the effect `foreach`, which is different, see EFFECTS.md, *Binding, choosing
 | the effects of an action, as they were when it started (EFFECTS.md) | `state`, `panel`, `param` (only if there are any), `active_document`, `preferences`, `data`; `dialog` when a dialog is open |
 | the body of a panel | `state` (a few keys), `panel`, `active_document`, `theme`, `icons` (empty), `data`, the five mask names, and the names of the rows |
 | the effects of a widget | the same with all of `state`; and `event.value`, what was given over |
-| the menu of a panel | `state`, `panel`, `active_document`, `preferences`, `data`, the five mask names |
+| the menu of a panel | `state`, `panel`, `active_document`, `preferences`, `data`, `host`, the five mask names |
 | the menu bar | `state.tab_count`, `active_document` (seven fields, below), `workspace.has_saved_layout`, `panels`, `panes` |
 | the parameters given to a dialog | those of the action or widget that opens it |
 | `init` of a dialog | `state`, `panel`, `param`, `active_document`, `workspace`, `data` |
@@ -257,6 +257,8 @@ What is not named for a place is null there.
 **`state`** is the global state (EFFECTS.md, *The four stores*). `state.fill_color` and `state.stroke_color` follow the selection: if every selected leaf (those inside a selected group too) has the same colour it is that colour, null for no paint; if they differ, the plain value of `state.yaml`; with nothing selected, the paint the next new element gets. In the body of a panel `state` has only `fill_color`, `stroke_color` and `fill_on_top`, in the Stroke panel only `stroke_width`, `stroke_color`, `stroke_dashed`, `stroke_link_arrowhead_scale` and `stroke_profile_flipped`; a panel that shows more keeps it in its own state.
 
 **`panel`** is the state of the panel in question: the one whose body or menu it is, or for an action the one it was pressed in. In an action the keys `layers_panel_selection`, `collapsed_paths`, `renaming_element`, `isolation_stack`, `solo_path` and `solo_saved` (Layers), `selected_symbol` (Symbols) and `selected_concept` (Concepts) are there whichever panel it came from, and if it came from none, only they. So `toggle_dashed_line`, which reads `panel.dashed`, turns the dashes on and never off when it is called from no panel. In a dialog `panel` has `reference_point` and `artboards_panel_selection`, both of the Artboards panel, and nothing else.
+
+**`host`** says what the system or the browser lends: `host.picks_screen_color`, a picker for the colour of any place on the screen (PANELS.md, *The Color panel*).
 
 **`param`** holds the parameters of the action, the dialog or the template. **`dialog`** holds the fields of the open dialog, those with a `get` worked out afresh, **`tool`** the state of the tools, `tool.pen.mode`.
 
@@ -281,9 +283,10 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `element_selection` | the selected paths, as **paths**, not ids |
 | `selection_has_compound_shape` | whether one of the selected elements is itself a compound shape |
 | `selection_has_brushed_stroke`, `selection_is_single_brushed_stroke` | whether a selected path has a brush (what lies in a selected group does not count); whether exactly one element is selected and has one |
+| `selection_drawn_by_brushes` | whether something selected has a stroke and each such stroke is drawn by its brush: the leaf, at any depth of a group, is a path whose brush is found and has what it needs (STROKES.md, *Brushes*). An element without a stroke does not count |
 | `selection_brush_library`, `selection_brush_slug` | the brush of that single one, split at the first `/`; null otherwise |
 | `selection_orphan_count` | how many instances would lose their master if the selection were deleted (see LIVE.md) |
-| `top_level_layers` | for each layer from the undermost up: `kind` (`Layer`), `name`, `common` with `visibility`, `locked`, `opacity`, `path`, `color` (null for none), and `children`. A child has `kind` (its type label), `name`, `common` with `visibility` and `locked`, and its own `children` |
+| `top_level_layers` | for each layer from the undermost up: `kind` (`Layer`), `name`, `common` with `visibility`, `locked`, `opacity`, `path`, `color` (null for none), `print`, and `children`. A child has `kind` (its type label), `name`, `common` with `visibility` and `locked`, and its own `children`; a child that is a layer has `color` and `print` too |
 | `top_level_layer_paths` | their paths |
 | `next_layer_name` | `Layer N`, N the smallest number from 1 whose name no layer has |
 | `new_layer_insert_index` | one more than the **greatest** top-level index in the row selection; with no layer selected there, the number of layers |
@@ -291,6 +294,8 @@ The names and kinds are in `runtime_contexts.yaml`. This is how they are worked 
 | `layers_panel_selection_in_order` | the same rows in document order: a container before what it holds, a lower element before a higher one. A command that changes the tree row by row walks this backwards |
 | `layers_panel_selection_outermost` | the same in document order, without the rows that stand in another of them. Duplicate acts on these |
 | `layers_panel_selection_count`, `layers_panel_selection_orphan_count` | of the row selection |
+| `hidden_layers` | the layers whose own visibility is `invisible`, as paths, in document order, without those that stand in another of them. Delete Hidden Layers deletes these |
+| `hidden_layers_orphan_count` | how many instances would lose their master with them |
 | `layers_panel_selection_is_container` | exactly one row, and it is a group or a layer |
 | `layers_panel_selection_has_group` | one of the rows is a group |
 | `layers_panel_selection_groupable` | one row or more, none of them a top-level layer, all with the same parent |

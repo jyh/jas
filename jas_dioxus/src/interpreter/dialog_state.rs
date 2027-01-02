@@ -238,6 +238,18 @@ pub fn body_scope(
     body_scope_for(ds, live_state, outer_scope, None)
 }
 
+/// The text of a dialog's title bar (DIALOGS.md, *How it looks and where it
+/// stands*): its `title`, a text with expressions read in `ctx`, the scope of
+/// its body; else its `summary`; else its id.
+pub fn dialog_title(def: &serde_json::Value, id: &str, ctx: &serde_json::Value) -> String {
+    let said = def.get("title").and_then(|t| t.as_str())
+        .map(|t| super::expr::eval_text(t, ctx)).unwrap_or_default();
+    if !said.is_empty() {
+        return said;
+    }
+    def.get("summary").and_then(|s| s.as_str()).unwrap_or(id).to_string()
+}
+
 /// What the expressions of a dialog's `content` read from the scopes around
 /// it: how many reads, and the ones `scope` cannot answer.
 #[cfg(test)]

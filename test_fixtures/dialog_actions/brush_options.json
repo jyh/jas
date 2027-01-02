@@ -651,5 +651,27 @@
     },
     "expected_document": "unchanged",
     "expected_can_undo": false
+  },
+  {
+    "name": "brush_options_create_opens_with_the_first_free_name",
+    "setup_svg": "rect_with_stroke.svg",
+    "note": "DIALOGS.md: a new brush has the name `Brush N`, the first number that no brush of the library has.",
+    "actions": [
+      {
+        "action": "open_brush_options",
+        "params": {
+          "mode": "create",
+          "library": "default_brushes"
+        }
+      }
+    ],
+    "expected_dialog": {
+      "id": "brush_options",
+      "state": {
+        "brush_name": "Brush 1"
+      }
+    },
+    "expected_document": "unchanged",
+    "expected_can_undo": false
   }
 ]

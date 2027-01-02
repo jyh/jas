@@ -2122,7 +2122,7 @@ fn no_look_beside_another_refuses_a_text() {
         ("a range transformed", |t| t.tspans.last_mut().unwrap().transform = Some(Transform { a: 2.0, ..Transform::IDENTITY })),
     ];
     let unread: [(&str, Look); 5] = [
-        ("spacing", |t| t.letter_spacing = "wide".into()), ("kerning", |t| t.kerning = "auto".into()), ("a turn", |t| t.rotate = "tilt".into()),
+        ("spacing", |t| t.letter_spacing = "wide".into()), ("kerning", |t| t.kerning = "tight".into()), ("a turn", |t| t.rotate = "tilt".into()),
         ("a scale", |t| t.horizontal_scale = "wide".into()), ("a raise", |t| t.baseline_shift = "high".into()),
     ];
     let Element::Text(styled) = segmented(vec![tspan("Hello ", None, None), tspan("world", Some("bold"), None)]) else { unreachable!() };
@@ -2289,9 +2289,13 @@ fn tracking_that_does_not_read_stays_legacy() {
     assert_eq!(crate::painter::element_render::text_needs_legacy(&area), !has_real,
                "tracked AREA text takes the plan where a real measurer exists");
     let mut kern_word = flat_text(20.0);
-    kern_word.kerning = "auto".into();
+    kern_word.kerning = "tight".into();
     assert!(crate::painter::element_render::text_needs_legacy(&kern_word),
-            "a kerning mode word is not a number and stays legacy");
+            "an unreadable kerning stays legacy");
+    for word in ["Auto", "Optical", "metrics"] {
+        kern_word.kerning = word.into();
+        assert!(!crate::painter::element_render::text_needs_legacy(&kern_word), "{word} reads, and adds nothing");
+    }
 }
 
 /// ⭐ THE EVALUATED OUTPUT, NOT THE OPERANDS. The union of two overlapping
@@ -4021,7 +4025,7 @@ fn styled_area_text_lowers_only_where_the_runs_path_draws_it() {
     assert_eq!(text_needs_legacy(&styled_area(140.0)), !has_real, "styled area text lowers exactly where a real measurer exists");
     type Set = fn(&mut crate::geometry::element::TextElem);
     let cases: [(&str, Set); 2] = [
-        ("a kerning mode word", |e| e.kerning = "auto".into()),
+        ("a kerning that does not read", |e| e.kerning = "tight".into()),
         ("a baseline shift that does not read", |e| e.baseline_shift = "high".into()),
     ];
     for (name, set) in cases {
@@ -4041,7 +4045,7 @@ fn the_plan_excludes_the_same_cases_on_every_platform() {
     assert!(needs_layout(&styled_area(140.0)) && !runs_plan_excludes(&styled_area(140.0)), "styled area text takes the plan");
     type Set = fn(&mut crate::geometry::element::TextElem);
     let cases: [(&str, Set); 4] = [
-        ("a kerning mode word", |e| e.kerning = "auto".into()),
+        ("a kerning that does not read", |e| e.kerning = "tight".into()),
         ("a baseline shift that does not read", |e| e.baseline_shift = "high".into()),
         ("a scale that does not read", |e| e.horizontal_scale = "wide".into()),
         ("a rotation that does not read", |e| e.rotate = "tilt".into()),

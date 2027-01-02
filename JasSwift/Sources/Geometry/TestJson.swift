@@ -385,6 +385,7 @@ private func extendedElementFields(_ o: JsonObj, _ elem: Element) {
     // A layer's own colour (STATUS-jas row 53(b)), only when it has one,
     // which keeps every shipped golden byte-identical.
     if case .layer(let l) = elem, let c = l.color { o.str("color", c) }
+    if case .layer(let l) = elem, !l.prints { o.bool("print", false) }
     // The paint a live element holds itself, only when set.
     if case .live(let v) = elem {
         let own = v.ownPaint
@@ -573,6 +574,10 @@ private func tspanJson(_ t: Tspan) -> String {
     o.optBool("jas_fractional_widths", t.jasFractionalWidths)
     o.optStr("jas_kerning_mode", t.jasKerningMode)
     o.optBool("jas_no_break", t.jasNoBreak)
+    // Said only when set, as the fill above.
+    if t.jasScript != nil { o.optStr("jas_script", t.jasScript) }
+    if t.horizontalScale != nil { o.optNum("horizontal_scale", t.horizontalScale) }
+    if t.verticalScale != nil { o.optNum("vertical_scale", t.verticalScale) }
     // The paragraph attributes (the paragraph wrapper tspan carries them),
     // null when absent like every key here. `build` sorts the keys.
     o.optStr("jas_role", t.jasRole)
@@ -1257,6 +1262,7 @@ private func applyExtendedElementFields(_ elem: Element, _ d: [String: Any]) -> 
     // A layer's own colour, clone-then-mutate like the flags above.
     if case .layer(var l) = e {
         l.color = normalizeLayerColor(d["color"] as? String)
+        l.prints = jsonBool(d["print"]) ?? true
         e = .layer(l)
     }
     return e
@@ -1403,6 +1409,9 @@ private func parseTspan(_ d: [String: Any]) -> Tspan {
         jasFractionalWidths: jsonBool(d["jas_fractional_widths"]),
         jasKerningMode: d["jas_kerning_mode"] as? String,
         jasNoBreak: jsonBool(d["jas_no_break"]),
+        jasScript: d["jas_script"] as? String,
+        horizontalScale: jsonDouble(d["horizontal_scale"]),
+        verticalScale: jsonDouble(d["vertical_scale"]),
         jasRole: d["jas_role"] as? String,
         jasLeftIndent: jsonDouble(d["jas_left_indent"]),
         jasRightIndent: jsonDouble(d["jas_right_indent"]),
