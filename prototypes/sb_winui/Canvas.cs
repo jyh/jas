@@ -1594,6 +1594,11 @@ internal sealed unsafe class Canvas : IDisposable
     /// with its name as the suggestion. Raised on the UI thread.</summary>
     internal Action<string, SaveThen>? SavePlaceWanted { get; set; }
 
+    /// <summary>`SB_SAVE_PATH`: the file of every Save of a driven run, whatever
+    /// file the document has, so that a run never writes into what it opened.</summary>
+    private static readonly string? DrivenSavePath =
+        Environment.GetEnvironmentVariable("SB_SAVE_PATH") is { } p && !string.IsNullOrWhiteSpace(p) ? p : null;
+
     /// <summary>
     /// Save the document in front: into its own file, which the ENGINE holds
     /// beside the document, so a save never lands in the file of another tab.
@@ -1601,6 +1606,8 @@ internal sealed unsafe class Canvas : IDisposable
     private void SaveFront(bool askPlace, SaveThen then)
     {
         if (_engine == IntPtr.Zero) { return; }
+        if (!_documentOpen) { _report($"SAVE REFUSED no document is open then={then} {Tids()}"); return; }
+        if (DrivenSavePath is { } driven && !askPlace) { ApplySave(driven, then); return; }
         var path = askPlace ? "" : JasCore.TakeString(JasCore.jas_document_path(_engine));
         if (path.Length > 0) { ApplySave(path, then); return; }
         var name = JasCore.TakeString(JasCore.jas_document_name(_engine));
