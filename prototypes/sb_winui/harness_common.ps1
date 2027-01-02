@@ -3496,6 +3496,11 @@ function Compare-SbRenderedTree([string]$Plan, [string]$Uia) {
     $surfaces = @(@($p.chrome) + @($p.containers) | Where-Object {
         $null -ne $_ -and "$($_.id)" -ne '' -and @($_.events | Where-Object { "$_" -ne '' }).Count -gt 0 -and -not (& $underHidden $_.path) })
     $leaves = @($leaves + $surfaces)
+    # A number or length field with `options` has the button of its list beside it
+    # (PaneView.BuildOptionList, id `<field>_list`), seen and enabled as the field is.
+    $lists = @($leaves | Where-Object { @('number_input', 'length_input') -ccontains "$($_.type)" -and @($_.options | Where-Object { $null -ne $_ }).Count -gt 0 } |
+        ForEach-Object { [pscustomobject]@{ id = "$($_.id)_list"; values = $_.values } })
+    $leaves = @($leaves + $lists)
 
     $rendered = @{}
     foreach ($r in @($u.rows)) {

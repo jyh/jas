@@ -8,7 +8,9 @@ script derives that opener list from the spec, so the nightly never types one:
 
   * an OPENER is a menubar item (workspace/menubar.yaml) whose action
     (workspace/actions.yaml) opens the dialog at the TOP LEVEL of its effects,
-    unconditionally. One opener per dialog, the first in menubar order.
+    unconditionally. One opener per dialog, the first in menubar order. An item
+    that the Windows app is known not to show is none
+    (test_fixtures/three_apps/known_gaps.json).
   * every other dialog spec (workspace/dialogs/*.yaml, each file's top-level
     dialog ids) is UNCOVERED, with its reason: an opener under a condition
     (Quit opens Save Changes only when a document is modified), or no menubar
@@ -84,10 +86,17 @@ def effects_of(action):
     return action if isinstance(action, list) else []
 
 
-def derive(menubar, actions, dialog_ids):
+def not_shown(gaps):
+    """The menubar items that the Windows app is known not to show."""
+    return {g["id"] for g in gaps if g.get("app") == "windows" and g.get("kind") == "menu"}
+
+
+def derive(menubar, actions, dialog_ids, absent=()):
     """-> {"covered": [{dialog, opener, action}], "uncovered": [{dialog, why}]}."""
     first, conditional = {}, {}
     for item, act in menubar_items(menubar):
+        if item in absent:
+            continue
         eff = effects_of(actions.get(act))
         for d in top_level_opens(eff):
             first.setdefault(d, (item, act))
@@ -129,7 +138,9 @@ def load(root):
         with open(p, encoding="utf-8") as f:
             specs.append(yaml.safe_load(f))
     ids = dialog_ids_of(specs)
-    return menubar, actions, ids
+    with open(os.path.join(root, "test_fixtures", "three_apps", "known_gaps.json"), encoding="utf-8") as f:
+        gaps = json.load(f)
+    return menubar, actions, ids, not_shown(gaps)
 
 
 def self_test():
@@ -172,6 +183,11 @@ def self_test():
     check("a dialog no menubar item opens is uncovered by name", "no menubar" in unc.get("swatch_options", ""))
     check("nothing is dropped: covered + uncovered is every dialog id",
           sorted(list(cov) + list(unc)) == sorted(ids))
+    gaps = [{"app": "windows", "kind": "menu", "id": "menu_print"}, {"app": "mac", "kind": "menu", "id": "menu_setup"},
+            {"app": "windows", "kind": "panel", "id": "menu_setup"}]
+    less = derive(mb, acts, ids, not_shown(gaps))
+    check("an item that Windows is known not to show opens nothing, one that another app lacks does",
+          [c["dialog"] for c in less["covered"]] == ["setup"] and "print" in [u["dialog"] for u in less["uncovered"]])
     check("covered is in dialog-id order, so the nightly's order is the spec's",
           [c["dialog"] for c in got["covered"]] == sorted(cov))
     check("a dialog id an action opens that no spec defines is uncovered as UNDEFINED, never run",

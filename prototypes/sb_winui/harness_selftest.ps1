@@ -2061,6 +2061,18 @@ Test-Case 'rt: an id the plan does not hold is named, not skipped' {
     $u = New-SbUiaDump @((New-SbUiaRow 'a' $true $false), (New-SbUiaRow 'b' $false $false), (New-SbUiaRow 'zz' $true $false))
     (Compare-SbRenderedTree -Plan $rtPlan -Uia $u).Mismatches -join ';'
 } 'zz extra: plan=ABSENT rendered=present'
+$rtListPlan = Get-SbFixture { [ordered]@{ leaves = @(
+    [ordered]@{ path = @(0); type = 'number_input'; id = 'n'; values = @{ 'bind.disabled' = 'true' }; options = @(@{ kind = 'option'; value = '6' }) },
+    [ordered]@{ path = @(1); type = 'number_input'; id = 'm'; values = @{}; options = $null }
+) } | ConvertTo-Json -Depth 6 }
+Test-Case 'rt: the button of a number field''s list is planned with the field, disabled as it is' {
+    $u = New-SbUiaDump @((New-SbUiaRow 'n' $false $false), (New-SbUiaRow 'n_list' $false $false), (New-SbUiaRow 'm' $true $false))
+    (Compare-SbRenderedTree -Plan $rtListPlan -Uia $u).Verdict
+} 'compared=3 mismatches=0'
+Test-Case 'rt: a list''s button that is missing, and one that no list asked for, are named' {
+    $u = New-SbUiaDump @((New-SbUiaRow 'n' $false $false), (New-SbUiaRow 'm' $true $false), (New-SbUiaRow 'm_list' $true $false))
+    (Compare-SbRenderedTree -Plan $rtListPlan -Uia $u).Mismatches -join ';'
+} 'n_list visible: plan=true rendered=ABSENT;m_list extra: plan=ABSENT rendered=present'
 Test-Case 'rt: a reader that FAILED is a refusal, never a vacuous agreement' {
     $u = [ordered]@{ pid = 1; session = 0; error = 'no top-level UIA element'; count = 0; rows = @() } | ConvertTo-Json
     (Compare-SbRenderedTree -Plan $rtPlan -Uia $u).Verdict
