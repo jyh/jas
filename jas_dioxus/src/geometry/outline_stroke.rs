@@ -286,11 +286,11 @@ fn drawn(elem: &Element, s: &Stroke, d: &[PathCommand], rule: FillRule) -> Vec<I
 /// The stroke as a brush draws it. None for a brush that draws none.
 fn brushed(e: &PathElem, s: &Stroke, brush: &serde_json::Value) -> Option<Vec<Inked>> {
     use crate::algorithms::{art_along_path::art_along_path, bristle_stroke::bristle_stroke,
-                            calligraphic_outline::calligraphic_outline, pattern_along_path::pattern_along_path};
+                            calligraphic_outline::calligraphic_shapes, pattern_along_path::pattern_along_path};
     let pieces = path_pieces(&e.d);
     let ink = Fill { color: s.color, opacity: s.opacity };
     let polygons: Vec<Vec<(f64, f64)>> = if let Some(b) = calligraphic_from_json(brush) {
-        pieces.iter().map(|piece| calligraphic_outline(piece, &b)).collect()
+        pieces.iter().flat_map(|piece| calligraphic_shapes(piece, &b)).collect()
     } else if let Some(b) = art_from_json(brush, s.width) {
         pieces.iter().flat_map(|piece| art_along_path(piece, &b)).collect()
     } else if let Some(b) = pattern_from_json(brush, s.width) {

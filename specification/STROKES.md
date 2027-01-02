@@ -166,7 +166,9 @@ A brush draws each piece of the path for itself, the closing side of a `Z` too; 
 - With the direction θ at a place (that of the curve; where that vanishes, from the segment's start to its end) let φ = angle − (θ + 90°), and
 
   w = √( (size/2 · cos φ)² + (size·roundness/200 · sin φ)² ).
-- The outline is all points at +w along the normal (−sin θ, cos θ), then all at −w backwards. All pieces are filled together, nonzero, with the stroke's opacity.
+- The outline is all points at +w along the normal (−sin θ, cos θ), then all at −w backwards.
+- **The tip itself is laid down at the first and at the last place**, also of a closed piece: the oval round that place, half as wide as `size` along `angle` and half of size·roundness/100 across it, in 32 parts. So a round brush ends round, and a click with the pencil makes a dot.
+- All outlines and tips are filled together, nonzero, with the stroke's opacity.
 
 An `angle` is measured in the page's x to y sense, so a positive one turns clockwise on the screen. At a corner no join is made: the outline goes straight from the last place before it to the first after it.
 

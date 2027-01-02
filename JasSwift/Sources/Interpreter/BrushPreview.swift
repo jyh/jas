@@ -23,7 +23,7 @@ struct BrushPreview: Equatable {
     init?(_ brush: [String: Any]) {
         if let nib = calligraphicFromJson(brush) {
             let held = CalligraphicBrush(angle: nib.angle, roundness: nib.roundness, size: min(max(nib.size, 1), Self.widest))
-            polygons = [calligraphicOutline(Self.demo, held).map { [$0.0, $0.1] }]
+            polygons = calligraphicShapes(Self.demo, held).map { $0.map { [$0.0, $0.1] } }
         } else if let art = artFromJson(brush, Self.artHeight) {
             // A fixed ribbon height, whatever the brush's own scale.
             polygons = artAlongPath(Self.demo, ArtBrush(

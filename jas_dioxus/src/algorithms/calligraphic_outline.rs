@@ -60,6 +60,30 @@ pub fn calligraphic_outline(commands: &[PathCommand], brush: &CalligraphicBrush)
     out
 }
 
+/// The tip itself, laid down at the first and at the last place of the stroke
+/// (STROKES.md, Calligraphic): an oval in 32 parts at each, which goes round
+/// the way the outline does, so that one nonzero fill takes them together.
+pub fn calligraphic_tips(commands: &[PathCommand], brush: &CalligraphicBrush) -> Vec<Vec<(f64, f64)>> {
+    const PARTS: u32 = 32;
+    let samples = sample_stroke_path(commands);
+    let (Some(first), Some(last)) = (samples.first(), samples.last()) else { return Vec::new() };
+    let a = brush.size / 2.0;
+    let b = a * (brush.roundness / 100.0);
+    let (sin, cos) = brush.angle.to_radians().sin_cos();
+    [first, last].map(|s| (0..PARTS).map(|k| {
+        let t = -std::f64::consts::TAU * f64::from(k) / f64::from(PARTS);
+        let (u, v) = (a * t.cos(), b * t.sin());
+        (s.x + u * cos - v * sin, s.y + u * sin + v * cos)
+    }).collect()).into()
+}
+
+/// All that the brush fills for one piece of a path, in one nonzero fill.
+pub fn calligraphic_shapes(commands: &[PathCommand], brush: &CalligraphicBrush) -> Vec<Vec<(f64, f64)>> {
+    let mut shapes = vec![calligraphic_outline(commands, brush)];
+    shapes.extend(calligraphic_tips(commands, brush));
+    shapes
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Sample {
     x: f64,
@@ -222,6 +246,32 @@ mod tests {
 
     fn move_to(x: f64, y: f64) -> PathCommand { PathCommand::MoveTo { x, y } }
     fn line_to(x: f64, y: f64) -> PathCommand { PathCommand::LineTo { x, y } }
+
+    #[test]
+    fn a_round_brush_ends_round_and_a_click_makes_a_dot() {
+        let brush = CalligraphicBrush { angle: 0.0, roundness: 100.0, size: 10.0 };
+        let reach = |d: &[PathCommand]| calligraphic_shapes(d, &brush).concat().iter()
+            .fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
+        assert_eq!(reach(&[move_to(0.0, 0.0), line_to(20.0, 0.0)]), (-5.0, 25.0));
+        let here = PathCommand::CurveTo { x1: 7.0, y1: 3.0, x2: 7.0, y2: 3.0, x: 7.0, y: 3.0 };
+        assert_eq!(reach(&[move_to(7.0, 3.0), here]), (2.0, 12.0));
+        assert!(calligraphic_tips(&[move_to(7.0, 3.0)], &brush).is_empty(), "no stroke, no tip");
+    }
+
+    /// The tip keeps its angle on the page, and goes round as the outline does:
+    /// in a nonzero fill the two would else cut each other out.
+    #[test]
+    fn the_tip_lies_at_its_angle_and_goes_round_with_the_outline() {
+        let brush = CalligraphicBrush { angle: 90.0, roundness: 20.0, size: 10.0 };
+        let shapes = calligraphic_shapes(&[move_to(0.0, 0.0), line_to(20.0, 0.0)], &brush);
+        let most = |f: fn(&(f64, f64)) -> f64| shapes[1].iter().map(f).fold(f64::MIN, f64::max);
+        assert!((most(|p| p.0) - 1.0).abs() < 1e-9 && (most(|p| p.1) - 5.0).abs() < 1e-9);
+        let sign = |s: &[(f64, f64)]| (0..s.len()).map(|i| {
+            let (p, q) = (s[i], s[(i + 1) % s.len()]);
+            p.0 * q.1 - q.0 * p.1
+        }).sum::<f64>().signum();
+        assert_eq!(shapes.iter().map(|s| sign(s)).collect::<Vec<_>>(), [-1.0; 3]);
+    }
 
     #[test]
     fn empty_input_returns_empty() {

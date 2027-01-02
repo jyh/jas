@@ -253,7 +253,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path, _ stroke: Stroke, box:
     // Calligraphic: a variable-width outline of each piece, in one fill for all
     // the pieces: a faded stroke is no darker where two cross.
     if let cal = calligraphicFromJson(brush) {
-        fillPolygons(pieces.map { calligraphicOutline($0, cal) })
+        fillPolygons(pieces.flatMap { calligraphicShapes($0, cal) })
         return true
     }
 

@@ -67,6 +67,27 @@ def calligraphic_outline(commands, brush: CalligraphicBrush):
     return out
 
 
+def calligraphic_shapes(commands, brush: CalligraphicBrush):
+    """All that the brush fills for one piece of a path, in one nonzero fill:
+    the outline, and the tip itself at the first and at the last place
+    (STROKES.md, Calligraphic), an oval in 32 parts that goes round the way the
+    outline does."""
+    samples = _sample_stroke_path(commands)
+    shapes = [calligraphic_outline(commands, brush)]
+    a = brush.size / 2.0
+    b = a * (brush.roundness / 100.0)
+    theta = math.radians(brush.angle)
+    for sx, sy, _tangent in (samples[0], samples[-1]) if samples else ():
+        tip = []
+        for k in range(32):
+            t = -2.0 * math.pi * k / 32
+            u, v = a * math.cos(t), b * math.sin(t)
+            tip.append((sx + u * math.cos(theta) - v * math.sin(theta),
+                        sy + u * math.sin(theta) + v * math.cos(theta)))
+        shapes.append(tip)
+    return shapes
+
+
 def _sample_stroke_path(commands):
     """Walk the command list emitting (x, y, tangent) samples.
     Returns samples for the first subpath only; subsequent MoveTo or

@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(ROOT, "jas"))
 
 from algorithms.art_along_path import ArtBrush, art_along_path  # noqa: E402
 from algorithms.bristle_stroke import BristleBrush, bristle_stroke  # noqa: E402
-from algorithms.calligraphic_outline import CalligraphicBrush, calligraphic_outline  # noqa: E402
+from algorithms.calligraphic_outline import CalligraphicBrush, calligraphic_shapes  # noqa: E402
 from algorithms.pattern_along_path import PatternBrush, pattern_along_path  # noqa: E402
 from geometry.element import CurveTo, MoveTo  # noqa: E402
 
@@ -32,7 +32,7 @@ DOC = [
     "What a Brushes-panel tile draws (BRUSHES.md §Panel body; row 648): the brush on one short demo stroke,",
     "in a box of 46 x 14, which is the small tile (48 x 16) less its border, so a small tile shows a nib at its",
     "true size and the larger tiles scale it. The demo stroke is M6,9 C18,0 28,14 40,5.",
-    "  calligraphic: the outline of the stroke by the brush's own angle and roundness, its size held to 1..10;",
+    "  calligraphic: the outline of the stroke by the brush's own angle and roundness, with its tip at both ends, its size held to 1..10;",
     "  art: the artwork along the stroke, 9 high whatever the brush's scale;",
     "  pattern: the side tile along the stroke, 7 high whatever the brush's scale;",
     "  bristle: the bristle lines at a stroke weight of 3, the brush's size held so that they spread over 1..10.",
@@ -56,7 +56,7 @@ def preview(b):
     kind = b.get("type")
     if kind == "calligraphic":
         size = clamp(b.get("size", 5.0), 1.0, WIDEST)
-        polys = [calligraphic_outline(DEMO, CalligraphicBrush(b.get("angle", 0.0), b.get("roundness", 100.0), size))]
+        polys = calligraphic_shapes(DEMO, CalligraphicBrush(b.get("angle", 0.0), b.get("roundness", 100.0), size))
     elif kind == "art" and "artwork" in b:
         a = b["artwork"]
         polys = art_along_path(DEMO, ArtBrush(a["width"], a["height"], polygons_of(a), 100.0,

@@ -65,6 +65,32 @@ public func calligraphicOutline(_ commands: [PathCommand],
     return out
 }
 
+/// The tip itself, laid down at the first and at the last place of the stroke
+/// (STROKES.md, Calligraphic): an oval in 32 parts at each, which goes round
+/// the way the outline does, so that one nonzero fill takes them together.
+public func calligraphicTips(_ commands: [PathCommand],
+                             _ brush: CalligraphicBrush) -> [[(Double, Double)]] {
+    let parts = 32
+    let samples = sampleStrokePath(commands)
+    guard let first = samples.first, let last = samples.last else { return [] }
+    let a = brush.size / 2.0
+    let b = a * (brush.roundness / 100.0)
+    let angle = brush.angle * (Double.pi / 180)
+    return [first, last].map { s in
+        (0..<parts).map { k in
+            let t = -2 * Double.pi * Double(k) / Double(parts)
+            let u = a * cos(t), v = b * sin(t)
+            return (s.x + u * cos(angle) - v * sin(angle), s.y + u * sin(angle) + v * cos(angle))
+        }
+    }
+}
+
+/// All that the brush fills for one piece of a path, in one nonzero fill.
+public func calligraphicShapes(_ commands: [PathCommand],
+                               _ brush: CalligraphicBrush) -> [[(Double, Double)]] {
+    [calligraphicOutline(commands, brush)] + calligraphicTips(commands, brush)
+}
+
 private struct Sample {
     let x: Double
     let y: Double

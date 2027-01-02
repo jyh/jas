@@ -1927,7 +1927,7 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
 /// interaction). False, and nothing drawn, where no library has that brush.
 fn emit_brushed(p: &mut dyn Painter, e: &PathElem, s: &Stroke, slug: &str, bbox: (f64, f64, f64, f64), eff: f64) -> bool {
     use crate::algorithms::{art_along_path::art_along_path, brush_json::*, bristle_stroke::bristle_stroke,
-                            calligraphic_outline::calligraphic_outline, pattern_along_path::pattern_along_path};
+                            calligraphic_outline::calligraphic_shapes, pattern_along_path::pattern_along_path};
     let Some(master) = lookup_brush(slug) else { return false };
     let brush = effective_brush(&master, e.stroke_brush_overrides.as_deref());
     let Stroke { color, width, opacity, .. } = *s;
@@ -1937,7 +1937,7 @@ fn emit_brushed(p: &mut dyn Painter, e: &PathElem, s: &Stroke, slug: &str, bbox:
     let pieces = path_pieces(&e.d);
     let shapes: Vec<Vec<PathCommand>> = if let Some(b) = calligraphic_from_json(&brush) {
         // One fill for all the pieces: a faded stroke is no darker where two cross.
-        vec![pieces.iter().flat_map(|piece| polygon_path(&calligraphic_outline(piece, &b))).collect()]
+        vec![pieces.iter().flat_map(|piece| calligraphic_shapes(piece, &b)).flat_map(|shape| polygon_path(&shape)).collect()]
     } else if let Some(b) = art_from_json(&brush, width) {
         pieces.iter().flat_map(|piece| art_along_path(piece, &b)).map(|polygon| polygon_path(&polygon)).collect()
     } else if let Some(b) = pattern_from_json(&brush, width) {

@@ -55,7 +55,7 @@ pub fn preview(brush: &Value) -> Option<Preview> {
         "calligraphic" => {
             let mut nib = calligraphic_from_json(brush)?;
             nib.size = nib.size.clamp(1.0, WIDEST);
-            Some(filled(vec![crate::algorithms::calligraphic_outline::calligraphic_outline(&DEMO, &nib)]))
+            Some(filled(crate::algorithms::calligraphic_outline::calligraphic_shapes(&DEMO, &nib)))
         }
         "art" => {
             // A fixed ribbon height, whatever the brush's own scale.

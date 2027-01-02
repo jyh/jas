@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2027-01-02 — A calligraphic brush ends with its tip (every app)
+
+**Old drawings look different where a path has a calligraphic brush** (the "Round", "Flat" and "Oval" ones are all of that kind): at both ends of each piece the stroke now has the shape of the tip, so a round brush ends round and reaches half its size further than before. Outline Stroke, the PDF and the tiles of the Brushes panel show the same.
+
+**Before:** every such stroke was cut off square at its ends, also with a brush called "10 pt. Round", and a click with one left a path that could not be seen. Now the click is a dot.
+
+**Not changed:** the width of the stroke along the path, its corners, the art, pattern and bristle brushes, and plain strokes, whose ends are the Stroke panel's caps.
+
+**Pinned by** the cases `a_brush…` and `a_dot_of_a_brush` of `test_fixtures/paint/strokes.json`, which compare it with a plain line that has round caps.
+
 ## 2026-12-31 — Script, kerning, tracking and the scales of a part of a text are drawn
 
 **Old drawings look different where a piece of a text has a tracking (`letter-spacing`) or a kerning in numbers (`jas:kerning-mode="0.05em"`) of its own**: its letters now stand that much apart, in the place of what the text says of it, and what follows on the line moves with them. Until now both were kept in the file and did nothing, and the letters had the spacing of the whole text. Drawings of other programs that space a `tspan` are drawn as those programs draw them.
