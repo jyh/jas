@@ -618,7 +618,8 @@
       "class": "journaling",
       "doc_verbs": [
         "doc.create_layer",
-        "doc.insert_at"
+        "doc.insert_at",
+        "doc.op"
       ]
     },
     "new_swatch": {

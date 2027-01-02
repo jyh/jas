@@ -15282,20 +15282,27 @@ mod tests {
     }
 
     /// LAYERS.md, *New Layer*: what is drawn next goes into the new layer, and its
-    /// row is the selected one. One undo takes both away.
+    /// row is the selected one. One undo takes the layer away and brings the old
+    /// target back, and a layer made then, its row still selected, is drawn in too.
     #[test]
     fn a_new_layer_is_the_one_drawn_in() {
         for (rows, at) in [(vec![vec![2], vec![0]], 3), (vec![], 4), (vec![vec![1, 0]], 4)] {
             let mut st = make_state_with_layers(["A", "B", "C", "D"].map(|n| (n.to_string(), Visibility::Preview, false)).to_vec());
             *st.layers_panel_selection_mut().unwrap() = rows.clone();
             let target = |st: &AppState| st.tabs[st.active_tab].model.document().selected_layer;
+            let active = st.active_tab;
+            let mut doc = st.tabs[active].model.document().clone();
+            doc.selected_layer = 1;
+            st.tabs[active].model.set_document_unbracketed(doc, crate::document::model::NonUndoableIntent::TestOnly);
             let was = target(&st);
             dispatch_action("new_layer", &serde_json::Map::new(), &mut st);
             assert_eq!(target(&st), at, "{rows:?}");
             assert_eq!(st.layers_panel_selection(), [vec![at]], "{rows:?}");
-            let active = st.active_tab;
             st.tabs[active].model.undo();
             assert_eq!((target(&st), st.tabs[active].model.document().layers.len()), (was, 4), "{rows:?}: one undo");
+            dispatch_action("new_layer", &serde_json::Map::new(), &mut st);
+            let names: Vec<String> = (0..5).map(|i| tab_layer(&st, i).name().to_string()).collect();
+            assert_eq!(names[target(&st)], "Layer 1", "{rows:?}: again");
         }
     }
 

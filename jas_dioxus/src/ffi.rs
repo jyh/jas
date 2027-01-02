@@ -4795,6 +4795,7 @@ mod tests {
         }
         undo(e);
         assert_eq!(layers(e), before, "new_layer: one undo");
+        assert_eq!(unsafe { e.as_ref() }.unwrap().model.borrow().document().selected_layer, 0, "new_layer: the old target");
 
         // New Group, then Flatten Artwork back.
         select(e, &[&[0, 0]]);

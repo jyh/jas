@@ -2508,7 +2508,7 @@
       ]
     },
     "new_layer": {
-      "description": "Create a new layer and insert it immediately above the topmost panel-selected layer (or at the end if nothing is selected). The name is auto-generated as \"Layer N\", skipping numbers already in use. The new layer starts with default visibility (preview) and unlocked. It becomes the target layer, where the next element is drawn, and its row the panel's only selected one, so that the panel shows where that is. One undo snapshot covers the operation.\n",
+      "description": "Create a new layer and insert it immediately above the topmost panel-selected layer (or at the end if nothing is selected). The name is auto-generated as \"Layer N\", skipping numbers already in use. The new layer starts with default visibility (preview) and unlocked. It becomes the target layer, where the next element is drawn, and its row the panel's only selected one, so that the panel shows where that is. One undo takes the layer away and brings the old target layer back.\n",
       "category": "layers",
       "tier": 3,
       "enabled_when": "state.tab_count > 0",

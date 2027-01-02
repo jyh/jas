@@ -95,7 +95,7 @@ come additively from `native_intercepts`.)
 | `move_artboard_up` | `doc.move_artboards_up` |
 | `new_artboard` | `doc.create_artboard` |
 | `new_group` | `doc.wrap_in_group` |
-| `new_layer` | `doc.create_layer`, `doc.insert_at` |
+| `new_layer` | `doc.create_layer`, `doc.insert_at`, `doc.op` |
 | `new_symbol` | `doc.new_symbol` |
 | `nudge_selection` | `doc.snapshot`, `doc.translate_selection` |
 | `outline_stroke` | `doc.outline_stroke` |
