@@ -4081,6 +4081,31 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             model.edit_document(new_doc);
             targets = ids;
         }
+        // The OK of the dialog Rearrange All Artboards.
+        "rearrange_artboards" => {
+            let Some(layout) = str_field(op, "layout") else { return Err(req_err(op, "layout")) };
+            // 2.0 is a whole number; a dialog's field writes it so.
+            let Some(columns) = op.get("columns").and_then(|v| v.as_f64()).filter(|c| *c >= 1.0 && c.fract() == 0.0)
+                else { return Err(req_err(op, "columns")) };
+            let Some(spacing) = op.get("spacing").and_then(|v| v.as_f64()).filter(|s| *s >= 0.0) else { return Err(req_err(op, "spacing")) };
+            let rtl = match op.get("direction").map(|v| v.as_str()) { None | Some(Some("ltr")) => false, Some(Some("rtl")) => true, _ => return Err(req_err(op, "direction")) };
+            let artwork = op.get("artwork").and_then(|v| v.as_bool()).unwrap_or(true);
+            let old = model.document();
+            let Some(places) = crate::document::artboard::rearranged(&old.artboards, layout, columns as usize, rtl, spacing) else {
+                return Err(req_err(op, "layout"));
+            };
+            // One that stands there but for the last digit stands there.
+            let way = |from: f64, to: f64| if (to - from).abs() < 1e-9 { 0.0 } else { to - from };
+            let by: std::collections::HashMap<String, (f64, f64)> = old.artboards.iter().zip(places)
+                .map(|(a, (x, y))| (a.id.clone(), (way(a.x, x), way(a.y, y)))).collect();
+            if by.values().all(|d| *d == (0.0, 0.0)) {
+                // Benign no-op: they stand there already.
+                return Ok(());
+            }
+            targets = old.artboards.iter().map(|a| a.id.clone()).collect();
+            let moved = crate::document::artboard_artwork::with_artboards_moved(old, &by, artwork);
+            model.edit_document(moved);
+        }
         // Artboard id-minting verbs (OP_LOG.md §9 Phase P3). VALUE-IN-OP: the id
         // was minted ONCE at production capture time and recorded as a LITERAL in
         // the op params (`id` for create, `new_id` for duplicate); this arm reads

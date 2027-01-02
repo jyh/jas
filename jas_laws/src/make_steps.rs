@@ -88,6 +88,7 @@ const PLAIN_ACTIONS: &[&str] = &[
     "toggle_page_isolated_blending",
     "toggle_page_knockout_group",
     "new_artboard",
+    "convert_to_artboards",
     "promote_to_concept",
     "remove_brush_from_selection",
     "toggle_all_caps",
@@ -264,6 +265,11 @@ impl Maker {
             3 if self.random.below(3) == 0 => json!({
                 "op": "move_artboards_to", "ids": [id, self.random.of(artboards)],
                 "index": self.random.below(artboards.len() + 1)
+            }),
+            3 if self.random.below(2) == 0 => json!({
+                "op": "rearrange_artboards", "columns": 1 + self.random.below(3), "spacing": 20.0,
+                "layout": self.random.of(&["grid_by_row", "grid_by_column", "row", "column"]),
+                "direction": self.random.of(&["ltr", "rtl"]), "artwork": self.random.chance(70)
             }),
             3 => json!({"op": self.random.of(&["move_artboards_up", "move_artboards_down"]), "ids": [id]}),
             4 => json!({"op": "set_artboard_field", "id": id, "field": "x", "value": dx}),

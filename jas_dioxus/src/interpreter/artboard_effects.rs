@@ -1,4 +1,4 @@
-//! The seven artboard `doc.*` effects, web-free (W2b-14).
+//! The eight artboard `doc.*` effects, web-free (W2b-14).
 //!
 //! These lived in the web's `renderer.rs::run_yaml_effect`, so the engine
 //! refused every artboard action with `UnknownDocEffect`. They are MOVED here,
@@ -29,7 +29,7 @@ use crate::document::model::Model;
 use crate::document::op_apply::op_apply;
 
 /// The keys [`run`] hosts.
-pub const KEYS: [&str; 7] = [
+pub const KEYS: [&str; 8] = [
     "doc.create_artboard",
     "doc.delete_artboard_by_id",
     "doc.duplicate_artboard",
@@ -37,6 +37,7 @@ pub const KEYS: [&str; 7] = [
     "doc.set_artboard_options_field",
     "doc.move_artboards_up",
     "doc.move_artboards_down",
+    "doc.convert_to_artboards",
 ];
 
 /// A list value's string items, in order; anything else is empty.
@@ -63,9 +64,26 @@ fn literal(v: &Value, store: &StateStore, ctx: &Value) -> EVal {
     }
 }
 
+/// `doc.convert_to_artboards: {}`: one artboard for each element that
+/// `artboard_artwork::convertible` names, then those elements are deleted, the
+/// last first so that the paths of the others stay. One op each.
+fn convert(model: &mut Model) {
+    let found = crate::document::artboard_artwork::convertible(model.document());
+    for (_, (x, y, width, height)) in &found {
+        let Some(id) = mint_one(model) else { return };
+        let name = next_artboard_name(&model.document().artboards);
+        let _ = op_apply(model, &json!({"op": "create_artboard", "id": id,
+            "fields": {"name": name, "x": x, "y": y, "width": width, "height": height}}));
+    }
+    for (path, _) in found.iter().rev() {
+        let _ = op_apply(model, &json!({"op": "delete_at", "path": path}));
+    }
+}
+
 /// Run artboard effect `name` (one of [`KEYS`]). A spec that does not resolve
 /// (a non-string id, a missing field) changes nothing, as on the web.
 pub fn run(name: &str, spec: &Value, ctx: &Value, store: &StateStore, model: &mut Model) {
+    if name == "doc.convert_to_artboards" { return convert(model); }
     let op = match name {
         // { [field]: expr, ... }: the name is derived from the live document
         // and any override replaces it.

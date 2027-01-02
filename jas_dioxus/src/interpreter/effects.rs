@@ -2468,6 +2468,12 @@ fn run_doc_effect(
                 artboard_move(model, store, ctx, &drag, name == "doc.artboard.move_commit");
             }
         }
+        "doc.artboard.rename_on_canvas" => {
+            // The double click on an artboard's name: the host lays a field over it.
+            if let Some(id) = artboard_tool_id(store, "hit_artboard_id") {
+                store.push_panel_state_write("artboards", "renaming_on_canvas", serde_json::json!(id));
+            }
+        }
         "doc.artboard.click_narrow" => {
             // The mouseup half of a plain click on an artboard that was
             // already selected (ARTBOARD_TOOL.md §Click-to-activate).
@@ -4863,6 +4869,8 @@ struct ArtboardDrag {
     cursor: (f64, f64),
     shift: bool,
     alt: bool,
+    /// Whether the elements on the artboard go along (`artwork`; not given, they do).
+    artwork: bool,
 }
 
 impl ArtboardDrag {
@@ -4873,6 +4881,7 @@ impl ArtboardDrag {
             cursor: (num("cursor_x"), num("cursor_y")),
             shift: eval_bool(args.get("shift_held"), store, ctx),
             alt: eval_bool(args.get("alt_held"), store, ctx),
+            artwork: args.get("artwork").is_none_or(|a| eval_bool(Some(a), store, ctx)),
         }
     }
 
@@ -4919,52 +4928,10 @@ fn artboard_tool_id(store: &StateStore, key: &str) -> Option<String> {
         .and_then(|a| a.get(key)).and_then(|v| v.as_str()).map(String::from)
 }
 
-/// Rebuild `elem` at `path`, moving every path in `carried` by `(dx, dy)` on
-/// the page and settling live copies via `moves`.
-fn apply_artboard_move_to_elem(
-    doc: &crate::document::document::Document,
-    path: &mut Vec<usize>,
-    elem: &std::rc::Rc<crate::geometry::element::Element>,
-    carried: &std::collections::BTreeSet<Vec<usize>>,
-    moves: &crate::document::together::Moves,
-    dx: f64,
-    dy: f64,
-) -> std::rc::Rc<crate::geometry::element::Element> {
-    use crate::geometry::element::{Element, GroupElem, LayerElem};
-    use std::rc::Rc;
-    if carried.contains(path) {
-        let mut moved = crate::document::artboard_artwork::moved_on_page(doc, path, elem, dx, dy);
-        moves.settle(&mut moved);
-        return Rc::new(moved);
-    }
-    match elem.as_ref() {
-        Element::Group(ge) => {
-            let children = ge.children.iter().enumerate().map(|(ci, child)| {
-                path.push(ci);
-                let out = apply_artboard_move_to_elem(doc, path, child, carried, moves, dx, dy);
-                path.pop();
-                out
-            }).collect();
-            Rc::new(Element::Group(GroupElem { children, ..ge.clone() }))
-        }
-        Element::Layer(le) => {
-            let children = le.children.iter().enumerate().map(|(ci, child)| {
-                path.push(ci);
-                let out = apply_artboard_move_to_elem(doc, path, child, carried, moves, dx, dy);
-                path.pop();
-                out
-            }).collect();
-            Rc::new(Element::Layer(LayerElem { children, ..le.clone() }))
-        }
-        _ => Rc::clone(elem),
-    }
-}
-
 /// §Drag-to-move: the panel-selected artboards (the one pressed when none is)
 /// and the artwork each wholly contains, moved together (recursing into
 /// straddling groups leaf-by-leaf per Row 530 / ARTBOARDS.md).
 fn artboard_move(model: &mut Model, store: &StateStore, ctx: &serde_json::Value, drag: &ArtboardDrag, commit: bool) {
-    use crate::geometry::element::{Element, LayerElem};
     let mut ids = artboard_panel_selection(store, ctx);
     if ids.is_empty() {
         ids.extend(artboard_tool_id(store, "hit_artboard_id"));
@@ -4977,24 +4944,8 @@ fn artboard_move(model: &mut Model, store: &StateStore, ctx: &serde_json::Value,
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        // The artwork first: containment is judged before any artboard moves.
-        let carried = crate::document::artboard_artwork::carried_by_drag(doc, &ids);
-        let moves = crate::document::together::Moves::on_page(doc, carried.iter().map(|path| (path, (dx, dy))));
-        doc.layers = doc.layers.iter().enumerate().map(|(li, layer)| match layer {
-            Element::Layer(le) => {
-                let mut path = vec![li, 0];
-                let children = le.children.iter().enumerate().map(|(ci, child)| {
-                    path[1] = ci;
-                    apply_artboard_move_to_elem(doc, &mut path, child, &carried, &moves, dx, dy)
-                }).collect();
-                Element::Layer(LayerElem { children, ..le.clone() })
-            }
-            other => other.clone(),
-        }).collect();
-        for ab in doc.artboards.iter_mut().filter(|a| ids.contains(&a.id)) {
-            ab.x += dx;
-            ab.y += dy;
-        }
+        let by = ids.iter().map(|id| (id.clone(), (dx, dy))).collect();
+        *doc = crate::document::artboard_artwork::with_artboards_moved(doc, &by, drag.artwork);
     });
 }
 
@@ -5036,16 +4987,10 @@ fn artboard_probe_hover(model: &mut Model, store: &mut StateStore, ctx: &serde_j
         return;
     }
 
-    // 2. Artboard interior (highest position wins on overlap).
-    for ab in doc.artboards.iter().rev() {
-        if x >= ab.x && x <= ab.x + ab.width && y >= ab.y && y <= ab.y + ab.height {
-            store.set_tool(
-                "artboard",
-                "hover_kind",
-                serde_json::Value::String("interior".into()),
-            );
-            return;
-        }
+    // 2. An artboard, by its name or its interior.
+    if artboard_at(doc, x, y).is_some() {
+        store.set_tool("artboard", "hover_kind", serde_json::json!("interior"));
+        return;
     }
 
     // 3. Empty canvas.
@@ -5106,7 +5051,7 @@ fn artboard_duplicate_init(model: &mut Model, store: &mut StateStore) {
 }
 
 /// §Alt-drag duplicate, one frame: the original stays where it is; its copy,
-/// and a copy of each element it alone contains, stand at the drag's
+/// and unless `artwork` is off a copy of each element it alone contains, stand at the drag's
 /// displacement (recursing into straddling groups leaf-by-leaf per Row 530).
 /// Only the pressed artboard is copied, whatever else is panel-selected.
 ///
@@ -5122,8 +5067,10 @@ fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag
     let copied = copy_id.clone();
     let (dx, dy) = drag.displacement(commit);
     artboard_drag_write(model, commit, |doc| {
-        let paths = artboard_artwork::carried_by_drag(doc, std::slice::from_ref(&source_id));
-        doc.layers = artboard_artwork::layers_with_copies(doc, &paths, dx, dy);
+        if drag.artwork {
+            let paths = artboard_artwork::carried_by_drag(doc, std::slice::from_ref(&source_id));
+            doc.layers = artboard_artwork::layers_with_copies(doc, &paths, dx, dy);
+        }
         let name = next_artboard_name(&doc.artboards);
         doc.artboards.push(Artboard { id: copy_id, name, x: source.x + dx, y: source.y + dy, ..source });
     });
@@ -5406,6 +5353,16 @@ fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64)
     Some(id)
 }
 
+/// The artboard at `(x, y)` (document points), and whether the point is on its
+/// name. The names are asked first, as they are drawn over every artboard; of
+/// several names, and of several artboards, the last in the list counts.
+fn artboard_at(doc: &crate::document::document::Document, x: f64, y: f64) -> Option<(&crate::document::artboard::Artboard, bool)> {
+    let on = |(l, t, w, h): (f64, f64, f64, f64)| x >= l && x <= l + w && y >= t && y <= t + h;
+    let named = doc.artboards.iter().enumerate().rev()
+        .find(|(i, ab)| on(crate::document::artboard::name_box(*i, ab))).map(|(_, ab)| (ab, true));
+    named.or_else(|| doc.artboards.iter().rev().find(|ab| on((ab.x, ab.y, ab.width, ab.height))).map(|ab| (ab, false)))
+}
+
 /// Implementation of doc.artboard.probe_hit per ARTBOARD_TOOL.md
 /// §Mousedown disambiguation order. Input `(x, y)` is in document
 /// coordinates (the YAML hands the same coords other canvas tools
@@ -5429,6 +5386,7 @@ fn artboard_probe_hit(
     store.set_tool("artboard", "hit_artboard_id", serde_json::Value::Null);
     store.set_tool("artboard", "hit_handle_pos", serde_json::Value::Null);
     store.set_tool("artboard", "click_narrows", serde_json::Value::Null);
+    store.set_tool("artboard", "hit_name", serde_json::json!(false));
 
     let doc = model.document();
 
@@ -5446,17 +5404,9 @@ fn artboard_probe_hit(
         return;
     }
 
-    // 2. Artboard interior — highest position in document.artboards
-    //    wins on overlap (matches the fill-stacking rule from
-    //    ARTBOARDS.md §Canvas appearance). Iterate in reverse for
-    //    top-most-first hit.
-    let hit_id = doc
-        .artboards
-        .iter()
-        .rev()
-        .find(|ab| x >= ab.x && x <= ab.x + ab.width && y >= ab.y && y <= ab.y + ab.height)
-        .map(|ab| ab.id.clone());
-    if let Some(hit_id) = hit_id {
+    // 2. An artboard, by its name or its interior (`artboard_at`).
+    if let Some((hit_id, on_name)) = artboard_at(doc, x, y).map(|(ab, on_name)| (ab.id.clone(), on_name)) {
+        store.set_tool("artboard", "hit_name", serde_json::json!(on_name));
         let mode = if alt_held {
             "duplicating_pending"
         } else {
@@ -16759,8 +16709,8 @@ mod tests {
         // `layers_nav_down` until 2026-10-28, when it ran its YAML, and
         // `save_brush_library` until 2026-11-17, when it opened its dialog;
         // any `log`-only action serves, and this one moves when it leaves too.)
-        assert_eq!(report_of_real_action("rearrange_artboards"),
-                   vec![Unhandled::Logged("rearrange_artboards (deferred)".into())]);
+        assert_eq!(report_of_real_action("pick_color_from_screen"),
+                   vec![Unhandled::Logged("pick_color_from_screen: show the system's screen color picker".into())]);
         // A log BESIDE a handled effect is still a stub for the real work.
         // (`save` on an untitled document dispatches `save_as`, a log too. The
         // web app takes `save` before its YAML and writes the file.)

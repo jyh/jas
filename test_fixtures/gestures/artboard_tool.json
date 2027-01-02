@@ -625,5 +625,151 @@
     "expected_json": "artboard_create_selects_it_expected.json",
     "expected_can_undo": true,
     "expected_undo_steps": 2
+  },
+  {
+    "_doc": [
+      "Shift draws a square; its side is the longer way of the pointer, 80.5, in whole points: 300, 300, 81 by 81."
+    ],
+    "name": "artboard_draw_shift",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 500, "y": 550, "shift": true},
+      {"kind": "move", "x": 580.5, "y": 610.5, "dragging": true, "shift": true},
+      {"kind": "move", "x": 661, "y": 671, "dragging": true, "shift": true},
+      {"kind": "release", "x": 661, "y": 671, "shift": true}
+    ],
+    "expected_json": "artboard_draw_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "The square grows toward the pointer: 219, 219, 81 by 81."
+    ],
+    "name": "artboard_draw_shift_up_left",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 500, "y": 550, "shift": true},
+      {"kind": "move", "x": 460, "y": 469.5, "dragging": true, "shift": true},
+      {"kind": "move", "x": 420, "y": 389, "dragging": true, "shift": true},
+      {"kind": "release", "x": 420, "y": 389, "shift": true}
+    ],
+    "expected_json": "artboard_draw_shift_up_left_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "With Alt the press is the middle: 270, 280, 60 by 40."
+    ],
+    "name": "artboard_draw_alt",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 500, "y": 550, "alt": true},
+      {"kind": "move", "x": 530, "y": 570, "dragging": true, "alt": true},
+      {"kind": "move", "x": 560, "y": 590, "dragging": true, "alt": true},
+      {"kind": "release", "x": 560, "y": 590, "alt": true}
+    ],
+    "expected_json": "artboard_draw_alt_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "Both: a square about the press, 270, 270, 60 by 60."
+    ],
+    "name": "artboard_draw_shift_alt",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 500, "y": 550, "shift": true, "alt": true},
+      {"kind": "move", "x": 530, "y": 570, "dragging": true, "shift": true, "alt": true},
+      {"kind": "move", "x": 560, "y": 590, "dragging": true, "shift": true, "alt": true},
+      {"kind": "release", "x": 560, "y": 590, "shift": true, "alt": true}
+    ],
+    "expected_json": "artboard_draw_shift_alt_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "The keys count as they are at the release: let go before it, 300, 300, 30 by 20."
+    ],
+    "name": "artboard_draw_keys_at_the_release",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 500, "y": 550, "shift": true, "alt": true},
+      {"kind": "move", "x": 530, "y": 570, "dragging": true, "shift": true, "alt": true},
+      {"kind": "move", "x": 560, "y": 590, "dragging": true, "shift": true, "alt": true},
+      {"kind": "release", "x": 560, "y": 590}
+    ],
+    "expected_json": "artboard_draw_keys_at_the_release_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "With the switch off an artboard moves alone; the member inside it stays."
+    ],
+    "name": "artboard_move_leaves_the_artwork",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "app_state": {"artboard_move_artwork": false},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true},
+      {"kind": "release", "x": 360, "y": 150}
+    ],
+    "expected_json": "artboard_move_leaves_the_artwork_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "With the switch off the copy is an empty artboard."
+    ],
+    "name": "artboard_duplicate_leaves_the_artwork",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "app_state": {"artboard_move_artwork": false},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150, "alt": true},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true, "alt": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true, "alt": true},
+      {"kind": "release", "x": 360, "y": 150, "alt": true}
+    ],
+    "expected_json": "artboard_duplicate_leaves_the_artwork_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
+      "A press on the name, above the top left corner, is a press on the artboard: it moves 30 right, its member too."
+    ],
+    "name": "artboard_move_by_its_name",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 1.0, "view_offset_x": 50.0, "view_offset_y": 50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 58, "y": 42},
+      {"kind": "move", "x": 73, "y": 42, "dragging": true},
+      {"kind": "move", "x": 88, "y": 42, "dragging": true},
+      {"kind": "release", "x": 88, "y": 42}
+    ],
+    "expected_json": "artboard_move_by_its_name_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
   }
 ]

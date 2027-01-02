@@ -144,6 +144,8 @@ ACTION_FIXTURES = [
 # unlisted UNKNOWN case fails, and any listed pair that becomes EQUAL,
 # DIFFERS, or nonexistent fails as stale.
 REFERENCE_UNKNOWN: set[tuple[str, str]] = {
+    ("artboard_actions.json", "convert_to_artboards_makes_one_of_each_element"),
+    ("artboard_actions.json", "convert_to_artboards_of_nothing_is_no_step"),
     ("outline_stroke_actions.json", "outline_stroke_and_back"),
     ("outline_stroke_actions.json", "outline_stroke_of_a_box"),
     ("outline_stroke_actions.json", "outline_stroke_of_a_text_does_nothing"),

@@ -37,13 +37,13 @@
 # putting the document back (Escape, or another tool chosen mid-drag) is one
 # doc.preview.restore.
 #
-# Move/Copy Artwork is hard-coded on in phase 1 (no toggle UI). The
-# per-app move/duplicate effects translate or copy contained elements
-# per the containment rule in ARTBOARDS.md §Rearrange Dialogue
-# Move-artwork semantics, judged on the page: an element's box is where
-# it is drawn (through its own and its layer's transform) and it moves by
-# the artboard's displacement as the page sees it. Drag-to-resize never
-# transforms elements regardless of toggle.
+# A move and a copy take along the elements that lie on the artboard, unless
+# state.artboard_move_artwork is false (the Artboards panel's menu, "Move
+# Artwork with Artboard"); each move and copy is handed it as `artwork`. Which
+# elements these are: TOOLS.md, "The Artboard tool". They are judged on the
+# page: an element's box is where it is drawn (through its own and its layer's
+# transform) and it moves by the artboard's displacement as the page sees
+# it. A resize never changes an element.
 #
 # Validated against schema/tool.schema.json.
 
@@ -80,6 +80,16 @@ state:
   alt_at_press:   { default: false }
   alt_held:       { default: false }
   shift_held:     { default: false }
+  # The two corners of the artboard being drawn, as Shift and Alt make them:
+  # box_* in canvas pixels for the marquee, doc_* in points for the release.
+  box_x1:         { default: 0.0 }
+  box_y1:         { default: 0.0 }
+  box_x2:         { default: 0.0 }
+  box_y2:         { default: 0.0 }
+  doc_x1:         { default: 0.0 }
+  doc_y1:         { default: 0.0 }
+  doc_x2:         { default: 0.0 }
+  doc_y2:         { default: 0.0 }
   # Latched at first significant cursor motion (4 px in either dim).
   moved:          { default: false }
   # Hit-test result, latched by doc.artboard.probe_hit at mousedown. During
@@ -89,6 +99,8 @@ state:
   duplicate_source_id: { default: null }
   # One of "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w", or null.
   hit_handle_pos:  { default: null }
+  # Whether the press landed on an artboard's name, above its top left corner.
+  hit_name:        { default: false }
   # The id a plain press landed on when that artboard was ALREADY one of
   # the panel-selected artboards, else null. The press leaves the selection
   # alone so a drag moves every selected artboard (ARTBOARD_TOOL.md
@@ -176,6 +188,15 @@ handlers:
           then:
             - set: { tool.artboard.mode: "'moving'" }
 
+    # Drawing a new one: Shift makes it a square with the longer way of the
+    # pointer as its side, Alt makes the press its middle, as in rect.yaml.
+    - if: "tool.artboard.mode == 'creating'"
+      then:
+        - set: { tool.artboard.box_x2: "if event.modifiers.shift then tool.artboard.press_x + (if event.x >= tool.artboard.press_x then 1 else 0 - 1) * max(abs(event.x - tool.artboard.press_x), abs(event.y - tool.artboard.press_y)) else event.x" }
+        - set: { tool.artboard.box_y2: "if event.modifiers.shift then tool.artboard.press_y + (if event.y >= tool.artboard.press_y then 1 else 0 - 1) * max(abs(event.x - tool.artboard.press_x), abs(event.y - tool.artboard.press_y)) else event.y" }
+        - set: { tool.artboard.box_x1: "if event.modifiers.alt then 2 * tool.artboard.press_x - tool.artboard.box_x2 else tool.artboard.press_x" }
+        - set: { tool.artboard.box_y1: "if event.modifiers.alt then 2 * tool.artboard.press_y - tool.artboard.box_y2 else tool.artboard.press_y" }
+
     # In-flight effect dispatch per active mode. The effects update
     # in-flight bounds; final commit + integer-pt rounding happens at
     # mouseup. Live re-render vs outline-preview is gated by
@@ -189,6 +210,7 @@ handlers:
             cursor_x:   "event.doc_x"
             cursor_y:   "event.doc_y"
             shift_held: "event.modifiers.shift"
+            artwork:    "state.artboard_move_artwork != false"
     - if: "tool.artboard.mode == 'resizing' && tool.artboard.moved"
       then:
         - "doc.artboard.resize_apply":
@@ -209,6 +231,7 @@ handlers:
             press_y:  "tool.artboard.doc_press_y"
             cursor_x: "event.doc_x"
             cursor_y: "event.doc_y"
+            artwork:  "state.artboard_move_artwork != false"
 
   on_mouseup:
     # Drag-to-create commits a new artboard from the rubber-band rect.
@@ -216,11 +239,17 @@ handlers:
     # — panel-selection was cleared by probe_hit; nothing to commit.
     - if: "tool.artboard.mode == 'creating' && tool.artboard.moved"
       then:
+        # The keys count as they are at the release. A square's side is made
+        # whole here, so that its two sides are equal in whole points too.
+        - set: { tool.artboard.doc_x2: "if event.modifiers.shift then tool.artboard.doc_press_x + (if event.doc_x >= tool.artboard.doc_press_x then 1 else 0 - 1) * floor(max(abs(event.doc_x - tool.artboard.doc_press_x), abs(event.doc_y - tool.artboard.doc_press_y)) + 0.5) else event.doc_x" }
+        - set: { tool.artboard.doc_y2: "if event.modifiers.shift then tool.artboard.doc_press_y + (if event.doc_y >= tool.artboard.doc_press_y then 1 else 0 - 1) * floor(max(abs(event.doc_x - tool.artboard.doc_press_x), abs(event.doc_y - tool.artboard.doc_press_y)) + 0.5) else event.doc_y" }
+        - set: { tool.artboard.doc_x1: "if event.modifiers.alt then 2 * tool.artboard.doc_press_x - tool.artboard.doc_x2 else tool.artboard.doc_press_x" }
+        - set: { tool.artboard.doc_y1: "if event.modifiers.alt then 2 * tool.artboard.doc_press_y - tool.artboard.doc_y2 else tool.artboard.doc_press_y" }
         - "doc.artboard.create_commit":
-            x1: "tool.artboard.doc_press_x"
-            y1: "tool.artboard.doc_press_y"
-            x2: "event.doc_x"
-            y2: "event.doc_y"
+            x1: "tool.artboard.doc_x1"
+            y1: "tool.artboard.doc_y1"
+            x2: "tool.artboard.doc_x2"
+            y2: "tool.artboard.doc_y2"
     # Move/resize/duplicate commits — the live effect's own arguments, in
     # whole points, written as one undoable op.
     - if: "tool.artboard.mode == 'moving' && tool.artboard.moved"
@@ -231,6 +260,7 @@ handlers:
             cursor_x:   "event.doc_x"
             cursor_y:   "event.doc_y"
             shift_held: "event.modifiers.shift"
+            artwork:    "state.artboard_move_artwork != false"
     - if: "tool.artboard.mode == 'resizing' && tool.artboard.moved"
       then:
         - "doc.artboard.resize_commit":
@@ -248,6 +278,7 @@ handlers:
             press_y:  "tool.artboard.doc_press_y"
             cursor_x: "event.doc_x"
             cursor_y: "event.doc_y"
+            artwork:  "state.artboard_move_artwork != false"
     # Whatever the drag was, it is over, and so is the document kept to go
     # back to: the next dialog to close would go back to it. At every
     # release, so one kept by a drag whose release never came goes too.
@@ -263,18 +294,23 @@ handlers:
     - set: { tool.artboard.moved: "false" }
 
   on_dblclick:
-    # Per-app dispatcher routes canvas dblclick to this handler.
-    # If the click is on an artboard interior or label region (not on
-    # a handle and not on empty canvas), open the Artboard Options
-    # Dialogue for that artboard. Per ARTBOARD_TOOL.md §Canvas
-    # double-click: handles no-op, empty canvas no-op.
+    # On an artboard's name: a field over it takes the new name. Inside an
+    # artboard: its Artboard Options. On a handle and on empty canvas:
+    # nothing.
     - "doc.artboard.probe_hit":
         x:     "event.doc_x"
         y:     "event.doc_y"
         shift: "false"
         cmd:   "false"
         alt:   "false"
-    - if: "tool.artboard.hit_artboard_id != null && tool.artboard.hit_handle_pos == null"
+    # The probe makes ready for a drag, and no button is down: without this the
+    # artboard would follow the pointer until the next press.
+    - set: { tool.artboard.mode: "'idle'" }
+    - set: { tool.artboard.click_narrows: "null" }
+    - if: "tool.artboard.hit_name"
+      then:
+        - "doc.artboard.rename_on_canvas": {}
+    - if: "tool.artboard.hit_artboard_id != null && tool.artboard.hit_handle_pos == null && not tool.artboard.hit_name"
       then:
         - "open_dialog":
             id: artboard_options
@@ -328,10 +364,10 @@ overlay:
   - if: "tool.artboard.mode == 'creating' && tool.artboard.moved"
     render:
       type: marquee_rect
-      x1: "tool.artboard.press_x"
-      y1: "tool.artboard.press_y"
-      x2: "tool.artboard.cursor_x"
-      y2: "tool.artboard.cursor_y"
+      x1: "tool.artboard.box_x1"
+      y1: "tool.artboard.box_y1"
+      x2: "tool.artboard.box_x2"
+      y2: "tool.artboard.box_y2"
 
   - if: "tool.artboard.moved && (tool.artboard.mode == 'moving' || tool.artboard.mode == 'resizing' || tool.artboard.mode == 'duplicating') && not active_document.artboard_options.update_while_dragging"
     render:

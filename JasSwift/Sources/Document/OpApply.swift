@@ -3092,6 +3092,24 @@ public func opApply(
         if moved.map(\.id) == model.document.artboards.map(\.id) { return nil }
         model.setDocument(withArtboards(model.document, moved))
         targets = ids
+    // The OK of the dialog Rearrange All Artboards.
+    case "rearrange_artboards":
+        guard let layout = strField(op, "layout") else { return reqErr(op, "layout") }
+        // 2.0 is a whole number; a dialog's field writes it so.
+        guard let columns = jsonNumber(op["columns"] as Any), columns >= 1, columns == columns.rounded() else { return reqErr(op, "columns") }
+        guard let spacing = jsonNumber(op["spacing"] as Any), spacing >= 0 else { return reqErr(op, "spacing") }
+        let direction = op["direction"] == nil ? "ltr" : strField(op, "direction")
+        guard direction == "ltr" || direction == "rtl" else { return reqErr(op, "direction") }
+        let old = model.document
+        guard let places = rearrangedArtboards(old.artboards, layout: layout, columns: Int(min(columns, 1e9)),
+                                               rtl: direction == "rtl", spacing: spacing) else { return reqErr(op, "layout") }
+        // One that stands there but for the last digit stands there.
+        func way(_ from: Double, _ to: Double) -> Double { abs(to - from) < 1e-9 ? 0 : to - from }
+        let by = Dictionary(zip(old.artboards, places).map { ($0.id, (way($0.x, $1.0), way($0.y, $1.1))) }, uniquingKeysWith: { a, _ in a })
+        // Benign no-op: they stand there already.
+        if by.values.allSatisfy({ $0 == (0, 0) }) { return nil }
+        targets = old.artboards.map(\.id)
+        model.setDocument(withArtboardsMoved(old, by: by, artwork: jsonBool(op["artwork"] as Any) ?? true))
     // Artboard id-minting verbs (OP_LOG.md §9 Phase P3). VALUE-IN-OP: the id was
     // minted ONCE at production capture time and recorded as a LITERAL; this arm
     // reads it VERBATIM and NEVER mints. targets carry the new id.

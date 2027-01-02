@@ -44,6 +44,13 @@
   },
   {
    "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "rearrange_artboards",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
    "action": "show_all",
    "sites": 1,
    "class": "OUT",

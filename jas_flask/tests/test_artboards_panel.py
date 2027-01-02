@@ -131,18 +131,17 @@ class TestArtboardsPanel:
         assert "Rearrange..." in labels
         assert "Reset Panel" in labels
 
-    def test_menu_convert_to_artboards_deferred(self, panel):
-        """Convert to Artboards is phase-1 deferred: enabled_when: 'false'."""
+    def test_menu_convert_to_artboards_needs_a_selection(self, panel):
         menu = panel.get("menu", [])
         entry = next((m for m in menu if isinstance(m, dict) and m.get("label") == "Convert to Artboards"), None)
         assert entry is not None
-        assert entry.get("enabled_when") == "false"
+        assert entry.get("enabled_when") == "active_document.has_selection"
 
-    def test_menu_rearrange_deferred(self, panel):
+    def test_menu_rearrange_needs_two(self, panel):
         menu = panel.get("menu", [])
         entry = next((m for m in menu if isinstance(m, dict) and m.get("label") == "Rearrange..."), None)
         assert entry is not None
-        assert entry.get("enabled_when") == "false"
+        assert entry.get("enabled_when") == "active_document.artboards_count >= 2"
 
     def test_menu_delete_artboards_respects_invariant(self, panel):
         menu = panel.get("menu", [])
@@ -206,11 +205,11 @@ class TestArtboardsPanel:
             "ap_delete",
         ]
 
-    def test_footer_rearrange_deferred_grayed(self, panel):
+    def test_footer_rearrange_needs_two(self, panel):
         content = panel.get("content", {})
         footer = next(c for c in content.get("children", []) if isinstance(c, dict) and c.get("id") == "ap_footer")
         rearrange = next(ch for ch in footer.get("children", []) if isinstance(ch, dict) and ch.get("id") == "ap_rearrange")
-        assert rearrange.get("bind", {}).get("disabled") == "true"
+        assert rearrange.get("bind", {}).get("disabled") == "active_document.artboards_count < 2"
 
     def test_footer_delete_respects_invariant(self, panel):
         content = panel.get("content", {})

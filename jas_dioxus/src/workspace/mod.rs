@@ -45,6 +45,9 @@ pub mod color_panel_view;
 // color_picker.rs and color_picker_dialog.rs removed — uses YAML dialog system
 #[cfg(feature = "web")]
 pub(crate) mod dock_panel;
+// The field over an artboard's name: a Dioxus view over AppState.
+#[cfg(feature = "web")]
+pub(crate) mod name_field;
 // Keyboard event plumbing bound to web_sys KeyboardEvent.
 #[cfg(feature = "web")]
 pub(crate) mod keyboard;

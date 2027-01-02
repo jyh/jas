@@ -77,6 +77,10 @@
       "kind": "frontend",
       "reason": "The pointer over a panel's rows on the web: AppState holds the drag and the renderer runs the row's behaviors. What a drop does is the YAML action and the op `move_artboards_to`, which every build tests."
     },
+    "jas_dioxus/src/workspace/mod.rs::name_field": {
+      "kind": "frontend",
+      "reason": "The field over an artboard's name on the web's canvas: a Dioxus view over AppState. Where it lies is `name_field_place` in document/artboard.rs, which every build tests."
+    },
     "jas_dioxus/src/interpreter/mod.rs::dialog_view": {
       "kind": "frontend",
       "reason": "Renders the YAML dialog system as Dioxus components."

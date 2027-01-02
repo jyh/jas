@@ -677,6 +677,14 @@ private func runOne(
                 p[k] = v
             }
             valueCtx["panel"] = p
+            // The Artboards panel's writes see the artboards as they are now, not
+            // as they were when the action began: Convert to Artboards selects
+            // those it has just made. Rust's `apply_set_panel_state_with_ctx` too.
+            if StateStore.panelContentId(raw) == "artboards_panel_content", let m = model,
+               var facts = ctx["active_document"] as? [String: Any] {
+                facts["artboards"] = artboardsFacts(m.document)
+                valueCtx["active_document"] = facts
+            }
         }
         // A list or a map is a YAML literal and is stored as itself, unwalked,
         // as `set:` takes it (SET_EFFECT.md section 4) and as the reference

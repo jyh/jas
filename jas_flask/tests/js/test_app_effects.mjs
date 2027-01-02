@@ -276,6 +276,13 @@ describe("Color menu: Invert and Complement (row 782)", () => {
     for (const d of ["wide", "", null, false]) assert.equal(p.evalExpr("abs(d)", { bindings: { d } }), null);
   });
 
+  it("floor, sqrt and max of numbers, and null where the reference gives null", () => {
+    const p = page({}, {}), f = (e, d) => p.evalExpr(e, { bindings: { d, e: 7 } });
+    assert.deepEqual([f("floor(d)", 2.9), f("floor(d)", -2.1), f("sqrt(d)", 9), f("max(d, e)", 9), f("max(1, floor(d))", 0.5), f("max(1, floor(d))", 3.5), f("floor(2.5)"), f("sqrt(16)")], [2, -3, 3, 9, 1, 3, 2, 4]);
+    assert.deepEqual([f("floor(d)", "x"), f("sqrt(d)", -1), f("max(d, d)", "x")], [null, null, null]);
+    assert.equal(f("max(d, e)", "x"), 7);
+  });
+
   it("complement_active_color rotates hue by 180° (exact form), leaves gray unchanged, and complements near-gray", () => {
     const pFill = page(
       { fill_on_top: true, fill_color: "#c86432", stroke_color: "#000000" },

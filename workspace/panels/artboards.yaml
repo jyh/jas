@@ -67,12 +67,10 @@ description: >
   cluster at the bottom-right in order MOVE_UP_BUTTON, MOVE_DOWN_
   BUTTON, NEW_ARTBOARD_BUTTON, DELETE_ARTBOARD_BUTTON.
 
-  REARRANGE_BUTTON is phase-1 deferred; it opens the Rearrange
-  Dialogue which does not exist yet. An accent dot appears on the
-  button when the artboards list has changed since the Dialogue was
-  last opened; the dot clears on Dialogue open. Because the
-  Dialogue is deferred, the dot lights on first list change and
-  remains lit.
+  REARRANGE_BUTTON opens the dialog Rearrange All Artboards; it is
+  grayed with fewer than two artboards. An accent dot appears on the
+  button when the artboards list has changed since the dialog was
+  last opened; opening it clears the dot.
 
   DELETE_ARTBOARD_BUTTON is grayed when deletion would violate the
   at-least-one-artboard invariant (see below).
@@ -94,10 +92,7 @@ description: >
 
   === Phase-1 Deferrals ===
 
-  Artboard Tool (canvas-side create / move / resize), Convert to
-  Artboards (menu grayed), Rearrange Dialogue (menu + footer
-  button grayed), `update_while_dragging` behavior,
-  `video_ruler_pixel_aspect_ratio` visual effect, and all printing.
+  `video_ruler_pixel_aspect_ratio` visual effect.
   Values for deferred stored fields persist and round-trip.
 
 state:
@@ -114,6 +109,13 @@ state:
     nullable: true
     per_document: true
     description: "Artboard id that anchors shift-click range selection. Per document (SCHEMA.md, Per-Document State): each open document holds its own, and a document switch shows that document's."
+
+  renaming_on_canvas:
+    type: string
+    default: null
+    nullable: true
+    per_document: true
+    description: "Id of the artboard whose name is being changed in a field on the canvas (the Artboard tool, a double click on the name), or null. Per document, as renaming_artboard is."
 
   renaming_artboard:
     type: string
@@ -147,9 +149,8 @@ state:
     default: false
     description: >
       True when the artboards list has changed since the Rearrange
-      Dialogue was last opened. Surfaces as the blue-dot accent on
-      REARRANGE_BUTTON. Phase-1: once set, never cleared (Dialogue
-      is deferred).
+      dialog was last opened. Surfaces as the blue-dot accent on
+      REARRANGE_BUTTON.
 
 init:
   artboards_panel_selection: "[]"
@@ -186,8 +187,8 @@ menu:
 
   - label: "Convert to Artboards"
     action: convert_to_artboards
-    enabled_when: "false"
-    description: "Coming soon — convert selected elements into artboards"
+    enabled_when: "active_document.has_selection"
+    description: "Turn each selected element into an artboard of its size"
 
   - label: "Artboard Options..."
     action: open_artboard_options
@@ -197,8 +198,15 @@ menu:
 
   - label: "Rearrange..."
     action: rearrange_artboards
-    enabled_when: "false"
-    description: "Coming soon — batch-reposition artboards into a grid"
+    enabled_when: "active_document.artboards_count >= 2"
+    description: "Lay all artboards out anew, in a grid, a row or a column"
+
+  - separator
+
+  - label: "Move Artwork with Artboard"
+    action: toggle_artboard_move_artwork
+    checked_when: "state.artboard_move_artwork != false"
+    description: "Whether the Artboard tool takes along what lies on an artboard it moves or copies"
 
   - separator
 
@@ -355,8 +363,7 @@ content:
           - separator
           - label: "Convert to Artboards"
             action: convert_to_artboards
-            enabled_when: "false"
-            tooltip: "Coming soon"
+            enabled_when: "active_document.has_selection"
 
     # ── Separator ─────────────────────────────────────────────
 
@@ -371,15 +378,15 @@ content:
       style: { padding: "4 6", gap: 4, alignment: center }
       children:
 
-        # REARRANGE_BUTTON — bottom-left, phase-1 deferred
+        # REARRANGE_BUTTON — bottom-left
         - id: ap_rearrange
           type: icon_button
           icon: rearrange
           summary: "Rearrange Artboards"
-          description: "Coming soon"
+          description: "Lay all artboards out anew"
           style: { size: 16 }
           bind:
-            disabled: "true"
+            disabled: "active_document.artboards_count < 2"
             badge: "panel.rearrange_dirty"
           behavior:
             - event: click

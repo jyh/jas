@@ -67,6 +67,8 @@ They read their parameters as OP_LOG.md says. The `id` of `create_artboard` and 
 | `delete_artboards` | at least one is selected, and not all | the selected ones go; the panel's selection is empty afterwards |
 | `delete_empty_artboards` | there is one that can go | see below |
 | `move_artboard_up`, `move_artboard_down` | a selected one can move that way | as the operations |
+| `convert_to_artboards` | an element is selected on the canvas | see below |
+| `rearrange_artboards` | there are two or more | opens the dialog Rearrange All Artboards, see below |
 | `confirm_artboard_rename` | while renaming | writes the typed name, see below |
 
 That the last one cannot be deleted is held by the menu item and the button, which are greyed out. The keys of the panel are in PANELS.md, *The Artboards panel*, and APP.md, *Keys on the page*.
@@ -79,7 +81,26 @@ That the last one cannot be deleted is held by the menu item and the button, whi
 
 **Deleting empty artboards.** An artboard is empty when no direct child of any layer overlaps it. The child's box is its geometric box, without the stroke, on the page, that is under its own transform and its layer's. Boxes that only touch do not overlap: with an artboard from 0 to 200, a rectangle that begins at 200 leaves it empty. If all are empty the first of the list stays. Afterwards the panel's selection is empty. When nothing can be deleted there is no undo step.
 
-Rearranging artboards and turning elements into artboards stand greyed out in the menu and do nothing.
+**Converting elements to artboards.** Each element of the selection becomes an artboard that covers exactly its painted box on the page, strokes and transforms included, not rounded; the element itself is deleted. An element inside another selected one goes with that one. Passed over, and left selected, are layers, what is locked, itself or by what it stands in, and what has no width or no height. The new artboards go to the end of the list from the undermost element up; each has the next free name `Artboard N`, all else plain. They are then the ones selected in the panel, the first being the anchor. It is one undo step, and none when nothing could be converted.
+
+*Example.* A rect at 10, 20 of 100 by 50 with a stroke of 4, and over it an ellipse from 200, 200 to 260, 240 without one, in a document with one artboard. They become Artboard 2 at 8, 18 of 104 by 54 and Artboard 3 at 200, 200 of 60 by 40.
+
+**Rearranging all artboards.** The dialog lays them out anew in the order of the list. The first stays where it is.
+
+| field | |
+|---|---|
+| Layout (`layout`) | Grid by Row (`grid_by_row`, at the start), Grid by Column (`grid_by_column`), Arrange by Row (`row`): all in one row, Arrange by Column (`column`): all in one column |
+| Columns (`columns`) | a whole number from 1; at the start the least whole number whose square is not less than the number of artboards. Greyed out in the last two layouts |
+| Direction (`direction`) | Left to Right (`ltr`, at the start) or Right to Left (`rtl`) |
+| Spacing (`spacing`) | the gap between columns and between rows, in points, not less than 0; 20 at the start |
+| Move Artwork with Artboard (`artwork`) | on at the start |
+
+- By rows, place i of the list (from 0) is in column i mod c and row ⌊i/c⌋, with c columns. By columns there are r = ⌈n/c⌉ rows, and it is in column ⌊i/r⌋ and row i mod r; the last columns may then stay empty.
+- A column is as wide as its widest artboard, a row as high as its highest. Each artboard stands at the top left of its cell. From right to left each column stands to the left of the one before it.
+- With the artwork, an element that lies wholly on exactly one artboard goes as far as that one. Which elements these are is asked before anything moves, as for a drag of the Artboard tool (TOOLS.md, *Dragging*), groups, masks and locked elements likewise.
+- OK is one operation, `rearrange_artboards {layout, columns, direction, spacing, artwork}`, and one undo step; none when every artboard already stands there. Cancel leaves all as it was. The values are not kept for the next time.
+
+*Example.* Four artboards of 100 by 50, 200 by 50, 100 by 80 and 50 by 50, the first at 0, 0; Grid by Row, 2 columns, spacing 20. They come to 0, 0; 120, 0; 0, 70; 120, 70. From right to left the second stands at −220, 0 and the fourth at −220, 70.
 
 ## The Artboard Options dialog
 

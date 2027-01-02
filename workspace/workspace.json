@@ -4839,6 +4839,13 @@
             "key": "renaming_artboard",
             "value": "null"
           }
+        },
+        {
+          "set_panel_state": {
+            "panel": "artboards",
+            "key": "renaming_on_canvas",
+            "value": "null"
+          }
         }
       ]
     },
@@ -4851,6 +4858,24 @@
             "panel": "artboards",
             "key": "renaming_artboard",
             "value": "null"
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "artboards",
+            "key": "renaming_on_canvas",
+            "value": "null"
+          }
+        }
+      ]
+    },
+    "toggle_artboard_move_artwork": {
+      "description": "Switch whether the Artboard tool takes along the elements that lie on an artboard when it moves or copies it.\n",
+      "category": "artboards",
+      "effects": [
+        {
+          "set": {
+            "artboard_move_artwork": "state.artboard_move_artwork == false"
           }
         }
       ]
@@ -5393,23 +5418,97 @@
       ]
     },
     "convert_to_artboards": {
-      "description": "Turn selected artwork into artboards. NOT BUILT YET: it is deferred by the artboards specification, so the Artboards panel menu shows it greyed out with the tooltip \"Coming soon\", it is never enabled, and its effect is only a log line marking it unbuilt.\nWhat it will do when built. It acts on the canvas SELECTION, not on the artboards selected in the panel. For each selected top-level object that has a non-zero size and does not sit inside a locked layer or group, it creates an artboard exactly covering that object's visible bounding box, and deletes the object. The new artboards are added at the end of the artboard list, lowest-stacked object first, so the object lowest in the layer order gets the lowest new artboard number. Afterwards nothing is selected on the canvas, and the new artboards are the ones selected in the panel.\n",
+      "description": "Turn selected artwork into artboards. Each selected element becomes an artboard that covers exactly its painted box on the page, and is deleted; the new artboards go to the end of the list, from the undermost element up, and are then the ones selected in the panel. Layers, locked elements and elements without a width or a height are passed over and stay selected. Single undo op; ARTBOARDS_PRINT.md, Converting elements to artboards.\n",
       "category": "artboards",
-      "enabled_when": "false",
+      "enabled_when": "active_document.has_selection",
       "effects": [
         {
-          "log": "convert_to_artboards (deferred)"
+          "let": {
+            "were": "map(active_document.artboards, fun ab -> ab.id)"
+          }
+        },
+        "snapshot",
+        {
+          "doc.convert_to_artboards": {}
+        },
+        {
+          "set_panel_state": {
+            "panel": "artboards",
+            "key": "panel_selection_anchor",
+            "value": "if all(active_document.artboards, fun ab -> mem(ab.id, were)) then panel.panel_selection_anchor else filter(active_document.artboards, fun ab -> not mem(ab.id, were))[0].id"
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "artboards",
+            "key": "artboards_panel_selection",
+            "value": "if all(active_document.artboards, fun ab -> mem(ab.id, were)) then active_document.artboards_panel_selection_ids else map(filter(active_document.artboards, fun ab -> not mem(ab.id, were)), fun ab -> ab.id)"
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "artboards",
+            "key": "rearrange_dirty",
+            "value": "if all(active_document.artboards, fun ab -> mem(ab.id, were)) then panel.rearrange_dirty else true"
+          }
         }
       ]
     },
     "rearrange_artboards": {
-      "description": "Open the Rearrange All Artboards dialog. NOT BUILT YET: the dialog is deferred by the artboards specification, so the Artboards panel menu's \"Rearrange...\" item and the panel's Rearrange footer button are greyed out with the tooltip \"Coming soon\", this action is never enabled, and its effect is only a log line marking it unbuilt.\nWhat it will do when built. It opens a dialog that lays every artboard out again on a grid, in the order the artboards panel lists them: the first goes top-left (top-right when the direction is right-to-left). The dialog chooses one of four layouts (a grid filled row by row, which is the default; a grid filled column by column; one horizontal row; one vertical column), a number of columns for the two grid layouts (by default the square root of the artboard count, rounded up), a direction (left-to-right by default, or mirrored), one spacing in points used both across and down (20 by default), and whether the artwork on each artboard moves with it (on by default). It will be enabled only when the document has at least two artboards.\n",
+      "description": "Open the Rearrange All Artboards dialog, which lays every artboard out anew in the order of the panel's list. Opening it takes away the panel's mark that the list has changed.\n",
       "category": "artboards",
-      "enabled_when": "false",
+      "enabled_when": "active_document.artboards_count >= 2",
       "effects": [
         {
-          "log": "rearrange_artboards (deferred)"
+          "set_panel_state": {
+            "panel": "artboards",
+            "key": "rearrange_dirty",
+            "value": "false"
+          }
+        },
+        {
+          "open_dialog": {
+            "id": "rearrange_artboards",
+            "params": {
+              "count": "active_document.artboards_count"
+            }
+          }
         }
+      ]
+    },
+    "rearrange_artboards_confirm": {
+      "description": "The OK of Rearrange All Artboards. Single undo op, and none when every artboard already stands where it would go.\n",
+      "category": "artboards",
+      "params": {
+        "layout": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "number"
+        },
+        "direction": {
+          "type": "string"
+        },
+        "spacing": {
+          "type": "number"
+        },
+        "artwork": {
+          "type": "bool"
+        }
+      },
+      "effects": [
+        "snapshot",
+        {
+          "doc.op": {
+            "op": "rearrange_artboards",
+            "layout": "param.layout",
+            "columns": "max(1, floor(param.columns))",
+            "direction": "param.direction",
+            "spacing": "max(0, param.spacing)",
+            "artwork": "param.artwork"
+          }
+        },
+        "close_dialog"
       ]
     },
     "open_document_setup": {
@@ -12227,6 +12326,11 @@
       "default": false,
       "description": "When true, Blending Mode contributes to the wand match predicate. Compares blend_mode enum values for exact equality \u2014 there is no tolerance, blend mode is categorical. Default false (the reference design ships this checkbox unchecked).\n"
     },
+    "artboard_move_artwork": {
+      "type": "bool",
+      "default": true,
+      "description": "Whether an artboard that the Artboard tool moves or copies takes along the elements that lie on it. Switched in the Artboards panel's menu.\n"
+    },
     "eyedropper_fill": {
       "type": "bool",
       "default": true,
@@ -13408,7 +13512,7 @@
       "id": "artboards_panel_content",
       "type": "panel",
       "summary": "Artboards",
-      "description": "Artboards panel \u2014 every document has at least one artboard (print page region) with a unique internal id, a positional 1-based number, a user-editable name, position/size, and a fill. New documents seed a single 612\u00d7792pt (US Letter) artboard; subsequent New Artboard actions inherit size from the topmost existing artboard. See transcripts/ARTBOARDS.md for the full specification.\n=== Row Layout ===\nEach row is laid out left to right as:\nARTBOARD_NUMBER \u2014 ARTBOARD_NAME \u2014 ARTBOARD_OPTIONS_BUTTON\nARTBOARD_NUMBER is the 1-based position of the row in the list. It is a derived value, not a stored identifier. Delete, reorder, and undo all renumber automatically so the column is always dense (1..N with no gaps). Clicking the number cell makes that row the sole panel-selected row \u2014 a shortcut for \"make current\".\nARTBOARD_NAME is the artboard's user-editable name. Click selects the row using standard click / shift-click / cmd-click rules. Click-and-wait on the name, F2, Enter, or the Rename menu entry enters inline rename mode; Enter or blur commits, Escape cancels. Trim-on-commit strips whitespace; empty names silently revert. Duplicate names are allowed.\nARTBOARD_OPTIONS_BUTTON opens the Artboard Options Dialogue for that row's artboard regardless of panel-selection. No selection side effects.\n=== Panel Selection ===\nPanel-selection is a set of 0..N artboards tracked by stable id. Click replaces the selection with that row; shift-click extends from the anchor to the clicked row; cmd-click toggles the clicked row in or out of the selection. Clicking empty panel area (below the last row) is a no-op. Panel-selection survives reorder because it keys on id, not position.\n=== Current Artboard ===\nCurrent is exactly one artboard, always. Derived as `topmost panel-selected artboard, else artboard at position 1`. Used by ALIGN_TO_ARTBOARD_BUTTON and any future fit-to-artboard / zoom-to-artboard commands. There is no canvas indicator for current \u2014 it's a tiebreaker for commands, not a UI state.\n=== Reordering ===\nDrag panel-selected rows to a new position, use MOVE_UP_BUTTON / MOVE_DOWN_BUTTON in the footer, or press Option+Up / Option+Down. The arrow keys alone move the selection, one row at a time. For discontiguous selections the swap-with-neighbor-skipping- selected-neighbors rule applies: iterate top-to-bottom; each selected row swaps with the row above it, skipping rows that are themselves selected or already at position 1. Move Down is symmetric. Each reorder is a single undo op.\n=== Footer ===\nREARRANGE_BUTTON sits at the bottom-left; the remaining buttons cluster at the bottom-right in order MOVE_UP_BUTTON, MOVE_DOWN_ BUTTON, NEW_ARTBOARD_BUTTON, DELETE_ARTBOARD_BUTTON.\nREARRANGE_BUTTON is phase-1 deferred; it opens the Rearrange Dialogue which does not exist yet. An accent dot appears on the button when the artboards list has changed since the Dialogue was last opened; the dot clears on Dialogue open. Because the Dialogue is deferred, the dot lights on first list change and remains lit.\nDELETE_ARTBOARD_BUTTON is grayed when deletion would violate the at-least-one-artboard invariant (see below).\nNEW_ARTBOARD_BUTTON creates silently (no Dialogue). Default size inherits from the topmost existing artboard, else 612\u00d7792 pt. Default position offset `(20, 20)` pt from the topmost panel- selected artboard's top-left, else `(0, 0)`. All display toggles off, transparent fill, name `Artboard N` with smallest unused N.\n=== At-Least-One-Artboard Invariant ===\n`document.artboards.length >= 1` is enforced at every observable state. `Delete Artboards` (menu, footer, Delete / Backspace) is grayed when panel-selection spans all existing artboards. Load- time repair inserts a default artboard when the document has `artboards: []` or no `artboards:` key at all, logging `Document had no artboards; inserted default.`\n=== Phase-1 Deferrals ===\nArtboard Tool (canvas-side create / move / resize), Convert to Artboards (menu grayed), Rearrange Dialogue (menu + footer button grayed), `update_while_dragging` behavior, `video_ruler_pixel_aspect_ratio` visual effect, and all printing. Values for deferred stored fields persist and round-trip.\n",
+      "description": "Artboards panel \u2014 every document has at least one artboard (print page region) with a unique internal id, a positional 1-based number, a user-editable name, position/size, and a fill. New documents seed a single 612\u00d7792pt (US Letter) artboard; subsequent New Artboard actions inherit size from the topmost existing artboard. See transcripts/ARTBOARDS.md for the full specification.\n=== Row Layout ===\nEach row is laid out left to right as:\nARTBOARD_NUMBER \u2014 ARTBOARD_NAME \u2014 ARTBOARD_OPTIONS_BUTTON\nARTBOARD_NUMBER is the 1-based position of the row in the list. It is a derived value, not a stored identifier. Delete, reorder, and undo all renumber automatically so the column is always dense (1..N with no gaps). Clicking the number cell makes that row the sole panel-selected row \u2014 a shortcut for \"make current\".\nARTBOARD_NAME is the artboard's user-editable name. Click selects the row using standard click / shift-click / cmd-click rules. Click-and-wait on the name, F2, Enter, or the Rename menu entry enters inline rename mode; Enter or blur commits, Escape cancels. Trim-on-commit strips whitespace; empty names silently revert. Duplicate names are allowed.\nARTBOARD_OPTIONS_BUTTON opens the Artboard Options Dialogue for that row's artboard regardless of panel-selection. No selection side effects.\n=== Panel Selection ===\nPanel-selection is a set of 0..N artboards tracked by stable id. Click replaces the selection with that row; shift-click extends from the anchor to the clicked row; cmd-click toggles the clicked row in or out of the selection. Clicking empty panel area (below the last row) is a no-op. Panel-selection survives reorder because it keys on id, not position.\n=== Current Artboard ===\nCurrent is exactly one artboard, always. Derived as `topmost panel-selected artboard, else artboard at position 1`. Used by ALIGN_TO_ARTBOARD_BUTTON and any future fit-to-artboard / zoom-to-artboard commands. There is no canvas indicator for current \u2014 it's a tiebreaker for commands, not a UI state.\n=== Reordering ===\nDrag panel-selected rows to a new position, use MOVE_UP_BUTTON / MOVE_DOWN_BUTTON in the footer, or press Option+Up / Option+Down. The arrow keys alone move the selection, one row at a time. For discontiguous selections the swap-with-neighbor-skipping- selected-neighbors rule applies: iterate top-to-bottom; each selected row swaps with the row above it, skipping rows that are themselves selected or already at position 1. Move Down is symmetric. Each reorder is a single undo op.\n=== Footer ===\nREARRANGE_BUTTON sits at the bottom-left; the remaining buttons cluster at the bottom-right in order MOVE_UP_BUTTON, MOVE_DOWN_ BUTTON, NEW_ARTBOARD_BUTTON, DELETE_ARTBOARD_BUTTON.\nREARRANGE_BUTTON opens the dialog Rearrange All Artboards; it is grayed with fewer than two artboards. An accent dot appears on the button when the artboards list has changed since the dialog was last opened; opening it clears the dot.\nDELETE_ARTBOARD_BUTTON is grayed when deletion would violate the at-least-one-artboard invariant (see below).\nNEW_ARTBOARD_BUTTON creates silently (no Dialogue). Default size inherits from the topmost existing artboard, else 612\u00d7792 pt. Default position offset `(20, 20)` pt from the topmost panel- selected artboard's top-left, else `(0, 0)`. All display toggles off, transparent fill, name `Artboard N` with smallest unused N.\n=== At-Least-One-Artboard Invariant ===\n`document.artboards.length >= 1` is enforced at every observable state. `Delete Artboards` (menu, footer, Delete / Backspace) is grayed when panel-selection spans all existing artboards. Load- time repair inserts a default artboard when the document has `artboards: []` or no `artboards:` key at all, logging `Document had no artboards; inserted default.`\n=== Phase-1 Deferrals ===\n`video_ruler_pixel_aspect_ratio` visual effect. Values for deferred stored fields persist and round-trip.\n",
       "state": {
         "artboards_panel_selection": {
           "type": "list",
@@ -13423,6 +13527,13 @@
           "nullable": true,
           "per_document": true,
           "description": "Artboard id that anchors shift-click range selection. Per document (SCHEMA.md, Per-Document State): each open document holds its own, and a document switch shows that document's."
+        },
+        "renaming_on_canvas": {
+          "type": "string",
+          "default": null,
+          "nullable": true,
+          "per_document": true,
+          "description": "Id of the artboard whose name is being changed in a field on the canvas (the Artboard tool, a double click on the name), or null. Per document, as renaming_artboard is."
         },
         "renaming_artboard": {
           "type": "string",
@@ -13451,7 +13562,7 @@
         "rearrange_dirty": {
           "type": "bool",
           "default": false,
-          "description": "True when the artboards list has changed since the Rearrange Dialogue was last opened. Surfaces as the blue-dot accent on REARRANGE_BUTTON. Phase-1: once set, never cleared (Dialogue is deferred).\n"
+          "description": "True when the artboards list has changed since the Rearrange dialog was last opened. Surfaces as the blue-dot accent on REARRANGE_BUTTON.\n"
         }
       },
       "init": {
@@ -13495,8 +13606,8 @@
         {
           "label": "Convert to Artboards",
           "action": "convert_to_artboards",
-          "enabled_when": "false",
-          "description": "Coming soon \u2014 convert selected elements into artboards"
+          "enabled_when": "active_document.has_selection",
+          "description": "Turn each selected element into an artboard of its size"
         },
         {
           "label": "Artboard Options...",
@@ -13510,8 +13621,15 @@
         {
           "label": "Rearrange...",
           "action": "rearrange_artboards",
-          "enabled_when": "false",
-          "description": "Coming soon \u2014 batch-reposition artboards into a grid"
+          "enabled_when": "active_document.artboards_count >= 2",
+          "description": "Lay all artboards out anew, in a grid, a row or a column"
+        },
+        "separator",
+        {
+          "label": "Move Artwork with Artboard",
+          "action": "toggle_artboard_move_artwork",
+          "checked_when": "state.artboard_move_artwork != false",
+          "description": "Whether the Artboard tool takes along what lies on an artboard it moves or copies"
         },
         "separator",
         {
@@ -13752,8 +13870,7 @@
                 {
                   "label": "Convert to Artboards",
                   "action": "convert_to_artboards",
-                  "enabled_when": "false",
-                  "tooltip": "Coming soon"
+                  "enabled_when": "active_document.has_selection"
                 }
               ]
             }
@@ -13777,12 +13894,12 @@
                 "type": "icon_button",
                 "icon": "rearrange",
                 "summary": "Rearrange Artboards",
-                "description": "Coming soon",
+                "description": "Lay all artboards out anew",
                 "style": {
                   "size": 16
                 },
                 "bind": {
-                  "disabled": "true",
+                  "disabled": "active_document.artboards_count < 2",
                   "badge": "panel.rearrange_dirty"
                 },
                 "behavior": [
@@ -25209,6 +25326,30 @@
         "shift_held": {
           "default": false
         },
+        "box_x1": {
+          "default": 0.0
+        },
+        "box_y1": {
+          "default": 0.0
+        },
+        "box_x2": {
+          "default": 0.0
+        },
+        "box_y2": {
+          "default": 0.0
+        },
+        "doc_x1": {
+          "default": 0.0
+        },
+        "doc_y1": {
+          "default": 0.0
+        },
+        "doc_x2": {
+          "default": 0.0
+        },
+        "doc_y2": {
+          "default": 0.0
+        },
         "moved": {
           "default": false
         },
@@ -25220,6 +25361,9 @@
         },
         "hit_handle_pos": {
           "default": null
+        },
+        "hit_name": {
+          "default": false
         },
         "click_narrows": {
           "default": null
@@ -25394,6 +25538,31 @@
             ]
           },
           {
+            "if": "tool.artboard.mode == 'creating'",
+            "then": [
+              {
+                "set": {
+                  "tool.artboard.box_x2": "if event.modifiers.shift then tool.artboard.press_x + (if event.x >= tool.artboard.press_x then 1 else 0 - 1) * max(abs(event.x - tool.artboard.press_x), abs(event.y - tool.artboard.press_y)) else event.x"
+                }
+              },
+              {
+                "set": {
+                  "tool.artboard.box_y2": "if event.modifiers.shift then tool.artboard.press_y + (if event.y >= tool.artboard.press_y then 1 else 0 - 1) * max(abs(event.x - tool.artboard.press_x), abs(event.y - tool.artboard.press_y)) else event.y"
+                }
+              },
+              {
+                "set": {
+                  "tool.artboard.box_x1": "if event.modifiers.alt then 2 * tool.artboard.press_x - tool.artboard.box_x2 else tool.artboard.press_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.artboard.box_y1": "if event.modifiers.alt then 2 * tool.artboard.press_y - tool.artboard.box_y2 else tool.artboard.press_y"
+                }
+              }
+            ]
+          },
+          {
             "if": "tool.artboard.mode == 'moving' && tool.artboard.moved",
             "then": [
               {
@@ -25402,7 +25571,8 @@
                   "press_y": "tool.artboard.doc_press_y",
                   "cursor_x": "event.doc_x",
                   "cursor_y": "event.doc_y",
-                  "shift_held": "event.modifiers.shift"
+                  "shift_held": "event.modifiers.shift",
+                  "artwork": "state.artboard_move_artwork != false"
                 }
               }
             ]
@@ -25431,7 +25601,8 @@
                   "press_x": "tool.artboard.doc_press_x",
                   "press_y": "tool.artboard.doc_press_y",
                   "cursor_x": "event.doc_x",
-                  "cursor_y": "event.doc_y"
+                  "cursor_y": "event.doc_y",
+                  "artwork": "state.artboard_move_artwork != false"
                 }
               }
             ]
@@ -25442,11 +25613,31 @@
             "if": "tool.artboard.mode == 'creating' && tool.artboard.moved",
             "then": [
               {
+                "set": {
+                  "tool.artboard.doc_x2": "if event.modifiers.shift then tool.artboard.doc_press_x + (if event.doc_x >= tool.artboard.doc_press_x then 1 else 0 - 1) * floor(max(abs(event.doc_x - tool.artboard.doc_press_x), abs(event.doc_y - tool.artboard.doc_press_y)) + 0.5) else event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.artboard.doc_y2": "if event.modifiers.shift then tool.artboard.doc_press_y + (if event.doc_y >= tool.artboard.doc_press_y then 1 else 0 - 1) * floor(max(abs(event.doc_x - tool.artboard.doc_press_x), abs(event.doc_y - tool.artboard.doc_press_y)) + 0.5) else event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.artboard.doc_x1": "if event.modifiers.alt then 2 * tool.artboard.doc_press_x - tool.artboard.doc_x2 else tool.artboard.doc_press_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.artboard.doc_y1": "if event.modifiers.alt then 2 * tool.artboard.doc_press_y - tool.artboard.doc_y2 else tool.artboard.doc_press_y"
+                }
+              },
+              {
                 "doc.artboard.create_commit": {
-                  "x1": "tool.artboard.doc_press_x",
-                  "y1": "tool.artboard.doc_press_y",
-                  "x2": "event.doc_x",
-                  "y2": "event.doc_y"
+                  "x1": "tool.artboard.doc_x1",
+                  "y1": "tool.artboard.doc_y1",
+                  "x2": "tool.artboard.doc_x2",
+                  "y2": "tool.artboard.doc_y2"
                 }
               }
             ]
@@ -25460,7 +25651,8 @@
                   "press_y": "tool.artboard.doc_press_y",
                   "cursor_x": "event.doc_x",
                   "cursor_y": "event.doc_y",
-                  "shift_held": "event.modifiers.shift"
+                  "shift_held": "event.modifiers.shift",
+                  "artwork": "state.artboard_move_artwork != false"
                 }
               }
             ]
@@ -25489,7 +25681,8 @@
                   "press_x": "tool.artboard.doc_press_x",
                   "press_y": "tool.artboard.doc_press_y",
                   "cursor_x": "event.doc_x",
-                  "cursor_y": "event.doc_y"
+                  "cursor_y": "event.doc_y",
+                  "artwork": "state.artboard_move_artwork != false"
                 }
               }
             ]
@@ -25532,7 +25725,25 @@
             }
           },
           {
-            "if": "tool.artboard.hit_artboard_id != null && tool.artboard.hit_handle_pos == null",
+            "set": {
+              "tool.artboard.mode": "'idle'"
+            }
+          },
+          {
+            "set": {
+              "tool.artboard.click_narrows": "null"
+            }
+          },
+          {
+            "if": "tool.artboard.hit_name",
+            "then": [
+              {
+                "doc.artboard.rename_on_canvas": {}
+              }
+            ]
+          },
+          {
+            "if": "tool.artboard.hit_artboard_id != null && tool.artboard.hit_handle_pos == null && not tool.artboard.hit_name",
             "then": [
               {
                 "open_dialog": {
@@ -25601,10 +25812,10 @@
           "if": "tool.artboard.mode == 'creating' && tool.artboard.moved",
           "render": {
             "type": "marquee_rect",
-            "x1": "tool.artboard.press_x",
-            "y1": "tool.artboard.press_y",
-            "x2": "tool.artboard.cursor_x",
-            "y2": "tool.artboard.cursor_y"
+            "x1": "tool.artboard.box_x1",
+            "y1": "tool.artboard.box_y1",
+            "x2": "tool.artboard.box_x2",
+            "y2": "tool.artboard.box_y2"
           }
         },
         {
@@ -41753,6 +41964,283 @@
                   "cm_preserve_rgb_numbers": "dialog.cm_preserve_rgb_numbers",
                   "adv_print_as_bitmap": "dialog.adv_print_as_bitmap",
                   "adv_overprint_flattener_preset": "dialog.adv_overprint_flattener_preset"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "rearrange_artboards": {
+      "summary": "Rearrange All Artboards",
+      "description": "Lays all artboards out anew, in the order of the Artboards panel's list; the first stays where it is. OK is one undo step, Cancel leaves all as it was. ARTBOARDS_PRINT.md, Rearranging all artboards.\n",
+      "modal": true,
+      "width": 340,
+      "params": {
+        "count": {
+          "type": "number"
+        }
+      },
+      "state": {
+        "layout": {
+          "type": "enum",
+          "values": [
+            "grid_by_row",
+            "grid_by_column",
+            "row",
+            "column"
+          ],
+          "default": "grid_by_row"
+        },
+        "columns": {
+          "type": "number",
+          "default": 1
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "default": "ltr"
+        },
+        "spacing": {
+          "type": "number",
+          "default": 20
+        },
+        "artwork": {
+          "type": "bool",
+          "default": true
+        }
+      },
+      "init": {
+        "columns": "0 - floor(0 - sqrt(param.count))"
+      },
+      "content": {
+        "type": "container",
+        "layout": "column",
+        "style": {
+          "gap": 10,
+          "padding": 16
+        },
+        "children": [
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "col",
+                "col": 4,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "Layout:",
+                    "style": {
+                      "font_size": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "col",
+                "col": 8,
+                "children": [
+                  {
+                    "id": "ra_layout",
+                    "summary": "Layout",
+                    "type": "select",
+                    "options": [
+                      {
+                        "label": "Grid by Row",
+                        "value": "grid_by_row"
+                      },
+                      {
+                        "label": "Grid by Column",
+                        "value": "grid_by_column"
+                      },
+                      {
+                        "label": "Arrange by Row",
+                        "value": "row"
+                      },
+                      {
+                        "label": "Arrange by Column",
+                        "value": "column"
+                      }
+                    ],
+                    "bind": {
+                      "value": "dialog.layout"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "col",
+                "col": 4,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "Columns:",
+                    "style": {
+                      "font_size": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "col",
+                "col": 8,
+                "children": [
+                  {
+                    "id": "ra_columns",
+                    "summary": "Columns",
+                    "type": "number_input",
+                    "min": 1,
+                    "step": 1,
+                    "style": {
+                      "width": 80
+                    },
+                    "bind": {
+                      "value": "dialog.columns",
+                      "disabled": "dialog.layout == 'row' or dialog.layout == 'column'"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "col",
+                "col": 4,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "Direction:",
+                    "style": {
+                      "font_size": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "col",
+                "col": 8,
+                "children": [
+                  {
+                    "id": "ra_direction",
+                    "summary": "Direction",
+                    "type": "select",
+                    "options": [
+                      {
+                        "label": "Left to Right",
+                        "value": "ltr"
+                      },
+                      {
+                        "label": "Right to Left",
+                        "value": "rtl"
+                      }
+                    ],
+                    "bind": {
+                      "value": "dialog.direction"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "col",
+                "col": 4,
+                "children": [
+                  {
+                    "type": "text",
+                    "content": "Spacing:",
+                    "style": {
+                      "font_size": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "col",
+                "col": 8,
+                "children": [
+                  {
+                    "id": "ra_spacing",
+                    "summary": "Spacing",
+                    "type": "number_input",
+                    "min": 0,
+                    "style": {
+                      "width": 80
+                    },
+                    "bind": {
+                      "value": "dialog.spacing"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "children": [
+              {
+                "type": "col",
+                "col": 12,
+                "children": [
+                  {
+                    "id": "ra_artwork",
+                    "type": "toggle",
+                    "label": "Move Artwork with Artboard",
+                    "bind": {
+                      "checked": "dialog.artwork"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "container",
+            "layout": "row",
+            "style": {
+              "gap": 8,
+              "alignment": "center"
+            },
+            "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
+              {
+                "id": "ra_cancel",
+                "type": "button",
+                "label": "Cancel",
+                "action": "dismiss_dialog"
+              },
+              {
+                "id": "ra_ok",
+                "type": "button",
+                "label": "OK",
+                "action": "rearrange_artboards_confirm",
+                "variant": "primary",
+                "params": {
+                  "layout": "dialog.layout",
+                  "columns": "dialog.columns",
+                  "direction": "dialog.direction",
+                  "spacing": "dialog.spacing",
+                  "artwork": "dialog.artwork"
                 }
               }
             ]

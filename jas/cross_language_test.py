@@ -2050,6 +2050,10 @@ class CrossLanguageTest(absltest.TestCase):
         # P2: move_artboards_up / move_artboards_down (swap-skipping-selected).
         self._run_operation_fixture("artboard_reorder.json")
 
+    def test_operation_artboard_rearrange(self):
+        # The dialog Rearrange All Artboards.
+        self._run_operation_fixture("artboard_rearrange.json")
+
     def test_operation_artboard_delete(self):
         # P2: delete_artboard_by_id (missing id is a journal-nothing no-op).
         self._run_operation_fixture("artboard_delete.json")

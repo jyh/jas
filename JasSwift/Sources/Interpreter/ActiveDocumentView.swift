@@ -164,6 +164,27 @@ public func treeVisibleRows(
     return out
 }
 
+/// `active_document.artboards`: one map for each artboard, in the list's order
+/// (ARTBOARDS.md §Artboard data model).
+func artboardsFacts(_ document: Document) -> [[String: Any]] {
+    document.artboards.enumerated().map { (i, ab) in
+        [
+            "id": ab.id,
+            "name": ab.name,
+            "number": i + 1,
+            "x": ab.x,
+            "y": ab.y,
+            "width": ab.width,
+            "height": ab.height,
+            "fill": ab.fill.asCanonical,
+            "show_center_mark": ab.showCenterMark,
+            "show_cross_hairs": ab.showCrossHairs,
+            "show_video_safe_areas": ab.showVideoSafeAreas,
+            "video_ruler_pixel_aspect_ratio": ab.videoRulerPixelAspectRatio,
+        ]
+    }
+}
+
 public func buildActiveDocumentView(
     model: Model?,
     layersPanelSelection: [[Int]] = [],
@@ -321,23 +342,7 @@ public func buildActiveDocumentView(
     let elementSelection: [[String: Any]] = sortedSelection.map {
         ["__path__": $0.path]
     }
-    // Artboard view (ARTBOARDS.md §Artboard data model).
-    let artboardsView: [[String: Any]] = m.document.artboards.enumerated().map { (i, ab) in
-        [
-            "id": ab.id,
-            "name": ab.name,
-            "number": i + 1,
-            "x": ab.x,
-            "y": ab.y,
-            "width": ab.width,
-            "height": ab.height,
-            "fill": ab.fill.asCanonical,
-            "show_center_mark": ab.showCenterMark,
-            "show_cross_hairs": ab.showCrossHairs,
-            "show_video_safe_areas": ab.showVideoSafeAreas,
-            "video_ruler_pixel_aspect_ratio": ab.videoRulerPixelAspectRatio,
-        ]
-    }
+    let artboardsView = artboardsFacts(m.document)
     // THE shared rule (Document/Artboard.swift `currentArtboard`), not a
     // second copy of it — this used to be the only place the rule was
     // written, so every other site that wanted "the current artboard"
