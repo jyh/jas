@@ -20625,7 +20625,11 @@ mod tests {
         let this = sites.iter().find(|(p, _)| p.ends_with(&renderer));
         // renderer.rs: the intercept, plus this test's own needle and doc.
         assert!(this.is_some(), "the control: the intercept is found ({sites:?})");
-        let others: Vec<_> = sites.iter().filter(|(p, _)| !p.ends_with(&renderer)).collect();
+        // ffi.rs: `jas_document_close`, by which a shell carries out the
+        // `remove_tab` that a reply names. It is that one call and no more.
+        let door = std::path::Path::new("src").join("ffi.rs");
+        let others: Vec<_> = sites.iter()
+            .filter(|(p, n)| !p.ends_with(&renderer) && !(p.ends_with(&door) && *n == 1)).collect();
         assert!(others.is_empty(), "a surface closes a tab without asking: {others:?}");
         let src = std::fs::read_to_string(root.join("interpreter/renderer.rs")).unwrap();
         let calls = src.lines().filter(|l| l.trim_start().starts_with("st.close_tab(")).count();
