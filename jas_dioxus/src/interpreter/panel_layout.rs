@@ -807,6 +807,35 @@ fn flow_natural_w(n: &Value, kids: &[(i64, &Value)], gap: i64, ctx: &Value) -> i
     kids.iter().map(|&(_, c)| natural_w(c, ctx)).max().unwrap_or(0)
 }
 
+/// A dialog's `n`, with room for each sentence of a column that is wider than
+/// the column: a dialog is read, and the web breaks its sentences into lines.
+/// A panel's words stay on their one line, as [`measure`] lays them.
+pub(crate) fn with_room_for_sentences(n: &mut Value, avail_w: i64, ctx: &Value) {
+    let (_, right, _, left) = parse_padding(style(n).get("padding").unwrap_or(&Value::Null));
+    let column = is_container(n) && resolved_layout(n) == "column";
+    let inner_w = resolve_dim(&dim(style(n).get("width"), ctx), avail_w).unwrap_or(avail_w).min(avail_w) - left - right;
+    if let Some(content) = n.get_mut("content").filter(|c| c.is_object()) {
+        with_room_for_sentences(content, avail_w, ctx);
+    }
+    if !column || inner_w <= 0 { return; }
+    for child in n.get_mut("children").and_then(Value::as_array_mut).into_iter().flatten() {
+        if node_type(child) != "text" {
+            with_room_for_sentences(child, inner_w, ctx);
+            continue;
+        }
+        let raw = child.get("content").and_then(Value::as_str).unwrap_or("");
+        let size = style(child).get("font_size").and_then(Value::as_f64).unwrap_or(12.0);
+        // A letter is a little over half as wide as it is high, and a line ends
+        // at a word, so it holds less than its width.
+        let words = eval_text(raw, ctx).chars().count() as f64 * size * 0.55;
+        let lines = (words / (inner_w as f64 * 0.9)).ceil();
+        if lines < 2.0 { continue; }
+        let height = (lines * size * 1.4).ceil() as i64;
+        if !child["style"].is_object() { child["style"] = serde_json::json!({}); }
+        child["style"]["min_height"] = height.into();
+    }
+}
+
 /// Returns (w, h, items) with item coords RELATIVE to this node's origin.
 fn measure(
     n: &Value,

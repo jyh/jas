@@ -1472,6 +1472,15 @@ static class Program
             (ActWire.NeedsClipboard("") ?? "(null)") + "|" + (ActWire.NeedsClipboard("{") ?? "(null)"));
         Eq("needs clipboard: a refusal with no detail still asks, unnamed", "",
             ActWire.NeedsClipboard("""{"panel_event":"NeedsClipboard"}""") ?? "(null)");
+        Eq("a person's title: the document, its mark, the app", "a tree.svg - Jas|Untitled-1 * - Jas|Jas",
+            TitleVerdict.ForPerson("a tree.svg", false) + "|" + TitleVerdict.ForPerson("Untitled-1", true) + "|" + TitleVerdict.ForPerson("", true));
+        {
+            var shown = Look.Read("""{"look":{"name":"light_gray","dark":false,"colors":{"text":"#1d1d1f","handle_hover":"rgba(0,0,0,0.1)"}}}""")!;
+            Eq("look: the name, light, and the colours that are one", "light_gray|False|text=(29, 29, 31)",
+                $"{shown.Name}|{shown.Dark}|" + string.Join(",", shown.Colors.Select(c => $"{c.Key}={c.Value}")));
+            Eq("look: an arrangement without one, and no arrangement", "none|none",
+                (Look.Read("""{"name":"Default"}""") is null ? "none" : "some") + "|" + (Look.Read("") is null ? "none" : "some"));
+        }
         // The submenus whose rows the engine gives: drawn as they come, and a
         // chosen one goes back by its number, the separators counted.
         {
@@ -2319,6 +2328,9 @@ static class Program
         Eq("words top: half of what the line leaves of its place, never above it",
             "3.5|0|0", string.Join("|", new[] { (20.0, 13.0), (16.0, 16.0), (12.0, 16.0) }
                 .Select(t => PanelWire.WordsTop(t.Item1, t.Item2).ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        // A dialog's sentence has room for its lines, and wraps; a label does not.
+        Eq("a sentence wraps where the engine gave it lines, a label never",
+            "True|False", $"{PanelWire.HasLines(51, 16)}|{PanelWire.HasLines(20, 16)}");
 
         // jas STATUS-flask 1045 (RULED: below): an open_menu popup opens BELOW the
         // button that asked, for parity with the Mac (#1141) and the web. Measured

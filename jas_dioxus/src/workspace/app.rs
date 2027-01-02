@@ -42,26 +42,9 @@ pub(crate) fn appearance_bootstrap_js(ws: &crate::interpreter::workspace::Worksp
     let theme = ws.theme();
     let base_colors = crate::interpreter::workspace::resolved_theme_colors(theme, Some("dark_gray"));
     let default_active = theme.get("active").and_then(|v| v.as_str()).unwrap_or("dark_gray");
-    let mut keys: Vec<String> = theme
-        .get("appearances")
-        .and_then(|v| v.as_object())
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default();
-    keys.sort_by_key(|k| match k.as_str() {
-        "dark_gray" => (0, k.clone()),
-        "medium_gray" => (1, k.clone()),
-        "light_gray" => (2, k.clone()),
-        _ => (3, k.clone()),
-    });
     let mut all_apps = serde_json::Map::new();
     let mut app_list = Vec::new();
-    for name in &keys {
-        let label = theme
-            .get("appearances")
-            .and_then(|a| a.get(name))
-            .and_then(|a| a.get("label"))
-            .and_then(|v| v.as_str())
-            .unwrap_or(name);
+    for (name, label) in &ws.appearances() {
         let resolved = crate::interpreter::workspace::resolved_theme_colors(theme, Some(name));
         all_apps.insert(
             name.clone(),

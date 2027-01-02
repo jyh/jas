@@ -905,6 +905,12 @@ internal static class PanelWire
     /// </summary>
     internal static double WordsTop(double place, double line) => line < place ? (place - line) / 2 : 0;
 
+    /// <summary>
+    /// Whether the engine gave words room for more than one line: a sentence of
+    /// a dialog, which breaks into lines where a label of a panel is cut short.
+    /// </summary>
+    internal static bool HasLines(double place, double line) => place >= 2 * line;
+
     /// <summary>Row 656: the size of a leaf's words when its spec gives none.</summary>
     internal const double DefaultWordSize = 12;
 
@@ -2613,6 +2619,41 @@ internal sealed class LongPressGate
         if (_opened == true) { return Fate.Dropped; }
         _held = send;
         return Fate.Held;
+    }
+}
+
+/// <summary>
+/// What the appearance in use looks like, a layout's `"look"`: its name, whether
+/// its window is dark, and the theme's colours by name. The shell chooses none.
+/// </summary>
+internal sealed record Look(string Name, bool Dark, IReadOnlyDictionary<string, (byte R, byte G, byte B)> Colors)
+{
+    /// <summary>Null for a layout without one. A colour that is no `#rrggbb` is not in the list.</summary>
+    internal static Look? Read(string layout)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(layout);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("look", out var look)
+                || look.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !look.TryGetProperty("name", out var name)
+                || name.ValueKind != System.Text.Json.JsonValueKind.String
+                || !look.TryGetProperty("dark", out var dark)
+                || !look.TryGetProperty("colors", out var all)
+                || all.ValueKind != System.Text.Json.JsonValueKind.Object) { return null; }
+            var colors = new Dictionary<string, (byte R, byte G, byte B)>(StringComparer.Ordinal);
+            foreach (var c in all.EnumerateObject())
+            {
+                if (c.Value.ValueKind == System.Text.Json.JsonValueKind.String
+                    && PanelWire.SurfaceFill(c.Value.GetString()) is { } rgb) { colors[c.Name] = rgb; }
+            }
+            return new Look(name.GetString() ?? "", dark.ValueKind == System.Text.Json.JsonValueKind.True, colors);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 }
 

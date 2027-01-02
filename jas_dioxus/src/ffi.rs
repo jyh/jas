@@ -646,6 +646,13 @@ pub unsafe extern "C" fn jas_document_svg(e: *mut JasEngine) -> JasBytes {
     out
 }
 
+/// The menu's rows without the one line of the menu file that no app shows:
+/// Save As… under Appearance, which nothing carries out (APP.md).
+fn shown_menu_rows(mut rows: serde_json::Value) -> serde_json::Value {
+    if let Some(rows) = rows.as_array_mut() { rows.retain(|r| r["action"] != "save_appearance_as"); }
+    rows
+}
+
 /// The menubar's STATIC shape — labels, shortcuts, separators, submenu titles.
 ///
 /// ⭐ THE OTHER HALF OF [`jas_menu_state`], AND THE REASON A SHELL NEEDS BOTH.
@@ -677,7 +684,7 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
     if !menubar.is_array() {
         return JasBytes::empty();
     }
-    let rows = crate::interpreter::menu_state::menu_structure(&menubar);
+    let rows = shown_menu_rows(crate::interpreter::menu_state::menu_structure(&menubar));
     let out = JasBytes::from_string(serde_json::to_string(&rows).unwrap_or_default());
     ffi_instr::record_out(Crossing::MenuStructure, out.len);
     out
@@ -775,6 +782,7 @@ pub unsafe extern "C" fn jas_menu_state(
         &menubar,
         &serde_json::Value::Object(ctx),
     );
+    let rows = shown_menu_rows(rows);
     let out = JasBytes::from_string(serde_json::to_string(&rows).unwrap_or_default());
     ffi_instr::record_out(Crossing::MenuState, out.len);
     out
@@ -865,7 +873,7 @@ fn panel_ctx_for(
 }
 
 fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
-    panel_ctx_for(engine, ws, panel_id, None)
+    panel_ctx_for(engine, ws, panel_id, engine.appearance().as_deref())
 }
 
 /// Give `panel_id` a store scope, seeded from its declared `state:` defaults,
@@ -2494,6 +2502,11 @@ unsafe fn jas_dispatch_action_inner(
         (Ok(ran), named)
     } else if let Some(ran) = new_doc {
         (ran, Named::default())
+    // File > Export to PDF has no YAML (actions.yaml, `native_intercepts`): the
+    // shell is told to save the bytes, as by Print.
+    } else if panel.is_none() && action == "export_to_pdf" && engine.document_is_open() {
+        let name = engine.with_model(|m| crate::geometry::pdf::pdf_filename_for(&m.filename));
+        (Ok(crate::panel_behavior::Ran { doc_changed: false, state_changed: false }), Named { export_pdf: Some(name), ..Named::default() })
     } else {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
@@ -2542,7 +2555,8 @@ unsafe fn jas_dispatch_action_inner(
     ffi_instr::record_engine(sync.rows_evaluated, sync.panels_evaluated);
     let moved = sync.changed.as_array().map_or(false, |rows| !rows.is_empty());
     let state_changed = ran.state_changed && tool != crate::ffi_pointer::ToolSync::Refused;
-    if ran.doc_changed || state_changed || moved || named.clipboard_write.is_some() || named.layout.is_some() {
+    if ran.doc_changed || state_changed || moved || named.clipboard_write.is_some()
+        || named.layout.is_some() || named.export_pdf.is_some() {
         *engine.last_error.borrow_mut() = None;
     } else {
         set_panel_event_error(engine, "Unchanged", action);
@@ -2817,6 +2831,7 @@ pub unsafe extern "C" fn jas_dialog_plan(e: *mut JasEngine, avail_w: i64, avail_
     let mut spec = def.clone();
     spec["id"] = serde_json::Value::String(id.clone());
     let ctx = dialog_ctx(engine, &scope);
+    crate::interpreter::panel_layout::with_room_for_sentences(&mut spec, avail_w, &ctx);
     let (plan, _rows) = crate::panel_plan::panel_plan(&spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
     let reply = serde_json::json!({
         "open": true,
@@ -2971,8 +2986,10 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 /// is opened (its pages, at least one artboard) and kept as what Revert returns
 /// to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
 /// file was open already, whose tab came forward with what was drawn in it
-/// since; 0, and nothing changed, for a text that is no drawing, a path
-/// that names no file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
+/// since; 0, and no tab, for a text that is no drawing, a path that names no
+/// file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`];
+/// 255 for a null engine. A dialog of the engine may then be open: what was left
+/// out of the drawing, or that the file is none. The path is the document's from here on
 /// ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
 /// another document's file.
 ///
@@ -2982,20 +2999,33 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 pub unsafe extern "C" fn jas_document_open(e: *mut JasEngine, svg: *const u8, svg_len: usize,
                                            path: *const u8, path_len: usize) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
-    let (Ok(text), Ok(path)) = (unsafe { utf8(svg, svg_len) }, unsafe { utf8(path, path_len) }) else {
-        set_panel_event_error(engine, "NotUtf8", "the text or the path");
+    let Ok(path) = (unsafe { utf8(path, path_len) }) else {
+        set_panel_event_error(engine, "NotUtf8", "the path");
         return 0;
     };
     if !crate::ffi_tabs::names_a_file(path) {
         set_panel_event_error(engine, "NoFileName", path);
         return 0;
     }
+    // A file that is no text is no drawing, and is refused in words as one.
+    let text = unsafe { utf8(svg, svg_len) }.unwrap_or("");
     let opened = engine.open_file(text, path);
     *engine.last_error.borrow_mut() = None;
     match opened {
-        Some(crate::ffi_tabs::Opened::New) => 1,
+        // Said once over the new tab, as on the web (APP.md, "Open").
+        Some(crate::ffi_tabs::Opened::New) => {
+            if let Some(left_out) = crate::geometry::svg::svg_unread_notice_params(text, true) {
+                open_tool_dialog(engine, "open_unread_notice", &left_out);
+            }
+            1
+        }
         Some(crate::ffi_tabs::Opened::AlreadyOpen) => 2,
-        None => { set_panel_event_error(engine, "NotADrawing", path); 0 }
+        None => {
+            let name = crate::ffi_tabs::name_of(path).to_string();
+            open_tool_dialog(engine, "open_refused_notice", &serde_json::Map::from_iter([("filename".to_string(), name.into())]));
+            set_panel_event_error(engine, "NotADrawing", path);
+            0
+        }
     }
 }
 
@@ -7663,6 +7693,29 @@ mod tests {
         let v = serde_json::from_slice(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).unwrap();
         unsafe { jas_free(b) };
         v
+    }
+
+    /// A sentence wider than its dialog has room for its lines, and the button
+    /// below it makes way. A short one keeps its one line.
+    #[test]
+    fn a_dialogs_sentence_has_room_for_its_lines() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        assert_eq!(dialog_open(e, "drawing_refused_notice", "{}"), JasStatus::Ok);
+        let b = unsafe { jas_dialog_plan(e, 420, 0) };
+        let reply: serde_json::Value = serde_json::from_slice(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).unwrap();
+        unsafe { jas_free(b) };
+        let leaves = reply["plan"]["leaves"].as_array().unwrap();
+        let of = |kind: &str| leaves.iter().find(|l| l["type"] == kind).unwrap();
+        let (at, button) = (of("text")["rect"].clone(), of("button")["rect"].clone());
+        let n = |v: &serde_json::Value| v.as_i64().unwrap();
+        assert!(n(&at["h"]) >= 48, "three lines: {at}");
+        assert!(n(&button["y"]) >= n(&at["y"]) + n(&at["h"]), "the button makes way: {at} {button}");
+        assert_eq!(dialog_open(e, "cut_orphan_confirm", r#"{"count":1}"#), JasStatus::Ok);
+        let plan = dialog_plan_of(e);
+        let text = plan["plan"]["leaves"].as_array().unwrap().iter().find(|l| l["type"] == "text").unwrap().clone();
+        assert_eq!(text["rect"]["h"], 20, "one line stays one line: {text}");
+        unsafe { jas_engine_free(e) };
     }
 
     fn last_error_of(e: *mut JasEngine) -> String {
