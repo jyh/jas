@@ -7,7 +7,7 @@ import math
 import pytest
 
 from algorithms.calligraphic_outline import (
-    CalligraphicBrush, calligraphic_outline,
+    CalligraphicBrush, calligraphic_outline, calligraphic_shapes,
 )
 from geometry.element import MoveTo, LineTo, CurveTo
 
@@ -69,3 +69,12 @@ def test_cubic_curve_sampled_and_outlined():
     ys = [p[1] for p in pts]
     assert max(ys) > 3.0
     assert min(ys) < -0.5
+
+
+@pytest.mark.parametrize("x, y", [(7.0, 3.0), (120.3, 100.7)])
+def test_a_click_is_one_tip_wherever_it_is(x, y):
+    """Also where a place on the curve is off in its last digit."""
+    brush = CalligraphicBrush(angle=0.0, roundness=100.0, size=10.0)
+    shapes = calligraphic_shapes([MoveTo(x, y), CurveTo(x, y, x, y, x, y)], brush)
+    assert len(shapes) == 1
+    assert max(p[0] for p in shapes[0]) == pytest.approx(x + 5.0)

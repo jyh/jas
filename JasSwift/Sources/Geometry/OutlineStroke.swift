@@ -229,7 +229,7 @@ private func brushed(_ p: Path, _ s: Stroke, _ brush: [String: Any]) -> [Inked]?
     func points(_ polygon: [[Double]]) -> [Pt] { polygon.map { ($0[0], $0[1]) } }
     let polygons: [[Pt]]
     if let b = calligraphicFromJson(brush) {
-        polygons = pieces.map { calligraphicOutline($0, b) }
+        polygons = pieces.flatMap { calligraphicShapes($0, b) }
     } else if let b = artFromJson(brush, s.width) {
         polygons = pieces.flatMap { artAlongPath($0, b) }.map(points)
     } else if let b = patternFromJson(brush, s.width) {

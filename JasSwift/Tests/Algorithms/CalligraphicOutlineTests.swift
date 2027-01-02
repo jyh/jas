@@ -34,7 +34,7 @@ import Foundation
         }
         #expect(abs(off) > 1.0, "the ribbon must have real width, got \(off)")
         for (i, p) in withZ.enumerated() {
-            #expect(p.0 >= 0 && p.0 <= 4, "point \(i) left the path's x span: \(p.0)")
+            #expect(p.0 >= -3 && p.0 <= 7, "point \(i) is further from the path than the tip reaches: \(p.0)")
             #expect(abs(abs(p.1) - abs(off)) < 1e-9,
                     "point \(i) is not at the constant offset \(off): \(p.1)")
         }
@@ -54,5 +54,16 @@ import Foundation
                 \(pts.count) points starting at \(String(describing: pts.first)) \
                 — the walk ran on into the second subpath
                 """)
+    }
+
+    /// A click is one tip, also at a place that is no whole number, where a
+    /// place on the curve is off in its last digit.
+    @Test func aClickIsOneTipWhereverItIs() {
+        for (x, y) in [(7.0, 3.0), (120.3, 100.7)] {
+            let shapes = calligraphicShapes([.moveTo(x, y), .curveTo(x1: x, y1: y, x2: x, y2: y, x: x, y: y)],
+                                            CalligraphicBrush(angle: 0, roundness: 100, size: 10))
+            #expect(shapes.count == 1)
+            #expect(abs((shapes[0].map(\.0).max() ?? 0) - x - 5) < 1e-9)
+        }
     }
 }

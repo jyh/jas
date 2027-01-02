@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2027-01-02 — A calligraphic brush ends with its tip (every app)
+
+**Old drawings look different where a path has a calligraphic brush** (the "Round", "Flat" and "Oval" ones are all of that kind): at both ends of each piece the stroke now has the shape of the tip, so a round brush ends round and reaches half its size further than before. Outline Stroke, the PDF and the tiles of the Brushes panel show the same.
+
+**Before:** every such stroke was cut off square at its ends, also with a brush called "10 pt. Round", and a click with one left a path that could not be seen. Now the click is a dot.
+
+Two smaller things come with it. A closed path no longer has a wedge missing at the corner where it began. And the edge of a flat or oval brush now is where its tip really reaches, which moves it a little on tight curves and, by up to half the size of the tip, at the corners of a path with straight sides; along a straight side it stays.
+
+**Not changed:** the width of a straight stroke, the corners of a round brush other than the one where a closed path began, the art, pattern and bristle brushes, and plain strokes, whose ends are the Stroke panel's caps.
+
+**Pinned by** the cases `a_brush…` and `a_dot_of_a_brush` of `test_fixtures/paint/strokes.json`, which compare it with a plain bar that has round ends and with a dot, and `test_fixtures/algorithms/calligraphic_outline.json`.
+
 ## 2027-01-02 — The PDF heeds the print settings a drawing was saved with
 
 **The canvas is as it was; the PDF of an old drawing is different where the drawing holds one of these settings**, which the Print dialog had and the PDF ignored: a range of artboards, Skip Blank Artboards, Reverse Order, and a media size other than the plain one. With a media size the page of the PDF is now that paper, with the artboard in its middle; it used to be as large as the artboard. A drawing with plain settings gives the same PDF as before.
