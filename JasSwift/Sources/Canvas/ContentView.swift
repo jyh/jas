@@ -694,6 +694,7 @@ public struct ContentView: View {
                         CanvasTab(
                             model: entry.model,
                             currentTool: $currentTool,
+                            surround: workspace.theme.paneBg,
                             onFocus: { workspace.selectedTab = entry.id },
                             onOpenDialog: { id, params in openYamlDialogFromMenu(id, params: params) }
                         )
@@ -855,7 +856,7 @@ public struct ContentView: View {
         let model = entry.model
         if model.isModified {
             let alert = NSAlert()
-            alert.messageText = "Do you want to save changes to \"\(model.filename)\"?"
+            alert.messageText = "Do you want to save changes to \"\(model.shownName)\"?"
             alert.addButton(withTitle: "Save")
             alert.addButton(withTitle: "Don't Save")
             alert.addButton(withTitle: "Cancel")
@@ -901,7 +902,7 @@ struct CanvasTabLabel: View {
     var body: some View {
         HStack(spacing: 4) {
             // Row 115: the label is the spec's (layout.yaml `canvas_tab_bar`).
-            SwiftUI.Text(canvasTabLabel(name: model.filename, isModified: model.isModified))
+            SwiftUI.Text(canvasTabLabel(name: model.shownName, isModified: model.isModified))
                 .font(.system(size: 11))
                 .lineLimit(1)
             Button(action: onClose) {
@@ -958,6 +959,7 @@ struct FocusedModelProvider: View {
 struct CanvasTab: View {
     @ObservedObject var model: Model
     @Binding var currentTool: Tool
+    var surround: NSColor
     var onFocus: (() -> Void)?
     var onOpenDialog: ((String, [String: Any]) -> Void)?
 
@@ -966,6 +968,7 @@ struct CanvasTab: View {
             document: model.document,
             controller: Controller(model: model),
             currentTool: $currentTool,
+            surround: surround,
             onFocus: onFocus,
             onOpenDialog: onOpenDialog
         )

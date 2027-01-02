@@ -433,6 +433,12 @@ func panelKindToContentId(_ kind: PanelKind) -> String {
     }
 }
 
+extension Model {
+    /// The document's name as a person reads it: a file's name without its folders
+    /// (APP.md, *The row of tabs*). ``filename`` is the whole path once it is a file's.
+    var shownName: String { (filename as NSString).lastPathComponent }
+}
+
 /// What a canvas tab says for a document (row 115): the
 /// spec's `canvas_tab_bar` label evaluated with `doc = {name, is_modified}`,
 /// the same entry `workspace.open_documents` carries. Falls back to the bare
