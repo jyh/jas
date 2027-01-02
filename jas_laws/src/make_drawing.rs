@@ -394,7 +394,7 @@ impl Maker {
 
     /// One look of a piece of a text that differs from the text's own.
     fn piece_look(&mut self, piece: &mut Value) {
-        let (field, value) = match self.random.below(20) {
+        let (field, value) = match self.random.below(23) {
             0 => ("font_weight", json!("bold")),
             1 => ("font_size", json!(self.length().max(1.0))),
             2 => {
@@ -427,7 +427,10 @@ impl Maker {
             15 => ("jas_no_break", json!(true)),
             16 => ("text_transform", json!(self.random.of(&["uppercase", "none"]))),
             17 => ("jas_aa_mode", json!("Crisp")),
-            18 => ("jas_kerning_mode", json!("Auto")),
+            18 => ("jas_kerning_mode", json!(self.random.of(&["Auto", "0.1em", "Optical"]))),
+            19 => ("jas_script", json!(self.random.of(&["super", "sub", "none"]))),
+            20 => ("horizontal_scale", json!(self.random.of(&[50.0, 150.0]))),
+            21 => ("vertical_scale", json!(200.0)),
             _ => ("jas_fractional_widths", json!(false)),
         };
         piece[field] = value;
@@ -691,6 +694,11 @@ impl Maker {
         }
         if self.random.chance(20) {
             l["color"] = json!("#ff8800");
+        }
+        // Goes by what the layer holds and not by chance, so that the drawings
+        // behind the seeds stay as they are.
+        if l["children"].as_array().unwrap().len() % 3 == 2 {
+            l["prints"] = json!(false);
         }
         if depth < 2 && self.random.chance(12) {
             let inner = self.layer(depth + 1);

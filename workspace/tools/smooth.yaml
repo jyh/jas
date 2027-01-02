@@ -18,6 +18,11 @@ shortcut: "Shift+N"
 
 state:
   smoothing: { default: false }
+  # The pointer, and whether it has been over the canvas since the tool was
+  # taken.
+  hover_x: { default: 0 }
+  hover_y: { default: 0 }
+  has_hovered: { default: false }
 
 handlers:
 
@@ -35,6 +40,9 @@ handlers:
     - set: { tool.smooth.smoothing: true }
 
   on_mousemove:
+    - set: { tool.smooth.hover_x: "event.doc_x" }
+    - set: { tool.smooth.hover_y: "event.doc_y" }
+    - set: { tool.smooth.has_hovered: "true" }
     - if: "tool.smooth.smoothing"
       then:
         - "doc.path.smooth_at_cursor":
@@ -50,3 +58,15 @@ handlers:
     - if: "event.key == 'Escape'"
       then:
         - set: { tool.smooth.smoothing: false }
+
+# The reach: 100 pt round the pointer (doc.path.smooth_at_cursor), at the size
+# it has on the screen.
+overlay:
+  if: "tool.smooth.has_hovered"
+  render:
+    type: ellipse
+    cx: "tool.smooth.hover_x * active_document.zoom_level + active_document.view_offset_x"
+    cy: "tool.smooth.hover_y * active_document.zoom_level + active_document.view_offset_y"
+    rx: "100 * active_document.zoom_level"
+    ry: "100 * active_document.zoom_level"
+    style: "stroke: #666666; stroke-width: 1; fill: none;"

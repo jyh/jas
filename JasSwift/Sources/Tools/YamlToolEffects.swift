@@ -1227,6 +1227,17 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
+    // doc.zoom.fit_selection — fit the box around what is selected.
+    effects["doc.zoom.fit_selection"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let padding = evalNumber(args["padding"], store: store, ctx: ctx)
+        if let b = model.document.selectionBounds {
+            fitBoxIntoViewport(model: model, x: b.x, y: b.y,
+                               w: b.width, h: b.height, padding: padding)
+        }
+        return nil
+    }
+
     // doc.zoom.fit_all_artboards — fit the union of all artboard
     // rectangles with padding.
     effects["doc.zoom.fit_all_artboards"] = { spec, ctx, store in
@@ -1448,6 +1459,31 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         guard let args = spec as? [String: Any],
               let name = args["buffer"] as? String else { return nil }
         anchorBuffersPop(name)
+        return nil
+    }
+
+    // anchor.take: { buffer, x, y, radius } — hold the handle or the anchor
+    // there. anchor.move_taken: { buffer, x, y, shift } — it follows the
+    // pointer. The last anchor's place goes into the state `last_x`, `last_y`
+    // of the tool that the buffer is named for.
+    effects["anchor.take"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any],
+              let name = args["buffer"] as? String else { return nil }
+        let at = { (k: String) in evalNumber(args[k], store: store, ctx: ctx) }
+        // Where the anchor lies goes into the tool's state; null for a handle.
+        let anchor = anchorBuffersTake(name, at("x"), at("y"), at("radius"))
+        store.setTool(name, "taken_x", anchor?.0)
+        store.setTool(name, "taken_y", anchor?.1)
+        return nil
+    }
+    effects["anchor.move_taken"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any],
+              let name = args["buffer"] as? String else { return nil }
+        let at = { (k: String) in evalNumber(args[k], store: store, ctx: ctx) }
+        if let last = anchorBuffersMoveTaken(name, at("x"), at("y"), shift: evalBool(args["shift"], store: store, ctx: ctx)) {
+            store.setTool(name, "last_x", last.0)
+            store.setTool(name, "last_y", last.1)
+        }
         return nil
     }
 
@@ -1709,6 +1745,19 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // are shared with the Layers panel's table (`layersStackEffects`).
     effects.merge(layersStackEffects(model: model)) { mine, _ in mine }
 
+    // A step of the view starts from where the last one leads, and glides
+    // there from what is shown when it says so.
+    for (name, run) in effects where name.hasPrefix("doc.zoom.") || name == "doc.pan.apply" {
+        effects[name] = { spec, ctx, store in
+            let shown = model.view
+            model.finishGlide()
+            let result = run(spec, ctx, store)
+            if evalBool((spec as? [String: Any])?["glide"], store: store, ctx: ctx) {
+                model.glide(from: shown)
+            }
+            return result
+        }
+    }
     return effects
 }
 
@@ -2348,7 +2397,7 @@ private func encodePath(_ path: ElementPath) -> [String: Any] {
 }
 
 /// Decode a path from tool-scope state. Returns nil on malformed input.
-private func decodePath(_ v: Any?) -> ElementPath? {
+func decodePath(_ v: Any?) -> ElementPath? {
     guard let obj = v as? [String: Any], let arr = obj["__path__"] as? [Any] else {
         return nil
     }
@@ -2809,11 +2858,14 @@ private func paintbrushEditCommit(
     let lo = min(entryIdx, exitIdx), hi = max(entryIdx, exitIdx)
     if piece.of[lo] == piece.of[hi] { return }
 
+    // A closed piece has two ways round: the drag goes along one of them.
+    let overStart = piece.runsOverStart(lo, hi, drawn: dragPoints)
     // Reverse drag if user dragged back-to-front so splice matches
     // the path's flow.
-    pieces[k].cmds = piece.refit(
-        from: lo, to: hi, through: exitIdx < entryIdx ? dragPoints.reversed() : dragPoints,
-        error: fitError, place: place, back: back)
+    let through = (exitIdx < entryIdx) != overStart ? dragPoints.reversed() : dragPoints
+    pieces[k].cmds = overStart
+        ? piece.refitOverStart(lo: lo, hi: hi, through: through, error: fitError, place: place, back: back)
+        : piece.refit(from: lo, to: hi, through: through, error: fitError, place: place, back: back)
     let newCmds = pieces.flatMap(\.cmds)
 
     let newDoc = model.document.replaceElement(
@@ -3977,6 +4029,14 @@ internal func readToolZoomState(_ store: StateStore, _ key: String, default defa
 internal func fitRectIntoViewport(model: Model, x: Double, y: Double,
                                   w: Double, h: Double, padding: Double) {
     if w <= 0 || h <= 0 { return }
+    fitBoxIntoViewport(model: model, x: x, y: y, w: w, h: h, padding: padding)
+}
+
+/// `fitRectIntoViewport` for a box that may be flat: one without a width or
+/// without a height is fitted by the other, and a point comes to the middle at
+/// the zoom there is.
+private func fitBoxIntoViewport(model: Model, x: Double, y: Double,
+                                w: Double, h: Double, padding: Double) {
     let vw = model.viewportW
     let vh = model.viewportH
     if vw <= 0 || vh <= 0 { return }
@@ -3985,7 +4045,8 @@ internal func fitRectIntoViewport(model: Model, x: Double, y: Double,
     if availW <= 0 || availH <= 0 { return }
     let minZoom = readPrefNumber("min_zoom", default: 0.1)
     let maxZoom = readPrefNumber("max_zoom", default: 64.0)
-    let z = min(max(min(availW / w, availH / h), minZoom), maxZoom)
+    let fit = min(w > 0 ? availW / w : .infinity, h > 0 ? availH / h : .infinity)
+    let z = fit.isFinite ? min(max(fit, minZoom), maxZoom) : model.zoomLevel
     let rectCx = x + w / 2.0
     let rectCy = y + h / 2.0
     model.zoomLevel = z

@@ -38,6 +38,9 @@ pub struct ToolSpec {
     /// behavior). A YAML tool reports every key handled, so without the
     /// list no route could tell which keys it means.
     pub claims_keys: Vec<String>,
+    /// An expression over the tool's state (`claims_keys_if:`): while it is
+    /// false the keys are the app's. None: always.
+    pub claims_keys_if: Option<String>,
     /// Shift or Alt pressed or let go while the pointer rests runs the last
     /// move again with the keys as they are now (`follows_modifiers:`, see
     /// [`CanvasTool::move_to_repeat`]).
@@ -98,6 +101,7 @@ impl ToolSpec {
             .and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect())
             .unwrap_or_default();
+        let claims_keys_if = spec.get("claims_keys_if").and_then(|v| v.as_str()).map(String::from);
         let follows_modifiers = spec.get("follows_modifiers").and_then(|v| v.as_bool()).unwrap_or(false);
         let state_defaults = parse_state_defaults(spec.get("state"));
         let handlers = parse_handlers(spec.get("handlers"));
@@ -108,6 +112,7 @@ impl ToolSpec {
             menu_label,
             shortcut,
             claims_keys,
+            claims_keys_if,
             follows_modifiers,
             snap: spec.get("snap").and_then(|v| v.as_array()).cloned().unwrap_or_default(),
             state_defaults,
@@ -617,6 +622,8 @@ impl CanvasTool for YamlTool {
 
     fn claims_key(&self, key: &str) -> bool {
         self.spec.claims_keys.iter().any(|k| k == key)
+            && self.spec.claims_keys_if.as_ref()
+                .is_none_or(|e| crate::interpreter::expr::eval(e, &self.store.eval_context()).to_bool())
     }
 
     fn on_key_event(
@@ -798,6 +805,7 @@ impl YamlTool {
                 "gradient_handles" => {
                     draw_gradient_handles(ctx, &eval_ctx, model);
                 }
+                "anchor_point_handles" => draw_anchor_point_handles(ctx, &eval_ctx, model),
                 "selection_box" => {
                     let drawn = render.get("drawn").and_then(|v| v.as_str()).map(|e| crate::interpreter::effects::value_to_json(&crate::interpreter::expr::eval(e, &eval_ctx)));
                     draw_selection_box(ctx, drawn.as_ref(), model);
@@ -1844,11 +1852,50 @@ fn draw_partial_selection_overlay(
     }
 }
 
+/// The handles of the anchor that the Anchor Point tool holds
+/// (`tool.anchor_point.hit_path`, `hit_anchor_idx`), where they are drawn: a
+/// line from the anchor to each and a white circle, as the Partial Selection
+/// tool has them.
+fn draw_anchor_point_handles(ctx: &mut OverlayCtx, eval_ctx: &serde_json::Value, model: &Model) {
+    use crate::geometry::element::{control_points, path_handle_positions, Element};
+    let Some(state) = eval_ctx.pointer("/tool/anchor_point") else { return };
+    let Some(path) = state.pointer("/hit_path/__path__").and_then(|v| v.as_array()).map(|a| {
+        a.iter().filter_map(|n| n.as_u64()).map(|n| n as usize).collect::<Vec<usize>>()
+    }) else { return };
+    let index = state.get("hit_anchor_idx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let doc = model.document();
+    let Some(elem @ Element::Path(pe)) = doc.get_element(&path) else { return };
+    let Some(&anchor) = control_points(elem).get(index) else { return };
+    let frame = crate::document::evaluated_bounds::accumulated_transform(doc, &path, true);
+    let on_screen = |p: (f64, f64)| {
+        let (x, y) = frame.map_or(p, |t| t.apply_point(p.0, p.1));
+        (x * model.zoom_level + model.view_offset_x, y * model.zoom_level + model.view_offset_y)
+    };
+    let (ax, ay) = on_screen(anchor);
+    let (h_in, h_out) = path_handle_positions(&pe.d, index);
+    ctx.set_stroke_style_str("rgb(0,120,255)");
+    ctx.set_fill_style_str("white");
+    ctx.set_line_width(1.0);
+    for h in [h_in, h_out].into_iter().flatten() {
+        let (hx, hy) = on_screen(h);
+        ctx.begin_path();
+        ctx.move_to(ax, ay);
+        ctx.line_to(hx, hy);
+        ctx.stroke();
+        ctx.begin_path();
+        ctx.arc(hx, hy, 3.0, 0.0, std::f64::consts::TAU);
+        ctx.fill();
+        ctx.stroke();
+    }
+}
+
 /// Draw the Pen tool's in-progress overlay. Fields:
 ///   buffer: <anchor-buffer name>
 ///   mouse_x, mouse_y: current cursor (for the preview curve)
 ///   close_radius: px within which the cursor shows the close
 ///                 indicator (also decides the close-hit test)
+///   take_radius: px within which a press takes hold of a handle or an
+///                anchor: that mark gets a ring, and no preview curve
 ///   placing: bool — true when not currently dragging a handle,
 ///            which is when the preview curve is drawn
 ///
@@ -1911,6 +1958,15 @@ fn draw_pen_overlay(
         Some(serde_json::Value::Bool(b)) => *b,
         _ => false,
     };
+    let near_start = placing && anchors.len() >= 2
+        && (mouse_x - anchors[0].x).hypot(mouse_y - anchors[0].y) <= close_radius;
+    // What a press here would take hold of.
+    let would_take = if placing && !near_start && z > 0.0 {
+        crate::interpreter::anchor_buffers::hit(
+            name, mouse_x_doc, mouse_y_doc, eval_number_field(eval_ctx, render.get("take_radius")) / z)
+    } else {
+        None
+    };
 
     // Overlay styling read from the bundle spec (pen.yaml overlay.render),
     // same string-param pattern as the `buffer` read above. Defensive
@@ -1961,11 +2017,9 @@ fn draw_pen_overlay(
     // 2. Preview curve from last anchor to mouse. Only when we're
     //    not dragging the last anchor's handle — during drag, the
     //    live-updating last anchor's handles already show the shape.
-    if placing {
+    if placing && would_take.is_none() {
         let last = anchors.last().unwrap();
         let first = &anchors[0];
-        let near_start = anchors.len() >= 2
-            && (mouse_x - first.x).hypot(mouse_y - first.y) <= close_radius;
 
         ctx.set_stroke_style_str(preview_color);
         ctx.set_line_width(1.0);
@@ -2045,18 +2099,32 @@ fn draw_pen_overlay(
 
     // 5. Close indicator: ring around the first anchor when the cursor
     //    is within close_radius of it (close_hit_color from the spec).
-    if anchors.len() >= 2 {
+    if near_start {
         let first = &anchors[0];
-        if (mouse_x - first.x).hypot(mouse_y - first.y) <= close_radius {
-            ctx.set_stroke_style_str(close_hit_color);
-            ctx.set_line_width(2.0);
-            ctx.begin_path();
-            ctx.arc(
-                first.x, first.y, anchor_half + 2.0,
-                0.0, std::f64::consts::TAU,
-            );
-            ctx.stroke();
-        }
+        ctx.set_stroke_style_str(close_hit_color);
+        ctx.set_line_width(2.0);
+        ctx.begin_path();
+        ctx.arc(
+            first.x, first.y, anchor_half + 2.0,
+            0.0, std::f64::consts::TAU,
+        );
+        ctx.stroke();
+    }
+    // 6. The same ring, thinner and in the marks' own color, round what a
+    //    press would take hold of.
+    if let Some((i, part)) = would_take {
+        use crate::interpreter::anchor_buffers::Part;
+        let a = &anchors[i];
+        let (x, y) = match part {
+            Part::Anchor => (a.x, a.y),
+            Part::In => (a.hx_in, a.hy_in),
+            Part::Out => (a.hx_out, a.hy_out),
+        };
+        ctx.set_stroke_style_str(anchor_color);
+        ctx.set_line_width(1.0);
+        ctx.begin_path();
+        ctx.arc(x, y, anchor_half + 2.0, 0.0, std::f64::consts::TAU);
+        ctx.stroke();
     }
 }
 
@@ -2591,6 +2659,24 @@ mod tests {
         })
     }
 
+    /// The arrow keys are the polygon's and the star's only while one is drawn;
+    /// else they nudge the selection. Swift's
+    /// `theArrowsAreTakenOnlyWhileAPolygonIsDrawn`.
+    #[test]
+    fn the_arrows_are_taken_only_while_a_polygon_is_drawn() {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        for id in ["polygon", "star"] {
+            let mut tool = YamlTool::from_workspace_tool(&ws.data()["tools"][id]).unwrap();
+            let mut model = Model::default();
+            assert!(!tool.claims_key("ArrowUp"), "{id}: idle");
+            tool.on_press(&mut model, 10.0, 10.0, false, false);
+            assert!(tool.claims_key("ArrowUp") && tool.claims_key("ArrowDown"), "{id}");
+            assert!(!tool.claims_key("ArrowLeft"), "{id}");
+            tool.on_release(&mut model, 60.0, 60.0, false, false);
+            assert!(!tool.claims_key("ArrowUp"), "{id}: drawn");
+        }
+    }
+
     #[test]
     fn parses_all_top_level_fields() {
         let spec = ToolSpec::from_workspace_tool(&minimal_spec()).unwrap();
@@ -2762,7 +2848,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -2814,8 +2900,8 @@ mod tests {
         assert_eq!(tool.move_to_repeat(false, false, None), Some((110.0, 50.0, false)), "the button is up");
         tool.activate(&mut model);
         assert_eq!(tool.move_to_repeat(true, false, None), None, "taken anew");
-        // The Artboard tool does not ask for it.
-        let mut other = tool_of("artboard");
+        // The Pencil does not ask for it.
+        let mut other = tool_of("pencil");
         other.on_move(&mut model, 5.0, 6.0, false, false, false);
         assert_eq!(other.move_to_repeat(true, true, None), None);
     }
@@ -2860,6 +2946,27 @@ mod tests {
         assert_eq!(pen.tool_state("mouse_x").as_f64(), Some(100.0));
         assert!(pen.snap.shown().is_empty());
         pen.on_press(&mut model, 103.0, 98.0, false, false);
+        assert!(!pen.snap.shown().is_empty());
+    }
+
+    /// The Pen takes hold of its anchor again with a press that was caught on it
+    /// from further away than 8 pixels: the anchor does not jump. And it catches
+    /// on a shape that is selected, which stays where it is.
+    #[test]
+    fn an_anchor_that_the_pen_holds_again_catches() {
+        let (mut pen, mut model) = (tool_of("pen"), two_rects());
+        model.snapping = Some(crate::document::snap::Snapping { reach: 20.0, painted: false });
+        Controller::set_selection(&mut model, vec![crate::document::document::ElementSelection::all(vec![0, 0])]);
+        let anchors = || crate::interpreter::anchor_buffers::with_anchors("pen", |a| a.iter().map(|a| (a.x, a.y)).collect::<Vec<_>>());
+        pen.activate(&mut model);
+        pen.on_press(&mut model, 103.0, 440.0, false, false);
+        pen.on_release(&mut model, 103.0, 440.0, false, false);
+        assert_eq!(anchors(), [(100.0, 440.0)]);
+        pen.on_press(&mut model, 109.0, 440.0, false, false);
+        pen.on_move(&mut model, 209.0, 490.0, false, false, true);
+        assert_eq!(anchors(), [(200.0, 490.0)], "by as much as the hand");
+        pen.on_move(&mut model, 154.0, 490.0, false, false, true);
+        assert_eq!(anchors(), [(140.0, 490.0)], "the right edge of the selected rect");
         assert!(!pen.snap.shown().is_empty());
     }
 
@@ -3735,7 +3842,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -4141,7 +4248,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -4256,7 +4363,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -4401,7 +4508,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -4479,7 +4586,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(
             Document {
@@ -4565,7 +4672,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -4647,7 +4754,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut model = Model::new(
             Document {
@@ -4738,7 +4845,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -5313,7 +5420,7 @@ mod tests {
                 name: Some("L".to_string()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -5811,7 +5918,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -6173,7 +6280,7 @@ mod tests {
                 children: vec![std::rc::Rc::new(group)],
                 isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
             });
             Model::new(
                 Document {
@@ -6244,7 +6351,7 @@ mod tests {
                 children: vec![std::rc::Rc::new(a), std::rc::Rc::new(b)],
                 isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
             });
             Model::new(
                 Document {
@@ -6429,7 +6536,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -6563,7 +6670,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -6986,7 +7093,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -7398,7 +7505,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {
@@ -7687,7 +7794,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Model::new(
             Document {

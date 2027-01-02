@@ -106,6 +106,7 @@ web = ["dep:dioxus", "dep:web-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-future
 dioxus = { version = "0.7", features = ["web"], optional = true }
 web-sys = { version = "0.3", optional = true, features = [
     "HtmlCanvasElement",
+    "MediaQueryList",
     "CanvasRenderingContext2d",
     "CanvasGradient",
     "CanvasWindingRule",
@@ -125,6 +126,7 @@ web-sys = { version = "0.3", optional = true, features = [
     "Url",
     "HtmlAnchorElement",
     "HtmlInputElement",
+    "HtmlSelectElement",
     "FileReader",
     "FileList",
     "File",

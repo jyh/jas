@@ -86,12 +86,14 @@ struct SnapHost {
             return p
         }
         let what = entry["catch"] as? String ?? "none"
-        if let g = gesture, what == "none" || !g.far {
-            return (g.kept.x + (p.x - g.press.x), g.kept.y + (p.y - g.press.y))
-        }
+        let along = gesture.map { g in (g.kept.x + (p.x - g.press.x), g.kept.y + (p.y - g.press.y)) }
+        if let g = gesture, let along, what == "none" || !g.far { return along }
         marks = []
         guard what != "none", let snapping = model.snapping, !(gesture?.left ?? false),
-              let place = caught(entry, what, ctx, pointer, model, snapping, zoom, copy: truthy(entry["copy"])) else { return p }
+              let place = caught(entry, what, ctx, pointer, model, snapping, zoom, copy: truthy(entry["copy"])) else {
+            // A point that was pressed goes as the hand goes, from where it was pressed.
+            return entry["x"] != nil ? along ?? p : p
+        }
         // What shows it is for the button that is held, not for the Pen's way to
         // its next point.
         if pointer.press || gesture != nil { marks = place.marks }
@@ -114,6 +116,8 @@ struct SnapHost {
         let hold = pointer.shift ? entry["hold"] as? String ?? "none" : "none"
         let holds = hold != "none"
         let press = gesture?.press ?? p
+        // The place that the tool got for the press: its own way begins there.
+        let kept = gesture?.kept ?? p
         let wayOfTheHand: BoxPoint = (p.x - press.x, p.y - press.y)
         let window = { () -> SnapEdges in
             let l = -model.viewOffsetX / zoom, t = -model.viewOffsetY / zoom
@@ -140,7 +144,7 @@ struct SnapHost {
                     .map { drawnPath(doc, $0.path) }
                 let d = holds && gesture != nil ? snapHeld(hold, wayOfTheHand) : wayOfTheHand
                 moved = .point(add(lay, d))
-                (way, hand) = holds && gesture != nil ? (d, add(press, d)) : (nil, p)
+                (way, hand) = (holds && gesture != nil ? d : nil, add(kept, d))
             } else {
                 theHandItself = true
                 let from = pair("from_x", "from_y")

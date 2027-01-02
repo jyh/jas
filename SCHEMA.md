@@ -684,8 +684,8 @@ falls back knowingly instead of showing a raw template.
 | `radio_group` | Mutually exclusive options | `options`: `[{id, label}]`, `bind` |
 | `text` | Static or interpolated text | `content`: text string (with `{{expr}}`) |
 | `text_input` | Text entry field | `placeholder`, `bind` |
-| `number_input` | Numeric entry | `min`, `max`, `step`, `bind` |
-| `length_input` | Unit-aware length entry (pt / px / mm / cm / in / pc) | `unit`, `min`, `max`, `precision`, `placeholder`, `nullable`, `bind`. See `UNIT_INPUTS.md`. |
+| `number_input` | Numeric entry | `min`, `max`, `step`, `options`, `bind` |
+| `length_input` | Unit-aware length entry (pt / px / mm / cm / in / pc) | `unit`, `min`, `max`, `precision`, `placeholder`, `nullable`, `options`, `bind`, `bind.automatic`. See `UNIT_INPUTS.md`. |
 | `color_swatch` | Color display square. With a `click` in its `behavior` it is a button; see "A swatch that is pressed" below | `bind.color`, `bind.disabled`, `bind.selected_in`, `hollow`: bool |
 | `gradient_tile` | Gradient preview tile (applies on click) | `bind.gradient`, `size`: `small`/`medium`/`large` |
 | `gradient_slider` | 1-D color-stops editor (drag stops, add on bar-click, drag-off to delete, double-click opens color picker) | `bind.stops`, `bind.selected_stop_index`, `bind.selected_midpoint_index` |
@@ -718,7 +718,14 @@ Two kinds of swatch with a `click` are not Tab stops:
 - One with `bind.selected_in`, which is one item of a list that can be selected
   (a swatch in a library). A stop for each would put hundreds in the round.
 
-### `options` — the list a `select`, `combo_box` or `icon_select` offers
+### `options` — the list a `select`, `combo_box`, `icon_select`, `number_input` or `length_input` offers
+
+On a `combo_box`, `number_input` or `length_input` the list only proposes: it
+stands beside the field, any text can be typed all the same, and a pick is
+committed as if its `value` were typed. `bind.automatic`, an expression, is for
+a `combo_box` or `length_input`: while it counts as true the field shows its
+text in parentheses, and the parentheses are taken off again when it is
+committed (`specification/WIDGET_EVENTS.md`).
 
 `options` is either an expression (computed options, whose values are the
 strings it yields) or a literal list. Each item of a literal list is exactly
@@ -726,7 +733,7 @@ one of:
 
 | item | meaning |
 |---|---|
-| a map with a `value` | an option: `value` is what a pick writes; `label` is what a person reads (the value's text when absent); `glyph` is an `icon_select`'s collapsed face; `status` is advisory |
+| a map with a `value` | an option: `value` is what a pick writes; `label` is what a person reads (the value's text when absent); `glyph` is an `icon_select`'s collapsed face; `status` is advisory; `disabled: true`: it cannot be committed, and a `select` shows it grey |
 | a bare number or string other than `separator` | an option whose value is the item itself, labelled by its own text |
 | the bare string `separator` | a **divider between groups**, never a value: it is drawn as a rule, cannot be picked, and a commit of the text `separator` matches no option |
 | a map with no `value` | nothing: it cannot be written, so it is not offered |
@@ -1372,6 +1379,7 @@ entries. They are not part of the spatial layout tree until triggered.
 dialogs:
   <name>:
     summary: <string>
+    title: <text with {{…}}>         # optional; the title shown, `summary` where it is empty
     description: <string>
     modal: <bool>
     params:                          # optional input parameters
@@ -1972,6 +1980,7 @@ any port pins them. A wrong argument count or type returns the fallback shown.
 | `buffer_length(name)` | `number` | The number of points in the named point buffer (the Lasso's "at least three points" guard); `0` for an empty or unknown buffer, or a non-string name. |
 | `anchor_buffer_length(name)` | `number` | The number of anchors in the named anchor buffer (the Pen's path so far); `0` on the same terms. |
 | `anchor_buffer_close_hit(name, x, y, r)` | `bool` | Whether the named anchor buffer holds at least two anchors and `(x, y)` lies within distance `r` of its FIRST anchor (the Pen's click-near-start to close), measured with `hypot`; `false` otherwise, or unless the name is a string and the rest numbers. |
+| `anchor_buffer_hit(name, x, y, r)` | `bool` | Whether a handle or an anchor of the named anchor buffer lies within distance `r` of `(x, y)` (what a press of the Pen would take hold of); a handle within 0.01 of its anchor is none. `false` on the same terms. |
 | `brush_type_of(slug)` | `string` | The `type` of the brush a `"<library id>/<brush slug>"` slug names in the context's `brush_libraries` (the Blob Brush dialog's Calligraphic gate); the slug splits at its first `/`. `null` when the slug has no `/`, the library or brush is absent, or the brush has no string `type`. (Swift answers `null` for the whole library when any entry in its `brushes` is not a map; the reference and Rust skip that entry.) |
 | `gradient_reversed(stops)` | `list` | The Gradient panel menu's Reverse Gradient (GRADIENT.md §Panel menu): `stops` (`{color, opacity, location, midpoint_to_next}`) in location order (ties keep their stored order), reversed, each at `100 − location`; the midpoint between new neighbours is `100 −` that pair's old midpoint, and the new last stop's is 50. `null` unless `stops` is a list of at least two stops each with a string `color` and numeric `opacity` and `location` (a missing midpoint reads as 50). Pinned by `test_fixtures/gradient_stop/menu_transform.json`. |
 | `gradient_distributed(stops)` | `list` | Distribute Stops Evenly: `stops` in location order (ties keep their stored order), stop `i` of `n` at `100 × i ÷ (n − 1)`, every midpoint 50. `null` on the same inputs as `gradient_reversed`. |

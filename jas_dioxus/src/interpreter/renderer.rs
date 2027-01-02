@@ -756,7 +756,7 @@ fn dispatch_action_in_body(
 /// fallback (`{ target: artboard }` resolves to the literal string
 /// `"artboard"` rather than null). Mirrors the behavior in
 /// `build_mouse_event_handler`.
-fn resolve_dispatch_params(
+pub(crate) fn resolve_dispatch_params(
     raw: &serde_json::Map<String, serde_json::Value>,
     ctx: &serde_json::Value,
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -1606,7 +1606,7 @@ fn apply_typed_panel_slot(
         // The Character menu's toggles (row 174): the same write the panel's
         // own toggles make, which applies the field to the selection.
         ("character_panel_content",
-         "snap_to_glyph_visible" | "all_caps" | "small_caps" | "superscript" | "subscript") => {
+         "snap_to_glyph_visible" | "all_caps" | "small_caps" | "superscript" | "subscript" | "no_break") => {
             commit_panel_field(st, Some(PanelKind::Character), key, resolved);
             true
         }
@@ -1737,50 +1737,6 @@ fn get_stroke_field(sp: &crate::workspace::app_state::StrokePanelState, key: &st
 }
 
 /// Set a stroke panel field from a JSON value.
-/// Write a Character-panel field from a YAML-interpreted value. Keys
-/// match the panel-local state declared in `workspace/panels/
-/// character.yaml`. Unknown keys are silently ignored (mirrors
-/// `set_stroke_field`).
-fn set_character_field(
-    cp: &mut crate::workspace::app_state::CharacterPanelState,
-    key: &str,
-    val: &serde_json::Value,
-) {
-    match key {
-        "font_family"          => { if let Some(s) = val.as_str() { cp.font_family = s.into(); } }
-        "style_name"           => { if let Some(s) = val.as_str() { cp.style_name = s.into(); } }
-        "font_size"            => { if let Some(n) = val.as_f64() { cp.font_size = n; } }
-        "leading"              => { if let Some(n) = val.as_f64() { cp.leading = n; } }
-        "kerning"              => {
-            // Accept either a string (named mode or numeric literal) or
-            // a raw number (from the legacy number_input code path).
-            if let Some(s) = val.as_str() { cp.kerning = s.into(); }
-            else if let Some(n) = val.as_f64() { cp.kerning = n.to_string(); }
-        }
-        "tracking"             => { if let Some(n) = val.as_f64() { cp.tracking = n; } }
-        "vertical_scale"       => { if let Some(n) = val.as_f64() { cp.vertical_scale = n; } }
-        "horizontal_scale"     => { if let Some(n) = val.as_f64() { cp.horizontal_scale = n; } }
-        "baseline_shift"       => { if let Some(n) = val.as_f64() { cp.baseline_shift = n; } }
-        "character_rotation"   => { if let Some(n) = val.as_f64() { cp.character_rotation = n; } }
-        "all_caps"             => { if let Some(b) = val.as_bool() { cp.all_caps = b; } }
-        "small_caps"           => { if let Some(b) = val.as_bool() { cp.small_caps = b; } }
-        "superscript"          => { if let Some(b) = val.as_bool() { cp.superscript = b; } }
-        "subscript"            => { if let Some(b) = val.as_bool() { cp.subscript = b; } }
-        "underline"            => { if let Some(b) = val.as_bool() { cp.underline = b; } }
-        "strikethrough"        => { if let Some(b) = val.as_bool() { cp.strikethrough = b; } }
-        "language"             => { if let Some(s) = val.as_str() { cp.language = s.into(); } }
-        "anti_aliasing"        => { if let Some(s) = val.as_str() { cp.anti_aliasing = s.into(); } }
-        "snap_to_glyph_visible"=> { if let Some(b) = val.as_bool() { cp.snap_to_glyph_visible = b; } }
-        "snap_baseline"        => { if let Some(b) = val.as_bool() { cp.snap_baseline = b; } }
-        "snap_x_height"        => { if let Some(b) = val.as_bool() { cp.snap_x_height = b; } }
-        "snap_glyph_bounds"    => { if let Some(b) = val.as_bool() { cp.snap_glyph_bounds = b; } }
-        "snap_proximity_guides"=> { if let Some(b) = val.as_bool() { cp.snap_proximity_guides = b; } }
-        "snap_angular_guides"  => { if let Some(b) = val.as_bool() { cp.snap_angular_guides = b; } }
-        "snap_anchor_point"    => { if let Some(b) = val.as_bool() { cp.snap_anchor_point = b; } }
-        _ => {}
-    }
-}
-
 fn set_stroke_field(sp: &mut crate::workspace::app_state::StrokePanelState, key: &str, val: &serde_json::Value) {
     sp.set_field(key, val);
 }
@@ -2177,6 +2133,7 @@ pub(crate) fn build_active_document_view(
             // The Brushes panel's two gates (W2b-18): nothing is selected.
             m.insert("selection_is_only_text".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_has_brushed_stroke".to_string(), serde_json::Value::Bool(false));
+            m.insert("selection_drawn_by_brushes".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_is_single_brushed_stroke".to_string(), serde_json::Value::Bool(false));
             m.insert("selection_brush_library".to_string(), serde_json::Value::Null);
             m.insert("selection_brush_slug".to_string(), serde_json::Value::Null);
@@ -2184,6 +2141,8 @@ pub(crate) fn build_active_document_view(
             m.insert("selection_orphan_count".to_string(), serde_json::Value::from(0));
             // No document: a Layers delete strands nothing either (row 327).
             m.insert("layers_panel_selection_orphan_count".to_string(), serde_json::Value::from(0));
+            m.insert("hidden_layers".to_string(), serde_json::json!([]));
+            m.insert("hidden_layers_orphan_count".to_string(), serde_json::Value::from(0));
             // No document: no masters to count.
             m.insert("symbol_usage".to_string(), serde_json::json!({}));
             // No document: no recent colours (`active_document.recent_colors`).
@@ -2216,6 +2175,8 @@ pub(crate) fn build_active_document_view(
         st.artboards_panel_selection(),
         anchor.as_deref(),
     );
+    view["selection_drawn_by_brushes"] = crate::document::controller::selection_drawn_by_brushes(
+        tab.model.document(), &st.brush_libraries).into();
     // Over every open tab, not only the active one (`quit`'s question).
     view["any_modified"] = serde_json::Value::Bool(st.tabs.iter().any(|t| t.model.is_modified()));
     view
@@ -2849,6 +2810,13 @@ fn run_yaml_effect(
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
             tab.model.begin_txn();
         }
+        return deferred;
+    }
+
+    // reset_character_panel: the Character panel's Reset Panel, here because it
+    // can be for a part of the text that is being typed in.
+    if eff.get("reset_character_panel").is_some() {
+        st.reset_character_panel();
         return deferred;
     }
 
@@ -5602,7 +5570,7 @@ pub(crate) fn commit_panel_field(
 ) {
     match panel_kind {
         Some(PanelKind::Character) => {
-            set_character_field(&mut st.character_panel, f, v);
+            st.character_panel.set_field(f, v);
             st.character_panel_post_write(f);
             st.apply_character_panel_to_selection(f);
         }
@@ -5657,6 +5625,11 @@ fn number_input_value(bind_expr: &str, min: f64, ctx: &serde_json::Value) -> Opt
     }
 }
 
+/// Whether `bind.disabled` greys a number or a length field.
+fn field_is_disabled(el: &serde_json::Value, ctx: &Scope) -> bool {
+    el["bind"]["disabled"].as_str().is_some_and(|e| expr::eval(e, ctx).to_bool())
+}
+
 fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
@@ -5674,6 +5647,10 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         None => "any".to_string(),
     };
     let style = build_style(el, ctx);
+    let disabled = field_is_disabled(el, ctx);
+    // With a list the declared style is the pair's, and the box fills it.
+    let listed = has_options(el);
+    let box_style = if listed { "flex:1;min-width:0;width:100%".to_string() } else { style.clone() };
 
     let bind_expr = read_bind_value(el);
     let value = number_input_value(bind_expr, min, ctx);
@@ -5760,8 +5737,8 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     let shown = number_input_text(value);
     let shown_for_commit = shown.clone();
     let value = value.map_or_else(|| "blank".to_string(), |v| v.to_string());
-    if panel_handler.is_some() {
-        rsx! {
+    if let Some(panel_handler) = panel_handler {
+        let field = rsx! {
             input {
                 "aria-label": ax_name.clone(),
                 // Key on the state value forces remount whenever the bound
@@ -5776,6 +5753,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 max: "{max}",
                 step: "{step_attr}",
                 value: "{shown}",
+                disabled: disabled,
                 // flex-shrink:0 — when the parent row sets `flex:1`
                 // on the slider, the slider's flex-grow eats remaining
                 // space but the default flex-shrink:1 on the
@@ -5785,14 +5763,25 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 // box-sizing:border-box so the yaml `width` includes
                 // the border + padding, matching the visual size the
                 // author asked for.
-                style: "{number_input_style(&style)}",
-                onchange: move |evt: Event<FormData>| {
-                    if let Some(ref h) = panel_handler { h.call(evt); }
-                },
+                style: "{number_input_style(&box_style)}",
+                onchange: move |evt: Event<FormData>| panel_handler.call(evt),
             }
-        }
+        };
+        with_option_list(field, el, &ax_name, disabled, &style, panel_handler)
     } else {
-        rsx! {
+        // Enter, or leaving the box, or a pick from the list: the declared
+        // `commit` (row 725: the chain links of Artboard Options and Document
+        // Setup).
+        let commit = EventHandler::new(move |evt: Event<FormData>| {
+            let committed = number_input_commit(&evt.value(), min_clamp, max_clamp);
+            show_bound_value(&evt, &committed.map_or_else(|| shown_for_commit.clone(), |v| number_input_text(Some(v))));
+            let Some(new_val) = committed else { return };
+            if let BindTarget::Dialog(ref field) = bind_target_for_commit {
+                commit_dialog_widget(&el_for_commit, Some(field), &serde_json::json!(new_val),
+                                     &ctx_for_commit, dialog_signal, &app_for_commit, revision);
+            }
+        });
+        let field = rsx! {
             input {
                 "aria-label": ax_name.clone(),
                 id: "{id}",
@@ -5802,7 +5791,8 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 max: "{max}",
                 step: "{step_attr}",
                 value: "{shown}",
-                style: "min-width:0;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);{style}",
+                disabled: disabled,
+                style: "min-width:0;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);{box_style}",
                 oninput: move |evt: Event<FormData>| {
                     // Same commit rule as the panel branch above and as
                     // JasSwift's `renderNumberInput`: accepted by the
@@ -5818,19 +5808,10 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                                              &ctx_for_input, dialog_signal, &app_for_input, revision);
                     }
                 },
-                // Enter, or leaving the box: the declared `commit` (row 725: the
-                // chain links of Artboard Options and Document Setup).
-                onchange: move |evt: Event<FormData>| {
-                    let committed = number_input_commit(&evt.value(), min_clamp, max_clamp);
-                    show_bound_value(&evt, &committed.map_or_else(|| shown_for_commit.clone(), |v| number_input_text(Some(v))));
-                    let Some(new_val) = committed else { return };
-                    if let BindTarget::Dialog(ref field) = bind_target_for_commit {
-                        commit_dialog_widget(&el_for_commit, Some(field), &serde_json::json!(new_val),
-                                             &ctx_for_commit, dialog_signal, &app_for_commit, revision);
-                    }
-                },
+                onchange: move |evt: Event<FormData>| commit.call(evt),
             }
-        }
+        };
+        with_option_list(field, el, &ax_name, disabled, &style, commit)
     }
 }
 
@@ -5865,6 +5846,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     let min_clamp = super::widget_commit::resolved_bound(el, "min", Some(&**ctx));
     let max_clamp = super::widget_commit::resolved_bound(el, "max", Some(&**ctx));
     let style = build_style(el, ctx);
+    let disabled = field_is_disabled(el, ctx);
 
     let bind_expr = el
         .get("bind")
@@ -5880,20 +5862,17 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     } else {
         None
     };
-    let display_value = length::format(pt_value, &unit, precision);
+    let display_value = super::widget_commit::automatic_text(el, length::format(pt_value, &unit, precision), ctx);
 
     let bind_target = classify_bind(bind_expr);
     let panel_kind = rctx.panel_kind;
     let app = rctx.app.clone();
     let mut revision = rctx.revision;
 
-    // Identity-coupled key forces remount when the underlying pt value
-    // changes (clamp-on-commit, external writes), pulling the displayed
-    // string back in lockstep — same trick `render_number_input` uses.
-    let key_value = pt_value
-        .map(|n| format!("{n:.6}"))
-        .unwrap_or_else(|| "null".into());
-    let key = format!("{id}-{key_value}");
+    // Keyed by what it shows, so that a new value reaches a field that was typed
+    // in; the parentheses of an automatic value come and go with the same number.
+    let key = format!("{id}-{}-{display_value}", pt_value.map_or("null".to_string(), |v| format!("{v:.6}")));
+    let el_for_parse = el.clone();
 
     // Prebuild the per-frame closure inputs so the handler doesn't
     // close over the whole RenderCtx.
@@ -5904,7 +5883,8 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         let mut revision = revision;
         let shown = display_value.clone();
         Some(EventHandler::new(move |evt: Event<FormData>| {
-            let entered = evt.value();
+            let typed = evt.value();
+            let entered = super::widget_commit::without_automatic(&el_for_parse, &typed).to_string();
             show_bound_value(&evt, &shown);
             // Empty / whitespace path.
             let trimmed = entered.trim();
@@ -5979,8 +5959,9 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         None
     };
 
-    if panel_handler.is_some() {
-        rsx! {
+    if let Some(panel_handler) = panel_handler {
+        let box_style = if has_options(el) { "flex:1;width:100%" } else { style.as_str() };
+        let field = rsx! {
             input {
                 "aria-label": ax_name.clone(),
                 key: "{key}",
@@ -5988,12 +5969,12 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 r#type: "text",
                 placeholder: "{placeholder}",
                 value: "{display_value}",
-                style: "{length_input_style(&style)}",
-                onchange: move |evt: Event<FormData>| {
-                    if let Some(ref h) = panel_handler { h.call(evt); }
-                },
+                disabled: disabled,
+                style: "{length_input_style(box_style)}",
+                onchange: move |evt: Event<FormData>| panel_handler.call(evt),
             }
-        }
+        };
+        with_option_list(field, el, &ax_name, disabled, &style, panel_handler)
     } else {
         // Non-panel binding (dialog, none) — render read-only display.
         // Dialog support for length_input lands when the first dialog
@@ -6005,6 +5986,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                 r#type: "text",
                 placeholder: "{placeholder}",
                 value: "{display_value}",
+                disabled: disabled,
                 readonly: true,
                 style: "{length_input_style(&style)}",
                 oninput: move |_evt: Event<FormData>| {
@@ -6407,7 +6389,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
                                 let mut st = app.borrow_mut();
                                 match panel_kind {
                                     Some(PanelKind::Character) => {
-                                        set_character_field(&mut st.character_panel, &f, &serde_json::json!(v));
+                                        st.character_panel.set_field(&f, &serde_json::json!(v));
                                         st.character_panel_post_write(&f);
                                         st.apply_character_panel_to_selection(&f);
                                     }
@@ -6627,7 +6609,8 @@ fn render_select_options(options: &serde_json::Value, current_value: &str) -> El
                     let value = option_text(&row["value"]).unwrap_or_default();
                     let label = row["label"].as_str().unwrap_or("").to_string();
                     let selected = value == current_value;
-                    rsx! { option { value: "{value}", selected: selected, "{label}" } }
+                    let grey = row["disabled"] == true;
+                    rsx! { option { value: "{value}", selected: selected, disabled: grey, "{label}" } }
                 }
             }
         }
@@ -6790,8 +6773,6 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let style = build_style(el, ctx);
-    let options_json = el.get("options").cloned().unwrap_or(serde_json::Value::Null);
-    let list_id = format!("{id}_opts");
 
     let bind_expr = el.get("bind").and_then(|b| b.get("value")).and_then(|v| v.as_str()).unwrap_or("");
     let current_value = if !bind_expr.is_empty() {
@@ -6804,6 +6785,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     } else {
         String::new()
     };
+    let current_value = super::widget_commit::automatic_text(el, current_value, ctx);
 
     let disabled = if let Some(dis_expr) = el.get("bind").and_then(|b| b.get("disabled")).and_then(|v| v.as_str()) {
         expr::eval(dis_expr, ctx).to_bool()
@@ -6826,89 +6808,86 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     let el_for_parse = el.clone();
     let shown = current_value.clone();
 
-    rsx! {
-        span {
-            style: "display:inline-flex;{style}",
-            input {
-                "aria-label": ax_name.clone(),
-                // Identity-coupled key: remount whenever the BOUND value
-                // changes so an external / mirror write is reflected in
-                // the DOM `.value` (an HTML input otherwise stays stuck on
-                // the typed text). Without this the linked-scale mirror
-                // wrote sp.end=200 but the sibling combo kept showing the
-                // stale "100" it had before the edit. Same trick
-                // render_number_input / render_length_input use (LINKHILITE).
-                key: "{id}-{current_value}",
-                id: "{id}",
-                r#type: "text",
-                list: "{list_id}",
-                value: "{current_value}",
-                disabled: disabled,
-                style: "color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);font-size:11px;padding:2px 4px;width:100%",
-                onchange: move |evt: Event<FormData>| {
-                    // The one rule of a combo box (WIDGET_EVENTS.md, "What each kind takes
-                    // in a commit"): a number is held in the declared limits, blanks are
-                    // refused, and every other text is itself (kerning Auto / Optical /
-                    // Metrics).
-                    let committed = super::widget_commit::parse_commit_with_ctx(
-                        &el_for_parse, &evt.value(), Some(&*ctx_snapshot));
-                    show_bound_value(&evt, &shown);
-                    let Some(committed) = committed else { return };
-                    match &bind_target {
-                        BindTarget::Dialog(field) => {
-                            commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
-                                                 dialog_signal, &app, revision);
-                            revision += 1;
+    let commit = EventHandler::new(move |evt: Event<FormData>| {
+            // The one rule of a combo box (WIDGET_EVENTS.md, "What each kind takes
+            // in a commit"): a number is held in the declared limits, blanks are
+            // refused, and every other text is itself (kerning Auto / Optical /
+            // Metrics).
+            let committed = super::widget_commit::parse_commit_with_ctx(
+                &el_for_parse, &evt.value(), Some(&*ctx_snapshot));
+            show_bound_value(&evt, &shown);
+            let Some(committed) = committed else { return };
+            match &bind_target {
+                BindTarget::Dialog(field) => {
+                    commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
+                                         dialog_signal, &app, revision);
+                    revision += 1;
+                }
+                BindTarget::Panel(field) => {
+                    let f = field.clone();
+                    let json_val = committed;
+                    let app = app.clone();
+                    let ctx_snapshot = ctx_snapshot.clone();
+                    let el_for_commit = el_for_commit.clone();
+                    let mut revision = revision;
+                    spawn(async move {
+                        {
+                            let mut st = app.borrow_mut();
+                            commit_panel_field(&mut st, panel_kind, &f, &json_val);
+                            // Generic: run the widget's declared
+                            // `event: commit` behavior after the
+                            // native write (e.g. linked scale mirror).
+                            if !el_for_commit.is_null() {
+                                run_input_commit_behavior(
+                                    &el_for_commit, &f, &json_val,
+                                    &ctx_snapshot, &mut st);
+                            }
                         }
-                        BindTarget::Panel(field) => {
-                            let f = field.clone();
-                            let json_val = committed;
-                            let app = app.clone();
-                            let ctx_snapshot = ctx_snapshot.clone();
-                            let el_for_commit = el_for_commit.clone();
-                            let mut revision = revision;
-                            spawn(async move {
-                                {
-                                    let mut st = app.borrow_mut();
-                                    commit_panel_field(&mut st, panel_kind, &f, &json_val);
-                                    // Generic: run the widget's declared
-                                    // `event: commit` behavior after the
-                                    // native write (e.g. linked scale mirror).
-                                    if !el_for_commit.is_null() {
-                                        run_input_commit_behavior(
-                                            &el_for_commit, &f, &json_val,
-                                            &ctx_snapshot, &mut st);
-                                    }
-                                }
-                                // Bump revision AFTER the native write and
-                                // the commit-behavior mirror have BOTH
-                                // landed, so the dock re-render reads the
-                                // fresh, consistent struct (start=200,
-                                // end=200, link untouched). The old bump sat
-                                // OUTSIDE the spawn and fired synchronously
-                                // BEFORE the async mutation — the panel
-                                // re-rendered against pre-commit state and
-                                // the committed value never repainted
-                                // (LINKHILITE). Mirrors number_input /
-                                // length_input, whose bump lives in-spawn.
-                                revision += 1;
-                            });
-                        }
-                        BindTarget::None => {
-                            // A computed bind: no write-back, but the declared
-                            // behavior runs (row 268; the one door, row 276).
-                            computed_bind_door(&el_for_commit, committed, &ctx_snapshot,
-                                               dialog_signal, &app, revision);
-                        }
-                    }
-                },
+                        // Bump revision AFTER the native write and
+                        // the commit-behavior mirror have BOTH
+                        // landed, so the dock re-render reads the
+                        // fresh, consistent struct (start=200,
+                        // end=200, link untouched). The old bump sat
+                        // OUTSIDE the spawn and fired synchronously
+                        // BEFORE the async mutation — the panel
+                        // re-rendered against pre-commit state and
+                        // the committed value never repainted
+                        // (LINKHILITE). Mirrors number_input /
+                        // length_input, whose bump lives in-spawn.
+                        revision += 1;
+                    });
+                }
+                BindTarget::None => {
+                    // A computed bind: no write-back, but the declared
+                    // behavior runs (row 268; the one door, row 276).
+                    computed_bind_door(&el_for_commit, committed, &ctx_snapshot,
+                                       dialog_signal, &app, revision);
+                }
             }
-            datalist {
-                id: "{list_id}",
-                {render_combo_box_options(&options_json)}
-            }
+    });
+    let field = rsx! {
+        input {
+            "aria-label": ax_name.clone(),
+            // Identity-coupled key: remount whenever the BOUND value
+            // changes so an external / mirror write is reflected in
+            // the DOM `.value` (an HTML input otherwise stays stuck on
+            // the typed text). Without this the linked-scale mirror
+            // wrote sp.end=200 but the sibling combo kept showing the
+            // stale "100" it had before the edit. Same trick
+            // render_number_input / render_length_input use (LINKHILITE).
+            key: "{id}-{current_value}",
+            id: "{id}",
+            r#type: "text",
+            value: "{current_value}",
+            disabled: disabled,
+            style: "flex:1;min-width:0;box-sizing:border-box;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);font-size:11px;padding:2px 4px;width:100%",
+            onchange: move |evt: Event<FormData>| commit.call(evt),
         }
+    };
+    if !has_options(el) {
+        return rsx! { span { style: "display:inline-flex;align-items:stretch;max-width:100%;box-sizing:border-box;{style}", {field} } };
     }
+    with_option_list(field, el, &ax_name, disabled, &style, commit)
 }
 
 /// Row 276: THE door for a commit on a COMPUTED bind (`BindTarget::None`),
@@ -6974,20 +6953,67 @@ fn commit_computed_bind(
     run_input_commit_behavior(el, "", &committed, render_ctx, st);
 }
 
-/// A `combo_box`'s presets as `<datalist>` entries, read by
-/// `widget_commit::option_rows`. A bare number is a preset labelled by its own
-/// text (it rendered as an EMPTY entry before, since only a string was read);
-/// a divider has no place in a datalist and is left out.
-fn render_combo_box_options(options: &serde_json::Value) -> Element {
+/// Take the pick off a list of common values: it shows its arrow again, and the
+/// same entry can be picked once more.
+fn show_no_pick(evt: &Event<FormData>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use dioxus::web::WebEventExt;
+        use wasm_bindgen::JsCast;
+        if let Some(list) = evt.data().try_as_web_event()
+            .and_then(|e| e.target())
+            .and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok())
+        {
+            list.set_value("");
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = evt;
+}
+
+/// Whether a field has a list of common values beside it.
+fn has_options(el: &serde_json::Value) -> bool {
+    super::widget_commit::option_rows(&el["options"]).is_some_and(|r| r.iter().any(|r| r["kind"] == "option"))
+}
+
+/// A field with the list of its `options` at its right end (WIDGET_EVENTS.md):
+/// a `<select>` that shows no entry as picked, whatever is in the field. A pick
+/// goes through the field's own `commit`, as if it had been typed. Not a
+/// `<datalist>`: Chrome offers only the entries that contain the field's text, so
+/// a field with a value had no list. Without options the field is alone.
+fn with_option_list(
+    field: Element, el: &serde_json::Value, ax_name: &Option<String>, disabled: bool, style: &str,
+    commit: EventHandler<Event<FormData>>,
+) -> Element {
     use crate::interpreter::widget_commit::{option_rows, option_text};
-    let rows: Vec<serde_json::Value> =
-        option_rows(options).unwrap_or_default().into_iter().filter(|r| r["kind"] == "option").collect();
+    if !has_options(el) { return field; }
+    let id = get_id(el);
+    // Each entry's value and label; a divider has none.
+    let rows: Vec<Option<(String, String)>> = option_rows(&el["options"]).unwrap_or_default().into_iter()
+        .map(|r| (r["kind"] == "option").then(|| (
+            option_text(&r["value"]).unwrap_or_default(), r["label"].as_str().unwrap_or("").to_string())))
+        .collect();
     rsx! {
-        for row in rows.iter() {
-            {
-                let value = option_text(&row["value"]).unwrap_or_default();
-                let label = row["label"].as_str().unwrap_or("").to_string();
-                rsx! { option { value: "{value}", "{label}" } }
+        span {
+            style: "display:inline-flex;align-items:stretch;max-width:100%;box-sizing:border-box;{style}",
+            {field}
+            select {
+                "aria-label": ax_name.clone(),
+                id: "{id}_list",
+                class: "jas-option-list",
+                disabled: disabled,
+                style: "flex:none;width:14px;margin:0;padding:0;border:none;appearance:none;-webkit-appearance:none;text-align:center;background:transparent;color:var(--jas-text,#ccc);font-size:9px",
+                onchange: move |evt: Event<FormData>| {
+                    commit.call(evt.clone());
+                    show_no_pick(&evt);
+                },
+                option { value: "", hidden: true, "\u{25be}" }
+                for row in rows.iter() {
+                    match row {
+                        Some((value, label)) => rsx! { option { value: "{value}", "{label}" } },
+                        None => rsx! { option { disabled: true, "\u{2500}\u{2500}\u{2500}" } },
+                    }
+                }
             }
         }
     }
@@ -7111,7 +7137,7 @@ fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
                         let mut st = app.borrow_mut();
                         match panel_kind {
                             Some(PanelKind::Character) => {
-                                set_character_field(&mut st.character_panel, &f, &serde_json::json!(new_val));
+                                st.character_panel.set_field(&f, &serde_json::json!(new_val));
                                 st.character_panel_post_write(&f);
                                 st.apply_character_panel_to_selection(&f);
                             }
@@ -9070,7 +9096,19 @@ fn layers_drop_mark<'a>(target: &Option<(Vec<usize>, crate::document::layers_dro
 /// that is absent from the new style stays from the old one (row 120).
 fn drop_line_style(top: bool, depth: usize) -> String {
     let (t, b) = if top { ("0", "auto") } else { ("auto", "0") };
-    format!("position:absolute;left:{}px;right:0;height:2px;top:{t};bottom:{b};pointer-events:none;background-color:var(--jas-accent,#3a7bd5);", 4 + depth * 16)
+    format!("position:absolute;left:{}px;right:0;height:2px;top:{t};bottom:{b};pointer-events:none;background-color:var(--jas-accent,#3a7bd5);", 40 + depth * 16)
+}
+
+/// The classes of a row's lock. The open lock of an unlocked row is blank until
+/// the pointer is over the row or the lock has the focus (LAYERS.md, *A row*);
+/// the rules stand in `app.rs`.
+fn lock_class(focusable: bool, locked: bool) -> &'static str {
+    match (focusable, locked) {
+        (true, true) => "jas-focusable",
+        (true, false) => "jas-focusable jas-open-lock",
+        (false, true) => "",
+        (false, false) => "jas-open-lock",
+    }
 }
 
 /// A flattened row from the document tree, ready for rendering.
@@ -9108,6 +9146,7 @@ struct TreeRow {
     type_value: &'static str,
     is_selected: bool,
     is_renaming: bool,
+    is_locked: bool, // by its own flag
     is_collapsed: bool,
     is_panel_selected: bool,
     layer_color: String,
@@ -9325,7 +9364,7 @@ fn tree_flatten_rc_children(
             display_name,
             is_named,
             is_selected,
-            is_renaming,
+            is_renaming, is_locked: child.locked(),
             is_collapsed,
             is_panel_selected,
             ancestor_only: false,
@@ -9398,7 +9437,7 @@ fn tree_flatten_layers(
             display_name,
             is_named,
             is_selected,
-            is_renaming,
+            is_renaming, is_locked: elem.locked(),
             is_collapsed,
             is_panel_selected,
             ancestor_only: false,
@@ -10043,6 +10082,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                         });
                     };
 
+                    // The shown rows in their order, for the ranges of Shift.
+                    let shown_paths: Vec<Vec<usize>> = rows.iter().map(|r| r.path.clone()).collect();
+                    let row_all_paths = shown_paths.clone();
                     let sel_path = row.path.clone();
                     let sel_app = app.clone();
                     let mut sel_rev = revision;
@@ -10050,14 +10092,20 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                         evt.stop_propagation();
                         let p = sel_path.clone();
                         let a = sel_app.clone();
-                        let meta = evt.data().modifiers().meta();
+                        let mods = evt.data().modifiers();
+                        let (shift, meta) = (mods.shift(), mods.meta() || mods.ctrl());
+                        let shown = shown_paths.clone();
                         spawn(async move {
                             use crate::document::{controller::Controller, document::ElementSelection};
 
                             // The row's own element, and Cmd puts it in or takes it out. What a
                             // container holds is selected with it and has no entry (§16.4).
                             if let Some(tab) = a.borrow_mut().tab_mut() {
-                                if meta {
+                                if shift {
+                                    let had: Vec<_> = tab.model.document().selection.iter().map(|es| es.path.clone()).collect();
+                                    let now = crate::algorithms::layers_filter::square_range(&shown, &had, &p);
+                                    Controller::set_selection(&mut tab.model, now.into_iter().map(ElementSelection::all).collect());
+                                } else if meta {
                                     Controller::toggle_selection(&mut tab.model, &p);
                                 } else {
                                     Controller::set_selection(&mut tab.model, vec![ElementSelection::all(p)]);
@@ -10077,8 +10125,6 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                     } else {
                         "background-color:transparent;"
                     };
-                    // Snapshot the current rows' ordered paths for shift-range selection
-                    let row_all_paths: Vec<Vec<usize>> = rows.iter().map(|r| r.path.clone()).collect();
                     let on_row_click = move |evt: Event<MouseData>| {
                         let p = row_path.clone();
                         let a = row_app.clone();
@@ -10325,6 +10371,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                     let eye_role = eye_name.as_ref().map(|_| "button");
                     let lock_role = lock_name.as_ref().map(|_| "button");
                     let twirl_role = twirl_name.as_ref().map(|_| "button");
+                    let lock_class = lock_class(lock_role.is_some(), row.is_locked);
                     // Row 347: each named one is a keyboard control too, by
                     // its own id (never `lp_row_`-prefixed: that prefix is
                     // the row's, and readers count rows by it).
@@ -10373,9 +10420,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                             if let Some(line) = drop_line {
                                 div { id: "lp_drop_line", style: "{line}" }
                             }
-                            // Indent
-                            span { style: "{indent_style}" }
-                            // Eye button
+                            // Eye button. It and the lock stand before the
+                            // indent, so that both are straight columns.
                             div {
                                 id: "{eye_dom_id}",
                                 class: eye_role.map(|_| "jas-focusable"),
@@ -10390,7 +10436,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                             // Lock button
                             div {
                                 id: "{lock_dom_id}",
-                                class: lock_role.map(|_| "jas-focusable"),
+                                class: lock_class,
                                 tabindex: lock_role.map(|_| "0"),
                                 style: "{btn_style}",
                                 role: lock_role,
@@ -10399,6 +10445,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                                 onkeydown: activate_on_enter_or_space(lock_dom_id.clone()),
                                 div { "aria-hidden": lock_role.map(|_| "true"), style: "width:100%;height:100%", dangerous_inner_html: "{lock_svg}" }
                             }
+                            // Indent
+                            span { style: "{indent_style}" }
                             // Twirl or gap
                             if row.is_container {
                                 {
@@ -11763,6 +11811,10 @@ mod tests {
                         use crate::workspace::workspace::PanelKind;
                         let kind = PanelKind::ALL.iter().copied().chain([PanelKind::Brushes, PanelKind::Gradient, PanelKind::Concepts])
                             .find(|k| crate::interpreter::workspace::panel_kind_to_content_id(*k) == pid).expect("a panel kind");
+                        if crate::panels::panel_is_enabled(kind, &cmd, &st) == (row["grey"] == true) {
+                            fail(format!("the row {} of {pid} is not as grey as the corpus says", row["address"]));
+                        }
+                        if row["grey"] == true { continue; }
                         let addr = crate::workspace::layout_apply::find_panel(&st.workspace_layout, kind)
                             .unwrap_or(crate::workspace::workspace::PanelAddr {
                                 group: crate::workspace::workspace::GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
@@ -12349,7 +12401,7 @@ mod tests {
                 common: named(Some("Layer 1")),
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })
         }
 
@@ -12467,7 +12519,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         st.tabs[st.active_tab].model.set_document_for_test(Document {
             layers: vec![layer],
@@ -12524,7 +12576,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         st.tabs[st.active_tab].model.set_document_for_test(Document {
             layers: vec![layer],
@@ -13261,7 +13313,7 @@ mod tests {
                     name: Some(name),
                     id: None,
                 },
-                color: None,
+                color: None, prints: true,
             })
         }).collect();
         let mut new_doc = st.tabs[st.active_tab].model.document().clone();
@@ -14209,7 +14261,7 @@ mod tests {
         let mk_layer = |name: &str| Element::Layer(LayerElem {
             children: Vec::new(), isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some(name.into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let group = Element::Group(GroupElem {
             children: vec![Rc::new(mk_layer("c1")), Rc::new(mk_layer("c2"))],
@@ -14585,17 +14637,17 @@ mod tests {
         let layer_a = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("A".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let child1 = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("c1".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let child2 = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("c2".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let group = Element::Group(GroupElem {
             children: vec![Rc::new(child1), Rc::new(child2)],
@@ -14605,7 +14657,7 @@ mod tests {
         let layer_b = Element::Layer(LayerElem { children: Vec::new(),
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("B".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut new_doc = st.tabs[st.active_tab].model.document().clone();
         new_doc.layers = vec![layer_a, group, layer_b];
@@ -14939,7 +14991,7 @@ mod tests {
         let (top, bottom) = (drop_line_style(true, 1), drop_line_style(false, 1));
         assert_eq!(named(&top), named(&bottom), "a property that one state leaves out is kept from the other");
         assert!(top.contains(";top:0;bottom:auto;") && bottom.contains(";top:auto;bottom:0;"), "{top} | {bottom}");
-        assert!(top.contains("left:20px"), "{top}");
+        assert!(top.contains("left:56px"), "{top}");
     }
 
     #[test]
@@ -17108,7 +17160,7 @@ mod tests {
                         name: Some(name.into()),
                         id: None,
                     },
-                    color: None,
+                    color: None, prints: true,
                 })
             })
             .collect();
@@ -18532,6 +18584,154 @@ mod tests {
             .unwrap_or(serde_json::Value::Null)
     }
 
+    // ── test_fixtures/brush_panel/cases.json, read by the reference and Swift too ──
+
+    fn brush_panel_cases() -> serde_json::Value {
+        serde_json::from_str(include_str!(concat!("../../../test_fixtures/", "brush_panel/cases.json"))).unwrap()
+    }
+
+    fn brush_panel_libs(brushes: &serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"lib": {"name": "Lib", "brushes": brushes}})
+    }
+
+    #[test]
+    fn a_click_on_a_brush_picks_and_only_a_plain_one_paints() {
+        let corpus = brush_panel_cases();
+        let ws = super::super::workspace::Workspace::load().unwrap();
+        for tile in ["bp_tile_{{lib.id}}_{{brush.slug}}", "bp_row_{{lib.id}}_{{brush.slug}}"] {
+            let el = find_by_id(ws.data(), tile).unwrap();
+            for c in corpus["clicks"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let mut st = AppState::new();
+                st.brush_libraries = brush_panel_libs(&corpus["library"]);
+                st.tabs.push(crate::workspace::app_state::TabState::new());
+                st.tabs[0].model = crate::document::test_fixture::model_with(
+                    vec![crate::document::test_fixture::brushed_path(0.0, None)], &[0]);
+                let own = st.panel_state.entry("brushes_panel_content".into()).or_default();
+                own.insert("selected_library".into(), "lib".into());
+                own.insert("selected_brushes".into(), c["picked"].clone());
+                if let Some(shown) = c.get("shown") { own.insert("category_filter".into(), shown.clone()); }
+                let mut ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "brushes_panel_content").unwrap();
+                ctx["lib"] = serde_json::json!({"id": "lib"});
+                ctx["brush"] = corpus["library"].as_array().unwrap().iter().find(|b| b["slug"] == c["on"]).unwrap().clone();
+                let held = |k: &str| c["held"] == k;
+                super::merge_event_modifiers(&mut ctx, false, held("shift"), held("meta"), held("ctrl"));
+                super::run_click_behaviors(&super::resolve_click_behaviors(el, &ctx, "click"), &ctx, &mut st);
+                assert_eq!(brushes_panel_key(&st, "selected_brushes"), c["picks"], "{name}");
+                let on = c["paints"].as_bool().unwrap().then(|| format!("lib/{}", c["on"].as_str().unwrap()));
+                let worn = match st.tabs[0].model.document().get_element(&vec![0, 0]) {
+                    Some(crate::geometry::element::Element::Path(p)) => p.stroke_brush.clone(),
+                    _ => panic!("the line"),
+                };
+                assert_eq!(worn, on, "{name}: the selected line");
+                assert_eq!(super::build_appstate_ctx(&serde_json::Map::new(), &st)["state"]["stroke_brush"].as_str(), on.as_deref(), "{name}: new lines");
+                assert_eq!(st.tabs[0].model.can_undo(), on.is_some(), "{name}");
+                if on.is_some() {
+                    st.tabs[0].model.undo();
+                    assert!(!st.tabs[0].model.can_undo(), "{name}: one step");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_title_the_first_name_and_the_hint_of_the_brushes() {
+        let corpus = brush_panel_cases();
+        let ws = super::super::workspace::Workspace::load().unwrap();
+        let dialog = ws.dialog("brush_options").unwrap();
+        let ctx = |libs: serde_json::Value, param: serde_json::Value|
+            serde_json::json!({"data": {"brush_libraries": libs}, "param": param});
+        for c in corpus["names"].as_array().unwrap() {
+            let beside: Vec<_> = c["beside"].as_array().unwrap().iter()
+                .map(|n| serde_json::json!({"slug": n, "name": n})).collect();
+            let ctx = ctx(brush_panel_libs(&serde_json::json!(beside)), serde_json::json!({"library": "lib", "brush_slug": null}));
+            let got = super::super::expr::eval(dialog["init"]["brush_name"].as_str().unwrap(), &ctx);
+            assert_eq!(super::super::effects::value_to_json(&got), c["name"], "{c}");
+        }
+        for c in corpus["titles"].as_array().unwrap() {
+            let ctx = ctx(brush_panel_libs(&corpus["library"]),
+                          serde_json::json!({"library": "lib", "mode": c["mode"], "brush_slug": c["brush_slug"]}));
+            assert_eq!(super::super::dialog_state::dialog_title(dialog, "brush_options", &ctx), c["title"], "{c}");
+        }
+        let hint = find_by_id(ws.data(), "bp_none_shown").unwrap()["bind"]["visible"].as_str().unwrap();
+        for c in corpus["empty"].as_array().unwrap() {
+            let mut ctx = ctx(brush_panel_libs(&corpus["library"]), serde_json::json!({}));
+            let open: Vec<_> = c["open"].as_array().unwrap().iter().map(|i| serde_json::json!({"id": i})).collect();
+            ctx["panel"] = serde_json::json!({"category_filter": c["shown"], "open_libraries": open});
+            assert_eq!(super::super::expr::eval(hint, &ctx).to_bool(), c["says"].as_bool().unwrap(), "{c}");
+        }
+    }
+
+    #[test]
+    fn which_selections_their_brushes_draw() {
+        use crate::document::test_fixture::{brushed_path, model_with, rect};
+        use crate::geometry::element::{Color, CommonProps, Element, GroupElem, Stroke};
+        fn element(said: &serde_json::Value) -> Element {
+            match said {
+                serde_json::Value::Array(kids) => Element::Group(GroupElem {
+                    children: kids.iter().map(|k| std::rc::Rc::new(element(k))).collect(),
+                    isolated_blending: false, knockout_group: false, common: CommonProps::default(),
+                }),
+                v if v == "rect" || v == "bare" => {
+                    let mut e = rect(0.0, 0.0, 10.0, 10.0);
+                    if let Element::Rect(r) = &mut e { r.stroke = (v == "rect").then(|| Stroke::new(Color::BLACK, 1.0)); }
+                    e
+                }
+                v => brushed_path(0.0, v.as_str()),
+            }
+        }
+        let corpus = brush_panel_cases();
+        for c in corpus["drawn"].as_array().unwrap() {
+            let mut kids: Vec<_> = c["selected"].as_array().unwrap().iter().map(element).collect();
+            let picked: Vec<usize> = (0..kids.len()).collect();
+            // A plain line that is not selected says nothing.
+            kids.push(brushed_path(0.0, None));
+            let mut st = AppState::new();
+            st.brush_libraries = brush_panel_libs(&corpus["library"]);
+            st.tabs.push(crate::workspace::app_state::TabState::new());
+            st.tabs[0].model = model_with(kids, &picked);
+            assert_eq!(super::build_active_document_view(&st)["selection_drawn_by_brushes"], c["drawn"], "{c}");
+            // The engine's panels ask the same.
+            let mut store = crate::interpreter::state_store::StateStore::new();
+            store.set_data_path("brush_libraries", st.brush_libraries.clone());
+            assert_eq!(crate::document::controller::selection_drawn_by_brushes(
+                st.tabs[0].model.document(), &store.get_data_path("brush_libraries")), c["drawn"], "{c}");
+        }
+    }
+
+    /// Even Dash and Dash-Dot (PANELS.md): one step on a selected line, whatever
+    /// lengths it had, and the next line's with nothing selected.
+    #[test]
+    fn the_dash_presets_write_the_whole_pattern_in_one_step() {
+        let ws = super::super::workspace::Workspace::load().unwrap();
+        for (id, want) in [("stk_even_dash", vec![12.0, 12.0]), ("stk_dash_dot", vec![12.0, 6.0, 0.0, 6.0])] {
+            let button = find_by_id(ws.data(), id).unwrap();
+            for selected in [vec![0], vec![]] {
+                let mut line = crate::document::test_fixture::brushed_path(0.0, None);
+                if let crate::geometry::element::Element::Path(p) = &mut line {
+                    let s = p.stroke.as_mut().unwrap();
+                    (s.dash_pattern, s.dash_len) = ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 6);
+                }
+                let mut st = AppState::new();
+                st.tabs.push(crate::workspace::app_state::TabState::new());
+                st.tabs[0].model = crate::document::test_fixture::model_with(vec![line], &selected);
+                let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "stroke_panel_content").unwrap();
+                super::run_click_behaviors(&super::resolve_click_behaviors(button, &ctx, "click"), &ctx, &mut st);
+                let doc = st.tabs[0].model.document();
+                let worn = doc.get_element(&vec![0, 0]).unwrap().stroke().unwrap().dash_array().to_vec();
+                let next = st.tabs[0].model.default_stroke.unwrap().dash_array().to_vec();
+                assert_eq!(next, want, "{id} {selected:?}: the next line");
+                if selected.is_empty() {
+                    assert_eq!(worn, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "{id}");
+                } else {
+                    assert_eq!(worn, want, "{id}");
+                    st.tabs[0].model.undo();
+                    assert!(!st.tabs[0].model.can_undo(), "{id}: one step");
+                }
+            }
+        }
+    }
+
     /// The Delete Brush BODY button, driven the way a click drives it: the
     /// panel body's own context (`panel_body_eval_ctx_for`, the builder the dock
     /// renders with), the button's behaviors resolved from the bundle, then the
@@ -19206,7 +19406,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0])],
@@ -19250,7 +19450,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0])],
@@ -19671,7 +19871,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![Rc::new(group(named("Wheels"))), Rc::new(group(CommonProps::default()))],
             isolated_blending: false, knockout_group: false, common: named("Car"),
-            color: None,
+            color: None, prints: true,
         });
         let mut st = AppState::new();
         if st.tabs.is_empty() {
@@ -19756,7 +19956,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: vec![ElementSelection::all(vec![0, 0]),
@@ -20776,6 +20976,7 @@ mod layers_tree_key_tests {
             ("toggle_superscript", json!({}), "character", "superscript"),
             ("toggle_subscript", json!({}), "character", "subscript"),
             ("toggle_snap_to_glyph_visible", json!({}), "character", "snap_to_glyph_visible"),
+            ("toggle_no_break", json!({}), "character", "no_break"),
             ("toggle_dashed_line", json!({}), "stroke", "dashed"),
             ("toggle_link_arrowhead_scale", json!({}), "stroke", "link_arrowhead_scale"),
             ("flip_stroke_profile", json!({}), "stroke", "profile_flipped"),
@@ -21200,7 +21401,8 @@ mod tile_and_cell_tests {
     #[test]
     fn a_list_that_is_not_visible_is_not_drawn() {
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
-        let lists = &ws.panel("brushes_panel_content").unwrap()["content"]["children"][0]["do"]["children"];
+        let lists = &ws.panel("brushes_panel_content").unwrap()["content"]["children"].as_array().unwrap().iter()
+            .find(|c| c["id"] == "bp_brush_tiles").unwrap()["do"]["children"];
         let drawn = |mode: &str| -> Vec<bool> {
             let ctx = json!({"panel": {"view_mode": mode}});
             lists.as_array().unwrap().iter().map(|l| {
@@ -22008,7 +22210,7 @@ mod unknown_effect_tests {
     /// saved. `disabled` is what the browser reads for the keys, the Tab order
     /// and a screen reader.
     #[test]
-    fn a_dimmed_text_button_is_disabled_for_the_keyboard_too() {
+    fn a_dimmed_button_or_number_field_is_disabled_for_the_keyboard_too() {
         use std::cell::RefCell;
         use std::rc::Rc;
         use dioxus::dioxus_core::{AttributeValue, ElementId, Template, VirtualDom, WriteMutations};
@@ -22039,7 +22241,7 @@ mod unknown_effect_tests {
         }
 
         #[derive(Clone, PartialEq, Props)]
-        struct ButtonProps { name: String, action: Option<String> }
+        struct ButtonProps { name: String, el: serde_json::Value }
 
         #[component]
         fn OneButton(props: ButtonProps) -> Element {
@@ -22053,24 +22255,25 @@ mod unknown_effect_tests {
                 panel_kind: None,
                 panel_menu: None,
             };
-            let mut el = json!({
-                "id": "b", "type": "button", "label": "Save",
-                "bind": { "disabled": "trim(dialog.name) == \"\"" }
-            });
-            if let Some(action) = &props.action {
-                el["action"] = json!(action);
-            }
-            render_el(&el, &Scope::from(json!({ "dialog": { "name": props.name } })), &rctx)
+            render_el(&props.el, &Scope::from(json!({ "dialog": { "name": props.name } })), &rctx)
         }
 
-        // The two shapes of the button: one that has an action, one that has none.
-        for action in [Some("save_workspace_confirm".to_string()), None] {
+        // The two shapes of the button, with an action and with none, and of the
+        // fields a person types numbers into, in a panel and in a dialog.
+        for (kind, action, value) in [
+            ("button", Some("save_workspace_confirm"), ""), ("button", None, ""),
+            ("number_input", None, "panel.n"), ("number_input", None, "dialog.n"),
+            ("length_input", None, "panel.n"), ("length_input", None, "dialog.n"),
+        ] {
+            let mut el = json!({ "id": "b", "type": kind, "label": "Save",
+                "bind": { "value": value, "disabled": "trim(dialog.name) == \"\"" } });
+            if let Some(action) = action { el["action"] = json!(action); }
             for (name, off) in [("", true), ("  ", true), ("Mine", false)] {
                 let mut dom = VirtualDom::new_with_props(
-                    OneButton, ButtonProps { name: name.to_string(), action: action.clone() });
+                    OneButton, ButtonProps { name: name.to_string(), el: el.clone() });
                 let mut written = Off::default();
                 dom.rebuild(&mut written);
-                assert_eq!(written.0, vec![off], "{name:?}, action {action:?}: `disabled` as written");
+                assert_eq!(written.0, vec![off], "{kind} {value} {action:?}, {name:?}: `disabled` as written");
             }
         }
     }

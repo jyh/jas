@@ -46,13 +46,17 @@
     },
     "claims_keys": {
       "type": "array",
-      "items": { "type": "string", "enum": ["Delete", "Backspace", "Escape", "Enter"] },
+      "items": { "type": "string", "enum": ["Delete", "Backspace", "Escape", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] },
       "uniqueItems": true,
       "description": "Named keys this tool's on_keydown takes BEFORE the app's shortcuts, because its handler owns their fall-through. The Artboard tool claims Delete and Backspace: with artboards selected in the Artboards panel it deletes them, else it dispatches delete_selection itself (ARTBOARD_TOOL.md §Delete behavior). A YAML tool reports every key handled, so a port cannot tell which keys it means without this list. Absent means none."
     },
+    "claims_keys_if": {
+      "type": "string",
+      "description": "An expression over the tool's own state: claims_keys counts only while it is true, else the keys are the app's. The Polygon and Star tools take the arrow keys only while a shape is drawn. Absent means always."
+    },
     "follows_modifiers": {
       "type": "boolean",
-      "description": "True: when Shift or Alt goes down or up while the pointer rests, the host runs the tool's last move again with the keys as they are now, so the picture follows the key at once. Not for a tool whose move gathers points. Absent means false."
+      "description": "True: when Shift or Alt goes down or up while the pointer rests, the host runs the tool's last move again with the keys as they are now, so the picture follows the key at once. A tool whose move gathers points must take no notice of a move that goes nowhere. Absent means false."
     },
     "snap": {
       "type": "array",

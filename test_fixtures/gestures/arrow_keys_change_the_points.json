@@ -1,0 +1,204 @@
+[
+  {
+    "_doc": "One press of the arrow up while a side of 60 is drawn: six corners.",
+    "name": "arrow_up_makes_a_hexagon",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true
+      },
+      {
+        "kind": "key",
+        "key": "ArrowUp"
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 100,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 100
+      }
+    ],
+    "expected_json": "arrow_up_makes_a_hexagon_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Three presses of the arrow down: four, three, and three again.",
+    "name": "arrow_down_stops_at_a_triangle",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 160,
+        "y": 100,
+        "dragging": true
+      },
+      {
+        "kind": "key",
+        "key": "ArrowDown"
+      },
+      {
+        "kind": "key",
+        "key": "ArrowDown"
+      },
+      {
+        "kind": "key",
+        "key": "ArrowDown"
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 100
+      }
+    ],
+    "expected_json": "arrow_down_stops_at_a_triangle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "With Alt the press is the middle: after one arrow up six corners stand round it, the first at the pointer.",
+    "name": "arrow_keys_count_from_the_middle_with_alt",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 100,
+        "y": 60,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "key",
+        "key": "ArrowUp",
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 100,
+        "y": 60,
+        "alt": true
+      }
+    ],
+    "expected_json": "arrow_keys_count_from_the_middle_with_alt_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The second polygon has as many corners as the first ended with. Between the two the arrow up is the app's, and moves the first one up by one point.",
+    "name": "the_corners_stay_for_the_next_polygon",
+    "setup_svg": "empty_layer.svg",
+    "tool": "polygon",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 100,
+        "dragging": true
+      },
+      {
+        "kind": "key",
+        "key": "ArrowUp"
+      },
+      {
+        "kind": "release",
+        "x": 140,
+        "y": 100
+      },
+      {
+        "kind": "key",
+        "key": "ArrowUp"
+      },
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 340,
+        "y": 100,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 340,
+        "y": 100
+      }
+    ],
+    "expected_json": "the_corners_stay_for_the_next_polygon_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 3
+  },
+  {
+    "_doc": "Two presses of the arrow up and one of the arrow down while a star is drawn: six points, with Shift held too.",
+    "name": "arrow_up_makes_a_star_of_six",
+    "setup_svg": "empty_layer.svg",
+    "tool": "star",
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 200,
+        "y": 200,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "key",
+        "key": "ArrowUp",
+        "shift": true
+      },
+      {
+        "kind": "key",
+        "key": "ArrowUp"
+      },
+      {
+        "kind": "key",
+        "key": "ArrowDown"
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 200
+      }
+    ],
+    "expected_json": "arrow_up_makes_a_star_of_six_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

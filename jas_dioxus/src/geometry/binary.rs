@@ -451,7 +451,8 @@ fn pack_tspan(t: &crate::geometry::tspan::Tspan) -> Value {
     // Slot 51: three-state per-range fill override; Slot 52: three-state
     // per-range stroke override. Both omitted when None/inherit so existing
     // binary wire goldens stay byte-identical.
-    if t.fill.is_some() || t.stroke.is_some() {
+    let scripted = t.jas_script.is_some() || t.horizontal_scale.is_some() || t.vertical_scale.is_some();
+    if t.fill.is_some() || t.stroke.is_some() || scripted {
         arr.push(match &t.fill {
             None => Value::Nil,
             Some(crate::geometry::tspan::TspanFill::None) => vstr("none"),
@@ -463,6 +464,11 @@ fn pack_tspan(t: &crate::geometry::tspan::Tspan) -> Value {
             crate::geometry::tspan::TspanStroke::None => vstr("none"),
             crate::geometry::tspan::TspanStroke::Paint(s) => pack_stroke(&Some(*s)),
         });
+    }
+    // Slots 53 to 55: the piece's script and scales, together where one is set.
+    if scripted {
+        if t.stroke.is_none() { arr.push(Value::Nil); }
+        arr.extend([opt_str(t.jas_script.as_ref()), opt_f64(t.horizontal_scale), opt_f64(t.vertical_scale)]);
     }
     Value::Array(arr)
 }
@@ -520,6 +526,9 @@ fn unpack_tspan(v: &Value) -> Result<crate::geometry::tspan::Tspan, String> {
         jas_fractional_widths: as_opt_bool(get(10)),
         jas_kerning_mode: as_opt_str(get(11))?,
         jas_no_break: as_opt_bool(get(12)),
+        jas_script: as_opt_str(get(53))?,
+        horizontal_scale: as_opt_f64(get(54))?,
+        vertical_scale: as_opt_f64(get(55))?,
         letter_spacing: as_opt_f64(get(13))?,
         line_height: as_opt_f64(get(14))?,
         rotate: as_opt_f64(get(15))?,
@@ -658,8 +667,17 @@ fn pack_element(elem: &Element) -> Value {
     // the slots it did before (the wire goldens stay byte-identical), and an
     // older reader ignores a trailing slot. Mirrors the reference
     // `_pack_element` and JasSwift's `packElement`.
-    if let Element::Layer(LayerElem { color: Some(c), .. }) = elem {
-        slots.push(vstr(c));
+    // One that is not for print has a `false` after that slot, which is then
+    // there also without a colour.
+    if let Element::Layer(e) = elem {
+        match &e.color {
+            Some(c) => slots.push(vstr(c)),
+            None if !e.prints => slots.push(Value::Nil),
+            None => {}
+        }
+        if !e.prints {
+            slots.push(vbool(false));
+        }
     }
     slots.extend(text_settings_slot(elem));
     if let Element::Live(v) = elem {
@@ -804,6 +822,7 @@ fn with_gradient_slots(elem: Element, arr: &[Value], tag: i64) -> Element {
     // reads as no colour.
     if let Element::Layer(le) = &mut out {
         le.color = normalize_layer_color(arr.get(gi + 2).and_then(|v| v.as_str()));
+        le.prints = arr.get(gi + 3).and_then(|v| v.as_bool()) != Some(false);
     }
     if let Element::Live(v) = &mut out {
         with_live_slots(v, arr, gi + 2);
@@ -1284,7 +1303,7 @@ fn unpack_element(v: &Value) -> Result<Element, String> {
                 common,
                 isolated_blending: tolerant_bool(arr.get(base + EXT_ISOLATED_BLENDING)),
                 knockout_group: tolerant_bool(arr.get(base + EXT_KNOCKOUT_GROUP)),
-                color: None,
+                color: None, prints: true,
             })
         }
         TAG_GROUP => {
@@ -1787,7 +1806,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         Document { layers: vec![layer], selected_layer: 0, artboards: vec![], ..Document::default() }
     }
@@ -2082,7 +2101,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         Document { layers: vec![layer], selected_layer: 0, ..Document::default() }
     }
@@ -2159,7 +2178,7 @@ mod tests {
         let doc = Document {
             layers: vec![Element::Layer(LayerElem {
                 children: vec![], isolated_blending: false, knockout_group: false, common: lc,
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             ..Document::default()
@@ -2423,7 +2442,7 @@ mod tests {
         vec![
             Element::Layer(LayerElem {
                 children: vec![kid.clone()], common: common.clone(), isolated_blending: true,
-                knockout_group: true, color: Some(s("#4a90d9")),
+                knockout_group: true, color: Some(s("#4a90d9")), prints: false,
             }),
             Element::Group(GroupElem {
                 children: vec![kid.clone()], common: common.clone(), isolated_blending: true,
@@ -2784,6 +2803,7 @@ mod tests {
             font_weight: Some("700".to_string()),
             jas_aa_mode: Some("crisp".to_string()), jas_fractional_widths: Some(true),
             jas_kerning_mode: Some("optical".to_string()), jas_no_break: Some(true),
+            jas_script: Some("sub".to_string()), horizontal_scale: Some(50.5), vertical_scale: Some(150.5),
             jas_role: Some("paragraph".to_string()),
             jas_left_indent: Some(3.5), jas_right_indent: Some(4.5),
             jas_hyphenate: Some(true), jas_hanging_punctuation: Some(true),

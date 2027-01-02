@@ -58,6 +58,10 @@ tool_options_action: "fit_all_artboards"
 # delete_selection itself.
 claims_keys: [Delete, Backspace]
 
+# Shift or Alt pressed or let go while the pointer rests is seen at once: the
+# last move is run again with the keys as they are now.
+follows_modifiers: true
+
 state:
   mode:
     default: "idle"

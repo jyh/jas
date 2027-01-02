@@ -219,6 +219,17 @@ func dialogBodyContext(_ ds: YamlDialogState, model: Model?, outer: [String: Any
     return ctx
 }
 
+/// The text of a dialog's title bar (DIALOGS.md, *How it looks and where it
+/// stands*): its `title`, a text with expressions read in `context`, the scope
+/// of its body; else its `summary`; else its id.
+func dialogTitle(_ def: [String: Any], id: String, context: [String: Any]) -> String {
+    if let text = def["title"] as? String {
+        let said = evaluateText(text, context: context)
+        if !said.isEmpty { return said }
+    }
+    return def["summary"] as? String ?? id
+}
+
 /// SwiftUI view that renders a YAML dialog as a modal overlay.
 ///
 /// ``outerScope`` is a closure evaluated on each render that returns a
@@ -412,12 +423,11 @@ struct YamlDialogOverlay: View {
     }
 
     private func titleBar(_ ds: YamlDialogState) -> some View {
-        let ws = WorkspaceData.load()
-        let dlgDef = ws?.dialog(ds.id)
-        let summary = (dlgDef?["summary"] as? String) ?? ds.id
+        let def = WorkspaceData.load()?.dialog(ds.id) ?? [:]
+        let ctx = dialogBodyContext(ds, model: model, outer: outerScope(), appearance: theme.name)
 
         return HStack {
-            SwiftUI.Text(summary)
+            SwiftUI.Text(dialogTitle(def, id: ds.id, context: ctx))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(SwiftUI.Color(nsColor: theme.titleBarText))
 

@@ -1595,8 +1595,12 @@ class Layer(Group):
     lowercase ``#rrggbb``; None means the layer has none, and no reader
     invents one (the Layers row falls back to the selection colour). Layer
     Options writes it; Group has no such field.
+
+    ``prints`` says whether the layer, with all it holds, is meant for paper
+    (DOCUMENT.md, ``print``).
     """
     color: str | None = None
+    prints: bool = True
 
 
 def normalize_layer_color(v) -> str | None:

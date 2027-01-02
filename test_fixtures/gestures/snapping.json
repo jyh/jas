@@ -669,6 +669,253 @@
     "expected_undo_steps": 1
   },
   {
+    "_doc": "The Pen has placed 160,215 and 220,200, where nothing catches. The second is pressed 2 and 3 beside it and dragged so that it would lie at 245,252: it goes onto the corner at 249,249.",
+    "name": "snap_pen_moves_an_earlier_anchor",
+    "setup_svg": "snapping.svg",
+    "tool": "pen",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 160,
+        "y": 215
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 215
+      },
+      {
+        "kind": "press",
+        "x": 220,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 220,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 222,
+        "y": 203
+      },
+      {
+        "kind": "move",
+        "x": 234.5,
+        "y": 229.0,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 247,
+        "y": 255,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 247,
+        "y": 255
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "snap_pen_moves_an_earlier_anchor_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same anchor, pulled with Shift by 27 and 4: it stays level at 200 and goes to the left edge at 249.",
+    "name": "snap_pen_moves_an_earlier_anchor_with_shift",
+    "setup_svg": "snapping.svg",
+    "tool": "pen",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 160,
+        "y": 215
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 215
+      },
+      {
+        "kind": "press",
+        "x": 220,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 220,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 222,
+        "y": 203
+      },
+      {
+        "kind": "move",
+        "x": 235.5,
+        "y": 205.0,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 249,
+        "y": 207,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 249,
+        "y": 207,
+        "shift": true
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "snap_pen_moves_an_earlier_anchor_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The second anchor lies at 197.5,200, 8.5 from the right edge of the first rect, so it did not catch. A press at 194,200 is 5 from that edge and 3.5 from the anchor: it takes the anchor, which goes by 23 and 15 to 220.5,215, and no third one is placed.",
+    "name": "snap_pen_takes_hold_beside_a_line",
+    "setup_svg": "snapping.svg",
+    "tool": "pen",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 160,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 160,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 197.5,
+        "y": 200
+      },
+      {
+        "kind": "release",
+        "x": 197.5,
+        "y": 200
+      },
+      {
+        "kind": "press",
+        "x": 194,
+        "y": 200
+      },
+      {
+        "kind": "move",
+        "x": 205.5,
+        "y": 207.5,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 217,
+        "y": 215,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 217,
+        "y": 215
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "snap_pen_takes_hold_beside_a_line_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The handle pulled out to 200,215 is pressed again and dragged to 251,247, beside the corner at 249,249: a handle does not catch.",
+    "name": "snap_pen_moves_an_earlier_handle",
+    "setup_svg": "snapping.svg",
+    "tool": "pen",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 160,
+        "y": 215
+      },
+      {
+        "kind": "move",
+        "x": 180.0,
+        "y": 215.0,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 200,
+        "y": 215,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 200,
+        "y": 215
+      },
+      {
+        "kind": "press",
+        "x": 215,
+        "y": 340
+      },
+      {
+        "kind": "release",
+        "x": 215,
+        "y": 340
+      },
+      {
+        "kind": "press",
+        "x": 200,
+        "y": 215
+      },
+      {
+        "kind": "move",
+        "x": 225.5,
+        "y": 231.0,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 251,
+        "y": 247,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 251,
+        "y": 247
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "expected_json": "snap_pen_moves_an_earlier_handle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
     "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The lower right corner of the first is pressed 2 beside it and pulled onto the upper left one of the second.",
     "name": "snap_partial_selection",
     "setup_svg": "snapping.svg",

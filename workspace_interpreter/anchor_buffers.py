@@ -78,6 +78,20 @@ def anchors(name: str) -> list[Anchor]:
     return list(_buffers.get(name, []))
 
 
+def hit(name: str, x: float, y: float, radius: float) -> bool:
+    """True when a handle or an anchor lies within ``radius`` of (x, y): what
+    a press of the Pen takes hold of. A handle on its anchor, within 0.01, is
+    none."""
+    for a in _buffers.get(name, []):
+        if math.hypot(x - a.x, y - a.y) <= radius:
+            return True
+        for hx, hy in ((a.hx_in, a.hy_in), (a.hx_out, a.hy_out)):
+            if (math.hypot(hx - a.x, hy - a.y) > 0.01
+                    and math.hypot(x - hx, y - hy) <= radius):
+                return True
+    return False
+
+
 def close_hit(name: str, x: float, y: float, radius: float) -> bool:
     """True when (x, y) is within ``radius`` of the first anchor
     AND the buffer has >= 2 anchors (so closing makes sense)."""

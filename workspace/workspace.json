@@ -519,7 +519,8 @@
           "doc.zoom.apply": {
             "factor": "preferences.viewport.zoom_step",
             "anchor_x": "param.anchor_x",
-            "anchor_y": "param.anchor_y"
+            "anchor_y": "param.anchor_y",
+            "glide": true
           }
         }
       ]
@@ -544,7 +545,8 @@
           "doc.zoom.apply": {
             "factor": "1.0 / preferences.viewport.zoom_step",
             "anchor_x": "param.anchor_x",
-            "anchor_y": "param.anchor_y"
+            "anchor_y": "param.anchor_y",
+            "glide": true
           }
         }
       ]
@@ -557,7 +559,8 @@
       "effects": [
         {
           "doc.zoom.set": {
-            "level": 1.0
+            "level": 1.0,
+            "glide": true
           }
         }
       ]
@@ -570,7 +573,8 @@
       "effects": [
         {
           "doc.zoom.fit_elements": {
-            "padding": "preferences.viewport.fit_padding_px"
+            "padding": "preferences.viewport.fit_padding_px",
+            "glide": true
           }
         }
       ]
@@ -587,7 +591,22 @@
             "rect_y": "active_document.current_artboard.y",
             "rect_w": "active_document.current_artboard.width",
             "rect_h": "active_document.current_artboard.height",
-            "padding": "preferences.viewport.fit_padding_px"
+            "padding": "preferences.viewport.fit_padding_px",
+            "glide": true
+          }
+        }
+      ]
+    },
+    "fit_selection": {
+      "description": "Adjust zoom and pan so the box around everything that is selected, as it is painted, fits the visible canvas area with preferences.viewport.fit_padding_px screen-space padding. A box with no height or no width is fitted by the other one; a point is brought to the middle and the zoom stays.\n",
+      "category": "view",
+      "tier": 3,
+      "enabled_when": "active_document.has_selection",
+      "effects": [
+        {
+          "doc.zoom.fit_selection": {
+            "padding": "preferences.viewport.fit_padding_px",
+            "glide": true
           }
         }
       ]
@@ -600,7 +619,8 @@
       "effects": [
         {
           "doc.zoom.fit_all_artboards": {
-            "padding": "preferences.viewport.fit_padding_px"
+            "padding": "preferences.viewport.fit_padding_px",
+            "glide": true
           }
         }
       ]
@@ -914,6 +934,16 @@
             "unique": true,
             "max_length": 10
           }
+        }
+      ]
+    },
+    "pick_color_from_screen": {
+      "description": "Let the person pick the color of any place on the screen, also outside the window, with the picker that the system or the browser lends. What is picked is chosen as set_active_color chooses a color; a pick that is broken off changes nothing. Where none is lent (host.picks_screen_color is false) the menu row is disabled.\n",
+      "category": "fill_stroke",
+      "native": "the system's or the browser's own color picker for the screen; what it gives runs set_active_color",
+      "effects": [
+        {
+          "log": "pick_color_from_screen: show the system's screen color picker"
         }
       ]
     },
@@ -2269,6 +2299,28 @@
         }
       ]
     },
+    "toggle_no_break": {
+      "description": "Toggle No Break on the selected text (the Character panel menu's No Break): no line ends between two letters that both have it. The write goes through the Character panel's field-scoped apply, so no other character attribute changes.\n",
+      "category": "paragraph",
+      "effects": [
+        {
+          "set_panel_state": {
+            "panel": "character",
+            "key": "no_break",
+            "value": "not panel.no_break"
+          }
+        }
+      ]
+    },
+    "reset_character_panel": {
+      "description": "The Character panel menu's Reset Panel: its controls go back to their defaults, and the selected texts, or the letters selected in the text that is being typed in, get the plain character attributes. Colours and paragraph attributes stay.\n",
+      "category": "paragraph",
+      "effects": [
+        {
+          "reset_character_panel": true
+        }
+      ]
+    },
     "make_opacity_mask": {
       "description": "Make an opacity mask on every selected element that has none (the panel menu's Make Opacity Mask): an empty group as its subtree, linked and enabled, its clip and invert taken from the panel's new-mask preferences. An element that already has a mask keeps it. The document op make_mask.\n",
       "category": "appearance",
@@ -2602,13 +2654,19 @@
       ]
     },
     "delete_layer_orphan_confirm_ok": {
-      "description": "Confirm the reference-aware Layers-panel delete (warn-then-orphan) from the delete_layer_orphan_confirm dialog. The panel delete entry points open this dialog only when deleting the panel selection would orphan one or more live instances; clicking Delete here commits that delete.\nThis is a DISTINCT action id from delete_layer_selection, whose own effects ask first, so confirming does not ask again (no recursion). The effects are delete_layer_selection's delete branch (snapshot, then delete each panel-selected path in reverse order, then clear the panel selection) PLUS close the dialog. The panel selection is preserved across opening the dialog (opening it does not clear layers_panel_selection), so this operates on exactly the elements the user was about to delete. Cancel uses dismiss_dialog (no snapshot, no delete).\n",
+      "description": "Confirm the reference-aware Layers-panel delete (warn-then-orphan) from the delete_layer_orphan_confirm dialog. The panel delete entry points open this dialog only when deleting the panel selection would orphan one or more live instances; clicking Delete here commits that delete.\nThis is a DISTINCT action id from delete_layer_selection, whose own effects ask first, so confirming does not ask again (no recursion). The effects are delete_layer_selection's delete branch (snapshot, then delete each panel-selected path in reverse order, then clear the panel selection) PLUS close the dialog. The panel selection is preserved across opening the dialog (opening it does not clear layers_panel_selection), so this operates on exactly the elements the user was about to delete. Cancel uses dismiss_dialog (no snapshot, no delete). With hidden_layers true it is Delete Hidden Layers that has asked, and its layers go; the panel selection then keeps the rows that are left.\n",
       "category": "dialog",
+      "params": {
+        "hidden_layers": {
+          "type": "bool",
+          "default": false
+        }
+      },
       "effects": [
         "snapshot",
         {
           "foreach": {
-            "source": "reverse(active_document.layers_panel_selection_in_order)",
+            "source": "reverse(if param.hidden_layers == true then active_document.hidden_layers else active_document.layers_panel_selection_in_order)",
             "as": "p"
           },
           "do": [
@@ -2618,12 +2676,57 @@
           ]
         },
         {
-          "set_panel_state": {
-            "key": "layers_panel_selection",
-            "value": "[]"
+          "if": {
+            "condition": "param.hidden_layers != true",
+            "then": [
+              {
+                "set_panel_state": {
+                  "key": "layers_panel_selection",
+                  "value": "[]"
+                }
+              }
+            ]
           }
         },
         "close_dialog"
+      ]
+    },
+    "delete_hidden_layers": {
+      "description": "Delete every layer whose own visibility is invisible, at any depth, with all it holds, as one undo step (active_document.hidden_layers, walked backwards so that no layer still to go has moved). It does not go by the panel selection, which keeps the rows that are left. Hidden groups and other hidden elements stay. When a live instance would lose its original (active_document.hidden_layers_orphan_count) nothing is deleted yet and delete_layer_orphan_confirm asks, as for delete_layer_selection; its Delete then deletes these.\n",
+      "category": "layers",
+      "tier": 3,
+      "enabled_when": "active_document.hidden_layers.length > 0 and filter(active_document.hidden_layers, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length",
+      "effects": [
+        {
+          "if": {
+            "condition": "active_document.hidden_layers_orphan_count > 0",
+            "then": [
+              {
+                "open_dialog": {
+                  "id": "delete_layer_orphan_confirm",
+                  "params": {
+                    "count": "active_document.hidden_layers_orphan_count",
+                    "hidden_layers": "true"
+                  }
+                }
+              }
+            ],
+            "else": [
+              "snapshot",
+              {
+                "foreach": {
+                  "source": "reverse(active_document.hidden_layers)",
+                  "as": "p"
+                },
+                "do": [
+                  {
+                    "doc.delete_at": "p"
+                  }
+                ]
+              }
+            ]
+          }
+        }
       ]
     },
     "duplicate_layer_selection": {
@@ -3552,6 +3655,7 @@
               "lock": "if layer_elem != null then layer_elem.common.locked else false",
               "show": "layer_elem == null or layer_elem.common.visibility != 'invisible'",
               "preview": "layer_elem == null or layer_elem.common.visibility == 'preview'",
+              "print": "layer_elem == null or layer_elem.print",
               "color": "if layer_elem != null\n  then (if layer_elem.color then layer_elem.color else '#4a90d9')\n  else ['#4a90d9', '#d94a4a', '#4ad94a', '#4a4ad9', '#d9d94a', '#d94ad9', '#4ad9d9', '#b0b0b0', '#2a7a2a'][mod(active_document.top_level_layers.length, 9)]\n"
             }
           }
@@ -3582,10 +3686,20 @@
         },
         "preview": {
           "type": "bool"
+        },
+        "print": {
+          "type": "bool",
+          "default": true,
+          "description": "Whether the layer is meant for paper; true when it is not passed."
         }
       },
       "effects": [
         "snapshot",
+        {
+          "let": {
+            "target_print": "param.print != false"
+          }
+        },
         {
           "let": {
             "target_visibility": "if not param.show then 'invisible' else if param.preview then 'preview' else 'outline'\n"
@@ -3601,7 +3715,8 @@
                   "fields": {
                     "name": "param.name",
                     "common.locked": "param.lock",
-                    "common.visibility": "target_visibility"
+                    "common.visibility": "target_visibility",
+                    "print": "target_print"
                   }
                 }
               },
@@ -3645,7 +3760,8 @@
                   "path": "path(insert_index)",
                   "fields": {
                     "common.locked": "param.lock",
-                    "common.visibility": "target_visibility"
+                    "common.visibility": "target_visibility",
+                    "print": "target_print"
                   }
                 }
               },
@@ -6811,7 +6927,7 @@
       ]
     },
     "blob_brush_tool_options_confirm": {
-      "description": "Commit the Blob Brush Tool Options dialog. Writes the six per-document options to state.blob_brush_* and closes the dialog. See BLOB_BRUSH_TOOL.md \u00a7Tool options.\n",
+      "description": "Commit the Blob Brush Tool Options dialog. Writes its per-document options to state.blob_brush_* and closes the dialog. See BLOB_BRUSH_TOOL.md \u00a7Tool options.\n",
       "category": "brushes",
       "params": {
         "fidelity": {
@@ -6826,11 +6942,44 @@
         "size": {
           "type": "number"
         },
+        "size_variation_mode": {
+          "type": "string"
+        },
+        "size_variation_min": {
+          "type": "number",
+          "optional": true
+        },
+        "size_variation_max": {
+          "type": "number",
+          "optional": true
+        },
         "angle": {
           "type": "number"
         },
+        "angle_variation_mode": {
+          "type": "string"
+        },
+        "angle_variation_min": {
+          "type": "number",
+          "optional": true
+        },
+        "angle_variation_max": {
+          "type": "number",
+          "optional": true
+        },
         "roundness": {
           "type": "number"
+        },
+        "roundness_variation_mode": {
+          "type": "string"
+        },
+        "roundness_variation_min": {
+          "type": "number",
+          "optional": true
+        },
+        "roundness_variation_max": {
+          "type": "number",
+          "optional": true
         }
       },
       "effects": [
@@ -6840,8 +6989,17 @@
             "blob_brush_keep_selected": "param.keep_selected",
             "blob_brush_merge_only_with_selection": "param.merge_only_with_selection",
             "blob_brush_size": "param.size",
+            "blob_brush_size_variation_mode": "param.size_variation_mode",
+            "blob_brush_size_variation_min": "param.size_variation_min",
+            "blob_brush_size_variation_max": "param.size_variation_max",
             "blob_brush_angle": "param.angle",
-            "blob_brush_roundness": "param.roundness"
+            "blob_brush_angle_variation_mode": "param.angle_variation_mode",
+            "blob_brush_angle_variation_min": "param.angle_variation_min",
+            "blob_brush_angle_variation_max": "param.angle_variation_max",
+            "blob_brush_roundness": "param.roundness",
+            "blob_brush_roundness_variation_mode": "param.roundness_variation_mode",
+            "blob_brush_roundness_variation_min": "param.roundness_variation_min",
+            "blob_brush_roundness_variation_max": "param.roundness_variation_max"
           }
         },
         {
@@ -6859,8 +7017,17 @@
             "dialog.keep_selected": false,
             "dialog.merge_only_with_selection": false,
             "dialog.size": 10,
+            "dialog.size_variation_mode": "\"fixed\"",
+            "dialog.size_variation_min": null,
+            "dialog.size_variation_max": null,
             "dialog.angle": 0,
-            "dialog.roundness": 100
+            "dialog.angle_variation_mode": "\"fixed\"",
+            "dialog.angle_variation_min": null,
+            "dialog.angle_variation_max": null,
+            "dialog.roundness": 100,
+            "dialog.roundness_variation_mode": "\"fixed\"",
+            "dialog.roundness_variation_min": null,
+            "dialog.roundness_variation_max": null
           }
         }
       ]
@@ -8364,6 +8531,14 @@
       "viewbox": "0 0 16 16",
       "svg": "<line x1=\"1\" y1=\"6\" x2=\"5\" y2=\"6\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"butt\"/> <line x1=\"7\" y1=\"6\" x2=\"11\" y2=\"6\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"butt\"/> <line x1=\"13\" y1=\"6\" x2=\"15\" y2=\"6\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"butt\"/> <circle cx=\"3\"  cy=\"11\" r=\"1.2\" fill=\"currentColor\"/> <circle cx=\"9\"  cy=\"11\" r=\"1.2\" fill=\"currentColor\"/> <circle cx=\"14\" cy=\"11\" r=\"1.2\" fill=\"currentColor\"/>\n"
     },
+    "dash_even": {
+      "viewbox": "0 0 16 16",
+      "svg": "<line x1=\"1\" y1=\"8\" x2=\"6\" y2=\"8\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"butt\"/> <line x1=\"10\" y1=\"8\" x2=\"15\" y2=\"8\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"butt\"/>\n"
+    },
+    "dash_dot": {
+      "viewbox": "0 0 16 16",
+      "svg": "<line x1=\"1\" y1=\"8\" x2=\"8\" y2=\"8\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"butt\"/> <circle cx=\"12.5\" cy=\"8\" r=\"1.6\" fill=\"currentColor\"/>\n"
+    },
     "arrow_tip_at_end": {
       "viewbox": "0 0 16 16",
       "svg": "<line x1=\"2\" y1=\"8\" x2=\"11\" y2=\"8\" stroke=\"currentColor\" stroke-width=\"1.5\"/> <polygon points=\"14,8 9,5 9,11\" fill=\"currentColor\"/> <line x1=\"14\" y1=\"3\" x2=\"14\" y2=\"13\" stroke=\"currentColor\" stroke-width=\"0.5\" opacity=\"0.5\"/>\n"
@@ -8751,6 +8926,14 @@
     "orientation_landscape": {
       "viewbox": "0 0 16 16",
       "svg": "<rect x=\"2\" y=\"4\" width=\"12\" height=\"8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"miter\"/>\n"
+    },
+    "layer_new": {
+      "viewbox": "0 0 16 16",
+      "svg": "<path d=\"M6.5,2 L11,4.5 L6.5,7 L2,4.5 Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/> <path d=\"M2,8 L6.5,10.5 L8.5,9.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9\" y1=\"12\" x2=\"15\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n"
+    },
+    "group_new": {
+      "viewbox": "0 0 16 16",
+      "svg": "<path d=\"M2,4 L2,2 L4,2 M9,2 L11,2 L11,4 M4,11 L2,11 L2,9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/> <rect x=\"4.5\" y=\"4.5\" width=\"4\" height=\"4\" fill=\"currentColor\"/> <line x1=\"12.5\" y1=\"9\" x2=\"12.5\" y2=\"15\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/> <line x1=\"9\" y1=\"12\" x2=\"15\" y2=\"12\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"/>\n"
     },
     "trash": {
       "viewbox": "0 0 16 16",
@@ -10470,6 +10653,12 @@
           "action": "fit_in_window",
           "enabled_when": "state.tab_count > 0"
         },
+        {
+          "id": "menu_fit_selection",
+          "label": "&Zoom to Selection",
+          "action": "fit_selection",
+          "enabled_when": "active_document.has_selection"
+        },
         "separator",
         {
           "id": "menu_bounding_box",
@@ -10768,6 +10957,8 @@
         "layers_panel_selection_showing": [],
         "layers_panel_selection_in_order": [],
         "layers_panel_selection_outermost": [],
+        "hidden_layers": [],
+        "hidden_layers_orphan_count": 0,
         "layers_panel_selection_is_container": false,
         "layers_panel_selection_has_group": false,
         "layers_panel_selection_groupable": false,
@@ -10776,6 +10967,7 @@
         "any_layer_unlocked": false,
         "selection_is_only_text": false,
         "selection_has_brushed_stroke": false,
+        "selection_drawn_by_brushes": false,
         "selection_is_single_brushed_stroke": false,
         "selection_brush_library": null,
         "selection_brush_slug": null,
@@ -10870,6 +11062,14 @@
           "type": "list",
           "description": "The same rows in document order, without those that stand in another of them: what a command acts on that takes a container with all it holds, so that nothing is done twice.\n"
         },
+        "hidden_layers": {
+          "type": "list",
+          "description": "The layers whose own visibility is invisible, at any depth, as paths in document order, without those that stand in another of them: what Delete Hidden Layers deletes. The panel selection does not matter.\n"
+        },
+        "hidden_layers_orphan_count": {
+          "type": "number",
+          "description": "How many live instances would lose their original if the hidden_layers were deleted"
+        },
         "layers_panel_selection_is_container": {
           "type": "bool",
           "description": "True when the sole selected layer item is a container (group or layer); a Transformed wrapper stays false until isolating one has a design of its own"
@@ -10905,6 +11105,10 @@
         "selection_is_single_brushed_stroke": {
           "type": "bool",
           "description": "True when exactly one element is canvas-selected and it carries a non-empty stroke_brush. Brush Options for Selection edits that one stroke's per-instance overrides, so a selection that also holds other elements does not qualify.\n"
+        },
+        "selection_drawn_by_brushes": {
+          "type": "bool",
+          "description": "True when something selected has a stroke and every such stroke is drawn by its brush: each leaf, at any depth of a selected group, that has a stroke is a path whose brush is found and has what it needs. A brush passes over caps, joins, dashes, arrowheads, the alignment and the profile, so the Stroke panel disables them then.\n"
         },
         "selection_brush_library": {
           "type": "string",
@@ -10975,6 +11179,18 @@
         "new_layer_insert_index": {
           "type": "number",
           "description": "Index at which a newly created layer should be inserted \u2014 one above the topmost panel-selected layer, or the current layer count when nothing is selected.\n"
+        }
+      }
+    },
+    "host": {
+      "description": "What the system or the browser that the app runs in lends it.\n",
+      "defaults": {
+        "picks_screen_color": false
+      },
+      "properties": {
+        "picks_screen_color": {
+          "type": "bool",
+          "description": "It lends a picker for the color of any place on the screen. True on the Mac; in a browser when it has the EyeDropper interface.\n"
         }
       }
     },
@@ -11835,6 +12051,57 @@
       "type": "number",
       "default": 100,
       "description": "Default tip aspect ratio (percent: 100 = circle; lower = narrower oval). Consulted only when no Calligraphic brush is active.\n"
+    },
+    "blob_brush_size_variation_mode": {
+      "type": "string",
+      "default": "fixed",
+      "description": "How the tip's size varies along a stroke (fixed / random / pressure / tilt / bearing / rotation), as a brush's own size_variation does. Kept and shown in the options; no mode but fixed changes the picture.\n"
+    },
+    "blob_brush_size_variation_min": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Least size of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_size_variation_max": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Greatest size of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_angle_variation_mode": {
+      "type": "string",
+      "default": "fixed",
+      "description": "How the tip's angle varies along a stroke (fixed / random / pressure / tilt / bearing / rotation), as a brush's own angle_variation does. Kept and shown in the options; no mode but fixed changes the picture.\n"
+    },
+    "blob_brush_angle_variation_min": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Least angle of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_angle_variation_max": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Greatest angle of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_roundness_variation_mode": {
+      "type": "string",
+      "default": "fixed",
+      "description": "How the tip's roundness varies along a stroke (fixed / random / pressure / tilt / bearing / rotation), as a brush's own roundness_variation does. Kept and shown in the options; no mode but fixed changes the picture.\n"
+    },
+    "blob_brush_roundness_variation_min": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Least roundness of a random variation, in percent of the base; null for none."
+    },
+    "blob_brush_roundness_variation_max": {
+      "type": "number",
+      "default": null,
+      "nullable": true,
+      "description": "Greatest roundness of a random variation, in percent of the base; null for none."
     },
     "magic_wand_fill_color": {
       "type": "bool",
@@ -12918,6 +13185,15 @@
                         "style": {
                           "flex": 1
                         },
+                        "options": [
+                          0,
+                          6,
+                          12,
+                          18,
+                          24,
+                          36,
+                          72
+                        ],
                         "bind": {
                           "value": "panel.distribute_spacing_value",
                           "disabled": "not (panel.align_to == \"key_object\" and panel.key_object_path != null)"
@@ -14033,7 +14309,7 @@
             "mode": "create"
           },
           "enabled_when": "active_document.has_selection",
-          "description": "Open the Brush Options dialog in create mode with the canvas selection's geometry pre-filled as the new brush's artwork. OK appends a new brush to the selected library.\n"
+          "description": "Open the Brush Options dialog in create mode. OK appends a new brush to the selected library.\n"
         },
         {
           "label": "Duplicate Brush",
@@ -14217,11 +14493,24 @@
         },
         "children": [
           {
+            "id": "bp_none_shown",
+            "type": "text",
+            "content": "No brushes match current filter",
+            "style": {
+              "font_size": 11,
+              "padding": "4 2",
+              "color": "{{theme.colors.text_dim}}"
+            },
+            "bind": {
+              "visible": "any(panel.open_libraries, fun lib -> any(data.brush_libraries[lib.id].brushes, fun b -> true)) and not any(panel.open_libraries, fun lib -> any(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)))"
+            }
+          },
+          {
             "id": "bp_brush_tiles",
             "type": "container",
             "layout": "column",
             "summary": "Brush libraries",
-            "description": "Scrollable area of collapsible library sections. Each section is a disclosure (triangle + name); expanding renders the library's brushes as tiles. Tile size and view mode are controlled by panel.thumbnail_size / panel.view_mode.\nSingle-click a tile to select it, set state.stroke_brush, and apply jas:stroke-brush to the canvas selection. Double-click opens Brush Options in library_edit mode.\n",
+            "description": "Scrollable area of collapsible library sections. Each section is a disclosure (triangle + name); expanding renders the library's brushes as tiles. Tile size and view mode are controlled by panel.thumbnail_size / panel.view_mode.\nSingle-click a tile to select it, set state.stroke_brush, and apply jas:stroke-brush to the canvas selection. With Shift, Ctrl or Command held a click only selects. Double-click opens Brush Options in library_edit mode.\n",
             "style": {
               "flex": 1,
               "overflow_y": "auto"
@@ -14301,9 +14590,16 @@
                               "list": "selected_brushes",
                               "scope": "selected_library",
                               "scope_value": "lib.id",
-                              "mode": "auto"
+                              "mode": "auto",
+                              "order": "map(filter(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)), fun b -> b.slug)"
                             }
-                          },
+                          }
+                        ]
+                      },
+                      {
+                        "event": "click",
+                        "condition": "not (event.shift or event.ctrl or event.meta)",
+                        "effects": [
                           {
                             "set": {
                               "stroke_brush": "lib.id + \"/\" + brush.slug"
@@ -14391,9 +14687,16 @@
                               "list": "selected_brushes",
                               "scope": "selected_library",
                               "scope_value": "lib.id",
-                              "mode": "auto"
+                              "mode": "auto",
+                              "order": "map(filter(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type)), fun b -> b.slug)"
                             }
-                          },
+                          }
+                        ]
+                      },
+                      {
+                        "event": "click",
+                        "condition": "not (event.shift or event.ctrl or event.meta)",
+                        "effects": [
                           {
                             "set": {
                               "stroke_brush": "lib.id + \"/\" + brush.slug"
@@ -14575,7 +14878,7 @@
         "leading": {
           "type": "number",
           "default": 14.4,
-          "description": "Leading (line height) in points. Default is the Auto value (120% of font size, 14.4 for 12pt). Full spec uses a parens-wrapped display for the Auto case.\n"
+          "description": "Leading (line height) in points. Default is the Auto value (120% of font size, 14.4 for 12pt), which the field shows in parentheses.\n"
         },
         "kerning": {
           "type": "string",
@@ -14647,6 +14950,11 @@
           "default": "Sharp",
           "description": "Anti-aliasing mode: None, Sharp, Crisp, Strong, or Smooth."
         },
+        "no_break": {
+          "type": "bool",
+          "default": false,
+          "description": "No Break: no line ends between these letters. With a text selected the menu row is checked when all its letters have it."
+        },
         "snap_to_glyph_visible": {
           "type": "bool",
           "default": true,
@@ -14710,6 +15018,17 @@
           "label": "Subscript",
           "action": "toggle_subscript",
           "checked_when": "panel.subscript"
+        },
+        "separator",
+        {
+          "label": "No Break",
+          "action": "toggle_no_break",
+          "checked_when": "panel.no_break"
+        },
+        "separator",
+        {
+          "label": "Reset Panel",
+          "action": "reset_character_panel"
         },
         "separator",
         {
@@ -14862,6 +15181,21 @@
                     "style": {
                       "width": "100%"
                     },
+                    "options": [
+                      6,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      14,
+                      18,
+                      24,
+                      36,
+                      48,
+                      60,
+                      72
+                    ],
                     "bind": {
                       "value": "panel.font_size"
                     }
@@ -14895,14 +15229,35 @@
                     "unit": "pt",
                     "nullable": true,
                     "summary": "Leading",
-                    "description": "Line leading in points; Auto = 120% of font size. Clear the field (delete the value) to revert to Auto \u2014 the field re-displays the auto-derived value once the change applies.\n",
+                    "description": "Line leading in points; Auto = 120% of font size, shown in parentheses. Auto in the list, or the field emptied, goes back to it.\n",
                     "min": 0,
                     "max": 1296,
                     "style": {
                       "width": "100%"
                     },
+                    "options": [
+                      {
+                        "value": "",
+                        "label": "Auto"
+                      },
+                      "separator",
+                      6,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      14,
+                      18,
+                      24,
+                      36,
+                      48,
+                      60,
+                      72
+                    ],
                     "bind": {
-                      "value": "panel.leading"
+                      "value": "panel.leading",
+                      "automatic": "panel.font_size != null and panel.leading > panel.font_size * 1.2 - 0.000001 and panel.leading < panel.font_size * 1.2 + 0.000001"
                     }
                   }
                 ]
@@ -14935,14 +15290,29 @@
                 "children": [
                   {
                     "id": "ch_kerning",
-                    "type": "number_input",
+                    "type": "combo_box",
                     "summary": "Kerning",
-                    "description": "Kerning between characters.",
+                    "description": "Kerning between characters: Auto, Optical, Metrics, or a number in 1/1000 em.",
                     "style": {
                       "width": "100%"
                     },
+                    "options": [
+                      {
+                        "value": "Auto",
+                        "label": "Auto"
+                      },
+                      {
+                        "value": "Optical",
+                        "label": "Optical"
+                      },
+                      {
+                        "value": "Metrics",
+                        "label": "Metrics"
+                      }
+                    ],
                     "bind": {
-                      "value": "panel.kerning"
+                      "value": "panel.kerning",
+                      "automatic": "panel.kerning == \"Auto\""
                     }
                   }
                 ]
@@ -14976,6 +15346,20 @@
                     "style": {
                       "width": "100%"
                     },
+                    "options": [
+                      -100,
+                      -75,
+                      -50,
+                      -25,
+                      -10,
+                      0,
+                      10,
+                      25,
+                      50,
+                      75,
+                      100,
+                      200
+                    ],
                     "bind": {
                       "value": "panel.tracking"
                     }
@@ -15804,6 +16188,11 @@
           "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null"
         },
         "separator",
+        {
+          "label": "Pick from Screen...",
+          "action": "pick_color_from_screen",
+          "enabled_when": "host.picks_screen_color"
+        },
         {
           "label": "Create New Swatch...",
           "enabled_when": "false",
@@ -18631,6 +19020,35 @@
           "enabled_when": "active_document.layers_panel_selection_groupable",
           "description": "Wrap the panel-selected elements in a new group"
         },
+        {
+          "label": "Duplicate",
+          "action": "duplicate_layer_selection",
+          "enabled_when": "active_document.layers_panel_selection_count > 0",
+          "description": "Put a copy of each panel-selected element directly above it"
+        },
+        {
+          "label": "Delete Selection",
+          "action": "delete_layer_selection",
+          "enabled_when": "active_document.layers_panel_selection_count > 0 and filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length",
+          "description": "Delete the panel-selected elements with all they hold"
+        },
+        {
+          "label": "Delete Hidden Layers",
+          "action": "delete_hidden_layers",
+          "enabled_when": "active_document.hidden_layers.length > 0 and filter(active_document.hidden_layers, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length",
+          "description": "Delete every layer that is hidden, with all it holds"
+        },
+        "separator",
+        {
+          "label": "Options for Layer...",
+          "action": "open_layer_options",
+          "params": {
+            "mode": "edit",
+            "layer_id": "let ls = filter(active_document.element_tree, fun r -> r.type == 'layer' and mem(as_path(r.path), active_document.layers_panel_selection_in_order)) in '' + as_path(ls[0].path)"
+          },
+          "enabled_when": "any(tree_rows_at(active_document.element_tree, active_document.layers_panel_selection_in_order), fun r -> r.type == 'layer')",
+          "description": "Open the Layer Options dialog for the topmost selected layer"
+        },
         "separator",
         {
           "label": "{{if active_document.any_layer_visible then 'Hide All Layers' else 'Show All Layers'}}",
@@ -19022,12 +19440,6 @@
               ],
               "children": [
                 {
-                  "type": "spacer",
-                  "style": {
-                    "width": "{{node.depth * 16}}"
-                  }
-                },
-                {
                   "id": "lp_eye",
                   "type": "icon_button",
                   "bind": {
@@ -19075,6 +19487,12 @@
                       }
                     }
                   ]
+                },
+                {
+                  "type": "spacer",
+                  "style": {
+                    "width": "{{node.depth * 16}}"
+                  }
                 },
                 {
                   "id": "lp_twirl",
@@ -19293,6 +19711,75 @@
               {
                 "key": "Escape",
                 "action": "{{if panel.renaming_element != null then 'cancel_rename' else 'exit_isolation_mode'}}"
+              }
+            ]
+          },
+          {
+            "id": "lp_buttons",
+            "type": "container",
+            "layout": "row",
+            "style": {
+              "padding": "2 6",
+              "gap": 6,
+              "alignment": "center"
+            },
+            "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
+              {
+                "id": "lp_new_layer_btn",
+                "type": "icon_button",
+                "icon": "layer_new",
+                "summary": "New Layer",
+                "style": {
+                  "size": 18
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "new_layer"
+                  }
+                ]
+              },
+              {
+                "id": "lp_new_group_btn",
+                "type": "icon_button",
+                "icon": "group_new",
+                "summary": "New Group",
+                "style": {
+                  "size": 18
+                },
+                "bind": {
+                  "disabled": "not active_document.layers_panel_selection_groupable"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "new_group"
+                  }
+                ]
+              },
+              {
+                "id": "lp_delete_btn",
+                "type": "icon_button",
+                "icon": "trash",
+                "summary": "Delete Selection",
+                "style": {
+                  "size": 18
+                },
+                "bind": {
+                  "disabled": "not (active_document.layers_panel_selection_count > 0 and filter(active_document.layers_panel_selection_showing, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length)"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "action": "delete_layer_selection"
+                  }
+                ]
               }
             ]
           }
@@ -20429,6 +20916,7 @@
         {
           "label": "Hanging Punctuation",
           "action": "toggle_hanging_punctuation",
+          "enabled_when": "panel.area_text_selected",
           "checked_when": "panel.hanging_punctuation"
         },
         "separator",
@@ -20729,8 +21217,16 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      0,
+                      9,
+                      18,
+                      27,
+                      36,
+                      72
+                    ],
                     "bind": {
                       "value": "panel.left_indent",
                       "disabled": "not panel.area_text_selected"
@@ -20762,8 +21258,16 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      0,
+                      9,
+                      18,
+                      27,
+                      36,
+                      72
+                    ],
                     "bind": {
                       "value": "panel.right_indent",
                       "disabled": "not panel.area_text_selected"
@@ -20800,8 +21304,17 @@
                     "min": -1296,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      -36,
+                      -18,
+                      0,
+                      9,
+                      18,
+                      27,
+                      36
+                    ],
                     "bind": {
                       "value": "panel.first_line_indent",
                       "disabled": "not panel.area_text_selected"
@@ -20838,8 +21351,17 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      0,
+                      3,
+                      6,
+                      9,
+                      12,
+                      18,
+                      24
+                    ],
                     "bind": {
                       "value": "panel.space_before",
                       "disabled": "not panel.text_selected"
@@ -20871,8 +21393,17 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 64
                     },
+                    "options": [
+                      0,
+                      3,
+                      6,
+                      9,
+                      12,
+                      18,
+                      24
+                    ],
                     "bind": {
                       "value": "panel.space_after",
                       "disabled": "not panel.text_selected"
@@ -21376,7 +21907,7 @@
       "id": "stroke_panel_content",
       "type": "panel",
       "summary": "Stroke",
-      "description": "Stroke attribute controls for the selected path(s). The panel provides controls for stroke weight, endpoint cap style, corner join style with miter limit, stroke alignment relative to the path, dashed line patterns, arrowheads with independent start/end shape and scale, arrow alignment mode, and variable-width stroke profiles.\nLayout (top to bottom):\nRow 1 \u2014 Weight. A label and a number input for the stroke weight in points. Accepts any non-negative value including decimals.\nRow 2 \u2014 Cap. Three mutually exclusive icon toggle buttons for line endpoint style: butt (flat at the endpoint), round (semicircular beyond the endpoint), and square (extends beyond the endpoint by half the stroke width). Default is butt.\nRow 3 \u2014 Corner. Three mutually exclusive icon toggle buttons for line join style: miter (sharp corner), round (circular arc), and bevel (flat diagonal). Followed by a miter limit label and numeric input. The miter limit controls when a miter join auto-converts to bevel on acute angles; the value is the ratio of miter length to stroke width. Default miter limit is 10. The miter limit field is disabled when the join style is round or bevel.\nRow 4 \u2014 Align Stroke. Three mutually exclusive icon toggle buttons controlling where the stroke is drawn relative to the path: center (stroke straddles the path, the default), inside (stroke drawn inside closed paths), or outside (stroke drawn outside closed paths). Inside and outside behave the same as center on open paths.\nRow 5 \u2014 Dashed Line. A checkbox to enable dashing, plus two mutually-exclusive icon buttons that select how the dash pattern is applied to the path: preserve (the default \u2014 dashes lay out by exact length along the path; corners and ends fall wherever the math lands) and align-to-anchors (per-segment dash/gap lengths flex slightly so a dash is centered on every anchor, and a full dash sits at each open path end). The full algorithm and persistence model are documented in DASH_ALIGN.md.\nRow 6 \u2014 Dash/gap pattern. Six numeric inputs arranged as three dash/gap pairs. Pair 1 defaults to 12pt/12pt. Pairs 2 and 3 default to blank (unused \u2014 not part of the pattern). A value of 0 in a dash position produces a zero-length segment (a dot with round caps). The effective dash array is built left to right from non-blank pairs. All six fields are disabled (grayed out) when the dashed line checkbox is unchecked. The values persist and reappear when re-checked.\nRow 7 \u2014 Arrowheads. A label, two dropdowns (start and end) selecting from 15 arrowhead shapes, and a swap button that exchanges start and end arrowhead selections (both shape and scale). Both dropdowns share the same shape list. The renderer flips the shape based on which end it is placed on.\nArrowhead shapes: none (default), simple_arrow (filled triangle), open_arrow (unfilled triangle), closed_arrow (filled triangle with bar at base), stealth_arrow (sharp swept-back chevron, filled), barbed_arrow (curved swept-back, filled), half_arrow_upper (upper half of filled triangle), half_arrow_lower (lower half of filled triangle), circle (filled), open_circle (outline), square (filled), open_square (outline), diamond (filled diamond/rhombus), open_diamond (outline diamond), slash (perpendicular line across the path).\nRow 8 \u2014 Scale. A label, two editable combo boxes (start and end) for arrowhead scale as a percentage, and a link/unlink toggle button (chain icon). Preset dropdown values: 50%, 75%, 100%, 150%, 200%, 300%, 400%. The user can also type any positive value (minimum 1%). Default is 100%. Scale is relative to the stroke weight. When the link button is active, changing either scale updates both. Default is unlinked.\nRow 9 \u2014 Arrow Align. A label and two mutually exclusive icon toggle buttons: tip-at-end (the arrowhead tip sits exactly at the path endpoint; the body extends inward along the path) and center-at-end (the arrowhead center sits at the path endpoint; the tip extends beyond). Default is tip-at-end.\nRow 10 \u2014 Profile. A dropdown selecting a variable-width stroke profile, plus flip and reset buttons. Profiles: uniform (constant width, the default), taper_both (tapers at both ends), taper_start (tapers at start), taper_end (tapers at end), bulge (wider in the middle), pinch (narrower in the middle). Flip mirrors the profile along the path. Reset restores uniform.\n",
+      "description": "Stroke attribute controls for the selected path(s). The panel provides controls for stroke weight, endpoint cap style, corner join style with miter limit, stroke alignment relative to the path, dashed line patterns, arrowheads with independent start/end shape and scale, arrow alignment mode, and variable-width stroke profiles.\nLayout (top to bottom):\nRow 1 \u2014 Weight. A label and a number input for the stroke weight in points. Accepts any non-negative value including decimals.\nRow 2 \u2014 Cap. Three mutually exclusive icon toggle buttons for line endpoint style: butt (flat at the endpoint), round (semicircular beyond the endpoint), and square (extends beyond the endpoint by half the stroke width). Default is butt.\nRow 3 \u2014 Corner. Three mutually exclusive icon toggle buttons for line join style: miter (sharp corner), round (circular arc), and bevel (flat diagonal). Followed by a miter limit label and numeric input. The miter limit controls when a miter join auto-converts to bevel on acute angles; the value is the ratio of miter length to stroke width. Default miter limit is 10. The miter limit field is disabled when the join style is round or bevel.\nRow 4 \u2014 Align Stroke. Three mutually exclusive icon toggle buttons controlling where the stroke is drawn relative to the path: center (stroke straddles the path, the default), inside (stroke drawn inside closed paths), or outside (stroke drawn outside closed paths). Inside and outside behave the same as center on open paths.\nRow 5 \u2014 Dashed Line. A checkbox to enable dashing, plus two mutually-exclusive icon buttons that select how the dash pattern is applied to the path: preserve (the default \u2014 dashes lay out by exact length along the path; corners and ends fall wherever the math lands) and align-to-anchors (per-segment dash/gap lengths flex slightly so a dash is centered on every anchor, and a full dash sits at each open path end). The full algorithm and persistence model are documented in DASH_ALIGN.md. Two more buttons turn dashing on with set lengths: an even dash and a dash-dot.\nRow 6 \u2014 Dash/gap pattern. Six numeric inputs arranged as three dash/gap pairs. Pair 1 defaults to 12pt/12pt. Pairs 2 and 3 default to blank (unused \u2014 not part of the pattern). A value of 0 in a dash position produces a zero-length segment (a dot with round caps). The effective dash array is built left to right from non-blank pairs. All six fields are disabled (grayed out) when the dashed line checkbox is unchecked. The values persist and reappear when re-checked.\nRow 7 \u2014 Arrowheads. A label, two dropdowns (start and end) selecting from 15 arrowhead shapes, and a swap button that exchanges start and end arrowhead selections (both shape and scale). Both dropdowns share the same shape list. The renderer flips the shape based on which end it is placed on.\nArrowhead shapes: none (default), simple_arrow (filled triangle), open_arrow (unfilled triangle), closed_arrow (filled triangle with bar at base), stealth_arrow (sharp swept-back chevron, filled), barbed_arrow (curved swept-back, filled), half_arrow_upper (upper half of filled triangle), half_arrow_lower (lower half of filled triangle), circle (filled), open_circle (outline), square (filled), open_square (outline), diamond (filled diamond/rhombus), open_diamond (outline diamond), slash (perpendicular line across the path).\nRow 8 \u2014 Scale. A label, two editable combo boxes (start and end) for arrowhead scale as a percentage, and a link/unlink toggle button (chain icon). Preset dropdown values: 50%, 75%, 100%, 150%, 200%, 300%, 400%. The user can also type any positive value (minimum 1%). Default is 100%. Scale is relative to the stroke weight. When the link button is active, changing either scale updates both. Default is unlinked.\nRow 9 \u2014 Arrow Align. A label and two mutually exclusive icon toggle buttons: tip-at-end (the arrowhead tip sits exactly at the path endpoint; the body extends inward along the path) and center-at-end (the arrowhead center sits at the path endpoint; the tip extends beyond). Default is tip-at-end.\nWhile every stroke of the selection is drawn by its brush, all that a brush passes over is disabled: everything here but the weight (specification/PANELS.md, The Stroke panel, With a brush).\nRow 10 \u2014 Profile. A dropdown selecting a variable-width stroke profile, plus flip and reset buttons. Profiles: uniform (constant width, the default), taper_both (tapers at both ends), taper_start (tapers at start), taper_end (tapers at end), bulge (wider in the middle), pinch (narrower in the middle). Flip mirrors the profile along the path. Reset restores uniform.\n",
       "state": {
         "weight": {
           "type": "number",
@@ -21579,7 +22110,8 @@
           "params": {
             "cap": "butt"
           },
-          "checked_when": "panel.cap == \"butt\""
+          "checked_when": "panel.cap == \"butt\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         {
           "label": "Round Cap",
@@ -21587,7 +22119,8 @@
           "params": {
             "cap": "round"
           },
-          "checked_when": "panel.cap == \"round\""
+          "checked_when": "panel.cap == \"round\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         {
           "label": "Square Cap",
@@ -21595,7 +22128,8 @@
           "params": {
             "cap": "square"
           },
-          "checked_when": "panel.cap == \"square\""
+          "checked_when": "panel.cap == \"square\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         "separator",
         {
@@ -21604,7 +22138,8 @@
           "params": {
             "join": "miter"
           },
-          "checked_when": "panel.join == \"miter\""
+          "checked_when": "panel.join == \"miter\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         {
           "label": "Round Join",
@@ -21612,7 +22147,8 @@
           "params": {
             "join": "round"
           },
-          "checked_when": "panel.join == \"round\""
+          "checked_when": "panel.join == \"round\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         {
           "label": "Bevel Join",
@@ -21620,7 +22156,8 @@
           "params": {
             "join": "bevel"
           },
-          "checked_when": "panel.join == \"bevel\""
+          "checked_when": "panel.join == \"bevel\"",
+          "enabled_when": "not active_document.selection_drawn_by_brushes"
         },
         "separator",
         {
@@ -21698,7 +22235,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.cap == \"butt\""
+                  "checked": "panel.cap == \"butt\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21729,7 +22267,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.cap == \"round\""
+                  "checked": "panel.cap == \"round\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21760,7 +22299,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.cap == \"square\""
+                  "checked": "panel.cap == \"square\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21810,7 +22350,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.join == \"miter\""
+                  "checked": "panel.join == \"miter\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21841,7 +22382,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.join == \"round\""
+                  "checked": "panel.join == \"round\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21872,7 +22414,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.join == \"bevel\""
+                  "checked": "panel.join == \"bevel\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21913,7 +22456,7 @@
                 },
                 "bind": {
                   "value": "panel.miter_limit",
-                  "disabled": "panel.join != \"miter\" or state.stroke_brush != null"
+                  "disabled": "panel.join != \"miter\" or active_document.selection_drawn_by_brushes"
                 }
               }
             ]
@@ -21945,7 +22488,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.align_stroke == \"center\""
+                  "checked": "panel.align_stroke == \"center\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -21976,7 +22520,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.align_stroke == \"inside\""
+                  "checked": "panel.align_stroke == \"inside\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22007,7 +22552,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.align_stroke == \"outside\""
+                  "checked": "panel.align_stroke == \"outside\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22045,7 +22591,8 @@
                 "description": "Enable dashed stroke. When unchecked, the dash/gap fields are disabled but retain their values.",
                 "label": "Dashed Line",
                 "bind": {
-                  "checked": "panel.dashed"
+                  "checked": "panel.dashed",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22081,7 +22628,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "checked": "not panel.dash_align_anchors"
+                  "checked": "not panel.dash_align_anchors",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22112,7 +22660,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "checked": "panel.dash_align_anchors"
+                  "checked": "panel.dash_align_anchors",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22127,6 +22676,154 @@
                       {
                         "set": {
                           "stroke_dash_align_anchors": true
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "stk_even_dash",
+                "type": "icon_button",
+                "icon": "dash_even",
+                "summary": "Even Dash",
+                "description": "Turn dashing on with one pair, 12 and 12. The other two pairs are cleared.\n",
+                "style": {
+                  "size": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selection_drawn_by_brushes"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "effects": [
+                      "snapshot",
+                      {
+                        "set_panel_state": {
+                          "key": "dashed",
+                          "value": true
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_1",
+                          "value": 12
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_1",
+                          "value": 12
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_2",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_2",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_3",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_3",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set": {
+                          "stroke_dashed": true,
+                          "stroke_dash_1": 12,
+                          "stroke_gap_1": 12,
+                          "stroke_dash_2": null,
+                          "stroke_gap_2": null,
+                          "stroke_dash_3": null,
+                          "stroke_gap_3": null
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "stk_dash_dot",
+                "type": "icon_button",
+                "icon": "dash_dot",
+                "summary": "Dash-Dot",
+                "description": "Turn dashing on with a dash of 12 and one of 0, a gap of 6 after each. The dash of 0 is a dot with round caps. The third pair is cleared.\n",
+                "style": {
+                  "size": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selection_drawn_by_brushes"
+                },
+                "behavior": [
+                  {
+                    "event": "click",
+                    "effects": [
+                      "snapshot",
+                      {
+                        "set_panel_state": {
+                          "key": "dashed",
+                          "value": true
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_1",
+                          "value": 12
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_1",
+                          "value": 6
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_2",
+                          "value": 0
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_2",
+                          "value": 6
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "dash_3",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set_panel_state": {
+                          "key": "gap_3",
+                          "value": null
+                        }
+                      },
+                      {
+                        "set": {
+                          "stroke_dashed": true,
+                          "stroke_dash_1": 12,
+                          "stroke_gap_1": 6,
+                          "stroke_dash_2": 0,
+                          "stroke_gap_2": 6,
+                          "stroke_dash_3": null,
+                          "stroke_gap_3": null
                         }
                       }
                     ]
@@ -22164,7 +22861,7 @@
                     },
                     "bind": {
                       "value": "panel.dash_1",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22199,7 +22896,7 @@
                     },
                     "bind": {
                       "value": "panel.gap_1",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22235,7 +22932,7 @@
                     },
                     "bind": {
                       "value": "panel.dash_2",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22271,7 +22968,7 @@
                     },
                     "bind": {
                       "value": "panel.gap_2",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22307,7 +23004,7 @@
                     },
                     "bind": {
                       "value": "panel.dash_3",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22343,7 +23040,7 @@
                     },
                     "bind": {
                       "value": "panel.gap_3",
-                      "disabled": "not panel.dashed or state.stroke_brush != null"
+                      "disabled": "not panel.dashed or active_document.selection_drawn_by_brushes"
                     }
                   },
                   {
@@ -22448,7 +23145,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.start_arrowhead"
+                  "value": "panel.start_arrowhead",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 }
               },
               {
@@ -22522,7 +23220,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.end_arrowhead"
+                  "value": "panel.end_arrowhead",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 }
               },
               {
@@ -22534,6 +23233,9 @@
                 "style": {
                   "size": 16,
                   "min_width": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22602,7 +23304,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.start_arrowhead_scale"
+                  "value": "panel.start_arrowhead_scale",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22670,7 +23373,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.end_arrowhead_scale"
+                  "value": "panel.end_arrowhead_scale",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22709,7 +23413,8 @@
                   "min_width": 16
                 },
                 "bind": {
-                  "checked": "panel.link_arrowhead_scale"
+                  "checked": "panel.link_arrowhead_scale",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22759,7 +23464,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.arrow_align == \"tip_at_end\""
+                  "checked": "panel.arrow_align == \"tip_at_end\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22790,7 +23496,8 @@
                   "size": 20
                 },
                 "bind": {
-                  "checked": "panel.arrow_align == \"center_at_end\""
+                  "checked": "panel.arrow_align == \"center_at_end\"",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22865,7 +23572,8 @@
                   }
                 ],
                 "bind": {
-                  "value": "panel.profile"
+                  "value": "panel.profile",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 }
               },
               {
@@ -22878,7 +23586,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "checked": "panel.profile_flipped"
+                  "checked": "panel.profile_flipped",
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -22907,6 +23616,9 @@
                 "description": "Reset the stroke profile to uniform and clear the flipped state.",
                 "style": {
                   "size": 16
+                },
+                "bind": {
+                  "disabled": "active_document.selection_drawn_by_brushes"
                 },
                 "behavior": [
                   {
@@ -23943,6 +24655,7 @@
       "cursor": "crosshair",
       "menu_label": "Anchor Point Tool",
       "shortcut": "C",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -23991,6 +24704,9 @@
         },
         "from_y": {
           "default": 0
+        },
+        "moved": {
+          "default": false
         }
       },
       "handlers": {
@@ -23999,12 +24715,33 @@
             "set": {
               "tool.anchor_point.mode": "'idle'"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
           }
         ],
         "on_leave": [
           {
+            "if": "tool.anchor_point.moved",
+            "then": [
+              {
+                "doc.preview.clear": {}
+              },
+              {
+                "doc.snapshot.restore": {}
+              }
+            ]
+          },
+          {
             "set": {
               "tool.anchor_point.mode": "'idle'"
+            }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
             }
           }
         ],
@@ -24025,12 +24762,111 @@
             "set": {
               "tool.anchor_point.press_y": "event.doc_y"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
+          }
+        ],
+        "on_mousemove": [
+          {
+            "if": "tool.anchor_point.mode != 'idle'",
+            "then": [
+              {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.restore": {}
+                  }
+                ],
+                "else": [
+                  {
+                    "doc.snapshot": {}
+                  },
+                  {
+                    "doc.preview.capture": {}
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.moved": "true"
+                    }
+                  }
+                ]
+              },
+              {
+                "set": {
+                  "tool.anchor_point.from_x": "tool.anchor_point.press_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.anchor_point.from_y": "tool.anchor_point.press_y"
+                }
+              },
+              {
+                "if": "tool.anchor_point.mode == 'pressed_handle'",
+                "then": [
+                  {
+                    "set": {
+                      "tool.anchor_point.to_x": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_x + tool.anchor_point.anchor_x - tool.anchor_point.handle_x\n     + hold_45_x(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.to_y": "if event.modifiers.shift and max(abs(event.doc_x - tool.anchor_point.press_x), abs(event.doc_y - tool.anchor_point.press_y)) * active_document.zoom_level > 0.5 then tool.anchor_point.press_y + tool.anchor_point.anchor_y - tool.anchor_point.handle_y\n     + hold_45_y(tool.anchor_point.handle_x + event.doc_x - tool.anchor_point.press_x - tool.anchor_point.anchor_x,\n                 tool.anchor_point.handle_y + event.doc_y - tool.anchor_point.press_y - tool.anchor_point.anchor_y)\nelse event.doc_y"
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "set": {
+                      "tool.anchor_point.to_x": "if event.modifiers.shift then tool.anchor_point.anchor_x + hold_45_x(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.to_y": "if event.modifiers.shift then tool.anchor_point.anchor_y + hold_45_y(event.doc_x - tool.anchor_point.anchor_x, event.doc_y - tool.anchor_point.anchor_y) else event.doc_y"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_x": "tool.anchor_point.press_x + tool.anchor_point.to_x - event.doc_x"
+                    }
+                  },
+                  {
+                    "set": {
+                      "tool.anchor_point.from_y": "tool.anchor_point.press_y + tool.anchor_point.to_y - event.doc_y"
+                    }
+                  }
+                ]
+              },
+              {
+                "doc.path.commit_anchor_edit": {
+                  "origin_x": "tool.anchor_point.from_x",
+                  "origin_y": "tool.anchor_point.from_y",
+                  "target_x": "tool.anchor_point.to_x",
+                  "target_y": "tool.anchor_point.to_y"
+                }
+              }
+            ]
           }
         ],
         "on_mouseup": [
           {
             "if": "tool.anchor_point.mode != 'idle'",
             "then": [
+              {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.restore": {}
+                  },
+                  {
+                    "doc.preview.clear": {}
+                  }
+                ]
+              },
               {
                 "set": {
                   "tool.anchor_point.from_x": "tool.anchor_point.press_x"
@@ -24092,6 +24928,11 @@
             "set": {
               "tool.anchor_point.mode": "'idle'"
             }
+          },
+          {
+            "set": {
+              "tool.anchor_point.moved": "false"
+            }
           }
         ],
         "on_keydown": [
@@ -24099,13 +24940,35 @@
             "if": "event.key == 'Escape'",
             "then": [
               {
+                "if": "tool.anchor_point.moved",
+                "then": [
+                  {
+                    "doc.preview.clear": {}
+                  },
+                  {
+                    "doc.snapshot.restore": {}
+                  }
+                ]
+              },
+              {
                 "set": {
                   "tool.anchor_point.mode": "'idle'"
+                }
+              },
+              {
+                "set": {
+                  "tool.anchor_point.moved": "false"
                 }
               }
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.anchor_point.mode != 'idle'",
+        "render": {
+          "type": "anchor_point_handles"
+        }
       }
     },
     "artboard": {
@@ -24118,6 +24981,7 @@
         "Delete",
         "Backspace"
       ],
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -26442,6 +27306,7 @@
       "menu_label": "Paintbrush Tool",
       "shortcut": "B",
       "tool_options_dialog": "paintbrush_tool_options",
+      "follows_modifiers": true,
       "state": {
         "mode": {
           "default": "idle",
@@ -26459,6 +27324,12 @@
         },
         "alt_held": {
           "default": false
+        },
+        "last_x": {
+          "default": 0
+        },
+        "last_y": {
+          "default": 0
         }
       },
       "handlers": {
@@ -26488,6 +27359,11 @@
         ],
         "on_mousedown": [
           {
+            "set": {
+              "tool.paintbrush.alt_held": "event.modifiers.alt"
+            }
+          },
+          {
             "if": "not active_document.drawing_refused || (event.modifiers.alt && state.paintbrush_edit_selected_paths)",
             "then": [
               {
@@ -26503,6 +27379,16 @@
                   "buffer": "paintbrush",
                   "x": "event.doc_x",
                   "y": "event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_y": "event.doc_y"
                 }
               },
               {
@@ -26559,13 +27445,23 @@
             }
           },
           {
-            "if": "tool.paintbrush.mode == 'drawing' || tool.paintbrush.mode == 'edit'",
+            "if": "(tool.paintbrush.mode == 'drawing' || tool.paintbrush.mode == 'edit') and (event.doc_x != tool.paintbrush.last_x or event.doc_y != tool.paintbrush.last_y)",
             "then": [
               {
                 "buffer.push": {
                   "buffer": "paintbrush",
                   "x": "event.doc_x",
                   "y": "event.doc_y"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_x": "event.doc_x"
+                }
+              },
+              {
+                "set": {
+                  "tool.paintbrush.last_y": "event.doc_y"
                 }
               }
             ]
@@ -27244,6 +28140,9 @@
         },
         "last_y": {
           "default": 0
+        },
+        "has_hovered": {
+          "default": false
         }
       },
       "handlers": {
@@ -27320,6 +28219,11 @@
             "set": {
               "tool.path_eraser.last_y": "event.doc_y"
             }
+          },
+          {
+            "set": {
+              "tool.path_eraser.has_hovered": "true"
+            }
           }
         ],
         "on_mouseup": [
@@ -27349,6 +28253,17 @@
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.path_eraser.has_hovered",
+        "render": {
+          "type": "rect",
+          "x": "(tool.path_eraser.last_x - 2) * active_document.zoom_level + active_document.view_offset_x",
+          "y": "(tool.path_eraser.last_y - 2) * active_document.zoom_level + active_document.view_offset_y",
+          "width": "4 * active_document.zoom_level",
+          "height": "4 * active_document.zoom_level",
+          "style": "stroke: #666666; stroke-width: 1; fill: none;"
+        }
       }
     },
     "pen": {
@@ -27363,7 +28278,9 @@
           "enum": [
             "idle",
             "placing",
-            "dragging"
+            "dragging",
+            "taken",
+            "moving"
           ]
         },
         "mouse_x": {
@@ -27389,15 +28306,35 @@
         },
         "next_y": {
           "default": 0
+        },
+        "placed": {
+          "default": false
+        },
+        "would_take": {
+          "default": false
+        },
+        "taken_x": {
+          "default": null
+        },
+        "taken_y": {
+          "default": null
         }
       },
       "snap": [
         {
-          "if": "event.type != 'mousedown' and tool.pen.mode == 'dragging'",
+          "if": "event.type != 'mousedown' and (tool.pen.mode == 'dragging' or (tool.pen.mode == 'taken' or tool.pen.mode == 'moving') and tool.pen.taken_x == null)",
           "catch": "none"
         },
         {
-          "if": "not anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
+          "if": "event.type != 'mousedown' and (tool.pen.mode == 'taken' or tool.pen.mode == 'moving')",
+          "catch": "point",
+          "x": "tool.pen.taken_x",
+          "y": "tool.pen.taken_y",
+          "hold": "direction",
+          "copy": "true"
+        },
+        {
+          "if": "not anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) and not anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
           "catch": "point",
           "hold": "direction",
           "from_x": "if anchor_buffer_length('pen') > 0 then tool.pen.last_x else null",
@@ -27498,48 +28435,98 @@
                     "set": {
                       "tool.pen.mode": "'idle'"
                     }
+                  },
+                  {
+                    "set": {
+                      "tool.pen.placed": "false"
+                    }
                   }
                 ],
                 "else": [
                   {
-                    "if": "anchor_buffer_length('pen') == 0",
+                    "set": {
+                      "tool.pen.would_take": "false"
+                    }
+                  },
+                  {
+                    "if": "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)",
                     "then": [
                       {
-                        "doc.snapshot": {}
+                        "anchor.take": {
+                          "buffer": "pen",
+                          "x": "event.doc_x",
+                          "y": "event.doc_y",
+                          "radius": "8 / active_document.zoom_level"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_x": "event.doc_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_y": "event.doc_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.mode": "'taken'"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.placed": "false"
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "if": "anchor_buffer_length('pen') == 0",
+                        "then": [
+                          {
+                            "doc.snapshot": {}
+                          }
+                        ]
+                      },
+                      {
+                        "anchor.push": {
+                          "buffer": "pen",
+                          "x": "tool.pen.next_x",
+                          "y": "tool.pen.next_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.last_x": "tool.pen.next_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.last_y": "tool.pen.next_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_x": "event.doc_x"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.press_y": "event.doc_y"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.mode": "'dragging'"
+                        }
+                      },
+                      {
+                        "set": {
+                          "tool.pen.placed": "true"
+                        }
                       }
                     ]
-                  },
-                  {
-                    "anchor.push": {
-                      "buffer": "pen",
-                      "x": "tool.pen.next_x",
-                      "y": "tool.pen.next_y"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.last_x": "tool.pen.next_x"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.last_y": "tool.pen.next_y"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.press_x": "event.doc_x"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.press_y": "event.doc_y"
-                    }
-                  },
-                  {
-                    "set": {
-                      "tool.pen.mode": "'dragging'"
-                    }
                   }
                 ]
               }
@@ -27566,12 +28553,17 @@
           },
           {
             "set": {
-              "tool.pen.mouse_x": "if anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_x else tool.pen.next_x"
+              "tool.pen.would_take": "anchor_buffer_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)"
             }
           },
           {
             "set": {
-              "tool.pen.mouse_y": "if anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_y else tool.pen.next_y"
+              "tool.pen.mouse_x": "if tool.pen.would_take or anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_x else tool.pen.next_x"
+            }
+          },
+          {
+            "set": {
+              "tool.pen.mouse_y": "if tool.pen.would_take or anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level) then event.doc_y else tool.pen.next_y"
             }
           },
           {
@@ -27585,11 +28577,34 @@
                 }
               }
             ]
+          },
+          {
+            "if": "tool.pen.mode == 'taken' and hypot(event.doc_x - tool.pen.press_x, event.doc_y - tool.pen.press_y) * active_document.zoom_level > 3",
+            "then": [
+              {
+                "set": {
+                  "tool.pen.mode": "'moving'"
+                }
+              }
+            ]
+          },
+          {
+            "if": "tool.pen.mode == 'moving'",
+            "then": [
+              {
+                "anchor.move_taken": {
+                  "buffer": "pen",
+                  "x": "event.doc_x",
+                  "y": "event.doc_y",
+                  "shift": "event.modifiers.shift"
+                }
+              }
+            ]
           }
         ],
         "on_mouseup": [
           {
-            "if": "tool.pen.mode == 'dragging'",
+            "if": "tool.pen.mode != 'idle'",
             "then": [
               {
                 "set": {
@@ -27601,9 +28616,14 @@
         ],
         "on_dblclick": [
           {
-            "anchor.pop": {
-              "buffer": "pen"
-            }
+            "if": "tool.pen.placed",
+            "then": [
+              {
+                "anchor.pop": {
+                  "buffer": "pen"
+                }
+              }
+            ]
           },
           {
             "if": "anchor_buffer_length('pen') >= 2",
@@ -27684,6 +28704,7 @@
           "mouse_x": "tool.pen.mouse_x",
           "mouse_y": "tool.pen.mouse_y",
           "close_radius": "8",
+          "take_radius": "if tool.pen.would_take then 8 else 0",
           "placing": "tool.pen.mode == 'placing'",
           "path_color": "#0078FF",
           "preview_color": "#646464",
@@ -27845,6 +28866,11 @@
       "menu_label": "Polygon Tool",
       "shortcut": "Shift+G",
       "follows_modifiers": true,
+      "claims_keys": [
+        "ArrowUp",
+        "ArrowDown"
+      ],
+      "claims_keys_if": "tool.polygon.mode == 'drawing'",
       "state": {
         "mode": {
           "default": "idle",
@@ -27871,17 +28897,11 @@
         "doc_start_y": {
           "default": 0
         },
-        "side_x1": {
-          "default": 0
+        "sides": {
+          "default": 5
         },
-        "side_y1": {
-          "default": 0
-        },
-        "side_x2": {
-          "default": 0
-        },
-        "side_y2": {
-          "default": 0
+        "alt": {
+          "default": false
         },
         "doc_side_x1": {
           "default": 0
@@ -27955,22 +28975,7 @@
               },
               {
                 "set": {
-                  "tool.polygon.side_x1": "event.x"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_y1": "event.y"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_x2": "event.x"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_y2": "event.y"
+                  "tool.polygon.alt": "event.modifiers.alt"
                 }
               },
               {
@@ -28009,22 +29014,7 @@
               },
               {
                 "set": {
-                  "tool.polygon.side_x1": "if event.modifiers.alt then tool.polygon.cur_x else tool.polygon.start_x"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_y1": "if event.modifiers.alt then tool.polygon.cur_y else tool.polygon.start_y"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_x2": "if event.modifiers.alt then tool.polygon.start_x + (tool.polygon.cur_x - tool.polygon.start_x) * cos(72) - (tool.polygon.cur_y - tool.polygon.start_y) * sin(72) else tool.polygon.cur_x"
-                }
-              },
-              {
-                "set": {
-                  "tool.polygon.side_y2": "if event.modifiers.alt then tool.polygon.start_y + (tool.polygon.cur_x - tool.polygon.start_x) * sin(72) + (tool.polygon.cur_y - tool.polygon.start_y) * cos(72) else tool.polygon.cur_y"
+                  "tool.polygon.alt": "event.modifiers.alt"
                 }
               }
             ]
@@ -28066,12 +29056,12 @@
               },
               {
                 "set": {
-                  "tool.polygon.doc_side_x2": "if event.modifiers.alt then tool.polygon.doc_start_x + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * cos(72) - (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * sin(72) else tool.polygon.doc_cur_x"
+                  "tool.polygon.doc_side_x2": "if event.modifiers.alt then tool.polygon.doc_start_x + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * cos(360 / tool.polygon.sides) - (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * sin(360 / tool.polygon.sides) else tool.polygon.doc_cur_x"
                 }
               },
               {
                 "set": {
-                  "tool.polygon.doc_side_y2": "if event.modifiers.alt then tool.polygon.doc_start_y + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * sin(72) + (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * cos(72) else tool.polygon.doc_cur_y"
+                  "tool.polygon.doc_side_y2": "if event.modifiers.alt then tool.polygon.doc_start_y + (tool.polygon.doc_cur_x - tool.polygon.doc_start_x) * sin(360 / tool.polygon.sides) + (tool.polygon.doc_cur_y - tool.polygon.doc_start_y) * cos(360 / tool.polygon.sides) else tool.polygon.doc_cur_y"
                 }
               },
               {
@@ -28088,7 +29078,7 @@
                         "y1": "tool.polygon.doc_side_y1",
                         "x2": "tool.polygon.doc_side_x2",
                         "y2": "tool.polygon.doc_side_y2",
-                        "sides": "5"
+                        "sides": "tool.polygon.sides"
                       }
                     }
                   }
@@ -28103,6 +29093,26 @@
           }
         ],
         "on_keydown": [
+          {
+            "if": "event.key == 'ArrowUp' and tool.polygon.mode == 'drawing'",
+            "then": [
+              {
+                "set": {
+                  "tool.polygon.sides": "min(tool.polygon.sides + 1, 100)"
+                }
+              }
+            ]
+          },
+          {
+            "if": "event.key == 'ArrowDown' and tool.polygon.mode == 'drawing'",
+            "then": [
+              {
+                "set": {
+                  "tool.polygon.sides": "max(tool.polygon.sides - 1, 3)"
+                }
+              }
+            ]
+          },
           {
             "if": "event.key == 'Escape'",
             "then": [
@@ -28119,11 +29129,11 @@
         "if": "tool.polygon.mode == 'drawing'",
         "render": {
           "type": "polygon",
-          "x1": "tool.polygon.side_x1",
-          "y1": "tool.polygon.side_y1",
-          "x2": "tool.polygon.side_x2",
-          "y2": "tool.polygon.side_y2",
-          "sides": "5",
+          "x1": "if tool.polygon.alt then tool.polygon.cur_x else tool.polygon.start_x",
+          "y1": "if tool.polygon.alt then tool.polygon.cur_y else tool.polygon.start_y",
+          "x2": "if tool.polygon.alt then tool.polygon.start_x + (tool.polygon.cur_x - tool.polygon.start_x) * cos(360 / tool.polygon.sides) - (tool.polygon.cur_y - tool.polygon.start_y) * sin(360 / tool.polygon.sides) else tool.polygon.cur_x",
+          "y2": "if tool.polygon.alt then tool.polygon.start_y + (tool.polygon.cur_x - tool.polygon.start_x) * sin(360 / tool.polygon.sides) + (tool.polygon.cur_y - tool.polygon.start_y) * cos(360 / tool.polygon.sides) else tool.polygon.cur_y",
+          "sides": "tool.polygon.sides",
           "style": "stroke: rgb(100,100,100); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
         }
       }
@@ -30168,6 +31178,15 @@
       "state": {
         "smoothing": {
           "default": false
+        },
+        "hover_x": {
+          "default": 0
+        },
+        "hover_y": {
+          "default": 0
+        },
+        "has_hovered": {
+          "default": false
         }
       },
       "handlers": {
@@ -30203,6 +31222,21 @@
         ],
         "on_mousemove": [
           {
+            "set": {
+              "tool.smooth.hover_x": "event.doc_x"
+            }
+          },
+          {
+            "set": {
+              "tool.smooth.hover_y": "event.doc_y"
+            }
+          },
+          {
+            "set": {
+              "tool.smooth.has_hovered": "true"
+            }
+          },
+          {
             "if": "tool.smooth.smoothing",
             "then": [
               {
@@ -30233,6 +31267,17 @@
             ]
           }
         ]
+      },
+      "overlay": {
+        "if": "tool.smooth.has_hovered",
+        "render": {
+          "type": "ellipse",
+          "cx": "tool.smooth.hover_x * active_document.zoom_level + active_document.view_offset_x",
+          "cy": "tool.smooth.hover_y * active_document.zoom_level + active_document.view_offset_y",
+          "rx": "100 * active_document.zoom_level",
+          "ry": "100 * active_document.zoom_level",
+          "style": "stroke: #666666; stroke-width: 1; fill: none;"
+        }
       }
     },
     "star": {
@@ -30241,6 +31286,11 @@
       "menu_label": "Star Tool",
       "shortcut": "Shift+K",
       "follows_modifiers": true,
+      "claims_keys": [
+        "ArrowUp",
+        "ArrowDown"
+      ],
+      "claims_keys_if": "tool.star.mode == 'drawing'",
       "state": {
         "mode": {
           "default": "idle",
@@ -30272,6 +31322,9 @@
         },
         "from_y": {
           "default": 0
+        },
+        "points": {
+          "default": 5
         }
       },
       "snap": [
@@ -30400,7 +31453,7 @@
                         "y1": "if event.modifiers.alt then 2 * tool.star.doc_start_y - event.doc_y else tool.star.doc_start_y",
                         "x2": "event.doc_x",
                         "y2": "event.doc_y",
-                        "points": "5"
+                        "points": "tool.star.points"
                       }
                     }
                   }
@@ -30415,6 +31468,26 @@
           }
         ],
         "on_keydown": [
+          {
+            "if": "event.key == 'ArrowUp' and tool.star.mode == 'drawing'",
+            "then": [
+              {
+                "set": {
+                  "tool.star.points": "min(tool.star.points + 1, 100)"
+                }
+              }
+            ]
+          },
+          {
+            "if": "event.key == 'ArrowDown' and tool.star.mode == 'drawing'",
+            "then": [
+              {
+                "set": {
+                  "tool.star.points": "max(tool.star.points - 1, 3)"
+                }
+              }
+            ]
+          },
           {
             "if": "event.key == 'Escape'",
             "then": [
@@ -30435,7 +31508,7 @@
           "y1": "tool.star.from_y",
           "x2": "tool.star.cur_x",
           "y2": "tool.star.cur_y",
-          "points": "5",
+          "points": "tool.star.points",
           "style": "stroke: rgb(100,100,100); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"
         }
       }
@@ -31815,7 +32888,7 @@
     },
     "blob_brush_tool_options": {
       "summary": "Blob Brush Tool Options",
-      "description": "Modal dialog opened by double-clicking the Blob Brush icon in the toolbar. Edits six per-document options that drive the Blob Brush tool's sweep and commit behaviour:\n- Fidelity: 5-stop slider (Accurate \u2194 Smooth) driving the\n  RDP simplification epsilon at commit. Tick 1 = 0.5,\n  tick 3 (default) = 5.0, tick 5 = 10.0. See\n  BLOB_BRUSH_TOOL.md \u00a7Fidelity \u2192 simplification tolerance\n  mapping.\n- Keep Selected: when on, the new / merged element becomes\n  the canvas selection after commit. Default false.\n- Merge Only with Selection: when on, painting-mode sweeps\n  merge only with existing Blob Brush elements in the\n  selection; erasing-mode is unaffected.\n- Size / Angle / Roundness: default tip shape values used\n  when no Calligraphic brush is active. Each is a\n  variation_widget template invocation, identical in shape to\n  the Brush Options dialog's three: a base combo bound to\n  dialog.<name>, a mode select bound to\n  dialog.<name>_variation_mode offering fixed / random /\n  pressure / tilt / bearing / rotation, and a min/max pair\n  bound to dialog.<name>_variation_min and\n  dialog.<name>_variation_max that appears only\n  in random mode. When a Calligraphic brush IS active in the\n  Brushes panel, each row is disabled (bind.disabled on the\n  row container) with a \"(set by active brush)\" hint above \u2014\n  the brush's own values take precedence. See \u00a7Runtime tip\n  resolution.\n\n  NOT YET EXPRESSIBLE: suppressing the Rotation option for\n  size and roundness alone. variation_widget offers the same\n  six modes at every invocation and declares no per-option\n  disable parameter; adding one is a widget-vocabulary change,\n  not a spec change, so the option is listed here rather than\n  claimed in the widget. Choosing Rotation for size or\n  roundness resolves through the same path as the other live\n  input modes.\n\nReset restores defaults without committing. Cancel discards edits. OK writes all six values to state.blob_brush_*. See BLOB_BRUSH_TOOL.md.\n",
+      "description": "Modal dialog opened by double-clicking the Blob Brush icon in the toolbar. Edits the per-document options that drive the Blob Brush tool's sweep and commit behaviour:\n- Fidelity: 5-stop slider (Accurate \u2194 Smooth) driving the\n  RDP simplification epsilon at commit. Tick 1 = 0.5,\n  tick 3 (default) = 5.0, tick 5 = 10.0. See\n  BLOB_BRUSH_TOOL.md \u00a7Fidelity \u2192 simplification tolerance\n  mapping.\n- Keep Selected: when on, the new / merged element becomes\n  the canvas selection after commit. Default false.\n- Merge Only with Selection: when on, painting-mode sweeps\n  merge only with existing Blob Brush elements in the\n  selection; erasing-mode is unaffected.\n- Size / Angle / Roundness: default tip shape values used\n  when no Calligraphic brush is active. Each is a\n  variation_widget template invocation, identical in shape to\n  the Brush Options dialog's three: a base combo bound to\n  dialog.<name>, a mode select bound to\n  dialog.<name>_variation_mode offering fixed / random /\n  pressure / tilt / bearing / rotation, and a min/max pair\n  bound to dialog.<name>_variation_min and\n  dialog.<name>_variation_max that appears only\n  in random mode. When a Calligraphic brush IS active in the\n  Brushes panel, each row is disabled (bind.disabled on the\n  row container) with a \"(set by active brush)\" hint above \u2014\n  the brush's own values take precedence. See \u00a7Runtime tip\n  resolution.\n\n  Only an angle can follow the turn of the pen, so Rotation is\n  disabled for Size and Roundness (the template's rotation_off).\n\nReset restores defaults without committing. Cancel discards edits. OK writes every value to state.blob_brush_*. See BLOB_BRUSH_TOOL.md.\n",
       "modal": true,
       "width": 520,
       "params": {},
@@ -31907,8 +32980,17 @@
         "keep_selected": "state.blob_brush_keep_selected",
         "merge_only_with_selection": "state.blob_brush_merge_only_with_selection",
         "size": "state.blob_brush_size",
+        "size_variation_mode": "state.blob_brush_size_variation_mode",
+        "size_variation_min": "state.blob_brush_size_variation_min",
+        "size_variation_max": "state.blob_brush_size_variation_max",
         "angle": "state.blob_brush_angle",
-        "roundness": "state.blob_brush_roundness"
+        "angle_variation_mode": "state.blob_brush_angle_variation_mode",
+        "angle_variation_min": "state.blob_brush_angle_variation_min",
+        "angle_variation_max": "state.blob_brush_angle_variation_max",
+        "roundness": "state.blob_brush_roundness",
+        "roundness_variation_mode": "state.blob_brush_roundness_variation_mode",
+        "roundness_variation_min": "state.blob_brush_roundness_variation_min",
+        "roundness_variation_max": "state.blob_brush_roundness_variation_max"
       },
       "content": {
         "type": "container",
@@ -32124,7 +33206,8 @@
                               {
                                 "label": "Rotation",
                                 "value": "rotation",
-                                "status": "pending_stylus"
+                                "status": "pending_stylus",
+                                "disabled": true
                               }
                             ],
                             "style": {
@@ -32273,7 +33356,8 @@
                               {
                                 "label": "Rotation",
                                 "value": "rotation",
-                                "status": "pending_stylus"
+                                "status": "pending_stylus",
+                                "disabled": false
                               }
                             ],
                             "style": {
@@ -32422,7 +33506,8 @@
                               {
                                 "label": "Rotation",
                                 "value": "rotation",
-                                "status": "pending_stylus"
+                                "status": "pending_stylus",
+                                "disabled": true
                               }
                             ],
                             "style": {
@@ -32540,8 +33625,17 @@
                       "keep_selected": "dialog.keep_selected",
                       "merge_only_with_selection": "dialog.merge_only_with_selection",
                       "size": "dialog.size",
+                      "size_variation_mode": "dialog.size_variation_mode",
+                      "size_variation_min": "dialog.size_variation_min",
+                      "size_variation_max": "dialog.size_variation_max",
                       "angle": "dialog.angle",
-                      "roundness": "dialog.roundness"
+                      "angle_variation_mode": "dialog.angle_variation_mode",
+                      "angle_variation_min": "dialog.angle_variation_min",
+                      "angle_variation_max": "dialog.angle_variation_max",
+                      "roundness": "dialog.roundness",
+                      "roundness_variation_mode": "dialog.roundness_variation_mode",
+                      "roundness_variation_min": "dialog.roundness_variation_min",
+                      "roundness_variation_max": "dialog.roundness_variation_max"
                     }
                   }
                 ]
@@ -32812,6 +33906,7 @@
     },
     "brush_options": {
       "summary": "Brush Options",
+      "title": "{{if param.mode == 'create' then 'New Brush' else if filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name == null or filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name == '' then '' else filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name + ' Options' + (if param.mode == 'instance_edit' then ' \u2014 This Stroke Only' else '')}}",
       "description": "Modal dialog for creating, editing, or per-instance overriding a brush. Three modes selected by param.mode:\ncreate \u2014 opened by NEW_BRUSH_BUTTON or the New Brush menu item. BRUSH_TYPE_RADIO is enabled; the user picks a type and configures the per-type body. OK appends a new brush to the selected library in panel.selected_library.\nlibrary_edit \u2014 opened by double-click on a brush tile or the Brush Options... menu item. BRUSH_TYPE_RADIO is disabled; the body shows the selected brush's parameters seeded from data.brush_libraries[param.library].brushes[param.index]. OK mutates the master brush in place and prompts the Apply to Strokes confirm sub-dialog.\ninstance_edit \u2014 opened by BRUSH_OPTIONS_FOR_SELECTION_BUTTON. BRUSH_TYPE_RADIO is disabled; the body is seeded from the selected element's stroke_brush_overrides layered over the master brush. OK writes stroke_brush_overrides on the selected element. No Apply to Strokes prompt.\nPhase 1 ships the Calligraphic body only. Scatter, Art, Pattern, and Bristle bodies follow as their data models and renderers land. See transcripts/BRUSH_OPTIONS_DIALOG.md.\n",
       "modal": true,
       "width": 440,
@@ -32919,7 +34014,7 @@
         }
       },
       "init": {
-        "brush_name": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name else dialog.brush_name",
+        "brush_name": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].name else if data.brush_libraries[param.library] == null then dialog.brush_name else filter(map(range(1, data.brush_libraries[param.library].brushes.length + 2), fun n -> \"Brush \" + n), fun t -> not any(data.brush_libraries[param.library].brushes, fun b -> b.name == t))[0]",
         "brush_type": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].type else dialog.brush_type",
         "angle": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].angle else dialog.angle",
         "angle_variation_mode": "if param.brush_slug != null then filter(data.brush_libraries[param.library].brushes, fun b -> b.slug == param.brush_slug)[0].angle_variation.mode else dialog.angle_variation_mode",
@@ -33194,7 +34289,8 @@
                       {
                         "label": "Rotation",
                         "value": "rotation",
-                        "status": "pending_stylus"
+                        "status": "pending_stylus",
+                        "disabled": false
                       }
                     ],
                     "style": {
@@ -33329,7 +34425,8 @@
                       {
                         "label": "Rotation",
                         "value": "rotation",
-                        "status": "pending_stylus"
+                        "status": "pending_stylus",
+                        "disabled": false
                       }
                     ],
                     "style": {
@@ -33464,7 +34561,8 @@
                       {
                         "label": "Rotation",
                         "value": "rotation",
-                        "status": "pending_stylus"
+                        "status": "pending_stylus",
+                        "disabled": false
                       }
                     ],
                     "style": {
@@ -34441,6 +35539,10 @@
       "params": {
         "count": {
           "type": "number"
+        },
+        "hidden_layers": {
+          "type": "bool",
+          "default": false
         }
       },
       "content": {
@@ -34480,7 +35582,10 @@
                 "type": "button",
                 "label": "Delete",
                 "variant": "primary",
-                "action": "delete_layer_orphan_confirm_ok"
+                "action": "delete_layer_orphan_confirm_ok",
+                "params": {
+                  "hidden_layers": "param.hidden_layers"
+                }
               }
             ]
           }
@@ -35855,7 +36960,7 @@
     },
     "layer_options": {
       "summary": "Layer Options",
-      "description": "Modal dialog for editing or creating a layer. Supports two modes, determined by the param.mode parameter:\nEdit mode (param.mode == \"edit\"): Opened by double-clicking a layer row's options area or choosing \"Options for Layer...\" from the panel menu or context menu. All fields are populated from the layer's current properties. OK updates the layer in place.\nCreate mode (param.mode == \"create\"): Opened by choosing \"New Layer...\" from the panel menu. Name defaults to \"Layer N\" (skipping numbers already in use). Color defaults to the next color in the nine-color preset cycle. OK creates a new layer inserted above the topmost panel-selected layer, or at the top of the stack if nothing is panel-selected.\nLayout (top to bottom): - Name: label (col-3) + text input (col-9) - Color: label (col-3) + dropdown of 9 preset colors plus \"Custom\"\n  display-only label (col-6) + color swatch that opens Color Picker\n  (col-3). When a preset is selected, the swatch updates to match.\n  If the current color does not match any preset, the dropdown\n  displays \"Custom.\" If a custom color matches a preset, the\n  dropdown switches to that preset name.\n- Row: empty (col-3) + Template checkbox (col-3, disabled) + Lock\n  checkbox (col-3)\n- Row: empty (col-3) + Show checkbox (col-3) + Print checkbox\n  (col-3, disabled)\n- Row: empty (col-3) + Preview checkbox (col-3, disabled when Show\n  unchecked) + Dim Images to checkbox with percentage input (col-3)\n- Bottom: Cancel button + OK button (right-aligned)\nVisibility mapping: The Show and Preview checkboxes map to the three-state visibility model: - Show unchecked -> invisible (Preview is disabled) - Show checked + Preview checked -> preview - Show checked + Preview unchecked -> outline\n",
+      "description": "Modal dialog for editing or creating a layer. Supports two modes, determined by the param.mode parameter:\nEdit mode (param.mode == \"edit\"): Opened by double-clicking a layer row's options area or choosing \"Options for Layer...\" from the panel menu or context menu. All fields are populated from the layer's current properties. OK updates the layer in place.\nCreate mode (param.mode == \"create\"): Opened by choosing \"New Layer...\" from the panel menu. Name defaults to \"Layer N\" (skipping numbers already in use). Color defaults to the next color in the nine-color preset cycle. OK creates a new layer inserted above the topmost panel-selected layer, or at the top of the stack if nothing is panel-selected.\nLayout (top to bottom): - Name: label (col-3) + text input (col-9) - Color: label (col-3) + dropdown of 9 preset colors plus \"Custom\"\n  display-only label (col-6) + color swatch that opens Color Picker\n  (col-3). When a preset is selected, the swatch updates to match.\n  If the current color does not match any preset, the dropdown\n  displays \"Custom.\" If a custom color matches a preset, the\n  dropdown switches to that preset name.\n- Row: empty (col-3) + Lock checkbox (col-3) - Row: empty (col-3) + Show checkbox (col-3) + Print checkbox\n  (col-3)\n- Row: empty (col-3) + Preview checkbox (col-3, disabled when Show\n  unchecked) + Dim Images to checkbox with percentage input (col-3)\n- Bottom: Cancel button + OK button (right-aligned)\nVisibility mapping: The Show and Preview checkboxes map to the three-state visibility model: - Show unchecked -> invisible (Preview is disabled) - Show checked + Preview checked -> preview - Show checked + Preview unchecked -> outline\n",
       "modal": true,
       "width": 340,
       "params": {
@@ -35896,13 +37001,9 @@
             "dark_green",
             "custom"
           ],
-          "default": "light_blue",
-          "description": "Selected color preset, or 'custom' if no preset matches"
-        },
-        "template": {
-          "type": "bool",
-          "default": false,
-          "description": "Template flag (not implemented)"
+          "get": "if hex(color) == '4a90d9' then 'light_blue' else if hex(color) == 'd94a4a' then 'red' else if hex(color) == '4ad94a' then 'green' else if hex(color) == '4a4ad9' then 'blue' else if hex(color) == 'd9d94a' then 'yellow' else if hex(color) == 'd94ad9' then 'magenta' else if hex(color) == '4ad9d9' then 'cyan' else if hex(color) == 'b0b0b0' then 'light_gray' else if hex(color) == '2a7a2a' then 'dark_green' else 'custom'",
+          "set": "fun p -> color <- if p == 'light_blue' then '#4a90d9' else if p == 'red' then '#d94a4a' else if p == 'green' then '#4ad94a' else if p == 'blue' then '#4a4ad9' else if p == 'yellow' then '#d9d94a' else if p == 'magenta' then '#d94ad9' else if p == 'cyan' then '#4ad9d9' else if p == 'light_gray' then '#b0b0b0' else if p == 'dark_green' then '#2a7a2a' else color",
+          "description": "The preset that the colour is, or 'custom' when it is none"
         },
         "lock": {
           "type": "bool",
@@ -35922,7 +37023,7 @@
         "print": {
           "type": "bool",
           "default": true,
-          "description": "Include in prints (not implemented)"
+          "description": "Whether the layer is meant for paper (EXPORT.md, What is drawn)"
         },
         "dim_images": {
           "type": "bool",
@@ -35942,8 +37043,8 @@
         "lock": "param.lock",
         "show": "param.show",
         "preview": "param.preview",
-        "color": "if param.color then param.color else '#4a90d9'",
-        "color_preset": "if hex((if param.color then param.color else '#4a90d9')) == '4a90d9' then 'light_blue' else if hex((if param.color then param.color else '#4a90d9')) == 'd94a4a' then 'red' else if hex((if param.color then param.color else '#4a90d9')) == '4ad94a' then 'green' else if hex((if param.color then param.color else '#4a90d9')) == '4a4ad9' then 'blue' else if hex((if param.color then param.color else '#4a90d9')) == 'd9d94a' then 'yellow' else if hex((if param.color then param.color else '#4a90d9')) == 'd94ad9' then 'magenta' else if hex((if param.color then param.color else '#4a90d9')) == '4ad9d9' then 'cyan' else if hex((if param.color then param.color else '#4a90d9')) == 'b0b0b0' then 'light_gray' else if hex((if param.color then param.color else '#4a90d9')) == '2a7a2a' then 'dark_green' else 'custom'"
+        "print": "param.print",
+        "color": "if param.color then param.color else '#4a90d9'"
       },
       "content": {
         "type": "container",
@@ -36049,25 +37150,13 @@
                       },
                       {
                         "label": "Custom",
-                        "value": "custom"
+                        "value": "custom",
+                        "disabled": true
                       }
                     ],
                     "bind": {
                       "value": "dialog.color_preset"
-                    },
-                    "behavior": [
-                      {
-                        "event": "change",
-                        "description": "When a preset is selected, update dialog.color to the preset's hex value. The \"Custom\" option is display-only and cannot be selected by the user; it appears automatically when the swatch color does not match any preset.\n",
-                        "effects": [
-                          {
-                            "set": {
-                              "dialog.color": "if dialog.color_preset == 'light_blue' then '#4a90d9' else if dialog.color_preset == 'red' then '#d94a4a' else if dialog.color_preset == 'green' then '#4ad94a' else if dialog.color_preset == 'blue' then '#4a4ad9' else if dialog.color_preset == 'yellow' then '#d9d94a' else if dialog.color_preset == 'magenta' then '#d94ad9' else if dialog.color_preset == 'cyan' then '#4ad9d9' else if dialog.color_preset == 'light_gray' then '#b0b0b0' else if dialog.color_preset == 'dark_green' then '#2a7a2a' else dialog.color"
-                            }
-                          }
-                        ]
-                      }
-                    ]
+                    }
                   }
                 ]
               },
@@ -36108,21 +37197,6 @@
                 "type": "col",
                 "col": 3,
                 "children": []
-              },
-              {
-                "type": "col",
-                "col": 3,
-                "children": [
-                  {
-                    "id": "lo_template",
-                    "type": "toggle",
-                    "label": "Template",
-                    "bind": {
-                      "checked": "dialog.template",
-                      "disabled": "true"
-                    }
-                  }
-                ]
               },
               {
                 "type": "col",
@@ -36171,8 +37245,7 @@
                     "type": "toggle",
                     "label": "Print",
                     "bind": {
-                      "checked": "dialog.print",
-                      "disabled": "true"
+                      "checked": "dialog.print"
                     }
                   }
                 ]
@@ -36293,6 +37366,7 @@
                   "lock": "dialog.lock",
                   "show": "dialog.show",
                   "preview": "dialog.preview",
+                  "print": "dialog.print",
                   "color": "dialog.color"
                 }
               }
@@ -44746,6 +45820,10 @@
         "base_unit": {
           "type": "string",
           "default": ""
+        },
+        "rotation_off": {
+          "type": "bool",
+          "default": false
         }
       },
       "content": {
@@ -44818,7 +45896,8 @@
               {
                 "label": "Rotation",
                 "value": "rotation",
-                "status": "pending_stylus"
+                "status": "pending_stylus",
+                "disabled": "${rotation_off}"
               }
             ],
             "style": {

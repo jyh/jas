@@ -220,7 +220,7 @@ mod tests {
     }
 
     fn layer(children: Vec<Element>) -> Element {
-        Element::Layer(LayerElem { children: children.into_iter().map(Rc::new).collect(), isolated_blending: false, knockout_group: false, color: None, common: Default::default() })
+        Element::Layer(LayerElem { prints: true, children: children.into_iter().map(Rc::new).collect(), isolated_blending: false, knockout_group: false, color: None, common: Default::default() })
     }
 
     /// A rect at 100; a group of one at 200, one at 300 and a hidden one at 400;

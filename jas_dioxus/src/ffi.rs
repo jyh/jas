@@ -2716,7 +2716,8 @@ pub unsafe extern "C" fn jas_dialog_open(e: *mut JasEngine, id: *const u8, id_le
 /// # The reply
 ///
 /// `{"open": false}` when no dialog is open. Otherwise `{"open": true, "id",
-/// "summary", "modal", "depth", "width", "plan"}`: `depth` is how many dialogs
+/// "summary", "title", "modal", "depth", "width", "plan"}`: `title` is what the
+/// title bar says ([`dialog_title`](crate::interpreter::dialog_state::dialog_title)), `depth` is how many dialogs
 /// are open (2 when the Color Picker sits over Layer Options), `width` is the
 /// dialog's declared width or null (the web sizes an undeclared one to its
 /// content), and `plan` is [`jas_panel_plan`]'s shape for the TOP dialog,
@@ -2753,6 +2754,7 @@ pub unsafe extern "C" fn jas_dialog_plan(e: *mut JasEngine, avail_w: i64, avail_
         "open": true,
         "id": id,
         "summary": def.get("summary").cloned().unwrap_or(serde_json::Value::Null),
+        "title": crate::interpreter::dialog_state::dialog_title(def, &id, &ctx),
         "modal": def.get("modal").cloned().unwrap_or(serde_json::Value::Bool(false)),
         "depth": depth,
         "width": def.get("width").cloned().unwrap_or(serde_json::Value::Null),
@@ -6121,7 +6123,8 @@ mod tests {
     /// tool's double-click or an opener action performs), a `dialog_event`
     /// (`jas_dialog_event`, addressed by [`dialog_address_path`]), or a
     /// `panel_menu` click (`{"panel", "address"}`: the one row of that panel's
-    /// menu the address names, sent as `{"panel", "menu_index"}`), after any
+    /// menu the address names, sent as `{"panel", "menu_index"}`; with `"grey":
+    /// true` the row must be grey, and is not pressed), after any
     /// `panel_state` seed (a panel's own state, as a tile click leaves it). Then:
     /// `expected_dialog` is the dialog open AFTER the last step (`null` for
     /// none; `state` is a subset), `expected_state` a subset of the globals,
@@ -6223,6 +6226,16 @@ mod tests {
                         step_failed = true;
                         break;
                     }
+                    // `grey`: the row cannot be chosen now, and is not pressed.
+                    let rows: serde_json::Value = serde_json::from_str(
+                        &take(unsafe { jas_panel_menu(e, pid.as_ptr(), pid.len()) })).unwrap_or_default();
+                    let grey = rows[hits[0]]["enabled"] == false;
+                    if grey != (pm["grey"] == true) {
+                        failures.push(format!("{name}: the row {address:?} of {pid} is not as grey as the corpus says"));
+                        step_failed = true;
+                        break;
+                    }
+                    if grey { continue; }
                     let msg = serde_json::json!({"panel": pid, "menu_index": hits[0]}).to_string();
                     let (reply, err) = dispatch(e, &msg);
                     if reply.is_empty() {
@@ -7458,8 +7471,10 @@ mod tests {
         assert_eq!(reply, "");
         assert!(err.contains(r#""panel_event":"NoDialog""#), "{err}");
         let _ = dispatch(e, r#"{"action":"open_layer_options","params":{"mode":"create"}}"#);
+        // A layer that is not shown has no preview: that switch is disabled then.
+        let _ = dialog_event(e, r#"{"widget":"lo_show","event":"click"}"#);
         let before = engine_of(e).store.borrow().eval_context();
-        let (reply, err) = dialog_event(e, r#"{"widget":"lo_template","event":"click"}"#);
+        let (reply, err) = dialog_event(e, r#"{"widget":"lo_preview","event":"click"}"#);
         assert_eq!(reply, "");
         assert!(err.contains(r#""panel_event":"Disabled""#), "{err}");
         let (reply, err) = dialog_event(e, "{not json");

@@ -133,5 +133,76 @@
    }
   },
   "expected_can_undo": true
+ },
+ {
+  "name": "delete_hidden_layers_that_hold_an_original_asks",
+  "note": "The hidden layer holds the original of the instance in Ground: nothing goes yet, and the question of the Layers delete opens.",
+  "setup_svg": "hidden_layer_with_an_original.svg",
+  "panel_state": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "actions": [
+   {
+    "action": "delete_hidden_layers",
+    "panel": "layers_panel_content"
+   }
+  ],
+  "expected_dialog": {
+   "id": "delete_layer_orphan_confirm"
+  },
+  "expected_document": "unchanged",
+  "expected_can_undo": false
+ },
+ {
+  "name": "delete_hidden_layers_confirmed_deletes_these_and_not_the_selected_row",
+  "note": "Delete in that question takes the hidden layer. The selected row, Ground, stays, and stays selected.",
+  "setup_svg": "hidden_layer_with_an_original.svg",
+  "panel_state": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "actions": [
+   {
+    "action": "delete_hidden_layers",
+    "panel": "layers_panel_content"
+   },
+   {
+    "dialog_event": {
+     "address": {
+      "action": "delete_layer_orphan_confirm_ok"
+     },
+     "event": "click"
+    }
+   }
+  ],
+  "expected_dialog": null,
+  "expected_json": "delete_hidden_layers_confirmed_expected.json",
+  "expected_panel": {
+   "layers_panel_content": {
+    "layers_panel_selection": [
+     {
+      "__path__": [
+       0
+      ]
+     }
+    ]
+   }
+  },
+  "expected_can_undo": true
  }
 ]

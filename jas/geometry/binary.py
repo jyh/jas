@@ -464,8 +464,13 @@ def _pack_element(elem: Element) -> list:
     # layer has one, so every layer without a colour packs exactly the
     # slots it did before (the wire goldens stay byte-identical) and an
     # older reader ignores the trailing slot. Mirrors Rust's `pack_element`.
-    if isinstance(elem, Layer) and elem.color is not None:
-        slots.append(elem.color)
+    # One that is not for print has a `false` after that slot, which is then
+    # there also without a colour.
+    if isinstance(elem, Layer):
+        if elem.color is not None or not elem.prints:
+            slots.append(elem.color)
+        if not elem.prints:
+            slots.append(False)
     settings = [getattr(elem, name) for name in _text_settings(elem)]
     if any(settings):
         slots.append(settings)
@@ -807,6 +812,8 @@ def _unpack_element(arr: list) -> Element:
         color = normalize_layer_color(_slot(arr, at + 2))
         if color is not None:
             elem = dataclasses.replace(elem, color=color)
+        if _slot(arr, at + 3) is False:
+            elem = dataclasses.replace(elem, prints=False)
     if fill_g is not None:
         elem = with_fill_gradient(elem, fill_g)
     if stroke_g is not None:

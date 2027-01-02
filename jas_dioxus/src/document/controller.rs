@@ -3506,6 +3506,27 @@ pub fn selection_effective_strokes(doc: &Document) -> (Vec<Option<Stroke>>, bool
     (out, has_text)
 }
 
+/// `active_document.selection_drawn_by_brushes` (runtime_contexts.yaml):
+/// something selected has a stroke, and each such stroke is drawn by its brush
+/// from `libs`. A brush passes over all that the Stroke panel sets but the
+/// weight, so the panel disables the rest then.
+pub fn selection_drawn_by_brushes(doc: &Document, libs: &serde_json::Value) -> bool {
+    let (mut brushed, mut plain) = (false, false);
+    for elem in doc.selection.iter().filter_map(|es| doc.get_element(&es.path)) {
+        crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
+            let (mut worn, mut text) = (Vec::new(), false);
+            collect_leaf(leaf, &mut worn, &mut text);
+            if worn.iter().all(Option::is_none) {
+                return;
+            }
+            let drawn = matches!(leaf, Element::Path(p) if p.stroke_brush.as_deref().is_some_and(|slug|
+                crate::algorithms::brush_json::brush_draws(libs, slug, p.stroke_brush_overrides.as_deref())));
+            if drawn { brushed = true } else { plain = true }
+        });
+    }
+    brushed && !plain
+}
+
 /// The strokes one painted leaf wears, added to `out`: a text has one for every
 /// range that is not empty.
 fn collect_leaf(leaf: &Element, out: &mut Vec<Option<Stroke>>, has_text: &mut bool) {
@@ -3876,7 +3897,7 @@ mod tests {
             common: CommonProps { name: Some(name.to_string()), ..CommonProps::default() },
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })
     }
 
@@ -4174,7 +4195,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         Model::new(doc, None)
@@ -4209,7 +4230,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -4434,14 +4455,14 @@ mod tests {
                 locked: lock_first,
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let open = Element::Layer(LayerElem {
             children: vec![Rc::new(make_rect(20.0, 0.0, 10.0, 10.0))],
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("Open".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![locked, open],
@@ -4721,7 +4742,7 @@ mod tests {
             children: vec![Rc::new(group)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -4798,7 +4819,7 @@ mod tests {
             children: vec![Rc::new(group)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -4875,7 +4896,7 @@ mod tests {
             children: vec![Rc::new(outer)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer], selected_layer: 0,
@@ -5000,7 +5021,7 @@ mod tests {
             children: vec![Rc::new(uniform), Rc::new(mixed)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let base = Document { layers: vec![layer], selected_layer: 0,
                               selection: Vec::new(), ..Document::default() };
@@ -5059,7 +5080,7 @@ mod tests {
             children: vec![Rc::new(g), Rc::new(mk(3.0))],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0,
                                  selection: Vec::new(), ..Document::default() };
@@ -5088,7 +5109,7 @@ mod tests {
             children: vec![Rc::new(mixed)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         })];
         d2.selection = vec![ElementSelection::all(vec![0, 0])];
         let via_group = selection_stroke_panel_summary(&d2);
@@ -5192,7 +5213,7 @@ mod tests {
             children: vec![Rc::new(g), Rc::new(mk(40.0))],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0,
                              selection: Vec::new(), ..Document::default() };
@@ -5288,7 +5309,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         })).collect();
         let doc = Document { layers, selected_layer: 0, selection: vec![], ..Document::default() };
         let mut model = Model::new(doc, None);
@@ -5462,7 +5483,7 @@ mod tests {
         let layer = Element::Layer(LayerElem {
             children: vec![Rc::new(Element::Live(LiveVariant::Transformed(w)))],
             isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         Model::new(Document { layers: vec![layer], ..Document::default() }, None)
     }
@@ -5646,7 +5667,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![
@@ -5694,7 +5715,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5737,7 +5758,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![ElementSelection::all(vec![0, 0])];
@@ -5797,7 +5818,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let mut doc = Document {
             layers: vec![layer], selected_layer: 0, selection: vec![],
@@ -5843,7 +5864,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: crate::geometry::element::CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![
@@ -6024,7 +6045,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![
@@ -6054,7 +6075,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         doc.selection = vec![
@@ -6075,7 +6096,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
             });
             let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
             doc.selection = vec![
@@ -6164,7 +6185,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -6280,7 +6301,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -6349,7 +6370,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -6477,7 +6498,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -6659,7 +6680,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
         let mut model = Model::new(doc, None);
@@ -6915,7 +6936,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -7025,7 +7046,7 @@ mod tests {
                 transform: layer_transform,
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -8520,7 +8541,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let selection: Selection = if select_first {
             vec![ElementSelection::all(vec![0, 0])]
@@ -8604,7 +8625,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, ..Document::default() };
         let out = crate::geometry::normalize::dedupe_element_ids(&doc);
@@ -8698,7 +8719,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -8787,7 +8808,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -8992,7 +9013,7 @@ mod preservation_law_tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps { name: Some("L0".into()), ..Default::default() },
-                color: None,
+                color: None, prints: true,
             });
             Model::new(Document {
                 layers: vec![layer], selected_layer: 0, selection,
@@ -9097,7 +9118,7 @@ mod preservation_law_tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps { name: Some("L0".into()), ..Default::default() },
-                color: None,
+                color: None, prints: true,
             });
             Model::new(Document {
                 layers: vec![layer], selected_layer: 0, selection,
@@ -9588,7 +9609,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9667,7 +9688,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L0".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -9769,7 +9790,7 @@ mod preservation_law_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc_of = |l: &Element| Document { layers: vec![l.clone()], ..Document::default() };
         let before = doc_of(&layer).element_ids();
@@ -9798,7 +9819,7 @@ mod preservation_law_tests {
                 name: Some("L0".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let doc_of = |l: &Element| Document {
             layers: vec![l.clone()],
@@ -9958,7 +9979,7 @@ mod ungroup_all_preservation_tests {
             },
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })
     }
 
@@ -10101,7 +10122,7 @@ mod ungroup_all_preservation_tests {
                 },
                 isolated_blending: true,
                 knockout_group: true,
-                color: None,
+                color: None, prints: true,
             })],
             ..Document::default()
         };
@@ -10146,7 +10167,7 @@ mod ungroup_all_preservation_tests {
                 },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             ..Document::default()
         };
@@ -10309,7 +10330,7 @@ mod ungroup_all_preservation_tests {
                 children: vec![Rc::new(txt)],
                 isolated_blending: false, knockout_group: false,
                 common: CommonProps { name: Some("L".into()), ..Default::default() },
-                color: None,
+                color: None, prints: true,
             });
             let doc = Document {
                 layers: vec![layer],
@@ -10463,7 +10484,7 @@ mod ungroup_all_preservation_tests {
                     common: Default::default(),
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 })],
                 selected_layer: 0,
                 selection: vec![],

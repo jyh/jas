@@ -773,6 +773,7 @@ actions:
           factor: "preferences.viewport.zoom_step"
           anchor_x: "param.anchor_x"
           anchor_y: "param.anchor_y"
+          glide: true
   zoom_out:
     description: >
       Zoom the canvas out by 1 / preferences.viewport.zoom_step (e.g.
@@ -789,6 +790,7 @@ actions:
           factor: "1.0 / preferences.viewport.zoom_step"
           anchor_x: "param.anchor_x"
           anchor_y: "param.anchor_y"
+          glide: true
   zoom_to_actual_size:
     description: >
       Set zoom to 1.0 (100%), anchored at the viewport center: the
@@ -810,6 +812,7 @@ actions:
     effects:
       - "doc.zoom.set":
           level: 1.0
+          glide: true
   fit_in_window:
     description: >
       Adjust zoom and pan so the bounding box of all elements in the
@@ -831,6 +834,7 @@ actions:
     effects:
       - "doc.zoom.fit_elements":
           padding: "preferences.viewport.fit_padding_px"
+          glide: true
   fit_active_artboard:
     description: >
       Adjust zoom and pan so the current artboard's rectangle fits the
@@ -850,6 +854,21 @@ actions:
           rect_w: "active_document.current_artboard.width"
           rect_h: "active_document.current_artboard.height"
           padding: "preferences.viewport.fit_padding_px"
+          glide: true
+  fit_selection:
+    description: >
+      Adjust zoom and pan so the box around everything that is selected,
+      as it is painted, fits the visible canvas area with
+      preferences.viewport.fit_padding_px screen-space padding. A box
+      with no height or no width is fitted by the other one; a point is
+      brought to the middle and the zoom stays.
+    category: view
+    tier: 3
+    enabled_when: "active_document.has_selection"
+    effects:
+      - "doc.zoom.fit_selection":
+          padding: "preferences.viewport.fit_padding_px"
+          glide: true
   fit_all_artboards:
     description: >
       Adjust zoom and pan so the union of all artboard rectangles fits
@@ -861,6 +880,7 @@ actions:
     effects:
       - "doc.zoom.fit_all_artboards":
           padding: "preferences.viewport.fit_padding_px"
+          glide: true
 
   # ── Tool ──────────────────────────────────────────────────
   select_tool:
@@ -1027,6 +1047,17 @@ actions:
             - set: { stroke_color: "param.color" }
       - list_push: { target: "active_document.recent_colors", value: "param.color", unique: true, max_length: 10 }
 
+  pick_color_from_screen:
+    description: >
+      Let the person pick the color of any place on the screen, also outside
+      the window, with the picker that the system or the browser lends. What
+      is picked is chosen as set_active_color chooses a color; a pick that is
+      broken off changes nothing. Where none is lent (host.picks_screen_color
+      is false) the menu row is disabled.
+    category: fill_stroke
+    native: "the system's or the browser's own color picker for the screen; what it gives runs set_active_color"
+    effects:
+      - log: "pick_color_from_screen: show the system's screen color picker"
   set_active_color_none:
     description: >
       Set the active attribute (fill or stroke, determined by fill_on_top)
@@ -2025,6 +2056,20 @@ actions:
     effects:
       - set_panel_state: { panel: character, key: subscript, value: "not panel.subscript" }
 
+  toggle_no_break:
+    description: >
+      Toggle No Break on the selected text (the Character panel menu's No Break): no line ends between two letters that both have it. The write goes through the Character panel's field-scoped apply, so no other character attribute changes.
+    category: paragraph
+    effects:
+      - set_panel_state: { panel: character, key: no_break, value: "not panel.no_break" }
+
+  reset_character_panel:
+    description: >
+      The Character panel menu's Reset Panel: its controls go back to their defaults, and the selected texts, or the letters selected in the text that is being typed in, get the plain character attributes. Colours and paragraph attributes stay.
+    category: paragraph
+    effects:
+      - reset_character_panel: true
+
   make_opacity_mask:
     description: >
       Make an opacity mask on every selected element that has none (the panel menu's Make Opacity Mask): an empty group as its subtree, linked and enabled, its clip and invert taken from the panel's new-mask preferences. An element that already has a mask keeps it. The document op make_mask.
@@ -2253,16 +2298,51 @@ actions:
       (opening it does not clear layers_panel_selection), so this operates on
       exactly the elements the user was about to delete. Cancel uses
       dismiss_dialog (no snapshot, no delete).
+      With hidden_layers true it is Delete Hidden Layers that has asked, and
+      its layers go; the panel selection then keeps the rows that are left.
     category: dialog
+    params:
+      hidden_layers: { type: bool, default: false }
     effects:
       - snapshot
       - foreach:
-          source: "reverse(active_document.layers_panel_selection_in_order)"
+          source: "reverse(if param.hidden_layers == true then active_document.hidden_layers else active_document.layers_panel_selection_in_order)"
           as: p
         do:
           - doc.delete_at: p
-      - set_panel_state: { key: "layers_panel_selection", value: "[]" }
+      - if:
+          condition: "param.hidden_layers != true"
+          then:
+            - set_panel_state: { key: "layers_panel_selection", value: "[]" }
       - close_dialog
+
+  delete_hidden_layers:
+    description: >
+      Delete every layer whose own visibility is invisible, at any depth, with
+      all it holds, as one undo step (active_document.hidden_layers, walked
+      backwards so that no layer still to go has moved). It does not go by the
+      panel selection, which keeps the rows that are left. Hidden groups and
+      other hidden elements stay. When a live instance would lose its original
+      (active_document.hidden_layers_orphan_count) nothing is deleted yet and
+      delete_layer_orphan_confirm asks, as for delete_layer_selection; its
+      Delete then deletes these.
+    category: layers
+    tier: 3
+    enabled_when: "active_document.hidden_layers.length > 0 and filter(active_document.hidden_layers, fun p -> p.depth == 1).length < active_document.top_level_layer_paths.length"
+    effects:
+      - if:
+          condition: "active_document.hidden_layers_orphan_count > 0"
+          then:
+            - open_dialog:
+                id: delete_layer_orphan_confirm
+                params: { count: "active_document.hidden_layers_orphan_count", hidden_layers: "true" }
+          else:
+            - snapshot
+            - foreach:
+                source: "reverse(active_document.hidden_layers)"
+                as: p
+              do:
+                - doc.delete_at: p
 
   duplicate_layer_selection:
     description: >
@@ -3008,6 +3088,7 @@ actions:
             lock: "if layer_elem != null then layer_elem.common.locked else false"
             show: "layer_elem == null or layer_elem.common.visibility != 'invisible'"
             preview: "layer_elem == null or layer_elem.common.visibility == 'preview'"
+            print: "layer_elem == null or layer_elem.print"
             color: >
               if layer_elem != null
                 then (if layer_elem.color then layer_elem.color else '#4a90d9')
@@ -3037,8 +3118,11 @@ actions:
       lock: { type: bool }
       show: { type: bool }
       preview: { type: bool }
+      print: { type: bool, default: true, description: "Whether the layer is meant for paper; true when it is not passed." }
     effects:
       - snapshot
+      - let:
+          target_print: "param.print != false"
       - let:
           target_visibility: >
             if not param.show then 'invisible'
@@ -3053,6 +3137,7 @@ actions:
                   name: "param.name"
                   common.locked: "param.lock"
                   common.visibility: target_visibility
+                  print: target_print
             - if:
                 condition: "param.color"
                 then:
@@ -3075,6 +3160,7 @@ actions:
                 fields:
                   common.locked: "param.lock"
                   common.visibility: target_visibility
+                  print: target_print
             - if:
                 condition: "param.color"
                 then:
@@ -4742,7 +4828,7 @@ actions:
 
   blob_brush_tool_options_confirm:
     description: >
-      Commit the Blob Brush Tool Options dialog. Writes the six
+      Commit the Blob Brush Tool Options dialog. Writes its
       per-document options to state.blob_brush_* and closes the
       dialog. See BLOB_BRUSH_TOOL.md §Tool options.
     category: brushes
@@ -4751,16 +4837,34 @@ actions:
       keep_selected: { type: bool }
       merge_only_with_selection: { type: bool }
       size: { type: number }
+      size_variation_mode: { type: string }
+      size_variation_min: { type: number, optional: True }
+      size_variation_max: { type: number, optional: True }
       angle: { type: number }
+      angle_variation_mode: { type: string }
+      angle_variation_min: { type: number, optional: True }
+      angle_variation_max: { type: number, optional: True }
       roundness: { type: number }
+      roundness_variation_mode: { type: string }
+      roundness_variation_min: { type: number, optional: True }
+      roundness_variation_max: { type: number, optional: True }
     effects:
       - set:
           blob_brush_fidelity: "param.fidelity"
           blob_brush_keep_selected: "param.keep_selected"
           blob_brush_merge_only_with_selection: "param.merge_only_with_selection"
           blob_brush_size: "param.size"
+          blob_brush_size_variation_mode: "param.size_variation_mode"
+          blob_brush_size_variation_min: "param.size_variation_min"
+          blob_brush_size_variation_max: "param.size_variation_max"
           blob_brush_angle: "param.angle"
+          blob_brush_angle_variation_mode: "param.angle_variation_mode"
+          blob_brush_angle_variation_min: "param.angle_variation_min"
+          blob_brush_angle_variation_max: "param.angle_variation_max"
           blob_brush_roundness: "param.roundness"
+          blob_brush_roundness_variation_mode: "param.roundness_variation_mode"
+          blob_brush_roundness_variation_min: "param.roundness_variation_min"
+          blob_brush_roundness_variation_max: "param.roundness_variation_max"
       - close_dialog: None
 
   blob_brush_tool_options_reset:
@@ -4777,8 +4881,17 @@ actions:
           dialog.keep_selected: false
           dialog.merge_only_with_selection: false
           dialog.size: 10
+          dialog.size_variation_mode: '"fixed"'
+          dialog.size_variation_min: null
+          dialog.size_variation_max: null
           dialog.angle: 0
+          dialog.angle_variation_mode: '"fixed"'
+          dialog.angle_variation_min: null
+          dialog.angle_variation_max: null
           dialog.roundness: 100
+          dialog.roundness_variation_mode: '"fixed"'
+          dialog.roundness_variation_min: null
+          dialog.roundness_variation_max: null
 
   eyedropper_tool_options_confirm:
     description: >

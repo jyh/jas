@@ -121,11 +121,13 @@ impl Snap {
             return along_with_the_press(g);
         }
         self.marks.clear();
+        // A point that was pressed goes as the hand goes, from where it was pressed.
+        let free = self.gesture.as_ref().filter(|_| entry.get("x").is_some()).map_or(p, along_with_the_press);
         let Some(snapping) = model.snapping.filter(|_| what != "none" && !self.gesture.as_ref().is_some_and(|g| g.left)) else {
-            return p;
+            return free;
         };
         let place = self.caught(entry, what, ctx, pointer, model, snapping, zoom, truthy(entry.get("copy")));
-        let Some(Place { to, marks }) = place else { return p };
+        let Some(Place { to, marks }) = place else { return free };
         // What shows it is for the button that is held, not for the Pen's way to
         // its next point.
         if pointer.press || self.gesture.is_some() {
@@ -142,6 +144,8 @@ impl Snap {
         let pair = |a: &str, b: &str| Some((number(a)?, number(b)?));
         let hold = if pointer.shift { entry.get("hold").and_then(|v| v.as_str()).unwrap_or("none") } else { "none" };
         let press = self.gesture.as_ref().map_or(p, |g| g.press);
+        // The place that the tool got for the press: its own way begins there.
+        let kept = self.gesture.as_ref().map_or(p, |g| g.kept);
         let way_of_the_hand = (p.0 - press.0, p.1 - press.1);
         let holds = hold != "none";
         let on = |base: Point, d: Point| (base.0 + d.0, base.1 + d.1);
@@ -168,9 +172,9 @@ impl Snap {
                 };
                 if holds && (self.gesture.is_some() || pair("from_x", "from_y").is_some()) {
                     let d = held(hold, way);
-                    (Moved::Point(on(base, d)), Some(Way { along: d }), if pair("x", "y").is_some() { on(press, d) } else { on(base, d) })
+                    (Moved::Point(on(base, d)), Some(Way { along: d }), if pair("x", "y").is_some() { on(kept, d) } else { on(base, d) })
                 } else if pair("x", "y").is_some() {
-                    (Moved::Point(on(base, way)), None, p)
+                    (Moved::Point(on(base, way)), None, on(kept, way))
                 } else {
                     (Moved::Point(p), None, p)
                 }

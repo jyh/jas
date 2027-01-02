@@ -235,7 +235,7 @@ def test_every_enabled_when_panel_is_pinned_in_both_directions(ws, cases):
 # The four namespaces a panel-menu context publishes (the reference's
 # ``eval_context`` and both active ports' ``panel_menu_ctx``), plus the bare
 # OPACITY.md selection predicates the body and the menu place at top level.
-_MENU_NAMESPACES = {"state", "panel", "active_document", "preferences"}
+_MENU_NAMESPACES = {"state", "panel", "active_document", "preferences", "host"}
 _BARE_PREDICATES = {
     "selection_has_mask", "selection_mask_clip", "selection_mask_invert",
     "selection_mask_linked", "editing_target_is_mask",

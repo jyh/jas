@@ -16,7 +16,7 @@ A widget is one node in the YAML tree of a panel, a dialog or the toolbar. This 
 | `style` | sizes, gaps, colours |
 
 - **Disabled** is exactly: `bind.disabled` is a text and its value counts as true. `disabled: true` written elsewhere does nothing. A disabled container (`bo_type_radio`, the brush rows of the Blob Brush options) disables nothing inside it.
-- **On the page `number_input`, `length_input` and `text_input` do not look at `bind.disabled`.** They are not greyed and take what is typed, and a value that the element can hold is then written. So the miter limit can be changed on a stroke with round joins, and a hex code gives a colour to an element that had none.
+- **On the page `text_input` does not look at `bind.disabled`.** It is not greyed and takes what is typed. So a hex code gives a colour to an element that had none.
 - **A widget's own `enabled_when` is never asked.** The three Gradient buttons that carry it (`grad_freeform_button` and two more) look live and do nothing because they have no behavior. The `enabled_when` of an action is not asked by a widget either; the buttons repeat it in `bind.disabled`.
 - **Hidden** is `bind.visible` that does not count as true. Hiding is only a matter of the picture: the field that a hidden widget is bound to keeps its value. On the page a hidden container, row, text or text field stays in the DOM and is not displayed; any other hidden widget is not in the DOM, and a hidden repeat has no rows.
 
@@ -57,13 +57,15 @@ A commit is a text: what was typed or picked. The kinds that are not in this tab
 | `number_input` | the number grammar | the number, held in the limits |
 | `length_input` | a length | points, or null when emptied and `nullable` |
 | `slider` | the number grammar | held in the limits, moved to the nearest step, held again. Steps count from `min` (0 without); half a step goes up: with step 1, 2.5 gives 3; with step 51 from 0, 100 gives 102. No `step`, or one that is not positive: no steps |
-| `select`, `icon_select`, `icon_button_group` | exactly the value of one of the `options`, as text | the option's own value: a number stays a number |
+| `select`, `icon_select`, `icon_button_group` | exactly the value of one of the `options`, as text, but not of one with `disabled: true` | the option's own value: a number stays a number |
 | `combo_box` | blanks only: `BadValue`. The number grammar: a number held in the limits. **Everything else: the text itself**, `abc`, `+5`, ` 50`, `75%`, `12.` | number or text |
 | `reference_point_widget` | `top_left`, `top_center`, `top_right`, `middle_left`, `center`, `middle_right`, `bottom_left`, `bottom_center`, `bottom_right` | the text |
 | `color_hue_bar` | one number | held in 0 to 1 |
 | `color_bar`, `color_gradient` | `u,v`: two numbers, a comma, no space | `[u, v]`, each held in 0 to 1 |
 
-**Options.** An option is an object with `value` and `label`, or a bare value that is its own label. The bare item `separator` is a dividing line and never a value; an object without `value` is not offered. True and false have the texts `True` and `False`. Where `options` is an expression every text is accepted. The options of a combo box are only proposals.
+**Options.** An option is an object with `value` and `label`, or a bare value that is its own label. The bare item `separator` is a dividing line and never a value; an object without `value` is not offered. True and false have the texts `True` and `False`. Where `options` is an expression every text is accepted. The options of a combo box are only proposals, and so are those of a `number_input` or a `length_input`, which may have a list of common values: a pick is the option's value committed as if it had been typed, so an option with an empty value empties a `nullable` length.
+
+**An automatic value.** Where `bind.automatic` counts as true, a `length_input` or a `combo_box` shows its text in parentheses, `(14.4 pt)`; a blank field stays blank. On a widget that has `bind.automatic`, whatever it says, a text in one pair of parentheses is committed as the text between them.
 
 ## What a commit does, step by step
 
@@ -154,9 +156,9 @@ A name that has no value is null for every expression, so a widget may be disabl
 | `length_input` | the length as above | null is blank |
 | `slider` | whole numbers from `min` (0) to `max` (100) in steps of `step` (1); decimals are cut off for the handle | no number: `min` |
 | `text_input` | a string, a colour or a number as text; else blank | `placeholder` in grey |
-| `select` | the option whose value is the bound string | dividers are greyed lines. An empty text for which there is no option shows a blank, which cannot be picked: "the selected elements differ" |
+| `select` | the option whose value is the bound string | dividers are greyed lines, and an option with `disabled: true` is grey and cannot be picked; if it is the bound one, it is shown. An empty text for which there is no option shows a blank, which cannot be picked: "the selected elements differ" |
 | `icon_select` | a transparent `<select>` over the `icon`, or over the option's `glyph`, else the first word of its label, else `—` | |
-| `combo_box` | a text field with a list of proposals; shows a string or a number, else a blank | the list leaves dividers out |
+| `combo_box` | a text field with a list of proposals; shows a string or a number, else a blank | the list is a second control at the field's right end, `▾`, a `<select>` of its own with the field's name; a `number_input` or `length_input` with `options` has the same. It always offers all its entries, dividers as greyed lines, and shows none as picked |
 | `reference_point_widget` | nine cells of 8 px, 2 px apart, the bound one filled with `accent`; `center` when the value is no string | roles as for `icon_button_group` |
 | `dropdown` | a button of 20 px with the picture `icon`; a press opens the list of `items` under it, each with ☑ or ☐ before it | the list stays open after a pick; a press beside it closes it |
 | `color_swatch` | see below | |
@@ -185,7 +187,7 @@ A name that has no value is null for every expression, so a widget may be disabl
 
 **Buttons with a picture.** `style.size` is the box, 32 px without it. The picture takes three quarters of that, on a button that takes a tool all of it. It stands in the middle, but at the left when there is a label. A lit button has the ground `style.checked_bg`, else `button_checked`, and inside its edge a ring of 2 px in `accent`. What `alternates` adds is in TOOLS.md. `bind.badge` is not drawn.
 
-**What cannot be used** is pale: `button` and `icon_button` have the opacity 0.35, `toggle`, `checkbox`, `radio` and `icon_select` 0.4, `placeholder` 0.5. A colour swatch keeps its look. Lists, combo boxes and sliders look as the browser shows a disabled one; number, length and text fields look as always (*Parts of a widget*).
+**What cannot be used** is pale: `button` and `icon_button` have the opacity 0.35, `toggle`, `checkbox`, `radio` and `icon_select` 0.4, `placeholder` 0.5. A colour swatch keeps its look. Lists, combo boxes, sliders, number and length fields look as the browser shows a disabled one; text fields look as always (*Parts of a widget*).
 
 **Fields** (numbers, lengths, texts, lists) have the ground `pane_bg_dark`, a border of 1 px in `border` and letters in `text`. These names, and `accent` and `button_checked`, are colours of the theme (WORKSPACE.md, *Appearances*).
 
@@ -213,9 +215,9 @@ With red at 0 and white at 100, a press on the bar at 50 adds a stop `#ff8080`. 
 - **The colour sliders and the colour planes work while they are dragged**; the release is the commit, and the whole drag is one undo step. A slider in a dialog writes its field at every move; that of the Opacity panel acts only when it is let go.
 - In a dialog a number field writes each valid text at once, and a text field without a `set` each letter; behaviors wait for the commit (see DIALOGS.md).
 - Keys typed in a field stay there; Ctrl+Z in it does not undo the drawing (see APP.md).
-- Tab goes through the widgets that can be used; a disabled one is passed over, but not a number, length or text field.
+- Tab goes through the widgets that can be used; a disabled one is passed over, but not a text field.
 
-**Names in the DOM.** Every widget has its YAML `id` as DOM id, on the element that takes the event: the `<input>`, the `<select>` (for `icon_select` and `color_swatch` the outer box). `color_bar` too, `cp_color_bar`. The options of a radio group are `<group>_<option id>`. In a repeat each row has the YAML's id, filled in from the row's own names, once in each row, in order under the element of the `foreach`; an id without `{{ }}` is then found several times. A disabled widget has `disabled`, or `aria-disabled="true"` where it is no form element, and takes no press; number, length and text fields have neither. A toggle drawn by hand has `role="checkbox"` and `aria-checked`. The options of a `<select>` have the YAML's values.
+**Names in the DOM.** Every widget has its YAML `id` as DOM id, on the element that takes the event: the `<input>`, the `<select>` (for `icon_select` and `color_swatch` the outer box). `color_bar` too, `cp_color_bar`. The options of a radio group are `<group>_<option id>`. In a repeat each row has the YAML's id, filled in from the row's own names, once in each row, in order under the element of the `foreach`; an id without `{{ }}` is then found several times. A disabled widget has `disabled`, or `aria-disabled="true"` where it is no form element, and takes no press; text fields have neither. A toggle drawn by hand has `role="checkbox"` and `aria-checked`. The options of a `<select>` have the YAML's values.
 
 The accessible name is `summary`, filled in; a labelled toggle, checkbox or radio, a `button` and a `text` are named by the words they show. An option of an `icon_button_group` or a `reference_point_widget` has its own `label`. A container with a `summary` has the role `group`, unless it scrolls.
 
@@ -226,7 +228,6 @@ The YAML gives `gap`, `padding`, `style` sizes and `col`; the rest is this. A pa
 ## Where the YAML says something else
 
 - `enabled_when` on a widget (three buttons of `gradient.yaml`) has no effect.
-- The descriptions speak of an `Auto` that can be typed for Kerning; the field takes numbers only, `Auto` is `BadValue`.
 - `status: pending_stylus` on options is a remark; the options can be picked.
 - The unit in `unit:` of a `number_input` is not shown and not read.
 - `nullable` counts only for `length_input`.

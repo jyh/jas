@@ -490,14 +490,14 @@ mod tests {
             common: CommonProps { name: Some("L0".into()), ..Default::default() },
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         });
         let l1 = Element::Layer(LayerElem {
             children: vec![Rc::new(rect(40.0, 0.0, 10.0, 10.0))],
             common: CommonProps { name: Some("L1".into()), ..Default::default() },
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         });
         let m = Model::new(Document { layers: vec![l0, l1], selected_layer: 0, ..Document::default() }, None);
         let rows: Vec<(Vec<Vec<usize>>, bool, &str)> = vec![
@@ -654,6 +654,26 @@ pub fn layers_panel_selection_orphan_count(
         return 0;
     }
     crate::document::dependency_index::orphaned_references(doc, layers_sel).len()
+}
+
+/// `active_document.hidden_layers` (runtime_contexts.yaml): the layers whose own
+/// eye is closed, in document order, without what stands in another of them.
+/// Delete Hidden Layers deletes these.
+pub fn hidden_layers(doc: &crate::document::document::Document) -> Vec<Vec<usize>> {
+    fn walk<'a>(kids: &mut dyn Iterator<Item = &'a Element>, at: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        for (i, e) in kids.enumerate() {
+            at.push(i);
+            if matches!(e, Element::Layer(_)) && e.common().visibility == crate::geometry::element::Visibility::Invisible {
+                out.push(at.clone());
+            } else if let Element::Layer(_) | Element::Group(_) = e {
+                walk(&mut e.children().into_iter().flatten().map(|c| &**c), at, out);
+            }
+            at.pop();
+        }
+    }
+    let mut out = Vec::new();
+    walk(&mut doc.layers.iter(), &mut Vec::new(), &mut out);
+    out
 }
 
 /// The Layers tree's display label for an element (the renderer's tree and
@@ -816,6 +836,11 @@ fn element_node_view(elem: &Element) -> Value {
         "name": c.name.clone(),
         "common": {"visibility": visibility, "locked": c.locked},
     });
+    if let Element::Layer(le) = elem {
+        // What Layer Options reads of a layer, at any depth.
+        view["color"] = json!(le.color);
+        view["print"] = json!(le.prints);
+    }
     if let Some(kids) = elem.children() {
         view["children"] = Value::Array(kids.iter().map(|k| element_node_view(k)).collect());
     }
@@ -855,6 +880,7 @@ pub fn active_document_view(
                 // The layer's own colour (row 53(b)), null when it has none;
                 // Layer Options' edit mode reads it through element_at.
                 "color": le.color,
+                "print": le.prints,
                 "children": elem.children().map(|k| k.iter().map(|c| element_node_view(c)).collect::<Vec<_>>())
                     .unwrap_or_default(),
             }));
@@ -1083,6 +1109,9 @@ pub fn active_document_view(
                  outermost.iter().map(|p| json!({"__path__": p})).collect());
         m.insert("layers_panel_selection_orphan_count".to_string(),
                  layers_panel_selection_orphan_count(doc, layers_sel).into());
+        let hidden = hidden_layers(doc);
+        m.insert("hidden_layers_orphan_count".to_string(), layers_panel_selection_orphan_count(doc, &hidden).into());
+        m.insert("hidden_layers".to_string(), hidden.iter().map(|p| json!({"__path__": p})).collect());
         m.insert("symbol_usage".to_string(), symbol_usage(doc));
         m.insert("symbols".to_string(), symbols_json);
         // Concepts panel Slice 2: attached here too (macro recursion ceiling).

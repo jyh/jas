@@ -624,6 +624,9 @@ pub fn engine_scope_open(slice: &PanelState, store: &StateStore, model: &Model, 
             }
         }
         doc.extend(document_facts(model));
+        doc.insert("selection_drawn_by_brushes".into(),
+                   crate::document::controller::selection_drawn_by_brushes(
+                       model.document(), &store.get_data_path("brush_libraries")).into());
         doc.extend(artboard_facts(store, model.document()));
         // W2b-15: the symbols list and the Concepts panel's PARAMS mode.
         doc.insert("symbols".into(),

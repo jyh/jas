@@ -74,7 +74,12 @@ func elementNodeView(_ elem: Element) -> [String: Any] {
         "common": ["visibility": vis, "locked": elem.isLocked],
     ]
     if case .group(let g) = elem { view["children"] = g.children.map(elementNodeView) }
-    if case .layer(let l) = elem { view["children"] = l.children.map(elementNodeView) }
+    if case .layer(let l) = elem {
+        view["children"] = l.children.map(elementNodeView)
+        // What Layer Options reads of a layer, at any depth.
+        view["color"] = l.color as Any? ?? NSNull()
+        view["print"] = l.prints
+    }
     return view
 }
 
@@ -184,6 +189,7 @@ public func buildActiveDocumentView(
             "any_layer_unlocked": false,
             "selection_is_only_text": false,
             "selection_has_brushed_stroke": false,
+            "selection_drawn_by_brushes": false,
             "selection_is_single_brushed_stroke": false,
             "selection_brush_library": NSNull(),
             "selection_brush_slug": NSNull(),
@@ -191,6 +197,8 @@ public func buildActiveDocumentView(
             "selection_orphan_count": 0,
             // No document: a Layers delete strands nothing either (row 327).
             "layers_panel_selection_orphan_count": 0,
+            "hidden_layers": [] as [Any],
+            "hidden_layers_orphan_count": 0,
             // No document: no masters to count.
             "symbol_usage": [String: Any](),
             "has_selection": false,
@@ -251,6 +259,7 @@ public func buildActiveDocumentView(
             // The layer's own colour (row 53(b)), null when it has none;
             // Layer Options' edit mode reads it through element_at.
             "color": layer.color as Any? ?? NSNull(),
+            "print": layer.prints,
             "children": layer.children.map(elementNodeView),
         ])
         topLevelLayerPaths.append(pathJson)
@@ -387,6 +396,7 @@ public func buildActiveDocumentView(
         brushLibrary = String(id[..<cut])
         brushSlug = String(id[id.index(after: cut)...])
     }
+    let hidden = hiddenLayers(m.document)
     return [
         "top_level_layers": topLevelLayers,
         "element_tree": elementTree(m.document),
@@ -416,6 +426,9 @@ public func buildActiveDocumentView(
         // strands a live reference, on every route that runs it.
         "layers_panel_selection_orphan_count": layersPanelSelection.isEmpty ? 0
             : DependencyIndex.orphanedReferences(m.document, layersPanelSelection).count,
+        "hidden_layers": hidden.map { ["__path__": $0] },
+        "hidden_layers_orphan_count": hidden.isEmpty ? 0
+            : DependencyIndex.orphanedReferences(m.document, hidden).count,
         // Every master's live instance count (`runtime_contexts.yaml`);
         // `delete_symbol_action` asks before it empties an instance.
         "symbol_usage": symbolUsage(m.document),
@@ -441,6 +454,9 @@ public func buildActiveDocumentView(
         // Rust's `document_views::brushed_stroke_facts`.
         "selection_is_only_text": selectionIsOnlyText(m.document),
         "selection_has_brushed_stroke": brushedCount > 0,
+        "selection_drawn_by_brushes": selectionDrawnByBrushes(
+            m.document, m.stateStore.getDataPath("brush_libraries") as? [String: Any]
+                ?? WorkspaceData.load()?.brushLibraries() ?? [:]),
         "selection_is_single_brushed_stroke": m.document.selection.count == 1 && brushedCount == 1,
         "selection_brush_library": brushLibrary,
         "selection_brush_slug": brushSlug,
@@ -762,4 +778,31 @@ private func outermostRows(_ rows: [[Int]]) -> [[Int]] {
         out.append(row)
     }
     return out
+}
+
+/// `active_document.hidden_layers` (runtime_contexts.yaml): the layers whose own
+/// eye is closed, in document order, without what stands in another of them.
+/// Delete Hidden Layers deletes these. The twin of Rust's `hidden_layers`.
+func hiddenLayers(_ doc: Document) -> [ElementPath] {
+    func walk(_ kids: [Element], _ at: ElementPath) -> [ElementPath] {
+        kids.enumerated().flatMap { i, e -> [ElementPath] in
+            switch e {
+            case .layer(let l): return l.visibility == .invisible ? [at + [i]] : walk(l.children, at + [i])
+            case .group(let g): return walk(g.children, at + [i])
+            default: return []
+            }
+        }
+    }
+    return walk(doc.layers.map { .layer($0) }, [])
+}
+
+/// What Shift and a click on the square of the row `clicked` select (LAYERS.md,
+/// Clicks on a row): the rows shown from the one last selected to it, that one
+/// last, so that the next Shift click begins there too. None of the selected
+/// has a row: the clicked one alone. The twin of Rust's `square_range`.
+func layersSquareRange(_ rows: [ElementPath], selected: [ElementPath], clicked: ElementPath) -> [ElementPath] {
+    guard let to = rows.firstIndex(of: clicked),
+          let from = selected.reversed().lazy.compactMap({ rows.firstIndex(of: $0) }).first
+    else { return [clicked] }
+    return to <= from ? Array(rows[to...from]) : rows[from...to].reversed()
 }

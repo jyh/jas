@@ -577,11 +577,12 @@ class MenuStructureFromBundleTest(absltest.TestCase):
         menu = self.window._menu_objects[idx]
         return [a.text() for a in menu.actions() if not a.isSeparator()]
 
-    def test_view_menu_has_six_actions(self):
-        # View menu now renders all six bundle items (previously only 3).
+    def test_view_menu_has_all_its_actions(self):
+        # The View menu renders every bundle item.
         self.assertEqual(self._labels(3), [
             "Zoom &In", "Zoom &Out", "Actual &Size",
             "Fit &Artboard in Window", "Fit A&ll in Window", "&Fit in Window",
+            "&Zoom to Selection",
         ])
 
     def test_window_menu_has_concepts_toggle(self):

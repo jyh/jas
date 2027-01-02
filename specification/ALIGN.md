@@ -55,7 +55,7 @@ Each element moves so that one of its lines meets the same line of the reference
 
 An artboard as reference makes no difference here.
 
-**With a given gap.** In the panel this is so when `align_to` is `key_object`: the gap is `distribute_spacing_value` in points, plain 0. The field holds it to 0 to 1296; the operation takes a negative one too. In the sort order, the elements before the key are laid leftward (upward) from it one after the other, those after it rightward (downward), each at this distance from its neighbour. The key stays. A given gap without a key object moves nothing.
+**With a given gap.** In the panel this is so when `align_to` is `key_object`: the gap is `distribute_spacing_value` in points, plain 0. The field holds it to 0 to 1296 and has a list of common values beside it: 0, 6, 12, 18, 24, 36, 72. The operation takes a negative one too. In the sort order, the elements before the key are laid leftward (upward) from it one after the other, those after it rightward (downward), each at this distance from its neighbour. The key stays. A given gap without a key object moves nothing.
 
 *Examples.* Rects 0, 0, 10 by 10; 20, 5, 20 by 8; 70, 30, 6 by 40; 45, 12, 4 by 4.
 

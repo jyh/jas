@@ -608,6 +608,10 @@ fn tspan_json(t: &crate::geometry::tspan::Tspan) -> String {
     o.opt_bool("jas_fractional_widths", t.jas_fractional_widths);
     o.opt_str("jas_kerning_mode", &t.jas_kerning_mode);
     o.opt_bool("jas_no_break", t.jas_no_break);
+    // Said only when set, as the fill above.
+    if t.jas_script.is_some() { o.opt_str("jas_script", &t.jas_script); }
+    if t.horizontal_scale.is_some() { o.opt_num("horizontal_scale", t.horizontal_scale); }
+    if t.vertical_scale.is_some() { o.opt_num("vertical_scale", t.vertical_scale); }
     o.opt_num("letter_spacing", t.letter_spacing);
     o.opt_num("line_height", t.line_height);
     o.opt_num("rotate", t.rotate);
@@ -848,6 +852,9 @@ fn extended_element_fields(o: &mut JsonObj, elem: &Element) {
     // which keeps every shipped golden byte-identical.
     if let Element::Layer(LayerElem { color: Some(c), .. }) = elem {
         o.str_val("color", c);
+    }
+    if matches!(elem, Element::Layer(LayerElem { prints: false, .. })) {
+        o.bool_val("print", false);
     }
     // The paint a live element holds itself, only when set.
     if let Element::Live(v) = elem {
@@ -1466,6 +1473,9 @@ fn parse_tspan(v: &serde_json::Value) -> crate::geometry::tspan::Tspan {
         jas_fractional_widths: v["jas_fractional_widths"].as_bool(),
         jas_kerning_mode: parse_str_opt(&v["jas_kerning_mode"]),
         jas_no_break: v["jas_no_break"].as_bool(),
+        jas_script: parse_str_opt(&v["jas_script"]),
+        horizontal_scale: v["horizontal_scale"].as_f64(),
+        vertical_scale: v["vertical_scale"].as_f64(),
         letter_spacing: v["letter_spacing"].as_f64(),
         line_height: v["line_height"].as_f64(),
         rotate: v["rotate"].as_f64(),
@@ -1763,6 +1773,7 @@ fn apply_extended_element_fields(elem: &mut Element, v: &serde_json::Value) {
             e.isolated_blending = v["isolated_blending"].as_bool().unwrap_or(false);
             e.knockout_group = v["knockout_group"].as_bool().unwrap_or(false);
             e.color = normalize_layer_color(v["color"].as_str());
+            e.prints = v["print"].as_bool().unwrap_or(true);
         }
         _ => {}
     }
@@ -1993,7 +2004,7 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
                 .iter().map(|c| std::rc::Rc::new(parse_element(c))).collect();
             // common.name was already populated by parse_common from the
             // top-level "name" field — Layer no longer reads name itself.
-            Element::Layer(LayerElem { children, common, isolated_blending: false, knockout_group: false, color: None })
+            Element::Layer(LayerElem { children, common, isolated_blending: false, knockout_group: false, color: None, prints: true })
         },
         "live" => {
             let kind = v["kind"].as_str().unwrap_or("");
@@ -2467,7 +2478,7 @@ mod tests {
             common: CommonProps::default(),
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })];
         let json = document_to_test_json(&doc);
         assert!(json.contains("\"type\":\"ellipse\""),
@@ -2576,7 +2587,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             });
             let doc = Document {
                 layers: vec![layer], selected_layer: 0, ..Document::default()
@@ -2742,7 +2753,7 @@ mod tests {
                     common: CommonProps::default(),
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 })],
                 selected_layer: 0,
                 selection: Vec::new(),
@@ -3308,7 +3319,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document { layers: vec![layer], selected_layer: 0, ..Document::default() };
 
@@ -3432,7 +3443,8 @@ mod tests {
         assert!(fields.len() > 40, "the field census read too little of tspan.rs: {fields:?}");
         let text = parse_element(&serde_json::json!({
             "type": "text", "x": 0.0, "y": 0.0, "font_size": 12.0,
-            "tspans": [{"id": 1, "content": "t", "fill": "none", "stroke": "none"}],
+            "tspans": [{"id": 1, "content": "t", "fill": "none", "stroke": "none",
+                "jas_script": "sub", "horizontal_scale": 50.0, "vertical_scale": 150.0}],
         }));
         let emitted: serde_json::Value = serde_json::from_str(&element_json(&text)).unwrap();
         let mut keys: Vec<String> = emitted["tspans"][0].as_object().unwrap().keys().cloned().collect();

@@ -227,7 +227,13 @@ let netTries: [NetLook] = [
 ///
 /// For operands that all wear one transform `home` is its inverse, and rings of
 /// straight sides are chained in their own coordinates.
+///
+/// A leaf out of `outlineReach` counts as one without a ring.
 func withNet<T>(home: Transform? = nil, _ operands: [[Outline]], _ f: (OutlineNet) -> T?) -> T? {
+    if operands.contains(where: { $0.contains { !$0.isInReach } }) {
+        let near = operands.map { $0.map { $0.isInReach ? $0 : Outline([], rule: $0.rule) } }
+        return withNet(home: home, near, f)
+    }
     for look in netTries {
         if let got = f(OutlineNet(operands, look, home: home)) {
             return got
@@ -241,12 +247,11 @@ func outlineRegion(_ operands: [[Outline]], _ keep: ([Bool]) -> Bool, _ whose: W
     withNet(operands) { $0.region(keep, whose) } ?? ResultRegion()
 }
 
-/// Whether an outline has an area at all, however thin.
+/// Whether outlines have an area at all, however thin. One out of
+/// `outlineReach` has none that could be worked with.
 func outlineHasArea(_ leaves: [Outline]) -> Bool {
-    if leaves.contains(where: { !$0.isFinite }) {
-        return false
-    }
-    let rings = leaves.flatMap(\.rings)
+    let near = leaves.filter(\.isInReach)
+    let rings = near.flatMap(\.rings)
     if rings.count == 1 {
         let one = rings[0]
         let size = one.reduce(OutlineBox.empty) { $0.with($1.a).with($1.b) }.size
@@ -254,7 +259,7 @@ func outlineHasArea(_ leaves: [Outline]) -> Bool {
             return true
         }
     }
-    let operand = [leaves]
+    let operand = [near]
     let fine = NetLook(touch: 1e-7, cut: 0.4871, all: true, mend: false)
     let first = withNet(operand) { $0.hasSome { $0[0] } } ?? OutlineNet(operand, fine).hasSome { $0[0] } ?? false
     // A thin shape can be nothing but touching sides at the usual limit.
@@ -328,6 +333,74 @@ private func meetingBoxes(_ boxes: [OutlineBox]) -> [(Int, Int)] {
     }
     out.sort()
     return out.map { ($0.a, $0.b) }
+}
+
+/// Spans of numbers, for the question which of them meet a given one.
+private struct Spans {
+    /// Lower end, upper end and number, in the order of the lower ends.
+    let all: [(Double, Double, Int)]
+    /// The highest upper end up to each.
+    let top: [Double]
+
+    init(_ spans: [(Double, Double)]) {
+        all = inOrder(spans.map(\.0)).map { (spans[$0].0, spans[$0].1, $0) }
+        var t = -Double.infinity
+        top = all.map { t = fmax(t, $0.1); return t }
+    }
+
+    func meeting(_ a: Double, _ b: Double) -> [Int] {
+        var out: [Int] = []
+        var i = firstIndexPast(all) { $0.0 <= b }
+        while i > 0, top[i - 1] >= a {
+            i -= 1
+            if all[i].1 >= a { out.append(all[i].2) }
+        }
+        return out
+    }
+}
+
+/// How many stand at the beginning of `xs` for which `holds` says yes, where
+/// all of those stand before all others. Rust's `partition_point`.
+private func firstIndexPast<T>(_ xs: [T], _ holds: (T) -> Bool) -> Int {
+    var (lo, hi) = (0, xs.count)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if holds(xs[mid]) { lo = mid + 1 } else { hi = mid }
+    }
+    return lo
+}
+
+/// What Rust's `BinaryHeap` of reversed pairs gives: the least pair first, by
+/// the bits and then by the place.
+private struct LeastFirst {
+    private var heap: [(bits: UInt64, place: Int)] = []
+
+    private func before(_ i: Int, _ j: Int) -> Bool { heap[i] < heap[j] }
+
+    mutating func push(_ bits: UInt64, _ place: Int) {
+        heap.append((bits, place))
+        var i = heap.count - 1
+        while i > 0, before(i, (i - 1) / 2) {
+            heap.swapAt(i, (i - 1) / 2)
+            i = (i - 1) / 2
+        }
+    }
+
+    mutating func pop() -> (bits: UInt64, place: Int)? {
+        guard let least = heap.first else { return nil }
+        let last = heap.removeLast()
+        if heap.isEmpty { return least }
+        heap[0] = last
+        var i = 0
+        while true {
+            var least = i
+            for k in [2 * i + 1, 2 * i + 2] where k < heap.count && before(k, least) { least = k }
+            if least == i { break }
+            heap.swapAt(i, least)
+            i = least
+        }
+        return least
+    }
 }
 
 /// Whether every point of `s` is nearer than `r` to `u`.
@@ -691,7 +764,7 @@ final class OutlineNet {
             if s.isStraight && u.isStraight && !shared.isEmpty {
                 continue
             }
-            let found = sideCrossings(s, u, cut).filter { c in
+            var found = sideCrossings(s, u, cut).filter { c in
                 shared.allSatisfy { ptDist(s.at(c.0), places[$0]) >= touch }
             }
             // Between two crossings nowhere further apart: only touching.
@@ -705,33 +778,56 @@ final class OutlineNet {
             let one = all || runs[i].members.contains { m in runs[j].members.contains { leaf(m) == leaf($0) } }
             // Where two sides leave a common place in one direction they are at
             // first nearer to each other than the search for crossings sees. A
-            // crossing found there is the place itself.
-            func atEnd(_ c: (Double, Double)) -> Bool {
-                for va in 0..<2 {
-                    for vb in 0..<2 where iv[va] == jv[vb] {
-                        let x = s.part(Double(va), c.0), y = u.part(Double(vb), c.1)
+            // crossing found there is the place itself, and so is every one
+            // before it: the furthest is asked first.
+            for va in 0..<2 {
+                for vb in 0..<2 where iv[va] == jv[vb] {
+                    let a = Double(va), b = Double(vb)
+                    func off(_ c: (Double, Double)) -> (Double, Double) { (abs(c.0 - a), abs(c.1 - b)) }
+                    // Equal ones as they stand: Rust's sort keeps their order.
+                    let order = found.map(off).enumerated().sorted { x, y in
+                        let o = y.element.0.totalOrder(x.element.0)
+                        return o < 0 || (o == 0 && x.offset < y.offset)
+                    }
+                    // What is common to the two up to there: further along `s`
+                    // first, so only one that is further along `u` is asked yet.
+                    var common: [(Double, Double)] = []
+                    for (_, (t, v)) in order {
+                        if let c = common.last, v <= c.1 {
+                            continue
+                        }
+                        let x = s.part(a, abs(a - t)), y = u.part(b, abs(b - v))
                         if goesAlong(x, y, unseen) && goesAlong(y, x, unseen) {
-                            return true
+                            common.append((t, v))
                         }
                     }
+                    found.removeAll { c in common.contains { off(c).0 <= $0.0 && off(c).1 <= $0.1 } }
                 }
-                return false
             }
             var kept: [(Double, Double)] = []
-            for c in found where !atEnd(c) {
+            for c in found {
                 if let k = kept.last, !one, thin(k, c) {
                     kept.removeLast()
                 } else {
                     kept.append(c)
                 }
             }
+            // Where the sides as given cross, in the order along `s`. Two that
+            // lie on each other cross a thousand times by the rounding of their
+            // numbers, so this is worked out once for the pair.
+            let unsorted = kept.isEmpty ? [] : asGiven(runs[i], runs[j], cut)
+            let crossed = inOrder(unsorted.map(\.0)).map { unsorted[$0] }
             for c in kept {
                 // Where the two are nearly in line the sides as given can
-                // cross far from here.
-                func far(_ d: (Double, Double)) -> Double { ptDist(s.at(c.0), s.at(d.0)) }
-                let real = asGiven(runs[i], runs[j], cut)
-                    .filter { thin(c, $0) }
-                    .min { far($0).totalOrder(far($1)) < 0 }
+                // cross far from here. The nearest that is thin from here is
+                // meant: past a few that are not, none is.
+                let few = 4
+                let p = s.at(c.0)
+                func far(_ d: (Double, Double)) -> Double { ptDist(p, s.at(d.0)) }
+                let at = firstIndexPast(crossed) { $0.0 < c.0 }
+                let before = crossed[..<at].reversed().prefix(few).first { thin(c, $0) }
+                let after = crossed[at...].prefix(few).first { thin(c, $0) }
+                let real = [before, after].compactMap { $0 }.min { far($0).totalOrder(far($1)) < 0 }
                 let n = out.count
                 for va in 0..<2 {
                     for vb in 0..<2 where !one && iv[va] == jv[vb] && thin((Double(va), Double(vb)), c) {
@@ -739,7 +835,7 @@ final class OutlineNet {
                     }
                 }
                 let shownAt = real.map { d in (t: [d.0, d.1], p: onGiven(runs[i], d.0)) }
-                out.append(NetCrossing(e: [i, j], t: [c.0, c.1], p: s.at(c.0), given: shownAt))
+                out.append(NetCrossing(e: [i, j], t: [c.0, c.1], p: p, given: shownAt))
             }
         }
         if !held.isEmpty {
@@ -943,16 +1039,17 @@ final class OutlineNet {
     /// For each edge, which operands cover its left and its right side.
     private func askBothSides(_ operands: Int) {
         let hulls = edges.map(\.side.hull)
+        let across = Spans(hulls.map { ($0.x0, $0.x1) }), along = Spans(hulls.map { ($0.y0, $0.y1) })
         let answers: [([Bool], [Bool], Double)] = edges.indices.map { i in
             let e = edges[i]
-            let (t, room) = clearest(i, hulls)
+            let (t, room) = clearest(i, hulls, across)
             let p = e.side.at(t), way = e.side.speed(t)
             let down = abs(way.1) < abs(way.0)
             var around = Array(repeating: 0, count: leaves.count)
-            for j in edges.indices {
+            for j in down ? across.meeting(p.0, p.0) : along.meeting(p.1, p.1) {
                 let b = hulls[j]
-                let hit = down ? b.y1 >= p.1 && b.x0 <= p.0 && b.x1 >= p.0 : b.x1 >= p.0 && b.y0 <= p.1 && b.y1 >= p.1
-                if !hit || edges[j].ways.isEmpty {
+                let beyond = down ? b.y1 >= p.1 : b.x1 >= p.0
+                if !beyond || edges[j].ways.isEmpty {
                     continue
                 }
                 let n = i == j ? ownRay(edges[j].side, t, p, down: down) : sideRay(edges[j].side, p, down: down)
@@ -986,7 +1083,7 @@ final class OutlineNet {
 
     /// A place on the edge that no other edge comes near to, or the one that
     /// has the most room.
-    private func clearest(_ i: Int, _ hulls: [OutlineBox]) -> (Double, Double) {
+    private func clearest(_ i: Int, _ hulls: [OutlineBox], _ across: Spans) -> (Double, Double) {
         let tries = [0.5, 0.3, 0.7, 0.15, 0.85, 0.4, 0.6, 0.05, 0.95, 0.22, 0.78, 0.01, 0.99, 0.35, 0.65]
         let side = edges[i].side
         let r = 1.5 * touch
@@ -999,7 +1096,7 @@ final class OutlineNet {
                 continue
             }
             let p = side.at(t)
-            let others = hulls.indices.filter { $0 != i && hulls[$0].from(p) < r }
+            let others = across.meeting(p.0 - r, p.0 + r).filter { $0 != i && hulls[$0].from(p) < r }
             let own = side.ownRoom(t, r)
             if own >= r && others.allSatisfy({ !edges[$0].side.isNear(p, r) }) {
                 return (t, .infinity)
@@ -1081,37 +1178,44 @@ final class OutlineNet {
             let size = e.side.hull.size
             return e.room < sure || size < sure ? size * fmin(e.room, sure) + 1e-12 : nil
         }
+        var at: [[Int]] = Array(repeating: [], count: over.count)
+        for (i, e) in edges.enumerated() where costs[i] != nil {
+            at[e.v.0].append(i)
+            at[e.v.1].append(i)
+        }
         while let from = over.firstIndex(where: { $0 < 0 }) {
-            // The cheapest way from here to a place that more steps leave.
+            // The cheapest way from here to a place that more steps leave. No
+            // cost is below 0 or no number, so its bits stand in its own order.
             var best: [(Double, NetStep?)] = Array(repeating: (.infinity, nil), count: over.count)
             best[from].0 = 0.0
+            var next = LeastFirst()
+            next.push(0, from)
+            var to: Int
             while true {
-                var better = false
-                for (edge, cost) in costs.enumerated() {
-                    guard let cost else { continue }
-                    for along in [true, false] {
-                        let s = NetStep(edge: edge, along: along)
-                        let (a, b) = ends(s)
-                        let free = way[edge] != (along ? 1 : -1)
-                        if free && best[a].0 + cost < best[b].0 {
-                            best[b] = (best[a].0 + cost, s)
-                            better = true
-                        }
-                    }
+                guard let (bits, a) = next.pop() else { return nil }
+                if bits != best[a].0.bitPattern {
+                    continue
                 }
-                if !better {
+                if over[a] > 0 {
+                    to = a
                     break
                 }
+                for edge in at[a] {
+                    let s = NetStep(edge: edge, along: edges[edge].v.0 == a)
+                    let b = ends(s).1
+                    let cost = best[a].0 + (costs[edge] ?? .infinity)
+                    if way[edge] != (s.along ? 1 : -1) && cost < best[b].0 {
+                        best[b] = (cost, s)
+                        next.push(cost.bitPattern, b)
+                    }
+                }
             }
-            guard let to = over.indices.filter({ over[$0] > 0 && best[$0].0.isFinite })
-                .min(by: { best[$0].0.totalOrder(best[$1].0) < 0 }) else { return nil }
-            var at = to
-            while let s = best[at].1 {
+            over[to] -= 1
+            while let s = best[to].1 {
                 way[s.edge] += s.along ? 1 : -1
-                at = ends(s).0
+                to = ends(s).0
             }
             over[from] += 1
-            over[to] -= 1
         }
         return way.indices.filter { way[$0] != 0 }.map { NetStep(edge: $0, along: way[$0] > 0) }
     }

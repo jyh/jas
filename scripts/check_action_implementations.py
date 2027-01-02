@@ -227,7 +227,8 @@ RUST_CMD_PREFIX = ("toggle_pane", "toggle_panel")
 # `effects::revert_document` (the engine's host lends its `saved_svg`, the web
 # its tab's), Swift through the `HostDocument` seam; the dialog-action
 # corpus's `revert.json` drives all three.
-MIN_LOG_ONLY = 4
+# 5 on 2026-12-31: pick_color_from_screen came, a picker of the system or browser.
+MIN_LOG_ONLY = 5
 # Of those, the ones that DECLARE `native: <reason>` (host acts: an OS dialog,
 # the dock), each verified native in both ports. EXACT, as MIN_LOG_ONLY is.
 # 4 on 2026-10-26: open_file, save_as, revert, toggle_panel (item 8 class H;
@@ -236,7 +237,8 @@ MIN_LOG_ONLY = 4
 # 3 on 2026-10-28: toggle_panel left (it declares a `layout:` effect now).
 # 2 on 2026-12-01: revert left (row 374: `doc.revert`, its YAML does the work,
 # so its `native:` declaration would be false and was removed with the log).
-NATIVE_DECLARED = 2
+# 3 on 2026-12-31: pick_color_from_screen.
+NATIVE_DECLARED = 3
 MIN_RUST_ARMS = 60
 MIN_SWIFT_ARMS = 60
 

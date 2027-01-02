@@ -16,7 +16,7 @@ What is moved, drawn or pulled catches on the edges and the middles of what stan
 | Selection, Interior Selection, a move | the box round all that moves: its two edges and its middle, level and upright each by itself |
 | Selection, a pull at the box with handles | the pulled corner; of a side its middle, along the way that the side can go. A turn does not catch |
 | Rectangle, rounded rectangle, ellipse, polygon, star, line | the point of the press and the point under the pointer |
-| Pen | each new point, and the end of the dashed line to the pointer before the press; not a handle |
+| Pen | each new point, the end of the dashed line to the pointer before the press, and a point placed earlier that is held and moved; not a handle |
 | Partial Selection | the point that was pressed, and the other chosen points go along; not a handle |
 | Artboard, moving or copying | the box of the artboards that move, on the other artboards alone |
 
@@ -37,7 +37,7 @@ Nothing else catches: not the Pencil and the brushes, the erasers, the anchor to
 
 **A point that is drawn or pulled by itself catches on points too;** a square of the box with handles catches on lines alone. The points are the control points (DOCUMENT.md) of every line, rect, ellipse, polyline, polygon and path that is seen, at any depth, also of those in transformed elements; with Partial Selection also those points of the same shape that stay. What is caught then lies on that point, in both directions.
 
-**The Pen near the first point of its path closes it,** as it always does (TOOLS_DRAWING.md); this goes before all catching. The other points of the path being drawn do not catch.
+**The Pen near the first point of its path closes it,** as it always does (TOOLS_DRAWING.md); this goes before all catching. So does taking hold of a handle or a point placed earlier: with one within 8 pixels of it, the pointer stays where it is. Nothing catches on the other points of the path being drawn.
 
 ## How
 

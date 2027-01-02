@@ -44,6 +44,26 @@ private func left(_ model: Model) -> Double { model.document.getElement([0, 1]).
     #expect(!pen.snap.marks.isEmpty)
 }
 
+/// The Pen takes hold of its anchor again with a press that was caught on it from
+/// further away than 8 pixels: the anchor does not jump. And it catches on a shape
+/// that is selected, which stays where it is.
+@Test func anAnchorThatThePenHoldsAgainCatches() throws {
+    let pen = try toolOf("pen"), (model, ctx) = twoRects()
+    model.snapping = Snapping(reach: 20, painted: false)
+    Controller(model: model).setSelection([.all([0, 0])])
+    let anchor = { anchorBuffersAnchors("pen").map { [$0.x, $0.y] } }
+    pen.activate(ctx)
+    pen.onPress(ctx, x: 103, y: 440, shift: false, alt: false)
+    pen.onRelease(ctx, x: 103, y: 440, shift: false, alt: false)
+    #expect(anchor() == [[100, 440]])
+    pen.onPress(ctx, x: 109, y: 440, shift: false, alt: false)
+    pen.onMove(ctx, x: 209, y: 490, shift: false, alt: false, dragging: true)
+    #expect(anchor() == [[200, 490]], "by as much as the hand")
+    pen.onMove(ctx, x: 154, y: 490, shift: false, alt: false, dragging: true)
+    #expect(anchor() == [[140, 490]], "the right edge of the selected rect")
+    #expect(!pen.snap.marks.isEmpty)
+}
+
 @Test func theKeyThatLetsGoRunsTheLastMoveAgain() throws {
     let tool = try toolOf("rect"), (model, ctx) = twoRects(), on = model.snapping
     tool.activate(ctx)

@@ -69,7 +69,7 @@ The functions that only a tool has:
 | `is_group(p)` | true only for an element of type `group`; a layer is none |
 | `selection_contains(p)` | true when exactly this path has an entry, whole or partial; an entry of its group does not count |
 | `selection_empty()` | true when nothing is selected |
-| `buffer_length`, `anchor_buffer_length`, `anchor_buffer_close_hit` | TOOLS_DRAWING.md |
+| `buffer_length`, `anchor_buffer_length`, `anchor_buffer_close_hit`, `anchor_buffer_hit` | TOOLS_DRAWING.md |
 
 ### Effects and dialogs in a tool
 
@@ -99,10 +99,12 @@ Changing the selection alone, the view and the tool's state is never a step. A g
 
 1. **Escape and Enter both reach the tool as the key `Escape`.** A waiting pick of a gradient stop goes first, then a text being typed. After the tool, Escape alone also leaves the editing of a mask.
 2. A bare `Shift`, `Alt`, `Control` or `Meta` goes to the tool when it goes down and up, under these names. **When the tool has `follows_modifiers: true` and Shift or Alt has changed, its last move then runs once more,** at the same place and with the keys as they are now. Before the first event of the pointer there is nothing to run. A tool with `snap` runs it also when Ctrl or Cmd has changed, which lets go of what was caught (SNAPPING.md).
-3. The keys in the tool's `claims_keys` go to the tool, not to the app. Only the Artboard tool has some: `Delete` and `Backspace`.
+3. The keys in the tool's `claims_keys` go to the tool, not to the app: `Delete` and `Backspace` to the Artboard tool, `ArrowUp` and `ArrowDown` to the Polygon and the Star. With `claims_keys_if`, an expression over the tool's state, they do so only while it is true: the arrow keys while a shape is being drawn, so that before and after it they nudge the selection.
 4. Every other key is a shortcut of the app (`shortcuts.yaml`): it does not reach the tool.
 
 **The space bar lends the Hand tool.** While it is down, the pointer works the Hand; when it goes up, or the window loses the keyboard, the tool that was in use comes back. The lent tool is not taken anew: `on_leave` of the tool before runs (so a drag in the middle ends as told above), but no state is reset and no `on_enter` runs. Repeats of the held key count for nothing, and a tool's letter does nothing while the Hand is lent. Nothing is lent when the Hand is in use already, or while a text or a field has the keyboard.
+
+**The key Z lends the Zoom tool.** The key takes the tool at once. If the pointer is pressed before the key goes up, the tool was only lent: when it goes up, or the window loses the keyboard, the tool that was in use comes back, unless another one was chosen meanwhile. If it is not pressed, the key was tapped, and the Zoom tool stays. Repeats of the held key count for nothing. Letting go of Z in the middle of a drag ends it as when another tool is taken. When the space bar has the Hand at that moment, the Hand stays, and what the space bar gives back is the tool that was in use before Z.
 
 ## The wheel
 
@@ -174,7 +176,8 @@ On the page the browser shows for `open_hand` `grab`, for `arrow` `default`, for
 | `gradient_line` | a line, white 3 px under blue 1 px |
 | `selection_box` | the box with handles and its squares (BOX.md), 1 px `rgba(0,120,215,0.9)`; `drawn`, ten numbers, says how it lies in a drag: the transform to the page, then x, y, width and height |
 | `cursor_color_chip` | a square of 12 px whose corner lies 12 px right of and below the pointer, in the sampled fill; without a fill white with a red (`#ff0000`) diagonal of 1.5 px from the lower left to the upper right. Its outline of 1 px has the sampled stroke's colour, or `#888888` |
-| `pen_overlay` | for the anchors in `buffer`: the curves between them, 1 px in `path_color`; while `placing`, the next curve to the pointer, 1 px in `preview_color`, dashed 4 4 (to the first anchor when the pointer is within `close_radius` pixels of it); for each smooth anchor the line between its handles and white circles of radius 3 in `handle_color`; each anchor as a square of 10 px, or with `anchor_marker` `dot` a dot of radius 4, in `anchor_color`; and when the pointer is within `close_radius` of the first of two or more anchors, a ring of radius 7, 2 px, in `close_hit_color` |
+| `pen_overlay` | for the anchors in `buffer`: the curves between them, 1 px in `path_color`; while `placing`, the next curve to the pointer, 1 px in `preview_color`, dashed 4 4 (to the first anchor when the pointer is within `close_radius` pixels of it); for each smooth anchor the line between its handles and white circles of radius 3 in `handle_color`; each anchor as a square of 10 px, or with `anchor_marker` `dot` a dot of radius 4, in `anchor_color`; and when the pointer is within `close_radius` of the first of two or more anchors, a ring of radius 7, 2 px, in `close_hit_color`. With `take_radius`, while `placing` and not at that first anchor: a ring of radius 7, 1 px, in `anchor_color` round the handle or anchor within `take_radius` pixels that a press would take, in place of the next curve |
+| `anchor_point_handles` | for the anchor that the Anchor Point tool holds: a 1 px blue line from it to each handle that stands off it, and there a white circle of radius 3 with a 1 px blue outline |
 | `oval_cursor` | the brush's tip at the pointer: an oval with the radii `default_size`/2 and `default_size`·`default_roundness`/200, both times the zoom and with 1 as the least size and roundness, turned by `default_angle`; 1 px in `stroke_color`, dashed 4 4 when `dashed`; and a cross with arms of 3 px. With two or more points in `buffer` also the tip at each point: in `mode` `painting` filled with opacity 0.3, in `erasing` as an outline dashed 3 3 |
 
 ## Shift and Alt in a drag
@@ -285,13 +288,15 @@ A candidate must fulfil **every criterion that is switched on** in the Magic Wan
 
 | criterion (`magic_wand_…`) | plain | fulfilled when |
 |---|---|---|
-| `fill_color`, `fill_tolerance` | on, 32 | √(Δr² + Δg² + Δb²) ≤ the tolerance, the parts from 0 to 255 and not rounded; or neither has a fill. One with and one without: no |
+| `fill_color`, `fill_tolerance` | on, 32 | √(Δr² + Δg² + Δb²) ≤ the tolerance, the parts from 0 to 255 and not rounded; or neither has a fill. One with and one without: no. Gradients: below |
 | `stroke_color`, `stroke_tolerance` | on, 32 | the same for the strokes |
 | `stroke_weight`, `stroke_weight_tolerance` | on, 5 | the widths differ by at most this many points; or neither has a stroke |
 | `opacity`, `opacity_tolerance` | on, 5 | 100·\|the difference of the elements' opacities\| ≤ the tolerance |
 | `blending_mode` | off | the same mode |
 
-The opacity of a paint, gradients and the opacity of groups are not looked at; an element with a gradient is compared by the solid paint beneath. The numbers are compared as they come out of the machine: opacity 0.95 against 1 gives a hair more than 5 and does not match.
+**Two gradients are alike** when they have the same type (linear, radial, freeform) and the same number of stops, and the colours of the first stops along the way, of the second, and so on (of a freeform gradient the nodes, in their order), each lie within the tolerance as above. Where the stops stand, their opacity and the angle are not compared. A gradient and a plain colour are never alike.
+
+The opacity of a paint and the opacity of groups are not looked at. The numbers are compared as they come out of the machine: opacity 0.95 against 1 gives a hair more than 5 and does not match.
 
 | mode | when | selection afterwards |
 |---|---|---|
@@ -444,6 +449,8 @@ It works on the press; one press is one undo step.
 **A click takes a sample** from the leaf under the pointer, at any depth; from a locked one too, never from a hidden one or a group. `doc.eyedropper.sample: {source}` puts into `state.eyedropper_cache`: the fill and the stroke with their gradients, the opacity, the mode, the brush of a path and the width points of a line or path. **If anything is selected, it gets the sample at once.** On empty canvas nothing happens and the old sample stays.
 
 **Alt+click gives the sample** to what a plain click would take there, a whole group for instance (`doc.eyedropper.apply_loaded: {target}`). The selection does not matter and does not change. Where nothing, or something locked, is hit, nothing happens. With no sample yet, Alt+click takes one.
+
+**Shift+click takes a colour:** the one that the drawing shows at the point, whatever makes it: a place in a gradient, a letter, two shapes with an opacity over each other, the paper of an artboard. It becomes the fill or the stroke, whichever is on top, just as a colour chosen in the Color panel does (PANELS.md, *Choosing a colour*); the sample stays as it was. The drawing is the artboards and the elements, as they are drawn in the view of now; the handles, the borders, the names and the dimming beside the artboards are not. What lies off every artboard and lets something through is seen on white. Where nothing is drawn, nothing happens. With Alt, Shift counts for nothing. For a colour outside the drawing there is Pick from Screen in the menu of the Color panel.
 
 **Escape** forgets the sample.
 

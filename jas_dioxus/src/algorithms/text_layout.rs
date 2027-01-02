@@ -195,6 +195,9 @@ pub struct ParagraphSegment {
     /// words starting with an uppercase letter are NOT broken at
     /// hyphenation candidates. Avoids breaks like "T-rump".
     pub hyphenate_capitalized: bool,
+    /// The char ranges `[start, end)` of the whole text whose letters have
+    /// `jas:no-break`, in order (TEXT_LAYOUT.md, *Letters held together*).
+    pub no_break: Vec<(usize, usize)>,
 }
 
 impl Default for ParagraphSegment {
@@ -216,8 +219,29 @@ impl Default for ParagraphSegment {
             hyphenate_min_after: 2,
             hyphenate_bias: 0,
             hyphenate_capitalized: false,
+            no_break: Vec::new(),
         }
     }
+}
+
+/// Which chars of `[start, end)` have No Break. Empty when none has.
+fn no_break_letters(no_break: &[(usize, usize)], start: usize, end: usize) -> Vec<bool> {
+    let mut out = Vec::new();
+    for &(a, b) in no_break {
+        let (a, b) = (a.max(start), b.min(end));
+        if a < b {
+            out.resize(end - start, false);
+            out[a - start..b - start].fill(true);
+        }
+    }
+    out
+}
+
+/// Whether no line may end at the row of blanks `[a, b)`: it and the letter at
+/// each side of it have No Break.
+fn held_row(no_break: &[bool], chars: &[char], a: usize, b: usize) -> bool {
+    a > 0 && b < no_break.len() && no_break[a - 1..=b].iter().all(|&h| h)
+        && chars[a - 1] != '\n' && chars[b] != '\n'
 }
 
 /// Unicode 16/17 Canonical_Combining_Class == 9 (Virama) scalars, shared across
@@ -574,7 +598,7 @@ pub fn layout(
     font_size: f64,
     measure: &Measurer<'_>,
 ) -> TextLayout {
-    layout_inner(content, max_width, font_size, None, measure, 0.0, &letter_widths(content, measure))
+    layout_inner(content, max_width, font_size, None, measure, 0.0, &letter_widths(content, measure), &[])
 }
 
 /// Variant of [`layout`] that narrows the wrap width of line 0 by
@@ -589,7 +613,7 @@ pub fn layout_first_line_indent(
     measure: &Measurer<'_>,
     first_line_extra: f64,
 ) -> TextLayout {
-    layout_inner(content, max_width, font_size, None, measure, first_line_extra, &letter_widths(content, measure))
+    layout_inner(content, max_width, font_size, None, measure, first_line_extra, &letter_widths(content, measure), &[])
 }
 
 /// Hyphenation options for greedy (non-justify) layout. When `Some`,
@@ -617,7 +641,7 @@ pub fn layout_with_hyphen(
     measure: &Measurer<'_>,
     first_line_extra: f64,
 ) -> TextLayout {
-    layout_inner(content, max_width, font_size, Some(opts), measure, first_line_extra, &letter_widths(content, measure))
+    layout_inner(content, max_width, font_size, Some(opts), measure, first_line_extra, &letter_widths(content, measure), &[])
 }
 
 fn layout_inner(
@@ -628,6 +652,7 @@ fn layout_inner(
     measure: &Measurer<'_>,
     first_line_extra: f64,
     widths: &[f64],
+    no_break: &[bool],
 ) -> TextLayout {
     let line_height = font_size;
     let ascent = font_size * 0.8;
@@ -700,6 +725,14 @@ fn layout_inner(
         while end < n && chars[end] != '\n' && chars[end].is_whitespace() == is_ws {
             end += 1;
         }
+        // Words with a held row of blanks between them are one word here.
+        while !is_ws && !no_break.is_empty() && end < n {
+            let blanks = chars[end..].iter().take_while(|c| **c != '\n' && c.is_whitespace()).count();
+            if blanks == 0 || !held_row(no_break, &chars, end, end + blanks) { break; }
+            end += blanks;
+            while end < n && !chars[end].is_whitespace() { end += 1; }
+        }
+        let hyph_opts = hyph_opts.filter(|_| !no_break.get(idx..end).is_some_and(|h| h.contains(&true)));
         let token: String = chars[idx..end].iter().collect();
         let token_w = span(idx, end);
 
@@ -876,9 +909,14 @@ fn layout_inner(
         }
 
         if max_width > 0.0 && token_w > line_max(line_no) && x == 0.0 {
-            // Word longer than the box: break at character boundaries.
+            // Word longer than the box: break at character boundaries, but
+            // not between two letters that both have No Break.
             for (k, &cw) in widths[idx..end].iter().enumerate() {
-                if x + cw > line_max(line_no) && x > 0.0 {
+                let at = idx + k;
+                let stays = |i: usize| i > idx && no_break.get(i - 1..=i) == Some(&[true, true]);
+                // As far as the line goes on without a place to end.
+                let rest = || (at + 1..end).take_while(|&i| stays(i)).map(|i| widths[i]).sum::<f64>();
+                if x > 0.0 && !stays(at) && x + cw + rest() > line_max(line_no) {
                     push_line(&mut lines, line_no, line_start_char, idx + k, false, x);
                     line_no += 1;
                     line_start_char = idx + k;
@@ -1046,6 +1084,7 @@ pub fn layout_with_paragraphs_widths(
         let list_indent = if has_list { seg.marker_gap } else { 0.0 };
         let slice: String = chars[seg.char_start..seg.char_end].iter().collect();
         let seg_widths = &widths[seg.char_start..seg.char_end];
+        let no_break = no_break_letters(&seg.no_break, seg.char_start, seg.char_end);
         let effective_max_w = if max_width > 0.0 {
             (max_width - seg.left_indent - list_indent - seg.right_indent).max(0.0)
         } else {
@@ -1066,10 +1105,10 @@ pub fn layout_with_paragraphs_widths(
         let para_layout = if seg.text_align == TextAlign::Justify
             && effective_max_w > 0.0
         {
-            justify_layout(&slice, effective_max_w, font_size, seg, measure, first_line_extra, seg_widths)
+            justify_layout(&slice, effective_max_w, font_size, seg, measure, first_line_extra, seg_widths, &no_break)
                 .unwrap_or_else(|| {
                     layout_inner(&slice, effective_max_w, font_size, None, measure,
-                                 first_line_extra, seg_widths)
+                                 first_line_extra, seg_widths, &no_break)
                 })
         } else if seg.hyphenate && effective_max_w > 0.0 {
             let opts = HyphenOpts {
@@ -1079,10 +1118,10 @@ pub fn layout_with_paragraphs_widths(
                 allow_capitalized: seg.hyphenate_capitalized,
             };
             layout_inner(&slice, effective_max_w, font_size, Some(opts), measure,
-                         first_line_extra, seg_widths)
+                         first_line_extra, seg_widths, &no_break)
         } else {
             layout_inner(&slice, effective_max_w, font_size, None, measure,
-                         first_line_extra, seg_widths)
+                         first_line_extra, seg_widths, &no_break)
         };
         let lines_n = para_layout.lines.len();
         let first_line_no_in_combined = all_lines.len();
@@ -1337,6 +1376,7 @@ fn justify_layout(
     measure: &Measurer<'_>,
     first_line_extra: f64,
     widths: &[f64],
+    no_break: &[bool],
 ) -> Option<TextLayout> {
     use crate::algorithms::knuth_plass::{compose, Item, Opts, PENALTY_INFINITY};
 
@@ -1407,6 +1447,13 @@ fn justify_layout(
                 // one stretchable inter-word slot per word boundary.
                 let mut j = i;
                 while j < slice_chars.len() && slice_chars[j].is_whitespace() { j += 1; }
+                if held_row(no_break, &chars, para_start + i, para_start + j) {
+                    // A glue behind a penalty is no place for a break, nor is this penalty.
+                    items.push(Item::Penalty {
+                        width: 0.0, value: PENALTY_INFINITY, flagged: false,
+                        char_idx: para_start + i,
+                    });
+                }
                 items.push(Item::Glue {
                     width: desired_w,
                     stretch: stretch_w,
@@ -1428,7 +1475,8 @@ fn justify_layout(
             // "T-rump" via the sample pattern set.
             let starts_capital = word.chars().next()
                 .map_or(false, |c| c.is_uppercase());
-            if seg.hyphenate
+            let held = no_break.get(para_start + word_start..para_start + i).is_some_and(|h| h.contains(&true));
+            if seg.hyphenate && !held
                 && word.chars().count() >= seg.hyphenate_min_word
                 && (seg.hyphenate_capitalized || !starts_capital)
             {
@@ -3077,7 +3125,7 @@ mod tests {
             let first_end = bounds[1];
             for spacing in [0.0, 6.0] {
                 let ws = add_grapheme_spacing(text, letter_widths(text, &cluster_measure), spacing);
-                let lay = layout_inner(text, 0.0, 20.0, None, &cluster_measure, 0.0, &ws);
+                let lay = layout_inner(text, 0.0, 20.0, None, &cluster_measure, 0.0, &ws, &[]);
                 let total_w = lay.lines[0].width;
                 let mut x = -2.0;
                 while x <= total_w + 2.0 {
@@ -3113,7 +3161,7 @@ mod tests {
         }
         for spacing in [0.0, 6.0] {
             let ws = add_grapheme_spacing(two_lines, letter_widths(two_lines, &line_measure), spacing);
-            let lay = layout_inner(two_lines, 0.0, 20.0, None, &line_measure, 0.0, &ws);
+            let lay = layout_inner(two_lines, 0.0, 20.0, None, &line_measure, 0.0, &ws, &[]);
             let line1_start = lay.lines[1].start;
             for col in line1_start..=lay.char_count {
                 let up = lay.cursor_up(col);

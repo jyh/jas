@@ -138,6 +138,24 @@
       },
       "notes": "The effective brush a canvas draws a brushed path with (row 410): the master library brush with the element's stroke_brush_overrides object laid over it, key by key and shallow; absent, empty, unparseable or non-object overrides give the master. Both ACTIVE canvases (the web's draw_brushed_path, the Mac's drawBrushedPath) call the one function the corpus pins. The reference has no canvas, so it is not a consumer."
     },
+    "test_fixtures/brush_panel": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "None needed: each case states what the shipped YAML and the brushes of a selection must come to, so each runner compares against the corpus directly.",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_brushes_panel_cases.py)",
+        "rust": "path literal (include_str! in src/interpreter/renderer.rs)",
+        "swift": "readFixture(\"brush_panel/cases.json\") in Tests/Panels/BrushPanelCasesTests.swift"
+      },
+      "notes": "The Brushes panel (specification/PANELS.md): what a click with and without a modifier picks and paints, when the panel says that no brush matches, the title and the first name of Brush Options, and which selections are drawn by their brushes, for which the Stroke panel is grey."
+    },
     "test_fixtures/brush_preview": {
       "kind": "fixtures",
       "required_consumers": [
@@ -492,6 +510,21 @@
       },
       "notes": "The canvas-tool-seam corpus (press/move/release through YamlTool). Goldens and setup SVGs claimed transitively."
     },
+    "test_fixtures/tool_overlays": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "what is asked is where a tool's overlay draws and where it does not; the painters are the ports' own, so there is no output that a script could read",
+      "claim_style": {
+        "rust": "path literals (src/tools/overlay_corpus_test.rs)",
+        "swift": "path literals (Tests/Tools/YamlToolOverlayTests.swift toolOverlayCorpus)"
+      },
+      "notes": "What a tool draws over the drawing after some events: places with ink and places without. Setup SVGs are claimed transitively via setup_svg."
+    },
     "test_fixtures/keys": {
       "kind": "fixtures",
       "required_consumers": [
@@ -815,6 +848,22 @@
         "swift": "path literal (Tests/Geometry/SvgTests.swift svgMasksOpenCorpus)"
       },
       "notes": "Row 607 PR B: external SVG <mask> import (userSpaceOnUse, objectBoundingBox, maskUnits crop region, mask-type=alpha, inline style, group/layer, clip+mask ordering)."
+    },
+    "test_fixtures/text_pieces": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "the reference interpreter draws no text; the law is at what size and where a piece is drawn, which only a port can show",
+      "claim_style": {
+        "rust": "path literal (src/algorithms/text_runs.rs, a_piece_is_drawn_as_the_shared_cases_say)",
+        "swift": "path literal (Tests/Canvas/TextPiecesTests.swift aPieceIsDrawnAsTheSharedCasesSay)"
+      },
+      "notes": "What a piece of a text says of its own script, scales, tracking and kerning against what the text says of them (specification/TEXT.md): the size it is drawn at, how far below the baseline, its share of the scales, the spacing after its letters."
     },
     "test_fixtures/text_session": {
       "kind": "fixtures",
@@ -1176,10 +1225,10 @@
       "checker": null,
       "checker_gap": "None needed: each runner makes the PDF and reads its page; the Mac's draws it too.",
       "claim_style": {
-        "rust": "path reference (print/fit_to_page.json, include_str!)",
-        "swift": "path reference (print/fit_to_page.json)"
+        "rust": "path reference (print/fit_to_page.json and print/which_layers.json, include_str!)",
+        "swift": "path reference (print/fit_to_page.json and print/which_layers.json)"
       },
-      "notes": "What fit_to_page makes of an artboard larger than the paper (EXPORT.md, Scale and place). The reference makes no PDF."
+      "notes": "What fit_to_page makes of an artboard larger than the paper (EXPORT.md, Scale and place), and which layers print_layers prints (What is drawn). The reference makes no PDF."
     },
     "test_fixtures/preference_actions": {
       "kind": "fixtures",
