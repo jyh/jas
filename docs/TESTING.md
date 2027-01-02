@@ -142,8 +142,8 @@ What exists:
 * **Every entry in every app:** each menu command, shortcut, panel and dialog of the shared file does something in the
   web app (live, in a browser), on the Mac and on Windows, or has a row in `test_fixtures/three_apps/known_gaps.json`
   (`docs/THREE_APPS.md`).
-* **CI:** levels 1 and the below-the-app half of 2, on macOS, Linux and Windows. No CI job launches an app or compares
-  a screenshot.
+* **CI:** levels 1 and the below-the-app half of 2, on macOS, Linux and Windows. Only that check
+  launches an app in CI, and no CI job compares a screenshot.
 
 What level 2 needs, in the order the census prices it:
 1. An input script driven through the **live** app, with the document read back. On Windows it runs:

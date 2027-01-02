@@ -4,7 +4,7 @@ The web app, the Mac app and the Windows app share the files of `workspace/`. Ea
 
 | App | The check | What it drives |
 |---|---|---|
-| web | `scripts/three_apps_web.py`, job "The web app has every entry" | the live app in a headless browser: mouse, keys, the page before and after |
+| web | `scripts/three_apps_web.py`, job "The web app has every entry of the shared file" | the live app in a headless browser: mouse, keys, the page before and after |
 | Mac | `JasSwift/Tests/Menu/ThreeAppsTests.swift`, job "Swift tests" | the menu's own lines (`MenuLine`), the canvas's `keyDown`, the panels and dialogs drawn in a window |
 | Windows | `jas_dioxus/src/ffi_three_apps.rs`, the two jobs with `--features ffi` | the engine's doors that the shell uses; what the shell does itself, and which controls it can draw, is read from its source |
 
