@@ -1957,7 +1957,7 @@ public sealed partial class MainWindow
                 BorderThickness = new Thickness(0), Background = _paneClearFill,
                 Content = new TextBlock { Text = "\u25BE", FontSize = 9, Foreground = _paneInkBrush },
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, leaf.Literal("summary") ?? leaf.Id);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, leaf.Literal("summary") ?? leaf.Literal("label") ?? "Values");
             if (leaf.Id.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(list, leaf.Id + "_list"); }
             var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
             foreach (var row in options.Rows)
