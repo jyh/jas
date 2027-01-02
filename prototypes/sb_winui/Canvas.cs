@@ -2973,14 +2973,13 @@ internal sealed unsafe class Canvas : IDisposable
         // reached the window from a gesture left open.
         if (_handDeadlineMs >= 0 && p.Kind == JasCore.PointerPress) { _handPressSeen = true; }
         JasCore.jas_pointer_event(_engine, p.Kind, p.X, p.Y, p.Mods);
-        if (p.Kind == JasCore.PointerRelease)
+        // A double click changes the model and opens a dialog as a release does
+        // (isolation, the Artboard Options).
+        if (p.Kind is JasCore.PointerRelease or JasCore.PointerDoubleClick)
         {
             DirtyFromModel();
             ApplyDialogAfterRelease();
         }
-        // A double-click can change the model too (the selection tool enters
-        // isolation), so it repaints as a release does.
-        else if (p.Kind == JasCore.PointerDoubleClick) { DirtyFromModel(); }
     }
 
     /// <summary>

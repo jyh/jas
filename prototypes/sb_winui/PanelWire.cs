@@ -1823,6 +1823,10 @@ internal static class PaneKnobs
 /// </summary>
 internal static class MenuWire
 {
+    /// <summary>What File > Revert asks (APP.md, "Revert"), in the web page's words.</summary>
+    internal static string RevertQuestion(string document) =>
+        $"Revert to the saved version of \"{document}\"?\nAll current modifications will be lost.";
+
     /// <summary>`&File` is "File" with access key "F". `&&` is a literal `&`;
     /// the FIRST single `&` before a character marks the key; a trailing `&`
     /// marks nothing and is kept. WinUI parses none of this itself, so without
@@ -1950,14 +1954,16 @@ internal static class ShortcutWire
 
     /// <summary>
     /// The character OnKeyDown sends the engine for a key the KEY HANDLER owns,
-    /// or null. Only `=` and `-`: a KeyboardAccelerator on VK_OEM_PLUS or
+    /// or null. `=` and `-`: a KeyboardAccelerator on VK_OEM_PLUS or
     /// VK_OEM_MINUS left the View menu opening with ZERO items (measured 10-30,
-    /// both ways), so Ctrl+= and Ctrl+- go the Ctrl+letter route instead.
+    /// both ways), so Ctrl+= and Ctrl+- go the Ctrl+letter route instead. The
+    /// digits: Ctrl+2 does nothing while a text is typed, which the engine knows.
     /// </summary>
     internal static int? ChordChar(int virtualKey) => virtualKey switch
     {
         0xBB => '=',
         0xBD => '-',
+        >= '0' and <= '9' => virtualKey,
         _ => null,
     };
 
@@ -2362,14 +2368,33 @@ internal static class KeyWire
 {
     /// <summary>
     /// Whether the control with the focus keeps a key for itself (APP.md, "Who gets
-    /// a key"): a list, a slider and a radio button every key without Ctrl, a
+    /// a key"): a field, a list, a slider and a radio button every key without Ctrl, a
     /// button only Enter and the space bar. `key` is the virtual key or the
-    /// character, which are one and the same for these two.
+    /// character, which are one and the same for these two. With Ctrl a field keeps
+    /// what edits its text: A, C, X without Shift, V, Z, Backspace, Delete, Home,
+    /// End, the arrows; and the bare modifiers, which are no chord yet.
     /// </summary>
-    internal static bool KeptBy(Focused focused, int key, bool ctrl) =>
-        !ctrl && (focused == Focused.Chooser || (focused == Focused.Button && key is 0x0D or 0x20));
+    internal static bool KeptBy(Focused focused, int key, bool ctrl, bool shift = false) => focused switch
+    {
+        Focused.Field when ctrl => key is 'V' or 'Z' or 0x08 or 0x2E or (>= 0x23 and <= 0x28) or (>= 0x10 and <= 0x12)
+                                   || (!shift && key is 'A' or 'C' or 'X'),
+        Focused.Field or Focused.Chooser => !ctrl,
+        Focused.Button => !ctrl && key is 0x0D or 0x20,
+        _ => false,
+    };
 
-    internal enum Focused { Other, Button, Chooser }
+    internal enum Focused { Other, Button, Chooser, Field }
+
+    /// <summary>What is held with a typed character: AltGr, which Windows says as
+    /// Ctrl and Alt, has done its work in the character and is no chord.</summary>
+    internal static uint TypedMods(uint mods)
+    {
+        const uint AltGr = (1u << 1) | (1u << 3);   // `JasCore.ModAlt`, `ModCmd`
+        return (mods & AltGr) == AltGr ? mods & ~AltGr : mods;
+    }
+
+    /// <summary>Whether `ToUnicodeEx` found a character: a dead key counts (-1), a control character does not.</summary>
+    internal static bool IsTyped(int found, char first) => found < 0 || (found > 0 && first >= ' ' && first != 0x7F);
 
     /// <summary>The request for a key named <paramref name="name"/> (`Delete`,
     /// `Backspace`, `Enter`, `Escape`, or one character), or null for no name.

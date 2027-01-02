@@ -2638,6 +2638,17 @@ static class Program
         Eq("keys: a list, a slider and a radio keep all without Ctrl, a button Enter and the space bar", "chooser:13,32,65|button:13,32|other:|chooser+ctrl:",
             string.Join("|", new[] { ("chooser", KeyWire.Focused.Chooser, false), ("button", KeyWire.Focused.Button, false), ("other", KeyWire.Focused.Other, false), ("chooser+ctrl", KeyWire.Focused.Chooser, true) }
                 .Select(c => c.Item1 + ":" + string.Join(",", new[] { 13, 32, 65 }.Where(k => KeyWire.KeptBy(c.Item2, k, c.Item3))))));
+        Eq("keys: a field keeps what edits its text, and no other chord", "ACXVZ,2E,24,25,11|VZ|AG",
+            string.Join("|",
+                string.Concat("ACXVZGSNOW".Where(k => KeyWire.KeptBy(KeyWire.Focused.Field, k, true))) + ","
+                    + string.Join(",", new[] { 0x2E, 0x24, 0x25, 0x11, 0xBB, 0x31 }.Where(k => KeyWire.KeptBy(KeyWire.Focused.Field, k, true)).Select(k => k.ToString("X"))),
+                string.Concat("ACXVZG".Where(k => KeyWire.KeptBy(KeyWire.Focused.Field, k, true, shift: true))),
+                string.Concat("AG".Where(k => KeyWire.KeptBy(KeyWire.Focused.Field, k, false)))));
+        Eq("keys: AltGr is no chord with the character it gives; Ctrl, Alt and Shift stay what they are", "0|1|8|2|1",
+            string.Join("|", new uint[] { 10, 11, 8, 2, 1 }.Select(KeyWire.TypedMods)));
+        Eq("keys: a character, a dead key, a control character, nothing", "True|True|False|False",
+            string.Join("|", KeyWire.IsTyped(1, '@'), KeyWire.IsTyped(-1, '^'), KeyWire.IsTyped(1, (char)7), KeyWire.IsTyped(0, (char)0)));
+        Eq("revert: the question is the web page's", "Revert to the saved version of \"plan.svg\"?\nAll current modifications will be lost.", MenuWire.RevertQuestion("plan.svg"));
         Eq("dialog: the title bar says the title, else the summary", "New Brush|Brush Options",
             string.Join("|", new[] { "\"title\":\"New Brush\",", "" }.Select(t => DialogWire.Read("{\"open\":true," + t + "\"id\":\"brush_options\",\"summary\":\"Brush Options\",\"plan\":{}}")!.Title)));
         Eq("rows: a control stands in the row that its path begins with", "[3,0]|[3]|[]", string.Join("|", FieldWire.RowOf("[3,0,1]"), FieldWire.RowOf("[3,0]"), FieldWire.RowOf("[3]")));
@@ -3151,7 +3162,7 @@ static class Program
         Eq("chord char: VK_OEM_PLUS sends '='", "=", CC(0xBB));
         Eq("chord char: VK_OEM_MINUS sends '-'", "-", CC(0xBD));
         Eq("chord char: a letter is not the handler's (its accelerator stays)", "(null)", CC(0x41));
-        Eq("chord char: a digit is not the handler's (its accelerator stays)", "(null)", CC(0x31));
+        Eq("chord char: a digit is the handler's, for a text being typed takes it", "1", CC(0x31));
         // Over the REAL spec: every `shortcut:` menubar.yaml shows parses, and the
         // read found them at all.
         var mbShortcuts = mbDir is null ? new List<string>() : System.Text.RegularExpressions.Regex
