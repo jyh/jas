@@ -13,21 +13,24 @@ internal static class RowWire
     /// <summary>The engine's answer: whether a drag is under way, and the mark to draw.</summary>
     internal sealed record Answer(bool Held, bool DocChanged, bool Refused, string? Row, string Edge, double X, string? Opens, int AfterMs);
 
-    /// <summary>The row under a point of the panel that can be dragged or dropped on, and how far down it the point is (0 to 1).</summary>
+    /// <summary>The row under a point of the panel that can be dragged or dropped on, and how far down it the point is (0 to 1); the empty path under them all.</summary>
     internal static (string Path, double At)? RowAt(IEnumerable<PanelWire.HitBox> rows, double x, double y)
     {
-        foreach (var r in rows)
+        double? end = null;
+        foreach (var r in rows.Where(r => r.Events.Contains("drag_end")))
         {
-            if (r.Events.Contains("drag_end") && x >= r.X && x < r.X + r.W && y >= r.Y && y < r.Y + r.H) { return (r.Path, (y - r.Y) / r.H); }
+            end = r.Y + r.H;
+            if (x >= r.X && x < r.X + r.W && y >= r.Y && y < r.Y + r.H) { return (r.Path, (y - r.Y) / r.H); }
         }
-        return null;
+        return y >= end ? ("", 1) : null;
     }
 
     /// <summary>The request: what the hand does, over which row if over any.</summary>
     internal static string Ask(string panel, string hand, (string Path, double At)? over)
     {
         var req = new JsonObject { ["panel"] = panel, ["hand"] = hand };
-        if (over is { } o) { (req["row"], req["at"]) = (JsonNode.Parse(o.Path), o.At); }
+        if (over is { Path: "" }) { req["below"] = true; }
+        else if (over is { } o) { (req["row"], req["at"]) = (JsonNode.Parse(o.Path), o.At); }
         return req.ToJsonString();
     }
 

@@ -1170,6 +1170,9 @@ fn run_widget_behavior_in(
             }
         }
         event
+    } else if let ("drag_end", Some(place @ Value::Number(_))) = (ev.event.as_str(), &ev.value) {
+        // Rows that are let go: `event.value` is how many rows stand above the place.
+        value_event(ev, place.clone())
     } else {
         ev.modifiers.clone()
     };

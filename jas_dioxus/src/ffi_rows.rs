@@ -83,8 +83,41 @@ impl JasEngine {
 
 /// A drag of rows, from the moment the pointer has left the pressed one until
 /// the button is let go: where they would land now.
-#[derive(Default)]
-pub(crate) struct Held { to: Option<(Path, Landing)> }
+pub(crate) enum Held {
+    /// Rows of the Layers panel: over this row, and there.
+    Layers { to: Option<(Path, Landing)> },
+    /// Rows of a plain list, whose own `drag_end` moves them (artboards.yaml):
+    /// the panel, the plan path of the pressed row, and how many rows stand
+    /// above the place. Twin of the web's `interpreter::row_drag`.
+    List { panel: String, pressed: Path, place: Option<usize> },
+}
+
+/// The rows of the plain list in `panel` that the row at `at` stands in: how
+/// many there are, when the hand may move them. None for a panel whose rows do
+/// not say what the end of a drag does, and while a name is being edited.
+fn list_rows(engine: &JasEngine, panel: &str, at: &[usize]) -> Option<usize> {
+    let ws = crate::interpreter::workspace::Workspace::load()?;
+    let scope = crate::ffi::panel_ctx(engine, &ws, panel);
+    let spec = crate::panel_plan::canonical_tabs(ws.panel(panel)?, &scope);
+    let (node, scope) = crate::panel_behavior::resolve_path(spec.get("content")?, at.split_last()?.1, &scope).ok()?;
+    let moves = node["do"]["behavior"].as_array()?.iter().any(|b| b["event"] == "drag_end" && b["action"].is_string());
+    (moves && scope["panel"]["renaming_artboard"].is_null())
+        .then(|| crate::interpreter::foreach::row_scopes(&node, &crate::interpreter::foreach::for_a_plan(&scope)).map(|r| r.len()))?
+}
+
+/// Run what the row at the plan path `at` says of `event`. True when the drawing changed.
+fn run(engine: *mut JasEngine, panel: &str, at: &[usize], event: &str, value: Option<usize>) -> bool {
+    let mut act = json!({"widget": "", "event": event, "path": at});
+    if let Some(v) = value { act["value"] = v.into(); }
+    let act = act.to_string();
+    unsafe {
+        let reply = crate::ffi::jas_panel_behavior(engine, panel.as_ptr(), panel.len(), act.as_ptr(), act.len());
+        let changed = !reply.ptr.is_null()
+            && serde_json::from_slice::<Value>(std::slice::from_raw_parts(reply.ptr, reply.len)).is_ok_and(|r| r["doc_changed"] == true);
+        crate::ffi::jas_free(reply);
+        changed
+    }
+}
 
 /// The rows that the panel draws now: each one's path in the drawing, its depth,
 /// and whether it is closed; the plan path of their list; and the place of the
@@ -121,39 +154,59 @@ fn drawn(engine: &JasEngine, at: Option<&[usize]>) -> Option<Drawn> {
 
 impl Held {
     /// The pointer is over the row at the plan path `at`, `height` of the way
-    /// down it, or over none. The answer is the mark that shows the landing.
-    fn over(&mut self, engine: &JasEngine, at: Option<Path>, height: f64) -> Value {
-        let Some((at, d)) = at.and_then(|at| drawn(engine, Some(&at)).map(|d| (at, d))) else {
-            self.to = None;
-            return json!({});
-        };
-        let (row, _, closed) = d.rows[d.place].clone();
-        let filtering = engine.with_store_mut(|s| {
-            s.get_panel(LAYERS, "search_query").as_str().is_some_and(|q| !q.is_empty())
-                || s.get_panel(LAYERS, "type_filter").as_array().is_some_and(|f| !f.is_empty())
-        });
-        self.to = engine.with_model(|m| landing(m.document(), &m.layers_panel_selection, &row, height, filtering))
-            .map(|l| (row, l));
-        let Some(mark) = drop_mark(&self.to, d.rows.iter().map(|(p, depth, _)| (p.as_slice(), *depth))) else { return json!({}) };
-        let on = match mark.zone { _ if mark.refused => None, Zone::Into => Some(mark.over), _ => mark.line_at };
-        let plan_path = |p: Path| d.rows.iter().position(|r| r.0 == p).map(|i| { let mut at = d.list.clone(); at.push(i); at });
-        let mut told = json!({
-            "refused": mark.refused,
-            "row": on.and_then(plan_path),
-            "edge": match mark.zone { Zone::Before => "top", Zone::After => "bottom", Zone::Into => "all" },
-            "x": if mark.zone == Zone::Into { 0 } else { crate::document::layers_drop::line_from(mark.depth) },
-        });
-        if closed && mark.zone == Zone::Into {
-            (told["opens"], told["after_ms"]) = (at.into(), OPENS_AFTER_MS.into());
+    /// down it, or over none, or `below` them all. The answer is the mark that
+    /// shows the landing.
+    fn over(&mut self, engine: &JasEngine, at: Option<Path>, height: f64, below: bool) -> Value {
+        match self {
+            Held::Layers { to } => over_layers(to, engine, at, height),
+            Held::List { panel, pressed, place } => {
+                let (Some(n), Some((_, list))) = (list_rows(engine, panel, pressed), pressed.split_last()) else { return json!({}) };
+                *place = match at.as_deref().and_then(<[usize]>::split_last) {
+                    Some((&i, of)) if of == list && i < n => Some(i + usize::from(height >= 0.5)),
+                    _ => below.then_some(n),
+                };
+                let Some(p) = *place else { return json!({}) };
+                // On the edge between two rows, and inside the list at its end.
+                let row: Path = list.iter().copied().chain([p.min(n - 1)]).collect();
+                json!({"refused": false, "row": row, "edge": if p < n { "top" } else { "bottom" }, "x": 0})
+            }
         }
-        told
     }
+}
+
+/// [`Held::over`] for the Layers panel.
+fn over_layers(to: &mut Option<(Path, Landing)>, engine: &JasEngine, at: Option<Path>, height: f64) -> Value {
+    let Some((at, d)) = at.and_then(|at| drawn(engine, Some(&at)).map(|d| (at, d))) else {
+        *to = None;
+        return json!({});
+    };
+    let (row, _, closed) = d.rows[d.place].clone();
+    let filtering = engine.with_store_mut(|s| {
+        s.get_panel(LAYERS, "search_query").as_str().is_some_and(|q| !q.is_empty())
+            || s.get_panel(LAYERS, "type_filter").as_array().is_some_and(|f| !f.is_empty())
+    });
+    *to = engine.with_model(|m| landing(m.document(), &m.layers_panel_selection, &row, height, filtering))
+        .map(|l| (row, l));
+    let Some(mark) = drop_mark(to, d.rows.iter().map(|(p, depth, _)| (p.as_slice(), *depth))) else { return json!({}) };
+    let on = match mark.zone { _ if mark.refused => None, Zone::Into => Some(mark.over), _ => mark.line_at };
+    let plan_path = |p: Path| d.rows.iter().position(|r| r.0 == p).map(|i| { let mut at = d.list.clone(); at.push(i); at });
+    let mut told = json!({
+        "refused": mark.refused,
+        "row": on.and_then(plan_path),
+        "edge": match mark.zone { Zone::Before => "top", Zone::After => "bottom", Zone::Into => "all" },
+        "x": if mark.zone == Zone::Into { 0 } else { crate::document::layers_drop::line_from(mark.depth) },
+    });
+    if closed && mark.zone == Zone::Into {
+        (told["opens"], told["after_ms"]) = (at.into(), OPENS_AFTER_MS.into());
+    }
+    told
 }
 
 /// **A hand that drags rows of the panel `panel`** (layers.yaml,
 /// "Drag-and-Drop"): `req` is `{"panel", "hand", "row", "at"}`, where `row` is the
 /// plan path of the row under the pointer (absent over none) and `at` the
-/// pointer's place in it, 0 at its top and 1 at its bottom. `hand` is
+/// pointer's place in it, 0 at its top and 1 at its bottom; `"below": true`
+/// says that it is under all rows of the panel. `hand` is
 /// - `start`: the pointer has left the pressed row, which is `row` here. The
 ///   panel's `drag_start` runs. `{"held": false}` when nothing can be dragged:
 ///   a panel whose rows stay, or a name being edited;
@@ -177,6 +230,7 @@ pub unsafe extern "C" fn jas_row_drag(e: *mut JasEngine, req: *const u8, len: us
     let Some(engine) = (unsafe { e.as_ref() }) else { return JasBytes::empty() };
     let req: Value = unsafe { crate::ffi::utf8(req, len) }.ok().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
     let (row, height) = (as_path(&req["row"]), req["at"].as_f64().unwrap_or(0.5));
+    let below = req["below"] == true;
     let mut changed = false;
     let mut told = json!({});
     let held = engine.row_hand.take();
@@ -185,26 +239,31 @@ pub unsafe extern "C" fn jas_row_drag(e: *mut JasEngine, req: *const u8, len: us
         ("start", _) => {
             engine.follow_layers_rows();
             let editing = engine.with_model(|m| m.layers_renaming.is_some());
-            if req["panel"] == LAYERS && !editing && let Some(row) = row && drawn(engine, Some(&row)).is_some() {
-                let act = json!({"widget": "", "event": "drag_start", "path": row}).to_string();
-                unsafe {
-                    crate::ffi::jas_free(crate::ffi::jas_panel_behavior(e, LAYERS.as_ptr(), LAYERS.len(), act.as_ptr(), act.len()));
-                }
+            let panel = req["panel"].as_str().unwrap_or("");
+            if let Some(row) = row {
+                next = if panel == LAYERS {
+                    (!editing && drawn(engine, Some(&row)).is_some()).then_some(Held::Layers { to: None })
+                } else {
+                    list_rows(engine, panel, &row).map(|_| Held::List { panel: panel.to_string(), pressed: row.clone(), place: None })
+                };
+                if next.is_some() { run(e, panel, &row, "drag_start", None); }
                 engine.follow_layers_rows();
-                next = Some(Held::default());
             }
         }
-        ("over", Some(mut held)) => { told = held.over(engine, row, height); next = Some(held); }
+        ("over", Some(mut held)) => { told = held.over(engine, row, height, below); next = Some(held); }
         ("open", Some(held)) => {
-            if let Some((over, Landing { zone: Zone::Into, .. })) = &held.to {
+            if let Held::Layers { to: Some((over, Landing { zone: Zone::Into, .. })) } = &held {
                 engine.with_model_mut(|m| m.layers_collapsed.remove(over));
                 engine.follow_layers_rows();
             }
             next = Some(held);
         }
         ("drop", Some(mut held)) => {
-            held.over(engine, row, height);
-            if let Some((_, to)) = held.to && to.refused.is_none() {
+            held.over(engine, row, height, below);
+            if let Held::List { panel, pressed, place: Some(place) } = &held {
+                changed = run(e, panel, pressed, "drag_end", Some(*place));
+            }
+            if let Held::Layers { to: Some((_, to)) } = held && to.refused.is_none() {
                 let op = json!({"op": "move_elements", "parent": to.parent, "index": to.index,
                                 "paths": engine.with_model(|m| m.layers_panel_selection.clone())});
                 changed = engine.with_model_mut(|m| {
@@ -486,5 +545,53 @@ mod tests {
         e.op(json!({"op": "select_path", "path": [0, 1, 0]}));
         e.op(json!({"op": "delete_at", "path": [0, 0]}));
         assert_eq!(e.remembered()["collapsed"], json!([]), "Inner was opened, and the pair is gone");
+    }
+
+    /// The Artboards panel's rows, whose own `drag_end` moves them. The same
+    /// cases as the web's `row_drag`.
+    #[test]
+    fn an_artboards_row_is_dragged_to_where_the_line_stands() {
+        const PANEL: &str = "artboards_panel_content";
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        for _ in 0..4 { e.act(json!({"action": "new_artboard"})); }
+        let plan = || -> Value { serde_json::from_str(&take(unsafe { jas_panel_plan(e.0, PANEL.as_ptr(), PANEL.len(), 228, 0) })).unwrap() };
+        let rows: Vec<Value> = plan()["chrome"].as_array().unwrap().iter()
+            .filter(|c| c["events"].as_array().unwrap().contains(&json!("drag_end"))).map(|c| c["path"].clone()).collect();
+        let ids = || e.engine().with_model(|m| m.document().artboards.iter().map(|a| a.id.clone()).collect::<Vec<_>>());
+        let selected = || e.engine().with_store_mut(|s| s.get_panel(PANEL, "artboards_panel_selection").clone());
+        let was = ids();
+        assert_eq!((was.len(), rows.len()), (5, 5));
+        let order = |o: [usize; 5]| o.map(|i| was[i].clone()).to_vec();
+        let start = |row: usize| e.hand(json!({"panel": PANEL, "hand": "start", "row": rows[row]}))["held"] == true;
+        let at = |hand: &str, row: usize, at: f64| e.hand(json!({"hand": hand, "row": rows[row], "at": at}));
+        assert!(start(4));
+        assert_eq!(selected(), json!([was[4]]), "it becomes the selected one");
+        let mark = |m: Value| (m["row"].clone(), m["edge"].clone(), m["refused"].clone());
+        assert_eq!(mark(at("over", 1, 0.25)), (rows[1].clone(), json!("top"), json!(false)));
+        assert_eq!(mark(at("over", 1, 0.75)), (rows[2].clone(), json!("top"), json!(false)));
+        assert_eq!(mark(e.hand(json!({"hand": "over", "below": true}))), (rows[4].clone(), json!("bottom"), json!(false)));
+        assert_eq!(mark(e.hand(json!({"hand": "over"}))).0, Value::Null);
+        assert_eq!(at("drop", 1, 0.25)["doc_changed"], true);
+        assert_eq!(ids(), order([0, 4, 1, 2, 3]));
+        assert!(start(1));
+        e.hand(json!({"hand": "drop", "below": true}));
+        assert_eq!(ids(), was);
+        e.act(json!({"action": "undo"}));
+        assert_eq!(ids(), order([0, 4, 1, 2, 3]), "one undo step each");
+        e.act(json!({"action": "undo"}));
+        // Its own place, over no row, and Escape move nothing.
+        for (row, to) in [(2, Some((2, 0.9))), (2, None)] {
+            assert!(start(row));
+            at("over", 0, 0.1);
+            let done = match to { Some((r, h)) => at("drop", r, h), None => e.hand(json!({"hand": "drop"})) };
+            assert_eq!((done["doc_changed"].clone(), ids()), (json!(false), was.clone()));
+        }
+        assert!(start(0));
+        e.hand(json!({"hand": "cancel"}));
+        assert_eq!(at("drop", 3, 0.5)["doc_changed"], false);
+        e.act(json!({"action": "rename_artboard", "params": {"artboard_id": was[1]}}));
+        assert!(!start(0), "while a name is edited");
+        assert_eq!(ids(), was);
     }
 }

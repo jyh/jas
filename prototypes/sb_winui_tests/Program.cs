@@ -2604,11 +2604,11 @@ static class Program
             new("[3,1]", "", 0, 124, 240, 24, ["click", "drag_start", "drag_end"]),
         };
         string ShowRow(double x, double y) => RowWire.RowAt(dragRows, x, y) is { } r ? $"{r.Path} {r.At}" : "(none)";
-        Eq("row drag: the row under the pointer and how far down it, and none beside or below the rows",
-            "[3,0] 0|[3,0] 0.5|[3,1] 0|(none)|(none)", string.Join("|", ShowRow(5, 100), ShowRow(239, 112), ShowRow(5, 124), ShowRow(5, 148), ShowRow(240, 112)));
+        Eq("row drag: the row under the pointer and how far down it, their end below them, and none beside or above them",
+            "[3,0] 0|[3,0] 0.5|[3,1] 0| 1|(none)|(none)", string.Join("|", ShowRow(5, 100), ShowRow(239, 112), ShowRow(5, 124), ShowRow(5, 148), ShowRow(5, 99), ShowRow(240, 112)));
         Eq("row drag: what the hand does, and the row under it if there is one",
-            """{"panel":"layers_panel_content","hand":"over","row":[3,1],"at":0.25}|{"panel":"layers_panel_content","hand":"cancel"}""",
-            string.Join("|", RowWire.Ask("layers_panel_content", "over", ("[3,1]", 0.25)), RowWire.Ask("layers_panel_content", "cancel", null)));
+            """{"panel":"layers_panel_content","hand":"over","row":[3,1],"at":0.25}|{"panel":"layers_panel_content","hand":"over","below":true}|{"panel":"layers_panel_content","hand":"cancel"}""",
+            string.Join("|", RowWire.Ask("layers_panel_content", "over", ("[3,1]", 0.25)), RowWire.Ask("layers_panel_content", "over", ("", 1)), RowWire.Ask("layers_panel_content", "cancel", null)));
         string ShowMark(string json) => RowWire.Mark(RowWire.Read(json), dragRows) is { } m ? $"{m.X},{m.Y},{m.W},{m.H}" : "(none)";
         const string markJson = """{"held":true,"doc_changed":false,"refused":false,"row":[3,1],"edge":"top","x":56}""";
         Eq("row drag: a line at the top or the bottom of its row, an outline round it, and nothing where the rows may not go",
