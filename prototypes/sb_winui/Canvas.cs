@@ -6019,10 +6019,13 @@ internal sealed unsafe class Canvas : IDisposable
         var answer = JasCore.TakeString(JasCore.jas_row_drag(_engine, ask, (nuint)ask.Length));
         if (!cmd.Over) { _report($"ROW DRAG {cmd.Ask} told={answer} {Tids()}"); }
         PostToUi(() => cmd.Told?.Invoke(answer));
-        if (RowWire.Read(answer) is not { DocChanged: true }) { return false; }
-        DirtyFromModel();
-        ApplyMenuRefresh("panel");
-        return true;
+        if (RowWire.Read(answer) is { DocChanged: true })
+        {
+            DirtyFromModel();
+            ApplyMenuRefresh("panel");
+        }
+        // The canvas frames the artboard whose row a drag has just selected.
+        return !cmd.Over;
     }
 
     /// <summary>
