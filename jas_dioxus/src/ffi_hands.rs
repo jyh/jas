@@ -8,6 +8,7 @@
 
 use crate::ffi::{JasEngine, JasStatus};
 use crate::ffi_pointer::{self, MOD_ALT, MOD_CMD, MOD_SHIFT};
+use crate::tools::text_edit;
 use crate::tools::tool::{CanvasTool, KeyMods};
 
 type Held = (usize, Box<dyn CanvasTool>);
@@ -185,6 +186,45 @@ pub unsafe extern "C" fn jas_wheel_event(e: *mut JasEngine, x: f64, y: f64, dx: 
     JasStatus::Ok
 }
 
+/// Milliseconds since the first look at what moves by itself.
+fn ticking() -> f64 {
+    thread_local!(static START: std::time::Instant = std::time::Instant::now());
+    START.with(|s| s.elapsed().as_secs_f64() * 1000.0)
+}
+
+impl JasEngine {
+    fn step_moves(&self, clock: fn() -> f64, may_glide: bool) -> i32 {
+        text_edit::blink_by(Some(clock));
+        let now = clock();
+        let gliding = self.with_model_mut(|m| {
+            m.may_glide = may_glide;
+            if !may_glide { m.finish_glide(); }
+            m.step_glide(now)
+        });
+        if gliding { return 0; }
+        let slot = self.tool_slot();
+        let Some(text) = slot.as_ref().and_then(|(_, t)| t.edit_session()) else { return -1 };
+        let half = text_edit::BLINK_HALF_PERIOD_MS;
+        (half - (now - text.blink_epoch_ms).max(0.0) % half).ceil() as i32
+    }
+}
+
+/// **What moves by itself**: a step of the view that glides (EFFECTS.md, "A step
+/// glides"), unless `may_glide` is 0, as where the system asks for less motion,
+/// and the blinking caret. A shell calls this before each frame, and again when
+/// the answer says: 0, at once, for a view on its way; n, in n milliseconds,
+/// when the caret comes or goes; -1, not until something happened. Before the
+/// first call nothing glides and no caret blinks, so a shell whose pictures are
+/// compared leaves it out. The clock is the thread's: one thread draws, and has
+/// one engine that is looked at so. A NULL engine answers -1.
+///
+/// # Safety
+/// `e` must be NULL or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_step_moves(e: *mut JasEngine, may_glide: u8) -> i32 {
+    unsafe { e.as_ref() }.map_or(-1, |engine| engine.step_moves(ticking, may_glide != 0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,6 +363,71 @@ mod tests {
         e.held("", false, 0);
         let seen = e.engine().tool_slot().as_ref().unwrap().1.move_to_repeat(true, false);
         assert_eq!(seen, Some((200.0, 140.0, true)), "the tool has seen the move without Shift");
+    }
+
+    thread_local!(static HANDS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) });
+    fn by_hand() -> f64 { HANDS.get() }
+    /// However a test ends, the next one on its thread finds no clock.
+    struct NoClock;
+    impl Drop for NoClock { fn drop(&mut self) { text_edit::blink_by(None); } }
+
+    #[test]
+    fn a_step_of_the_view_glides_when_the_shell_looks_again() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let look = |at: f64, glide: bool| { HANDS.set(at); e.engine().step_moves(by_hand, glide) };
+        let _clock = NoClock;
+        let (_, _, z) = e.view();
+        assert_eq!(look(1000.0, true), -1, "nothing moves");
+        let zoom_in = || { unsafe { jas_wheel_event(e.0, 300.0, 200.0, 0.0, -3.0, MOD_ALT) }; };
+        zoom_in();
+        assert_eq!(look(5000.0, true), 0);
+        assert_eq!(e.view().2, z, "the time starts with the first picture");
+        assert_eq!(look(5080.0, true), 0);
+        assert!(e.view().2 > z && e.view().2 < z * 1.2, "on its way: {:?}", e.view());
+        assert_eq!(look(5160.0, true), -1);
+        assert!((e.view().2 - z * 1.2).abs() < 1e-9);
+        // A press is on the view as it will be.
+        zoom_in();
+        look(6000.0, true);
+        e.pointer(KIND_PRESS, 10.0, 10.0, 0);
+        assert!((e.view().2 - z * 1.44).abs() < 1e-9, "{:?}", e.view());
+        e.pointer(KIND_RELEASE, 10.0, 10.0, 0);
+        // The system asks for less motion: a step under way is at its end, the next does not glide.
+        zoom_in();
+        look(7000.0, true);
+        assert_eq!(look(7010.0, false), -1);
+        assert!((e.view().2 - z * 1.728).abs() < 1e-9);
+        zoom_in();
+        assert!((e.view().2 - z * 2.0736).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_caret_blinks_when_the_shell_looks_again() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let _clock = NoClock;
+        let look = |at: f64| { HANDS.set(at); e.engine().step_moves(by_hand, true) };
+        let caret = || {
+            let slot = e.engine().tool_slot();
+            text_edit::cursor_visible(slot.as_ref().unwrap().1.edit_session().unwrap().blink_epoch_ms)
+        };
+        assert_eq!(look(10_000.0), -1);
+        e.press_key("t");
+        e.pointer(KIND_PRESS, 100.0, 100.0, 0);
+        e.pointer(KIND_RELEASE, 100.0, 100.0, 0);
+        assert_eq!(look(10_100.0), 430);
+        assert!(caret());
+        assert_eq!(look(10_531.0), 529);
+        assert!(!caret());
+        // A letter brings it back for the whole of its time.
+        e.press_key("x");
+        assert!(caret());
+        assert_eq!(look(10_531.0), 530);
+        look(11_062.0);
+        assert!(!caret());
+        assert_eq!(unsafe { jas_step_moves(std::ptr::null_mut(), 1) }, -1);
+        assert!((1..=530).contains(&unsafe { jas_step_moves(e.0, 1) }));
     }
 
     #[test]

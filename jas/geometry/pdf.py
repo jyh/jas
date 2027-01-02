@@ -137,7 +137,7 @@ def _expand_for_separations(doc: Document, base: list[_Page]) -> list[_Page]:
 
 def _scaling_pair(doc: Document) -> tuple[float, float]:
     sm = doc.print_preferences.scaling_mode
-    if sm in (ScalingMode.DO_NOT_SCALE, ScalingMode.FIT_TO_PAGE):
+    if sm != ScalingMode.CUSTOM:
         return (1.0, 1.0)
     s = doc.print_preferences.custom_scale / 100.0
     return (s, s)

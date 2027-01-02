@@ -235,6 +235,12 @@ pub fn set_recompute_cache_generation(generation: u64) {
     });
 }
 
+/// Forget everything: what is drawn next is no model's drawing, or is one again
+/// after such a one (the Print dialog's picture).
+pub fn clear_recompute_cache() {
+    RECOMPUTE_CACHE.with(|c| c.borrow_mut().entries.clear());
+}
+
 /// Observable cache state for a target's slot, for tests only:
 /// `Pure` (geometry cached), `HasRefs` (recorded uncacheable), or absent (no
 /// entry). Lets the focused Phase-4c tests assert WHAT was cached, beyond just

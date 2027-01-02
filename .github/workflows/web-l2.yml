@@ -9,6 +9,8 @@ on:
       - "jas_dioxus/**"
       - "workspace/**"
       - "scripts/web_l2_*"
+      - "scripts/three_apps_web.py"
+      - "test_fixtures/three_apps/**"
       - "scripts/mac_l2_plan.py"
       - "test_fixtures/input_scripts/**"
       - "test_fixtures/svg/**"

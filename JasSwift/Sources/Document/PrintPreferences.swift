@@ -43,6 +43,8 @@ public enum ScalingMode: String, Equatable, Hashable, CaseIterable {
     case doNotScale = "do_not_scale"
     case fitToPage = "fit_to_page"
     case custom
+    /// The page `customScale` as large, on several sheets.
+    case tile
 }
 
 /// Two cultural variants of printer's marks. ``roman`` ships the

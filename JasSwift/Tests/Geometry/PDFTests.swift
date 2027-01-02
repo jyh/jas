@@ -50,45 +50,85 @@ import PDFKit
     #expect(mediaBox.height == 400)
 }
 
-/// EXPORT.md, Scale and place: `fit_to_page` prints a page that is larger than
-/// the paper smaller, all of it alike. The cases are shared with Rust.
-@Test func fitToPageShrinksAPageToThePaper() throws {
+/// The drawing of a case of `test_fixtures/print/sheets.json`. Rust's twin is in
+/// `geometry/print_pages.rs`.
+private func drawing(_ c: [String: Any]) throws -> Document {
+    func number(_ v: Any) -> Double { (v as! NSNumber).doubleValue }
+    let boards = (c["artboards"] as! [[Any]]).enumerated().map { i, b in
+        Artboard(id: "a\(i)", name: "A\(i)", x: number(b[0]), y: number(b[1]), width: number(b[2]), height: number(b[3]))
+    }
+    func rects(_ key: String, _ visibility: Visibility) -> [Element] {
+        (c[key] as? [[Any]] ?? []).map { r in
+            Element.rect(Rect(x: number(r[0]), y: number(r[1]), width: number(r[2]), height: number(r[3]), fill: Fill(color: .black)))
+                .withVisibility(visibility)
+        }
+    }
+    var p = PrintPreferences()
+    for (key, value) in try #require(c["prefs"] as? [String: Any]) {
+        let val: Value = (value as? String).map { .string($0) }
+            ?? (CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() ? .bool(value as! Bool) : .number(number(value)))
+        let field = String(key.dropFirst(4))
+        switch key.prefix(4) {
+        case "mab_": p = try #require(applyMarksAndBleedField(p, field: field, val: val), "\(key)")
+        case "out_" where field.hasPrefix("ink"):
+            p = try #require(applyOutputInkField(p, index: Int(field.dropFirst(3).prefix(1))!, field: String(field.dropFirst(5)), val: val), "\(key)")
+        case "out_": p = try #require(applyOutputField(p, field: field, val: val), "\(key)")
+        default: p = try #require(applyPrintPrefField(p, field: key, val: val), "\(key)")
+        }
+    }
+    let layer = Layer(children: rects("rects", .preview) + [.group(Group(children: rects("hidden", .invisible)))])
+    return Document(layers: [layer], artboards: boards, printPreferences: p)
+}
+
+/// EXPORT.md, The pages. The cases are shared with Rust: the sheets as they are
+/// worked out, and the PDF's own pages.
+@Test func aJobPrintsOnTheseSheets() throws {
     let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("test_fixtures").appendingPathComponent("print/fit_to_page.json"))) as? [String: Any])
+        .appendingPathComponent("test_fixtures").appendingPathComponent("print/sheets.json"))) as? [String: Any])
     let cases = try #require(root["cases"] as? [[String: Any]])
-    #expect(cases.count >= 12)
+    #expect(cases.count >= 50)
+    func near(_ a: Double, _ b: Any) -> Bool { abs(a - (b as! NSNumber).doubleValue) < 1e-6 }
     for c in cases {
         let name = c["name"] as! String
-        let board = c["artboard"] as! [Double], want = c["page"] as! [Double]
-        let custom = c["custom"] as? [Double] ?? [612, 792]
-        let p = PrintPreferences(
-            mediaSize: MediaSize(rawValue: c["media_size"] as! String)!, mediaWidth: custom[0], mediaHeight: custom[1],
-            orientation: Orientation(rawValue: c["orientation"] as? String ?? "portrait")!,
-            autoRotate: c["auto_rotate"] as? Bool ?? true,
-            scalingMode: ScalingMode(rawValue: c["scaling_mode"] as? String ?? "fit_to_page")!,
-            marksAndBleed: MarksAndBleed(trimMarks: c["trim_marks"] as? Bool ?? false, markOffset: 6))
-        // The middle ninth of the artboard is black.
-        let ninth = Rect(x: 50 + board[0] / 3, y: 60 + board[1] / 3, width: board[0] / 3, height: board[1] / 3,
-                         fill: Fill(color: .black))
-        let doc = Document(layers: [Layer(children: [.rect(ninth)])],
-                           artboards: [Artboard(id: "a", name: "A1", x: 50, y: 60, width: board[0], height: board[1])],
-                           printPreferences: p)
-        let page = try #require(PDFDocument(data: documentToPdf(doc))?.page(at: 0))
-        let box = page.bounds(for: .mediaBox)
-        #expect(abs(box.width - want[0]) < 1e-3 && abs(box.height - want[1]) < 1e-3, "\(name): \(box)")
-        // It is seen in the middle of the page, and as large as it should be.
-        let f = c["scale"] as? Double ?? 1
-        let (w, h) = (Int(want[0]), Int(want[1]))
-        let cg = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        page.draw(with: .mediaBox, to: cg)
-        let px = cg.data!.assumingMemoryBound(to: UInt8.self)
-        func inked(_ x: Double, _ y: Double) -> Bool { px[(Int(y) * w + Int(x)) * 4 + 3] > 127 }
-        let (mx, my, dx, dy) = (want[0] / 2, want[1] / 2, board[0] * f / 6, board[1] * f / 6)
-        #expect(inked(mx, my) && inked(mx - dx + 3, my) && inked(mx, my + dy - 3), "\(name): the middle")
-        #expect(!inked(mx - dx - 3, my) && !inked(mx, my + dy + 3), "\(name): beside it")
+        let doc = try drawing(c)
+        let pages = printPages(doc), sheets = printSheets(doc, pages)
+        let want = c["sheets"] as! [[String: Any]]
+        #expect(sheets.count == want.count, "\(name): \(sheets)")
+        guard sheets.count == want.count else { continue }
+        for (i, (sheet, want)) in zip(sheets, want).enumerated() {
+            let page = pages[sheet.page]
+            let board = page.board == nil ? 0 : doc.artboards.firstIndex { $0.x == page.srcX }! + 1
+            let size = want["size"] as! [Any], at = want["at"] as! [Any]
+            #expect(board == want["artboard"] as! Int, "\(name), sheet \(i): its artboard")
+            #expect(page.separationLabel == want["ink"] as? String, "\(name), sheet \(i): its ink")
+            #expect(near(sheet.w, size[0]) && near(sheet.h, size[1]) && near(sheet.scale, want["scale"]!)
+                && near(sheet.x, at[0]) && near(sheet.y, at[1]), "\(name), sheet \(i): \(sheet), not \(want)")
+        }
+        let pdf = try #require(PDFDocument(data: documentToPdf(doc)))
+        #expect(pdf.pageCount == sheets.count, "\(name)")
+        for (i, sheet) in sheets.enumerated() {
+            let box = try #require(pdf.page(at: i)).bounds(for: .mediaBox)
+            #expect(abs(box.width - sheet.w) < 1e-3 && abs(box.height - sheet.h) < 1e-3, "\(name): \(box)")
+        }
     }
+}
+
+/// A poster's second sheet shows what lies there, twice as large and where it
+/// belongs.
+@Test func aSheetOfAPosterShowsItsPart() throws {
+    let black = Element.rect(Rect(x: 60, y: 10, width: 20, height: 20, fill: Fill(color: .black)))
+    let p = PrintPreferences(mediaSize: .custom, mediaWidth: 100, mediaHeight: 100, scalingMode: .tile, customScale: 200)
+    let doc = Document(layers: [Layer(children: [black])], artboards: [Artboard(id: "a", name: "A", x: 0, y: 0, width: 100, height: 50)],
+                       printPreferences: p)
+    let page = try #require(PDFDocument(data: documentToPdf(doc))?.page(at: 1))
+    let cg = CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 400,
+                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    page.draw(with: .mediaBox, to: cg)
+    let px = cg.data!.assumingMemoryBound(to: UInt8.self)
+    func inked(_ x: Int, _ y: Int) -> Bool { px[(y * 100 + x) * 4 + 3] > 127 }
+    #expect(inked(22, 22) && inked(58, 58))
+    #expect(!inked(18, 22) && !inked(22, 18) && !inked(62, 58) && !inked(58, 62))
 }
 
 @Test func pdfEmptyDocPicksFallbackPageSize() {

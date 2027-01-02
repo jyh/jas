@@ -373,6 +373,21 @@ internal sealed class EdgeRectsCmd : Cmd
     internal int Seq;
 }
 
+/// <summary>
+/// The panes (`jas_panes`): the room in DIPs, and what a hand does there, if
+/// anything (<see cref="PanesWire.Ask"/>). The answer comes as <see cref="Canvas.PanesLaid"/>.
+/// </summary>
+internal sealed class PanesCmd : Cmd
+{
+    internal double W;
+    internal double H;
+    internal string? Hand;
+    internal string? Pane;
+    internal int? At;
+    internal double X;
+    internal double Y;
+}
+
 internal sealed class PaneOpenCmd : Cmd
 {
     internal string Key = "";
@@ -393,6 +408,9 @@ internal sealed class PanelOpenCmd : Cmd
     internal string Via = "app";
 }
 
+/// <summary>The open drawings are to be stored (<see cref="Canvas.KeepFolder"/>).</summary>
+internal sealed class KeepCmd : Cmd { }
+
 /// <summary>
 /// A person chose a menu item the shell does not run itself. The shell reports
 /// WHICH item; the engine runs its action (`jas_dispatch_action`, BL1).
@@ -401,9 +419,13 @@ internal sealed class MenuActionCmd : Cmd
 {
     internal string ItemId = "";
     internal string Action = "";
+    /// <summary>The chosen row of the submenu <see cref="ItemId"/>, where the engine gives the rows.</summary>
+    internal int? Row;
     /// <summary>A resend after `NeedsClipboard`: the request carries <see cref="Clipboard"/>.</summary>
     internal bool ClipboardCarried;
     internal string? Clipboard;
+    /// <summary>The whole request, of an act that is no menu line: the colour picked on the screen.</summary>
+    internal string? Whole;
 }
 
 /// <summary>
@@ -580,7 +602,7 @@ internal sealed record PanelSnapshot(string PanelId, string PlanJson, long Seq, 
 /// the receipt (`state-age`): the UI thread records the `Seq` it drew and the
 /// next row says how far behind it was.
 /// </summary>
-internal sealed record MenuSnapshot(string StructureJson, string StateJson, long Seq);
+internal sealed record MenuSnapshot(string StructureJson, string StateJson, string RowsJson, long Seq);
 
 /// <summary>
 /// ⭐ THE RETAINED CANVAS. One object, one render thread, one engine.
@@ -1524,6 +1546,13 @@ internal sealed unsafe class Canvas : IDisposable
     /// plan row whose rows to pop up there.</summary>
     internal Action<DialogOpener, PanelMenuRow>? PanelMenuPopup { get; set; }
 
+    /// <summary>Pick from Screen was chosen. Raised on the UI thread.</summary>
+    internal Action? ScreenColorWanted { get; set; }
+
+    /// <summary>The colour picked on the screen, chosen as one of the Color panel is.</summary>
+    internal void ChooseColor(string hex) =>
+        MenuAction(new MenuActionCmd { Action = "set_active_color", Whole = ScreenPickWire.Chosen(hex) });
+
     /// <summary>jas §637: a PDF the engine named is ready to save (its suggested name, its bytes). Raised on the UI thread.</summary>
     internal Action<string, byte[]>? ExportPdfReady { get; set; }
 
@@ -1750,6 +1779,9 @@ internal sealed unsafe class Canvas : IDisposable
         _report($"{(close == "closed" ? "" : "RUSTFAIL ")}TAB REMOVED {head} index={index} close={close} {Tids()}");
         _frontMoved = true;
     }
+
+    /// <summary>A sentence for the person: what Windows refused to do with a file. Raised on the UI thread.</summary>
+    internal Action<string>? Told { get; set; }
 
     /// <summary>Another document may be in front than the one last drawn. Render thread only.</summary>
     private bool _frontMoved;
@@ -1992,7 +2024,8 @@ internal sealed unsafe class Canvas : IDisposable
 
                 if (!got)
                 {
-                    FlushArmedTimeouts();
+                    if (_stallArmed || _handDeadlineMs >= 0) { FlushArmedTimeouts(); }
+                    else if (StepMoves() && _swapChain is not null) { RepaintOnce(MovesCause, 0); }
                     continue;
                 }
 
@@ -2029,8 +2062,10 @@ internal sealed unsafe class Canvas : IDisposable
             // ONE free, at the end of the thread that made it (BL2). A process
             // exiting would release the memory anyway; the point is that the
             // COUNT is right, because O1 reads `engines-freed` from the core.
+            _keepClock?.Dispose();
             if (_engine != IntPtr.Zero)
             {
+                if (_kept) { JasCore.jas_keep_documents(_engine); }
                 JasCore.jas_engine_free(_engine);
                 _engine = IntPtr.Zero;
             }
@@ -2071,6 +2106,10 @@ internal sealed unsafe class Canvas : IDisposable
 
                 case QuitRequestCmd q:
                     ApplyQuitRequest(q);
+                    break;
+
+                case KeepCmd _:
+                    if (_engine != IntPtr.Zero) { JasCore.jas_keep_documents(_engine); }
                     break;
 
                 case AttachCmd a:
@@ -2255,6 +2294,16 @@ internal sealed unsafe class Canvas : IDisposable
 
                 case LayoutOpCmd lo:
                     ApplyLayoutOp(lo);
+                    // The Window menu's check marks say which panels are on the screen.
+                    if (ForPerson) { ApplyMenuRefresh("layout"); }
+                    break;
+
+                case PanesCmd pane:
+                    // Of moves that follow each other only the last one counts.
+                    if (pane.Hand == "move" && i + 1 < batch.Count && batch[i + 1] is PanesCmd { Hand: "move" }) { break; }
+                    // A minimised window has no room, and its panes stay as they were.
+                    if (pane.W > 0 && pane.H > 0) { _roomAsked = (pane.W, pane.H); }
+                    LayPanes(pane, always: true);
                     break;
 
                 case EdgeRectsCmd er:
@@ -2385,7 +2434,16 @@ internal sealed unsafe class Canvas : IDisposable
             ApplyPanesRefresh(cause);
         }
 
+        // Any act can have moved the panes (a menu line, a shortcut, the dock's own).
+        if (_roomAsked is { } room && batch.Any(c => c is not (PointerCmd or ResizeCmd or RepaintCmd or WheelCmd or PanesCmd)))
+        {
+            LayPanes(new PanesCmd { W = room.W, H = room.H }, always: false);
+        }
+
         RefreshCursor();
+        // A step or a blink that fell due among these commands needs its frame too,
+        // the last one of a glide above all.
+        if (StepMoves() && !dirty) { dirty = true; cause = MovesCause; }
 
         if (dirty && _swapChain is not null)
         {
@@ -2433,7 +2491,33 @@ internal sealed unsafe class Canvas : IDisposable
             if (left > int.MaxValue) { return int.MaxValue; }
             return (int)left;
         }
-        return -1;
+        if (_moveDueMs < 0) { return -1; }
+        var wait = _moveDueMs - Environment.TickCount64;
+        return wait < 0 ? 0 : (int)wait;
+    }
+
+    private const string MovesCause = "moves";
+
+    /// <summary>When something that moves by itself is drawn next; -1 when nothing does.</summary>
+    private long _moveDueMs = -1;
+    private bool _gliding;
+    private readonly Windows.UI.ViewManagement.UISettings _system = new();
+
+    /// <summary>
+    /// One look at what moves by itself (`jas_step_moves`), before each frame of a
+    /// window that a person uses. Windows' "Animation effects" off: nothing glides.
+    /// </summary>
+    /// <returns>Whether it moved, so that the picture is another.</returns>
+    private bool StepMoves()
+    {
+        if (!ForPerson || _engine == IntPtr.Zero) { return false; }
+        var moved = _gliding || (_moveDueMs >= 0 && Environment.TickCount64 >= _moveDueMs);
+        var next = JasCore.jas_step_moves(_engine, _system.AnimationsEnabled ? (byte)1 : (byte)0);
+        _moveDueMs = next < 0 ? -1 : Environment.TickCount64 + next;
+        // The panels hear of the view when it has come to rest.
+        if (_gliding && next != 0) { ApplyPanelRefresh(MovesCause); ApplyPanesRefresh(MovesCause); }
+        _gliding = next == 0;
+        return moved || _gliding;
     }
 
     /// <summary>
@@ -2676,6 +2760,11 @@ internal sealed unsafe class Canvas : IDisposable
             return;
         }
         JasCore.jas_set_dpi_scale(_engine, _scaleX);
+        var picker = System.Text.Encoding.UTF8.GetBytes("picks_screen_color");
+        var lent = JasCore.jas_host_lends(_engine, picker, (nuint)picker.Length, 1);
+        if (lent != JasCore.StatusOk) { _report($"RUSTFAIL jas_host_lends returned {lent} {Tids()}"); }
+        KeepIn(KeepFolder());
+        DirtyFromModel();   // a drawing of the last session may come back unsaved
         // jas row 149: the libraries this shell saved (under `LibraryRoot`, where
         // `ApplyLibraryWrites` puts them) join the bundle's before the first plan,
         // as the Mac's do at launch. One row says what the engine took.
@@ -3215,7 +3304,8 @@ internal sealed unsafe class Canvas : IDisposable
                 + $"loads(shell)={_loadsShell} {Tids()}";
         if (failure is not null) { row += $" failure={failure}"; }
         LastStatus = row;
-        _report(failure is null ? $"RUSTOK {row}" : $"RUSTFAIL {row}");
+        // A frame nobody asked for (a caret's blink) has no receipt of its own.
+        if (failure is not null || cause != MovesCause) { _report(failure is null ? $"RUSTOK {row}" : $"RUSTFAIL {row}"); }
 
         if (_hashLabel is not null)
         {
@@ -4465,7 +4555,8 @@ internal sealed unsafe class Canvas : IDisposable
         }
 
         _menuRebuilds++;
-        Menu = new MenuSnapshot(_menuStructure, menuState, _menuRebuilds);
+        var rows = JasCore.TakeString(JasCore.jas_menu_rows(_engine));
+        Menu = new MenuSnapshot(_menuStructure, menuState, rows, _menuRebuilds);
         // ⭐ THE PRODUCER'S HALF OF P4.2. The UI thread's `delivered=` is
         // compared with these rows, and they are the ONLY evidence that a
         // publication happened: a LAST notification that never arrives leaves
@@ -4478,13 +4569,12 @@ internal sealed unsafe class Canvas : IDisposable
     }
 
     /// <summary>
-    /// The SHELL's half of the menu ctx (§4.1): whether a layout is saved. The
-    /// documents, their files and the tabs are the engine's, which puts them in
-    /// itself: a shell that could claim `can_undo` would be holding document
-    /// state, which is BL1.
+    /// The SHELL's half of the menu ctx (§4.1): nothing any more. The documents,
+    /// the tabs, the panels on the screen and the saved workspaces are the
+    /// engine's, which puts them in itself: a shell that could claim `can_undo`
+    /// would be holding document state, which is BL1.
     /// </summary>
-    private static byte[] ShellMenuCtx() =>
-        System.Text.Encoding.UTF8.GetBytes("{\"workspace\":{\"has_saved_layout\":false}}");
+    private static byte[] ShellMenuCtx() => System.Text.Encoding.UTF8.GetBytes("{}");
 
     /// <summary>
     /// Serialize the document and write it. P3's receipt.
@@ -4512,6 +4602,7 @@ internal sealed unsafe class Canvas : IDisposable
         catch (Exception ex)
         {
             _report($"RUSTFAIL SAVE path={path} threw {ex.GetType().Name}: {ex.Message} {Tids()}");
+            PostToUi(() => Told?.Invoke($"{System.IO.Path.GetFileName(path)} could not be saved. {ex.Message}"));
             return;
         }
         if (!TellFile(path, "save")) { return; }
@@ -4550,6 +4641,7 @@ internal sealed unsafe class Canvas : IDisposable
         catch (Exception ex)
         {
             _report($"RUSTFAIL OPEN path={path} unreadable: {ex.GetType().Name} {Tids()}");
+            PostToUi(() => Told?.Invoke($"{System.IO.Path.GetFileName(path)} could not be opened. {ex.Message}"));
             return false;
         }
 
@@ -4562,9 +4654,11 @@ internal sealed unsafe class Canvas : IDisposable
             var detail = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
             _report($"RUSTFAIL OPEN REFUSED path={path} "
                   + $"detail={(detail.Length == 0 ? LastStatus : detail)} {Tids()}");
+            ApplyDialogRefresh("open");   // the engine says which file is no drawing
             return false;
         }
 
+        ApplyDialogRefresh("open");   // what the engine could not keep of it
         var elements = ElementCount();
         if (atStart) { TellFile(path, "open"); }
         DirtyFromModel();
@@ -4742,7 +4836,20 @@ internal sealed unsafe class Canvas : IDisposable
         // the cover follows the engine's answer after each.
         if (DocumentWire.OpenOf(JasCore.jas_document_is_open(_engine)) is bool open) { SetDocumentOpen(open); }
         if (TitleVerdict.DirtyFromModel(JasCore.jas_document_modified(_engine)) is { } dirty) { SetDirty(dirty); }
+        if (ForPerson) { ShowName(_documentOpen ? JasCore.TakeString(JasCore.jas_document_name(_engine)) : ""); }
     }
+
+    private string _shownName = "";
+
+    private void ShowName(string name)
+    {
+        if (name == _shownName) { return; }
+        _shownName = name;
+        PostToUi(() => DocumentNamed?.Invoke(name));
+    }
+
+    /// <summary>Another name stands in the title, empty for no document. Raised on the UI thread.</summary>
+    internal Action<string>? DocumentNamed { get; set; }
 
     private void SetDirty(bool dirty)
     {
@@ -5449,8 +5556,10 @@ internal sealed unsafe class Canvas : IDisposable
         // FP-3: the ENGINE holds the dock layout (`jas_layout_load`, seeded from
         // the same `default_layouts.yaml` dock `jas_dock_layout` answers), so a
         // chevron or a tab changes it there and the shell draws what it answers.
+        // What was kept is the arrangement to start with: not the spec's again.
         var name = System.Text.Encoding.UTF8.GetBytes(open.Name);
-        var layout = JasCore.TakeString(JasCore.jas_layout_load(_engine, name, (nuint)name.Length));
+        var layout = JasCore.TakeString(_kept ? JasCore.jas_layout_state(_engine)
+            : JasCore.jas_layout_load(_engine, name, (nuint)name.Length));
         if (layout.Length == 0)
         {
             var ch = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
@@ -5462,6 +5571,48 @@ internal sealed unsafe class Canvas : IDisposable
         _dockAvailW = open.AvailW;
         _rightDockAvailW = open.AvailW;
         PublishLayout(layout, "open");
+    }
+
+    /// <summary>The engine keeps things in a folder (<see cref="KeepFolder"/>).</summary>
+    private bool _kept;
+    private System.Threading.Timer? _keepClock;
+
+    /// <summary>
+    /// Where the app keeps its arrangement and its open drawings: `SB_KEEP` when
+    /// set, else the person's own application data in an installed app that was
+    /// started by hand. Null, and nothing is kept, in a build tree and in a run
+    /// that an `SB_` variable drives: such a run must find what the last one found.
+    /// </summary>
+    internal static string? KeepFolder()
+    {
+        var named = Environment.GetEnvironmentVariable("SB_KEEP");
+        if (!string.IsNullOrWhiteSpace(named)) { return named; }
+        return ForPerson ? System.IO.Path.Combine(LibraryRoot, "kept") : null;
+    }
+
+    /// <summary>
+    /// A person uses this window: an installed app, and no `SB_` variable but
+    /// `SB_KEEP`, which only says where. Then the title is the document's and the
+    /// line of receipts at the foot is not shown; the harness reads both.
+    /// </summary>
+    internal static bool ForPerson { get; } = JasCore.IsInstalled
+        && !Environment.GetEnvironmentVariables().Keys.Cast<string>()
+            .Any(k => k.StartsWith("SB_", StringComparison.OrdinalIgnoreCase)
+                   && !k.Equals("SB_KEEP", StringComparison.OrdinalIgnoreCase));
+
+    private void KeepIn(string? folder)
+    {
+        if (folder is null) { return; }
+        var dir = System.Text.Encoding.UTF8.GetBytes(folder);
+        _kept = JasCore.jas_keep_in(_engine, dir, (nuint)dir.Length) == 1;
+        _report($"{(_kept ? "" : "RUSTFAIL ")}KEEP IN kept={(_kept ? "true" : "false")} {Tids()}");
+        if (!_kept) { return; }
+        // Every 30 seconds, as the web page does (APP.md): a crash costs no more.
+        var every = TimeSpan.FromSeconds(30);
+        _keepClock = new System.Threading.Timer(_ =>
+        {
+            try { _queue.Add(new KeepCmd()); } catch (InvalidOperationException) { }
+        }, null, every, every);
     }
 
     private string _dockName = "";
@@ -5711,6 +5862,27 @@ internal sealed unsafe class Canvas : IDisposable
         PostToUi(() => EdgeRectsChanged?.Invoke(cmd, answer));
     }
 
+    /// <summary>Queue the panes' room, or what a hand does to them.</summary>
+    internal void LayPanes(PanesCmd cmd) => _queue.Add(cmd);
+
+    /// <summary>The panes' room and the engine's answer for it, on the UI thread.</summary>
+    internal Action<double, double, string>? PanesLaid { get; set; }
+
+    /// <summary>The room last asked for; null while the window is three columns.</summary>
+    private (double W, double H)? _roomAsked;
+    private string _panesLast = "";
+
+    /// <summary>Ask the engine for the panes, and hand the answer on: always, or when it is another than the last.</summary>
+    private void LayPanes(PanesCmd cmd, bool always)
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var req = System.Text.Encoding.UTF8.GetBytes(PanesWire.Ask(cmd.W, cmd.H, cmd.Hand, cmd.Pane, cmd.At, cmd.X, cmd.Y));
+        var answer = JasCore.TakeString(JasCore.jas_panes(_engine, req, (nuint)req.Length));
+        if (answer.Length == 0 || (!always && answer == _panesLast)) { return; }
+        _panesLast = answer;
+        PostToUi(() => PanesLaid?.Invoke(cmd.W, cmd.H, answer));
+    }
+
     /// <summary>Raised on the UI thread with a verb's group key, via and the
     /// layout the engine answered (`jas_layout_state`'s JSON).</summary>
     internal Action<string, string, string>? LayoutChanged { get; set; }
@@ -5853,6 +6025,7 @@ internal sealed unsafe class Canvas : IDisposable
             ApplySaveThen(reply, runHead);
             ApplyLibraryWrites(reply, runHead);
             ApplyMenuPopup(reply, runHead, null);
+            if (ActWire.PickScreenColor(reply)) { PostToUi(() => ScreenColorWanted?.Invoke()); }
         }
         catch (Exception ex)
         {
@@ -5881,8 +6054,8 @@ internal sealed unsafe class Canvas : IDisposable
     {
         _menuDeferred = false;
         if (_engine == IntPtr.Zero) { return false; }
-        var head = $"item={cmd.ItemId} action={cmd.Action}";
-        var request = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["menu_item"] = cmd.ItemId });
+        var head = $"item={cmd.ItemId} action={cmd.Action}{(cmd.Row is { } n ? $" row={n}" : "")}";
+        var request = cmd.Whole ?? MenuWire.Request(cmd.ItemId, cmd.Row);
         if (cmd.ClipboardCarried) { request = ActWire.WithClipboard(request, cmd.Clipboard); }
         var json = System.Text.Encoding.UTF8.GetBytes(request);
         var reply = JasCore.TakeString(JasCore.jas_dispatch_action(_engine, json, (nuint)json.Length));

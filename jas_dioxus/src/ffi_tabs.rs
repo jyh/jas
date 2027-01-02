@@ -109,7 +109,7 @@ fn same_file(a: &str, b: &str) -> bool {
 pub(crate) fn names_a_file(path: &str) -> bool { !name_of(path).is_empty() }
 
 /// The file's name, which the tab shows.
-fn name_of(path: &str) -> &str { path.rsplit(['/', '\\']).next().unwrap_or(path) }
+pub(crate) fn name_of(path: &str) -> &str { path.rsplit(['/', '\\']).next().unwrap_or(path) }
 
 impl JasEngine {
     pub(crate) fn document_is_open(&self) -> bool { !self.tabs.borrow().behind.is_empty() }
@@ -130,6 +130,18 @@ impl JasEngine {
             }).collect(),
             front: if tabs.behind.is_empty() { -1 } else { tabs.front as i64 },
         }
+    }
+
+    /// Every open document as a session stores it, and which is in front.
+    pub(crate) fn with_open_tabs(&self, f: impl FnOnce(&[crate::workspace::session::OpenTab], usize)) {
+        let (front, tabs) = (self.model.borrow(), self.tabs.borrow());
+        let open: Vec<_> = tabs.behind.iter().map(|d| {
+            let (m, path) = d.as_ref().map_or((&*front, &tabs.path), |p| (&p.model, &p.path));
+            crate::workspace::session::OpenTab {
+                filename: &m.filename, document: m.document(), modified: m.is_modified(), path: path.as_deref(),
+            }
+        }).collect();
+        f(&open, tabs.front);
     }
 
     /// The file the document in front was opened from or last saved to.
@@ -186,6 +198,14 @@ impl JasEngine {
         }
         self.with_model_mut(|m| m.center_view_on_current_artboard(&[]));
         self.settle();
+    }
+
+    /// Drop the empty document an engine starts with, for those of the last
+    /// session: no tab is left, and the next [`Self::add_tab`] is the first. Nobody
+    /// saw its name, so the next new document has it.
+    pub(crate) fn forget_the_first_document(&self) {
+        *self.tabs.borrow_mut() = Tabs::default();
+        self.with_model(|m| crate::document::model::take_back_untitled(&m.filename));
     }
 
     /// Bring the document at `index` to the front. `false` when it is there
@@ -574,6 +594,29 @@ mod tests {
         assert!(why().contains("NotADrawing") && why().contains("/art/a.svg"), "{}", why());
         assert_eq!(e.open(RED, "/art/a.svg"), 1);
         assert_eq!(why(), "", "the reason is gone with the next file that opens");
+    }
+
+    /// What jas could not keep of a file is said once over its tab, and a file
+    /// that is no drawing is named (APP.md, "Open").
+    #[test]
+    fn a_file_says_what_was_left_out_of_it() {
+        let _c = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        let said = || take(unsafe { jas_dialog_plan(e.0, 1600, 900) });
+        const NONE: &str = r#"{"open":false}"#;
+        const PICTURE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg"><image href="a.png" width="9" height="9"/><rect width="9" height="9"/></svg>"##;
+        assert_eq!((e.open(RED, "/art/red.svg"), said().as_str()), (1, NONE));
+        assert_eq!(e.open(PICTURE, "/art/picture.svg"), 1);
+        assert!(said().contains("Some Parts Were Left Out") && said().contains("images"), "{}", said());
+        assert_eq!(unsafe { jas_dialog_dismiss(e.0) }, 1);
+        assert_eq!((e.open(PICTURE, "/art/picture.svg"), said().as_str()), (2, NONE), "it is open already");
+        assert_eq!(e.open("no drawing", "/art/a tree.svg"), 0);
+        assert!(said().contains("a tree.svg"), "{}", said());
+        // A file that is no text at all, a photograph, is refused as well.
+        unsafe { jas_dialog_dismiss(e.0) };
+        let (photo, path) = (b"\xff\xd8\xff\xe0", "/art/photo.svg");
+        assert_eq!(unsafe { jas_document_open(e.0, photo.as_ptr(), photo.len(), path.as_ptr(), path.len()) }, 0);
+        assert!(said().contains("photo.svg"), "{}", said());
     }
 
     /// Ctrl+W is the chord that closes, and no other with a W is.

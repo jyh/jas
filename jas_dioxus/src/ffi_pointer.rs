@@ -386,10 +386,15 @@ unsafe fn jas_pointer_event_inner(
     // Align intercept, so a pick is never read as a key-object designation.
     if kind == KIND_PRESS {
         engine.lent_key_is_used();
+        // A press is on the view as it will be.
+        engine.with_model_mut(|m| m.finish_glide());
         let picked = engine.with_store_mut(|store| {
             engine.with_model_mut(|m| crate::interpreter::gradient_host::pick_stop_colour(m, store, dx, dy))
         });
         if picked {
+            return JasStatus::Ok;
+        }
+        if crate::ffi_screen::press_picks_drawn_color(engine, dx, dy, shift, alt) {
             return JasStatus::Ok;
         }
     }
@@ -625,34 +630,24 @@ pub unsafe extern "C" fn jas_selection_len(e: *mut JasEngine) -> usize {
 /// THE PASTEBOARD: the colour a native frame clears to, under everything,
 /// in screen space -- the web canvas's layer 1 (`app_state.rs`), which fills
 /// the viewport with the theme's `pane_bg` before the view transform, so a
-/// white page shows against it. The active appearance's colour wins over the
-/// base's. `None` when the workspace states none (the caller keeps its clear).
-pub(crate) fn pasteboard_color() -> Option<crate::geometry::element::Color> {
-    crate::interpreter::workspace::Workspace::load().and_then(|ws| pasteboard_color_of(ws.theme()))
+/// white page shows against it. The colour of the `appearance` in use wins over
+/// the base's (`None`: the theme's own). `None` when the workspace states none
+/// (the caller keeps its clear).
+pub(crate) fn pasteboard_color(appearance: Option<&str>) -> Option<crate::geometry::element::Color> {
+    crate::interpreter::workspace::Workspace::load().and_then(|ws| pasteboard_color_of(ws.theme(), appearance))
 }
 
 /// [`pasteboard_color`] of a theme value (`workspace.json`'s `theme`).
-pub(crate) fn pasteboard_color_of(theme: &serde_json::Value) -> Option<crate::geometry::element::Color> {
-    crate::interpreter::workspace::resolved_theme_colors(theme, None)
+pub(crate) fn pasteboard_color_of(theme: &serde_json::Value, appearance: Option<&str>) -> Option<crate::geometry::element::Color> {
+    crate::interpreter::workspace::resolved_theme_colors(theme, appearance)
         .get("pane_bg")
         .and_then(serde_json::Value::as_str)
         .and_then(crate::geometry::element::Color::from_hex)
 }
-
-pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter) {
-    // THE VIEW, as the web canvas applies it (`app_state.rs`:
-    // `translate(view_offset) . scale(zoom)` around `render::render`): the
-    // document and the selection draw under it, and the tool's overlay after
-    // the pop, because a tool's state is in viewport pixels already. Every tool
-    // converts the pointer through this same view, so without it a pan moved
-    // the hit mapping and not the picture (the 10-20 feel sitting, finding 1).
-    // The identity view pushes nothing, so a frame at it is byte-identical to
-    // what it was.
-    let (z, ox, oy) = engine.with_model(|m| (m.zoom_level, m.view_offset_x, m.view_offset_y));
-    let viewed = (z, ox, oy) != (1.0, 0.0, 0.0) && z > 0.0;
-    if viewed {
-        p.push_state(crate::painter::Transform { a: z, b: 0.0, c: 0.0, d: z, e: ox, f: oy });
-    }
+/// The drawing: the artboards and the elements, without the handles and the
+/// tool's marks. `borders`: the line around each artboard too, which the
+/// Eyedropper does not see ([`crate::ffi_screen`]).
+pub(crate) fn emit_drawing(engine: &JasEngine, p: &mut dyn crate::painter::Painter, borders: bool) {
     // The artboards, the web canvas's layers 2 and 5 (`render::render`): each
     // fill under the document, each 1 px border above it so no element covers
     // the edge (the sitting, finding 11). The pasteboard behind them is the
@@ -678,6 +673,7 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
             engine.with_store_mut(|s| s.get_data_path("brush_libraries")));
         crate::document::paint::emit_document_with_index(
             p, doc, index, isolation.as_deref());
+        if !borders { return; }
         let border = crate::painter::StrokeStyle {
             width: 1.0,
             cap: crate::geometry::element::LineCap::Butt,
@@ -692,6 +688,23 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
             p.stroke_rect(artboard_rect(ab), &ink, &border, 1.0);
         }
     });
+}
+
+pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter) {
+    // THE VIEW, as the web canvas applies it (`app_state.rs`:
+    // `translate(view_offset) . scale(zoom)` around `render::render`): the
+    // document and the selection draw under it, and the tool's overlay after
+    // the pop, because a tool's state is in viewport pixels already. Every tool
+    // converts the pointer through this same view, so without it a pan moved
+    // the hit mapping and not the picture (the 10-20 feel sitting, finding 1).
+    // The identity view pushes nothing, so a frame at it is byte-identical to
+    // what it was.
+    let (z, ox, oy) = engine.with_model(|m| (m.zoom_level, m.view_offset_x, m.view_offset_y));
+    let viewed = (z, ox, oy) != (1.0, 0.0, 0.0) && z > 0.0;
+    if viewed {
+        p.push_state(crate::painter::Transform { a: z, b: 0.0, c: 0.0, d: z, e: ox, f: oy });
+    }
+    emit_drawing(engine, p, true);
     // The SELECTION HIGHLIGHT, between the document and the tool's overlay --
     // the web canvas's order. Drawn whether or not a tool is set (a selection
     // made from the menu shows too), and it draws nothing when nothing is
@@ -749,14 +762,14 @@ mod tests {
     fn the_pasteboard_is_the_active_appearances_pane_bg_over_the_base() {
         let base = serde_json::json!({"active": "dark", "base": {"colors": {"pane_bg": "#3c3c3c"}},
                                       "appearances": {"dark": {"label": "Dark"}}});
-        assert_eq!(pasteboard_color_of(&base), crate::geometry::element::Color::from_hex("#3c3c3c"),
+        assert_eq!(pasteboard_color_of(&base, None), crate::geometry::element::Color::from_hex("#3c3c3c"),
                    "an appearance with no colours reads the base");
         let light = serde_json::json!({"active": "light", "base": {"colors": {"pane_bg": "#3c3c3c"}},
                                        "appearances": {"light": {"colors": {"pane_bg": "#f0f0f0"}}}});
-        assert_eq!(pasteboard_color_of(&light), crate::geometry::element::Color::from_hex("#f0f0f0"),
+        assert_eq!(pasteboard_color_of(&light, None), crate::geometry::element::Color::from_hex("#f0f0f0"),
                    "the active appearance's own colour wins");
-        assert_eq!(pasteboard_color_of(&serde_json::json!({})), None, "no theme, no colour: the caller keeps its clear");
-        assert_eq!(pasteboard_color_of(&serde_json::json!({"base": {"colors": {"pane_bg": "nope"}}})), None,
+        assert_eq!(pasteboard_color_of(&serde_json::json!({}), None), None, "no theme, no colour: the caller keeps its clear");
+        assert_eq!(pasteboard_color_of(&serde_json::json!({"base": {"colors": {"pane_bg": "nope"}}}), None), None,
                    "a colour that does not parse is none, never black");
         // The shipped workspace has one, and it is what the theme file states
         // for its active appearance, read here by the same two keys.
@@ -765,7 +778,7 @@ mod tests {
         let active = t["active"].as_str().expect("an active appearance");
         let want = t["appearances"][active]["colors"]["pane_bg"].as_str()
             .or_else(|| t["base"]["colors"]["pane_bg"].as_str()).expect("a pane_bg");
-        assert_eq!(pasteboard_color(), crate::geometry::element::Color::from_hex(want));
+        assert_eq!(pasteboard_color(None), crate::geometry::element::Color::from_hex(want));
     }
     use crate::document::document::{Document, ElementSelection};
     use crate::geometry::element::{CommonProps, Element, LayerElem, PathCommand, RectElem};

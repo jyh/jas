@@ -142,7 +142,6 @@
       "doc.rotate.apply": "swift_platform_table",
       "doc.scale.apply": "swift_platform_table",
       "doc.set": "swift_platform_table",
-      "doc.set_advanced_field": "swift_platform_table",
       "doc.set_artboard_field": "swift_platform_table",
       "doc.set_artboard_options_field": "swift_platform_table",
       "doc.set_attr_on_selection": "swift_platform_table",
@@ -370,10 +369,6 @@
         "common.visibility": "target"
       }
     },
-    "doc.set_advanced_field": {
-      "field": "print_as_bitmap",
-      "value": "param.adv_print_as_bitmap"
-    },
     "doc.set_artboard_field": {
       "id": "param.artboard_id",
       "field": "name",
@@ -389,8 +384,8 @@
       "value": "param.library + \"/\" + param.brush_slug"
     },
     "doc.set_color_management_field": {
-      "field": "document_profile",
-      "value": "param.cm_document_profile"
+      "field": "rendering_intent",
+      "value": "param.cm_rendering_intent"
     },
     "doc.set_concept_param": {
       "name": "param.name",
@@ -418,8 +413,8 @@
       "value": "param.out_ink0_print"
     },
     "doc.set_print_preferences_field": {
-      "field": "preset_name",
-      "value": "param.preset_name"
+      "field": "reverse_order",
+      "value": "param.reverse_order"
     },
     "doc.shear.apply": {
       "angle": "param.angle",

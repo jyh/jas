@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2027-01-02 — The PDF heeds the print settings a drawing was saved with
+
+**The canvas is as it was; the PDF of an old drawing is different where the drawing holds one of these settings**, which the Print dialog had and the PDF ignored: a range of artboards, Skip Blank Artboards, Reverse Order, and a media size other than the plain one. With a media size the page of the PDF is now that paper, with the artboard in its middle; it used to be as large as the artboard. A drawing with plain settings gives the same PDF as before.
+
+**New in files:** `scaling-mode="tile"`, one page on several sheets. An older jas reads it as the plain value.
+
+**Also different, in the Mac app alone:** the printer's marks stand where the browser's do. The colour squares used to lie beyond the page.
+
+**Pinned by:** `test_fixtures/print/sheets.json` in both apps.
+
 ## 2026-12-31 — Script, kerning, tracking and the scales of a part of a text are drawn
 
 **Old drawings look different where a piece of a text has a tracking (`letter-spacing`) or a kerning in numbers (`jas:kerning-mode="0.05em"`) of its own**: its letters now stand that much apart, in the place of what the text says of it, and what follows on the line moves with them. Until now both were kept in the file and did nothing, and the letters had the spacing of the whole text. Drawings of other programs that space a `tspan` are drawn as those programs draw them.

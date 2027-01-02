@@ -523,12 +523,11 @@ struct JasBytes jas_menu_structure(void);
  *   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
  *   assert `can_undo` would be holding document state, which is **BL1**;
  * * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
- *   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
- *   menu's Toolbar / Panels run on that layout, so their checkmarks read it;
+ *   `panes.*`, `panels.*` and `workspace.*` from the arrangement it holds, and
+ *   **WINS** on them: the Window menu runs on it, so its check marks read it;
  * * the **engine** supplies `state.tab_count` and `active_document.has_filename`
  *   too, since it holds the open documents (`ffi_tabs`), and **WINS** on them;
- * * the **shell** supplies everything else (`workspace.has_saved_layout`,
- *   `panels.*`, and `panes.*` before a layout load).
+ * * the **shell** supplies those three before a layout load.
  *
  * A NULL or empty ctx is therefore **not** "empty scope": it is "the shell
  * supplies nothing", and every session predicate falls to the evaluator's own
@@ -1143,8 +1142,10 @@ uint8_t jas_document_close(struct JasEngine *e, uintptr_t index);
  * is opened (its pages, at least one artboard) and kept as what Revert returns
  * to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
  * file was open already, whose tab came forward with what was drawn in it
- * since; 0, and nothing changed, for a text that is no drawing, a path
- * that names no file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
+ * since; 0, and no tab, for a text that is no drawing, a path that names no
+ * file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`];
+ * 255 for a null engine. A dialog of the engine may then be open: what was left
+ * out of the drawing, or that the file is none. The path is the document's from here on
  * ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
  * another document's file.
  *
@@ -1527,6 +1528,94 @@ JasStatus jas_wheel_event(struct JasEngine *e,
                           double dx,
                           double dy,
                           uint32_t mods);
+
+/**
+ * **What moves by itself**: a step of the view that glides (EFFECTS.md, "A step
+ * glides"), unless `may_glide` is 0, as where the system asks for less motion,
+ * and the blinking caret. A shell calls this before each frame, and again when
+ * the answer says: 0, at once, for a view on its way; n, in n milliseconds,
+ * when the caret comes or goes; -1, not until something happened. Before the
+ * first call nothing glides and no caret blinks, so a shell whose pictures are
+ * compared leaves it out. The clock is the thread's: one thread draws, and has
+ * one engine that is looked at so. A NULL engine answers -1.
+ *
+ * # Safety
+ * `e` must be NULL or live.
+ */
+int32_t jas_step_moves(struct JasEngine *e, uint8_t may_glide);
+
+/**
+ * **What the system lends the app**: `name` is a key of `host` in
+ * `runtime_contexts.yaml`, `on` 1 when it is there. `picks_screen_color`: the
+ * shell can ask the person for a place on the screen. Then the Color panel's
+ * Pick from Screen can be chosen; its reply says `"pick_screen_color": true`,
+ * and the shell sends what was picked as the action `set_active_color`. An
+ * unknown name is `UnknownVerb`.
+ *
+ * # Safety
+ * `e` must be NULL or live; `name` NULL or valid for `len` bytes.
+ */
+JasStatus jas_host_lends(struct JasEngine *e, const uint8_t *name, uintptr_t len, uint8_t on);
+
+/**
+ * **The panes**, for a shell that draws them: `req` is `{"w", "h"}`, the room
+ * under the menu bar in DIPs (another than before, and the panes are fitted to
+ * it), and what a hand does there, if anything, at `x`, `y`: `hand` is `pane`
+ * (a press inside the `pane` `toolbar`, `canvas` or `dock`), `title`, `left` or
+ * `right` (a press on its title bar or on that edge), `divider` (a press on the
+ * handle numbered `at`), `move` or `release`. The answer: `panes`, each with its
+ * place (`x`, `y`, `w`, `h`), its `z` from the hindmost up, whether it is `shown`
+ * and `collapsed`; `maximized`; `edge_rects` as [`crate::ffi::jas_layout_edge_rects`]
+ * gives them, in the same room; `dividers`, the handles between joined panes,
+ * each with its number `at` and whether it goes `across`; `marks`, the lines at
+ * the edges that a dragged pane has found. The empty span for a NULL engine, for
+ * no arrangement, and for a room that is not above 0.
+ * **BL4**: the span is Rust-owned. Copy it, then release with [`crate::ffi::jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or live; `req` NULL or valid for `len` bytes.
+ */
+struct JasBytes jas_panes(struct JasEngine *e, const uint8_t *req, uintptr_t len);
+
+/**
+ * **Keep the arrangement, the preferences and the open drawings in the folder
+ * `dir`**, and take up what an earlier start left there: the engine then holds
+ * that arrangement ([`crate::ffi::jas_layout_state`]), its saved workspaces and
+ * its drawings in their tabs, unsaved ones still marked. To be called once,
+ * before anything is opened. The arrangement and the preferences are stored by
+ * the act that changes them, the drawings by [`jas_keep_documents`]. 1 when the
+ * folder is there or could be made, 0 and nothing changed when not, 255 for a
+ * null engine.
+ *
+ * # Safety
+ * `e` must be NULL or live; `dir` NULL or valid for `len` bytes.
+ */
+uint8_t jas_keep_in(struct JasEngine *e, const uint8_t *dir, uintptr_t len);
+
+/**
+ * **Store the open drawings** where [`jas_keep_in`] said, saved or not: every 30
+ * seconds and when the window closes, as the web page does. With none open the
+ * stored ones are taken away. On a full or forbidden disk nothing is said: what
+ * then comes back is in APP.md, "What is kept between visits".
+ *
+ * # Safety
+ * `e` must be NULL or live.
+ */
+void jas_keep_documents(struct JasEngine *e);
+
+/**
+ * **The rows of the submenus** that the menu structure marks `dynamic`, which
+ * stand before the lines the structure itself gives them:
+ * `{"<submenu id>": [{"kind": "item", "label", "checked", "enabled"} |
+ * {"kind": "separator"}]}`. A chosen row goes back as `{"menu_item": "<submenu
+ * id>", "row": <its number, from 0, separators counted>}` by
+ * [`crate::ffi::jas_dispatch_action`]. A submenu not named here has no rows yet.
+ * **BL4**: copy the span, then release with [`crate::ffi::jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or live.
+ */
+struct JasBytes jas_menu_rows(struct JasEngine *e);
 
 #if (defined(JAS_WITH_D2D) && defined(_WIN32))
 /**

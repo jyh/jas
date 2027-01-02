@@ -618,6 +618,13 @@ struct YamlElementView: View {
             renderBrushPreview()
         case "tabs":
             renderTabs()
+        case "page_preview":
+            if let model {
+                let target = writeBackTarget((element["bind"] as? [String: Any])?["value"] as? String)
+                PagePreviewView(model: model, element: element, context: context) { n in
+                    if let target { commitWidgetWrite(target: target, value: n) }
+                }
+            }
         case "icon":
             renderIcon()
         // The Layers element-type filter is `lp_filter_button`, a YAML
