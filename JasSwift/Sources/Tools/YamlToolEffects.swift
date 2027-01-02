@@ -2600,7 +2600,7 @@ private func pathProbePartialHit(
         }
     }
     // 2. Control-point hit on any unlocked element (recurses into groups).
-    if let (path, cpIdx) = findElementCpNear(
+    if let (path, cpIdx, place) = findElementCpNear(
         model.document, x: x, y: y, radius: radius
     ) {
         // In an element selected WHOLE no point is chosen: a press on one takes
@@ -2635,6 +2635,12 @@ private func pathProbePartialHit(
                 Controller(model: model).selectControlPoint(path: path, index: cpIdx)
             }
         }
+        // Where the point lies, for what it catches on (SNAPPING.md); null when
+        // Shift took it out, for then the others move.
+        let chosen = model.document.selection.contains { $0.path == path && $0.kind.contains(cpIdx) }
+        for (key, at) in [("point_x", place.0), ("point_y", place.1)] {
+            store.setTool("partial_selection", key, chosen ? at : NSNull())
+        }
         store.setTool("partial_selection", "mode", "moving_pending")
         return
     }
@@ -2645,7 +2651,7 @@ private func pathProbePartialHit(
 /// hit on an unlocked, visible element.
 private func findElementCpNear(
     _ doc: Document, x: Double, y: Double, radius: Double
-) -> (ElementPath, Int)? {
+) -> (ElementPath, Int, (Double, Double))? {
     let cpResolver = IdIndexResolver(index: rebuildIdIndex(doc))
     // `frame` maps the element's PARENT space to DOCUMENT space (`nil` is the
     // identity). A control point is compared where it is DRAWN, through the
@@ -2659,7 +2665,7 @@ private func findElementCpNear(
     // A Transformed wrapper round a drawn shape has no points of its own: the
     // probe goes through it (`reachesIn`) to the shape, under the frame `W·M`
     // it gives its child. Twin of Rust `cp_recursive`.
-    func recurse(_ elem: Element, _ path: ElementPath, _ frame: Transform?) -> (ElementPath, Int)? {
+    func recurse(_ elem: Element, _ path: ElementPath, _ frame: Transform?) -> (ElementPath, Int, (Double, Double))? {
         if elem.visibility == .invisible { return nil }
         if case .live(.transformed(let t)) = elem, reachesIn(t) {
             if t.child.isLocked { return nil }
@@ -2681,7 +2687,7 @@ private func findElementCpNear(
         for (i, local) in cps.enumerated() {
             let pt = full.map { $0.applyPoint(local.0, local.1) } ?? local
             if hypot(x - pt.0, y - pt.1) < radius {
-                return (path, i)
+                return (path, i, pt)
             }
         }
         return nil

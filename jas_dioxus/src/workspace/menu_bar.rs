@@ -320,10 +320,10 @@ pub(crate) fn MenuBarView(
                         }
                     }));
                 }
-                "quit" => crate::interpreter::renderer::dispatch_action_and_show_dialogs(
-                    "quit", &act.0, &app_for_menu, yaml_dialog_sig),
+                "quit" | "open_snapping_distance" => crate::interpreter::renderer::dispatch_action_and_show_dialogs(
+                    cmd, &act.0, &app_for_menu, yaml_dialog_sig),
                 "promote_to_concept" | "restore_drawn_shape" | "reset_bounding_box"
-                | "toggle_bounding_box" | "zoom_in" | "zoom_out" | "zoom_to_actual_size"
+                | "toggle_bounding_box" | "toggle_smart_snapping" | "zoom_in" | "zoom_out" | "zoom_to_actual_size"
                 | "fit_active_artboard" | "fit_all_artboards" | "fit_in_window" => {
                     let action = cmd.to_string();
                     (act.0.borrow_mut())(Box::new(move |st: &mut AppState| {

@@ -119,6 +119,26 @@ private struct OwnPreferences: SuiteTrait, TestTrait, TestScoping {
         #expect(showsBoundingBox())
     }
 
+    /// View > Smart Snapping and the OK of Snapping Distance: the menu's tick and
+    /// what the canvas says to the tools follow them. Rust
+    /// `smart_snapping_and_its_distance_are_followed`.
+    @Test func smartSnappingAndItsDistanceAreFollowed() {
+        let m = Model(), now = { Snapping.now(free: false, painted: false) }
+        let tick = { (buildMenuContext(model: m, tabCount: 1, hasSelection: nil, canUndo: nil, canRedo: nil, workspace: nil)["preferences"]
+            as? [String: Any])?["smart_guides"] as? [String: Any] }
+        #expect(now() == Snapping(reach: 8, painted: false) && tick()?["enabled"] as? Bool == true)
+        #expect(Snapping.now(free: true, painted: false) == nil, "its key is held")
+        for (typed, kept) in [(20.0, 20.0), (0.0, 1.0), (400.0, 50.0), (8.0, 8.0)] {
+            runYamlActionByName("snapping_distance_confirm", params: ["distance": typed], model: m)
+            #expect(now()?.reach == kept, "\(typed)")
+        }
+        LayersPanel.dispatchYamlAction("toggle_smart_snapping", model: m)
+        #expect(now() == nil && !Snapping.isOn() && tick()?["enabled"] as? Bool == false)
+        #expect(!m.canUndo, "a preference is no step of the drawing")
+        LayersPanel.dispatchYamlAction("toggle_smart_snapping", model: m)
+        #expect(now()?.reach == 8)
+    }
+
     /// The launch half (state.yaml: `brushes_open_libraries` is initialised at
     /// startup from the preference), against the shared fixture the
     /// reference and Rust read.

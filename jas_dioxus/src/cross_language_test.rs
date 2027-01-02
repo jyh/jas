@@ -1954,6 +1954,7 @@ pub(crate) mod tests {
         "alt_draws_from_the_middle.json",
         "box_with_handles.json",
         "points_of_a_pulled_shape.json",
+        "snapping.json",
         "alt_transforms_a_copy.json",
         "selection_click_and_escape.json",
         "draw_polygon.json",

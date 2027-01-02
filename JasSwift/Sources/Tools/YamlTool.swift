@@ -96,6 +96,9 @@ struct ToolSpec {
     /// move again with the keys as they are now (`follows_modifiers:`, see
     /// `CanvasTool.moveToRepeat`). Rust `ToolSpec::follows_modifiers`.
     let followsModifiers: Bool
+    /// What the tool lets catch, entry by entry (`snap:`, see
+    /// specification/SNAPPING.md, *For the tools*).
+    let snap: [[String: Any]]
     /// Initial values for `$tool.<id>.<var>` state.
     let stateDefaults: [String: Any]
     /// Event handlers keyed by event name (on_mousedown, on_mousemove,
@@ -119,6 +122,7 @@ struct ToolSpec {
             shortcut: spec["shortcut"] as? String,
             claimsKeys: (spec["claims_keys"] as? [Any])?.compactMap { $0 as? String } ?? [],
             followsModifiers: spec["follows_modifiers"] as? Bool ?? false,
+            snap: spec["snap"] as? [[String: Any]] ?? [],
             stateDefaults: parseStateDefaults(spec["state"]),
             handlers: parseHandlers(spec["handlers"]),
             overlay: parseOverlay(spec["overlay"])
@@ -290,10 +294,16 @@ final class YamlTool: CanvasTool {
     /// is down. What `moveToRepeat` repeats.
     private var lastPointer: (x: Double, y: Double, shift: Bool, alt: Bool, dragging: Bool)?
 
-    func moveToRepeat(shift: Bool, alt: Bool) -> (x: Double, y: Double, dragging: Bool)? {
-        guard spec.followsModifiers, let last = lastPointer,
-              (shift, alt) != (last.shift, last.alt) else { return nil }
-        return (last.x, last.y, last.dragging)
+    /// Whether snapping was on at that event: its key is followed too.
+    private var lastSnapping: Snapping?
+    /// What the drag catches on, and what shows it.
+    private(set) var snap = SnapHost()
+
+    func moveToRepeat(shift: Bool, alt: Bool, snapping: Snapping?) -> (x: Double, y: Double, dragging: Bool)? {
+        guard let last = lastPointer else { return nil }
+        let otherKeys = spec.followsModifiers && (shift, alt) != (last.shift, last.alt)
+        let catchesOtherwise = !spec.snap.isEmpty && (snapping == nil) != (lastSnapping == nil)
+        return otherKeys || catchesOtherwise ? (last.x, last.y, last.dragging) : nil
     }
 
     func claimsKey(_ key: String) -> Bool { spec.claimsKeys.contains(key) }
@@ -520,22 +530,20 @@ final class YamlTool: CanvasTool {
     func onPress(_ ctx: ToolContext, x: Double, y: Double, shift: Bool, alt: Bool) {
         lastPointer = (x, y, shift, alt, true)
         ctx.model.beginGesture()
-        dispatch("on_mousedown",
-                 payload: pointerPayload("mousedown", x: x, y: y,
-                                         shift: shift, alt: alt,
-                                         model: ctx.model),
-                 model: ctx.model)
+        var payload = pointerPayload("mousedown", x: x, y: y, shift: shift, alt: alt, model: ctx.model)
+        let (press, kept) = caught(&payload, press: true, ctx.model)
+        dispatch("on_mousedown", payload: payload, model: ctx.model)
+        if !spec.snap.isEmpty { snap.begin(press: press, kept: kept, model: ctx.model) }
         ctx.requestUpdate()
     }
 
     func onMove(_ ctx: ToolContext, x: Double, y: Double, shift: Bool, alt: Bool, dragging: Bool) {
         lastPointer = (x, y, shift, alt, dragging)
-        dispatch("on_mousemove",
-                 payload: pointerPayload("mousemove", x: x, y: y,
-                                         shift: shift, alt: alt,
-                                         model: ctx.model,
-                                         dragging: dragging),
-                 model: ctx.model)
+        var payload = pointerPayload("mousemove", x: x, y: y, shift: shift, alt: alt,
+                                     model: ctx.model, dragging: dragging)
+        caught(&payload, press: false, ctx.model)
+        dispatch("on_mousemove", payload: payload, model: ctx.model)
+        snap.handled(ctx.model)
         ctx.requestUpdate()
     }
 
@@ -548,11 +556,10 @@ final class YamlTool: CanvasTool {
 
     func onRelease(_ ctx: ToolContext, x: Double, y: Double, shift: Bool, alt: Bool) {
         lastPointer = (x, y, shift, alt, false)
-        dispatch("on_mouseup",
-                 payload: pointerPayload("mouseup", x: x, y: y,
-                                         shift: shift, alt: alt,
-                                         model: ctx.model),
-                 model: ctx.model)
+        var payload = pointerPayload("mouseup", x: x, y: y, shift: shift, alt: alt, model: ctx.model)
+        caught(&payload, press: false, ctx.model)
+        dispatch("on_mouseup", payload: payload, model: ctx.model)
+        snap.end()
         ctx.model.endGesture()
         ctx.requestUpdate()
     }
@@ -571,6 +578,7 @@ final class YamlTool: CanvasTool {
 
     func activate(_ ctx: ToolContext) {
         lastPointer = nil
+        snap.forget()
         // Reset tool-local state to declared defaults, then fire on_enter.
         store.initTool(spec.id, defaults: spec.stateDefaults)
         dispatch("on_enter", payload: ["type": "enter"], model: ctx.model)
@@ -579,6 +587,7 @@ final class YamlTool: CanvasTool {
 
     func deactivate(_ ctx: ToolContext) {
         dispatch("on_leave", payload: ["type": "leave"], model: ctx.model)
+        snap.forget()
         ctx.model.endGesture()
         ctx.requestUpdate()
     }
@@ -607,19 +616,40 @@ final class YamlTool: CanvasTool {
         return true
     }
 
-    func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
-        if spec.overlay.isEmpty { return }
+    /// Put the caught place into the event, in both coordinates. Returns the
+    /// pointer on the page and the place that the tool gets.
+    @discardableResult
+    private func caught(_ event: inout [String: Any], press: Bool, _ model: Model) -> (at: BoxPoint, to: BoxPoint) {
+        let at: BoxPoint = (event["doc_x"] as? Double ?? 0, event["doc_y"] as? Double ?? 0)
+        lastSnapping = model.snapping
+        if spec.snap.isEmpty { return (at, at) }
+        var ctx = sees(model)
+        ctx["event"] = event
+        let _reg = registerDocument(model.document, zoom: model.zoomLevel)
+        defer { _ = _reg }
+        let keys = event["modifiers"] as? [String: Any]
+        let pointer = SnapHost.Pointer(at: at, press: press, shift: keys?["shift"] as? Bool ?? false, alt: keys?["alt"] as? Bool ?? false)
+        let to = snap.place(spec.snap, ctx, pointer, model)
+        if to != at {
+            let z = model.zoomLevel == 0 ? 1 : model.zoomLevel
+            (event["doc_x"], event["doc_y"]) = (to.x, to.y)
+            (event["x"], event["y"]) = (to.x * z + model.viewOffsetX, to.y * z + model.viewOffsetY)
+        }
+        return (at, to)
+    }
+
+    /// What the tool's expressions see now, outside a handler.
+    private func sees(_ model: Model) -> [String: Any] {
         // What the app holds NOW: the paint on top may have changed since the last event.
-        syncAppState(ctx.model)
-        let _reg = registerDocument(ctx.model.document, zoom: ctx.model.zoomLevel)
+        syncAppState(model)
         var evalCtx = store.evalContext()
-        let opts = ctx.model.document.artboardOptions
+        let opts = model.document.artboardOptions
         var activeDocument: [String: Any] = [
-            "view_offset_x": ctx.model.viewOffsetX,
-            "view_offset_y": ctx.model.viewOffsetY,
-            "zoom_level": ctx.model.zoomLevel,
-            "drawing_refused": ctx.model.drawingRefused,
-            "isolation_root": ctx.model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
+            "view_offset_x": model.viewOffsetX,
+            "view_offset_y": model.viewOffsetY,
+            "zoom_level": model.zoomLevel,
+            "drawing_refused": model.drawingRefused,
+            "isolation_root": model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
             "artboard_options": [
                 "fade_region_outside_artboard": opts.fadeRegionOutsideArtboard,
                 "update_while_dragging": opts.updateWhileDragging,
@@ -629,6 +659,18 @@ final class YamlTool: CanvasTool {
         evalCtx["active_document"] = activeDocument
         // A guard may read a preference, as a handler does (the Zoom tool's marquee).
         evalCtx["preferences"] = Preferences.current() ?? NSNull()
+        return evalCtx
+    }
+
+    func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
+        drawOwnOverlay(ctx, cgCtx)
+        snap.draw(ctx.model, cgCtx)
+    }
+
+    private func drawOwnOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
+        if spec.overlay.isEmpty { return }
+        let _reg = registerDocument(ctx.model.document, zoom: ctx.model.zoomLevel)
+        let evalCtx = sees(ctx.model)
         for overlay in spec.overlay {
             // Guard evaluates in the same scope the handler used.
             if let guardExpr = overlay.guardExpr,

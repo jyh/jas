@@ -50,6 +50,14 @@ state:
   # no undo entry. Row 243.
   snapshotted: { default: false }
 
+# What catches on the edges, middles and points around
+# (specification/SNAPPING.md, *For the tools*).
+snap:
+  - if: "tool.interior_selection.mode == 'drag_move'"
+    catch: selection
+    hold: direction
+    copy: "tool.interior_selection.alt_held"
+
 handlers:
 
   on_enter:

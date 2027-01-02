@@ -282,7 +282,8 @@ fn show_canvas_cursor(css: &str) {
 }
 
 /// One move of the pointer, handed to the tool in use.
-pub(crate) fn move_in_tool(st: &mut AppState, x: f64, y: f64, shift: bool, alt: bool, dragging: bool) {
+pub(crate) fn move_in_tool(st: &mut AppState, x: f64, y: f64, shift: bool, alt: bool, free: bool, dragging: bool) {
+    say_snapping(st, free);
     let kind = st.active_tool;
     let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
     let facts = st.artboard_tool_facts();
@@ -301,14 +302,31 @@ pub(crate) fn move_in_tool(st: &mut AppState, x: f64, y: f64, shift: bool, alt: 
     apply_pending_panel_writes(st, pending);
 }
 
-/// Shift or Alt went down or up. Where the tool asks for it, its last move is
+/// How things catch at this moment (`specification/SNAPPING.md`). `free`: Cmd or
+/// Ctrl is held. While a recording runs nothing catches, for a recorded gesture
+/// holds the places of the hand alone.
+fn how_it_catches(st: &AppState, free: bool) -> Option<crate::document::snap::Snapping> {
+    let recording = !crate::recorder::hooks::status().is_empty();
+    crate::document::snap::Snapping::now(free || recording, st.align_panel.use_preview_bounds)
+}
+
+/// Said before each event of the pointer that the tool gets.
+fn say_snapping(st: &mut AppState, free: bool) {
+    let now = how_it_catches(st, free);
+    if let Some(tab) = st.tab_mut() {
+        tab.model.snapping = now;
+    }
+}
+
+/// Shift, Alt, Cmd or Ctrl went down or up. Where the tool asks for it, its last move is
 /// run again with the keys as they are now, so that a line snaps to its step
 /// when Shift goes down and not when the hand next trembles.
-pub(crate) fn modifiers_in_tool(st: &mut AppState, shift: bool, alt: bool) {
+pub(crate) fn modifiers_in_tool(st: &mut AppState, shift: bool, alt: bool, free: bool) {
     let kind = st.active_tool;
-    let again = st.tab().and_then(|tab| tab.tools.get(&kind)).and_then(|tool| tool.move_to_repeat(shift, alt));
+    let snapping = how_it_catches(st, free);
+    let again = st.tab().and_then(|tab| tab.tools.get(&kind)).and_then(|tool| tool.move_to_repeat(shift, alt, snapping));
     if let Some((x, y, dragging)) = again {
-        move_in_tool(st, x, y, shift, alt, dragging);
+        move_in_tool(st, x, y, shift, alt, free, dragging);
     }
 }
 
@@ -803,6 +821,7 @@ pub fn App() -> Element {
             let mods = evt.data().modifiers();
             let shift = mods.shift();
             let alt = mods.alt();
+            let free = mods.ctrl() || mods.meta();
             (act.borrow_mut())(Box::new(move |st: &mut AppState| {
                 // Align panel key-object intercept (Phase 2j, ALIGN.md
                 // §Align To target). While the panel is in key-object
@@ -827,6 +846,7 @@ pub fn App() -> Element {
                 // Built from &st BEFORE the mutable tab borrow below.
                 let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
                 let facts = st.artboard_tool_facts();
+                say_snapping(st, free);
                 let pending = if let Some(tab) = st.tab_mut()
                     && let Some(tool) = tab.tools.get_mut(&kind) {
                         // Recorder seam hook (dormant unless armed):
@@ -868,9 +888,10 @@ pub fn App() -> Element {
             let mods = evt.data().modifiers();
             let shift = mods.shift();
             let alt = mods.alt();
+            let free = mods.ctrl() || mods.meta();
             let dragging = evt.data().held_buttons().contains(dioxus::html::input_data::MouseButton::Primary);
             (act_canvas.borrow_mut())(Box::new(move |st: &mut AppState| {
-                move_in_tool(st, cx, cy, shift, alt, dragging);
+                move_in_tool(st, cx, cy, shift, alt, free, dragging);
             }));
         }
     };
@@ -884,11 +905,13 @@ pub fn App() -> Element {
             let mods = evt.data().modifiers();
             let shift = mods.shift();
             let alt = mods.alt();
+            let free = mods.ctrl() || mods.meta();
             let mut dialog_sig = yaml_dialog;
             (act.borrow_mut())(Box::new(move |st: &mut AppState| {
                 let kind = st.active_tool;
                 let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
                 let facts = st.artboard_tool_facts();
+                say_snapping(st, free);
                 let (pending, opened) = if let Some(tab) = st.tab_mut()
                     && let Some(tool) = tab.tools.get_mut(&kind) {
                         crate::recorder::hooks::pointer_event(

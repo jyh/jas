@@ -721,6 +721,38 @@ actions:
           key: selection.show_bounding_box
           value: "not preferences.selection.show_bounding_box"
 
+  toggle_smart_snapping:
+    description: >
+      View > Smart Snapping: what is moved, drawn or pulled catches on the edges
+      and middles around it, or nothing does (specification/SNAPPING.md). A
+      preference of the app, remembered across launches.
+    category: view
+    effects:
+      - preferences.set:
+          key: smart_guides.enabled
+          value: "not preferences.smart_guides.enabled"
+
+  open_snapping_distance:
+    description: >
+      View > Snapping Distance...: from how many dots of the screen something
+      catches.
+    category: view
+    effects:
+      - open_dialog: { id: snapping_distance }
+
+  snapping_distance_confirm:
+    description: >
+      OK of the Snapping Distance dialog: the number becomes the app's
+      preference, held to 1 to 50.
+    category: view
+    params:
+      distance: { type: number }
+    effects:
+      - preferences.set:
+          key: smart_guides.snap_threshold_px
+          value: "max(1, min(50, param.distance))"
+      - close_dialog: {}
+
   zoom_in:
     description: >
       Zoom the canvas in by preferences.viewport.zoom_step (e.g.

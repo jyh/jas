@@ -1,0 +1,58 @@
+snapping_distance:
+  summary: "Snapping Distance"
+  description: >
+    Opened by View > Snapping Distance. From how many dots of the screen what is
+    moved, drawn or pulled catches on the edges and middles around it, at every
+    zoom (specification/SNAPPING.md). OK keeps the number as a preference of the
+    app.
+  modal: true
+  width: 320
+  params: {}
+  state:
+    distance:
+      type: number
+      default: 8
+      description: "From how many dots something catches"
+  init:
+    distance: "preferences.smart_guides.snap_threshold_px"
+  content:
+    type: container
+    layout: column
+    style: { gap: 12, padding: 16 }
+    children:
+      - type: row
+        children:
+          - type: col
+            col: 5
+            children:
+              - { type: text, content: "Catch within:", style: { font_size: 11 } }
+          - type: col
+            col: 7
+            children:
+              - type: container
+                layout: row
+                style: { gap: 4, alignment: center }
+                children:
+                  - id: sd_distance
+                    summary: "Distance"
+                    type: number_input
+                    min: 1
+                    max: 50
+                    step: 1
+                    bind:
+                      value: "dialog.distance"
+                  - { type: text, content: "dots of the screen", style: { font_size: 11 } }
+
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
+        children:
+          - { type: spacer, style: { flex: 1 } }
+          - { id: sd_cancel, type: button, label: "Cancel", action: dismiss_dialog }
+          - id: sd_ok
+            type: button
+            label: "OK"
+            action: snapping_distance_confirm
+            variant: primary
+            params:
+              distance: "dialog.distance"

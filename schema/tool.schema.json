@@ -54,6 +54,27 @@
       "type": "boolean",
       "description": "True: when Shift or Alt goes down or up while the pointer rests, the host runs the tool's last move again with the keys as they are now, so the picture follows the key at once. Not for a tool whose move gathers points. Absent means false."
     },
+    "snap": {
+      "type": "array",
+      "minItems": 1,
+      "description": "What the tool lets catch on the edges, middles and points around (specification/SNAPPING.md, For the tools). Before each event of the pointer the first entry whose `if` is true is taken. Absent means nothing catches.",
+      "items": {
+        "type": "object",
+        "required": ["catch"],
+        "additionalProperties": false,
+        "properties": {
+          "if": { "type": "string", "description": "Expression over event, tool, active_document and preferences. Absent means always." },
+          "catch": { "type": "string", "enum": ["point", "selection", "box", "artboards", "none"], "description": "What catches: a point; the box of the selection; the pulled square of the box with handles; the box of the artboards that move; nothing, while what the press caught stays." },
+          "x": { "type": "string", "description": "With `point`: where the point lay at the press, when that is not the pointer. Expression." },
+          "y": { "type": "string" },
+          "hold": { "type": "string", "enum": ["direction", "square", "axis", "none"], "description": "What Shift does to the way." },
+          "from_x": { "type": "string", "description": "The fixed point that Shift holds the way from; the press when absent or null. Expression." },
+          "from_y": { "type": "string" },
+          "hit": { "type": "string", "description": "With `box`: the square that was pressed. Expression." },
+          "copy": { "type": "string", "description": "Expression: true when copies move, so that the originals are caught on too." }
+        }
+      }
+    },
     "state": {
       "type": "object",
       "description": "Tool-local state slots. Namespaced as $tool.<id>.* in expressions.",

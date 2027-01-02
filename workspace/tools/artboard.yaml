@@ -99,6 +99,16 @@ state:
   #   "empty"        — over empty canvas (crosshair)
   hover_kind:      { default: "empty" }
 
+# What catches on the edges, middles and points around
+# (specification/SNAPPING.md, *For the tools*).
+snap:
+  - if: "tool.artboard.mode == 'moving_pending' or tool.artboard.mode == 'moving'"
+    catch: artboards
+    hold: axis
+  - if: "tool.artboard.mode == 'duplicating_pending' or tool.artboard.mode == 'duplicating'"
+    catch: artboards
+    copy: "true"
+
 handlers:
 
   on_enter:

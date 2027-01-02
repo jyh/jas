@@ -545,7 +545,7 @@ fn color_arg(val: &Value) -> String {
 /// to the last bit, and the two parts of a slanting one are equal but for their
 /// signs, so nothing is lost to a sine. Exactly between two steps the level or
 /// the upright one wins. Swift `hold45`, the reference's `_hold_45`.
-fn hold_45(dx: f64, dy: f64) -> (f64, f64) {
+pub fn hold_45(dx: f64, dy: f64) -> (f64, f64) {
     let (a, b) = (dx.abs(), dy.abs());
     let half_step = std::f64::consts::SQRT_2 - 1.0; // the tangent of 22.5 degrees
     if b <= a * half_step {

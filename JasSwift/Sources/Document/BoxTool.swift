@@ -21,7 +21,7 @@ struct Boxed {
 /// What the box takes hold of: the selected elements, for a layer its children,
 /// for a shape in a transformed element (one of its points is selected) that one,
 /// without what is locked or stands in something locked.
-private func held(_ doc: Document) -> [ElementPath] {
+func heldByTheBox(_ doc: Document) -> [ElementPath] {
     var out: [ElementPath] = []
     for es in doc.selection {
         var ofIt = [wrapperPath(doc, es.path)]
@@ -103,7 +103,7 @@ private func keepsRightAngles(_ t: Transform) -> Bool {
 /// The box with handles; nil when nothing is selected that could be pulled, or
 /// it has no size.
 func boxed(_ doc: Document) -> Boxed? {
-    let paths = held(doc), resolver = RebuildResolver(document: doc)
+    let paths = heldByTheBox(doc), resolver = RebuildResolver(document: doc)
     let sized = { (b: BBox) in b.width > 0 || b.height > 0 }
     if paths.count == 1, let elem = doc.tryGetElement(paths[0]) {
         let (shape, own) = drawn(elem)
@@ -232,7 +232,7 @@ func transformBox(_ model: Model, _ m: Transform) -> [String]? {
     let still = zip([m.a, m.b, m.c, m.d, m.e, m.f], [1, 0, 0, 1, 0, 0]).allSatisfy { abs($0 - $1) < 1e-9 }
     if still { return nil }
     let doc = model.document
-    let new: [Written] = held(doc).compactMap { path in
+    let new: [Written] = heldByTheBox(doc).compactMap { path in
         guard let elem = doc.tryGetElement(path) else { return nil }
         let (out, wrapped) = under(elem, pageMatrixInParent(doc, path, m))
         return (path, out, wrapped ? [.rewrapGroup(path: path, childCount: 1)] : [])
@@ -401,14 +401,14 @@ func showsBoundingBox() -> Bool {
 
 /// Whether Reset Bounding Box would do something.
 public func hasTurnedBox(_ doc: Document) -> Bool {
-    held(doc).contains { doc.tryGetElement($0).flatMap(upright) != nil }
+    heldByTheBox(doc).contains { doc.tryGetElement($0).flatMap(upright) != nil }
 }
 
 /// `reset_box`: the box of each selected element upright, and the drawing as it
 /// was. nil when none can be made so.
 func resetBox(_ model: Model) -> [String]? {
     let doc = model.document
-    let new: [Written] = held(doc).compactMap { path in
+    let new: [Written] = heldByTheBox(doc).compactMap { path in
         guard var elem = doc.tryGetElement(path), let out = upright(elem) else { return nil }
         var deep = 0
         while case .live(.transformed(let t)) = elem { (elem, deep) = (t.child, deep + 1) }

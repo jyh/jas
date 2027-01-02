@@ -50,6 +50,19 @@ state:
   next_x: { default: 0 }
   next_y: { default: 0 }
 
+# What catches on the edges, middles and points around
+# (specification/SNAPPING.md, *For the tools*).
+snap:
+  # A handle is as long as the way of the hand. Near the first point the path is
+  # closed, as ever.
+  - if: "event.type != 'mousedown' and tool.pen.mode == 'dragging'"
+    catch: none
+  - if: "not anchor_buffer_close_hit('pen', event.doc_x, event.doc_y, 8 / active_document.zoom_level)"
+    catch: point
+    hold: direction
+    from_x: "if anchor_buffer_length('pen') > 0 then tool.pen.last_x else null"
+    from_y: "if anchor_buffer_length('pen') > 0 then tool.pen.last_y else null"
+
 handlers:
 
   on_enter:

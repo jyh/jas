@@ -70,8 +70,21 @@ state:
   # set by doc.path.probe_partial_hit.
   handle_x: { default: 0 }
   handle_y: { default: 0 }
+  # Where the pressed point lay, on the page; null when Shift took it out.
+  point_x: { default: null }
+  point_y: { default: null }
   anchor_x: { default: 0 }
   anchor_y: { default: 0 }
+
+# What catches on the edges, middles and points around
+# (specification/SNAPPING.md, *For the tools*).
+snap:
+  - if: "tool.partial_selection.mode == 'moving_pending' or tool.partial_selection.mode == 'moving'"
+    catch: point
+    x: "tool.partial_selection.point_x"
+    y: "tool.partial_selection.point_y"
+    hold: direction
+    copy: "event.modifiers.alt or tool.partial_selection.alt_held"
 
 handlers:
 

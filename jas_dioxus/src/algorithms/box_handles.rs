@@ -119,6 +119,14 @@ impl HandleBox {
         (!squares.is_empty() && !shift && !inside && near).then_some("turn")
     }
 
+    /// For a square that is pulled: its place on the page, whether it is the
+    /// middle of a side, and the place that stays.
+    pub fn taken(&self, name: &str, alt: bool) -> Option<(Point, bool, Point)> {
+        let (fx, fy) = place(name)?;
+        let still = if alt { (0.5, 0.5) } else { (1.0 - fx, 1.0 - fy) };
+        Some((self.at((fx, fy)), fx == 0.5 || fy == 0.5, self.at(still)))
+    }
+
     /// What pulling the square `name` from `start` to `p` does. `frame`: the box
     /// is a text's frame, which is never mirrored.
     pub fn pull(&self, name: &str, start: Point, p: Point, shift: bool, alt: bool, frame: bool) -> Option<Pull> {

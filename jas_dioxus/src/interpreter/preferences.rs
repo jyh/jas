@@ -251,6 +251,32 @@ mod tests {
         assert_eq!(overrides_json(), "{}");
     }
 
+    /// View > Smart Snapping and the OK of Snapping Distance, by their YAML: what
+    /// the shell says to the tools follows them.
+    #[test]
+    fn smart_snapping_and_its_distance_are_followed() {
+        use crate::document::snap::Snapping;
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let run = |action: &str, params: Value| {
+            let effects = ws.data()["actions"][action]["effects"].as_array().unwrap().clone();
+            let ctx = serde_json::json!({ "preferences": current(), "param": params });
+            crate::interpreter::effects::run_effects(&effects, &ctx, &mut crate::interpreter::state_store::StateStore::new(), None, None, None, None);
+        };
+        load_overrides_json("{}");
+        let reach = || Snapping::now(false, false).map(|s| s.reach);
+        assert_eq!(reach(), Some(8.0));
+        assert_eq!(Snapping::now(true, false), None, "its key is held");
+        for (typed, kept) in [(20.0, 20.0), (0.0, 1.0), (400.0, 50.0), (8.0, 8.0)] {
+            run("snapping_distance_confirm", serde_json::json!({ "distance": typed }));
+            assert_eq!(reach(), Some(kept), "{typed}");
+        }
+        run("toggle_smart_snapping", serde_json::json!({}));
+        assert_eq!(reach(), None);
+        run("toggle_smart_snapping", serde_json::json!({}));
+        assert_eq!(reach(), Some(8.0));
+        load_overrides_json("{}");
+    }
+
     /// `preferences.set`, against the shared cases: each from no overrides.
     #[test]
     fn a_preference_takes_a_value_of_its_own_kind() {

@@ -1078,7 +1078,7 @@ private func applyClosure(_ closureVal: Value, _ evaluatedArgs: [Value], _ calle
 /// (dx, dy) held to steps of 45 degrees: the point nearest to it on the nearest
 /// of the eight directions. Exactly between two steps the level or the upright
 /// one wins. Rust `hold_45`.
-private func hold45(_ dx: Double, _ dy: Double) -> (Double, Double) {
+func hold45(_ dx: Double, _ dy: Double) -> (Double, Double) {
     let a = abs(dx), b = abs(dy)
     let halfStep = 2.0.squareRoot() - 1  // the tangent of 22.5 degrees
     if b <= a * halfStep { return (dx, 0) }

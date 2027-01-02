@@ -74,12 +74,13 @@ protocol CanvasTool: AnyObject {
     /// True when the tool takes the named `key` BEFORE the app's shortcuts
     /// (a YAML tool's `claims_keys`); its handler owns the fall-through.
     func claimsKey(_ key: String) -> Bool
-    /// Shift or Alt was pressed or let go and the pointer rests: the move the
+    /// Shift, Alt or the key that lets go of snapping (`snapping` is how things
+    /// catch now) was pressed or let go and the pointer rests: the move the
     /// host hands the tool again with the new keys, so that the picture follows
     /// the key at once. Nil when nothing is to be repeated: the tool does not
     /// ask for it (a YAML tool's `follows_modifiers`), has seen no pointer yet,
     /// or knows these keys. Rust `CanvasTool::move_to_repeat`.
-    func moveToRepeat(shift: Bool, alt: Bool) -> (x: Double, y: Double, dragging: Bool)?
+    func moveToRepeat(shift: Bool, alt: Bool, snapping: Snapping?) -> (x: Double, y: Double, dragging: Bool)?
     /// Hand the tool document facts its host knows and its own store does not
     /// (the Artboards panel's `artboards_panel_selection_ids`).
     func setDocumentFacts(_ facts: [String: Any])
@@ -108,7 +109,7 @@ extension CanvasTool {
     func pasteText(_ ctx: ToolContext, _ text: String) -> Bool { false }
     func onKeyEvent(_ ctx: ToolContext, _ key: String, _ mods: KeyMods) -> Bool { false }
     func claimsKey(_ key: String) -> Bool { false }
-    func moveToRepeat(shift: Bool, alt: Bool) -> (x: Double, y: Double, dragging: Bool)? { nil }
+    func moveToRepeat(shift: Bool, alt: Bool, snapping: Snapping?) -> (x: Double, y: Double, dragging: Bool)? { nil }
     func setDocumentFacts(_ facts: [String: Any]) {}
 }
 

@@ -1,0 +1,792 @@
+[
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The second is moved with its left edge 5 off that of the first: it goes onto it, and freely in the other direction.",
+    "name": "snap_move",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 280,
+        "y": 280
+      },
+      {
+        "kind": "move",
+        "x": 200,
+        "y": 260,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 135,
+        "y": 250,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 135,
+        "y": 250
+      }
+    ],
+    "expected_json": "snap_move_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The same with the key held that lets go.",
+    "name": "snap_move_free",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 280,
+        "y": 280
+      },
+      {
+        "kind": "move",
+        "x": 135,
+        "y": 250,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 135,
+        "y": 250,
+        "dragging": true,
+        "free": true
+      },
+      {
+        "kind": "release",
+        "x": 135,
+        "y": 250,
+        "free": true
+      }
+    ],
+    "expected_json": "snap_move_free_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The key is let go before the button, and the move comes again: it catches.",
+    "name": "snap_move_again",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 280,
+        "y": 280
+      },
+      {
+        "kind": "move",
+        "x": 135,
+        "y": 250,
+        "dragging": true,
+        "free": true
+      },
+      {
+        "kind": "move",
+        "x": 135,
+        "y": 250,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 135,
+        "y": 250
+      }
+    ],
+    "expected_json": "snap_move_again_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. With Shift it goes straight up, and its top catches on the top.",
+    "name": "snap_move_with_shift",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 280,
+        "y": 280,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 283,
+        "y": 134,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 283,
+        "y": 134,
+        "shift": true
+      }
+    ],
+    "expected_json": "snap_move_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. With Alt the copy catches on its original: its left edge on the left one, its top on the bottom.",
+    "name": "snap_move_a_copy",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 280,
+        "y": 280,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 284,
+        "y": 343,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 284,
+        "y": 343,
+        "alt": true
+      }
+    ],
+    "expected_json": "snap_move_a_copy_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. Three dots from the press nothing is caught: it moves by 3,1.",
+    "name": "snap_move_three_dots",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 280,
+        "y": 280
+      },
+      {
+        "kind": "move",
+        "x": 283,
+        "y": 281,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 283,
+        "y": 281
+      }
+    ],
+    "expected_json": "snap_move_three_dots_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. At zoom 2 a dot is half a point: 3 pt are 6 dots, and its left edge catches; 5 pt are 10, and its top does not.",
+    "name": "snap_move_zoomed",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "view": {
+      "zoom_level": 2,
+      "view_offset_x": 0,
+      "view_offset_y": 0,
+      "viewport_w": 888,
+      "viewport_h": 900
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 560,
+        "y": 560
+      },
+      {
+        "kind": "move",
+        "x": 266,
+        "y": 250,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 266,
+        "y": 250
+      }
+    ],
+    "expected_json": "snap_move_zoomed_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. With the line's width counted, the painted edge of the second (its line is 1.5 wide) goes onto that of the first (3 wide).",
+    "name": "snap_move_painted",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {
+      "painted": true
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 280,
+        "y": 280
+      },
+      {
+        "kind": "move",
+        "x": 135,
+        "y": 250,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 135,
+        "y": 250
+      }
+    ],
+    "expected_json": "snap_move_painted_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The first lies out of the window: the top of the second, 5 off its top, is not caught by it.",
+    "name": "snap_not_what_is_out_of_the_window",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "view": {
+      "zoom_level": 1,
+      "view_offset_x": -200,
+      "view_offset_y": -200,
+      "viewport_w": 400,
+      "viewport_h": 400
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 80,
+        "y": 80
+      },
+      {
+        "kind": "move",
+        "x": 80,
+        "y": -65,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 80,
+        "y": -65
+      }
+    ],
+    "expected_json": "snap_not_what_is_out_of_the_window_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The box of the second is pulled at its upper left corner to near the corner of the first: both directions catch.",
+    "name": "snap_pull_a_corner",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 249,
+        "y": 249
+      },
+      {
+        "kind": "move",
+        "x": 194,
+        "y": 154,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 194,
+        "y": 154
+      }
+    ],
+    "expected_json": "snap_pull_a_corner_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The left side is pulled; its middle catches on the right edge of the first, and not on a level line.",
+    "name": "snap_pull_a_side",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 249,
+        "y": 279
+      },
+      {
+        "kind": "move",
+        "x": 194,
+        "y": 283,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 194,
+        "y": 283
+      }
+    ],
+    "expected_json": "snap_pull_a_side_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. With Shift the shape keeps its proportions: the corner stays on the slanting way, and is caught where that crosses the right edge.",
+    "name": "snap_pull_with_shift",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 249,
+        "y": 249,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 194,
+        "y": 192,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 194,
+        "y": 192,
+        "shift": true
+      }
+    ],
+    "expected_json": "snap_pull_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. With Alt the middle stays: the left side goes onto the line, the right one as far the other way.",
+    "name": "snap_pull_a_side_from_the_middle",
+    "setup_svg": "snapping.svg",
+    "tool": "selection",
+    "snap": {},
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 249,
+        "y": 279,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 194,
+        "y": 283,
+        "dragging": true,
+        "alt": true
+      },
+      {
+        "kind": "release",
+        "x": 194,
+        "y": 283,
+        "alt": true
+      }
+    ],
+    "expected_json": "snap_pull_a_side_from_the_middle_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. A rect from the left edge of the first to its right edge, below it.",
+    "name": "snap_draw_rect",
+    "setup_svg": "snapping.svg",
+    "tool": "rect",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 95,
+        "y": 203
+      },
+      {
+        "kind": "move",
+        "x": 140,
+        "y": 220,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 186,
+        "y": 240,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 186,
+        "y": 240
+      }
+    ],
+    "expected_json": "snap_draw_rect_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. With Shift a square stays a square: its lower side catches on the middle of the second.",
+    "name": "snap_draw_square",
+    "setup_svg": "snapping.svg",
+    "tool": "rect",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 103,
+        "y": 203
+      },
+      {
+        "kind": "move",
+        "x": 180,
+        "y": 284,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 180,
+        "y": 284,
+        "shift": true
+      }
+    ],
+    "expected_json": "snap_draw_square_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. A line from corner to corner: points go before lines.",
+    "name": "snap_draw_line",
+    "setup_svg": "snapping.svg",
+    "tool": "line",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 103,
+        "y": 96
+      },
+      {
+        "kind": "move",
+        "x": 150,
+        "y": 140,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 186,
+        "y": 162,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 186,
+        "y": 162
+      }
+    ],
+    "expected_json": "snap_draw_line_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. With Shift the line stays at 45 degrees and ends where that crosses the left edge of the second.",
+    "name": "snap_draw_line_with_shift",
+    "setup_svg": "snapping.svg",
+    "tool": "line",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 192,
+        "y": 161
+      },
+      {
+        "kind": "move",
+        "x": 248,
+        "y": 214,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 248,
+        "y": 214,
+        "shift": true
+      }
+    ],
+    "expected_json": "snap_draw_line_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. A press and a release 2 dots on draw nothing.",
+    "name": "snap_a_click_draws_nothing",
+    "setup_svg": "snapping.svg",
+    "tool": "rect",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 95,
+        "y": 203
+      },
+      {
+        "kind": "move",
+        "x": 97,
+        "y": 203,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 97,
+        "y": 203
+      }
+    ],
+    "expected_json": "snap_a_click_draws_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The Pen sets its points on the corners; the handle that it pulls is as long as the way of the hand, and does not catch.",
+    "name": "snap_pen",
+    "setup_svg": "snapping.svg",
+    "tool": "pen",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 186,
+        "y": 97
+      },
+      {
+        "kind": "release",
+        "x": 186,
+        "y": 97
+      },
+      {
+        "kind": "move",
+        "x": 240,
+        "y": 240,
+        "dragging": false
+      },
+      {
+        "kind": "press",
+        "x": 246,
+        "y": 252
+      },
+      {
+        "kind": "move",
+        "x": 260,
+        "y": 252,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 286,
+        "y": 262,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 286,
+        "y": 262
+      },
+      {
+        "kind": "move",
+        "x": 300,
+        "y": 312,
+        "dragging": false
+      },
+      {
+        "kind": "press",
+        "x": 312,
+        "y": 305
+      },
+      {
+        "kind": "release",
+        "x": 312,
+        "y": 305
+      },
+      {
+        "kind": "press",
+        "x": 191,
+        "y": 101
+      },
+      {
+        "kind": "release",
+        "x": 191,
+        "y": 101
+      }
+    ],
+    "expected_json": "snap_pen_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. The lower right corner of the first is pressed 2 beside it and pulled onto the upper left one of the second.",
+    "name": "snap_partial_selection",
+    "setup_svg": "snapping.svg",
+    "tool": "partial_selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 191,
+        "y": 159
+      },
+      {
+        "kind": "move",
+        "x": 220,
+        "y": 220,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 247,
+        "y": 253,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 247,
+        "y": 253
+      }
+    ],
+    "expected_json": "snap_partial_selection_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first rect lies from 99,99 to 189,159, the second from 249,249 to 309,309. With Shift it goes level, and is caught by the left edge of the second.",
+    "name": "snap_partial_selection_with_shift",
+    "setup_svg": "snapping.svg",
+    "tool": "partial_selection",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 189,
+        "y": 159,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 244,
+        "y": 161,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 244,
+        "y": 161,
+        "shift": true
+      }
+    ],
+    "expected_json": "snap_partial_selection_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first artboard lies from 0,0 to 180,150, the second from 120,0 to 300,150. A rect is drawn from the left edge of the second to the lower right corner of the first.",
+    "name": "snap_draw_on_the_page",
+    "setup_svg": "two_overlapping_artboards.svg",
+    "tool": "rect",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 118,
+        "y": 60
+      },
+      {
+        "kind": "move",
+        "x": 176,
+        "y": 147,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 176,
+        "y": 147
+      }
+    ],
+    "expected_json": "snap_draw_on_the_page_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first artboard lies from 0,0 to 180,150, the second from 120,0 to 300,150. The Artboard tool moves the second: its left edge catches on the right one of the first, its top on the top.",
+    "name": "snap_move_an_artboard",
+    "setup_svg": "two_overlapping_artboards.svg",
+    "tool": "artboard",
+    "snap": {},
+    "events": [
+      {
+        "kind": "press",
+        "x": 250,
+        "y": 50
+      },
+      {
+        "kind": "move",
+        "x": 307,
+        "y": 54,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 307,
+        "y": 54
+      }
+    ],
+    "expected_json": "snap_move_an_artboard_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

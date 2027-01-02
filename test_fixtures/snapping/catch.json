@@ -1,0 +1,1024 @@
+{
+ "_doc": "Smart Snapping, the geometry (specification/SNAPPING.md), reckoned by hand. cases: things are boxes (left, top, right, bottom) and points, the undermost first; moved is a box or a point where it would be without catching; way leads from the fixed point to there, null when it can go anywhere. Expected: how far it goes on, for a point the place itself, and the marks. held: where Shift holds a way.",
+ "cases": [
+  {
+   "name": "a left edge onto a left edge",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     105,
+     220,
+     165,
+     280
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -5,
+     0
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      280
+     ]
+    ]
+   }
+  },
+  {
+   "name": "the reach itself is counted in",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     108,
+     220,
+     308,
+     280
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -8,
+     0
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      280
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a little further is not",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     108.01,
+     220,
+     308.01,
+     280
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": null
+  },
+  {
+   "name": "of equally near ones the edges go before the middles",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     103,
+     220,
+     181,
+     280
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -3,
+     0
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      280
+     ]
+    ]
+   }
+  },
+  {
+   "name": "of equally near edges the left one",
+   "things": [
+    [
+     0,
+     0,
+     45,
+     10
+    ],
+    [
+     55,
+     0,
+     90,
+     10
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "point": [
+     50,
+     5
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -5,
+     0
+    ],
+    "to": [
+     45,
+     5
+    ],
+    "marks": [
+     [
+      "line",
+      45,
+      0,
+      45,
+      10
+     ],
+     [
+      "line",
+      0,
+      5,
+      90,
+      5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "two directions, each by itself",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     195,
+     165,
+     215,
+     185
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -5,
+     -5
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      190,
+      100,
+      190,
+      180
+     ],
+     [
+      "line",
+      100,
+      160,
+      210,
+      160
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a middle onto a middle",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     120,
+     300,
+     160,
+     340
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     5,
+     0
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      145,
+      100,
+      145,
+      340
+     ]
+    ]
+   }
+  },
+  {
+   "name": "three lines where all three lie on one another",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     102,
+     200,
+     192,
+     230
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -2,
+     0
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      230
+     ],
+     [
+      "line",
+      145,
+      100,
+      145,
+      230
+     ],
+     [
+      "line",
+      190,
+      100,
+      190,
+      230
+     ]
+    ]
+   }
+  },
+  {
+   "name": "one line through all that give it",
+   "things": [
+    [
+     100,
+     0,
+     150,
+     20
+    ],
+    [
+     100,
+     500,
+     140,
+     540
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     103,
+     200,
+     403,
+     220
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -3,
+     0
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      100,
+      0,
+      100,
+      540
+     ]
+    ]
+   }
+  },
+  {
+   "name": "an upright line has one edge and no middle",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     103,
+     200,
+     103,
+     260
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -3,
+     0
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      260
+     ]
+    ]
+   }
+  },
+  {
+   "name": "nothing around",
+   "things": [],
+   "points": [],
+   "moved": {
+    "box": [
+     0,
+     0,
+     10,
+     10
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": null
+  },
+  {
+   "name": "a point takes a point before a nearer line",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [
+    [
+     107,
+     107
+    ]
+   ],
+   "moved": {
+    "point": [
+     104,
+     103
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     3,
+     4
+    ],
+    "to": [
+     107,
+     107
+    ],
+    "marks": [
+     [
+      "cross",
+      107,
+      107
+     ]
+    ]
+   }
+  },
+  {
+   "name": "of equally near points the topmost",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [
+    [
+     53,
+     54
+    ],
+    [
+     46,
+     47
+    ]
+   ],
+   "moved": {
+    "point": [
+     50,
+     50
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -4,
+     -3
+    ],
+    "to": [
+     46,
+     47
+    ],
+    "marks": [
+     [
+      "cross",
+      46,
+      47
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a point too far, and a line in one direction",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [
+    [
+     110,
+     305
+    ]
+   ],
+   "moved": {
+    "point": [
+     103,
+     300
+    ]
+   },
+   "way": null,
+   "reach": 8,
+   "expected": {
+    "by": [
+     -3,
+     0
+    ],
+    "to": [
+     100,
+     300
+    ],
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      300
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a slanting way: the nearest crossing",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "point": [
+     95,
+     103
+    ]
+   },
+   "way": [
+    50,
+    50
+   ],
+   "reach": 8,
+   "expected": {
+    "by": [
+     -3,
+     -3
+    ],
+    "to": [
+     92,
+     100
+    ],
+    "marks": [
+     [
+      "line",
+      92,
+      100,
+      190,
+      100
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a slanting way: the distance is that on the way",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "point": [
+     95,
+     110
+    ]
+   },
+   "way": [
+    50,
+    50
+   ],
+   "reach": 8,
+   "expected": {
+    "by": [
+     5,
+     5
+    ],
+    "to": [
+     100,
+     115
+    ],
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      160
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a slanting way: six across are more than eight on it",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "point": [
+     94,
+     112
+    ]
+   },
+   "way": [
+    50,
+    50
+   ],
+   "reach": 8,
+   "expected": null
+  },
+  {
+   "name": "a level way crosses upright lines only",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "point": [
+     103,
+     130
+    ]
+   },
+   "way": [
+    80,
+    0
+   ],
+   "reach": 8,
+   "expected": {
+    "by": [
+     -3,
+     0
+    ],
+    "to": [
+     100,
+     130
+    ],
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      160
+     ]
+    ]
+   }
+  },
+  {
+   "name": "never back to where it began",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "point": [
+     103,
+     50
+    ]
+   },
+   "way": [
+    3,
+    0
+   ],
+   "reach": 8,
+   "expected": null
+  },
+  {
+   "name": "a point that lies on the way, not a nearer one beside it",
+   "things": [],
+   "points": [
+    [
+     103,
+     103
+    ],
+    [
+     99,
+     101
+    ]
+   ],
+   "moved": {
+    "point": [
+     100,
+     100
+    ]
+   },
+   "way": [
+    40,
+    40
+   ],
+   "reach": 8,
+   "expected": {
+    "by": [
+     3,
+     3
+    ],
+    "to": [
+     103,
+     103
+    ],
+    "marks": [
+     [
+      "cross",
+      103,
+      103
+     ]
+    ]
+   }
+  },
+  {
+   "name": "no way yet",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "point": [
+     101,
+     101
+    ]
+   },
+   "way": [
+    0,
+    0
+   ],
+   "reach": 8,
+   "expected": null
+  },
+  {
+   "name": "it lies there already",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "point": [
+     103,
+     100
+    ]
+   },
+   "way": [
+    30,
+    60
+   ],
+   "reach": 8,
+   "expected": {
+    "by": [
+     0,
+     0
+    ],
+    "to": [
+     103,
+     100
+    ],
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      190,
+      100
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a box on its way",
+   "things": [
+    [
+     100,
+     100,
+     190,
+     160
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     108,
+     250,
+     308,
+     310
+    ]
+   },
+   "way": [
+    58,
+    0
+   ],
+   "reach": 8,
+   "expected": {
+    "by": [
+     -8,
+     0
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      100,
+      100,
+      100,
+      310
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a box on its way up catches with a middle",
+   "things": [
+    [
+     100,
+     60,
+     190,
+     60
+    ]
+   ],
+   "points": [],
+   "moved": {
+    "box": [
+     300,
+     40,
+     320,
+     70
+    ]
+   },
+   "way": [
+    0,
+    -200
+   ],
+   "reach": 8,
+   "expected": {
+    "by": [
+     0,
+     5
+    ],
+    "to": null,
+    "marks": [
+     [
+      "line",
+      100,
+      60,
+      320,
+      60
+     ]
+    ]
+   }
+  }
+ ],
+ "held": [
+  {
+   "hold": "direction",
+   "way": [
+    10,
+    3
+   ],
+   "expected": [
+    10,
+    0
+   ]
+  },
+  {
+   "hold": "direction",
+   "way": [
+    10,
+    9
+   ],
+   "expected": [
+    9.5,
+    9.5
+   ]
+  },
+  {
+   "hold": "direction",
+   "way": [
+    -2,
+    9
+   ],
+   "expected": [
+    0,
+    9
+   ]
+  },
+  {
+   "hold": "direction",
+   "way": [
+    -10,
+    9
+   ],
+   "expected": [
+    -9.5,
+    9.5
+   ]
+  },
+  {
+   "hold": "square",
+   "way": [
+    -10,
+    3
+   ],
+   "expected": [
+    -10,
+    10
+   ]
+  },
+  {
+   "hold": "square",
+   "way": [
+    0,
+    -4
+   ],
+   "expected": [
+    4,
+    -4
+   ]
+  },
+  {
+   "hold": "axis",
+   "way": [
+    5,
+    -5
+   ],
+   "expected": [
+    0,
+    -5
+   ]
+  },
+  {
+   "hold": "axis",
+   "way": [
+    -6,
+    5
+   ],
+   "expected": [
+    -6,
+    0
+   ]
+  },
+  {
+   "hold": "none",
+   "way": [
+    3,
+    4
+   ],
+   "expected": [
+    3,
+    4
+   ]
+  }
+ ]
+}

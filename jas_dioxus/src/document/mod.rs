@@ -21,6 +21,7 @@ pub mod op_apply;
 pub mod paint;
 pub mod op_log;
 pub mod print_preferences;
+pub mod snap;
 
 // Container-seeded equivalence for the panel-ctx layer. See the module
 // header: this is the layer panel_bind_values structurally cannot reach.

@@ -415,6 +415,9 @@ unsafe fn jas_pointer_event_inner(
     let (_, tool) = slot.as_mut().expect("just built");
     tell(tool.as_ref(), &news);
 
+    // How things catch now (specification/SNAPPING.md): Ctrl lets go.
+    let painted = engine.store.borrow().get("align_use_preview_bounds").as_bool().unwrap_or(false);
+    engine.with_model_mut(|m| m.snapping = crate::document::snap::Snapping::now(mods & MOD_CMD != 0, painted));
     engine.with_model_mut(|m| match kind {
         KIND_PRESS => tool.on_press(m, dx, dy, shift, alt),
         KIND_MOVE => tool.on_move(m, dx, dy, shift, alt, dragging),

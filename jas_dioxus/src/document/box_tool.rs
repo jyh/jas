@@ -38,7 +38,7 @@ pub struct Boxed {
 /// What the box takes hold of: the selected elements, for a layer its children,
 /// for a shape in a transformed element (one of its points is selected) that one,
 /// without what is locked or stands in something locked.
-fn held(doc: &Document) -> Vec<ElementPath> {
+pub fn held(doc: &Document) -> Vec<ElementPath> {
     let mut out: Vec<ElementPath> = Vec::new();
     for es in &doc.selection {
         let children = if es.path.len() == 1 { doc.get_element(&es.path).and_then(|l| l.children()).map_or(0, |c| c.len()) } else { 0 };

@@ -5184,6 +5184,7 @@ private let gestureFixtures = [
     "alt_draws_from_the_middle.json",
     "box_with_handles.json",
     "points_of_a_pulled_shape.json",
+    "snapping.json",
     "alt_transforms_a_copy.json",
     "selection_click_and_escape.json",
     "draw_polygon.json",
@@ -5381,7 +5382,7 @@ private func applyGestureAppState(_ appState: [String: Any], to model: Model) {
 /// `ctx.model` and `ctx.requestUpdate` on the pointer path, so the hit-test
 /// closures and overlay hook are inert stubs. Mirrors the makeCtx helper used
 /// across the tool tests.
-private func gestureToolContext(_ model: Model) -> ToolContext {
+func gestureToolContext(_ model: Model) -> ToolContext {
     ToolContext(
         model: model,
         controller: Controller(model: model),
@@ -5482,6 +5483,7 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
         // event as the canvas does (`CanvasSubwindow`); the tool writes them to
         // the model's store. Rust's `run_gesture_case_on` does the same.
         tool.setDocumentFacts(artboardToolFacts(model))
+        model.snapping = caseSnapping(tc, ev)
         // shift/alt default false; dragging defaults false on move.
         let shift = corpusFlag(ev["shift"])
         let alt = corpusFlag(ev["alt"])
@@ -5568,6 +5570,14 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
         }
     }
     return model
+}
+
+/// Smart Snapping for one event, as the canvas says it before each: on in a case
+/// with `snap` (`reach`, 8 without it, and `painted`), and not in an event with
+/// `free`, where its key is held. Mirrors Rust `case_snapping`.
+private func caseSnapping(_ tc: [String: Any], _ ev: [String: Any]) -> Snapping? {
+    guard let snap = tc["snap"] as? [String: Any], !corpusFlag(ev["free"]) else { return nil }
+    return Snapping(reach: corpusNumber(snap["reach"]) ?? 8, painted: corpusFlag(snap["painted"]))
 }
 
 /// Seed the case's optional `selection` (a list of element paths, each selected

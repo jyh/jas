@@ -12218,6 +12218,202 @@
     ]
   },
   {
+    "name": "snapping_distance",
+    "function": "widget_tree",
+    "args": {
+      "dialog": "snapping_distance",
+      "ctx": {}
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "col",
+        "id": "",
+        "kind": "col",
+        "col": 5,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "type": "col",
+        "id": "",
+        "kind": "col",
+        "col": 7,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          1,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "type": "number_input",
+        "id": "sd_distance",
+        "kind": "number_input",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "type": "button",
+        "id": "sd_cancel",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1,
+          2
+        ],
+        "type": "button",
+        "id": "sd_ok",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      }
+    ]
+  },
+  {
     "name": "swatch_library_save",
     "function": "widget_tree",
     "args": {

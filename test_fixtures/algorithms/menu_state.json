@@ -44,6 +44,9 @@
         "preferences": {
           "selection": {
             "show_bounding_box": true
+          },
+          "smart_guides": {
+            "enabled": true
           }
         }
       }
@@ -408,6 +411,26 @@
         "label": "Show &Bounding Box",
         "enabled": false,
         "checked": true
+      },
+      {
+        "path": [
+          3,
+          8
+        ],
+        "action": "toggle_smart_snapping",
+        "label": "S&mart Snapping",
+        "enabled": false,
+        "checked": true
+      },
+      {
+        "path": [
+          3,
+          9
+        ],
+        "action": "open_snapping_distance",
+        "label": "Snapping &Distance...",
+        "enabled": false,
+        "checked": null
       },
       {
         "path": [
@@ -690,6 +713,9 @@
         "preferences": {
           "selection": {
             "show_bounding_box": false
+          },
+          "smart_guides": {
+            "enabled": false
           }
         }
       }
@@ -1054,6 +1080,26 @@
         "label": "Show &Bounding Box",
         "enabled": true,
         "checked": false
+      },
+      {
+        "path": [
+          3,
+          8
+        ],
+        "action": "toggle_smart_snapping",
+        "label": "S&mart Snapping",
+        "enabled": true,
+        "checked": false
+      },
+      {
+        "path": [
+          3,
+          9
+        ],
+        "action": "open_snapping_distance",
+        "label": "Snapping &Distance...",
+        "enabled": true,
+        "checked": null
       },
       {
         "path": [
@@ -1336,6 +1382,9 @@
         "preferences": {
           "selection": {
             "show_bounding_box": true
+          },
+          "smart_guides": {
+            "enabled": true
           }
         }
       }
@@ -1700,6 +1749,26 @@
         "label": "Show &Bounding Box",
         "enabled": true,
         "checked": true
+      },
+      {
+        "path": [
+          3,
+          8
+        ],
+        "action": "toggle_smart_snapping",
+        "label": "S&mart Snapping",
+        "enabled": true,
+        "checked": true
+      },
+      {
+        "path": [
+          3,
+          9
+        ],
+        "action": "open_snapping_distance",
+        "label": "Snapping &Distance...",
+        "enabled": true,
+        "checked": null
       },
       {
         "path": [
@@ -1982,6 +2051,9 @@
         "preferences": {
           "selection": {
             "show_bounding_box": true
+          },
+          "smart_guides": {
+            "enabled": true
           }
         }
       }
@@ -2346,6 +2418,26 @@
         "label": "Show &Bounding Box",
         "enabled": true,
         "checked": true
+      },
+      {
+        "path": [
+          3,
+          8
+        ],
+        "action": "toggle_smart_snapping",
+        "label": "S&mart Snapping",
+        "enabled": true,
+        "checked": true
+      },
+      {
+        "path": [
+          3,
+          9
+        ],
+        "action": "open_snapping_distance",
+        "label": "Snapping &Distance...",
+        "enabled": true,
+        "checked": null
       },
       {
         "path": [
@@ -2628,6 +2720,9 @@
         "preferences": {
           "selection": {
             "show_bounding_box": true
+          },
+          "smart_guides": {
+            "enabled": true
           }
         }
       }
@@ -2992,6 +3087,26 @@
         "label": "Show &Bounding Box",
         "enabled": true,
         "checked": true
+      },
+      {
+        "path": [
+          3,
+          8
+        ],
+        "action": "toggle_smart_snapping",
+        "label": "S&mart Snapping",
+        "enabled": true,
+        "checked": true
+      },
+      {
+        "path": [
+          3,
+          9
+        ],
+        "action": "open_snapping_distance",
+        "label": "Snapping &Distance...",
+        "enabled": true,
+        "checked": null
       },
       {
         "path": [

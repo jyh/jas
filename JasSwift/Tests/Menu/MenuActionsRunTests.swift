@@ -10,7 +10,7 @@ import Testing
 @Test func everyMenuModelVerbRunsItsYaml() {
     #expect(MenuActions.yamlVerbs == ["unlock_all", "hide_selection", "show_all", "lock", "select_all",
                                       "group", "ungroup", "ungroup_all", "simplify", "make_instance", "promote_to_concept",
-                                      "restore_drawn_shape", "reset_bounding_box", "toggle_bounding_box",
+                                      "restore_drawn_shape", "reset_bounding_box", "toggle_bounding_box", "toggle_smart_snapping",
                                       "undo", "redo"])
 }
 

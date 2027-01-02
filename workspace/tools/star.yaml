@@ -40,6 +40,13 @@ state:
   from_x: { default: 0 }
   from_y: { default: 0 }
 
+# What catches on the edges, middles and points around
+# (specification/SNAPPING.md, *For the tools*).
+snap:
+  - if: "event.type == 'mousedown' or tool.star.mode == 'drawing'"
+    catch: point
+    hold: none
+
 handlers:
 
   on_enter:
