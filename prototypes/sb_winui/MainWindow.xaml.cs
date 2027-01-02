@@ -1846,7 +1846,9 @@ public sealed partial class MainWindow : Window
         if (this.Content is UIElement root)
         {
             root.KeyDown += OnKeyDown;
-            root.KeyUp += OnKeyUp;
+            // Also a key whose going up something else has used: Alt's is the menu's.
+            root.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(OnKeyUp), handledEventsToo: true);
+            AccessKeyManager.IsDisplayModeEnabledChanged += (_, _) => OnMenuLettersChanged();
             // A window that loses the keyboard hears no key go up.
             this.Activated += (_, e) =>
             {
@@ -1985,7 +1987,7 @@ public sealed partial class MainWindow : Window
     {
         var p = e.GetCurrentPoint(this.Canvas).Properties;
         var mods = Mods(e);
-        if ((mods & JasCore.ModAlt) != 0) { _altUsed = true; }
+        if ((mods & JasCore.ModAlt) != 0) { _altUsed = true; LeaveMenuLetters(); }
         var (dx, dy) = KeyWire.WheelWay(p.MouseWheelDelta, p.IsHorizontalMouseWheel, (mods & JasCore.ModShift) != 0);
         var (x, y) = Physical(e);
         _canvas.Wheel(x, y, dx, dy, mods);
@@ -2026,6 +2028,7 @@ public sealed partial class MainWindow : Window
         _lastX = x;
         _lastY = y;
         if ((Mods(e) & JasCore.ModAlt) != 0) { _altUsed = true; }
+        LeaveMenuLetters();
         _canvas.Pointer(JasCore.PointerPress, x, y, Mods(e));
         e.Handled = true;
     }
@@ -2258,6 +2261,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == Windows.System.VirtualKey.Menu && !e.KeyStatus.WasKeyDown) { _altUsed = false; }
         // S2: while a dialog is shown, no key reaches the document. Escape
         // dismisses it (`jas_dialog_dismiss`), from a dialog text box too, and an
         // Enter that the focused control has no use of its own for presses the
@@ -2359,14 +2363,25 @@ public sealed partial class MainWindow : Window
     private void OnKeyUp(object sender, KeyRoutedEventArgs e)
     {
         if (KeyWire.HeldName((int)e.Key, onSurface: true) is { } held) { _canvas.KeyHeld(held, false, KeyMods()); }
-        // Alt alone opens the menu's letters when it goes up, and the next key is
-        // then the menu's. Not when it was held for a drag or the wheel.
-        if (e.Key == Windows.System.VirtualKey.Menu && _altUsed)
-        {
-            e.Handled = true;
-            AccessKeyManager.ExitDisplayMode();
-        }
-        if (e.Key == Windows.System.VirtualKey.Menu) { _altUsed = false; }
+    }
+
+    /// <summary>
+    /// Alt alone opens the menu's letters (Alt, E, L runs Edit > Paste Preserving
+    /// Layers). Alt held for a drag or the wheel must not: the next letter would
+    /// run a menu line instead of taking a tool. WinUI keeps Alt's going up for
+    /// itself then, so the engine is told here that the key is up.
+    /// </summary>
+    private void OnMenuLettersChanged()
+    {
+        var on = AccessKeyManager.IsDisplayModeEnabled;
+        Report($"MENU LETTERS on={(on ? "true" : "false")} alt-used={(_altUsed ? "true" : "false")}");
+        if ((KeyMods() & JasCore.ModAlt) == 0) { _canvas.KeyHeld("Alt", false, KeyMods()); }
+        if (on && _altUsed) { DispatcherQueue.TryEnqueue(LeaveMenuLetters); }
+    }
+
+    private static void LeaveMenuLetters()
+    {
+        if (AccessKeyManager.IsDisplayModeEnabled) { AccessKeyManager.ExitDisplayMode(); }
     }
 
     private string? HeldName(KeyRoutedEventArgs e, object root) =>
