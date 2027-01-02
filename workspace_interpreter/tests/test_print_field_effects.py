@@ -23,7 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 FAMILIES = [
     "doc.set_print_preferences_field", "doc.set_marks_and_bleed_field", "doc.set_output_field",
     "doc.set_output_ink_field", "doc.set_graphics_field", "doc.set_color_management_field",
-    "doc.set_document_setup_field", "doc.set_advanced_field",
+    "doc.set_document_setup_field",
 ]
 
 
@@ -420,7 +420,6 @@ def test_active_document_view_print_preferences_reflects_edits_and_partial_store
             {"doc.set_output_ink_field": {"index": 1, "field": "dot_shape", "value": '"diamond"'}},
             {"doc.set_graphics_field": {"field": "postscript_level", "value": '"level_2"'}},
             {"doc.set_color_management_field": {"field": "rendering_intent", "value": '"perceptual"'}},
-            {"doc.set_advanced_field": {"field": "print_as_bitmap", "value": "true"}},
         ],
         {},
         store,
@@ -436,7 +435,7 @@ def test_active_document_view_print_preferences_reflects_edits_and_partial_store
     assert pp["output"]["inks"][1]["dot_shape"] == "diamond"
     assert pp["graphics"]["postscript_level"] == "level_2"
     assert pp["color_management"]["rendering_intent"] == "perceptual"
-    assert pp["advanced"]["print_as_bitmap"] is True
+    assert pp["advanced"]["print_as_bitmap"] is False
 
     # Partial store document fills omitted keys from PrintPreferences() defaults.
     partial = StateStore(

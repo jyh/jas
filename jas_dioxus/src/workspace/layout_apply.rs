@@ -31,7 +31,7 @@
 //! always carry well-formed params) replay byte-identically.
 
 use crate::workspace::workspace::{
-    DockEdge, DockId, GroupAddr, PanelAddr, PanelKind, WorkspaceLayout,
+    DockEdge, DockId, DragPayload, DropTarget, GroupAddr, PanelAddr, PanelKind, WorkspaceLayout,
 };
 use crate::workspace::pane::PaneId;
 use crate::workspace::workspace::PaneKind;
@@ -150,7 +150,7 @@ fn parse_dock_edge(s: &str) -> Option<DockEdge> {
 
 /// Parse a pane-kind string to its `PaneKind`. Unknown falls back to `Canvas`
 /// (matches `test_json::parse_pane_kind`).
-fn parse_pane_kind(s: &str) -> PaneKind {
+pub(crate) fn parse_pane_kind(s: &str) -> PaneKind {
     match s {
         "toolbar" => PaneKind::Toolbar,
         "dock" => PaneKind::Dock,
@@ -255,6 +255,50 @@ pub fn op_move_panel_to_group_at(from: PanelAddr, to: GroupAddr, to_index: usize
 /// Another Group".
 pub fn reorder_to_for_drop_slot(from: usize, slot: usize) -> usize {
     if slot > from { slot - 1 } else { slot }
+}
+
+/// The `to` for a whole group dragged from `from` and dropped at dock `slot`
+/// of `to_dock` (a gap between groups, counted with the dragged group still in
+/// place). Within its own dock the move takes an index AFTER the group is
+/// removed, so a slot past it drops by one; into another dock the slot is the
+/// index. WORKSPACE.md "Moving a Panel to Another Group"; row 133.
+pub(crate) fn group_slot_drop_index(from: GroupAddr, to_dock: DockId, slot: usize) -> usize {
+    if from.dock_id == to_dock {
+        reorder_to_for_drop_slot(from.group_idx, slot)
+    } else {
+        slot
+    }
+}
+
+/// What is dragged, a panel or a group, dropped on a dock: into a row of tabs or
+/// at a gap between groups (WORKSPACE.md, "Tabs and groups"). An edge of the
+/// window is no place in a dock, and nothing happens.
+pub fn drop_on_dock(layout: &mut WorkspaceLayout, what: DragPayload, target: DropTarget) {
+    match (what, target) {
+        (DragPayload::Group(from), DropTarget::GroupSlot { dock_id, group_idx }) => {
+            if from.dock_id == dock_id {
+                // The slot is converted to the post-removal index, so the group lands at the bar (row 133).
+                layout.move_group_within_dock(dock_id, from.group_idx, group_slot_drop_index(from, dock_id, group_idx));
+            } else {
+                layout.move_group_to_dock(from, dock_id, group_idx);
+            }
+        }
+        (DragPayload::Panel(from), DropTarget::GroupSlot { dock_id, group_idx }) => {
+            layout.insert_panel_as_new_group(from, dock_id, group_idx);
+        }
+        (DragPayload::Group(from), DropTarget::TabBar { group, .. }) => {
+            layout.move_group_to_dock(from, group.dock_id, group.group_idx);
+        }
+        // The same group: the slot is converted to the post-removal index, so the panel lands at the caret (row 130).
+        (DragPayload::Panel(from), DropTarget::TabBar { group, index }) if from.group == group => {
+            layout.reorder_panel(group, from.panel_idx, reorder_to_for_drop_slot(from.panel_idx, index));
+        }
+        // The hovered position (row 128): the panel lands where the caret was drawn.
+        (DragPayload::Panel(from), DropTarget::TabBar { group, index }) => {
+            layout.move_panel_to_group_at(from, group, Some(index));
+        }
+        (_, DropTarget::Edge(_)) => {}
+    }
 }
 
 /// `{op:"redock", dock_id}`.
@@ -418,6 +462,20 @@ pub fn layout_apply_checked(layout: &mut WorkspaceLayout, op: &serde_json::Value
                 },
                 op.get("to_index").and_then(serde_json::Value::as_u64).map(|i| i as usize),
             );
+        }
+        // What a hand drags, let go over a dock: `to_index` among the tabs of the group `to_group_idx`,
+        // or, without it, at the gap `to_group_idx` between the groups of `to_dock_id`.
+        "drop_on_dock" => {
+            let from = GroupAddr { dock_id: DockId(u(op, "dock_id")), group_idx: u(op, "group_idx") };
+            let what = match op["panel_idx"].as_u64() {
+                Some(i) => DragPayload::Panel(PanelAddr { group: from, panel_idx: i as usize }),
+                None => DragPayload::Group(from),
+            };
+            let (dock_id, group_idx) = (DockId(u(op, "to_dock_id")), u(op, "to_group_idx"));
+            drop_on_dock(layout, what, match op["to_index"].as_u64() {
+                Some(i) => DropTarget::TabBar { group: GroupAddr { dock_id, group_idx }, index: i as usize },
+                None => DropTarget::GroupSlot { dock_id, group_idx },
+            });
         }
         "detach_group" => {
             let fid = layout.detach_group(
@@ -639,6 +697,43 @@ mod tests {
     use super::*;
     use crate::workspace::workspace::DockEdge;
     use serde_json::json;
+
+    /// "Tabs and groups" of WORKSPACE.md, a row of its table each, as a shell sends them.
+    #[test]
+    fn a_drop_on_a_dock_lands_where_the_bar_was_drawn() {
+        let start = WorkspaceLayout::default_layout();
+        let names = |l: &WorkspaceLayout| -> Vec<Vec<PanelKind>> {
+            l.anchored_dock(DockEdge::Right).unwrap().groups.iter().map(|g| g.panels.clone()).collect()
+        };
+        let was = names(&start);
+        let drop = |op: serde_json::Value| {
+            let mut l = start.clone();
+            let mut op = op;
+            (op["op"], op["dock_id"], op["to_dock_id"]) = (json!("drop_on_dock"), json!(0), json!(0));
+            layout_apply(&mut l, &op);
+            l
+        };
+        // A panel among the tabs of another group: there, and active.
+        let l = drop(json!({"group_idx": 0, "panel_idx": 0, "to_group_idx": 1, "to_index": 1}));
+        let now = names(&l);
+        let target = if was[0].len() == 1 { 0 } else { 1 };
+        assert_eq!(now[target][1], was[0][0]);
+        assert_eq!(l.anchored_dock(DockEdge::Right).unwrap().groups[target].active, 1);
+        // Within its own row: at the gap, which counts the panel itself.
+        let two = was.iter().position(|g| g.len() > 1).unwrap();
+        let now = names(&drop(json!({"group_idx": two, "panel_idx": 0, "to_group_idx": two, "to_index": 2})));
+        assert_eq!((now[two][0], now[two][1]), (was[two][1], was[two][0]));
+        // At a gap between groups: a new group there.
+        let now = names(&drop(json!({"group_idx": two, "panel_idx": 0, "to_group_idx": 0})));
+        assert_eq!((now.len(), now[0].clone()), (was.len() + 1, vec![was[two][0]]));
+        // A group at a gap below it, and onto a row of tabs: it takes that group's number.
+        let now = names(&drop(json!({"group_idx": 0, "to_group_idx": 2})));
+        assert_eq!((&now[0], &now[1]), (&was[1], &was[0]));
+        let now = names(&drop(json!({"group_idx": 2, "to_group_idx": 0, "to_index": 0})));
+        assert_eq!((&now[0], &now[1]), (&was[2], &was[0]));
+        // No such group: nothing changes.
+        assert_eq!(names(&drop(json!({"group_idx": 99, "to_group_idx": 0}))), was);
+    }
 
     fn edges(l: &WorkspaceLayout) -> Vec<DockEdge> {
         l.anchored.iter().map(|(e, _)| *e).collect()

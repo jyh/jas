@@ -905,6 +905,12 @@ internal static class PanelWire
     /// </summary>
     internal static double WordsTop(double place, double line) => line < place ? (place - line) / 2 : 0;
 
+    /// <summary>
+    /// Whether the engine gave words room for more than one line: a sentence of
+    /// a dialog, which breaks into lines where a label of a panel is cut short.
+    /// </summary>
+    internal static bool HasLines(double place, double line) => place >= 2 * line;
+
     /// <summary>Row 656: the size of a leaf's words when its spec gives none.</summary>
     internal const double DefaultWordSize = 12;
 
@@ -1074,6 +1080,7 @@ internal static class PanelWire
             ["placeholder"] = (true, "a preview tile shows only a picture"),
             ["element_preview"] = (false, "drawn only as the Layers row's thumbnail (lp_preview), beside the name text that names the row (row 338)"),
             ["brush_preview"] = (true, "a preview shows only a picture"),
+            ["page_preview"] = (true, "the picture of a printed page shows only a picture; its two buttons have names of their own"),
             ["color_bar"] = (true, "a colour bar shows only colour"),
             ["color_hue_bar"] = (true, "a hue bar shows only colour"),
             ["color_gradient"] = (true, "a gradient field shows only colour"),
@@ -1598,6 +1605,21 @@ internal static class PanelWire
 
 
     /// <summary>
+    /// The logo that a pane's plan shows where no document is open, an SVG; null
+    /// while there is one.
+    /// </summary>
+    internal static string? Logo(string planJson)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(planJson);
+        foreach (var leaf in doc.RootElement.GetProperty("leaves").EnumerateArray())
+        {
+            if (leaf.GetProperty("type").GetString() == "brand_logo"
+                && leaf.TryGetProperty("display", out var shown) && shown.TryGetProperty("logo.svg", out var svg)) { return svg.GetString(); }
+        }
+        return null;
+    }
+
+    /// <summary>
     /// §255: the y at which the chrome container <paramref name="surfaceId"/>
     /// starts, so the shell's own drawing surface sits where the plan puts it and
     /// the strip above it is the plan's. Null when the plan does not parse or
@@ -1818,6 +1840,62 @@ internal static class MenuWire
         }
         return (text.ToString(), key);
     }
+
+    /// <summary>What a chosen item sends: its id, and in a submenu whose rows the
+    /// engine gives the number of the row.</summary>
+    internal static string Request(string itemId, int? row)
+    {
+        var request = new System.Text.Json.Nodes.JsonObject { ["menu_item"] = itemId };
+        if (row is { } n) { request["row"] = n; }
+        return request.ToJsonString();
+    }
+
+    /// <summary>
+    /// The rows that the engine gives the submenu <paramref name="id"/>
+    /// (`jas_menu_rows`), each with the number it goes back by; null when it
+    /// gives none. A row with no label is a separator.
+    /// </summary>
+    internal static List<(int Row, string? Label, bool? Checked, bool Enabled)>? Rows(string rowsJson, string id)
+    {
+        if (rowsJson.Length == 0) { return null; }
+        using var doc = System.Text.Json.JsonDocument.Parse(rowsJson);
+        if (!doc.RootElement.TryGetProperty(id, out var rows)) { return null; }
+        return rows.EnumerateArray().Select((r, i) =>
+        {
+            if (r.GetProperty("kind").GetString() != "item") { return (i, (string?)null, (bool?)null, false); }
+            return (i, r.GetProperty("label").GetString(), Mark(r), r.GetProperty("enabled").GetBoolean());
+        }).ToList();
+    }
+
+    /// <summary>
+    /// The menu at a right click on the drawing, as the Mac app has it: lines of
+    /// the Edit menu, with its words and its say on what can be chosen, and Delete,
+    /// which the menus lack and which goes with Cut. A row with no label is a
+    /// separator; a line that the menus do not hold is left out.
+    /// </summary>
+    internal static List<(string Id, string? Label, bool Enabled)> AtTheDrawing(Func<string, (string Text, bool Enabled)?> line)
+    {
+        var rows = new List<(string, string?, bool)>();
+        foreach (var id in new[] { "menu_cut", "menu_copy", "menu_paste", "", DeleteLine, "", "menu_select_all" })
+        {
+            if (id.Length == 0) { rows.Add(("", null, false)); }
+            else if (id == DeleteLine) { rows.Add((id, "Delete", line("menu_cut")?.Enabled == true)); }
+            else if (line(id) is { } l) { rows.Add((id, l.Text, l.Enabled)); }
+        }
+        return rows;
+    }
+
+    /// <summary>The line that is the Delete key.</summary>
+    internal const string DeleteLine = "canvas_delete";
+
+    /// <summary>A row's check mark: null for one that never has any.</summary>
+    internal static bool? Mark(System.Text.Json.JsonElement row) =>
+        row.TryGetProperty("checked", out var c) ? c.ValueKind switch
+        {
+            System.Text.Json.JsonValueKind.True => true,
+            System.Text.Json.JsonValueKind.False => false,
+            _ => null,
+        } : null;
 }
 
 /// <summary>
@@ -2581,6 +2659,41 @@ internal sealed class LongPressGate
 }
 
 /// <summary>
+/// What the appearance in use looks like, a layout's `"look"`: its name, whether
+/// its window is dark, and the theme's colours by name. The shell chooses none.
+/// </summary>
+internal sealed record Look(string Name, bool Dark, IReadOnlyDictionary<string, (byte R, byte G, byte B)> Colors)
+{
+    /// <summary>Null for a layout without one. A colour that is no `#rrggbb` is not in the list.</summary>
+    internal static Look? Read(string layout)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(layout);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("look", out var look)
+                || look.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !look.TryGetProperty("name", out var name)
+                || name.ValueKind != System.Text.Json.JsonValueKind.String
+                || !look.TryGetProperty("dark", out var dark)
+                || !look.TryGetProperty("colors", out var all)
+                || all.ValueKind != System.Text.Json.JsonValueKind.Object) { return null; }
+            var colors = new Dictionary<string, (byte R, byte G, byte B)>(StringComparer.Ordinal);
+            foreach (var c in all.EnumerateObject())
+            {
+                if (c.Value.ValueKind == System.Text.Json.JsonValueKind.String
+                    && PanelWire.SurfaceFill(c.Value.GetString()) is { } rgb) { colors[c.Name] = rgb; }
+            }
+            return new Look(name.GetString() ?? "", dark.ValueKind == System.Text.Json.JsonValueKind.True, colors);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>
 /// The engine's dock layout (`jas_layout_state`, floating panels FP-3): the
 /// shell draws the dock from it and sends `layout_apply` verbs back, holding
 /// no dock state of its own. Read strictly: a reply the engine would never
@@ -2814,8 +2927,8 @@ internal static class LayoutWire
     /// <summary>
     /// R1-4b S5: the (dock id, group index) a group's pane key addresses, the
     /// pair every layout verb takes. `dock{i}` is the Right dock's group i;
-    /// `edgeL{d}g{i}` and `edgeB{d}g{i}` name dock d's group i. Null for any
-    /// other key: a floating group is not addressed here (FP-4a).
+    /// `edgeL{d}g{i}`, `edgeB{d}g{i}` and `float{d}g{i}` name dock d's group i.
+    /// Null for any other key.
     /// </summary>
     internal static (int DockId, int GroupIdx)? GroupAddress(string key, int rightDockId)
     {
@@ -2825,7 +2938,8 @@ internal static class LayoutWire
         {
             return int.TryParse(key.AsSpan(4), Digits, inv, out var i) ? (rightDockId, i) : null;
         }
-        if (!key.StartsWith("edgeL", StringComparison.Ordinal) && !key.StartsWith("edgeB", StringComparison.Ordinal)) { return null; }
+        if (!key.StartsWith("edgeL", StringComparison.Ordinal) && !key.StartsWith("edgeB", StringComparison.Ordinal)
+            && !key.StartsWith("float", StringComparison.Ordinal)) { return null; }
         var rest = key.AsSpan(5);
         var g = rest.IndexOf('g');
         return g > 0
@@ -2845,7 +2959,13 @@ internal static class LayoutWire
             return Dock(stateJson) is { } right && GroupAddress(key, right.DockId) is { } a && a.GroupIdx < right.Groups.Count
                 ? right.Groups[a.GroupIdx].Collapsed : null;
         }
-        if (GroupAddress(key, -1) is not { } at || AnchoredDocks(stateJson) is not { } docks) { return null; }
+        if (GroupAddress(key, -1) is not { } at) { return null; }
+        if (key.StartsWith("float", StringComparison.Ordinal))
+        {
+            var groups = Floating(stateJson)?.FirstOrDefault(f => f.DockId == at.DockId)?.Groups;
+            return groups is not null && at.GroupIdx < groups.Count ? groups[at.GroupIdx].Collapsed : null;
+        }
+        if (AnchoredDocks(stateJson) is not { } docks) { return null; }
         var edge = key.StartsWith("edgeL", StringComparison.Ordinal) ? "left" : "bottom";
         var dock = docks.FirstOrDefault(x => x.Dock.DockId == at.DockId && x.Edge == edge);
         return dock is not null && at.GroupIdx < dock.Dock.Groups.Count ? dock.Dock.Groups[at.GroupIdx].Collapsed : null;
@@ -2902,6 +3022,12 @@ internal static class LayoutWire
         }
         return widths;
     }
+
+    /// <summary>The same of the floating docks: a frame's width less its border on both sides and the pane's padding.</summary>
+    internal static IReadOnlyList<KeyValuePair<string, long>> FloatPaneWidths(IReadOnlyList<Floated> floating, double pad, double border) =>
+        floating.SelectMany(f => Enumerable.Range(0, f.Groups.Count)
+                .Select(gi => new KeyValuePair<string, long>(FloatKey(f.DockId, gi), (long)Math.Floor(f.Width - 2 * border - 2 * pad))))
+            .Where(w => w.Value >= 1).ToList();
 
     /// <summary>
     /// Rule 6 (WORKSPACE.md "Where each edge dock is drawn"): a Bottom dock lays
@@ -3004,6 +3130,44 @@ internal static class LayoutWire
 
     internal static string DetachPanel(int dockId, int groupIdx, int panelIdx, double x, double y) =>
         Op(new() { ["op"] = "detach_panel", ["dock_id"] = dockId, ["group_idx"] = groupIdx, ["panel_idx"] = panelIdx, ["x"] = x, ["y"] = y });
+
+    /// <summary>A tab of the group becomes its active one (`set_active_panel`).</summary>
+    internal static string SetActive(int dockId, int groupIdx, int panelIdx) =>
+        Op(new() { ["op"] = "set_active_panel", ["dock_id"] = dockId, ["group_idx"] = groupIdx, ["panel_idx"] = panelIdx });
+
+    /// <summary>The × of a tab (`close_panel`).</summary>
+    internal static string ClosePanel(int dockId, int groupIdx, int panelIdx) =>
+        Op(new() { ["op"] = "close_panel", ["dock_id"] = dockId, ["group_idx"] = groupIdx, ["panel_idx"] = panelIdx });
+
+    /// <summary>The × of a pane's title bar.</summary>
+    internal static string HidePane(string kind) => Op(new() { ["op"] = "hide_pane", ["kind"] = kind });
+
+    /// <summary>The chevron of the dock's title bar.</summary>
+    internal static string ToggleDock { get; } = Op(new() { ["op"] = "toggle_dock_collapsed", ["edge"] = "right" });
+
+    /// <summary>A double click on the canvas's title bar, and Restore.</summary>
+    internal static string ToggleMaximized { get; } = Op(new() { ["op"] = "toggle_canvas_maximized" });
+
+    /// <summary>A tab, or the group when <paramref name="panel"/> is null, let go over a dock: at the gap
+    /// <paramref name="tab"/> among the tabs of that group, or at the gap of that number between the groups.</summary>
+    internal static string DropOnDock((int DockId, int GroupIdx) from, int? panel, (int DockId, int GroupIdx) to, int? tab)
+    {
+        var op = new Dictionary<string, object> { ["op"] = "drop_on_dock", ["dock_id"] = from.DockId, ["group_idx"] = from.GroupIdx };
+        if (panel is { } p) { op["panel_idx"] = p; }
+        (op["to_dock_id"], op["to_group_idx"]) = (to.DockId, to.GroupIdx);
+        if (tab is { } t) { op["to_index"] = t; }
+        return Op(op);
+    }
+
+    /// <summary>The same let go elsewhere in the window, <paramref name="w"/> by <paramref name="h"/>: it floats
+    /// there, or goes to the edge of the window that it is near to.</summary>
+    internal static string LetGo((int DockId, int GroupIdx) from, int? panel, double x, double y, double w, double h)
+    {
+        var op = new Dictionary<string, object> { ["op"] = panel is null ? "detach_group" : "detach_panel", ["dock_id"] = from.DockId, ["group_idx"] = from.GroupIdx };
+        if (panel is { } p) { op["panel_idx"] = p; }
+        (op["x"], op["y"], op["viewport_w"], op["viewport_h"]) = (x, y, w, h);
+        return Op(op);
+    }
 
     /// <summary>The distance in DIPs a press must travel before it is a drag, not a click.</summary>
     internal const double TearOutThreshold = 8;
@@ -3252,6 +3416,10 @@ internal static class ActWire
     /// engine's `close_saved_tab`, which closes it only if it was saved.
     /// </summary>
     internal static bool SaveThenCloseTab(string reply) => NamedTrue(reply, "save_then_close_tab");
+
+    /// <summary>`"pick_screen_color": true`, in the reply of Pick from Screen: the
+    /// shell shows its picker (<c>ScreenPicker</c>).</summary>
+    internal static bool PickScreenColor(string reply) => NamedTrue(reply, "pick_screen_color");
 
     /// <summary>
     /// jas §364 (plan § 5 slice 8): `"clipboard_write": <text> | null`, in every
@@ -3912,6 +4080,7 @@ internal static class ProbeWire
             ["UiStallDoneCmd"] = (false, "a timing receipt"),
             ["MenuRefreshCmd"] = (false, "a read of enablement"),
             ["SaveCmd"] = (false, "writes a file, not the document"),
+            ["KeepCmd"] = (false, "stores the open drawings and changes none"),
             ["KeyHeldCmd"] = (false, "a tool lent, or a drag's next look; the release probes"),
             ["WheelCmd"] = (false, "the view, not the document"),
             ["SaveRequestCmd"] = (false, "writes a file, not the document"),
@@ -3921,6 +4090,7 @@ internal static class ProbeWire
             ["DockOpenCmd"] = (false, "the dock's layout, not the document"),
             ["LayoutOpCmd"] = (false, "the dock's layout, not the document"),
             ["EdgeRectsCmd"] = (false, "a geometry read"),
+            ["PanesCmd"] = (false, "the panes, not the document"),
             ["PaneWidthCmd"] = (false, "the dock's layout, not the document"),
             ["DockWidthCmd"] = (false, "the dock's layout, not the document"),
             ["McpAttachCmd"] = (false, "a client attaching"),

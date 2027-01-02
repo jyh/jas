@@ -48,13 +48,13 @@ pub struct JasBytes {
 }
 
 impl JasBytes {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         JasBytes { ptr: std::ptr::null(), len: 0 }
     }
 
     /// Leak a `String` into a caller-owned span. The capacity is dropped to the
     /// length first so `jas_free` can reconstitute the exact allocation.
-    fn from_string(s: String) -> Self {
+    pub(crate) fn from_string(s: String) -> Self {
         Self::from_vec(s.into_bytes())
     }
 
@@ -210,8 +210,13 @@ pub struct JasEngine {
     tool: RefCell<Option<(usize, Box<dyn crate::tools::tool::CanvasTool>)>>,
     /// The tools that a held key has put aside (Space, Z).
     pub(crate) loans: RefCell<crate::ffi_hands::Loans>,
+    /// What the system lends, as the shell said (`host.*`, `ffi_screen`).
+    pub(crate) host_lends: RefCell<serde_json::Map<String, serde_json::Value>>,
+    pub(crate) pane_hand: RefCell<crate::ffi_panes::Hand>,
     /// The dock layout a shell draws (FP-2): `None` until `jas_layout_load`.
-    layout: RefCell<Option<crate::workspace::workspace::WorkspaceLayout>>,
+    pub(crate) layout: RefCell<Option<crate::workspace::workspace::WorkspaceLayout>>,
+    /// Where the arrangement and the open drawings are kept (`ffi_keep`).
+    pub(crate) keep: RefCell<crate::ffi_keep::Keep>,
     /// The PENDING timers (finding 1 of the 10-30 sitting), by (panel, timer
     /// id): the effects a `start_timer` keeps until the shell's tick. The
     /// shell holds only the clock, so a tick for an id not here (cancelled,
@@ -505,7 +510,10 @@ impl JasEngine {
             surface_px: std::cell::Cell::new(None),
             tool: RefCell::new(None),
             loans: RefCell::default(),
+            host_lends: RefCell::default(),
+            pane_hand: RefCell::default(),
             layout: RefCell::new(None),
+            keep: RefCell::default(),
             timers: RefCell::new(std::collections::BTreeMap::new()),
             timer_seq: std::cell::Cell::new(0),
             mcp: RefCell::new(crate::mcp::SessionState::new()),
@@ -643,6 +651,13 @@ pub unsafe extern "C" fn jas_document_svg(e: *mut JasEngine) -> JasBytes {
     out
 }
 
+/// The menu's rows without the one line of the menu file that no app shows:
+/// Save As… under Appearance, which nothing carries out (APP.md).
+fn shown_menu_rows(mut rows: serde_json::Value) -> serde_json::Value {
+    if let Some(rows) = rows.as_array_mut() { rows.retain(|r| r["action"] != "save_appearance_as"); }
+    rows
+}
+
 /// The menubar's STATIC shape — labels, shortcuts, separators, submenu titles.
 ///
 /// ⭐ THE OTHER HALF OF [`jas_menu_state`], AND THE REASON A SHELL NEEDS BOTH.
@@ -674,7 +689,7 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
     if !menubar.is_array() {
         return JasBytes::empty();
     }
-    let rows = crate::interpreter::menu_state::menu_structure(&menubar);
+    let rows = shown_menu_rows(crate::interpreter::menu_state::menu_structure(&menubar));
     let out = JasBytes::from_string(serde_json::to_string(&rows).unwrap_or_default());
     ffi_instr::record_out(Crossing::MenuStructure, out.len);
     out
@@ -697,12 +712,11 @@ pub extern "C" fn jas_menu_structure() -> JasBytes {
 ///   can_undo, can_redo, is_modified}` and **WINS** on them — a shell that could
 ///   assert `can_undo` would be holding document state, which is **BL1**;
 /// * once a layout is loaded ([`jas_layout_load`]) the engine also supplies
-///   `panes.*` from the pane layout it holds, and **WINS** on it: the Window
-///   menu's Toolbar / Panels run on that layout, so their checkmarks read it;
+///   `panes.*`, `panels.*` and `workspace.*` from the arrangement it holds, and
+///   **WINS** on them: the Window menu runs on it, so its check marks read it;
 /// * the **engine** supplies `state.tab_count` and `active_document.has_filename`
 ///   too, since it holds the open documents (`ffi_tabs`), and **WINS** on them;
-/// * the **shell** supplies everything else (`workspace.has_saved_layout`,
-///   `panels.*`, and `panes.*` before a layout load).
+/// * the **shell** supplies those three before a layout load.
 ///
 /// A NULL or empty ctx is therefore **not** "empty scope": it is "the shell
 /// supplies nothing", and every session predicate falls to the evaluator's own
@@ -755,11 +769,11 @@ pub unsafe extern "C" fn jas_menu_state(
     ctx.insert("state".into(), serde_json::Value::Object(state));
     // The panes, once the engine holds a pane layout ([`jas_layout_load`]):
     // the layout's, and they win over the shell's, as the document facts do.
-    let held_panes = engine.layout.borrow().as_ref()
-        .map(|l| crate::layout_seed::shell_state(l)["panes"].clone())
-        .filter(|p| p.is_object());
-    if let Some(panes) = held_panes {
-        ctx.insert("panes".into(), panes);
+    if let Some(l) = engine.layout.borrow().as_ref() {
+        let panes = crate::layout_seed::shell_state(l)["panes"].clone();
+        if panes.is_object() { ctx.insert("panes".into(), panes); }
+        ctx.insert("panels".into(), crate::workspace::kept::panels_on_screen(l));
+        ctx.insert("workspace".into(), engine.workspace_names());
     }
 
     let Some(ws) = crate::interpreter::workspace::Workspace::load() else {
@@ -773,6 +787,7 @@ pub unsafe extern "C" fn jas_menu_state(
         &menubar,
         &serde_json::Value::Object(ctx),
     );
+    let rows = shown_menu_rows(rows);
     let out = JasBytes::from_string(serde_json::to_string(&rows).unwrap_or_default());
     ffi_instr::record_out(Crossing::MenuState, out.len);
     out
@@ -834,9 +849,14 @@ fn tool_param_literal(v: &serde_json::Value) -> Option<String> {
 }
 
 fn engine_scope_of(engine: &JasEngine, panel_id: &str) -> serde_json::Value {
-    crate::panel_scope::engine_scope_open(
+    let mut scope = crate::panel_scope::engine_scope_open(
         &engine.panel.borrow(), &engine.store.borrow(), &engine.model.borrow(), panel_id,
-        &engine.open_documents())
+        &engine.open_documents());
+    if let (Some(all), serde_json::Value::Object(names)) = (scope["workspace"].as_object_mut(), engine.workspace_names()) {
+        all.extend(names);
+    }
+    scope["host"] = engine.host_lends.borrow().clone().into();
+    scope
 }
 
 fn panel_ctx_for(
@@ -859,7 +879,7 @@ fn panel_ctx_for(
 }
 
 fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
-    panel_ctx_for(engine, ws, panel_id, None)
+    panel_ctx_for(engine, ws, panel_id, engine.appearance().as_deref())
 }
 
 /// Give `panel_id` a store scope, seeded from its declared `state:` defaults,
@@ -1182,13 +1202,14 @@ pub unsafe extern "C" fn jas_dock_layout(name: *const u8, len: usize) -> JasByte
     out
 }
 
+/// The size that the engine's panes are made for before a shell has said how
+/// large their room is ([`crate::ffi_panes::jas_panes`]), and for good in one
+/// that lays out columns of its own. No window has it, so panes of this size are
+/// known for what they are.
+pub(crate) const ENGINE_PANE_VIEWPORT: (f64, f64) = (1200.125, 900.125);
+
 /// The engine's layout as a shell draws it, or the empty span with
 /// `{"panel_event":"NoLayout"}` before a load.
-/// The viewport the engine's pane layout is seeded at. Nominal: no reply
-/// carries pane geometry, only visibility and maximization. A shell that needs
-/// geometry passes its own cell ([`jas_layout_edge_rects`], jas 823).
-const ENGINE_PANE_VIEWPORT: (f64, f64) = (1200.0, 900.0);
-
 fn layout_reply(engine: &JasEngine) -> JasBytes {
     match engine.layout.borrow().as_ref() {
         Some(l) => JasBytes::from_string(crate::layout_seed::shell_state(l).to_string()),
@@ -1299,6 +1320,7 @@ pub unsafe extern "C" fn jas_layout_apply(e: *mut JasEngine, op: *const u8, len:
         }
         *layout = next;
     }
+    engine.keep_arrangement();
     let out = layout_reply(engine);
     ffi_instr::record_out(Crossing::LayoutApply, out.len);
     out
@@ -1589,6 +1611,7 @@ pub unsafe extern "C" fn jas_panel_behavior(
         Ok(ran) => ran,
         Err(r) => return refuse(r),
     };
+    engine.keep_arrangement();
     ran.doc_changed |= settle_tabs(engine, &ws, &mut named);
     let timers = apply_timers(engine, id, &timer_ops);
     // A toolbar click wrote `active_tool`; the pointer must now drive that tool.
@@ -1950,6 +1973,7 @@ fn act_reply<T: serde::Serialize>(engine: &JasEngine, changed: &T, doc_changed: 
                        "layout": named.layout});
     // Only when it is asked, so that every other reply keeps its shape.
     if named.save_then_close_tab { reply["save_then_close_tab"] = true.into(); }
+    if named.pick_screen_color { reply["pick_screen_color"] = true.into(); }
     reply
 }
 
@@ -1991,6 +2015,11 @@ struct Named {
     /// The layout after a `layout:` effect (Window > Toolbar), as
     /// [`jas_layout_state`] answers it; the engine has already committed it.
     layout: Option<serde_json::Value>,
+    /// Save in the dialog `workspace_save_as` ([`jas_dialog_event`] stores it).
+    save_layout_as: Option<String>,
+    /// Pick from Screen: the shell shows its picker, and what is picked comes
+    /// back as `set_active_color`.
+    pick_screen_color: bool,
 }
 
 impl Named {
@@ -1998,7 +2027,7 @@ impl Named {
         Named { remove_tab: host.removed_tab, close_window: host.closed_window,
                 ask_to_close: host.ask_to_close, save_then_close_tab: host.save_then_close_tab,
                 save_all_then_close: host.save_all_then_close, clipboard_write: host.clipboard_write,
-                export_pdf: host.export_pdf,
+                export_pdf: host.export_pdf, save_layout_as: host.save_layout_as, pick_screen_color: false,
                 layout: host.layout.filter(|_| host.layout_ran).map(|l| crate::layout_seed::shell_state(&l)) }
     }
 }
@@ -2271,7 +2300,7 @@ pub unsafe extern "C" fn jas_dispatch_action(
 ) -> JasBytes {
     // Row 78 step 3: the crossing, then the Layers reveal if it moved the selection.
     let out = unsafe { jas_dispatch_action_inner(e, action_json, action_len) };
-    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); engine.harvest_align_key(); }
+    if let Some(engine) = unsafe { e.as_ref() } { engine.reveal_layers_selection_if_changed(); engine.harvest_align_key(); engine.keep_arrangement(); }
     out
 }
 
@@ -2348,6 +2377,19 @@ unsafe fn jas_dispatch_action_inner(
             set_panel_event_error(engine, "UnknownPanel", pid);
             return JasBytes::empty();
         }
+    }
+    // What the Window menu does by itself ([`JasEngine::choose_menu_row`]): a row
+    // of a submenu, `{"menu_item": <submenu id>, "row": <n>}`, and a few items.
+    if let (None, Some(id)) = (panel, req.get("menu_item").and_then(serde_json::Value::as_str))
+        && let Some(done) = engine.choose_menu_row(id, req.get("row").and_then(serde_json::Value::as_u64)) {
+        if !done {
+            set_panel_event_error(engine, "UnknownMenuItem", &format!("{id}.row[{}]", req["row"]));
+            return JasBytes::empty();
+        }
+        *engine.last_error.borrow_mut() = None;
+        let layout = engine.layout.borrow().as_ref().map(crate::layout_seed::shell_state);
+        let reply = act_reply(engine, &serde_json::json!([]), false, Named { layout, ..Named::default() });
+        return JasBytes::from_string(reply.to_string());
     }
     let panel_menu = panel.map(|pid| ws.panel_menu(pid));
     // `{"menu_item": <id>}`: the item's own action and params, from the menubar.
@@ -2471,6 +2513,14 @@ unsafe fn jas_dispatch_action_inner(
         (Ok(ran), named)
     } else if let Some(ran) = new_doc {
         (ran, Named::default())
+    // File > Export to PDF has no YAML (actions.yaml, `native_intercepts`): the
+    // shell is told to save the bytes, as by Print.
+    } else if panel.is_none() && action == "export_to_pdf" && engine.document_is_open() {
+        let name = engine.with_model(|m| crate::geometry::pdf::pdf_filename_for(&m.filename));
+        (Ok(crate::panel_behavior::Ran { doc_changed: false, state_changed: false }), Named { export_pdf: Some(name), ..Named::default() })
+    // Pick from Screen (actions.yaml, `native`), where the shell has lent a picker.
+    } else if action == "pick_color_from_screen" && engine.picks_screen_color() {
+        (Ok(crate::panel_behavior::Ran { doc_changed: false, state_changed: false }), Named { pick_screen_color: true, ..Named::default() })
     } else {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();
@@ -2519,7 +2569,8 @@ unsafe fn jas_dispatch_action_inner(
     ffi_instr::record_engine(sync.rows_evaluated, sync.panels_evaluated);
     let moved = sync.changed.as_array().map_or(false, |rows| !rows.is_empty());
     let state_changed = ran.state_changed && tool != crate::ffi_pointer::ToolSync::Refused;
-    if ran.doc_changed || state_changed || moved || named.clipboard_write.is_some() || named.layout.is_some() {
+    if ran.doc_changed || state_changed || moved || named.clipboard_write.is_some()
+        || named.layout.is_some() || named.export_pdf.is_some() {
         *engine.last_error.borrow_mut() = None;
     } else {
         set_panel_event_error(engine, "Unchanged", action);
@@ -2794,6 +2845,7 @@ pub unsafe extern "C" fn jas_dialog_plan(e: *mut JasEngine, avail_w: i64, avail_
     let mut spec = def.clone();
     spec["id"] = serde_json::Value::String(id.clone());
     let ctx = dialog_ctx(engine, &scope);
+    crate::interpreter::panel_layout::with_room_for_sentences(&mut spec, avail_w, &ctx);
     let (plan, _rows) = crate::panel_plan::panel_plan(&spec, avail_w, avail_h, &ctx, ws.icons(), ws.actions());
     let reply = serde_json::json!({
         "open": true,
@@ -2903,6 +2955,8 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
         Ok(ran) => ran,
         Err(r) => return refuse(r),
     };
+    if let Some(name) = &named.save_layout_as { engine.save_workspace(name); }
+    engine.keep_arrangement();
     // A tool-alternates flyout's pick wrote `active_tool`; the pointer must
     // now drive that tool, as after a toolbar click.
     let tool = crate::ffi_pointer::sync_tool_to_state(engine);
@@ -2946,8 +3000,10 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 /// is opened (its pages, at least one artboard) and kept as what Revert returns
 /// to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
 /// file was open already, whose tab came forward with what was drawn in it
-/// since; 0, and nothing changed, for a text that is no drawing, a path
-/// that names no file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
+/// since; 0, and no tab, for a text that is no drawing, a path that names no
+/// file, or bytes that are not UTF-8, with the reason in [`jas_last_error_json`];
+/// 255 for a null engine. A dialog of the engine may then be open: what was left
+/// out of the drawing, or that the file is none. The path is the document's from here on
 /// ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
 /// another document's file.
 ///
@@ -2957,20 +3013,33 @@ pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine, index: usize) -> 
 pub unsafe extern "C" fn jas_document_open(e: *mut JasEngine, svg: *const u8, svg_len: usize,
                                            path: *const u8, path_len: usize) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
-    let (Ok(text), Ok(path)) = (unsafe { utf8(svg, svg_len) }, unsafe { utf8(path, path_len) }) else {
-        set_panel_event_error(engine, "NotUtf8", "the text or the path");
+    let Ok(path) = (unsafe { utf8(path, path_len) }) else {
+        set_panel_event_error(engine, "NotUtf8", "the path");
         return 0;
     };
     if !crate::ffi_tabs::names_a_file(path) {
         set_panel_event_error(engine, "NoFileName", path);
         return 0;
     }
+    // A file that is no text is no drawing, and is refused in words as one.
+    let text = unsafe { utf8(svg, svg_len) }.unwrap_or("");
     let opened = engine.open_file(text, path);
     *engine.last_error.borrow_mut() = None;
     match opened {
-        Some(crate::ffi_tabs::Opened::New) => 1,
+        // Said once over the new tab, as on the web (APP.md, "Open").
+        Some(crate::ffi_tabs::Opened::New) => {
+            if let Some(left_out) = crate::geometry::svg::svg_unread_notice_params(text, true) {
+                open_tool_dialog(engine, "open_unread_notice", &left_out);
+            }
+            1
+        }
         Some(crate::ffi_tabs::Opened::AlreadyOpen) => 2,
-        None => { set_panel_event_error(engine, "NotADrawing", path); 0 }
+        None => {
+            let name = crate::ffi_tabs::name_of(path).to_string();
+            open_tool_dialog(engine, "open_refused_notice", &serde_json::Map::from_iter([("filename".to_string(), name.into())]));
+            set_panel_event_error(engine, "NotADrawing", path);
+            0
+        }
     }
 }
 
@@ -3801,6 +3870,38 @@ mod tests {
             "after an edit Undo must be ENABLED: {after}"
         );
 
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// Object > Outline Stroke is enabled over each selection of
+    /// `algorithms/has_stroke_to_outline.json` that says so, and the two Paste
+    /// commands are grey while the active layer is locked.
+    #[test]
+    fn menu_state_enables_outline_stroke_and_paste_by_the_document() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let data: serde_json::Value = serde_json::from_str(include_str!("../../test_fixtures/algorithms/has_stroke_to_outline.json")).unwrap();
+        let svg = include_str!("../../test_fixtures/svg/outline_stroke.svg");
+        let ctx = r#"{"state":{"tab_count":1}}"#;
+        let enabled = |e: *mut JasEngine, action: &str| {
+            let rows: serde_json::Value = serde_json::from_str(&take(unsafe { jas_menu_state(e, ctx.as_ptr(), ctx.len()) })).unwrap();
+            rows.as_array().unwrap().iter().find(|r| r["action"] == action).unwrap_or_else(|| panic!("no {action}"))["enabled"].as_bool().unwrap()
+        };
+        let e = jas_engine_new();
+        for c in data["cases"].as_array().unwrap() {
+            let mut doc = crate::geometry::svg::svg_to_document(svg);
+            doc.selection = c["selection"].as_array().unwrap().iter()
+                .map(|p| crate::document::document::ElementSelection::all(serde_json::from_value(p.clone()).unwrap())).collect();
+            *engine_of(e).model.borrow_mut() = Model::new(doc, None);
+            assert_eq!(enabled(e, "outline_stroke"), c["has"].as_bool().unwrap(), "{c}");
+        }
+        for locked in [false, true] {
+            let mut doc = crate::geometry::svg::svg_to_document(svg);
+            doc.layers[0].common_mut().locked = locked;
+            *engine_of(e).model.borrow_mut() = Model::new(doc, None);
+            for paste in ["paste", "paste_in_place"] {
+                assert_eq!(enabled(e, paste), !locked, "{paste}, locked: {locked}");
+            }
+        }
         unsafe { jas_engine_free(e) };
     }
 
@@ -7608,6 +7709,29 @@ mod tests {
         v
     }
 
+    /// A sentence wider than its dialog has room for its lines, and the button
+    /// below it makes way. A short one keeps its one line.
+    #[test]
+    fn a_dialogs_sentence_has_room_for_its_lines() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        assert_eq!(dialog_open(e, "drawing_refused_notice", "{}"), JasStatus::Ok);
+        let b = unsafe { jas_dialog_plan(e, 420, 0) };
+        let reply: serde_json::Value = serde_json::from_slice(unsafe { std::slice::from_raw_parts(b.ptr, b.len) }).unwrap();
+        unsafe { jas_free(b) };
+        let leaves = reply["plan"]["leaves"].as_array().unwrap();
+        let of = |kind: &str| leaves.iter().find(|l| l["type"] == kind).unwrap();
+        let (at, button) = (of("text")["rect"].clone(), of("button")["rect"].clone());
+        let n = |v: &serde_json::Value| v.as_i64().unwrap();
+        assert!(n(&at["h"]) >= 48, "three lines: {at}");
+        assert!(n(&button["y"]) >= n(&at["y"]) + n(&at["h"]), "the button makes way: {at} {button}");
+        assert_eq!(dialog_open(e, "cut_orphan_confirm", r#"{"count":1}"#), JasStatus::Ok);
+        let plan = dialog_plan_of(e);
+        let text = plan["plan"]["leaves"].as_array().unwrap().iter().find(|l| l["type"] == "text").unwrap().clone();
+        assert_eq!(text["rect"]["h"], 20, "one line stays one line: {text}");
+        unsafe { jas_engine_free(e) };
+    }
+
     fn last_error_of(e: *mut JasEngine) -> String {
         let b = unsafe { jas_last_error_json(e) };
         if b.ptr.is_null() || b.len == 0 { unsafe { jas_free(b) }; return String::new(); }
@@ -9207,11 +9331,9 @@ mod tests {
             // Dialogs open in the engine now (the dialog door, 2026-10-14), so
             // `open_document_setup`, `open_print_dialog`, `save_appearance_as`
             // and `save_workspace_as` left this list.
-            // Effects no engine runs yet: the pane layout. `new_document` left
-            // this list on 2026-11-27: it opens a document in a tab of its own.
-            "reset_workspace -> UnknownEffect:reset_layout",
-            "revert_workspace -> UnknownEffect:revert_layout",
-            "tile_panes -> UnknownEffect:tile",
+            // `new_document` left this list on 2026-11-27: it opens a document in a
+            // tab of its own. Reset, Revert and Tile left it on 2027-01-01: the
+            // engine does them by their menu items (`choose_menu_row`).
             // Window > Toolbar / Panels and Window > <panel>: `layout:`
             // effects, refused by name because this census loads no layout
             // (after `jas_layout_load` they run:

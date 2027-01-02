@@ -480,6 +480,42 @@ internal static unsafe class JasCore
     internal static extern int jas_wheel_event(IntPtr engine, double x, double y, double dx, double dy, uint mods);
 
     /// <summary>
+    /// What moves by itself, one look of it (`jas_step_moves`): a view that glides
+    /// (only where <paramref name="mayGlide"/> is 1) and the blinking caret.
+    /// 0: draw, and look again at once; more: in so many milliseconds; -1: nothing
+    /// moves. A run that compares pictures never calls it, and all stands still.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_step_moves(IntPtr engine, byte mayGlide);
+
+    /// <summary>
+    /// What the system lends the app (`jas_host_lends`): <paramref name="name"/> is
+    /// a key of `host` in `runtime_contexts.yaml`, <paramref name="on"/> 1 when it is there.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_host_lends(IntPtr engine, byte[] name, nuint len, byte on);
+
+    /// <summary>
+    /// Keep the arrangement, the preferences and the open drawings in a folder,
+    /// and take up what an earlier start left there (`jas_keep_in`). 1 when the
+    /// folder is there or could be made. Once, before anything is opened.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern byte jas_keep_in(IntPtr engine, byte[] dir, nuint len);
+
+    /// <summary>Store the open drawings in that folder (`jas_keep_documents`), saved or not.</summary>
+    [DllImport(Lib)]
+    internal static extern void jas_keep_documents(IntPtr engine);
+
+    /// <summary>
+    /// The rows of the menubar's submenus that change (`jas_menu_rows`), by the
+    /// submenu's id. A chosen row goes back through <see cref="jas_dispatch_action"/>
+    /// as `{"menu_item":"<submenu id>","row":n}`.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_menu_rows(IntPtr engine);
+
+    /// <summary>
     /// Close the document at tab <paramref name="index"/> without asking
     /// (`jas_document_close`): the answer to a reply that names
     /// <c>"remove_tab"</c>. The one to its left comes to the front; after the
@@ -745,6 +781,14 @@ internal static unsafe class JasCore
     /// </summary>
     [DllImport(Lib)]
     internal static extern JasBytes jas_layout_edge_rects(IntPtr engine, byte[] cell, nuint len);
+
+    /// <summary>
+    /// The panes in a room, and what a hand does to them (`jas_panes`): the
+    /// request is <see cref="PanesWire.Ask"/>, the answer <see cref="PanesWire.Read"/>.
+    /// Empty before a layout is loaded and for a room without size.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_panes(IntPtr engine, byte[] req, nuint len);
 
     // -- the agent session (A6 R2; the shell's side is W1) -------------------
     // Every reply is zero or more newline-terminated JSON-RPC lines, written

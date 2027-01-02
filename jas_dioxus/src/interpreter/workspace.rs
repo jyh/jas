@@ -186,6 +186,19 @@ impl Workspace {
         resolved_theme_colors(self.theme(), appearance)
     }
 
+    /// The appearances, `(name, label)`, in the order the menu lists them:
+    /// dark, medium, light, then any others by name (WORKSPACE.md, "Appearances").
+    pub fn appearances(&self) -> Vec<(String, String)> {
+        let all = self.theme().get("appearances").and_then(|v| v.as_object());
+        let mut rows: Vec<(String, String)> = all.into_iter().flatten()
+            .map(|(name, a)| (name.clone(), a["label"].as_str().unwrap_or(name).to_string())).collect();
+        rows.sort_by_key(|(name, _)| {
+            let first = ["dark_gray", "medium_gray", "light_gray"].iter().position(|n| n == name);
+            (first.unwrap_or(3), name.clone())
+        });
+        rows
+    }
+
     /// Get the dialogs map.
     pub fn dialogs(&self) -> &serde_json::Value {
         self.data.get("dialogs").unwrap_or(&serde_json::Value::Null)

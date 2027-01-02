@@ -36,6 +36,14 @@ pub mod ffi_pointer;
 #[cfg(feature = "ffi")]
 mod ffi_hands;
 #[cfg(feature = "ffi")]
+mod ffi_screen;
+// The panes: where a shell draws them, and a hand on their bars and edges.
+#[cfg(feature = "ffi")]
+mod ffi_panes;
+// What is kept between two starts, and the Window menu's submenus.
+#[cfg(feature = "ffi")]
+mod ffi_keep;
+#[cfg(feature = "ffi")]
 pub(crate) mod ffi_tabs;
 // Boundary instrumentation for S-C's chatter measurement. Behind the same gate
 // as the surface it counts: a counter that could be compiled without the
@@ -63,6 +71,9 @@ pub mod panel_behavior;
 // panel step (docs/TESTING.md section 6).
 #[cfg(all(test, feature = "ffi"))]
 mod ffi_script_replay;
+// Windows' part of the check that the three apps keep together.
+#[cfg(all(test, feature = "ffi"))]
+mod ffi_three_apps;
 
 // S-B SPIKE SEAM, not ratified ABI. Needs BOTH features: the paint entry
 // point is meaningless without the Direct2D backend, and it is kept out of

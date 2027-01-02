@@ -253,7 +253,6 @@
             "doc.rotate.apply": {},
             "doc.scale.apply": {},
             "doc.set": {},
-            "doc.set_advanced_field": {},
             "doc.set_artboard_field": {},
             "doc.set_artboard_options_field": {},
             "doc.set_attr_on_selection": {},

@@ -737,7 +737,7 @@ unsafe fn paint_frame_into(surface: *mut c_void, engine: &crate::ffi::JasEngine)
     // The pasteboard: the theme's `pane_bg` under everything, in screen space,
     // as the web canvas fills its viewport (layer 1), so the page's white shows
     // against it. Transparent, as before, when the workspace states none.
-    let (r, g, b, a) = crate::ffi_pointer::pasteboard_color().map_or((0.0, 0.0, 0.0, 0.0), |c| c.to_rgba());
+    let (r, g, b, a) = crate::ffi_pointer::pasteboard_color(engine.appearance().as_deref()).map_or((0.0, 0.0, 0.0, 0.0), |c| c.to_rgba());
     unsafe {
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F { r: r as f32, g: g as f32, b: b as f32, a: a as f32 }));
@@ -748,6 +748,31 @@ unsafe fn paint_frame_into(surface: *mut c_void, engine: &crate::ffi::JasEngine)
         }
     }
     JAS_PAINT_OK
+}
+
+/// One pixel of the drawing in the view of now, as `[r, g, b, a]` with the colour
+/// not multiplied by its alpha ([`crate::ffi_screen`]); none where the drawing
+/// cannot be painted.
+pub(crate) fn paint_one_pixel(engine: &crate::ffi::JasEngine, x: f64, y: f64) -> Option<[u8; 4]> {
+    use crate::painter::Painter;
+    let target = crate::painter::direct2d::device::HeadlessTarget::new(1, 1).ok()?;
+    let rt = target.target();
+    let caps = Caps::of(&Direct2DPainter::new(rt));
+    if engine.with_model(|m| first_unpaintable(m.document(), m.id_index().clone(), caps).is_some()) { return None; }
+    let (z, ox, oy) = engine.with_model(|m| (m.zoom_level, m.view_offset_x, m.view_offset_y));
+    unsafe {
+        rt.BeginDraw();
+        rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+        let mut painter = Direct2DPainter::new(rt);
+        painter.push_state(crate::painter::Transform { a: z, b: 0.0, c: 0.0, d: z, e: ox - x, f: oy - y });
+        crate::ffi_pointer::emit_drawing(engine, &mut painter, false);
+        painter.pop_state();
+        rt.EndDraw(None, None).ok()?;
+    }
+    let px = target.read_bgra().ok()?;
+    let a = px[3];
+    let plain = |c: u8| if a == 0 { 0 } else { (f64::from(c) * 255.0 / f64::from(a)).round().clamp(0.0, 255.0) as u8 };
+    Some([plain(px[2]), plain(px[1]), plain(px[0]), a])
 }
 
 // ---------------------------------------------------------------------------

@@ -238,49 +238,28 @@ func applyPrintConfigField(
     _ model: Model, verb: String, field: String, val: Value, index: Int
 ) -> Bool {
     let doc = model.document
-    switch verb {
-    case "set_print_preferences_field":
-        guard let np = applyPrintPrefField(doc.printPreferences, field: field, val: val)
-        else { return false }
-        model.setDocument(withPrintPreferences(doc, np))
-        return true
-    case "set_marks_and_bleed_field":
-        guard let np = applyMarksAndBleedField(doc.printPreferences, field: field, val: val)
-        else { return false }
-        model.setDocument(withPrintPreferences(doc, np))
-        return true
-    case "set_output_field":
-        guard let np = applyOutputField(doc.printPreferences, field: field, val: val)
-        else { return false }
-        model.setDocument(withPrintPreferences(doc, np))
-        return true
-    case "set_output_ink_field":
-        guard let np = applyOutputInkField(doc.printPreferences, index: index, field: field, val: val)
-        else { return false }
-        model.setDocument(withPrintPreferences(doc, np))
-        return true
-    case "set_graphics_field":
-        guard let np = applyGraphicsField(doc.printPreferences, field: field, val: val)
-        else { return false }
-        model.setDocument(withPrintPreferences(doc, np))
-        return true
-    case "set_color_management_field":
-        guard let np = applyColorManagementField(doc.printPreferences, field: field, val: val)
-        else { return false }
-        model.setDocument(withPrintPreferences(doc, np))
-        return true
-    case "set_advanced_field":
-        guard let np = applyAdvancedField(doc.printPreferences, field: field, val: val)
-        else { return false }
-        model.setDocument(withPrintPreferences(doc, np))
-        return true
-    case "set_document_setup_field":
-        guard let ns = applyDocumentSetupField(doc.documentSetup, field: field, val: val)
-        else { return false }
+    if verb == "set_document_setup_field" {
+        guard let ns = applyDocumentSetupField(doc.documentSetup, field: field, val: val) else { return false }
         model.setDocument(withDocumentSetup(doc, ns))
         return true
-    default:
-        return false
+    }
+    guard let np = printConfigField(doc.printPreferences, verb: verb, field: field, val: val, index: index) else { return false }
+    model.setDocument(withPrintPreferences(doc, np))
+    return true
+}
+
+/// The field itself: the Print dialog's picture has settings that no document has yet
+/// (``withDialogFields(_:action:fields:)``). Nil when it is not taken.
+func printConfigField(_ p: PrintPreferences, verb: String, field: String, val: Value, index: Int) -> PrintPreferences? {
+    switch verb {
+    case "set_print_preferences_field": return applyPrintPrefField(p, field: field, val: val)
+    case "set_marks_and_bleed_field": return applyMarksAndBleedField(p, field: field, val: val)
+    case "set_output_field": return applyOutputField(p, field: field, val: val)
+    case "set_output_ink_field": return applyOutputInkField(p, index: index, field: field, val: val)
+    case "set_graphics_field": return applyGraphicsField(p, field: field, val: val)
+    case "set_color_management_field": return applyColorManagementField(p, field: field, val: val)
+    case "set_advanced_field": return applyAdvancedField(p, field: field, val: val)
+    default: return nil
     }
 }
 

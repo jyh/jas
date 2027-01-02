@@ -783,7 +783,6 @@
     "print_dialog_done": {
       "class": "journaling",
       "doc_verbs": [
-        "doc.set_advanced_field",
         "doc.set_color_management_field",
         "doc.set_graphics_field",
         "doc.set_marks_and_bleed_field",
@@ -795,7 +794,6 @@
     "print_dialog_print": {
       "class": "journaling",
       "doc_verbs": [
-        "doc.set_advanced_field",
         "doc.set_color_management_field",
         "doc.set_graphics_field",
         "doc.set_marks_and_bleed_field",
@@ -1492,7 +1490,6 @@
       "doc.rotate.apply",
       "doc.scale.apply",
       "doc.set",
-      "doc.set_advanced_field",
       "doc.set_artboard_field",
       "doc.set_artboard_options_field",
       "doc.set_attr_on_selection",
@@ -1614,7 +1611,6 @@
         "doc.promote_to_gradient",
         "doc.redefine_symbol",
         "doc.select_in_rect",
-        "doc.set_advanced_field",
         "doc.set_artboard_field",
         "doc.set_artboard_options_field",
         "doc.set_attr_on_selection",

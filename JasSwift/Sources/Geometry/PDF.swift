@@ -614,157 +614,39 @@ func _withDocSetup(
 
 /// Convert a document to PDF bytes.
 public func documentToPdf(_ doc: Document) -> Data {
-    let pages = collectPages(doc)
+    let pages = printPages(doc)
+    let sheets = printSheets(doc, pages)
     let data = NSMutableData()
     guard let consumer = CGDataConsumer(data: data as CFMutableData) else {
         return Data()
     }
-    // Use the first page's mediaBox as the default; per-page mediaBox
-    // is set on each beginPDFPage call.
-    var defaultMediaBox = pages.first.map { printedBox(doc, $0) } ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+    // Use the first sheet's size as the default; each beginPDFPage call says its own.
+    var defaultMediaBox = sheets.first?.box ?? CGRect(x: 0, y: 0, width: 612, height: 792)
     guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultMediaBox, nil) else {
         return Data()
     }
     let printed = asPrinted(doc)
-    for page in pages {
-        var box = printedBox(doc, page)
+    for sheet in sheets {
+        var box = sheet.box
         let pageInfo: CFDictionary = [
             kCGPDFContextMediaBox as String: NSData(bytes: &box, length: MemoryLayout<CGRect>.size)
         ] as CFDictionary
         ctx.beginPDFPage(pageInfo)
-        drawPage(ctx, printed, page)
+        drawPage(ctx, printed, pages[sheet.page], sheet)
         ctx.endPDFPage()
     }
     ctx.closePDF()
     return data as Data
 }
 
-private struct Page {
-    let mediaBox: CGRect
-    let srcX: Double
-    let srcY: Double
-    let srcW: Double
-    let srcH: Double
-    /// Where the trim rect sits inside the (possibly bleed-extended)
-    /// MediaBox. (0, 0) when no bleed/marks are active.
-    let trimXOff: Double
-    let trimYOff: Double
-    /// PRINT.md §Phase 3: when set, this page is one channel of a
-    /// separations job and ``separationLabel`` is the ink name. v1
-    /// renders the artwork the same way Composite mode does and
-    /// stamps the label as a small page-info string; per-ink
-    /// channel extraction is a deferred follow-up.
-    let separationLabel: String?
-    /// The colour of its artboard; nil for a page of them all.
-    let board: ArtboardFill?
-}
-
-// MARK: - Marks-and-Bleed PDF geometry (PRINT.md §Phase 2)
-
-/// Length of each trim mark line in points. Per PRINT.md §Phase 2
-/// the mark itself is short and sits outside the trim by mark_offset.
-private let trimMarkLength: Double = 12.0
-/// Outer radius of the registration mark cross-in-circle.
-private let regMarkRadius: Double = 4.0
-/// Side length of one CMYK / RGB / grey color-bar swatch.
-private let colorBarSwatch: Double = 10.0
-
-/// Effective bleed for a print pass: per-print overrides on
-/// MarksAndBleed when use_document_bleed is false, otherwise the
-/// document-level DocumentSetup bleed.
-private func activeBleed(_ doc: Document) -> (Double, Double, Double, Double) {
-    let m = doc.printPreferences.marksAndBleed
-    if m.useDocumentBleed {
-        let d = doc.documentSetup
-        return (d.bleedTop, d.bleedRight, d.bleedBottom, d.bleedLeft)
-    }
-    return (m.bleedTop, m.bleedRight, m.bleedBottom, m.bleedLeft)
-}
-
-/// Extra space between the trim rect and the MediaBox edge needed to
-/// hold the marks. Zero when no mark category is enabled, so the
-/// MediaBox stays trim-snug for users who turn marks off.
-private func markGutter(_ m: MarksAndBleed) -> Double {
-    let any = m.allPrinterMarks || m.trimMarks || m.registrationMarks
-        || m.colorBars || m.pageInformation
-    return any ? m.markOffset + trimMarkLength + 2.0 : 0.0
-}
-
-private func collectPages(_ doc: Document) -> [Page] {
-    let (bt, br, bb, bl) = activeBleed(doc)
-    let g = markGutter(doc.printPreferences.marksAndBleed)
-    let trimXOff = bl + g
-    let trimYOff = bb + g
-    let extraW = bl + br + 2.0 * g
-    let extraH = bt + bb + 2.0 * g
-
-    let base: [Page]
-    if doc.printPreferences.ignoreArtboards || doc.artboards.isEmpty {
-        let (x, y, w, h): (Double, Double, Double, Double)
-        if doc.artboards.isEmpty {
-            (x, y, w, h) = (0, 0, 612, 792)
-        } else {
-            (x, y, w, h) = artboardBoundsUnion(doc.artboards)
-        }
-        base = [Page(
-            mediaBox: CGRect(x: 0, y: 0, width: w + extraW, height: h + extraH),
-            srcX: x, srcY: y, srcW: w, srcH: h,
-            trimXOff: trimXOff, trimYOff: trimYOff,
-            separationLabel: nil, board: nil)]
-    } else {
-        base = doc.artboards.map { ab in
-            Page(
-                mediaBox: CGRect(x: 0, y: 0, width: ab.width + extraW, height: ab.height + extraH),
-                srcX: ab.x, srcY: ab.y, srcW: ab.width, srcH: ab.height,
-                trimXOff: trimXOff, trimYOff: trimYOff,
-                separationLabel: nil, board: ab.fill)
-        }
-    }
-    return expandForSeparations(doc, base)
-}
-
-/// In Composite mode, returns ``base`` unchanged. In Separations mode
-/// (PRINT.md §Phase 3), expands each base page into one copy per
-/// enabled ink in artboard-major order. When Separations mode is
-/// chosen but no inks are enabled, falls through to the composite
-/// pages so the user still gets a PDF instead of an empty file.
-private func expandForSeparations(_ doc: Document, _ base: [Page]) -> [Page] {
-    let out = doc.printPreferences.output
-    guard out.mode == .separations else { return base }
-    let enabled = out.inks.filter(\.print)
-    guard !enabled.isEmpty else { return base }
-    var expanded: [Page] = []
-    expanded.reserveCapacity(base.count * enabled.count)
-    for page in base {
-        for ink in enabled {
-            expanded.append(Page(
-                mediaBox: page.mediaBox,
-                srcX: page.srcX, srcY: page.srcY,
-                srcW: page.srcW, srcH: page.srcH,
-                trimXOff: page.trimXOff, trimYOff: page.trimYOff,
-                separationLabel: ink.name, board: page.board))
-        }
-    }
-    return expanded
-}
-
-private func artboardBoundsUnion(_ abs: [Artboard]) -> (Double, Double, Double, Double) {
-    var minX = Double.infinity, minY = Double.infinity
-    var maxX = -Double.infinity, maxY = -Double.infinity
-    for ab in abs {
-        minX = min(minX, ab.x)
-        minY = min(minY, ab.y)
-        maxX = max(maxX, ab.x + ab.width)
-        maxY = max(maxY, ab.y + ab.height)
-    }
-    return (minX, minY, maxX - minX, maxY - minY)
-}
-
 // MARK: - Per-page draw
 
-private func drawPage(_ ctx: CGContext, _ doc: Document, _ page: Page) {
-    let f = fit(doc, page)
-    if f != 1 { ctx.scaleBy(x: f, y: f) }
+/// One sheet of the job, in points from its lower left corner: a page of the PDF, and
+/// the Print dialog's picture of it. `doc` is the document as it is printed.
+func drawPage(_ ctx: CGContext, _ doc: Document, _ page: PrintPage, _ sheet: PrintSheet) {
+    // Only what is not the identity: a page on a paper of its own size starts as it is.
+    let place = sheet.place(page)
+    if !place.isIdentity { ctx.concatenate(place) }
     ctx.saveGState()
     // Phase 4: path-flattening tolerance. CGContext.setFlatness
     // matches the PDF ``i`` operator semantically, but stays inside
@@ -818,198 +700,43 @@ private func drawPage(_ ctx: CGContext, _ doc: Document, _ page: Page) {
     }
     // From the drawing, y down, to the page, y up; the artboard's corner, the
     // job's own scale and offset.
-    let (sx, sy) = scalingPair(doc)
+    let scale = artworkScale(doc)
     let (px, py) = (doc.printPreferences.placementX, doc.printPreferences.placementY)
-    ctx.concatenate(CGAffineTransform(a: sx, b: 0, c: 0, d: -sy, tx: page.trimXOff + px - sx * page.srcX,
-                                      ty: page.trimYOff + page.srcH - py + sy * page.srcY))
-    drawPrinted(ctx, doc, page: printedBox(doc, page))
+    ctx.concatenate(CGAffineTransform(a: scale, b: 0, c: 0, d: -scale, tx: page.trimXOff + px - scale * page.srcX,
+                                      ty: page.trimYOff + page.srcH - py + scale * page.srcY))
+    drawPrinted(ctx, doc, page: sheet.box)
     ctx.restoreGState()
 
-    // Marks render in PDF native coordinates (y-up, bottom-left
-    // origin), aligned to the trim rect inside the MediaBox.
-    emitMarks(ctx, doc, page)
-    // Separations label (PRINT.md §Phase 3): stamp the ink name on
-    // each separations page so the printer / user can tell channels
-    // apart. Placed at the bottom-right of the trim rect to avoid
-    // colliding with the page-info string at the bottom-left.
-    if let name = page.separationLabel {
-        emitSeparationLabel(ctx, page, name)
-    }
+    // The marks, in the page's own space: y up, about the artboard.
+    for mark in printMarks(doc, page) { drawMark(ctx, mark) }
 }
 
-private func emitSeparationLabel(_ ctx: CGContext, _ page: Page, _ name: String) {
-    let labelX = page.trimXOff + page.srcW - 80
-    let labelY = page.trimYOff - 14
-    let attrs: [NSAttributedString.Key: Any] = [
-        .font: withFontLookup { NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6) },
-        .foregroundColor: NSColor.black,
-        .paragraphStyle: ltrParagraphStyle,
-    ]
-    let line = CTLineCreateWithAttributedString(
-        NSAttributedString(string: name, attributes: attrs))
+private func drawMark(_ ctx: CGContext, _ mark: PrintMark) {
     ctx.saveGState()
-    ctx.textPosition = CGPoint(x: labelX, y: labelY)
-    CTLineDraw(line, ctx)
-    ctx.restoreGState()
-}
-
-private func emitMarks(_ ctx: CGContext, _ doc: Document, _ page: Page) {
-    let m = doc.printPreferences.marksAndBleed
-    if !m.allPrinterMarks && !m.trimMarks && !m.registrationMarks
-        && !m.colorBars && !m.pageInformation {
-        return
-    }
-    let (tx, ty) = (page.trimXOff, page.trimYOff)
-    let (tw, th) = (page.srcW, page.srcH)
-    if m.allPrinterMarks || m.trimMarks {
-        emitTrimMarks(ctx, tx: tx, ty: ty, tw: tw, th: th, weight: m.trimMarkWeight, off: m.markOffset)
-    }
-    if m.allPrinterMarks || m.registrationMarks {
-        emitRegistrationMarks(ctx, tx: tx, ty: ty, tw: tw, th: th, off: m.markOffset)
-    }
-    if m.allPrinterMarks || m.colorBars {
-        emitColorBars(ctx, tx: tx, ty: ty, tw: tw, th: th, off: m.markOffset)
-    }
-    if m.allPrinterMarks || m.pageInformation {
-        emitPageInfo(ctx, tx: tx, ty: ty)
-    }
-}
-
-private func emitTrimMarks(
-    _ ctx: CGContext, tx: Double, ty: Double, tw: Double, th: Double,
-    weight: Double, off: Double
-) {
-    ctx.saveGState()
-    ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-    ctx.setLineWidth(CGFloat(weight))
-    let len = trimMarkLength
-    // Eight short strokes, two per corner.
-    let segs: [(Double, Double, Double, Double)] = [
-        (tx - off - len, ty,            tx - off,       ty),            // BL horizontal
-        (tx,             ty - off - len, tx,            ty - off),      // BL vertical
-        (tx + tw + off,  ty,            tx + tw + off + len, ty),       // BR horizontal
-        (tx + tw,        ty - off - len, tx + tw,       ty - off),      // BR vertical
-        (tx - off - len, ty + th,       tx - off,       ty + th),       // TL horizontal
-        (tx,             ty + th + off, tx,            ty + th + off + len), // TL vertical
-        (tx + tw + off,  ty + th,       tx + tw + off + len, ty + th),  // TR horizontal
-        (tx + tw,        ty + th + off, tx + tw,       ty + th + off + len), // TR vertical
-    ]
-    for (x1, y1, x2, y2) in segs {
-        ctx.move(to: CGPoint(x: x1, y: y1))
-        ctx.addLine(to: CGPoint(x: x2, y: y2))
-    }
-    ctx.strokePath()
-    ctx.restoreGState()
-}
-
-private func emitRegistrationMarks(
-    _ ctx: CGContext, tx: Double, ty: Double, tw: Double, th: Double,
-    off: Double
-) {
-    let r = regMarkRadius
-    let centers: [(Double, Double)] = [
-        (tx + tw / 2, ty - off - r),       // bottom mid
-        (tx + tw + off + r, ty + th / 2),  // right mid
-        (tx + tw / 2, ty + th + off + r),  // top mid
-        (tx - off - r, ty + th / 2),       // left mid
-    ]
-    for (cx, cy) in centers {
-        emitRegMark(ctx, cx: cx, cy: cy, r: r)
-    }
-}
-
-private func emitRegMark(_ ctx: CGContext, cx: Double, cy: Double, r: Double) {
-    ctx.saveGState()
-    ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-    ctx.setLineWidth(0.25)
-    ctx.strokeEllipse(in: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r))
-    ctx.move(to: CGPoint(x: cx - r, y: cy))
-    ctx.addLine(to: CGPoint(x: cx + r, y: cy))
-    ctx.move(to: CGPoint(x: cx, y: cy - r))
-    ctx.addLine(to: CGPoint(x: cx, y: cy + r))
-    ctx.strokePath()
-    ctx.restoreGState()
-}
-
-private func emitColorBars(
-    _ ctx: CGContext, tx: Double, ty: Double, tw: Double, th: Double,
-    off: Double
-) {
-    let s = colorBarSwatch
-    let swatches: [(Double, Double, Double)] = [
-        (0, 1, 1),    // C
-        (1, 0, 1),    // M
-        (1, 1, 0),    // Y
-        (0, 0, 0),    // K
-        (1, 0, 0),    // R
-        (0, 1, 0),    // G
-        (0, 0, 1),    // B
-        (0.5, 0.5, 0.5), // grey
-    ]
-    let baseX = tx
-    let baseY = ty + th + off + trimMarkLength + 2.0
-    for (i, (r, g, b)) in swatches.enumerated() {
-        let x = baseX + Double(i) * s
-        if x + s > tx + tw { break }
-        ctx.saveGState()
-        ctx.setFillColor(CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1))
-        ctx.fill(CGRect(x: x, y: baseY, width: s, height: s))
-        ctx.restoreGState()
-    }
-}
-
-private func emitPageInfo(_ ctx: CGContext, tx: Double, ty: Double) {
-    // Phase-2 placeholder: a small label at the bottom-left margin.
-    // Renderer-specific font metric work is deferred.
-    let str = "Jas — page" as NSString
-    let attrs: [NSAttributedString.Key: Any] = [
-        .font: withFontLookup { NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6) },
-        .foregroundColor: NSColor.black,
-        .paragraphStyle: ltrParagraphStyle,
-    ]
-    let line = CTLineCreateWithAttributedString(NSAttributedString(string: str as String, attributes: attrs))
-    ctx.saveGState()
-    ctx.textPosition = CGPoint(x: tx, y: ty - trimMarkLength - 8)
-    CTLineDraw(line, ctx)
-    ctx.restoreGState()
-}
-
-/// How much smaller the whole page is printed, bleed and marks with it, so that
-/// it fits on the paper (EXPORT.md, Scale and place): 1 unless `scalingMode` is
-/// `fitToPage` and the page is larger than the paper. Rust's `fit`.
-private func fit(_ doc: Document, _ page: Page) -> Double {
-    let p = doc.printPreferences
-    guard p.scalingMode == .fitToPage else { return 1 }
-    let (short, long): (Double, Double)
-    switch p.mediaSize {
-    case .letter: (short, long) = (612, 792)
-    case .legal: (short, long) = (612, 1008)
-    case .tabloid: (short, long) = (792, 1224)
-    case .a3: (short, long) = (842, 1191)
-    case .a4: (short, long) = (595, 842)
-    case .a5: (short, long) = (420, 595)
-    // No driver tells its paper, so the two fields say it.
-    case .custom, .definedByDriver: (short, long) = (p.mediaWidth, p.mediaHeight)
-    }
-    let upright = min(short / page.mediaBox.width, long / page.mediaBox.height)
-    let turned = min(long / page.mediaBox.width, short / page.mediaBox.height)
-    let f = p.autoRotate ? max(upright, turned) : p.orientation == .portrait ? upright : turned
-    // A paper of no size is none.
-    return f > 0 ? min(f, 1) : 1
-}
-
-/// The page as it is printed.
-private func printedBox(_ doc: Document, _ page: Page) -> CGRect {
-    let f = fit(doc, page)
-    return CGRect(x: 0, y: 0, width: page.mediaBox.width * f, height: page.mediaBox.height * f)
-}
-
-private func scalingPair(_ doc: Document) -> (Double, Double) {
-    switch doc.printPreferences.scalingMode {
-    case .doNotScale, .fitToPage: return (1, 1)
-    case .custom:
-        let s = doc.printPreferences.customScale / 100.0
-        return (s, s)
+    defer { ctx.restoreGState() }
+    switch mark {
+    case .lines(let width, let lines, let circle):
+        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        ctx.setLineWidth(width)
+        if let (x, y, r) = circle {
+            ctx.strokeEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+        }
+        for (x1, y1, x2, y2) in lines {
+            ctx.move(to: CGPoint(x: x1, y: y1))
+            ctx.addLine(to: CGPoint(x: x2, y: y2))
+        }
+        ctx.strokePath()
+    case .square(let x, let y, let side, let (r, g, b)):
+        ctx.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
+        ctx.fill(CGRect(x: x, y: y, width: side, height: side))
+    case .text(let x, let y, let text):
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: withFontLookup { NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6) },
+            .foregroundColor: NSColor.black,
+            .paragraphStyle: ltrParagraphStyle,
+        ]
+        ctx.textPosition = CGPoint(x: x, y: y)
+        CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs)), ctx)
     }
 }
 
@@ -1031,33 +758,4 @@ private func elemKids(_ elem: Element) -> [Element] {
     case .group(let g): return g.children
     default: return []
     }
-}
-
-/// The document as it is printed: the layers the job asks for, and each thing with
-/// its looks, as an outline is a way of seeing the screen (PRINT.md, What is
-/// printed).
-private func asPrinted(_ doc: Document) -> Document {
-    let all = doc.printPreferences.printLayers == .all
-    let forPaper = doc.printPreferences.printLayers == .visiblePrintable
-    func printed(_ elem: Element) -> Element {
-        var shown = elem.visibility == .outline ? Visibility.preview : elem.visibility
-        if case .layer = elem, all, shown == .invisible { shown = .preview }
-        // A layer that is not for print stays away with all it holds.
-        if case .layer(let l) = elem, forPaper, !l.prints { shown = .invisible }
-        var out = shown == elem.visibility ? elem : elem.withVisibility(shown)
-        switch out {
-        case .layer(let l): out = .layer(l.withChildren(l.children.map(printed)))
-        case .group(let g): out = .group(g.withChildren(g.children.map(printed)))
-        case .live(.transformed(var t)):
-            t.child = printed(t.child)
-            out = .live(.transformed(t))
-        default: break
-        }
-        return out
-    }
-    let layers = doc.layers.map { l -> Layer in
-        guard case .layer(let out) = printed(.layer(l)) else { return l }
-        return out
-    }
-    return doc.replacing(layers: layers, symbols: doc.symbols.map(printed))
 }

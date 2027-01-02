@@ -173,6 +173,13 @@ public readonly struct TitleVerdict
     }
 
     /// <summary>
+    /// The title a person reads: the document in front as its tab names it, with
+    /// its unsaved mark, and the app; the app alone while no document is open.
+    /// </summary>
+    public static string ForPerson(string document, bool dirty) =>
+        document.Length == 0 ? "Jas" : $"{document}{(dirty ? " *" : "")} - Jas";
+
+    /// <summary>
     /// The title the oracle reads: the app's own name, then the RUN's verdict
     /// (with the fail tally when there is one), then the last row for a human at
     /// the window. The verdict sits immediately after the name because the

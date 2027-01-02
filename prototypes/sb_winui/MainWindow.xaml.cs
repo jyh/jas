@@ -315,7 +315,7 @@ public sealed partial class MainWindow : Window
     /// <summary>The engine's id for the anchored dock the groups belong to (FP-3).</summary>
     private int _dockId;
 
-    private sealed record DockGroup(PaneView View, List<(string Id, Button Tab)> Tabs, UIElement Body, Button Chevron, Button Menu, FrameworkElement Frame);
+    private sealed record DockGroup(PaneView View, List<(string Id, Button Tab)> Tabs, UIElement Body, Button Chevron, Button Menu, FrameworkElement Frame, FrameworkElement Header);
 
     /// <summary>jas row 111: the dock column's scroller, the layout last drawn, and
     /// the group an act just showed, scrolled into view while it settles.</summary>
@@ -396,6 +396,26 @@ public sealed partial class MainWindow : Window
         views.AddRange(_dockGroups.Values.Select(g => g.View));
         views.Add(_dock);
         return views;
+    }
+
+    /// <summary>Pick from Screen: the picker takes its picture of the screen once
+    /// the menu that was clicked has faded from it.</summary>
+    private void PickScreenColor()
+    {
+        var owner = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var timer = _ui.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(300);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            var shown = ScreenPicker.Show(owner, hex =>
+            {
+                Report($"SCREEN PICK color={hex ?? "(none)"}");
+                if (hex is not null) { _canvas.ChooseColor(hex); }
+            });
+            Report($"{(shown ? "" : "RUSTFAIL ")}SCREEN PICK shown={(shown ? "true" : "false")}");
+        };
+        timer.Start();
     }
 
     /// <summary>Row 257 D4: a row menu READ, on the UI thread, drawn by the
@@ -502,13 +522,13 @@ public sealed partial class MainWindow : Window
     private void OnLayoutChanged(string key, string via, string stateJson)
     {
         // Row 312: every answer carries the dock's width; drawing it is idempotent.
-        if (_dockWanted)
+        if (_dockWanted && !_freePanes)
         {
             if (LayoutWire.DockPaneWidth(stateJson) is { } dockWidth) { ApplyDockWidth(dockWidth, via); }
             else if (key == SplitterGroup) { Report($"RUSTFAIL DOCK WIDTH UNREAD via={via} -- the engine's answer carries no pane_widths.dock"); }
         }
         if (LayoutWire.Floating(stateJson) is { } floating) { PlaceFloating(floating, via, key); }
-        if (!key.StartsWith("dock", StringComparison.Ordinal) && !key.StartsWith("edge", StringComparison.Ordinal)) { return; }
+        if (LayoutWire.GroupAddress(key, _dockId) is null) { return; }
         if (LayoutWire.GroupCollapsed(stateJson, key) is not { } collapsed)
         {
             Report($"RUSTFAIL DOCK OP UNREADABLE group={key} via={via} -- the engine's answer");
@@ -597,6 +617,7 @@ public sealed partial class MainWindow : Window
     /// <summary>R1-4b S2: ask the engine for the edge-dock rects over the canvas cell as it is now.</summary>
     private void AskEdgeRects(string cause)
     {
+        if (_freePanes) { AskPanes(); return; }
         double w = FloatLayer.ActualWidth, h = FloatLayer.ActualHeight;
         if (w <= 0 || h <= 0)
         {
@@ -705,12 +726,9 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroll, automationId);
         var frame = new Border
         {
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xF3, 0xF3, 0xF3)),
-            BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x2A, 0x2F, 0x36)),
+            Background = _paints.Pane,
+            BorderBrush = _paints.Edge,
             BorderThickness = border,
-            RequestedTheme = ElementTheme.Light,
             Visibility = Visibility.Collapsed,
             Child = scroll,
         };
@@ -788,8 +806,7 @@ public sealed partial class MainWindow : Window
             var title = new FloatTitleBar
             {
                 Height = 14,
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xB4, 0xB4, 0xB4)),
+                Background = _paints.Bar,
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(title, string.Create(
                 System.Globalization.CultureInfo.InvariantCulture, $"float{f.DockId}_title"));
@@ -798,10 +815,8 @@ public sealed partial class MainWindow : Window
             var frame = new Border
             {
                 Width = f.Width,
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xF3, 0xF3, 0xF3)),
-                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                    Microsoft.UI.ColorHelper.FromArgb(0xFF, 0x80, 0x80, 0x80)),
+                Background = _paints.Pane,
+                BorderBrush = _paints.Edge,
                 BorderThickness = new Thickness(1),
                 Child = stack,
             };
@@ -810,6 +825,10 @@ public sealed partial class MainWindow : Window
             WireFloatGestures(f.DockId, frame, title);
         }
         PlaceFloating(floating, "draw");
+        if (_freePanes)
+        {
+            foreach (var (key, width) in LayoutWire.FloatPaneWidths(floating, PanePad, 1)) { _canvas.PaneWidth(new PaneWidthCmd { Key = key, AvailW = width }); }
+        }
     }
 
     /// <summary>The title drag in progress: the dock, and the press's offset inside its frame.</summary>
@@ -866,48 +885,6 @@ public sealed partial class MainWindow : Window
             _floatDrag = null;
             _canvas?.LayoutOp(new LayoutOpCmd { Op = LayoutWire.Redock(dockId), Group = group, Via = "hand" });
         };
-    }
-
-    /// <summary>The press a tear-out drag started at, in canvas-cell coordinates, and the element that claimed it.</summary>
-    private Windows.Foundation.Point? _tearFrom;
-    private UIElement? _tearSource;
-    /// <summary>Where the tear-out was released, in canvas-cell coordinates; read by the op builder.</summary>
-    private double _tearX, _tearY;
-
-    /// <summary>
-    /// A drag out of an anchored group tears it out (FP-5), as the web's dock-tab
-    /// drop does: a tab detaches its panel (`detach_panel`), the strip's empty part
-    /// detaches the group (`detach_group`), at the release point over the canvas.
-    /// The handlers see handled events too, because a Button handles its own press.
-    /// No viewport is sent, so the engine never snaps: this shell draws one
-    /// anchored dock, and a dock snapped to another edge would have nowhere to draw.
-    /// </summary>
-    private void WireTearOut(UIElement source, string key, Func<string> op)
-    {
-        // A Button captures its own press, so a tab's release returns to it. The
-        // strip claims only a press on its OWN empty part (a tab's press bubbles
-        // to it too) and captures the pointer, so its release returns to it.
-        var isButton = source is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase;
-        source.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
-        {
-            if (!isButton && !ReferenceEquals(e.OriginalSource, source)) { return; }
-            _tearFrom = e.GetCurrentPoint(FloatLayer).Position;
-            _tearSource = source;
-            if (!isButton) { source.CapturePointer(e.Pointer); }
-        }), handledEventsToo: true);
-        source.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
-        {
-            if (!ReferenceEquals(_tearSource, source) || _tearFrom is not { } from) { return; }
-            _tearFrom = null;
-            _tearSource = null;
-            if (!isButton) { source.ReleasePointerCapture(e.Pointer); }
-            var at = e.GetCurrentPoint(FloatLayer).Position;
-            if (!LayoutWire.TearsOut(at.X - from.X, at.Y - from.Y, at.X, at.Y, FloatLayer.ActualWidth, FloatLayer.ActualHeight)) { return; }
-            (_tearX, _tearY) = (at.X, at.Y);
-            Report(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                $"DOCK TEAR-OUT group={key} x={at.X} y={at.Y} via=hand"));
-            _canvas?.LayoutOp(new LayoutOpCmd { Op = op(), Group = key, Via = "hand" });
-        }), handledEventsToo: true);
     }
 
     /// <summary>How many floating docks the last placement drew, so an all-anchored dock stays quiet.</summary>
@@ -994,6 +971,62 @@ public sealed partial class MainWindow : Window
         _dockScroll.ChangeView(null, y, null, disableAnimation: true);
     }
 
+    private string _personDocument = "";
+    private bool _personDirty;
+
+    private void TitleForPerson() => Title = TitleVerdict.ForPerson(_personDocument, _personDirty);
+
+    /// <summary>Show a person one sentence, in a dialog of Windows' own, and wait for OK.</summary>
+    private async void Tell(string sentence)
+    {
+        try
+        {
+            if (!SbWinUi.Canvas.ForPerson) { return; }
+            var box = new Windows.UI.Popups.MessageDialog(sentence, "Jas");
+            WinRT.Interop.InitializeWithWindow.Initialize(box, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            await box.ShowAsync();
+        }
+        catch (Exception ex) { Report($"TELL FAILED {ex.GetType().Name}: {ex.Message}"); }
+    }
+
+    /// <summary>The paints of the window's parts, which follow Window > Appearance.</summary>
+    private readonly Paints _paints = new();
+
+    /// <summary>Give each part its paint, once: the brushes change, the parts keep them.</summary>
+    private void PaintParts()
+    {
+        Root.Background = _paints.Window;
+        Menu.Background = _paints.Bar;
+        CanvasStripHost.Background = _paints.Bar;
+        DialogTitleBar.Background = _paints.Bar;
+        NoDocumentCover.Background = _paints.Pane;
+        StatusLine.Foreground = _paints.Muted;
+        DialogTitle.Foreground = _paints.Ink;
+        foreach (var part in new[] { ToolbarHost, PaneHost, DialogFrame })
+        {
+            part.Background = _paints.Pane;
+            part.BorderBrush = _paints.Edge;
+        }
+    }
+
+    /// <summary>
+    /// The arrangement carries the appearance (WORKSPACE.md): take its colours,
+    /// and Windows' own controls and title bar in light or dark to suit. What
+    /// draws icons in the ink is drawn again; the dock is, by its caller.
+    /// </summary>
+    private void TakeLook(string layout)
+    {
+        if (Look.Read(layout) is not { } look || look.Name == _paints.Name) { return; }
+        _paints.Take(look);
+        Root.RequestedTheme = look.Dark ? ElementTheme.Dark : ElementTheme.Light;
+        AppWindow.TitleBar.PreferredTheme = look.Dark
+            ? Microsoft.UI.Windowing.TitleBarTheme.Dark
+            : Microsoft.UI.Windowing.TitleBarTheme.Light;
+        OnPaneChanged(SbWinUi.Canvas.ToolbarPaneKey);
+        OnPaneChanged(SbWinUi.Canvas.CanvasPaneKey);
+        Report($"LOOK name={look.Name} dark={(look.Dark ? "true" : "false")} colours={look.Colors.Count}");
+    }
+
     /// <summary>The core published the dock's groups: build one frame per group, on the UI thread.</summary>
     private void OnDockChanged()
     {
@@ -1012,6 +1045,7 @@ public sealed partial class MainWindow : Window
                     labels[id] = sum.ValueKind == System.Text.Json.JsonValueKind.String ? sum.GetString() ?? id : id;
                 }
             }
+            TakeLook(snap.LayoutJson);
             var read = LayoutWire.Dock(snap.LayoutJson);
             if (read is null)
             {
@@ -1019,6 +1053,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
             _dockId = read.DockId;
+            _panelLabels = labels;
             _dockStack.Children.Clear();
             _dockGroups.Clear();
             // One builder for a group's frame, anchored or floating (FP-4a).
@@ -1036,7 +1071,7 @@ public sealed partial class MainWindow : Window
                 var tabList = new List<(string, Button)>();
                 // R1-4b S5: a tear-out from an edge group detaches from ITS dock.
                 var address = LayoutWire.GroupAddress(key, _dockId);
-                if (address is { } ga) { WireTearOut(tabs, key, () => LayoutWire.DetachGroup(ga.DockId, ga.GroupIdx, _tearX, _tearY)); }
+                if (address is not null) { WireTearOut(tabs, key, null); }
                 foreach (var id in ids)
                 {
                     var panelId = id;
@@ -1063,10 +1098,21 @@ public sealed partial class MainWindow : Window
                     };
                     // The tab's accessible name stays its whole label, cut or not.
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, label);
+                    if (_freePanes && tab.Content is TextBlock words)
+                    {
+                        // The label is cut first; the × stays whole.
+                        var face = new Grid { ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+                        tab.Content = face;
+                        tab.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                        face.Children.Add(words);
+                        var cross = TabCross(key, panelIdx, label);
+                        Grid.SetColumn(cross, 1);
+                        face.Children.Add(cross);
+                    }
                     // Row 284: the tab names its panel and its group for a driver.
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(tab, DockWire.TabAutomationId(key, panelId));
-                    tab.Click += (_, _) => _canvas.OpenPane(key, panelId, PaneAvailW);
-                    if (address is { } ta) { WireTearOut(tab, key, () => LayoutWire.DetachPanel(ta.DockId, ta.GroupIdx, panelIdx, _tearX, _tearY)); }
+                    tab.Click += (_, _) => ChooseTab(key, panelId, panelIdx);
+                    if (address is not null) { WireTearOut(tab, key, panelIdx); }
                     tabs.Children.Add(tab);
                     tabList.Add((id, tab));
                 }
@@ -1111,6 +1157,20 @@ public sealed partial class MainWindow : Window
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 Grid.SetColumn(tabs, 0);
                 Grid.SetColumn(trailing, 1);
+                if (_freePanes)
+                {
+                    // The grip: there is always something to take the group by, however full the row is.
+                    header.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
+                    Grid.SetColumn(tabs, 1);
+                    Grid.SetColumn(trailing, 2);
+                    var grip = new Border
+                    {
+                        Background = tabs.Background, Padding = new Thickness(2, 0, 4, 0),
+                        Child = new TextBlock { Text = "⠿", FontSize = 11, Opacity = 0.6, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center },
+                    };
+                    WireTearOut(grip, key, null);
+                    header.Children.Add(grip);
+                }
                 header.Children.Add(tabs);
                 header.Children.Add(trailing);
                 var body = new StackPanel();
@@ -1118,22 +1178,19 @@ public sealed partial class MainWindow : Window
                 body.Children.Add(scroll);
                 var frame = new Border
                 {
-                    BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                        Microsoft.UI.ColorHelper.FromArgb(0xFF, 0xC8, 0xC8, 0xC8)),
+                    BorderBrush = _paints.Edge,
                     BorderThickness = new Thickness(0, 0, 0, 1),
                     Child = body,
                 };
                 host.Children.Add(frame);
                 // In range by construction: `LayoutWire.Dock` refuses an `active` outside its group.
                 var active = g.Active;
-                _dockGroups[key] = new DockGroup(new PaneView(this, frame, scroll, PaneAvailW, ids[active], topAligned: true), tabList, scroll, chevron, menuButton, frame);
+                _dockGroups[key] = new DockGroup(new PaneView(this, frame, scroll, PaneAvailW, ids[active], topAligned: true), tabList, scroll, chevron, menuButton, frame, header);
                 MarkDockTab(key, ids[active]);
                 // The engine's collapse, drawn silently at build (the YAML seeds every group open).
                 // #774: the menu is hidden while its group is collapsed.
                 if (g.Collapsed) { scroll.Visibility = Visibility.Collapsed; chevron.Content = "▸"; menuButton.Visibility = Visibility.Collapsed; }
-                // A floating group's collapse is addressed by its own dock id,
-                // which FP-4a does not send; its chevron is hidden, not inert.
-                // An edge group's is addressed (R1-4b S5), so it shows.
+                // A group that no verb can name: its chevron is hidden, not inert.
                 if (address is null) { chevron.Visibility = Visibility.Collapsed; }
             }
             var i = 0;
@@ -1143,6 +1200,7 @@ public sealed partial class MainWindow : Window
             // the layout is unchanged. It settles as the groups' plans arrive.
             var shown = snap.Cause == "act" ? LayoutWire.ShownGroup(_dockLast, read) : null;
             _dockLast = read;
+            if (_freePanes && _room is { Dock.Collapsed: true }) { ShowLetters(); }
             if (shown is { } showIdx)
             {
                 _dockShowKey = SbWinUi.Canvas.DockPaneKey(showIdx);
@@ -1211,7 +1269,7 @@ public sealed partial class MainWindow : Window
                 if (Environment.GetEnvironmentVariable("SB_EDGE_ASK_TWICE") == "1") { AskEdgeRects("draw"); }
                 AskEdgeRects("draw");
             }
-            else if (_canvasCut != default)
+            else if (!_freePanes && _canvasCut != default)
             {
                 // The last edge dock went: the canvas takes its strips back, and
                 // an answer still in flight is stale (jas 838 Low 1).
@@ -1501,6 +1559,7 @@ public sealed partial class MainWindow : Window
             return false;
         }
         _canvasStripSettled = true;
+        if (NoDocumentCover.Child is null && PanelWire.Logo(plan) is { } logo) { ShowLogo(logo); }
         if (top == _canvasStripTop) { return true; }
         Report($"CANVAS STRIP height={top} was={(_canvasStripTop < 0 ? "none" : _canvasStripTop.ToString())} "
              + $"canvas-dips={Canvas.ActualWidth:0}x{Canvas.ActualHeight:0}");
@@ -1514,8 +1573,36 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-    private CanvasCursorHost? _canvasCursorHost;
-    private CanvasCursorHost? _hitShieldCursorHost;
+    /// <summary>The logo, pale, where the page shows it while no document is open.</summary>
+    private async void ShowLogo(string svg)
+    {
+        var picture = new Image
+        {
+            Width = 54, Height = 24, Opacity = 0.25, Margin = new Thickness(0, 10, 12, 0),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+        };
+        NoDocumentCover.Child = picture;
+        try
+        {
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            using (var writer = new Windows.Storage.Streams.DataWriter(stream))
+            {
+                writer.WriteBytes(System.Text.Encoding.UTF8.GetBytes(svg));
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+            stream.Seek(0);
+            var scale = Content?.XamlRoot?.RasterizationScale ?? 1.0;
+            var source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource { RasterizePixelWidth = 54 * scale, RasterizePixelHeight = 24 * scale };
+            var status = await source.SetSourceAsync(stream);
+            picture.Source = source;
+            Report($"LOGO status={status}");
+        }
+        catch (Exception ex) { Report($"RUSTFAIL LOGO {ex.GetType().Name}: {ex.Message}"); }
+    }
+
+    private readonly CanvasCursorHost _canvasCursorHost;
+    private readonly CanvasCursorHost _hitShieldCursorHost;
 
     /// <summary>
     /// Row 528: wrap <c>Canvas</c> and <c>HitShield</c> in thin
@@ -1523,53 +1610,52 @@ public sealed partial class MainWindow : Window
     /// root grid so the shell can set <c>ProtectedCursor</c> for the active
     /// tool without changing layout or z-order.
     /// </summary>
-    private void InstallCanvasCursorHosts()
+    // ⛔ Asked of Root, never of `child.Parent`: in this window's constructor
+    // that still says null. Asked so, no host was ever made, no tool had its
+    // cursor, and the canvas pane's frame lay over the drawing.
+    private CanvasCursorHost WrapInCursorHost(FrameworkElement child)
     {
-        _canvasCursorHost = WrapInCursorHost(Canvas);
-        _hitShieldCursorHost = WrapInCursorHost(HitShield);
-    }
-
-    private static CanvasCursorHost? WrapInCursorHost(FrameworkElement child)
-    {
-        if (child.Parent is not Grid parent) { return null; }
-        var index = parent.Children.IndexOf(child);
-        if (index < 0) { return null; }
-        var row = Grid.GetRow(child);
-        var col = Grid.GetColumn(child);
+        var index = Root.Children.IndexOf(child);
+        if (index < 0) { throw new InvalidOperationException($"{child.Name} does not stand in the window's grid"); }
         var host = new CanvasCursorHost();
-        Grid.SetRow(host, row);
-        Grid.SetColumn(host, col);
-        parent.Children.RemoveAt(index);
+        Grid.SetRow(host, Grid.GetRow(child));
+        Grid.SetColumn(host, Grid.GetColumn(child));
+        Root.Children.RemoveAt(index);
         Grid.SetRow(child, 0);
         Grid.SetColumn(child, 0);
         host.Children.Add(child);
-        parent.Children.Insert(index, host);
+        Root.Children.Insert(index, host);
         return host;
     }
 
     private void OnCursorChanged(string cursor)
     {
-        _canvasCursorHost?.SetCursorName(cursor);
-        _hitShieldCursorHost?.SetCursorName(cursor);
+        _canvasCursorHost.SetCursorName(cursor);
+        _hitShieldCursorHost.SetCursorName(cursor);
     }
 
     public MainWindow()
     {
         InitializeComponent();
-        InstallCanvasCursorHosts();
+        PaintParts();
+        _canvasCursorHost = WrapInCursorHost(Canvas);
+        _hitShieldCursorHost = WrapInCursorHost(HitShield);
         _dock = new PaneView(this, PaneHost, PaneScroll, PaneAvailW, PaneFirstPanelId);
         _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true, ownName: "Toolbar");
         _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0, ownName: "Document tabs");
         // `RUSTPENDING`, not a bare name: a window that has reported nothing yet
         // must SAY so. The bare title used to be indistinguishable from a run
         // whose verdict had been blanked by a verdict-less last row.
-        Title = TitleVerdict.Compose(VerifyTitle, TitleVerdict.Empty);
+        Title = SbWinUi.Canvas.ForPerson ? TitleVerdict.ForPerson("", false) : TitleVerdict.Compose(VerifyTitle, TitleVerdict.Empty);
+        if (SbWinUi.Canvas.ForPerson) { StatusLine.Visibility = Visibility.Collapsed; }
         _ui = DispatcherQueue;
         _canvas = new global::SbWinUi.Canvas(Report);
         _canvas.SurfaceSettled = OnSurfaceSettled;
         _canvas.SceneCompleted = AfterScene;
         _canvas.MenuChanged = OnMenuChanged;
         _canvas.DocumentDirtyChanged = OnDocumentDirtyChanged;
+        _canvas.DocumentNamed = name => { _personDocument = name; TitleForPerson(); };
+        _canvas.Told = Tell;
         _canvas.CursorChanged = OnCursorChanged;
         _canvas.MenuKeyChord = InvokeByKey;
         _canvas.TabLeftCanvas = OnTabLeftCanvas;
@@ -1579,6 +1665,7 @@ public sealed partial class MainWindow : Window
         _canvas.PanelMenuRead = OnPanelMenuRead;
         _canvas.RowMenuRead = OnRowMenuRead;
         _canvas.PanelMenuPopup = OnPanelMenuPopup;
+        _canvas.ScreenColorWanted = PickScreenColor;
         _canvas.DockChanged = OnDockChanged;
         _canvas.LayoutChanged = OnLayoutChanged;
         _canvas.EdgeRectsChanged = OnEdgeRectsChanged;
@@ -1716,6 +1803,9 @@ public sealed partial class MainWindow : Window
             // §255: THE CANVAS STRIP (document tabs), on by default under `app`;
             // `SB_CANVAS_TABS=0` turns it off. The same knob rule as the toolbar.
             _canvasStripWanted = PaneKnobs.Toolbar(Environment.GetEnvironmentVariable("SB_CANVAS_TABS"), true) == "on";
+            _freePanes = _dockWanted && _toolbarWanted
+                && (SbWinUi.Canvas.ForPerson || Environment.GetEnvironmentVariable("SB_PANES") == "1");
+            if (_freePanes) { InstallPanes(); }
         }
         else if (PaneKnobs.Toolbar(Environment.GetEnvironmentVariable("SB_TOOLBAR"), false) == "refused")
         {
@@ -1991,6 +2081,29 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private bool _rightPress;
+
+    /// <summary>The menu at a right click on the drawing (<see cref="MenuWire.AtTheDrawing"/>).</summary>
+    private void OpenDrawingMenu(Windows.Foundation.Point at)
+    {
+        var flyout = new MenuFlyout();
+        foreach (var (id, label, isEnabled) in MenuWire.AtTheDrawing(id =>
+            _menuItems.TryGetValue(id, out var line) ? (line.Text, line.IsEnabled) : null))
+        {
+            if (label is null) { flyout.Items.Add(new MenuFlyoutSeparator()); continue; }
+            var item = MenuRow("at_" + id, label, null, isEnabled);
+            item.Click += (_, _) =>
+            {
+                if (id == MenuWire.DeleteLine) { _canvas.Key(JasCore.KeyDelete, 0); }
+                else { Invoke(_menuActions[id], id); }
+            };
+            flyout.Items.Add(item);
+        }
+        flyout.Closed += (_, _) => FocusTheCanvas("the drawing's menu");
+        Report($"DRAWING MENU items={flyout.Items.Count}");
+        flyout.ShowAt(Canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = at });
+    }
+
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         // Finding 13: a value typed into a panel and clicked away from onto the
@@ -1998,6 +2111,16 @@ public sealed partial class MainWindow : Window
         // deselect), then focus leaves the panel for the canvas's own.
         _dock.CommitFocusedEdit();
         CanvasFocus.Focus(FocusState.Pointer);
+        // The right button draws nothing: where it goes up, the menu opens.
+        _rightPress = !_gestureOpen && e.GetCurrentPoint(Canvas).Properties.IsRightButtonPressed;
+        if (_rightPress)
+        {
+            LeaveMenuLetters();
+            e.Handled = true;
+            // So that it goes up here, wherever the pointer is by then.
+            (sender as UIElement)?.CapturePointer(e.Pointer);
+            return;
+        }
         if (sender is UIElement el) { el.CapturePointer(e.Pointer); }
         TracePointer("PRESS", e);
         _gestureOpen = true;
@@ -2143,6 +2266,15 @@ public sealed partial class MainWindow : Window
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_rightPress)
+        {
+            _rightPress = false;
+            e.Handled = true;
+            (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+            var at = e.GetCurrentPoint(Canvas).Position;
+            if (at.X >= 0 && at.Y >= 0 && at.X <= Canvas.ActualWidth && at.Y <= Canvas.ActualHeight) { OpenDrawingMenu(at); }
+            return;
+        }
         var (x, y) = Physical(e);
         EndGesture(x, y, Mods(e), "REAL");
         if (sender is UIElement el) { el.ReleasePointerCapture(e.Pointer); }
@@ -2166,11 +2298,17 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
+    private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _rightPress = false;
         EndGesture(_lastX, _lastY, 0, "CAPTURE-LOST");
+    }
 
-    private void OnPointerCanceled(object sender, PointerRoutedEventArgs e) =>
+    private void OnPointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        _rightPress = false;
         EndGesture(_lastX, _lastY, 0, "CANCELED");
+    }
 
     /// <summary>
     /// Close the gesture ONCE, whoever closes it.
@@ -2766,8 +2904,11 @@ public sealed partial class MainWindow : Window
                 // Row 312 (jas STATUS-flask 1076): the engine owns the dock's width.
                 // Seed it with the width drawn now, so no plan moves at launch; from
                 // here on the dock is drawn at the width each answer carries.
-                _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.ResizeDock(PaneHost.Width), Group = SplitterGroup, Via = "seed" });
-                AddDockSplitter();
+                if (!_freePanes)
+                {
+                    _canvas.LayoutOp(new LayoutOpCmd { Op = LayoutWire.ResizeDock(PaneHost.Width), Group = SplitterGroup, Via = "seed" });
+                    AddDockSplitter();
+                }
                 // SB_DOCK_SWITCH=<key>:<content id>: one tab switch, queued after the
                 // dock opens, exactly as a tab's click queues it.
                 var sw = Environment.GetEnvironmentVariable("SB_DOCK_SWITCH");
@@ -2781,7 +2922,7 @@ public sealed partial class MainWindow : Window
             else if (_paneWanted) { _canvas.OpenPanel(firstPanel, PaneAvailW, "app"); }
             if (_toolbarWanted)
             {
-                _canvas.OpenPane(SbWinUi.Canvas.ToolbarPaneKey, ToolbarPanelId, ToolbarAvailW);
+                _canvas.OpenPane(SbWinUi.Canvas.ToolbarPaneKey, ToolbarPanelId, _freePanes ? FreeToolbarW : ToolbarAvailW);
                 // SB_TOOLBAR_SYNTH=<widget>: one click on a toolbar control, queued
                 // after the open, through the method a person's click reaches --
                 // the toolbar's twin of SB_PANEL_SYNTH, so its routing is driven.
@@ -3331,6 +3472,7 @@ public sealed partial class MainWindow : Window
         lock (LogLock)
         {
             _titleVerdict = TitleVerdict.Fold(_titleVerdict, text);
+            if (SbWinUi.Canvas.ForPerson) { return; }
             var title = TitleVerdict.Compose(VerifyTitle, _titleVerdict);
             _ui.TryEnqueue(() =>
             {
@@ -3542,8 +3684,10 @@ public sealed partial class MainWindow : Window
         // path -> enabled, from the DYNAMIC half. Absent means "the core did not
         // evaluate this node", which is true of menus, submenus and separators.
         var enabled = new Dictionary<string, bool>();
+        var marks = new Dictionary<string, bool>();
         foreach (var row in menuState.RootElement.EnumerateArray())
         {
+            if (MenuWire.Mark(row) is { } mark) { marks[PathKey(row)] = mark; }
             enabled[PathKey(row)] = row.TryGetProperty("enabled", out var e)
                                     && e.ValueKind == System.Text.Json.JsonValueKind.True;
         }
@@ -3598,6 +3742,14 @@ public sealed partial class MainWindow : Window
                     var (subText, subKey) = MenuWire.Label(label);
                     var node_sub = new MenuFlyoutSubItem { Text = subText, AccessKey = subKey };
                     AddTo(top, sub, node_sub);
+                    // The rows that change are the engine's, before the lines of
+                    // the menu file. One that it gives no rows yet cannot be opened.
+                    if (node.TryGetProperty("dynamic", out var dyn) && dyn.ValueKind == System.Text.Json.JsonValueKind.True)
+                    {
+                        var subId = Str(node, "id") ?? "";
+                        if (subId.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(node_sub, subId); }
+                        AddRows(node_sub, subId, snap.RowsJson);
+                    }
                     sub = node_sub;
                     subPath = PathKey(path);
                     break;
@@ -3608,14 +3760,12 @@ public sealed partial class MainWindow : Window
                     items++;
                     if (isOn) { onCount++; }
                     var (itemText, itemKey) = MenuWire.Label(label);
-                    var item = new MenuFlyoutItem
-                    {
-                        Text = itemText,
-                        AccessKey = itemKey,
-                        // ⛔ THE BOOLEAN IS THE CORE'S. This shell evaluates no
-                        // `enabled_when`; it reads the answer.
-                        IsEnabled = isOn,
-                    };
+                    // ⛔ BOTH BOOLEANS ARE THE CORE'S. This shell evaluates no
+                    // `enabled_when` and no `checked_when`; it reads the answers.
+                    var itemId = Str(node, "id") ?? "";
+                    // jas §392: a menu step names the item by this node id.
+                    var item = MenuRow(itemId, itemText, marks.TryGetValue(PathKey(path), out var m) ? m : null, isOn);
+                    item.AccessKey = itemKey;
                     var shortcut = Str(node, "shortcut");
                     var accel = Accelerator(shortcut);
                     if (accel is not null) { item.KeyboardAccelerators.Add(accel); }
@@ -3626,13 +3776,10 @@ public sealed partial class MainWindow : Window
                     {
                         item.KeyboardAcceleratorTextOverride = shortcut;
                     }
-                    var itemId = Str(node, "id") ?? "";
                     if (itemId.Length > 0)
                     {
                         _menuActions[itemId] = action;
                         _menuItems[itemId] = item;
-                        // jas §392: a menu step names the item by this node id.
-                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, itemId);
                     }
                     item.Click += (_, _) => Invoke(action, itemId);
                     AddTo(top, sub, item);
@@ -3647,6 +3794,33 @@ public sealed partial class MainWindow : Window
             }
         }
         return (items, onCount);
+    }
+
+    /// <summary>A menu line, with room for its check mark where it can have one.</summary>
+    private static MenuFlyoutItem MenuRow(string id, string text, bool? mark, bool isEnabled)
+    {
+        if (mark is { } on)
+        {
+            var marked = new ToggleMenuFlyoutItem { Text = text, IsChecked = on, IsEnabled = isEnabled };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(marked, id);
+            return marked;
+        }
+        var plain = new MenuFlyoutItem { Text = text, IsEnabled = isEnabled };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(plain, id);
+        return plain;
+    }
+
+    /// <summary>Draw the engine's rows of a submenu, if it gives any.</summary>
+    private void AddRows(MenuFlyoutSubItem sub, string id, string rowsJson)
+    {
+        if (MenuWire.Rows(rowsJson, id) is not { Count: > 0 } rows) { return; }
+        foreach (var (row, label, mark, isEnabled) in rows)
+        {
+            if (label is null) { sub.Items.Add(new MenuFlyoutSeparator()); continue; }
+            var item = MenuRow($"{id}_{row}", label, mark, isEnabled);
+            item.Click += (_, _) => _canvas.MenuAction(new MenuActionCmd { ItemId = id, Row = row });
+            sub.Items.Add(item);
+        }
     }
 
     private static void AddTo(MenuBarItem top, MenuFlyoutSubItem? sub, MenuFlyoutItemBase item)
@@ -3808,6 +3982,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnPanesChanged(PaneState panes, string cause)
     {
+        if (_freePanes) { return; }
         var (toolbar, dock) = PaneRule.Shown(panes);
         if (_toolbarWanted) { ToolbarHost.Visibility = toolbar ? Visibility.Visible : Visibility.Collapsed; }
         if (_paneWanted) { PaneHost.Visibility = dock ? Visibility.Visible : Visibility.Collapsed; }
@@ -3872,6 +4047,7 @@ public sealed partial class MainWindow : Window
         lock (LogLock)
         {
             _titleVerdict = TitleVerdict.WithDirty(_titleVerdict, dirty);
+            if (SbWinUi.Canvas.ForPerson) { _personDirty = dirty; TitleForPerson(); return; }
             var title = TitleVerdict.Compose(VerifyTitle, _titleVerdict);
             _ui.TryEnqueue(() => Title = title);
         }
@@ -3923,12 +4099,6 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Space between the pane's edge and the plan's origin, in DIPs.</summary>
     private const double PanePad = DockWire.PanePad;
-
-    /// <summary>
-    /// The ink an icon's `currentColor` is drawn in. A PRESENTATION choice of
-    /// this shell, as the Swift port's tint is of that one; the pane is light.
-    /// </summary>
-    private const string PaneInk = "#1A1A1A";
 
     /// <summary>The app asked for the pane (set once, in the constructor).</summary>
     private bool _paneWanted;

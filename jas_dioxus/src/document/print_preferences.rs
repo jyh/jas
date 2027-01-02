@@ -47,6 +47,8 @@ pub enum ScalingMode {
     DoNotScale,
     FitToPage,
     Custom,
+    /// The page `custom_scale` as large, on several sheets.
+    Tile,
 }
 
 /// Two cultural variants of printer's marks. ``Roman`` ships the
@@ -359,8 +361,7 @@ pub struct PrintPreferences {
     pub placement_y: f64,
     pub scaling_mode: ScalingMode,
     pub custom_scale: f64,
-    /// Reserved for Phase 7 tiling. Stored now so the on-disk shape
-    /// is stable across phases.
+    /// The strip that neighbouring sheets repeat under `Tile`.
     pub tile_overlap_h: f64,
     pub tile_overlap_v: f64,
     pub tile_range: String,
@@ -521,6 +522,7 @@ pub fn scaling_mode_str(m: &ScalingMode) -> &'static str {
         ScalingMode::DoNotScale => "do_not_scale",
         ScalingMode::FitToPage => "fit_to_page",
         ScalingMode::Custom => "custom",
+        ScalingMode::Tile => "tile",
     }
 }
 pub fn scaling_mode_from(s: &str) -> Option<ScalingMode> {
@@ -528,6 +530,7 @@ pub fn scaling_mode_from(s: &str) -> Option<ScalingMode> {
         "do_not_scale" => Some(ScalingMode::DoNotScale),
         "fit_to_page" => Some(ScalingMode::FitToPage),
         "custom" => Some(ScalingMode::Custom),
+        "tile" => Some(ScalingMode::Tile),
         _ => None,
     }
 }
@@ -843,7 +846,7 @@ mod tests {
         for p in [PrintLayers::VisiblePrintable, PrintLayers::Visible, PrintLayers::All] {
             assert_eq!(print_layers_from(print_layers_str(&p)), Some(p));
         }
-        for m in [ScalingMode::DoNotScale, ScalingMode::FitToPage, ScalingMode::Custom] {
+        for m in [ScalingMode::DoNotScale, ScalingMode::FitToPage, ScalingMode::Custom, ScalingMode::Tile] {
             assert_eq!(scaling_mode_from(scaling_mode_str(&m)), Some(m));
         }
         for t in [PrinterMarkType::Roman, PrinterMarkType::Japanese] {

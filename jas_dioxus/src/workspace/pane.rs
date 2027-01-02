@@ -144,6 +144,18 @@ pub struct Pane {
     pub height: f64,
 }
 
+/// A handle on the common edge of two panes: `snap` is the number of their snap,
+/// and a hand drags it `across` the window, or up and down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Divider {
+    pub snap: usize,
+    pub across: bool,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 /// Which side of a rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EdgeSide {
@@ -824,6 +836,76 @@ impl PaneLayout {
     /// Return the z-index position for a pane (0 = back).
     pub fn pane_z_index(&self, id: PaneId) -> usize {
         self.z_order.iter().position(|&zid| zid == id).unwrap_or(0)
+    }
+
+    // -----------------------------------------------------------------------
+    // What a hand does (WORKSPACE.md, "Dragging")
+    // -----------------------------------------------------------------------
+
+    /// One movement of a pane taken by its title bar: to (`x`, `y`), or to the
+    /// edges near it. The edges that it found, for the blue lines and, when the
+    /// hand lets go, for [`Self::apply_snaps`].
+    pub fn drag_pane(&mut self, id: PaneId, x: f64, y: f64) -> Vec<SnapConstraint> {
+        self.set_pane_position(id, x, y);
+        let (vw, vh) = (self.viewport_width, self.viewport_height);
+        let found = self.detect_snaps(id, vw, vh);
+        if !found.is_empty() { self.align_to_snaps(id, &found, vw, vh); }
+        found
+    }
+
+    /// One movement of a pane taken by an edge of its own, by (`dx`, `dy`) from
+    /// where it was taken, `was` being the pane then. The other edge stays.
+    pub fn drag_pane_edge(&mut self, was: &Pane, edge: EdgeSide, dx: f64, dy: f64) {
+        match edge {
+            EdgeSide::Right => self.resize_pane(was.id, was.width + dx, was.height),
+            EdgeSide::Bottom => self.resize_pane(was.id, was.width, was.height + dy),
+            EdgeSide::Left | EdgeSide::Top => {
+                let Some(p) = self.pane_mut(was.id) else { return };
+                if edge == EdgeSide::Left {
+                    p.width = (was.width - dx).max(p.config.min_width);
+                    p.x = was.x + was.width - p.width;
+                } else {
+                    p.height = (was.height - dy).max(p.config.min_height);
+                    p.y = was.y + was.height - p.height;
+                }
+            }
+        }
+    }
+
+    /// The handles on the common edges of two panes that are joined, one of which
+    /// at least can change its size.
+    pub fn dividers(&self) -> Vec<Divider> {
+        self.snaps.iter().enumerate().filter_map(|(snap, s)| {
+            let SnapTarget::Pane(other, other_edge) = s.target else { return None };
+            let across = match (s.edge, other_edge) {
+                (EdgeSide::Right, EdgeSide::Left) => true,
+                (EdgeSide::Bottom, EdgeSide::Top) => false,
+                _ => return None,
+            };
+            let (a, b) = (self.pane(s.pane)?, self.pane(other)?);
+            if a.config.fixed_width && b.config.fixed_width { return None; }
+            let (end, begin) = if across { (a.x + a.width, b.x) } else { (a.y + a.height, b.y) };
+            // A snap is a note: the edges may have parted since.
+            if (end - begin).abs() > 1.0 { return None; }
+            let (from, to) = if across {
+                (a.y.max(b.y), (a.y + a.height).min(b.y + b.height))
+            } else {
+                (a.x.max(b.x), (a.x + a.width).min(b.x + b.width))
+            };
+            if to <= from { return None; }
+            let (x, y, width, height) = if across { (end - 3.0, from, 6.0, to - from) } else { (from, end - 3.0, to - from, 6.0) };
+            Some(Divider { snap, across, x, y, width, height })
+        }).collect()
+    }
+
+    /// The line (x, y, width, height) that marks an edge found while dragging.
+    pub fn snap_line(&self, snap: &SnapConstraint) -> Option<(f64, f64, f64, f64)> {
+        let pane = self.pane(snap.pane)?;
+        let at = Self::pane_edge_coord(pane, snap.edge);
+        Some(match snap.edge {
+            EdgeSide::Left | EdgeSide::Right => (at - 2.0, pane.y, 4.0, pane.height),
+            EdgeSide::Top | EdgeSide::Bottom => (pane.x, at - 2.0, pane.width, 4.0),
+        })
     }
 
     // -----------------------------------------------------------------------

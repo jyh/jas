@@ -106,6 +106,7 @@ An operation is an object, `{"op": name, …}` with its parameters beside the na
 | `clamp_floating_docks` | `viewport_w`, `viewport_h` |
 | `move_panel_to_group` | `from_dock_id`, `from_group_idx`, `from_panel_idx`, `to_dock_id`, `to_group_idx`, (`to_index`) |
 | `reorder_panel` | `dock_id`, `group_idx`, `from`, `to` |
+| `drop_on_dock` | `dock_id`, `group_idx`, (`panel_idx`), `to_dock_id`, `to_group_idx`, (`to_index`) |
 | `set_active_panel` | `dock_id`, `group_idx`, `panel_idx` |
 | `toggle_group_collapsed` | `dock_id`, `group_idx` |
 | `close_panel` | `dock_id`, `group_idx`, `panel_idx` |
@@ -131,6 +132,7 @@ Rules for all:
 - An `edge` other than `left`, `right`, `bottom`, or none: nothing changes.
 - A pane operation while `pane_layout` is null does nothing. An unknown operation does nothing.
 - A dock is looked up by its id among the anchored ones first, then among the floating ones.
+- `drop_on_dock` is what letting go over a dock does (see *Tabs and groups*): with `panel_idx` a panel is dragged, without it the group; with `to_index` it is let go over the tabs of `to_group_idx`, at that gap, without it at the gap `to_group_idx` between the groups. Only the web and the Windows app have it; on the Mac the same is not an operation.
 
 ### Tidying
 

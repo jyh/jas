@@ -10205,6 +10205,87 @@
         "path": [
           0
         ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "col",
+        "id": "",
+        "kind": "col",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "type": "page_preview",
+        "id": "pr_page_preview",
+        "kind": "page_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "type": "col",
+        "id": "",
+        "kind": "col",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          1,
+          0
+        ],
         "type": "tabs",
         "id": "print_tabs",
         "kind": "tabs",

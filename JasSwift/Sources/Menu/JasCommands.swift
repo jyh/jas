@@ -41,15 +41,10 @@ public struct FocusedDialogIsOpenKey: FocusedValueKey {
     public typealias Value = Bool
 }
 
-/// Closure that opens a YAML dialog by id. Published from ContentView
-/// so JasCommands menu items can route to dialogs without owning the
+/// Closure that opens a YAML dialog by id with its params (e.g.
+/// `open_unread_notice` on File > Open). Published from ContentView so
+/// JasCommands menu items can route to dialogs without owning the
 /// dialog-state binding directly.
-public struct FocusedOpenYamlDialogKey: FocusedValueKey {
-    public typealias Value = (String) -> Void
-}
-
-/// Closure that opens a YAML dialog by id with explicit params (e.g.
-/// `open_unread_notice` on File > Open).
 public struct FocusedOpenYamlDialogWithParamsKey: FocusedValueKey {
     public typealias Value = (String, [String: Any]) -> Void
 }
@@ -91,10 +86,6 @@ public extension FocusedValues {
         get { self[FocusedDialogIsOpenKey.self] }
         set { self[FocusedDialogIsOpenKey.self] = newValue }
     }
-    var openYamlDialog: ((String) -> Void)? {
-        get { self[FocusedOpenYamlDialogKey.self] }
-        set { self[FocusedOpenYamlDialogKey.self] = newValue }
-    }
     var openYamlDialogWithParams: ((String, [String: Any]) -> Void)? {
         get { self[FocusedOpenYamlDialogWithParamsKey.self] }
         set { self[FocusedOpenYamlDialogWithParamsKey.self] = newValue }
@@ -113,7 +104,6 @@ public struct JasCommands: Commands {
     @FocusedValue(\.activeAppearance) private var activeAppearanceName
     @FocusedValue(\.dialogIsOpen) private var dialogIsOpen
     @ObservedObject private var caret = TextBoxCaret.shared
-    @FocusedValue(\.openYamlDialog) private var openYamlDialog
     @FocusedValue(\.openYamlDialogWithParams) private var openYamlDialogWithParams
 
     public init() {}
@@ -323,70 +313,24 @@ public struct JasCommands: Commands {
         // Row 532: while text is being typed an Edit command is the session's,
         // as its key is (TYPE_TOOL.md).
         if let model, MenuActions.runInTextSession(action, model: model) { return }
-        switch action {
-        // File
-        case "new_document":
-            // Document() defaults artboards: []; newEmptyDocument() seeds the
-            // at-least-one-artboard invariant so the new canvas isn't a
-            // featureless white plane.
-            addCanvas?(Model(document: Document.newEmptyDocument()))
-        case "open_file":
-            openFile()
-        case "save":
-            save()
-        case "save_as":
-            saveAs()
-        case "revert":
-            revert()
-        case "open_document_setup":
-            openYamlDialog?("document_setup")
-        case "open_print_dialog":
-            openYamlDialog?("print")
-        case "export_to_pdf":
-            exportToPdf()
-        case "quit":
-            // Genuinely-new File action: terminate the app (no bespoke
-            // handler existed before — the menu had no Quit item).
-            NSApplication.shared.terminate(nil)
-        // Edit
-        case "cut":
-            cutSelection()
-        case "copy":
-            copySelection()
-        // Each runs its action's YAML (`doc.paste`), which holds the offset and
-        // the layer choice. R2: plain Paste FLATTENS into the active layer; R3
-        // (LAYER_STRUCTURE.md), the separate, explicit command, is menu-only by
-        // design (see workspace/shortcuts.yaml for why it takes no chord).
-        case "paste", "paste_in_place", "paste_preserving_layers":
-            if let model = model {
-                EditClipboard.paste(action: action, model: model) { dialogId, params in
-                    openYamlDialogWithParams?(dialogId, params)
-                }
-            }
-        // The Edit / Object model verbs run their declared action (`doc.op`,
-        // or `doc.make_instance`), as the engine's door and the web menu do.
-        case _ where MenuActions.yamlVerbs.contains(action):
-            if let model = model { LayersPanel.dispatchYamlAction(action, model: model) }
-        // View — the six zoom / fit verbs go through the ONE seam the canvas
-        // keyboard chords and the toolbar double-click also use
-        // (``ViewActions``), so all three surfaces agree with each other and
-        // with the workspace. Each arm used to call a native `Model` method
-        // carrying Swift-side copies of zoom_step / min_zoom / max_zoom /
-        // fit_padding_px (RULED 2026-07-27, transcripts/ZOOM_TOOL.md).
-        case "zoom_in", "zoom_out", "zoom_to_actual_size",
-             "fit_active_artboard", "fit_all_artboards", "fit_in_window", "fit_selection":
-            guard let model = model else { return }
-            ViewActions.dispatch(action, model: model)
-        // Window: Toolbar, Panels and every panel item run their action's YAML
-        // (WindowLayoutRoute, row 386); Tile applies its shared op
-        // (WindowLayoutVerb). The FIFO takes the same two paths.
-        default:
-            guard let ws = workspace else { return }
-            let applyAndSave = WindowLayoutRoute.applyAndSave(ws)
-            if WindowLayoutRoute.dispatch(action, params: params, model: model, apply: applyAndSave) {
-                return
-            }
-            if let op = WindowLayoutVerb.op(action, params: params) { applyAndSave(op) }
+        line.run(action, params: params)
+    }
+
+    /// The menu's lines on the front window's document and workspace.
+    private var line: MenuLine {
+        MenuLine(model: model, workspace: workspace, addCanvas: addCanvas,
+                 openDialog: { openYamlDialogWithParams?($0, $1) }, own: ownWindow)
+    }
+
+    private func ownWindow(_ own: MenuLine.Own) {
+        switch own {
+        case .open: openFile()
+        case .save: save()
+        case .saveAs: saveAs()
+        case .revert: revert()
+        case .exportToPdf: exportToPdf()
+        case .quit: NSApplication.shared.terminate(nil)
+        case .saveWorkspaceAs: saveWorkspaceAs()
         }
     }
 
@@ -410,53 +354,13 @@ public struct JasCommands: Commands {
 
                     Divider()
 
-                    Button("Save As\u{2026}") {
-                        let alert = NSAlert()
-                        alert.messageText = "Save Workspace As"
-                        alert.informativeText = "Enter a name for the workspace:"
-                        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
-                        let prefill = ws.appConfig.activeLayout != workspaceLayoutName
-                            ? ws.appConfig.activeLayout : ""
-                        input.stringValue = prefill
-                        input.placeholderString = "Workspace name"
-                        alert.accessoryView = input
-                        alert.addButton(withTitle: "Save")
-                        alert.addButton(withTitle: "Cancel")
-                        alert.window.initialFirstResponder = input
-                        let response = alert.runModal()
-                        if response == .alertFirstButtonReturn {
-                            let name = input.stringValue.whiteSpaceTrimmed()
-                            guard !name.isEmpty else { return }
-                            // Reject "Workspace" name
-                            if name.caseInsensitiveCompare(workspaceLayoutName) == .orderedSame {
-                                let info = NSAlert()
-                                info.messageText = "\u{201C}Workspace\u{201D} is a system workspace that is saved automatically."
-                                info.addButton(withTitle: "OK")
-                                info.runModal()
-                                return
-                            }
-                            // Confirm overwrite
-                            if ws.appConfig.savedLayouts.contains(name) {
-                                let confirm = NSAlert()
-                                confirm.messageText = "Layout \u{201C}\(name)\u{201D} already exists. Overwrite?"
-                                confirm.addButton(withTitle: "Overwrite")
-                                confirm.addButton(withTitle: "Cancel")
-                                let confirmResponse = confirm.runModal()
-                                guard confirmResponse == .alertFirstButtonReturn else { return }
-                            }
-                            ws.saveLayoutAs(name)
-                        }
-                    }
+                    Button("Save As\u{2026}") { line.run("save_workspace_as") }
 
                     Divider()
 
-                    Button("Reset to Default") {
-                        ws.resetToDefault()
-                    }
+                    Button("Reset to Default") { line.run("reset_workspace") }
 
-                    Button("Revert to Saved") {
-                        ws.revertToSaved()
-                    }
+                    Button("Revert to Saved") { line.run("revert_workspace") }
                     .disabled(ws.appConfig.activeLayout == workspaceLayoutName)
                 }
             }
@@ -479,6 +383,45 @@ public struct JasCommands: Commands {
                     }
                 }
             }
+        }
+    }
+
+    private func saveWorkspaceAs() {
+        guard let ws = workspace else { return }
+        let alert = NSAlert()
+        alert.messageText = "Save Workspace As"
+        alert.informativeText = "Enter a name for the workspace:"
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
+        let prefill = ws.appConfig.activeLayout != workspaceLayoutName
+            ? ws.appConfig.activeLayout : ""
+        input.stringValue = prefill
+        input.placeholderString = "Workspace name"
+        alert.accessoryView = input
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = input
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            let name = input.stringValue.whiteSpaceTrimmed()
+            guard !name.isEmpty else { return }
+            // Reject "Workspace" name
+            if name.caseInsensitiveCompare(workspaceLayoutName) == .orderedSame {
+                let info = NSAlert()
+                info.messageText = "\u{201C}Workspace\u{201D} is a system workspace that is saved automatically."
+                info.addButton(withTitle: "OK")
+                info.runModal()
+                return
+            }
+            // Confirm overwrite
+            if ws.appConfig.savedLayouts.contains(name) {
+                let confirm = NSAlert()
+                confirm.messageText = "Layout \u{201C}\(name)\u{201D} already exists. Overwrite?"
+                confirm.addButton(withTitle: "Overwrite")
+                confirm.addButton(withTitle: "Cancel")
+                let confirmResponse = confirm.runModal()
+                guard confirmResponse == .alertFirstButtonReturn else { return }
+            }
+            ws.saveLayoutAs(name)
         }
     }
 
@@ -652,22 +595,87 @@ public struct JasCommands: Commands {
         cancelButton.keyEquivalent = "\r"
         return alert.runModal() == .alertFirstButtonReturn
     }
-
-    private func cutSelection() {
-        guard let model = model else { return }
-        // Shared with the canvas context menu — see ``EditClipboard``. The
-        // reference-aware orphan-confirm NSAlert is injected so the menu keeps
-        // its exact confirm UI.
-        EditClipboard.cutSelection(model, confirmOrphaning: JasCommands.confirmOrphaningCut)
-    }
-
-    private func copySelection() {
-        guard let model = model else { return }
-        // As the canvas context menu: the action's YAML (``EditClipboard/copy(model:pasteboard:)``).
-        EditClipboard.copy(model: model)
-    }
 }
 
+/// What a line of the menu does to the front window's document and workspace,
+/// apart from SwiftUI, so that a test presses each (`ThreeAppsTests`). Mirrors the
+/// web's `menu_bar.rs`.
+struct MenuLine {
+    var model: Model?
+    var workspace: WorkspaceState?
+    var addCanvas: ((Model) -> Void)?
+    var openDialog: (String, [String: Any]) -> Void
+    /// The lines that the Mac's own windows and alerts do.
+    enum Own { case open, save, saveAs, revert, exportToPdf, quit, saveWorkspaceAs }
+    var own: (Own) -> Void
+    var pasteboard: NSPasteboard = .general
+
+    func run(_ action: String, params: [String: Any] = [:]) {
+        switch action {
+        // File
+        case "new_document":
+            // Document() defaults artboards: []; newEmptyDocument() seeds the
+            // at-least-one-artboard invariant so the new canvas isn't a
+            // featureless white plane.
+            addCanvas?(Model(document: Document.newEmptyDocument()))
+        case "open_file": own(.open)
+        case "save": own(.save)
+        case "save_as": own(.saveAs)
+        case "revert": own(.revert)
+        case "open_document_setup": openDialog("document_setup", [:])
+        case "open_print_dialog": openDialog("print", [:])
+        case "export_to_pdf": own(.exportToPdf)
+        case "quit": own(.quit)
+        // Edit
+        case "cut":
+            // Shared with the canvas context menu — see ``EditClipboard``. The
+            // reference-aware orphan-confirm NSAlert is injected so the menu keeps
+            // its exact confirm UI.
+            if let model {
+                EditClipboard.cutSelection(model, pasteboard: pasteboard, confirmOrphaning: JasCommands.confirmOrphaningCut)
+            }
+        case "copy":
+            // As the canvas context menu: the action's YAML (``EditClipboard/copy(model:pasteboard:)``).
+            if let model { EditClipboard.copy(model: model, pasteboard: pasteboard) }
+        // Each runs its action's YAML (`doc.paste`), which holds the offset and
+        // the layer choice. R2: plain Paste FLATTENS into the active layer; R3
+        // (LAYER_STRUCTURE.md), the separate, explicit command, is menu-only by
+        // design (see workspace/shortcuts.yaml for why it takes no chord).
+        case "paste", "paste_in_place", "paste_preserving_layers":
+            if let model {
+                EditClipboard.paste(action: action, model: model, pasteboard: pasteboard) { openDialog($0, $1) }
+            }
+        // The Edit / Object model verbs run their declared action (`doc.op`,
+        // or `doc.make_instance`), as the engine's door and the web menu do.
+        case _ where MenuActions.yamlVerbs.contains(action):
+            if let model { LayersPanel.dispatchYamlAction(action, model: model) }
+        // View — the six zoom / fit verbs go through the ONE seam the canvas
+        // keyboard chords and the toolbar double-click also use
+        // (``ViewActions``), so all three surfaces agree with each other and
+        // with the workspace. Each arm used to call a native `Model` method
+        // carrying Swift-side copies of zoom_step / min_zoom / max_zoom /
+        // fit_padding_px (RULED 2026-07-27, transcripts/ZOOM_TOOL.md).
+        case "zoom_in", "zoom_out", "zoom_to_actual_size",
+             "fit_active_artboard", "fit_all_artboards", "fit_in_window", "fit_selection":
+            guard let model else { return }
+            ViewActions.dispatch(action, model: model)
+        // Window
+        case "save_workspace_as": own(.saveWorkspaceAs)
+        case "reset_workspace": workspace?.resetToDefault()
+        case "revert_workspace": workspace?.revertToSaved()
+        // Toolbar, Panels and every panel item run their action's YAML
+        // (WindowLayoutRoute, row 386); Tile applies its shared op
+        // (WindowLayoutVerb). The FIFO takes the same two paths.
+        default:
+            guard let ws = workspace else { return }
+            let applyAndSave = WindowLayoutRoute.applyAndSave(ws)
+            if WindowLayoutRoute.dispatch(action, params: params, model: model, apply: applyAndSave) {
+                return
+            }
+            if let op = WindowLayoutVerb.op(action, params: params) { applyAndSave(op) }
+        }
+    }
+}
 // MARK: - Menu evaluation context (chrome seam)
 
 /// The Window-menu panel ids whose visibility populates the `panels.*`

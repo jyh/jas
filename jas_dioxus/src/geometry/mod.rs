@@ -13,6 +13,7 @@ mod font_liga;
 pub(crate) mod pdf_faces;
 mod pdf_letters;
 mod pdf_painter;
+pub mod print_pages;
 pub mod regular_shapes;
 pub mod svg;
 pub mod test_json;

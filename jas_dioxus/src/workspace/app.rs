@@ -42,26 +42,9 @@ pub(crate) fn appearance_bootstrap_js(ws: &crate::interpreter::workspace::Worksp
     let theme = ws.theme();
     let base_colors = crate::interpreter::workspace::resolved_theme_colors(theme, Some("dark_gray"));
     let default_active = theme.get("active").and_then(|v| v.as_str()).unwrap_or("dark_gray");
-    let mut keys: Vec<String> = theme
-        .get("appearances")
-        .and_then(|v| v.as_object())
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default();
-    keys.sort_by_key(|k| match k.as_str() {
-        "dark_gray" => (0, k.clone()),
-        "medium_gray" => (1, k.clone()),
-        "light_gray" => (2, k.clone()),
-        _ => (3, k.clone()),
-    });
     let mut all_apps = serde_json::Map::new();
     let mut app_list = Vec::new();
-    for name in &keys {
-        let label = theme
-            .get("appearances")
-            .and_then(|a| a.get(name))
-            .and_then(|a| a.get("label"))
-            .and_then(|v| v.as_str())
-            .unwrap_or(name);
+    for (name, label) in &ws.appearances() {
         let resolved = crate::interpreter::workspace::resolved_theme_colors(theme, Some(name));
         all_apps.insert(
             name.clone(),
@@ -677,7 +660,7 @@ pub fn App() -> Element {
                 let app_bu = app_bu.clone();
                 let cb = Closure::<dyn FnMut()>::new(move || {
                     if let Ok(st) = app_bu.try_borrow() {
-                        super::session::save_session(&st.tabs, st.active_tab);
+                        st.save_session();
                     }
                 });
                 if let Some(window) = web_sys::window() {
@@ -703,7 +686,7 @@ pub fn App() -> Element {
                 let app_as = app_as.clone();
                 let cb = Closure::<dyn FnMut()>::new(move || {
                     if let Ok(st) = app_as.try_borrow() {
-                        super::session::save_session(&st.tabs, st.active_tab);
+                        st.save_session();
                     }
                 });
                 if let Some(window) = web_sys::window() {
@@ -800,14 +783,15 @@ pub fn App() -> Element {
 
     // Row 291: the level-2 hook's `dialog()` reads this signal, which exists
     // after the hook itself was installed (a no-op without the hook's flag).
+    let app_for_hook = app.clone();
     use_hook(move || {
         #[cfg(target_arch = "wasm32")]
         {
-            crate::workspace::test_hook::install_dialog(yaml_dialog);
+            crate::workspace::test_hook::install_dialog(app_for_hook, yaml_dialog);
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = yaml_dialog;
+            let _ = (app_for_hook, yaml_dialog);
         }
     });
 
@@ -1221,7 +1205,7 @@ pub fn App() -> Element {
     let snap_bottom = if snap_edge == Some(DockEdge::Bottom) { "4px solid #4a90d9" } else { "none" };
 
     // --- Pane positions ---
-    use super::workspace::{PaneKind, PaneId, EdgeSide, SnapTarget, PaneLayout};
+    use super::workspace::{PaneKind, PaneId, EdgeSide};
 
     let pane_snapshot = layout_snapshot.pane_layout.clone();
     let canvas_maximized = pane_snapshot.as_ref().is_some_and(|pl| pl.canvas_maximized);
@@ -1306,50 +1290,16 @@ pub fn App() -> Element {
         .map(|p| p.config.clone())
         .unwrap_or_else(|| super::workspace::PaneConfig::for_kind(PaneKind::Dock));
 
-    // Collect shared border positions for rendering drag handles
-    // Each entry: (snap_idx, x, y, w, h, cursor_css)
-    let shared_borders: Vec<(usize, f64, f64, f64, f64, String)> = pane_snapshot.as_ref().map(|pl| {
-        let mut borders = Vec::new();
-        for (i, snap) in pl.snaps.iter().enumerate() {
-            let (other_id, other_edge) = match snap.target {
-                SnapTarget::Pane(pid, oe) => (pid, oe),
-                _ => continue,
-            };
-            let is_vertical = snap.edge == EdgeSide::Right && other_edge == EdgeSide::Left;
-            let is_horizontal = snap.edge == EdgeSide::Bottom && other_edge == EdgeSide::Top;
-            if !is_vertical && !is_horizontal { continue; }
-            let pane_a = match pl.pane(snap.pane) { Some(p) => p, None => continue };
-            let pane_b = match pl.pane(other_id) { Some(p) => p, None => continue };
-            // Skip borders where both panes are fixed-width (not draggable)
-            if pane_a.config.fixed_width && pane_b.config.fixed_width { continue; }
-            // Skip stale snaps where edges have separated
-            if is_vertical && (pane_a.x + pane_a.width - pane_b.x).abs() > 1.0 { continue; }
-            if is_horizontal && (pane_a.y + pane_a.height - pane_b.y).abs() > 1.0 { continue; }
-            if is_vertical {
-                let bx = pane_a.x + pane_a.width;
-                let by = pane_a.y.max(pane_b.y);
-                let bh = (pane_a.y + pane_a.height).min(pane_b.y + pane_b.height) - by;
-                if bh > 0.0 { borders.push((i, bx - 3.0, by, 6.0, bh, "col-resize".to_string())); }
-            } else {
-                let by = pane_a.y + pane_a.height;
-                let bx = pane_a.x.max(pane_b.x);
-                let bw = (pane_a.x + pane_a.width).min(pane_b.x + pane_b.width) - bx;
-                if bw > 0.0 { borders.push((i, bx, by - 3.0, bw, 6.0, "row-resize".to_string())); }
-            }
-        }
-        borders
+    // The handles between joined panes: (snap_idx, x, y, w, h, cursor_css)
+    let shared_borders: Vec<(usize, f64, f64, f64, f64, &str)> = pane_snapshot.as_ref().map(|pl| {
+        pl.dividers().into_iter()
+            .map(|d| (d.snap, d.x, d.y, d.width, d.height, if d.across { "col-resize" } else { "row-resize" }))
+            .collect()
     }).unwrap_or_default();
 
     // Snap preview lines: (x, y, width, height)
-    let snap_lines: Vec<(f64, f64, f64, f64)> = snap_preview().iter().filter_map(|snap| {
-        let pl = pane_snapshot.as_ref()?;
-        let pane = pl.pane(snap.pane)?;
-        let coord = PaneLayout::pane_edge_coord(pane, snap.edge);
-        match snap.edge {
-            EdgeSide::Left | EdgeSide::Right => Some((coord - 2.0, pane.y, 4.0, pane.height)),
-            EdgeSide::Top | EdgeSide::Bottom => Some((pane.x, coord - 2.0, pane.width, 4.0)),
-        }
-    }).collect();
+    let snap_lines: Vec<(f64, f64, f64, f64)> = snap_preview().iter()
+        .filter_map(|snap| pane_snapshot.as_ref()?.snap_line(snap)).collect();
 
     rsx! {
         document::Link {
@@ -1476,17 +1426,7 @@ pub fn App() -> Element {
                         let new_y = coords.y - off_y;
                         (layout_act.borrow_mut())(Box::new(move |st: &mut AppState| {
                             if let Some(ref mut pl) = st.workspace_layout.pane_layout {
-                                // Move to raw mouse position first
-                                pl.set_pane_position(pid, new_x, new_y);
-                                // Detect snaps at raw position
-                                let vw = pl.viewport_width;
-                                let vh = pl.viewport_height;
-                                let preview = pl.detect_snaps(pid, vw, vh);
-                                // If snaps found, align pane to snap targets immediately
-                                if !preview.is_empty() {
-                                    pl.align_to_snaps(pid, &preview, vw, vh);
-                                }
-                                snap_preview.set(preview);
+                                snap_preview.set(pl.drag_pane(pid, new_x, new_y));
                             }
                         }));
                         return;
@@ -1515,36 +1455,9 @@ pub fn App() -> Element {
                     if let Some((pid, edge, start_mx, start_my, start_w, start_h, start_px, start_py)) = pane_resize() {
                         (layout_act.borrow_mut())(Box::new(move |st: &mut AppState| {
                             if let Some(ref mut pl) = st.workspace_layout.pane_layout {
-                                let dx = coords.x - start_mx;
-                                let dy = coords.y - start_my;
-                                match edge {
-                                    EdgeSide::Right => {
-                                        pl.resize_pane(pid, start_w + dx, start_h);
-                                    }
-                                    EdgeSide::Left => {
-                                        let new_w = (start_w - dx).max(
-                                            pl.pane(pid).map(|p| p.config.min_width).unwrap_or(200.0)
-                                        );
-                                        let actual_dx = start_w - new_w;
-                                        if let Some(p) = pl.pane_mut(pid) {
-                                            p.x = start_px + actual_dx;
-                                            p.width = new_w;
-                                        }
-                                    }
-                                    EdgeSide::Bottom => {
-                                        pl.resize_pane(pid, start_w, start_h + dy);
-                                    }
-                                    EdgeSide::Top => {
-                                        let new_h = (start_h - dy).max(
-                                            pl.pane(pid).map(|p| p.config.min_height).unwrap_or(200.0)
-                                        );
-                                        let actual_dy = start_h - new_h;
-                                        if let Some(p) = pl.pane_mut(pid) {
-                                            p.y = start_py + actual_dy;
-                                            p.height = new_h;
-                                        }
-                                    }
-                                }
+                                let Some(now) = pl.pane(pid) else { return };
+                                let was = super::pane::Pane { x: start_px, y: start_py, width: start_w, height: start_h, ..now.clone() };
+                                pl.drag_pane_edge(&was, edge, coords.x - start_mx, coords.y - start_my);
                             }
                         }));
                     }

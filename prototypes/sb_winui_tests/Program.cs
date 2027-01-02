@@ -1472,6 +1472,33 @@ static class Program
             (ActWire.NeedsClipboard("") ?? "(null)") + "|" + (ActWire.NeedsClipboard("{") ?? "(null)"));
         Eq("needs clipboard: a refusal with no detail still asks, unnamed", "",
             ActWire.NeedsClipboard("""{"panel_event":"NeedsClipboard"}""") ?? "(null)");
+        Eq("a person's title: the document, its mark, the app", "a tree.svg - Jas|Untitled-1 * - Jas|Jas",
+            TitleVerdict.ForPerson("a tree.svg", false) + "|" + TitleVerdict.ForPerson("Untitled-1", true) + "|" + TitleVerdict.ForPerson("", true));
+        {
+            var shown = Look.Read("""{"look":{"name":"light_gray","dark":false,"colors":{"text":"#1d1d1f","handle_hover":"rgba(0,0,0,0.1)"}}}""")!;
+            Eq("look: the name, light, and the colours that are one", "light_gray|False|text=(29, 29, 31)",
+                $"{shown.Name}|{shown.Dark}|" + string.Join(",", shown.Colors.Select(c => $"{c.Key}={c.Value}")));
+            Eq("look: an arrangement without one, and no arrangement", "none|none",
+                (Look.Read("""{"name":"Default"}""") is null ? "none" : "some") + "|" + (Look.Read("") is null ? "none" : "some"));
+        }
+        // The submenus whose rows the engine gives: drawn as they come, and a
+        // chosen one goes back by its number, the separators counted.
+        {
+            const string menuRows = """{"menu_workspace":[{"kind":"item","label":"Mine","checked":true,"enabled":true},{"kind":"separator"},{"kind":"item","label":"Revert to Saved","checked":null,"enabled":false}]}""";
+            Eq("menu rows: labels, marks and what can be chosen", "0:Mine:True:True|1:-::False|2:Revert to Saved::False",
+                string.Join("|", MenuWire.Rows(menuRows, "menu_workspace")!.Select(r => $"{r.Row}:{r.Label ?? "-"}:{r.Checked}:{r.Enabled}")));
+            Eq("menu rows: a submenu with none, and no answer", "none|none",
+                (MenuWire.Rows(menuRows, "menu_appearance") is null ? "none" : "some") + "|" + (MenuWire.Rows("", "menu_workspace") is null ? "none" : "some"));
+            Eq("menu request: an item, and a row", """{"menu_item":"menu_tile"}|{"menu_item":"menu_workspace","row":2}""",
+                MenuWire.Request("menu_tile", null) + "|" + MenuWire.Request("menu_workspace", 2));
+            static string Right(Func<string, (string, bool)?> menu) =>
+                string.Join("|", MenuWire.AtTheDrawing(menu).Select(r => $"{r.Label ?? "-"}:{r.Enabled}"));
+            Eq("the drawing's menu: with something selected", "menu_cut!:True|menu_copy!:True|menu_paste!:True|-:False|Delete:True|-:False|menu_select_all!:True",
+                Right(id => (id + "!", true)));
+            Eq("the drawing's menu: Delete goes with Cut, and a line the menus lack is left out",
+                "menu_cut:False|menu_paste:True|-:False|Delete:False|-:False|menu_select_all:True",
+                Right(id => id == "menu_copy" ? null : (id, id != "menu_cut")));
+        }
         // The resend is THE SAME request with `clipboard` added: the text, or
         // a JSON null when the clipboard holds none or the read threw.
         Eq("with clipboard: the text is added to the same request",
@@ -1896,6 +1923,8 @@ static class Program
             string.Join("|", LayoutWire.EdgePaneWidths(q2Docks, q2Rects, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
         Eq("edge pane widths: a collapsed (36) left column still plans; an edge with no rect plans nothing", "edgeL1g0=27|edgeL1g1=27",
             string.Join("|", LayoutWire.EdgePaneWidths(q2Docks, LayoutWire.EdgeRects("""{"edge_rects":{"left":{"x":0,"y":0,"w":36,"h":900},"bottom":null,"canvas":{"x":36,"y":0,"w":964,"h":900}}}""")!, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
+        Eq("float pane widths: each floating group at its own frame's width, less both borders and the padding", "float7g0=210|float7g1=210|float9g0=290",
+            string.Join("|", LayoutWire.FloatPaneWidths(new[] { new LayoutWire.Floated(7, 0, 0, 220, 0, s3G), new LayoutWire.Floated(9, 0, 0, 300, 1, new[] { s3G[0] }) }, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
         // (A) W1a (flask 853): the agent session's wire on the C# side. The
         // bar reads `jas_mcp_pending`, `{"id","name"}` or `null`; anything else
         // is refused by name, never drawn as "no proposal".
@@ -2308,6 +2337,9 @@ static class Program
         Eq("words top: half of what the line leaves of its place, never above it",
             "3.5|0|0", string.Join("|", new[] { (20.0, 13.0), (16.0, 16.0), (12.0, 16.0) }
                 .Select(t => PanelWire.WordsTop(t.Item1, t.Item2).ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        // A dialog's sentence has room for its lines, and wraps; a label does not.
+        Eq("a sentence wraps where the engine gave it lines, a label never",
+            "True|False", $"{PanelWire.HasLines(51, 16)}|{PanelWire.HasLines(20, 16)}");
 
         // jas STATUS-flask 1045 (RULED: below): an open_menu popup opens BELOW the
         // button that asked, for parity with the Mac (#1141) and the web. Measured
@@ -2478,13 +2510,14 @@ static class Program
             "(no bar)", McpWire.BarText(McpWire.Pending("")) ?? "(no bar)");
         // R1-4b S5 (flask 829): an edge group's gestures are addressed by ITS dock
         // id, never the Right dock's. A key names the (dock id, group index) every
-        // layout verb takes; a floating key is not addressed here (FP-4a).
+        // layout verb takes, and a floating key its dock too.
         string ShowAddr((int DockId, int GroupIdx)? a) => a is { } v ? $"{v.DockId}/{v.GroupIdx}" : "(null)";
-        Eq("group address: a Right dock key takes the Right dock's id; an edge key names its own dock", "0/3|7/0|8/1|5/2",
+        Eq("group address: a Right dock key takes the Right dock's id; an edge key names its own dock", "0/3|7/0|8/1|5/2|1/4",
             ShowAddr(LayoutWire.GroupAddress("dock3", 0)) + "|" + ShowAddr(LayoutWire.GroupAddress("edgeL7g0", 0)) + "|"
-            + ShowAddr(LayoutWire.GroupAddress("edgeB8g1", 0)) + "|" + ShowAddr(LayoutWire.GroupAddress("dock2", 5)));
-        Eq("group address: a floating, malformed or signed key is no address", "(null)|(null)|(null)|(null)|(null)|(null)|(null)|(null)",
-            string.Join("|", new[] { "float1g0", "edgeL7", "edgeX7g0", "edgeL7g-1", "dockx", "edgeL7g0x", "toolbar", "edgeLg0" }
+            + ShowAddr(LayoutWire.GroupAddress("edgeB8g1", 0)) + "|" + ShowAddr(LayoutWire.GroupAddress("dock2", 5))
+            + "|" + ShowAddr(LayoutWire.GroupAddress("float1g4", 0)));
+        Eq("group address: a malformed or signed key, or a floating dock's own, is no address", "(null)|(null)|(null)|(null)|(null)|(null)|(null)|(null)",
+            string.Join("|", new[] { "float1", "edgeL7", "edgeX7g0", "edgeL7g-1", "dockx", "edgeL7g0x", "toolbar", "edgeLg0" }
                 .Select(k => ShowAddr(LayoutWire.GroupAddress(k, 0)))));
         var edgesCollapsed = edges.Replace("\"panels\":[\"stroke_panel_content\"],\"active\":0,\"collapsed\":false", "\"panels\":[\"stroke_panel_content\"],\"active\":0,\"collapsed\":true");
         string ShowColl(bool? c) => c is { } v ? (v ? "true" : "false") : "(null)";
@@ -2525,6 +2558,44 @@ static class Program
         Eq("tear-out: a tab's op is detach_panel, with no viewport (the shell draws one anchored dock, so it never snaps)",
             """{"op":"detach_panel","dock_id":0,"group_idx":2,"panel_idx":1,"x":350.5,"y":40}""",
             LayoutWire.DetachPanel(0, 2, 1, 350.5, 40));
+        // "Tabs and groups" of WORKSPACE.md: two groups, 200 wide, one over the other,
+        // their rows of tabs 24 high; the upper one 124 high with two tabs of 50, the lower 84 high with one.
+        var dropGroups = new List<PanesWire.GroupBox>
+        {
+            new("float2g0", 2, 0, new(900, 0, 50, 50), new(900, 0, 50, 50), 24, [new(900, 0, 50, 24)]),
+            new("dock0", 0, 0, new(1000, 0, 200, 124), new(1000, 0, 200, 124), 24, [new(1010, 2, 50, 20), new(1060, 2, 50, 20)]),
+            new("dock1", 0, 1, new(1000, 124, 200, 84), new(1000, 124, 200, 84), 148, [new(1010, 126, 50, 20)]),
+        };
+        string ShowPlace(double x, double y) => PanesWire.Find(x, y, dropGroups) is { } p
+            ? $"{p.DockId}/{p.Group}{(p.Tab is { } t ? $"#{t}" : "")} {p.Bar.X},{p.Bar.Y},{p.Bar.W},{p.Bar.H}" : "(none)";
+        Eq("drop: over a tab, before it in its left half and after it from the middle on; over the rest of the row, at the end",
+            "0/0#0 1010,2,3,20|0/0#1 1060,2,3,20|0/0#2 1107,2,3,20|0/0#2 1107,2,3,20",
+            string.Join("|", ShowPlace(1034, 10), ShowPlace(1035, 10), ShowPlace(1085, 10), ShowPlace(1150, 10)));
+        Eq("drop: over a body, above the group in its upper half and below it from the middle on; over no group, nowhere",
+            "0/0 1000,0,200,3|0/1 1000,124,200,3|0/2 1000,205,200,3|(none)|2/0#1 947,0,3,24",
+            string.Join("|", ShowPlace(1100, 61), ShowPlace(1100, 62), ShowPlace(1100, 170), ShowPlace(1100, 300), ShowPlace(940, 10)));
+        Eq("drop: the edges of the window, 20 or nearer, left before right before bottom", "left|(none)|right|bottom|left",
+            string.Join("|", new[] { (20.0, 300.0), (21, 300), (780, 300), (400, 580), (5, 599) }.Select(p => PanesWire.Near(p.Item1, p.Item2, 800, 600) ?? "(none)")));
+        Eq("drop: a panel among tabs, a group at a gap, and both let go elsewhere, as the engine reads them",
+            """{"op":"drop_on_dock","dock_id":0,"group_idx":1,"panel_idx":2,"to_dock_id":3,"to_group_idx":4,"to_index":0}|{"op":"drop_on_dock","dock_id":0,"group_idx":1,"to_dock_id":3,"to_group_idx":4}|{"op":"detach_panel","dock_id":0,"group_idx":1,"panel_idx":2,"x":5,"y":6.5,"viewport_w":800,"viewport_h":600}|{"op":"detach_group","dock_id":0,"group_idx":1,"x":5,"y":6.5,"viewport_w":800,"viewport_h":600}""",
+            string.Join("|", LayoutWire.DropOnDock((0, 1), 2, (3, 4), 0), LayoutWire.DropOnDock((0, 1), null, (3, 4), null),
+                LayoutWire.LetGo((0, 1), 2, 5, 6.5, 800, 600), LayoutWire.LetGo((0, 1), null, 5, 6.5, 800, 600)));
+        // The panes: what is asked, what is read, and what a press brings forward.
+        Eq("panes: a look asks with the room alone; a hand adds what it does and where",
+            """{"w":1400,"h":874}|{"w":1400,"h":874,"hand":"title","x":3,"y":4.5,"pane":"dock"}|{"w":1400,"h":874,"hand":"divider","x":3,"y":4.5,"at":1}""",
+            string.Join("|", PanesWire.Ask(1400, 874, null, null, null, 0, 0), PanesWire.Ask(1400, 874, "title", "dock", null, 3, 4.5),
+                PanesWire.Ask(1400, 874, "divider", null, 1, 3, 4.5)));
+        const string panesJson = """{"panes":[{"x":0.0,"y":0.0,"w":72.0,"h":874.0,"pane":"toolbar","z":1,"shown":true,"collapsed":false},{"x":72.0,"y":0.0,"w":1088.0,"h":874.0,"pane":"canvas","z":2,"shown":true,"collapsed":false},{"x":1364.0,"y":0.0,"w":36.0,"h":874.0,"pane":"dock","z":3,"shown":false,"collapsed":true}],"maximized":false,"edge_rects":{"left":null,"bottom":null,"canvas":{"x":72.0,"y":0.0,"w":1088.0,"h":874.0}},"dividers":[{"x":69.0,"y":0.0,"w":6.0,"h":874.0,"at":5,"across":true}],"marks":[{"x":-2.0,"y":0.0,"w":4.0,"h":874.0}]}""";
+        var laid = PanesWire.Read(panesJson);
+        Check("panes: the answer is read whole", laid is { Maximized: false, Dock: { Collapsed: true, Shown: false, Z: 3 }, Dividers: [{ Snap: 5, Across: true }], Marks.Count: 1 }
+            && laid.Canvas.At == new PanesWire.Box(72, 0, 1088, 874), laid?.ToString() ?? "(null)");
+        Check("panes: an answer without one of them is refused", PanesWire.Read(panesJson.Replace("\"pane\":\"dock\"", "\"pane\":\"desk\"")) is null && PanesWire.Read("") is null, "read it");
+        Check("panes: a press brings forward what lies behind a pane that shows, and no maximised canvas",
+            laid is not null && laid.IsBehind("toolbar") && !laid.IsBehind("canvas") && !laid.IsBehind("dock")
+            && !(laid with { Maximized = true, Canvas = laid.Canvas with { Z = 0 } }).IsBehind("canvas"), "wrong");
+        Check("panes: a frame of 1 and a title of 20 stand round what is in a pane, and nothing round a maximised canvas",
+            PanesWire.Inside(new(72, 10, 100, 200), false) == new PanesWire.Box(73, 31, 98, 178) && PanesWire.Inside(new(0, 0, 9, 9), true) == new PanesWire.Box(0, 0, 9, 9)
+            && PanesWire.Inside(new(0, 0, 1, 9), false) == new PanesWire.Box(1, 21, 0, 0), "wrong");
         Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",
             """{"op":"clamp_floating_docks","viewport_w":1024.5,"viewport_h":600}""", LayoutWire.ClampFloatingDocks(1024.5, 600));
         Eq("floating: a floating group's pane key never starts with `dock`", "float2g0|float13g4",
@@ -2678,6 +2749,16 @@ static class Program
             $"{ActWire.SaveAllStep(1)}|{ActWire.SaveAllStep(0)}|{ActWire.SaveAllStep(255)}");
         Eq("save_then_close_tab: only a named true", "True|False|False",
             $"{ActWire.SaveThenCloseTab("""{"save_then_close_tab":true}""")}|{ActWire.SaveThenCloseTab("""{"save_all_then_close":true}""")}|{ActWire.SaveThenCloseTab("")}");
+        // Pick from Screen.
+        Eq("screen pick: only a named true", "True|False|False",
+            $"{ActWire.PickScreenColor("""{"pick_screen_color":true}""")}|{ActWire.PickScreenColor("""{"doc_changed":true}""")}|{ActWire.PickScreenColor("")}");
+        Eq("screen pick: a pixel's colour, whatever its fourth byte says", "#0a64ff|#000001",
+            $"{ScreenPickWire.Hex(0xFF0A64FF)}|{ScreenPickWire.Hex(1)}");
+        Eq("screen pick: the act of the Color panel", """{"action":"set_active_color","params":{"color":"#0a64ff"}}""", ScreenPickWire.Chosen("#0a64ff"));
+        Eq("screen pick: black on yellow, white on blue", "True|False",
+            $"{ScreenPickWire.BlackInk(0xFFFF00)}|{ScreenPickWire.BlackInk(0x0000FF)}");
+        Eq("screen pick: the glass is beyond the pointer, at the end before it", "124|1776",
+            $"{ScreenPickWire.GlassAt(100, 100, 24, 1920)}|{ScreenPickWire.GlassAt(1900, 100, 24, 1920)}");
         Eq("close: any other byte is no answer, never a guess", "unknown(7)", ActWire.CloseReading(7));
         Eq("clickable: an icon_button with an id", "True",
             PanelWire.Clickable("icon_button", "tb_rect", null).ToString());
@@ -3353,6 +3434,9 @@ static class Program
         Eq("canvas tab probe: an open strip whose plan does not parse reads UNREADABLE", "UNREADABLE", PanelWire.TabProbeReading(true, "{"));
         Eq("canvas tab probe: an open strip reads its tabs", "[0,0]=on:\"\" [0,1]=off:\"\"", PanelWire.TabProbeReading(true, canvasPlan));
         Eq("canvas tab probe: an open strip with no tabs reads empty, not NONE", "", PanelWire.TabProbeReading(true, """{"chrome":[],"leaves":[],"hidden":[]}"""));
+        Eq("no document: the logo of the plan, and none while there is a document", "<svg/>|none",
+            PanelWire.Logo("""{"leaves":[{"type":"text","display":{}},{"type":"brand_logo","display":{"logo.svg":"<svg/>"}}]}""")
+            + "|" + (PanelWire.Logo("""{"leaves":[{"type":"text"}]}""") ?? "none"));
         Eq("canvas tabs: the surface starts where the plan places it", "24", Show(PanelWire.SurfaceTop(canvasPlan, "drawing_surface")?.ToString()));
         Eq("canvas tabs: a plan without the surface names no top", "(null)|(null)",
             Show(PanelWire.SurfaceTop(canvasPlan, "no_such")?.ToString()) + "|" + Show(PanelWire.SurfaceTop("{", "drawing_surface")?.ToString()));
