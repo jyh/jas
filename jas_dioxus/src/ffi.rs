@@ -9231,11 +9231,9 @@ mod tests {
             // Dialogs open in the engine now (the dialog door, 2026-10-14), so
             // `open_document_setup`, `open_print_dialog`, `save_appearance_as`
             // and `save_workspace_as` left this list.
-            // Effects no engine runs yet: the pane layout. `new_document` left
-            // this list on 2026-11-27: it opens a document in a tab of its own.
-            "reset_workspace -> UnknownEffect:reset_layout",
-            "revert_workspace -> UnknownEffect:revert_layout",
-            "tile_panes -> UnknownEffect:tile",
+            // `new_document` left this list on 2026-11-27: it opens a document in a
+            // tab of its own. Reset, Revert and Tile left it on 2027-01-01: the
+            // engine does them by their menu items (`choose_menu_row`).
             // Window > Toolbar / Panels and Window > <panel>: `layout:`
             // effects, refused by name because this census loads no layout
             // (after `jas_layout_load` they run:
