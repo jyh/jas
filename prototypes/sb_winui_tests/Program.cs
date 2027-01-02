@@ -3383,6 +3383,9 @@ static class Program
         Eq("canvas tab probe: an open strip whose plan does not parse reads UNREADABLE", "UNREADABLE", PanelWire.TabProbeReading(true, "{"));
         Eq("canvas tab probe: an open strip reads its tabs", "[0,0]=on:\"\" [0,1]=off:\"\"", PanelWire.TabProbeReading(true, canvasPlan));
         Eq("canvas tab probe: an open strip with no tabs reads empty, not NONE", "", PanelWire.TabProbeReading(true, """{"chrome":[],"leaves":[],"hidden":[]}"""));
+        Eq("no document: the logo of the plan, and none while there is a document", "<svg/>|none",
+            PanelWire.Logo("""{"leaves":[{"type":"text","display":{}},{"type":"brand_logo","display":{"logo.svg":"<svg/>"}}]}""")
+            + "|" + (PanelWire.Logo("""{"leaves":[{"type":"text"}]}""") ?? "none"));
         Eq("canvas tabs: the surface starts where the plan places it", "24", Show(PanelWire.SurfaceTop(canvasPlan, "drawing_surface")?.ToString()));
         Eq("canvas tabs: a plan without the surface names no top", "(null)|(null)",
             Show(PanelWire.SurfaceTop(canvasPlan, "no_such")?.ToString()) + "|" + Show(PanelWire.SurfaceTop("{", "drawing_surface")?.ToString()));

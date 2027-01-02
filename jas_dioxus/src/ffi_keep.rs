@@ -203,14 +203,17 @@ impl JasEngine {
         *self.layout.borrow_mut() = Some(layout);
         let session = session::load_session(&place);
         *self.keep.borrow_mut() = Keep { place, config };
-        if let Some((front, tabs)) = session { self.take_up(front, tabs); }
+        // With nothing kept from before there is no document (APP.md, "The page at its start").
+        let (front, tabs) = session.unwrap_or_default();
+        self.take_up(front, tabs);
         true
     }
 
     /// The drawings of the last session in place of the one an engine starts with.
     fn take_up(&self, front: usize, tabs: Vec<session::RestoredTab>) {
-        crate::document::model::advance_next_untitled_past(&tabs.iter().map(|t| t.filename.clone()).collect::<Vec<_>>());
         self.forget_the_first_document();
+        crate::document::model::advance_next_untitled_past(&tabs.iter().map(|t| t.filename.clone()).collect::<Vec<_>>());
+        self.write_tab_state();
         for t in tabs {
             let mut model = Model::new(t.document, Some(t.filename));
             if t.modified { model.mark_unsaved(); }
@@ -486,13 +489,11 @@ mod tests {
         let dir = Dir::new("session");
         {
             let e = E::start(&dir);
-            assert_eq!(e.tabs().0.len(), 1, "nothing kept: the document an engine starts with");
             let path = r"C:\d\red.svg";
             unsafe { jas_document_open(e.0, RED.as_ptr(), RED.len(), path.as_ptr(), path.len()) };
             e.act(json!({"action": "select_all"}));
             e.act(json!({"action": "delete_selection"}));
             e.act(json!({"action": "new_document"}));
-            unsafe { jas_document_close(e.0, 0) };
             assert_eq!(e.tabs().0[0], "red.svg *", "the control");
             e.act(json!({"action": "set_active_tab"}));
             unsafe { jas_keep_documents(e.0) };
@@ -501,12 +502,33 @@ mod tests {
         let (names, front) = e.tabs();
         assert_eq!((names[0].as_str(), names.len(), front), ("red.svg *", 2, 1));
         assert!(names[1].starts_with("Untitled-"));
+        e.act(json!({"action": "new_document"}));
+        assert!(!names.contains(&e.tabs().0[2]), "the next new one has a name of its own");
+        unsafe { jas_document_close(e.0, 2) };
         unsafe { e.0.as_ref() }.unwrap().show_tab(0);
         assert_eq!(take(unsafe { jas_document_path(e.0) }), r"C:\d\red.svg", "Save writes into its file");
         unsafe { jas_document_close(e.0, 0) };
         unsafe { jas_document_close(e.0, 0) };
         unsafe { jas_keep_documents(e.0) };
-        assert_eq!(E::start(&dir).tabs().0.len(), 1, "with none open nothing comes back");
+        assert!(E::start(&dir).tabs().0.is_empty(), "with none open nothing comes back");
+    }
+
+    /// The first start shows no drawing but the logo, and New makes the first one.
+    #[test]
+    fn with_nothing_kept_there_is_no_drawing() {
+        let _counters = test_lock::lock();
+        let e = E::start(&Dir::new("nothing"));
+        assert_eq!((e.tabs(), unsafe { jas_document_is_open(e.0) }), ((vec![], -1), 0));
+        let logos = || {
+            let pane = "canvas_pane";
+            let plan = json_of(&take(unsafe { jas_panel_plan(e.0, pane.as_ptr(), pane.len(), 800, 600) }));
+            plan["leaves"].as_array().unwrap().iter().filter(|l| l["type"] == "brand_logo")
+                .filter(|l| l["display"]["logo.svg"].as_str().is_some_and(|s| s.contains("<svg"))).count()
+        };
+        assert_eq!(logos(), 1);
+        e.item("menu_new");
+        assert_eq!((e.tabs().0.len(), e.tabs().1, logos()), (1, 0, 0));
+        assert!(e.tabs().0[0].starts_with("Untitled-"));
     }
 
     /// Tile ends a maximised canvas.

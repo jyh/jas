@@ -1551,6 +1551,7 @@ public sealed partial class MainWindow : Window
             return false;
         }
         _canvasStripSettled = true;
+        if (NoDocumentCover.Child is null && PanelWire.Logo(plan) is { } logo) { ShowLogo(logo); }
         if (top == _canvasStripTop) { return true; }
         Report($"CANVAS STRIP height={top} was={(_canvasStripTop < 0 ? "none" : _canvasStripTop.ToString())} "
              + $"canvas-dips={Canvas.ActualWidth:0}x{Canvas.ActualHeight:0}");
@@ -1562,6 +1563,34 @@ public sealed partial class MainWindow : Window
         // HITTARGET row is always written.
         Canvas.InvalidateArrange();
         return true;
+    }
+
+    /// <summary>The logo, pale, where the page shows it while no document is open.</summary>
+    private async void ShowLogo(string svg)
+    {
+        var picture = new Image
+        {
+            Width = 54, Height = 24, Opacity = 0.25, Margin = new Thickness(0, 10, 12, 0),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+        };
+        NoDocumentCover.Child = picture;
+        try
+        {
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            using (var writer = new Windows.Storage.Streams.DataWriter(stream))
+            {
+                writer.WriteBytes(System.Text.Encoding.UTF8.GetBytes(svg));
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+            stream.Seek(0);
+            var scale = Content?.XamlRoot?.RasterizationScale ?? 1.0;
+            var source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource { RasterizePixelWidth = 54 * scale, RasterizePixelHeight = 24 * scale };
+            var status = await source.SetSourceAsync(stream);
+            picture.Source = source;
+            Report($"LOGO status={status}");
+        }
+        catch (Exception ex) { Report($"RUSTFAIL LOGO {ex.GetType().Name}: {ex.Message}"); }
     }
 
     private CanvasCursorHost? _canvasCursorHost;

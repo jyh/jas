@@ -201,8 +201,12 @@ impl JasEngine {
     }
 
     /// Drop the empty document an engine starts with, for those of the last
-    /// session: no tab is left, and the next [`Self::add_tab`] is the first.
-    pub(crate) fn forget_the_first_document(&self) { *self.tabs.borrow_mut() = Tabs::default(); }
+    /// session: no tab is left, and the next [`Self::add_tab`] is the first. Nobody
+    /// saw its name, so the next new document has it.
+    pub(crate) fn forget_the_first_document(&self) {
+        *self.tabs.borrow_mut() = Tabs::default();
+        self.with_model(|m| crate::document::model::take_back_untitled(&m.filename));
+    }
 
     /// Bring the document at `index` to the front. `false` when it is there
     /// already, or there is none.

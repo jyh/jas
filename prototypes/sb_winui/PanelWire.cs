@@ -1604,6 +1604,21 @@ internal static class PanelWire
 
 
     /// <summary>
+    /// The logo that a pane's plan shows where no document is open, an SVG; null
+    /// while there is one.
+    /// </summary>
+    internal static string? Logo(string planJson)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(planJson);
+        foreach (var leaf in doc.RootElement.GetProperty("leaves").EnumerateArray())
+        {
+            if (leaf.GetProperty("type").GetString() == "brand_logo"
+                && leaf.TryGetProperty("display", out var shown) && shown.TryGetProperty("logo.svg", out var svg)) { return svg.GetString(); }
+        }
+        return null;
+    }
+
+    /// <summary>
     /// §255: the y at which the chrome container <paramref name="surfaceId"/>
     /// starts, so the shell's own drawing surface sits where the plan puts it and
     /// the strip above it is the plan's. Null when the plan does not parse or
