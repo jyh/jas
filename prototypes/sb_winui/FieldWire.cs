@@ -25,6 +25,29 @@ internal static class FieldWire
         }
     }
 
+    /// <summary>
+    /// The key that a number's field sends with its text for the engine to step it
+    /// (WIDGET_EVENTS.md), from the key's name here; null for any other.
+    /// </summary>
+    internal static string? StepKey(string kind, bool takesKeys, string virtualKey) =>
+        kind != "number_input" || takesKeys ? null : virtualKey switch { "Up" => "ArrowUp", "Down" => "ArrowDown", _ => null };
+
+    /// <summary>
+    /// Where the mark of a colour picker's surface goes, in the surface's units,
+    /// from the engine's `v` or `u,v`. Null when it says none, or something else.
+    /// </summary>
+    internal static (double X, double Y)? MarkAt(string? mark, double width, double height)
+    {
+        var parts = (mark ?? "").Split(',');
+        var said = new List<double>();
+        foreach (var part in parts)
+        {
+            if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) || !double.IsFinite(n)) { return null; }
+            said.Add(n);
+        }
+        return said.Count switch { 1 => (0, said[0] * height), 2 => (said[0] * width, said[1] * height), _ => null };
+    }
+
     /// <summary>What a swatch shows; a ring of 0 is a full square, and no colour paints nothing.</summary>
     internal readonly record struct Face(string? Colour, double Ring, bool Crossed, bool Dashed);
 

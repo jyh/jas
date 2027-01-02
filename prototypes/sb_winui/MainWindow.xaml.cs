@@ -820,6 +820,7 @@ public sealed partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 Child = stack,
             };
+            BlankPlacesGiveTheKeys(frame);
             FloatLayer.Children.Add(frame);
             _floatFrames[f.DockId] = frame;
             WireFloatGestures(f.DockId, frame, title);
@@ -1027,6 +1028,23 @@ public sealed partial class MainWindow : Window
         Report($"LOOK name={look.Name} dark={(look.Dark ? "true" : "false")} colours={look.Colors.Count}");
     }
 
+    /// <summary>
+    /// Give the drawing the keyboard when something in the dock's groups holds it.
+    /// The id of the group's button that was reached by keys, or null.
+    /// </summary>
+    private string? LeaveTheDock()
+    {
+        if (Content?.XamlRoot is not { } root || FocusManager.GetFocusedElement(root) is not DependencyObject focused) { return null; }
+        for (var at = focused; at is not null; at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at))
+        {
+            if (!_dockGroups.Values.Any(g => ReferenceEquals(g.Frame, at))) { continue; }
+            var id = focused is Button { FocusState: FocusState.Keyboard } b ? Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(b) : null;
+            CanvasFocus.Focus(FocusState.Programmatic);
+            return id is { Length: > 0 } ? id : null;
+        }
+        return null;
+    }
+
     /// <summary>The core published the dock's groups: build one frame per group, on the UI thread.</summary>
     private void OnDockChanged()
     {
@@ -1054,6 +1072,10 @@ public sealed partial class MainWindow : Window
             }
             _dockId = read.DockId;
             _panelLabels = labels;
+            // What holds the keyboard goes with the old groups, and the platform would
+            // hand it to the next field. The drawing takes it, or, from a person who
+            // moves by keys, the button in the same place.
+            var keyed = LeaveTheDock();
             _dockStack.Children.Clear();
             _dockGroups.Clear();
             // One builder for a group's frame, anchored or floating (FP-4a).
@@ -1195,6 +1217,14 @@ public sealed partial class MainWindow : Window
             }
             var i = 0;
             foreach (var g in read.Groups) { BuildGroup(SbWinUi.Canvas.DockPaneKey(i++), g, _dockStack); }
+            if (keyed is not null)
+            {
+                foreach (var b in _dockGroups.Values.SelectMany(d => d.Tabs.Select(t => t.Item2).Append(d.Chevron).Append(d.Menu)))
+                {
+                    if (Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(b) != keyed) { continue; }
+                    b.Loaded += (_, _) => b.Focus(FocusState.Keyboard);
+                }
+            }
             // jas row 111 (spec #912): an ACT (Window > <panel>) that left a panel
             // newly on screen scrolls its group into the dock's view. A view act:
             // the layout is unchanged. It settles as the groups' plans arrive.
@@ -1638,6 +1668,7 @@ public sealed partial class MainWindow : Window
         PaintParts();
         _canvasCursorHost = WrapInCursorHost(Canvas);
         _hitShieldCursorHost = WrapInCursorHost(HitShield);
+        foreach (var host in new UIElement[] { PaneHost, ToolbarHost, CanvasStripHost }) { BlankPlacesGiveTheKeys(host); }
         _dock = new PaneView(this, PaneHost, PaneScroll, PaneAvailW, PaneFirstPanelId);
         _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true, ownName: "Toolbar");
         _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0, ownName: "Document tabs");
@@ -2065,6 +2096,24 @@ public sealed partial class MainWindow : Window
         Report($"FOCUS TO CANVAS cause={cause} was={at?.GetType().Name ?? "none"} took={(took ? "true" : "false")}");
     }
 
+    /// <summary>
+    /// A press on a place of <paramref name="host"/> that is no control gives the
+    /// drawing the keys, as a page does. The scroller around such a place takes the
+    /// press, and hands the keyboard to the first field in it: the next letter was
+    /// written into Stroke's weight and picked no tool. Heard after the scroller.
+    /// </summary>
+    private void BlankPlacesGiveTheKeys(UIElement host) =>
+        host.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (DialogShown) { return; }
+            for (var at = e.OriginalSource as DependencyObject; at is not null && !ReferenceEquals(at, host);
+                 at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at))
+            {
+                if (at is Control and not ScrollViewer) { return; }
+            }
+            CanvasFocus.Focus(FocusState.Pointer);
+        }), handledEventsToo: true);
+
     /// <summary>Alt was held for something else than the menu: a drag, the wheel.</summary>
     private bool _altUsed;
 
@@ -2108,7 +2157,7 @@ public sealed partial class MainWindow : Window
         // Finding 13: a value typed into a panel and clicked away from onto the
         // canvas is committed BEFORE the press reaches the engine (the press may
         // deselect), then focus leaves the panel for the canvas's own.
-        _dock.CommitFocusedEdit();
+        foreach (var view in DrawnViews()) { view.CommitFocusedEdit(); }
         CanvasFocus.Focus(FocusState.Pointer);
         // The right button draws nothing: where it goes up, the menu opens.
         _rightPress = !_gestureOpen && e.GetCurrentPoint(Canvas).Properties.IsRightButtonPressed;

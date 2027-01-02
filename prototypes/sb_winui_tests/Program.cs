@@ -440,6 +440,32 @@ static class Program
         // accessible Name is its plan summary (row 309a resolves `{{brush.name}}`
         // in the row's scope), or EMPTY with none, never its plan path; the path
         // moves to HelpText, where the harness's row collector reads it.
+        // A box that answers nothing is drawn when it has an edge or a ground.
+        const string FramePlan = """
+            {"height": 60, "leaves": [], "containers": [], "hidden": [[2]],
+             "chrome": [
+               {"path": [0], "rect": {"x": 4, "y": 4, "w": 90, "h": 30}, "values": {}, "events": [], "display": {"border": "1px solid #555555"}},
+               {"path": [1], "rect": {"x": 0, "y": 34, "w": 90, "h": 24}, "values": {"bind.background": "#4a6a9a"}, "events": [], "display": {}},
+               {"path": [2], "rect": {"x": 0, "y": 34, "w": 90, "h": 24}, "values": {}, "events": [], "display": {"border": "1px solid #555555"}},
+               {"path": [3], "rect": {"x": 0, "y": 34, "w": 90, "h": 24}, "values": {}, "events": [], "display": {}},
+               {"path": [4], "rect": {"x": 0, "y": 58, "w": 48, "h": 16}, "values": {}, "events": ["click"], "display": {"border": "1px solid #555555"}}]}
+            """;
+        Eq("frames: the edge and the ground of boxes that take no press", "[0]:1px solid #555555:|[1]::#4a6a9a",
+            string.Join("|", (PanelWire.Frames(FramePlan) ?? new()).Select(f => $"{f.Path}:{f.Border}:{f.Background}")));
+        Eq("frames: a surface has the edge that its box declares", "[4]:1px solid #555555",
+            string.Join("|", (PanelWire.HitBoxes(FramePlan) ?? new()).Select(f => $"{f.Path}:{f.Border}")));
+        // An arrow key in a number's field goes to the engine with the text.
+        Eq("arrow keys: Up and Down step a number's field", "ArrowUp ArrowDown",
+            FieldWire.StepKey("number_input", false, "Up") + " " + FieldWire.StepKey("number_input", false, "Down"));
+        Check("arrow keys: no other key, and no other field",
+            FieldWire.StepKey("number_input", false, "Left") is null && FieldWire.StepKey("length_input", false, "Up") is null
+            && FieldWire.StepKey("number_input", true, "Up") is null, "");
+        // The colour picker's marks: `u,v` in the square, `v` on the strip.
+        Eq("picker mark: in the square", "(45, 135)", FieldWire.MarkAt("0.25,0.75", 180, 180)?.ToString() ?? "(null)");
+        Eq("picker mark: on the strip", "(0, 90)", FieldWire.MarkAt("0.5", 20, 180)?.ToString() ?? "(null)");
+        Check("picker mark: nothing said, or nonsense, is no mark",
+            FieldWire.MarkAt(null, 20, 180) is null && FieldWire.MarkAt("", 20, 180) is null && FieldWire.MarkAt("a,b", 20, 180) is null
+            && FieldWire.MarkAt("NaN", 20, 180) is null && FieldWire.MarkAt("1,2,3", 20, 180) is null, "");
         Eq("309b: a surface carries its plan's resolved summary; one with none reads null", "Window B1|(null)",
             hits is { Count: 2 } ? (hits[0].Summary ?? "(null)") + "|" + (hits[1].Summary ?? "(null)") : "(none)");
         Eq("309b: a surface's Name is its summary, or empty with none (never its path)", "Window B1|",
@@ -1401,7 +1427,7 @@ static class Program
         var rows = new (string Path, string Type, bool Shown)[]
         {
             ("[3,0,6]", "text", true), ("[3,0,7]", "text_input", true),
-            ("[3,1,7]", "text_input", false), ("[0,2]", "number_input", true),
+            ("[3,1,7]", "text_input", false), ("[0,2]", "text_input", true), ("[0,3]", "number_input", true),
         };
         Eq("input focus: the shown fields, in plan order", "[3,0,7] [0,2]",
             string.Join(" ", PanelWire.ShownInputs(rows)));
@@ -2199,11 +2225,11 @@ static class Program
         // the AutomationId and Name are set; BuildIcon then marks only its
         // children (the text face and the Image LoadIcon swaps in).
         var llStart = lnSrc.IndexOf("SetAutomationId(el, leaf.Id)", StringComparison.Ordinal);
-        var llEnd = llStart < 0 ? -1 : lnSrc.IndexOf("host.Children.Add(el)", llStart, StringComparison.Ordinal);
+        var llEnd = llStart < 0 ? -1 : lnSrc.IndexOf(" Put(el);", llStart, StringComparison.Ordinal);
         var llBody = llStart < 0 || llEnd < 0 ? "" : lnSrc[llStart..llEnd];
         Check("332: the leaf loop hides every decoration kind in one place",
             System.Text.RegularExpressions.Regex.IsMatch(llBody, @"if \(PanelWire\.IsDecoration\(leaf\.Type\)\)\s*\{\s*HideFromReaders\(el\);\s*\}"),
-            "no `if (PanelWire.IsDecoration(leaf.Type)) { HideFromReaders(el); }` between SetAutomationId and host.Children.Add");
+            "no `if (PanelWire.IsDecoration(leaf.Type)) { HideFromReaders(el); }` between SetAutomationId and Put(el)");
         Eq("332: BuildIcon marks only its children (the text face and the swapped Image), not its host",
             "host=False|content=True|swapped=True",
             $"host={biBody.Contains("HideFromReaders(host)", StringComparison.Ordinal)}"

@@ -14,11 +14,67 @@
 //! strip, so a hue step is under two degrees a row; the field is 64 × 64,
 //! design §2's "enough for a smooth gradient". Both are smooth enough at the
 //! sizes the picker draws, and a shell scales each to its leaf's rect. The
-//! strip in H mode depends on nothing, so it is built once and cached; the
-//! field is drawn per hue, and a plan carries it only in H mode.
+//! strip shows the channel whose radio is on, the rest of the colour as it is;
+//! the field is drawn per hue (`specification/DIALOGS.md`, "The colour picker").
 
 use crate::color_bar_picture::bmp_data_uri;
 use crate::interpreter::color_util::{gradient_sb, hsb_to_rgb, strip_value};
+use crate::interpreter::expr::eval;
+use crate::interpreter::expr_types::Value as Ev;
+use serde_json::Value;
+
+/// The greatest value of a channel of the dialog; `None` when there is none of
+/// this name.
+pub(crate) fn channel_max(channel: &str) -> Option<f64> {
+    match channel {
+        "h" => Some(HUE_MAX),
+        "s" | "b" => Some(100.0),
+        "r" | "g" | "bl" => Some(255.0),
+        _ => None,
+    }
+}
+
+/// The channel whose radio is on; absent, or no text, it is `h`.
+pub(crate) fn channel_of(ctx: &Value) -> String {
+    match eval("dialog.radio_channel", ctx) { Ev::Str(s) => s, _ => "h".to_string() }
+}
+
+fn number(e: &str, ctx: &Value) -> Option<f64> {
+    match eval(e, ctx) { Ev::Number(n) => Some(n), _ => None }
+}
+
+/// What a shell draws for the strip or the field: the picture, and where the
+/// present colour is, measured 0 to 1 from the top left (`v`, or `u,v`), if its
+/// binds say. None when the dialog has no such channel, or the hue is no number:
+/// a field at hue 0 would read as a valid red picture over a broken bind.
+pub(crate) fn shown(node: &Value, ctx: &Value) -> Option<(String, Option<String>)> {
+    let bind = |key: &str| number(node["bind"][key].as_str()?, ctx);
+    if node["type"] == "color_hue_bar" {
+        let channel = channel_of(ctx);
+        let max = channel_max(&channel)?;
+        let own = |k: &str| number(&format!("dialog.{k}"), ctx);
+        let now = if channel == "h" { bind("value") } else { own(&channel) };
+        let mark = now.map(|n| format!("{}", 1.0 - n / max));
+        if channel == "h" { return Some((strip_data_uri(), mark)); }
+        let rest = ["h", "s", "b", "r", "g", "bl"].map(|k| own(k).unwrap_or(0.0));
+        return Some((bmp_data_uri(STRIP_WIDTH, STRIP_HEIGHT, |_, v| channel_rgb(&channel, strip_value(v, max), rest)), mark));
+    }
+    let mark = bind("saturation").zip(bind("brightness")).map(|(s, b)| format!("{},{}", s / 100.0, 1.0 - b / 100.0));
+    Some((field_data_uri(bind("hue")?), mark))
+}
+
+/// The colour with one channel at `at` and the others as they are.
+fn channel_rgb(channel: &str, at: f64, [h, s, b, r, g, bl]: [f64; 6]) -> (u8, u8, u8) {
+    let byte = |n: f64| n.round() as u8;
+    match channel {
+        "s" => hsb_to_rgb(h, at, b),
+        "b" => hsb_to_rgb(h, s, at),
+        "r" => (byte(at), byte(g), byte(bl)),
+        "g" => (byte(r), byte(at), byte(bl)),
+        "bl" => (byte(r), byte(g), byte(at)),
+        _ => strip_rgb(1.0 - at / HUE_MAX),
+    }
+}
 
 /// The hue strip's max, the pick's own (`strip_value(v, HUE_MAX)`).
 pub(crate) const HUE_MAX: f64 = 359.0;
