@@ -1530,6 +1530,20 @@ JasStatus jas_wheel_event(struct JasEngine *e,
                           uint32_t mods);
 
 /**
+ * **What moves by itself**: a step of the view that glides (EFFECTS.md, "A step
+ * glides"), unless `may_glide` is 0, as where the system asks for less motion,
+ * and the blinking caret. A shell calls this before each frame, and again when
+ * the answer says: 0, at once, for a view on its way; n, in n milliseconds,
+ * when the caret comes or goes; -1, not until something happened. Before the
+ * first call nothing glides and no caret blinks, so a shell whose pictures are
+ * compared leaves it out. A NULL engine answers -1.
+ *
+ * # Safety
+ * `e` must be NULL or live.
+ */
+int32_t jas_step_moves(struct JasEngine *e, uint8_t may_glide);
+
+/**
  * **Keep the arrangement, the preferences and the open drawings in the folder
  * `dir`**, and take up what an earlier start left there: the engine then holds
  * that arrangement ([`crate::ffi::jas_layout_state`]), its saved workspaces and

@@ -386,6 +386,8 @@ unsafe fn jas_pointer_event_inner(
     // Align intercept, so a pick is never read as a key-object designation.
     if kind == KIND_PRESS {
         engine.lent_key_is_used();
+        // A press is on the view as it will be.
+        engine.with_model_mut(|m| m.finish_glide());
         let picked = engine.with_store_mut(|store| {
             engine.with_model_mut(|m| crate::interpreter::gradient_host::pick_stop_colour(m, store, dx, dy))
         });

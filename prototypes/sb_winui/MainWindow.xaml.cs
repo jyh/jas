@@ -2045,6 +2045,29 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private bool _rightPress;
+
+    /// <summary>The menu at a right click on the drawing (<see cref="MenuWire.AtTheDrawing"/>).</summary>
+    private void OpenDrawingMenu(Windows.Foundation.Point at)
+    {
+        var flyout = new MenuFlyout();
+        foreach (var (id, label, isEnabled) in MenuWire.AtTheDrawing(id =>
+            _menuItems.TryGetValue(id, out var line) ? (line.Text, line.IsEnabled) : null))
+        {
+            if (label is null) { flyout.Items.Add(new MenuFlyoutSeparator()); continue; }
+            var item = MenuRow("at_" + id, label, null, isEnabled);
+            item.Click += (_, _) =>
+            {
+                if (id == MenuWire.DeleteLine) { _canvas.Key(JasCore.KeyDelete, 0); }
+                else { Invoke(_menuActions[id], id); }
+            };
+            flyout.Items.Add(item);
+        }
+        flyout.Closed += (_, _) => FocusTheCanvas("the drawing's menu");
+        Report($"DRAWING MENU items={flyout.Items.Count}");
+        flyout.ShowAt(Canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = at });
+    }
+
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         // Finding 13: a value typed into a panel and clicked away from onto the
@@ -2052,6 +2075,9 @@ public sealed partial class MainWindow : Window
         // deselect), then focus leaves the panel for the canvas's own.
         _dock.CommitFocusedEdit();
         CanvasFocus.Focus(FocusState.Pointer);
+        // The right button draws nothing: where it goes up, the menu opens.
+        _rightPress = !_gestureOpen && e.GetCurrentPoint(Canvas).Properties.IsRightButtonPressed;
+        if (_rightPress) { LeaveMenuLetters(); e.Handled = true; return; }
         if (sender is UIElement el) { el.CapturePointer(e.Pointer); }
         TracePointer("PRESS", e);
         _gestureOpen = true;
@@ -2197,6 +2223,13 @@ public sealed partial class MainWindow : Window
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_rightPress)
+        {
+            _rightPress = false;
+            e.Handled = true;
+            OpenDrawingMenu(e.GetCurrentPoint(Canvas).Position);
+            return;
+        }
         var (x, y) = Physical(e);
         EndGesture(x, y, Mods(e), "REAL");
         if (sender is UIElement el) { el.ReleasePointerCapture(e.Pointer); }

@@ -191,6 +191,31 @@ use crate::algorithms::text_layout::ordered_range;
 /// Shared by [`crate::tools::type_tool`] and [`crate::tools::type_on_path_tool`].
 pub const BLINK_HALF_PERIOD_MS: f64 = 530.0;
 
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static BLINK_CLOCK: std::cell::Cell<Option<fn() -> f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Away from a page the caret stands still until a shell that draws again by
+/// itself starts a clock of milliseconds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn blink_by(clock: Option<fn() -> f64>) { BLINK_CLOCK.set(clock); }
+
+/// The time in milliseconds that the caret blinks by.
+pub(crate) fn now_ms() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    { js_sys::Date::now() }
+    #[cfg(not(target_arch = "wasm32"))]
+    { BLINK_CLOCK.get().map_or(0.0, |clock| clock()) }
+}
+
+/// Whether the caret shows, `epoch_ms` being the last time a hand moved it.
+pub(crate) fn cursor_visible(epoch_ms: f64) -> bool {
+    let elapsed = (now_ms() - epoch_ms).max(0.0);
+    let phase = (elapsed / BLINK_HALF_PERIOD_MS).floor() as i64;
+    phase % 2 == 0
+}
+
 /// Step backward by one extended grapheme cluster (UAX #29) in Unicode scalar
 /// (`char`) coordinates. Mirrors Swift `prevGraphemeScalar` (Row 644).
 pub fn prev_grapheme_scalar(s: &str, scalar_offset: usize) -> usize {

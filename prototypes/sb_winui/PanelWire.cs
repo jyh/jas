@@ -1851,6 +1851,27 @@ internal static class MenuWire
         }).ToList();
     }
 
+    /// <summary>
+    /// The menu at a right click on the drawing, as the Mac app has it: lines of
+    /// the Edit menu, with its words and its say on what can be chosen, and Delete,
+    /// which the menus lack and which goes with Cut. A row with no label is a
+    /// separator; a line that the menus do not hold is left out.
+    /// </summary>
+    internal static List<(string Id, string? Label, bool Enabled)> AtTheDrawing(Func<string, (string Text, bool Enabled)?> line)
+    {
+        var rows = new List<(string, string?, bool)>();
+        foreach (var id in new[] { "menu_cut", "menu_copy", "menu_paste", "", DeleteLine, "", "menu_select_all" })
+        {
+            if (id.Length == 0) { rows.Add(("", null, false)); }
+            else if (id == DeleteLine) { rows.Add((id, "Delete", line("menu_cut")?.Enabled == true)); }
+            else if (line(id) is { } l) { rows.Add((id, l.Text, l.Enabled)); }
+        }
+        return rows;
+    }
+
+    /// <summary>The line that is the Delete key.</summary>
+    internal const string DeleteLine = "canvas_delete";
+
     /// <summary>A row's check mark: null for one that never has any.</summary>
     internal static bool? Mark(System.Text.Json.JsonElement row) =>
         row.TryGetProperty("checked", out var c) ? c.ValueKind switch

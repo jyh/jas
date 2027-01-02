@@ -25,7 +25,7 @@ use crate::algorithms::path_text_layout::{layout_path_element, PathTextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD, HIT_RADIUS};
 use super::text_edit::{
-    caret_width, distance_to_curve, empty_text_path_elem, point_in_element, to_page, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
+    caret_width, cursor_visible, now_ms, distance_to_curve, empty_text_path_elem, point_in_element, to_page, top_element_to_open, EditTarget, SessionSlot, TextEditSession,
 };
 
 const OFFSET_HANDLE_RADIUS: f64 = 5.0;
@@ -283,23 +283,6 @@ impl TypeOnPathTool {
 /// Each letter's width as it is drawn, by this platform's font, and the spacing after it.
 pub(crate) fn letter_widths(tp: &TextPathElem) -> Vec<(f64, f64)> {
     crate::algorithms::text_runs::path_letter_widths(tp, &crate::text_measure::face_measurer)
-}
-
-fn now_ms() -> f64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        js_sys::Date::now()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        0.0
-    }
-}
-
-fn cursor_visible(epoch_ms: f64) -> bool {
-    let elapsed = (now_ms() - epoch_ms).max(0.0);
-    let phase = (elapsed / BLINK_HALF_PERIOD_MS).floor() as i64;
-    phase % 2 == 0
 }
 
 fn accent_color_css(t: &TextPathElem) -> String {
