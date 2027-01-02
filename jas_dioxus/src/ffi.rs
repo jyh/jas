@@ -479,6 +479,9 @@ impl JasEngine {
         panel.adopt_store_state(&store, None);
         crate::panel_scope::sync_colour_state(&mut store, &panel);
         crate::panel_scope::seed_library_data(&mut store);
+        // The engine starts with one document, in front (`Tabs::one`).
+        store.set("tab_count", serde_json::json!(1));
+        store.set("active_tab", serde_json::json!(0));
         // The first document's paint in hand is the spec's, which the panels show.
         let mut model = Model::default();
         for key in crate::interpreter::colour_host::ACTIVE_COLOUR_KEYS {
