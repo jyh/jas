@@ -2616,13 +2616,6 @@ internal sealed class LongPressGate
 }
 
 /// <summary>
-/// The engine's dock layout (`jas_layout_state`, floating panels FP-3): the
-/// shell draws the dock from it and sends `layout_apply` verbs back, holding
-/// no dock state of its own. Read strictly: a reply the engine would never
-/// send (an `active` outside its group, an empty group, a missing flag) is
-/// refused whole, never repaired, so the shell is never handed a value to clamp.
-/// </summary>
-/// <summary>
 /// What the appearance in use looks like, a layout's `"look"`: its name, whether
 /// its window is dark, and the theme's colours by name. The shell chooses none.
 /// </summary>
@@ -2654,6 +2647,13 @@ internal sealed record Look(string Name, bool Dark, IReadOnlyDictionary<string, 
     }
 }
 
+/// <summary>
+/// The engine's dock layout (`jas_layout_state`, floating panels FP-3): the
+/// shell draws the dock from it and sends `layout_apply` verbs back, holding
+/// no dock state of its own. Read strictly: a reply the engine would never
+/// send (an `active` outside its group, an empty group, a missing flag) is
+/// refused whole, never repaired, so the shell is never handed a value to clamp.
+/// </summary>
 internal static class LayoutWire
 {
     /// <summary>
