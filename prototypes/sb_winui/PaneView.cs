@@ -1133,6 +1133,15 @@ public sealed partial class MainWindow
                 MinWidth = 0,
                 MinHeight = 0,
                 GroupName = "radio:" + leaf.Path,
+                Padding = new Thickness(8, 0, 0, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+            };
+            // The template stands the circle in a row of 32 DIP, as a number and not
+            // as a resource: in the plan's lower row its lower half was cut off.
+            radio.Loaded += (_, _) =>
+            {
+                if (PanelWire.RadioScale(leaf.H) is not null && TemplatePart<FrameworkElement>(radio, "OuterEllipse") is { } circle
+                    && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(circle) is Grid row) { row.Height = leaf.H; }
             };
             var (id, path) = (leaf.Id, leaf.Path);
             radio.Click += (_, _) =>
@@ -3734,7 +3743,7 @@ internal sealed partial class ColorBarSurface : Grid
                         new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 10, Height = 10, Stroke = white, StrokeThickness = 2 },
                     },
                 }
-                : new Border { Width = width, Height = 3, Background = white, BorderThickness = new Thickness(1), BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black) };
+                : new Border { Width = width, Height = 4, Background = white, BorderThickness = new Thickness(1), BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black) };
             (_mark.HorizontalAlignment, _mark.VerticalAlignment, _mark.IsHitTestVisible) = (HorizontalAlignment.Left, VerticalAlignment.Top, false);
             _mark.RenderTransform = new Microsoft.UI.Xaml.Media.TranslateTransform();
             Children.Add(_mark);
@@ -3742,7 +3751,7 @@ internal sealed partial class ColorBarSurface : Grid
         _mark.Visibility = Visibility.Visible;
         if (_mark.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform move)
         {
-            (move.X, move.Y) = square ? (place.X - 6, place.Y - 6) : (0, place.Y - 1);
+            (move.X, move.Y) = square ? (place.X - 6, place.Y - 6) : (0, place.Y - 2);
         }
     }
 
