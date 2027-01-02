@@ -1472,6 +1472,15 @@ static class Program
             (ActWire.NeedsClipboard("") ?? "(null)") + "|" + (ActWire.NeedsClipboard("{") ?? "(null)"));
         Eq("needs clipboard: a refusal with no detail still asks, unnamed", "",
             ActWire.NeedsClipboard("""{"panel_event":"NeedsClipboard"}""") ?? "(null)");
+        Eq("a person's title: the document, its mark, the app", "a tree.svg - Jas|Untitled-1 * - Jas|Jas",
+            TitleVerdict.ForPerson("a tree.svg", false) + "|" + TitleVerdict.ForPerson("Untitled-1", true) + "|" + TitleVerdict.ForPerson("", true));
+        {
+            var shown = Look.Read("""{"look":{"name":"light_gray","dark":false,"colors":{"text":"#1d1d1f","handle_hover":"rgba(0,0,0,0.1)"}}}""")!;
+            Eq("look: the name, light, and the colours that are one", "light_gray|False|text=(29, 29, 31)",
+                $"{shown.Name}|{shown.Dark}|" + string.Join(",", shown.Colors.Select(c => $"{c.Key}={c.Value}")));
+            Eq("look: an arrangement without one, and no arrangement", "none|none",
+                (Look.Read("""{"name":"Default"}""") is null ? "none" : "some") + "|" + (Look.Read("") is null ? "none" : "some"));
+        }
         // The submenus whose rows the engine gives: drawn as they come, and a
         // chosen one goes back by its number, the separators counted.
         {

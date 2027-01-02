@@ -1756,6 +1756,9 @@ internal sealed unsafe class Canvas : IDisposable
         _frontMoved = true;
     }
 
+    /// <summary>A sentence for the person: what Windows refused to do with a file. Raised on the UI thread.</summary>
+    internal Action<string>? Told { get; set; }
+
     /// <summary>Another document may be in front than the one last drawn. Render thread only.</summary>
     private bool _frontMoved;
 
@@ -2688,6 +2691,7 @@ internal sealed unsafe class Canvas : IDisposable
         }
         JasCore.jas_set_dpi_scale(_engine, _scaleX);
         KeepIn(KeepFolder());
+        DirtyFromModel();   // a drawing of the last session may come back unsaved
         // jas row 149: the libraries this shell saved (under `LibraryRoot`, where
         // `ApplyLibraryWrites` puts them) join the bundle's before the first plan,
         // as the Mac's do at launch. One row says what the engine took.
@@ -4524,6 +4528,7 @@ internal sealed unsafe class Canvas : IDisposable
         catch (Exception ex)
         {
             _report($"RUSTFAIL SAVE path={path} threw {ex.GetType().Name}: {ex.Message} {Tids()}");
+            PostToUi(() => Told?.Invoke($"{System.IO.Path.GetFileName(path)} could not be saved. {ex.Message}"));
             return;
         }
         if (!TellFile(path, "save")) { return; }
@@ -4562,6 +4567,7 @@ internal sealed unsafe class Canvas : IDisposable
         catch (Exception ex)
         {
             _report($"RUSTFAIL OPEN path={path} unreadable: {ex.GetType().Name} {Tids()}");
+            PostToUi(() => Told?.Invoke($"{System.IO.Path.GetFileName(path)} could not be opened. {ex.Message}"));
             return false;
         }
 
@@ -4574,9 +4580,11 @@ internal sealed unsafe class Canvas : IDisposable
             var detail = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
             _report($"RUSTFAIL OPEN REFUSED path={path} "
                   + $"detail={(detail.Length == 0 ? LastStatus : detail)} {Tids()}");
+            ApplyDialogRefresh("open");   // the engine says which file is no drawing
             return false;
         }
 
+        ApplyDialogRefresh("open");   // what the engine could not keep of it
         var elements = ElementCount();
         if (atStart) { TellFile(path, "open"); }
         DirtyFromModel();
@@ -4754,7 +4762,20 @@ internal sealed unsafe class Canvas : IDisposable
         // the cover follows the engine's answer after each.
         if (DocumentWire.OpenOf(JasCore.jas_document_is_open(_engine)) is bool open) { SetDocumentOpen(open); }
         if (TitleVerdict.DirtyFromModel(JasCore.jas_document_modified(_engine)) is { } dirty) { SetDirty(dirty); }
+        if (ForPerson) { ShowName(_documentOpen ? JasCore.TakeString(JasCore.jas_document_name(_engine)) : ""); }
     }
+
+    private string _shownName = "";
+
+    private void ShowName(string name)
+    {
+        if (name == _shownName) { return; }
+        _shownName = name;
+        PostToUi(() => DocumentNamed?.Invoke(name));
+    }
+
+    /// <summary>Another name stands in the title, empty for no document. Raised on the UI thread.</summary>
+    internal Action<string>? DocumentNamed { get; set; }
 
     private void SetDirty(bool dirty)
     {
@@ -5492,12 +5513,18 @@ internal sealed unsafe class Canvas : IDisposable
     {
         var named = Environment.GetEnvironmentVariable("SB_KEEP");
         if (!string.IsNullOrWhiteSpace(named)) { return named; }
-        var driven = Environment.GetEnvironmentVariables().Keys.Cast<string>()
-            .Any(k => k.StartsWith("SB_", StringComparison.OrdinalIgnoreCase));
-        return JasCore.IsInstalled && !driven
-            ? System.IO.Path.Combine(LibraryRoot, "kept")
-            : null;
+        return ForPerson ? System.IO.Path.Combine(LibraryRoot, "kept") : null;
     }
+
+    /// <summary>
+    /// A person uses this window: an installed app, and no `SB_` variable but
+    /// `SB_KEEP`, which only says where. Then the title is the document's and the
+    /// line of receipts at the foot is not shown; the harness reads both.
+    /// </summary>
+    internal static bool ForPerson { get; } = JasCore.IsInstalled
+        && !Environment.GetEnvironmentVariables().Keys.Cast<string>()
+            .Any(k => k.StartsWith("SB_", StringComparison.OrdinalIgnoreCase)
+                   && !k.Equals("SB_KEEP", StringComparison.OrdinalIgnoreCase));
 
     private void KeepIn(string? folder)
     {

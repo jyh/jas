@@ -988,6 +988,24 @@ public sealed partial class MainWindow : Window
         _dockScroll.ChangeView(null, y, null, disableAnimation: true);
     }
 
+    private string _personDocument = "";
+    private bool _personDirty;
+
+    private void TitleForPerson() => Title = TitleVerdict.ForPerson(_personDocument, _personDirty);
+
+    /// <summary>Show a person one sentence, in a dialog of Windows' own, and wait for OK.</summary>
+    private async void Tell(string sentence)
+    {
+        try
+        {
+            if (!SbWinUi.Canvas.ForPerson) { return; }
+            var box = new Windows.UI.Popups.MessageDialog(sentence, "Jas");
+            WinRT.Interop.InitializeWithWindow.Initialize(box, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            await box.ShowAsync();
+        }
+        catch (Exception ex) { Report($"TELL FAILED {ex.GetType().Name}: {ex.Message}"); }
+    }
+
     /// <summary>The paints of the window's parts, which follow Window > Appearance.</summary>
     private readonly Paints _paints = new();
 
@@ -1596,13 +1614,16 @@ public sealed partial class MainWindow : Window
         // `RUSTPENDING`, not a bare name: a window that has reported nothing yet
         // must SAY so. The bare title used to be indistinguishable from a run
         // whose verdict had been blanked by a verdict-less last row.
-        Title = TitleVerdict.Compose(VerifyTitle, TitleVerdict.Empty);
+        Title = SbWinUi.Canvas.ForPerson ? TitleVerdict.ForPerson("", false) : TitleVerdict.Compose(VerifyTitle, TitleVerdict.Empty);
+        if (SbWinUi.Canvas.ForPerson) { StatusLine.Visibility = Visibility.Collapsed; }
         _ui = DispatcherQueue;
         _canvas = new global::SbWinUi.Canvas(Report);
         _canvas.SurfaceSettled = OnSurfaceSettled;
         _canvas.SceneCompleted = AfterScene;
         _canvas.MenuChanged = OnMenuChanged;
         _canvas.DocumentDirtyChanged = OnDocumentDirtyChanged;
+        _canvas.DocumentNamed = name => { _personDocument = name; TitleForPerson(); };
+        _canvas.Told = Tell;
         _canvas.CursorChanged = OnCursorChanged;
         _canvas.MenuKeyChord = InvokeByKey;
         _canvas.TabLeftCanvas = OnTabLeftCanvas;
@@ -3364,6 +3385,7 @@ public sealed partial class MainWindow : Window
         lock (LogLock)
         {
             _titleVerdict = TitleVerdict.Fold(_titleVerdict, text);
+            if (SbWinUi.Canvas.ForPerson) { return; }
             var title = TitleVerdict.Compose(VerifyTitle, _titleVerdict);
             _ui.TryEnqueue(() =>
             {
@@ -3639,7 +3661,7 @@ public sealed partial class MainWindow : Window
                     {
                         var subId = Str(node, "id") ?? "";
                         if (subId.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(node_sub, subId); }
-                        node_sub.IsEnabled = AddRows(node_sub, subId, snap.RowsJson);
+                        AddRows(node_sub, subId, snap.RowsJson);
                     }
                     sub = node_sub;
                     subPath = PathKey(path);
@@ -3693,10 +3715,10 @@ public sealed partial class MainWindow : Window
         mark is { } on ? new ToggleMenuFlyoutItem { Text = text, IsChecked = on, IsEnabled = isEnabled }
                        : new MenuFlyoutItem { Text = text, IsEnabled = isEnabled };
 
-    /// <summary>Draw the engine's rows of a submenu; false when it gives none.</summary>
-    private bool AddRows(MenuFlyoutSubItem sub, string id, string rowsJson)
+    /// <summary>Draw the engine's rows of a submenu, if it gives any.</summary>
+    private void AddRows(MenuFlyoutSubItem sub, string id, string rowsJson)
     {
-        if (MenuWire.Rows(rowsJson, id) is not { Count: > 0 } rows) { return false; }
+        if (MenuWire.Rows(rowsJson, id) is not { Count: > 0 } rows) { return; }
         foreach (var (row, label, mark, isEnabled) in rows)
         {
             if (label is null) { sub.Items.Add(new MenuFlyoutSeparator()); continue; }
@@ -3705,7 +3727,6 @@ public sealed partial class MainWindow : Window
             item.Click += (_, _) => _canvas.MenuAction(new MenuActionCmd { ItemId = id, Row = row });
             sub.Items.Add(item);
         }
-        return true;
     }
 
     private static void AddTo(MenuBarItem top, MenuFlyoutSubItem? sub, MenuFlyoutItemBase item)
@@ -3931,6 +3952,7 @@ public sealed partial class MainWindow : Window
         lock (LogLock)
         {
             _titleVerdict = TitleVerdict.WithDirty(_titleVerdict, dirty);
+            if (SbWinUi.Canvas.ForPerson) { _personDirty = dirty; TitleForPerson(); return; }
             var title = TitleVerdict.Compose(VerifyTitle, _titleVerdict);
             _ui.TryEnqueue(() => Title = title);
         }
