@@ -289,11 +289,10 @@ $log.Add("session=$((Get-Process -Id $PID).SessionId)")
 
 # A screen saver takes every press (screen_saver.ps1). One that asks for a
 # password stays, and then nothing is sent.
-. (Join-Path $PSScriptRoot 'screen_saver.ps1')
 $saver = Clear-SbScreenSaver
 $log.Add("saver: $($saver.Row)")
 if (-not $saver.Clear) {
-    $log.Add("NOT RUN: hand refused (the screen saver is up and would take every press)")
+    $log.Add("NOT RUN: hand refused (a screen saver is up, or may be, and would take every press)")
     $log | Set-Content -Path $Out -Encoding utf8
     exit 4
 }

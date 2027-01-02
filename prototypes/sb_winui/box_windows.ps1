@@ -11,8 +11,8 @@
 # (the owner's class with spaces written as `_`, or `none`; the class stays last
 # because a class name may hold spaces)
 #   BOX IDLE seconds=<since the console session's last input>
-#   BOX SAVER running=<yes|no> asks=<yes|no>  (a screen saver, and whether it
-#   asks for a password; screen_saver.ps1)
+#   BOX SAVER running=<yes|no|unreadable> asks=<yes|no|unreadable>
+# (a screen saver, and whether it asks for a password; screen_saver.ps1)
 # With -Nudge the pointer is moved to the middle of the primary screen first, the
 # shell is given two seconds to take its popup down, and one more row is written:
 #   BOX NUDGE idle-before=<s> idle-after=<s>
