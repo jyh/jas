@@ -35,6 +35,9 @@ pub mod ffi_pointer;
 // The open documents behind the one in front.
 #[cfg(feature = "ffi")]
 mod ffi_hands;
+// The panes: where a shell draws them, and a hand on their bars and edges.
+#[cfg(feature = "ffi")]
+mod ffi_panes;
 // What is kept between two starts, and the Window menu's submenus.
 #[cfg(feature = "ffi")]
 mod ffi_keep;

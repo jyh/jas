@@ -150,7 +150,7 @@ fn parse_dock_edge(s: &str) -> Option<DockEdge> {
 
 /// Parse a pane-kind string to its `PaneKind`. Unknown falls back to `Canvas`
 /// (matches `test_json::parse_pane_kind`).
-fn parse_pane_kind(s: &str) -> PaneKind {
+pub(crate) fn parse_pane_kind(s: &str) -> PaneKind {
     match s {
         "toolbar" => PaneKind::Toolbar,
         "dock" => PaneKind::Dock,
