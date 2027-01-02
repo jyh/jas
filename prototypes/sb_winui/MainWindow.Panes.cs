@@ -351,16 +351,26 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>What tells the × of a tab from its label, for the drag that the tab itself begins.</summary>
+    private const string CrossTag = "cross";
+
     /// <summary>The × of a tab. It closes the panel on the release, as a button does, and its press is neither a click on the tab nor a drag.</summary>
     private TextBlock TabCross(string key, int index, string label)
     {
-        var cross = new TextBlock { Text = "×", Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var cross = new TextBlock { Text = "×", Tag = CrossTag, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cross, "Close " + label);
-        cross.PointerPressed += (_, e) => e.Handled = cross.CapturePointer(e.Pointer);
+        var pressed = false;
+        cross.PointerPressed += (_, e) =>
+        {
+            pressed = e.GetCurrentPoint(cross).Properties.IsLeftButtonPressed;
+            e.Handled = cross.CapturePointer(e.Pointer);
+        };
         cross.PointerReleased += (_, e) =>
         {
             e.Handled = true;
             cross.ReleasePointerCapture(e.Pointer);
+            if (!pressed) { return; }
+            pressed = false;
             var p = e.GetCurrentPoint(cross).Position;
             if (p.X < 0 || p.Y < 0 || p.X > cross.ActualWidth || p.Y > cross.ActualHeight) { return; }
             if (LayoutWire.GroupAddress(key, _dockId) is { } at) { PaneOp(LayoutWire.ClosePanel(at.DockId, at.GroupIdx, index)); }
@@ -390,6 +400,7 @@ public sealed partial class MainWindow
         source.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             if (!isButton && !ReferenceEquals(e.OriginalSource, source)) { return; }
+            if (e.OriginalSource is TextBlock { Tag: CrossTag }) { return; }
             if (!e.GetCurrentPoint(source).Properties.IsLeftButtonPressed) { return; }
             _tearFrom = e.GetCurrentPoint(FloatLayer).Position;
             _tearSource = source;
@@ -398,8 +409,15 @@ public sealed partial class MainWindow
         source.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
         {
             if (!ReferenceEquals(_tearSource, source)) { return; }
+            // The button went up where nobody here heard it (another window came).
+            if (!e.GetCurrentPoint(source).Properties.IsLeftButtonPressed)
+            {
+                (_tearFrom, _tearSource) = (null, null);
+                LayMarks([]);
+                return;
+            }
             var at = e.GetCurrentPoint(FloatLayer).Position;
-            if (Travel(at) >= LayoutWire.TearOutThreshold) { ShowDrop(at, key, panel); }
+            if (Travel(at) >= LayoutWire.TearOutThreshold) { ShowDrop(at, key, panel); } else { LayMarks([]); }
         }), handledEventsToo: true);
         source.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
         {
@@ -415,16 +433,18 @@ public sealed partial class MainWindow
         source.PointerCaptureLost += (_, _) => LayMarks([]);
     }
 
-    /// <summary>Where the thing dragged would go, as a bar or as the line at an edge; a dragged group is darkened.</summary>
+    /// <summary>Where the thing dragged would go, as a bar or as the line at an edge; a dragged group is darkened.
+    /// Three columns show none: their places are not those of the one room that the marks lie in.</summary>
     private void ShowDrop(Point at, string key, int? panel)
     {
+        if (!_freePanes) { return; }
         var groups = GroupsOnScreen();
         var marks = new List<(PanesWire.Box, double)>();
         if (PanesWire.Find(at.X, at.Y, groups) is { } place)
         {
-            if (place.Tab is not null || !_freePanes || EdgeAt(at) is null) { marks.Add((place.Bar, 1)); }
+            if (place.Tab is not null || EdgeAt(at) is null) { marks.Add((place.Bar, 1)); }
         }
-        else if (_freePanes && EdgeAt(at) is { } edge)
+        else if (EdgeAt(at) is { } edge)
         {
             marks.Add((PanesWire.EdgeLine(edge, FloatLayer.ActualWidth, FloatLayer.ActualHeight), 1));
         }
