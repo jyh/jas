@@ -11,6 +11,8 @@
 # (the owner's class with spaces written as `_`, or `none`; the class stays last
 # because a class name may hold spaces)
 #   BOX IDLE seconds=<since the console session's last input>
+#   BOX SAVER running=<yes|no|unreadable> asks=<yes|no|unreadable>
+# (a screen saver, and whether it asks for a password; screen_saver.ps1)
 # With -Nudge the pointer is moved to the middle of the primary screen first, the
 # shell is given two seconds to take its popup down, and one more row is written:
 #   BOX NUDGE idle-before=<s> idle-after=<s>
@@ -120,6 +122,9 @@ $text = @("BOX WINDOWS session=$session screen=0,0,$cx,$cy topmost=$($rows.Count
 # reader refuses it as unreadable rather than taking it as idle.
 $idle = [SbBoxWindows]::IdleSeconds()
 $text += $(if ($idle -ge 0) { "BOX IDLE seconds=$idle" } else { 'BOX IDLE seconds=unreadable' })
+. (Join-Path $PSScriptRoot 'screen_saver.ps1')
+Initialize-SbSaver
+$text += Get-SbSaverRow ([SbSaver]::Running()) ([SbSaver]::Asks())
 $tmp = "$Out.tmp"
 [System.IO.File]::WriteAllLines($tmp, [string[]]$text, (New-Object System.Text.UTF8Encoding($false)))
 Move-Item -LiteralPath $tmp -Destination $Out -Force

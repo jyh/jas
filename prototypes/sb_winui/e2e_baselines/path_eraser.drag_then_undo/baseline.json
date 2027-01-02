@@ -1,9 +1,9 @@
 {
     "item":  "path_eraser.drag_then_undo",
     "surface":  "2379x1333",
-    "frame_hash":  "ede02585c2871756f3bd55f6cb7b7bd28a354f5b2c4222a8a7ac4db66c0b2e41",
+    "frame_hash":  "ed3261d859bf5bd539167b9dde5afff985c666a83430d99bc18542b675d7409f",
     "plan_panel":  "align_panel_content",
-    "plan_sha":  "12a4ce6dd0b49733",
+    "plan_sha":  "9bc19b5383f778f4",
     "tab":  "[0,0]=on:\"zigzag_path.svg\"",
     "tab_sha":  "eb0ad3dcd7ac5783",
     "selection_count":  0
