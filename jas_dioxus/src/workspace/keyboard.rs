@@ -71,6 +71,27 @@ fn focus_holds_text() -> bool {
     false
 }
 
+/// Enter in a panel's box of one line: the word is entered as leaving the box
+/// enters it, and the keys are the drawing's again (`KEYBOARD_HOME_JS`). Kept, the
+/// next tool's letter went into the box and the words after it became commands.
+fn leave_the_box() {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(el) = focused_element() {
+        let kind = el.get_attribute("type").unwrap_or_default().to_ascii_lowercase();
+        if enter_leaves(&el.tag_name().to_uppercase(), &kind) {
+            let _ = el.blur();
+        }
+    }
+}
+
+/// Whether Enter ends the typing in an element: in a box of one line that holds
+/// text. In one of several lines it is a line break, a list opens, and a slider
+/// or a checkbox has no typing to end.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn enter_leaves(tag: &str, input_type: &str) -> bool {
+    tag == "INPUT" && holds_text(tag, input_type)
+}
+
 /// The DOM id of the root wrapper div that carries `onkeydown` / `onkeyup`
 /// (see `app.rs`). It is the app's primary keyboard surface: it holds
 /// `tabindex="0"`, and clicking the canvas — or any non-focusable chrome —
@@ -392,6 +413,10 @@ pub(crate) fn make_keydown_handler(
         let is_the_boxes = !cmd
             || (chord_edits_text(&key, mods.shift(), mods.alt()) && focus_holds_text());
         if event_targets_input(&evt) && is_the_boxes {
+            // The Enter that ends an input method's word is not the box's.
+            if key == Key::Enter && !evt.data().is_composing() {
+                leave_the_box();
+            }
             return;
         }
 
@@ -1094,6 +1119,10 @@ mod tests {
             assert!(!holds_text("INPUT", t), "{t}");
         }
         for t in ["SELECT", "BUTTON", "DIV"] { assert!(!holds_text(t, ""), "{t}"); }
+        for t in ["", "text", "number", "search"] { assert!(enter_leaves("INPUT", t), "{t}"); }
+        assert!(!enter_leaves("TEXTAREA", ""), "there it is a line break");
+        for t in ["checkbox", "radio", "range"] { assert!(!enter_leaves("INPUT", t), "{t}"); }
+        assert!(!enter_leaves("SELECT", ""));
     }
 
     /// Row 187: only ESCAPE runs the mask law. OPACITY.md §Preview

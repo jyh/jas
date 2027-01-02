@@ -2883,6 +2883,7 @@ public sealed partial class MainWindow
                 // In a dialog the key goes on: it is the default button's too, after the word.
                 e.Handled = !_dialog;
                 CommitBox(box, id, leaf.Path);
+                if (!_dialog) { _w.KeysToTheDrawing(); }
             };
             // A field that the engine wants to hear of at every letter (Layers'
             // search, a dialog's fields): each text is sent once, and the commit,
@@ -3286,11 +3287,26 @@ public sealed partial class MainWindow
             // older than the core's own value.
             string? typed = null;
             var undoing = false;
+            // Whether the mouse was the last to touch the shut combo: a list opened by
+            // a key keeps the keys when it closes.
+            var byMouse = false;
+            combo.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => byMouse = true), true);
+            combo.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, _) =>
+            {
+                if (!combo.IsDropDownOpen) { byMouse = false; }
+            }), true);
             combo.DropDownOpened += (_, _) => listJustClosed = false;
             combo.DropDownClosed += (_, _) =>
             {
                 listJustClosed = true;
-                combo.DispatcherQueue.TryEnqueue(() => listJustClosed = false);
+                combo.DispatcherQueue.TryEnqueue(() =>
+                {
+                    listJustClosed = false;
+                    // The list has been used: the letters are the drawing's again. Kept
+                    // here, the next tool's letter chose another entry as well. What was
+                    // clicked meanwhile keeps the focus it took.
+                    if (!_dialog && byMouse && FocusStaysIn(combo)) { _w.KeysToTheDrawing("list"); }
+                });
             };
             combo.SelectionChanged += (_, _) =>
             {
@@ -3374,6 +3390,7 @@ public sealed partial class MainWindow
                         if (send is not null) { SendPane(id, "commit", send, leaf.Path); }
                         // In a dialog the Enter is the default button's too, after the word.
                         if (_dialog && !combo.IsDropDownOpen) { _w.DialogEnter(e.KeyStatus.WasKeyDown); }
+                        if (!_dialog) { combo.IsDropDownOpen = false; _w.KeysToTheDrawing(); }
                     };
                 };
                 // Typed text crosses as TEXT; the core parses it by the kind. Text

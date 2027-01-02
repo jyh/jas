@@ -2062,6 +2062,16 @@ public sealed partial class MainWindow : Window
         Report($"FOCUS TO CANVAS cause={cause} was={at?.GetType().Name ?? "none"} took={(took ? "true" : "false")}");
     }
 
+    /// <summary>
+    /// Enter has ended the typing in a panel's box, or a list of a panel was used
+    /// with the mouse (<paramref name="cause"/>), and the drawing has the keys again: the next letter picks a tool (WIDGET_EVENTS.md, "Using them on the page").
+    /// </summary>
+    private void KeysToTheDrawing(string cause = "enter")
+    {
+        var took = CanvasFocus.Focus(FocusState.Programmatic);
+        Report($"FOCUS TO CANVAS cause={cause} took={(took ? "true" : "false")}");
+    }
+
     /// <summary>Alt was held for something else than the menu: a drag, the wheel.</summary>
     private bool _altUsed;
 
