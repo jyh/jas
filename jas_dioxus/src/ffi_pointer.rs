@@ -1022,10 +1022,11 @@ mod tests {
     /// Row 466: a pointer crossing that deselects the key returns with the key
     /// cleared, before any later event: the shell reads the store between
     /// events (the panel's key), and the Mac clears it at the change itself.
-    /// The next crossing's start would clear it too, so only a read between
-    /// the shift press and its release sees the end-of-crossing harvest.
+    /// The next crossing's start would clear it too, so only a read right after
+    /// the release sees the end-of-crossing harvest. A Shift+click takes its
+    /// element out at the release (TOOLS.md, Selection).
     #[test]
-    fn a_shift_press_that_deselects_the_key_returns_with_it_cleared() {
+    fn a_shift_click_that_deselects_the_key_returns_with_it_cleared() {
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = jas_engine_new();
         seed_two(e);
@@ -1035,9 +1036,11 @@ mod tests {
         click(e, 250.0, 60.0, 0);
         assert_eq!(key(), Some(vec![0, 1]), "a plain press on B designates B");
         unsafe { jas_pointer_event(e, KIND_PRESS, 250.0, 60.0, MOD_SHIFT) };
-        assert_eq!(selection_len(e), 1, "the shift press toggles B out");
-        assert_eq!(key(), None, "the press that left B out returns with no key");
+        assert_eq!(selection_len(e), 2, "the shift press leaves B in");
+        assert_eq!(key(), Some(vec![0, 1]), "and B is still the key");
         unsafe { jas_pointer_event(e, KIND_RELEASE, 250.0, 60.0, MOD_SHIFT) };
+        assert_eq!(selection_len(e), 1, "the release takes B out");
+        assert_eq!(key(), None, "the release that left B out returns with no key");
         unsafe { jas_engine_free(e) };
     }
 

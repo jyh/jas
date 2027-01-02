@@ -89,6 +89,9 @@ state:
   # Was the button pressed with neither Shift nor Alt? A click then leaves
   # only the clicked element selected (on_mouseup).
   plain_press: { default: false }
+  # Was Shift down at the press on a selected element? A click then takes that
+  # element out of the selection (on_mouseup); a drag moves or copies it.
+  shift_on_selected: { default: false }
 
 handlers:
 
@@ -140,9 +143,14 @@ handlers:
             # pure click does not push an undo entry, and the
             # snapshot captures the post-set_selection state — undo
             # of a click+drag keeps the dragged element selected.
+            - set: { tool.selection.shift_on_selected: "event.modifiers.shift and selection_contains(hit)" }
             - if: "event.modifiers.shift"
               then:
-                - "doc.toggle_selection": "hit"
+                # One that is selected stays while the button is down, so that a
+                # drag with Shift, or with Shift and Alt, takes it along.
+                - if: "not tool.selection.shift_on_selected"
+                  then:
+                    - "doc.toggle_selection": "hit"
               else:
                 # An element already selected keeps the others selected
                 # while the button is down, so that a drag moves them all.
@@ -361,6 +369,15 @@ handlers:
             - if: "hit != null"
               then:
                 - "doc.set_selection": { paths: [hit] }
+    # A Shift+click on a selected element takes it out.
+    - if: "tool.selection.mode == 'drag_move' and tool.selection.shift_on_selected and not tool.selection.snapshotted"
+      then:
+        - let:
+            hit: "hit_test(tool.selection.press_doc_x, tool.selection.press_doc_y, active_document.isolation_root)"
+          in:
+            - if: "hit != null"
+              then:
+                - "doc.toggle_selection": "hit"
     # Always drop the preview snapshot on drag end -- it's no
     # longer load-bearing once the gesture commits.
     - if: "tool.selection.mode == 'drag_move'"
