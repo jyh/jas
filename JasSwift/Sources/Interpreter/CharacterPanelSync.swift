@@ -765,6 +765,32 @@ public func characterPanelLiveOverrides(model: Model) -> [String: Any]? {
     return shown.mapValues(\.base)
 }
 
+/// What a new text is written in: the font, style and size that the panel shows
+/// (TYPING.md, *A new text*), of a selected text or, where that is blank or none is
+/// selected, the panel's own. Rust `NewTextLook`.
+struct NewTextLook {
+    let family: String, size: Double, weight: String, style: String
+
+    init(_ model: Model) {
+        let shown = characterPanelLiveOverrides(model: model) ?? [:], store = model.stateStore
+        family = shown["font_family"] as? String ?? charStr(store, "font_family")
+        size = jsonNumber(shown["font_size"]) ?? charNum(store, "font_size")
+        (weight, style) = parseStyleName(shown["style_name"] as? String ?? charStr(store, "style_name")) ?? ("normal", "normal")
+    }
+
+    private var black: Fill { Fill(color: Color(r: 0, g: 0, b: 0)) }
+
+    func text(x: Double, y: Double, width: Double, height: Double) -> Text {
+        Text(x: x, y: y, content: "", fontFamily: family, fontSize: size, fontWeight: weight, fontStyle: style,
+             width: width, height: height, fill: black)
+    }
+
+    func textPath(d: [PathCommand], startOffset: Double = 0) -> TextPath {
+        TextPath(d: d, content: "", startOffset: startOffset, fontFamily: family, fontSize: size,
+                 fontWeight: weight, fontStyle: style, fill: black)
+    }
+}
+
 /// What the panel shows of the letters `lo..<hi`: a field what all of them
 /// share, else `NSNull`; a button on only if every letter has it. Pieces are
 /// compared as SHOWN, so a weight of 700 and a `bold` agree.

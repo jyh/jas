@@ -11,6 +11,7 @@
 //! Editing semantics, undo handling, and keyboard routing match
 //! [`TypeTool`]; only the layout/hit-test is different.
 
+use crate::interpreter::character_host::{NewTextLook, NEW_TEXT};
 use crate::painter::overlay_ctx::OverlayCtx;
 
 use crate::document::controller::Controller;
@@ -53,6 +54,8 @@ pub struct TypeOnPathTool {
     hover_path: bool,
     /// The press was refused: the active layer takes no new drawing.
     refused: bool,
+    /// What a new text is written in, as the app last told it.
+    look: std::cell::RefCell<NewTextLook>,
 }
 
 impl TypeOnPathTool {
@@ -63,6 +66,7 @@ impl TypeOnPathTool {
             hover_textpath: false,
             hover_path: false,
             refused: false,
+            look: Default::default(),
         }
     }
 
@@ -151,10 +155,18 @@ impl TypeOnPathTool {
         self.session.set(session);
     }
 
+    /// An empty text along `d`, in the look the app told.
+    fn new_text_path(&self, d: Vec<PathCommand>) -> TextPathElem {
+        let (mut tp, look) = (empty_text_path_elem(d), self.look.borrow().clone());
+        (tp.font_family, tp.font_size) = (look.font_family, look.font_size);
+        (tp.font_weight, tp.font_style) = (look.font_weight, look.font_style);
+        tp
+    }
+
     /// Replace a Path element with an empty TextPath using the same `d`,
     /// then start an editing session.
     fn begin_session_convert_path(&mut self, model: &mut Model, path: Vec<usize>, pe: &PathElem, click_offset: f64) {
-        let mut new_tp = empty_text_path_elem(pe.d.clone());
+        let mut new_tp = self.new_text_path(pe.d.clone());
         new_tp.start_offset = click_offset;
         // Its place and all that it wears: it is the same thing on the page.
         new_tp.common = crate::geometry::element::CommonProps { tool_origin: None, ..pe.common.clone() };
@@ -165,7 +177,7 @@ impl TypeOnPathTool {
 
     /// Insert a brand new empty TextPath built from a drag gesture.
     fn begin_session_new_curve(&mut self, model: &mut Model, d: Vec<PathCommand>) {
-        let new_tp = empty_text_path_elem(d);
+        let new_tp = self.new_text_path(d);
         let mut doc = model.document().clone();
         let layer_idx = doc.selected_layer;
         let elem = doc.drawn_into_layer(Element::TextPath(new_tp), layer_idx);
@@ -325,6 +337,10 @@ fn relative_luminance(r: f64, g: f64, b: f64) -> f64 {
 }
 
 impl CanvasTool for TypeOnPathTool {
+    fn sync_global_state(&self, state: &serde_json::Map<String, serde_json::Value>) {
+        if let Some(fields) = state.get(NEW_TEXT) { *self.look.borrow_mut() = NewTextLook::told(fields); }
+    }
+
     fn take_opened_dialog(&mut self) -> crate::tools::tool::OpenedDialog {
         std::mem::take(&mut self.refused).then(crate::tools::tool::drawing_refused_notice).flatten()
     }

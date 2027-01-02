@@ -58,13 +58,44 @@ private func makeCtx(_ model: Model = Model(),
         return t
     }
     let moved = try drag(Transform(a: 2, d: 2, e: 75))
-    #expect([moved.x, moved.y, moved.width, moved.height, moved.fontSize] == [10, 20, 20, 20, 16])
+    #expect([moved.x, moved.y, moved.width, moved.height, moved.fontSize] == [10, 20, 20, 20, 12])
     #expect(moved.transform == nil)
     let layer = Transform(a: 0, b: 2, c: -2, d: 0)
     let turned = try drag(layer)
-    #expect([turned.x, turned.y, turned.width, turned.height, turned.fontSize] == [47.5, 20, 20, 20, 16])
+    #expect([turned.x, turned.y, turned.width, turned.height, turned.fontSize] == [47.5, 20, 20, 20, 12])
     let seen = layer.multiply(try #require(turned.transform)).applyPoint(47.5, 20)
     #expect(seen.0 == 95 && seen.1 == 40, "seen where it was drawn")
+}
+
+/// TYPING.md, *A new text*: in the font, style and size that the panel shows; where the
+/// selected texts differ, in the panel's own. Rust `a_new_text_has_the_font_that_the_panel_shows`.
+@Test func aNewTextHasTheFontThatThePanelShows() throws {
+    let line: [PathCommand] = [.moveTo(300, 300), .lineTo(400, 300)]
+    for (selected, tool, want) in [(0, TypeTool(), ("Georgia", 30, "bold", "italic")),
+                                   (1, TypeTool(), ("Courier", 48, "normal", "normal")),
+                                   (2, TypeTool(), ("Georgia", 48, "normal", "normal")),
+                                   (3, TypeTool(), ("Georgia", 30, "bold", "italic")),
+                                   (1, TypeOnPathTool(), ("Courier", 48, "normal", "normal")),
+                                   (0, TypeOnPathTool(), ("Georgia", 30, "bold", "italic"))]
+        as [(Int, CanvasTool, (String, Double, String, String))] {
+        let model = Model(document: Document(layers: [Layer(children: [
+            .text(Text(x: 0, y: 0, content: "a", fontFamily: "Courier", fontSize: 48)),
+            .text(Text(x: 0, y: 100, content: "b", fontFamily: "Arial", fontSize: 48)),
+            .text(Text(x: 0, y: 200, content: "c", fontFamily: "Arial", fontSize: 12, fontWeight: "bold")),
+            .path(Path(d: line, fillRule: .nonzero))])], selection: (0..<selected).map { ElementSelection.all([0, $0]) }))
+        model.stateStore.initPanel("character_panel_content",
+            defaults: ["font_family": "Georgia", "font_size": 30.0, "style_name": "Bold Italic"])
+        let (ctx, _, _) = makeCtx(model, hitTestPathCurve: { _, _ in ([0, 3], model.document.getElement([0, 3])) })
+        tool.onPress(ctx, x: 350, y: 300, shift: false, alt: false)
+        tool.onRelease(ctx, x: 350, y: 300, shift: false, alt: false)
+        let made: (String, Double, String, String)
+        switch model.document.getElement(try #require(model.document.selection.first).path) {
+        case .text(let t): made = (t.fontFamily, t.fontSize, t.fontWeight, t.fontStyle)
+        case .textPath(let t): made = (t.fontFamily, t.fontSize, t.fontWeight, t.fontStyle)
+        default: throw CancellationError()
+        }
+        #expect(made == want, "\(selected) selected, \(type(of: tool)): \(made)")
+    }
 }
 
 /// TYPING.md: a new text goes into the layer, also while a mask is edited.
