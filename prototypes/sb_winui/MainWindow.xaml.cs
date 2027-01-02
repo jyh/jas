@@ -1551,6 +1551,7 @@ public sealed partial class MainWindow : Window
             return false;
         }
         _canvasStripSettled = true;
+        if (NoDocumentCover.Child is null && PanelWire.Logo(plan) is { } logo) { ShowLogo(logo); }
         if (top == _canvasStripTop) { return true; }
         Report($"CANVAS STRIP height={top} was={(_canvasStripTop < 0 ? "none" : _canvasStripTop.ToString())} "
              + $"canvas-dips={Canvas.ActualWidth:0}x{Canvas.ActualHeight:0}");
@@ -1562,6 +1563,34 @@ public sealed partial class MainWindow : Window
         // HITTARGET row is always written.
         Canvas.InvalidateArrange();
         return true;
+    }
+
+    /// <summary>The logo, pale, where the page shows it while no document is open.</summary>
+    private async void ShowLogo(string svg)
+    {
+        var picture = new Image
+        {
+            Width = 54, Height = 24, Opacity = 0.25, Margin = new Thickness(0, 10, 12, 0),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+        };
+        NoDocumentCover.Child = picture;
+        try
+        {
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            using (var writer = new Windows.Storage.Streams.DataWriter(stream))
+            {
+                writer.WriteBytes(System.Text.Encoding.UTF8.GetBytes(svg));
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+            stream.Seek(0);
+            var scale = Content?.XamlRoot?.RasterizationScale ?? 1.0;
+            var source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource { RasterizePixelWidth = 54 * scale, RasterizePixelHeight = 24 * scale };
+            var status = await source.SetSourceAsync(stream);
+            picture.Source = source;
+            Report($"LOGO status={status}");
+        }
+        catch (Exception ex) { Report($"RUSTFAIL LOGO {ex.GetType().Name}: {ex.Message}"); }
     }
 
     private CanvasCursorHost? _canvasCursorHost;
@@ -2045,6 +2074,29 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private bool _rightPress;
+
+    /// <summary>The menu at a right click on the drawing (<see cref="MenuWire.AtTheDrawing"/>).</summary>
+    private void OpenDrawingMenu(Windows.Foundation.Point at)
+    {
+        var flyout = new MenuFlyout();
+        foreach (var (id, label, isEnabled) in MenuWire.AtTheDrawing(id =>
+            _menuItems.TryGetValue(id, out var line) ? (line.Text, line.IsEnabled) : null))
+        {
+            if (label is null) { flyout.Items.Add(new MenuFlyoutSeparator()); continue; }
+            var item = MenuRow("at_" + id, label, null, isEnabled);
+            item.Click += (_, _) =>
+            {
+                if (id == MenuWire.DeleteLine) { _canvas.Key(JasCore.KeyDelete, 0); }
+                else { Invoke(_menuActions[id], id); }
+            };
+            flyout.Items.Add(item);
+        }
+        flyout.Closed += (_, _) => FocusTheCanvas("the drawing's menu");
+        Report($"DRAWING MENU items={flyout.Items.Count}");
+        flyout.ShowAt(Canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = at });
+    }
+
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         // Finding 13: a value typed into a panel and clicked away from onto the
@@ -2052,6 +2104,16 @@ public sealed partial class MainWindow : Window
         // deselect), then focus leaves the panel for the canvas's own.
         _dock.CommitFocusedEdit();
         CanvasFocus.Focus(FocusState.Pointer);
+        // The right button draws nothing: where it goes up, the menu opens.
+        _rightPress = !_gestureOpen && e.GetCurrentPoint(Canvas).Properties.IsRightButtonPressed;
+        if (_rightPress)
+        {
+            LeaveMenuLetters();
+            e.Handled = true;
+            // So that it goes up here, wherever the pointer is by then.
+            (sender as UIElement)?.CapturePointer(e.Pointer);
+            return;
+        }
         if (sender is UIElement el) { el.CapturePointer(e.Pointer); }
         TracePointer("PRESS", e);
         _gestureOpen = true;
@@ -2197,6 +2259,15 @@ public sealed partial class MainWindow : Window
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_rightPress)
+        {
+            _rightPress = false;
+            e.Handled = true;
+            (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+            var at = e.GetCurrentPoint(Canvas).Position;
+            if (at.X >= 0 && at.Y >= 0 && at.X <= Canvas.ActualWidth && at.Y <= Canvas.ActualHeight) { OpenDrawingMenu(at); }
+            return;
+        }
         var (x, y) = Physical(e);
         EndGesture(x, y, Mods(e), "REAL");
         if (sender is UIElement el) { el.ReleasePointerCapture(e.Pointer); }
@@ -2220,11 +2291,17 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
+    private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _rightPress = false;
         EndGesture(_lastX, _lastY, 0, "CAPTURE-LOST");
+    }
 
-    private void OnPointerCanceled(object sender, PointerRoutedEventArgs e) =>
+    private void OnPointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        _rightPress = false;
         EndGesture(_lastX, _lastY, 0, "CANCELED");
+    }
 
     /// <summary>
     /// Close the gesture ONCE, whoever closes it.

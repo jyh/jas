@@ -52,6 +52,13 @@ pub(crate) fn advance_next_untitled_past(existing: &[String]) {
     );
 }
 
+/// The name that was given out last, `Untitled-N`, is free again.
+pub(crate) fn take_back_untitled(name: &str) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let n = max_untitled_n(&[name.to_string()]);
+    if n > 0 { let _ = NEXT_UNTITLED.compare_exchange(n + 1, n, Relaxed, Relaxed); }
+}
+
 /// Why a write is deliberately NOT undoable — the required classification of
 /// every [`Model::set_document_unbracketed`] call (Arc 1 S1, census-frozen
 /// 2026-07-23). Mirrored by Swift `NonUndoableIntent` in `Model.swift`.

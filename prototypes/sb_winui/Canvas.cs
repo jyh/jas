@@ -2000,7 +2000,8 @@ internal sealed unsafe class Canvas : IDisposable
 
                 if (!got)
                 {
-                    FlushArmedTimeouts();
+                    if (_stallArmed || _handDeadlineMs >= 0) { FlushArmedTimeouts(); }
+                    else if (StepMoves() && _swapChain is not null) { RepaintOnce(MovesCause, 0); }
                     continue;
                 }
 
@@ -2400,6 +2401,9 @@ internal sealed unsafe class Canvas : IDisposable
         }
 
         RefreshCursor();
+        // A step or a blink that fell due among these commands needs its frame too,
+        // the last one of a glide above all.
+        if (StepMoves() && !dirty) { dirty = true; cause = MovesCause; }
 
         if (dirty && _swapChain is not null)
         {
@@ -2447,7 +2451,33 @@ internal sealed unsafe class Canvas : IDisposable
             if (left > int.MaxValue) { return int.MaxValue; }
             return (int)left;
         }
-        return -1;
+        if (_moveDueMs < 0) { return -1; }
+        var wait = _moveDueMs - Environment.TickCount64;
+        return wait < 0 ? 0 : (int)wait;
+    }
+
+    private const string MovesCause = "moves";
+
+    /// <summary>When something that moves by itself is drawn next; -1 when nothing does.</summary>
+    private long _moveDueMs = -1;
+    private bool _gliding;
+    private readonly Windows.UI.ViewManagement.UISettings _system = new();
+
+    /// <summary>
+    /// One look at what moves by itself (`jas_step_moves`), before each frame of a
+    /// window that a person uses. Windows' "Animation effects" off: nothing glides.
+    /// </summary>
+    /// <returns>Whether it moved, so that the picture is another.</returns>
+    private bool StepMoves()
+    {
+        if (!ForPerson || _engine == IntPtr.Zero) { return false; }
+        var moved = _gliding || (_moveDueMs >= 0 && Environment.TickCount64 >= _moveDueMs);
+        var next = JasCore.jas_step_moves(_engine, _system.AnimationsEnabled ? (byte)1 : (byte)0);
+        _moveDueMs = next < 0 ? -1 : Environment.TickCount64 + next;
+        // The panels hear of the view when it has come to rest.
+        if (_gliding && next != 0) { ApplyPanelRefresh(MovesCause); ApplyPanesRefresh(MovesCause); }
+        _gliding = next == 0;
+        return moved || _gliding;
     }
 
     /// <summary>
@@ -3231,7 +3261,8 @@ internal sealed unsafe class Canvas : IDisposable
                 + $"loads(shell)={_loadsShell} {Tids()}";
         if (failure is not null) { row += $" failure={failure}"; }
         LastStatus = row;
-        _report(failure is null ? $"RUSTOK {row}" : $"RUSTFAIL {row}");
+        // A frame nobody asked for (a caret's blink) has no receipt of its own.
+        if (failure is not null || cause != MovesCause) { _report(failure is null ? $"RUSTOK {row}" : $"RUSTFAIL {row}"); }
 
         if (_hashLabel is not null)
         {

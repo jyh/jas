@@ -1491,6 +1491,13 @@ static class Program
                 (MenuWire.Rows(menuRows, "menu_appearance") is null ? "none" : "some") + "|" + (MenuWire.Rows("", "menu_workspace") is null ? "none" : "some"));
             Eq("menu request: an item, and a row", """{"menu_item":"menu_tile"}|{"menu_item":"menu_workspace","row":2}""",
                 MenuWire.Request("menu_tile", null) + "|" + MenuWire.Request("menu_workspace", 2));
+            static string Right(Func<string, (string, bool)?> menu) =>
+                string.Join("|", MenuWire.AtTheDrawing(menu).Select(r => $"{r.Label ?? "-"}:{r.Enabled}"));
+            Eq("the drawing's menu: with something selected", "menu_cut!:True|menu_copy!:True|menu_paste!:True|-:False|Delete:True|-:False|menu_select_all!:True",
+                Right(id => (id + "!", true)));
+            Eq("the drawing's menu: Delete goes with Cut, and a line the menus lack is left out",
+                "menu_cut:False|menu_paste:True|-:False|Delete:False|-:False|menu_select_all:True",
+                Right(id => id == "menu_copy" ? null : (id, id != "menu_cut")));
         }
         // The resend is THE SAME request with `clipboard` added: the text, or
         // a JSON null when the clipboard holds none or the read threw.
@@ -3376,6 +3383,9 @@ static class Program
         Eq("canvas tab probe: an open strip whose plan does not parse reads UNREADABLE", "UNREADABLE", PanelWire.TabProbeReading(true, "{"));
         Eq("canvas tab probe: an open strip reads its tabs", "[0,0]=on:\"\" [0,1]=off:\"\"", PanelWire.TabProbeReading(true, canvasPlan));
         Eq("canvas tab probe: an open strip with no tabs reads empty, not NONE", "", PanelWire.TabProbeReading(true, """{"chrome":[],"leaves":[],"hidden":[]}"""));
+        Eq("no document: the logo of the plan, and none while there is a document", "<svg/>|none",
+            PanelWire.Logo("""{"leaves":[{"type":"text","display":{}},{"type":"brand_logo","display":{"logo.svg":"<svg/>"}}]}""")
+            + "|" + (PanelWire.Logo("""{"leaves":[{"type":"text"}]}""") ?? "none"));
         Eq("canvas tabs: the surface starts where the plan places it", "24", Show(PanelWire.SurfaceTop(canvasPlan, "drawing_surface")?.ToString()));
         Eq("canvas tabs: a plan without the surface names no top", "(null)|(null)",
             Show(PanelWire.SurfaceTop(canvasPlan, "no_such")?.ToString()) + "|" + Show(PanelWire.SurfaceTop("{", "drawing_surface")?.ToString()));

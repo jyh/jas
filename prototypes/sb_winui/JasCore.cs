@@ -480,6 +480,15 @@ internal static unsafe class JasCore
     internal static extern int jas_wheel_event(IntPtr engine, double x, double y, double dx, double dy, uint mods);
 
     /// <summary>
+    /// What moves by itself, one look of it (`jas_step_moves`): a view that glides
+    /// (only where <paramref name="mayGlide"/> is 1) and the blinking caret.
+    /// 0: draw, and look again at once; more: in so many milliseconds; -1: nothing
+    /// moves. A run that compares pictures never calls it, and all stands still.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern int jas_step_moves(IntPtr engine, byte mayGlide);
+
+    /// <summary>
     /// Keep the arrangement, the preferences and the open drawings in a folder,
     /// and take up what an earlier start left there (`jas_keep_in`). 1 when the
     /// folder is there or could be made. Once, before anything is opened.
