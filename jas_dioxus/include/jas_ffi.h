@@ -1144,7 +1144,7 @@ uint8_t jas_document_close(struct JasEngine *e, uintptr_t index);
  * to, and the tab shows the last part of `path`. 1 when it opened; 2 when that
  * file was open already, whose tab came forward with what was drawn in it
  * since; 0, and nothing changed, for a text that is no drawing (or is not
- * UTF-8); 255 for a null engine. The path is the document's from here on
+ * UTF-8), with the reason in [`jas_last_error_json`]; 255 for a null engine. The path is the document's from here on
  * ([`jas_document_path`]): the shell keeps none, so a Save cannot write into
  * another document's file.
  *
@@ -1182,8 +1182,8 @@ struct JasBytes jas_document_name(struct JasEngine *e);
 /**
  * The shell wrote the document in front to `path`: that is its file from now
  * on, its tab shows the name, and it counts as saved
- * ([`jas_document_mark_saved`]). 1 when told, 0 for an empty or unreadable
- * path, 255 for a null engine.
+ * ([`jas_document_mark_saved`]). 1 when told, 0 for a path that
+ * names no file or with no document open, 255 for a null engine.
  *
  * # Safety
  * `e` must be NULL or live; `path` NULL or valid for `len` bytes.

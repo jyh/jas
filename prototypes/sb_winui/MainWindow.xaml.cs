@@ -3742,7 +3742,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static readonly string? DrivenSavePath = Environment.GetEnvironmentVariable("SB_SAVE_PATH");
+    private static readonly string? DrivenSavePath =
+        Environment.GetEnvironmentVariable("SB_SAVE_PATH") is { } p && !string.IsNullOrWhiteSpace(p) ? p : null;
 
     /// <summary>
     /// jas §642 (#738): apply the engine's pane state to the side columns. A
