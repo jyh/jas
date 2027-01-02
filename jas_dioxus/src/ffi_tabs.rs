@@ -74,6 +74,7 @@ pub(crate) struct Parked {
     saved_svg: Option<String>,
     path: Option<String>,
     tool: ToolSlot,
+    tools_left: crate::ffi_pointer::ToolsLeft,
     own: OwnState,
 }
 
@@ -163,6 +164,7 @@ impl JasEngine {
             saved_svg: self.saved_svg.replace(next.saved_svg),
             path: std::mem::replace(&mut self.tabs.borrow_mut().path, next.path),
             tool: std::mem::replace(&mut *self.tool_slot(), next.tool),
+            tools_left: self.tools_left.replace(next.tools_left),
             own,
         };
         next.own.put(&mut self.store.borrow_mut());
@@ -193,7 +195,7 @@ impl JasEngine {
 
     /// Put a new document at the end of the row of tabs, in front.
     pub(crate) fn add_tab(&self, model: Model, saved_svg: Option<String>, path: Option<String>) {
-        let was = self.bring(Parked { model, saved_svg, path, tool: None, own: OwnState::plain() });
+        let was = self.bring(Parked { model, saved_svg, path, tool: None, tools_left: Default::default(), own: OwnState::plain() });
         {
             let mut t = self.tabs.borrow_mut();
             let front = t.front;
@@ -246,7 +248,7 @@ impl JasEngine {
         if n == 1 {
             // Named, so that it takes no `Untitled-N` from the next document.
             let empty = Model::new(Default::default(), Some(String::new()));
-            self.bring(Parked { model: empty, saved_svg: None, path: None, tool: None, own: OwnState::plain() });
+            self.bring(Parked { model: empty, saved_svg: None, path: None, tool: None, tools_left: Default::default(), own: OwnState::plain() });
             *self.tabs.borrow_mut() = Tabs::default();
         } else {
             let next = if index > 0 { index - 1 } else { 1 };

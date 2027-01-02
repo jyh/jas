@@ -2984,6 +2984,9 @@ public sealed partial class MainWindow
                 // face, and is counted as one, as `BuildIconButton` counts it.
                 if (name is not null) { _paneIconsText++; }
             }
+            // In a panel it never takes the keyboard (APP.md, "Who gets a key"): a
+            // text goes on being typed. In a dialog the space bar turns it.
+            if (!_dialog) { (box.IsTabStop, box.AllowFocusOnInteraction) = (false, false); }
             var id = leaf.Id;
             box.Click += (_, _) =>
             {
