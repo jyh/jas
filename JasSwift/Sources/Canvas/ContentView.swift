@@ -477,9 +477,6 @@ public struct ContentView: View {
                     .focusedSceneValue(\.workspace, workspace)
                     .focusedSceneValue(\.activeAppearance, workspace.appConfig.activeAppearance)
                     .focusedSceneValue(\.dialogIsOpen, yamlDialogState != nil)
-                    .focusedSceneValue(\.openYamlDialog, { dialogId in
-                        openYamlDialogFromMenu(dialogId)
-                    })
                     .focusedSceneValue(\.openYamlDialogWithParams, { dialogId, params in
                         openYamlDialogFromMenu(dialogId, params: params)
                     })

@@ -1,4 +1,5 @@
 {
+  "menu_quit": ["menu_hide"],
   "menu_revert": ["menu_hide"],
   "menu_save": ["menu_hide"],
   "menu_undo": ["menu_hide"],
