@@ -149,6 +149,14 @@
         "alternates": {
           "type": "object"
         },
+        "wrap": {
+          "type": "boolean",
+          "description": "combo_box with min and max: a number beyond a limit comes in again from the other one"
+        },
+        "autofocus": {
+          "type": "boolean",
+          "description": "text_input: takes the focus when it appears, its text selected"
+        },
         "nullable": {
           "type": "boolean"
         },

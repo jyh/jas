@@ -39,6 +39,7 @@ runtime_contexts:
       symbol_usage: {}
       redefinable_symbols: []
       selected_instances: 0
+      selection_holds_compound_shape: false
       selection_has_stroke_to_outline: false
       document_setup: {}
       print_preferences: {}
@@ -259,6 +260,12 @@ runtime_contexts:
           other instances.
           Empty unless exactly one element, wholly selected and no layer, is
           the canvas selection.
+      selection_holds_compound_shape:
+        type: bool
+        description: >
+          Whether Release or Expand Compound Shape would take one apart: a
+          compound shape is selected, or stands in a selected group or layer,
+          and neither it nor what it stands in is locked.
       selection_has_stroke_to_outline:
         type: bool
         description: >

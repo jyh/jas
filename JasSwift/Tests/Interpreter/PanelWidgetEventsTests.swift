@@ -332,11 +332,11 @@ private let gradient = "gradient_panel_content"
     #expect(!gradientStopPickEscapeIntercept(store: store), "the next Escape is ordinary")
 }
 
-@Test func aGradientAngleCommitIsClampedToItsDeclaredBounds() {
+@Test func aGradientAngleCommitGoesRound() {
     let model = Model()
     let r = events(model, gradient).commit(shipped(gradient, "grad_angle_combo"), text: "500")
-    #expect(number(r.value) == 180)
-    #expect(number(model.stateStore.get("gradient_angle")) == 180)
+    #expect(number(r.value) == 140)
+    #expect(number(model.stateStore.get("gradient_angle")) == 140)
 }
 
 // The combo's free entry (YamlPanelBodyView.renderComboBox's text field) commits

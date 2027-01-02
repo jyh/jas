@@ -3570,7 +3570,8 @@
             "page_isolated_blending": false,
             "page_knockout_group": true
           }
-        }
+        },
+        "selection_mask_linked": true
       }
     },
     "expected": [
@@ -4491,6 +4492,493 @@
         ],
         "action": "close_panel",
         "label": "Close Paragraph",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
+    "name": "boolean_nothing_remembered_two_selected",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "boolean_panel_content",
+      "ctx": {
+        "state": {
+          "last_boolean_op": null
+        },
+        "active_document": {
+          "selection_count": 2,
+          "selection_holds_compound_shape": false
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "repeat_boolean_operation",
+        "label": "Repeat Boolean Operation",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "open_boolean_options",
+        "label": "Boolean Options…",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          3
+        ],
+        "action": "make_compound_shape",
+        "label": "Make Compound Shape",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "release_compound_shape",
+        "label": "Release Compound Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          5
+        ],
+        "action": "expand_compound_shape",
+        "label": "Expand Compound Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          7
+        ],
+        "action": "reset_boolean_panel",
+        "label": "Reset Panel",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "close_panel",
+        "label": "Close Boolean",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
+    "name": "boolean_union_remembered_two_selected",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "boolean_panel_content",
+      "ctx": {
+        "state": {
+          "last_boolean_op": "union"
+        },
+        "active_document": {
+          "selection_count": 2,
+          "selection_holds_compound_shape": false
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "repeat_boolean_operation",
+        "label": "Repeat Boolean Operation",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "open_boolean_options",
+        "label": "Boolean Options…",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          3
+        ],
+        "action": "make_compound_shape",
+        "label": "Make Compound Shape",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "release_compound_shape",
+        "label": "Release Compound Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          5
+        ],
+        "action": "expand_compound_shape",
+        "label": "Expand Compound Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          7
+        ],
+        "action": "reset_boolean_panel",
+        "label": "Reset Panel",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "close_panel",
+        "label": "Close Boolean",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
+    "name": "boolean_one_group_with_a_compound_shape_selected",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "boolean_panel_content",
+      "ctx": {
+        "state": {
+          "last_boolean_op": "union"
+        },
+        "active_document": {
+          "selection_count": 1,
+          "selection_holds_compound_shape": true
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "repeat_boolean_operation",
+        "label": "Repeat Boolean Operation",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "open_boolean_options",
+        "label": "Boolean Options…",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          3
+        ],
+        "action": "make_compound_shape",
+        "label": "Make Compound Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "release_compound_shape",
+        "label": "Release Compound Shape",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          5
+        ],
+        "action": "expand_compound_shape",
+        "label": "Expand Compound Shape",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          7
+        ],
+        "action": "reset_boolean_panel",
+        "label": "Reset Panel",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "close_panel",
+        "label": "Close Boolean",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
+    "name": "boolean_nothing_selected",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "boolean_panel_content",
+      "ctx": {
+        "state": {
+          "last_boolean_op": null
+        },
+        "active_document": {
+          "selection_count": 0,
+          "selection_holds_compound_shape": false
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "repeat_boolean_operation",
+        "label": "Repeat Boolean Operation",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "open_boolean_options",
+        "label": "Boolean Options…",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          3
+        ],
+        "action": "make_compound_shape",
+        "label": "Make Compound Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "release_compound_shape",
+        "label": "Release Compound Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          5
+        ],
+        "action": "expand_compound_shape",
+        "label": "Expand Compound Shape",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          7
+        ],
+        "action": "reset_boolean_panel",
+        "label": "Reset Panel",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "close_panel",
+        "label": "Close Boolean",
+        "enabled": true,
+        "checked": null
+      }
+    ]
+  },
+  {
+    "name": "opacity_selection_masked_and_unlinked",
+    "function": "panel_menu_state",
+    "args": {
+      "panel": "opacity_panel_content",
+      "ctx": {
+        "panel": {
+          "thumbnails_hidden": false,
+          "options_shown": true,
+          "new_masks_clipping": true,
+          "new_masks_inverted": false
+        },
+        "selection_has_mask": true,
+        "active_document": {
+          "document_setup": {
+            "page_isolated_blending": false,
+            "page_knockout_group": true
+          }
+        },
+        "selection_mask_linked": false
+      }
+    },
+    "expected": [
+      {
+        "path": [
+          0,
+          0
+        ],
+        "action": "toggle_opacity_thumbnails",
+        "label": "Hide Thumbnails",
+        "enabled": true,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "action": "toggle_opacity_options",
+        "label": "Show Options",
+        "enabled": true,
+        "checked": true
+      },
+      {
+        "path": [
+          0,
+          3
+        ],
+        "action": "make_opacity_mask",
+        "label": "Make Opacity Mask",
+        "enabled": false,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          4
+        ],
+        "action": "release_opacity_mask",
+        "label": "Release Opacity Mask",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          5
+        ],
+        "action": "disable_opacity_mask",
+        "label": "Disable Opacity Mask",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          6
+        ],
+        "action": "unlink_opacity_mask",
+        "label": "Link Opacity Mask",
+        "enabled": true,
+        "checked": null
+      },
+      {
+        "path": [
+          0,
+          8
+        ],
+        "action": "toggle_new_masks_clipping",
+        "label": "New Opacity Masks Are Clipping",
+        "enabled": true,
+        "checked": true
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "action": "toggle_new_masks_inverted",
+        "label": "New Opacity Masks Are Inverted",
+        "enabled": true,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          11
+        ],
+        "action": "toggle_page_isolated_blending",
+        "label": "Page Isolated Blending",
+        "enabled": true,
+        "checked": false
+      },
+      {
+        "path": [
+          0,
+          12
+        ],
+        "action": "toggle_page_knockout_group",
+        "label": "Page Knockout Group",
+        "enabled": true,
+        "checked": true
+      },
+      {
+        "path": [
+          0,
+          14
+        ],
+        "action": "close_panel",
+        "label": "Close Opacity",
         "enabled": true,
         "checked": null
       }

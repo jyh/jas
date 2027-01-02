@@ -101,9 +101,8 @@ public func paragraphPanelLiveOverrides(model: Model) -> [String: Any] {
         out["first_line_indent"] = agree(wrappers.map { $0.textIndent ?? 0 }) ?? NSNull()
         out["space_before"] = agree(wrappers.map { $0.jasSpaceBefore ?? 0 }) ?? NSNull()
         out["space_after"] = agree(wrappers.map { $0.jasSpaceAfter ?? 0 }) ?? NSNull()
-        if let v = agree(wrappers.map { $0.jasHyphenate ?? false }) {
-            out["hyphenate"] = v
-        }
+        // Where they differ its box shows a dash (WIDGET_EVENTS.md, `checkbox`).
+        out["hyphenate"] = agree(wrappers.map { $0.jasHyphenate ?? false }) ?? NSNull()
         if let v = agree(wrappers.map { $0.jasHangingPunctuation ?? false }) {
             out["hanging_punctuation"] = v
         }

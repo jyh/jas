@@ -145,7 +145,7 @@ Preview is greyed out while Show is off. **Print** says whether the layer is mea
 
 A swatch is written as `name`, `color`, `color_mode`, `color_type: process`, `global: false`. An empty name is allowed. **Changes of a library are no undo step** (EFFECTS.md, *Libraries of swatches, brushes and gradients*).
 
-Color Mode only chooses which sliders are seen; it does not change the colour. H goes to 360 here. **In Web Safe RGB** the sliders move in steps of 51, and a typed hex code goes to the nearest web colour: `1a2b3c` becomes `333333`. A number typed beside a slider stays in the dialog as it is, and so does a colour that was there before the mode was picked; but OK stores the nearest web colour: `643333` is stored as `#663333`. Hex takes six digits, else nothing changes. Color Type and Global are always greyed out. The Preview tick has no effect.
+Color Mode only chooses which sliders are seen; it does not change the colour. H goes from 0 to 359, and the numbers have `°` or `%` behind them, as in the Color panel; R, G and B have nothing. **In Web Safe RGB** the sliders move in steps of 51, and a typed hex code goes to the nearest web colour: `1a2b3c` becomes `333333`. A number typed beside a slider stays in the dialog as it is, and so does a colour that was there before the mode was picked; but OK stores the nearest web colour: `643333` is stored as `#663333`. Hex takes six digits, else nothing changes. Color Type and Global are always greyed out. The Preview tick has no effect.
 
 ## Brush Options
 
@@ -195,7 +195,7 @@ They open by a double click on the slot of the tool in use (TOOLS.md). OK stores
 
 ## Saving under a name
 
-**A window layout** (`workspace_save_as`). The name is trimmed. Save is greyed out when it is then empty or is `workspace`, in capitals or small letters. If a saved layout has the trimmed name, exactly so written, a warning appears and the button says `Overwrite`. The trimmed name is what is saved.
+**A window layout** (`workspace_save_as`). The field opens with the name of the saved layout in use, all of it selected, so that typing replaces it; it is empty when none is in use. The name is trimmed. Save is greyed out when it is then empty or is `workspace`, in capitals or small letters. If a saved layout has the trimmed name, exactly so written, a warning appears and the button says `Overwrite`. The trimmed name is what is saved.
 
 **An appearance** (`appearance_save_as`): Save is greyed out only for the empty text. It closes the dialog, and **nothing is saved**: jas does not carry out `save_appearance`.
 

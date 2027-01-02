@@ -1703,10 +1703,14 @@ private func gradientPanelSelectionValues(model: Model) -> [String: Any] {
     case .empty: return [:]
     case .mixed:
         var out: [String: Any] = [:]
+        var stops: [GradientStop]?
+        var stopsDiffer = false
         for es in model.document.selection {
             model.document.tryGetElement(es.path)?.forEachPaintable { leaf in
-                let own = gradientPanelValues(memberGradient(leaf, fillOnTop: fillOnTop))
-                guard !out.isEmpty else { return out = own }
+                let gradient = memberGradient(leaf, fillOnTop: fillOnTop)
+                let own = gradientPanelValues(gradient)
+                guard let first = stops else { stops = gradient.stops; return out = own }
+                if gradient.stops != first { stopsDiffer = true }
                 for (k, v) in own where k != "stops" && out[k] as? AnyHashable != v as? AnyHashable {
                     // A choice by name has no null: its blank is the empty word.
                     out[k] = v is String ? "" : NSNull()
@@ -1714,6 +1718,7 @@ private func gradientPanelSelectionValues(model: Model) -> [String: Any] {
             }
         }
         out["preview_state"] = false
+        out["stops_differ"] = stopsDiffer
         return out
     // `preview_state`: the panel shows a SEED when the active attribute is
     // solid or none (gradient.yaml), which the Gradient menu's transforms are
@@ -1723,6 +1728,7 @@ private func gradientPanelSelectionValues(model: Model) -> [String: Any] {
     }
     var out = gradientPanelValues(g)
     out["preview_state"] = preview
+    out["stops_differ"] = false
     return out
 }
 

@@ -1,7 +1,8 @@
 workspace_save_as:
   summary: "Save Workspace As"
   description: >
-    Text input dialog for naming a workspace layout. The Save button is
+    Text input dialog for naming a workspace layout. It opens with the name
+    of the layout in use, selected, and empty when that has none. The Save button is
     disabled when the trimmed name is empty or matches the reserved name
     "Workspace" (in any case). A reserved-name warning appears for
     "Workspace" (trimmed, case-insensitive). When the trimmed name matches
@@ -11,6 +12,8 @@ workspace_save_as:
   modal: true
   state:
     name: { type: string, default: "", description: "User-entered workspace name" }
+  init:
+    name: "if workspace.active_layout_name == null then '' else workspace.active_layout_name"
   content:
     type: container
     layout: column
@@ -21,6 +24,7 @@ workspace_save_as:
         summary: "Workspace name"
         type: text_input
         placeholder: "My Layout"
+        autofocus: true
         bind:
           value: "dialog.name"
       - id: ws_name_warning

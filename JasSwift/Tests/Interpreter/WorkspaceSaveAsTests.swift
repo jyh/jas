@@ -74,3 +74,12 @@ private func findWidget(_ node: [String: Any], id: String) -> [String: Any]? {
     #expect(wsDoc.appConfig.savedLayouts.contains("Studio"))
     #expect(!wsDoc.appConfig.savedLayouts.contains(" Studio "))
 }
+
+/// It opens with the name of the saved layout in use, and empty when there is none.
+@Test func theDialogProposesTheNameOfTheLayoutInUse() throws {
+    for (active, name) in [("Studio", "Studio"), ("", "")] {
+        let open = try #require(openYamlDialogWithOuter(dialogId: "workspace_save_as", params: [:], liveState: [:],
+                                                        outerScope: ["workspace": ["active_layout_name": active]]))
+        #expect(open.state["name"] as? String == name)
+    }
+}
