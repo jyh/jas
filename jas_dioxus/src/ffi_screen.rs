@@ -18,8 +18,8 @@ impl JasEngine {
 /// at the point becomes the fill or the stroke, whichever is on top, and the tool
 /// sees nothing of it. True when the press was that.
 pub(crate) fn press_picks_drawn_color(engine: &JasEngine, x: f64, y: f64, shift: bool, alt: bool) -> bool {
-    let eyedropper = crate::ffi_pointer::selectable_index("eyedropper");
-    if !shift || alt || engine.tool_slot().as_ref().map(|(i, _)| *i) != eyedropper { return false; }
+    let Some(eyedropper) = crate::ffi_pointer::selectable_index("eyedropper") else { return false };
+    if !shift || alt || engine.tool_slot().as_ref().is_none_or(|(i, _)| *i != eyedropper) { return false; }
     if let Some(color) = drawn_color_at(engine, x, y) { choose(engine, color); }
     true
 }

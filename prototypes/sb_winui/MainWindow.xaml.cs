@@ -402,12 +402,13 @@ public sealed partial class MainWindow : Window
     /// the menu that was clicked has faded from it.</summary>
     private void PickScreenColor()
     {
+        var owner = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var timer = _ui.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(300);
         timer.IsRepeating = false;
         timer.Tick += (_, _) =>
         {
-            var shown = ScreenPicker.Show(WinRT.Interop.WindowNative.GetWindowHandle(this), hex =>
+            var shown = ScreenPicker.Show(owner, hex =>
             {
                 Report($"SCREEN PICK color={hex ?? "(none)"}");
                 if (hex is not null) { _canvas.ChooseColor(hex); }

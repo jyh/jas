@@ -30,7 +30,8 @@ internal sealed class ScreenPicker
     /// "#rrggbb", or null when nothing was picked. False when it could not be shown.</summary>
     internal static bool Show(nint owner, Action<string?> done)
     {
-        if (_open is not null) { return false; }
+        // The window may have been closed since the menu was clicked.
+        if (_open is not null || !IsWindow(owner)) { return false; }
         var picker = new ScreenPicker(done);
         if (!picker.Photograph() || !picker.Cover(owner)) { picker.Free(); return false; }
         return true;
@@ -55,6 +56,7 @@ internal sealed class ScreenPicker
     private (nint Dc, nint Bits, nint Before) Picture(nint like)
     {
         var dc = CreateCompatibleDC(like);
+        if (dc == 0) { return (0, 0, 0); }
         var info = new BitmapInfo { Size = 40, Width = _w, Height = -_h, Planes = 1, BitCount = 32 };
         var bitmap = CreateDIBSection(dc, ref info, 0, out var bits, 0, 0);
         return bitmap == 0 ? (dc, 0, 0) : (dc, bits, SelectObject(dc, bitmap));
@@ -66,13 +68,13 @@ internal sealed class ScreenPicker
         var here = GetModuleHandleW(null);
         if (!_classThere)
         {
-            // Registered once, so the name is never given back.
             var c = new WindowClass
             {
                 Size = (uint)Marshal.SizeOf<WindowClass>(), Instance = here, Cursor = LoadCursorW(0, Cross),
                 Proc = Marshal.GetFunctionPointerForDelegate(Proc), Name = Marshal.StringToHGlobalUni(name),
             };
             _classThere = RegisterClassExW(ref c) != 0;
+            Marshal.FreeHGlobal(c.Name);
         }
         _open = this;
         _window = CreateWindowExW(TopMost | NoTaskbar, name, "Pick from Screen", Popup, _left, _top, _w, _h, owner, 0, here, 0);
@@ -80,6 +82,16 @@ internal sealed class ScreenPicker
         _cell = 12 * (int)GetDpiForWindow(owner) / 96;
         ShowWindow(_window, 5);
         SetForegroundWindow(_window);
+        // Any of these may already have ended it, when another window came between.
+        if (_over) { return true; }
+        if (GetForegroundWindow() != _window)
+        {
+            // Without the keyboard Escape could not end it.
+            _over = true;
+            _open = null;
+            DestroyWindow(_window);
+            return false;
+        }
         SetFocus(_window);
         if (GetCursorPos(out var p)) { Look(p.X - _left, p.Y - _top); }
         return true;
@@ -109,6 +121,7 @@ internal sealed class ScreenPicker
                 return 0;
             case 0x0205: // WM_RBUTTONUP
             case 0x0010: // WM_CLOSE
+            case 0x0002: // WM_DESTROY: the app's window went, and this one with it
             case 0x0006 when (w & 0xFFFF) == 0: // WM_ACTIVATE: another window has come
             case 0x0100 when w == 0x1B: // WM_KEYDOWN: Escape
                 me.End(null);
@@ -119,7 +132,7 @@ internal sealed class ScreenPicker
     }
 
     private uint? At(int x, int y) =>
-        x >= 0 && y >= 0 && x < _w && y < _h ? (uint)Marshal.ReadInt32(_shotBits, 4 * (y * _w + x)) : null;
+        _shotBits != 0 && x >= 0 && y >= 0 && x < _w && y < _h ? (uint)Marshal.ReadInt32(_shotBits, 4 * (y * _w + x)) : null;
 
     /// <summary>The glass shows the place of the pointer now: its pixels, large,
     /// the one that a click takes framed, and below them its colour.</summary>
@@ -176,6 +189,7 @@ internal sealed class ScreenPicker
             if (before != 0) { DeleteObject(SelectObject(dc, before)); }
             if (dc != 0) { DeleteDC(dc); }
         }
+        _shot = _scene = _shotBits = _sceneBits = _shotKeep = _sceneKeep = 0;
     }
 
     private const uint Copy = 0x00CC0020, CopyWithLayers = 0x40CC0020, Popup = 0x80000000, TopMost = 8, NoTaskbar = 0x80, Centred = 0x25;
@@ -235,6 +249,8 @@ internal sealed class ScreenPicker
     [DllImport("user32.dll")] private static extern nint DefWindowProcW(nint window, uint message, nint w, nint l);
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int how);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool IsWindow(nint window);
     [DllImport("user32.dll")] private static extern nint SetFocus(nint window);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Spot at);
     [DllImport("user32.dll")] private static extern nint MonitorFromPoint(Spot at, uint orElse);
