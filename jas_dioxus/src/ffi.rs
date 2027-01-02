@@ -210,6 +210,7 @@ pub struct JasEngine {
     tool: RefCell<Option<(usize, Box<dyn crate::tools::tool::CanvasTool>)>>,
     /// The tools that a held key has put aside (Space, Z).
     pub(crate) loans: RefCell<crate::ffi_hands::Loans>,
+    pub(crate) pane_hand: RefCell<crate::ffi_panes::Hand>,
     /// The dock layout a shell draws (FP-2): `None` until `jas_layout_load`.
     pub(crate) layout: RefCell<Option<crate::workspace::workspace::WorkspaceLayout>>,
     /// Where the arrangement and the open drawings are kept (`ffi_keep`).
@@ -507,6 +508,7 @@ impl JasEngine {
             surface_px: std::cell::Cell::new(None),
             tool: RefCell::new(None),
             loans: RefCell::default(),
+            pane_hand: RefCell::default(),
             layout: RefCell::new(None),
             keep: RefCell::default(),
             timers: RefCell::new(std::collections::BTreeMap::new()),
@@ -1196,13 +1198,14 @@ pub unsafe extern "C" fn jas_dock_layout(name: *const u8, len: usize) -> JasByte
     out
 }
 
+/// The size that the engine's panes are made for before a shell has said how
+/// large their room is ([`crate::ffi_panes::jas_panes`]), and for good in one
+/// that lays out columns of its own. No window has it, so panes of this size are
+/// known for what they are.
+pub(crate) const ENGINE_PANE_VIEWPORT: (f64, f64) = (1200.125, 900.125);
+
 /// The engine's layout as a shell draws it, or the empty span with
 /// `{"panel_event":"NoLayout"}` before a load.
-/// The viewport the engine's pane layout is seeded at. Nominal: no reply
-/// carries pane geometry, only visibility and maximization. A shell that needs
-/// geometry passes its own cell ([`jas_layout_edge_rects`], jas 823).
-pub(crate) const ENGINE_PANE_VIEWPORT: (f64, f64) = (1200.0, 900.0);
-
 fn layout_reply(engine: &JasEngine) -> JasBytes {
     match engine.layout.borrow().as_ref() {
         Some(l) => JasBytes::from_string(crate::layout_seed::shell_state(l).to_string()),

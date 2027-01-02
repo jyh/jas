@@ -1545,6 +1545,26 @@ JasStatus jas_wheel_event(struct JasEngine *e,
 int32_t jas_step_moves(struct JasEngine *e, uint8_t may_glide);
 
 /**
+ * **The panes**, for a shell that draws them: `req` is `{"w", "h"}`, the room
+ * under the menu bar in DIPs (another than before, and the panes are fitted to
+ * it), and what a hand does there, if anything, at `x`, `y`: `hand` is `pane`
+ * (a press inside the `pane` `toolbar`, `canvas` or `dock`), `title`, `left` or
+ * `right` (a press on its title bar or on that edge), `divider` (a press on the
+ * handle numbered `at`), `move` or `release`. The answer: `panes`, each with its
+ * place (`x`, `y`, `w`, `h`), its `z` from the hindmost up, whether it is `shown`
+ * and `collapsed`; `maximized`; `edge_rects` as [`crate::ffi::jas_layout_edge_rects`]
+ * gives them, in the same room; `dividers`, the handles between joined panes,
+ * each with its number `at` and whether it goes `across`; `marks`, the lines at
+ * the edges that a dragged pane has found. The empty span for a NULL engine, for
+ * no arrangement, and for a room that is not above 0.
+ * **BL4**: the span is Rust-owned. Copy it, then release with [`crate::ffi::jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or live; `req` NULL or valid for `len` bytes.
+ */
+struct JasBytes jas_panes(struct JasEngine *e, const uint8_t *req, uintptr_t len);
+
+/**
  * **Keep the arrangement, the preferences and the open drawings in the folder
  * `dir`**, and take up what an earlier start left there: the engine then holds
  * that arrangement ([`crate::ffi::jas_layout_state`]), its saved workspaces and

@@ -373,6 +373,21 @@ internal sealed class EdgeRectsCmd : Cmd
     internal int Seq;
 }
 
+/// <summary>
+/// The panes (`jas_panes`): the room in DIPs, and what a hand does there, if
+/// anything (<see cref="PanesWire.Ask"/>). The answer comes as <see cref="Canvas.PanesLaid"/>.
+/// </summary>
+internal sealed class PanesCmd : Cmd
+{
+    internal double W;
+    internal double H;
+    internal string? Hand;
+    internal string? Pane;
+    internal int? At;
+    internal double X;
+    internal double Y;
+}
+
 internal sealed class PaneOpenCmd : Cmd
 {
     internal string Key = "";
@@ -2270,6 +2285,16 @@ internal sealed unsafe class Canvas : IDisposable
 
                 case LayoutOpCmd lo:
                     ApplyLayoutOp(lo);
+                    // The Window menu's check marks say which panels are on the screen.
+                    if (ForPerson) { ApplyMenuRefresh("layout"); }
+                    break;
+
+                case PanesCmd pane:
+                    // Of moves that follow each other only the last one counts.
+                    if (pane.Hand == "move" && i + 1 < batch.Count && batch[i + 1] is PanesCmd { Hand: "move" }) { break; }
+                    // A minimised window has no room, and its panes stay as they were.
+                    if (pane.W > 0 && pane.H > 0) { _roomAsked = (pane.W, pane.H); }
+                    LayPanes(pane, always: true);
                     break;
 
                 case EdgeRectsCmd er:
@@ -2398,6 +2423,12 @@ internal sealed unsafe class Canvas : IDisposable
             // tool can move; it is re-read with the dock, never inside the
             // dock's own refresh (Q6.2 counts the dock open's crossings).
             ApplyPanesRefresh(cause);
+        }
+
+        // Any act can have moved the panes (a menu line, a shortcut, the dock's own).
+        if (_roomAsked is { } room && batch.Any(c => c is not (PointerCmd or ResizeCmd or RepaintCmd or WheelCmd or PanesCmd)))
+        {
+            LayPanes(new PanesCmd { W = room.W, H = room.H }, always: false);
         }
 
         RefreshCursor();
@@ -5817,6 +5848,27 @@ internal sealed unsafe class Canvas : IDisposable
         var rects = LayoutWire.EdgeRects(answer);
         _report($"EDGE RECTS cell={size} {(rects is null ? "unreadable" : LayoutWire.EdgeRectsRow(rects))} cause={cmd.Cause} {Tids()}");
         PostToUi(() => EdgeRectsChanged?.Invoke(cmd, answer));
+    }
+
+    /// <summary>Queue the panes' room, or what a hand does to them.</summary>
+    internal void LayPanes(PanesCmd cmd) => _queue.Add(cmd);
+
+    /// <summary>The panes' room and the engine's answer for it, on the UI thread.</summary>
+    internal Action<double, double, string>? PanesLaid { get; set; }
+
+    /// <summary>The room last asked for; null while the window is three columns.</summary>
+    private (double W, double H)? _roomAsked;
+    private string _panesLast = "";
+
+    /// <summary>Ask the engine for the panes, and hand the answer on: always, or when it is another than the last.</summary>
+    private void LayPanes(PanesCmd cmd, bool always)
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var req = System.Text.Encoding.UTF8.GetBytes(PanesWire.Ask(cmd.W, cmd.H, cmd.Hand, cmd.Pane, cmd.At, cmd.X, cmd.Y));
+        var answer = JasCore.TakeString(JasCore.jas_panes(_engine, req, (nuint)req.Length));
+        if (answer.Length == 0 || (!always && answer == _panesLast)) { return; }
+        _panesLast = answer;
+        PostToUi(() => PanesLaid?.Invoke(cmd.W, cmd.H, answer));
     }
 
     /// <summary>Raised on the UI thread with a verb's group key, via and the

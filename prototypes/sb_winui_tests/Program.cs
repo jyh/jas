@@ -1923,6 +1923,8 @@ static class Program
             string.Join("|", LayoutWire.EdgePaneWidths(q2Docks, q2Rects, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
         Eq("edge pane widths: a collapsed (36) left column still plans; an edge with no rect plans nothing", "edgeL1g0=27|edgeL1g1=27",
             string.Join("|", LayoutWire.EdgePaneWidths(q2Docks, LayoutWire.EdgeRects("""{"edge_rects":{"left":{"x":0,"y":0,"w":36,"h":900},"bottom":null,"canvas":{"x":36,"y":0,"w":964,"h":900}}}""")!, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
+        Eq("float pane widths: each floating group at its own frame's width, less both borders and the padding", "float7g0=210|float7g1=210|float9g0=290",
+            string.Join("|", LayoutWire.FloatPaneWidths(new[] { new LayoutWire.Floated(7, 0, 0, 220, 0, s3G), new LayoutWire.Floated(9, 0, 0, 300, 1, new[] { s3G[0] }) }, 4, 1).Select(kv => $"{kv.Key}={kv.Value}")));
         // (A) W1a (flask 853): the agent session's wire on the C# side. The
         // bar reads `jas_mcp_pending`, `{"id","name"}` or `null`; anything else
         // is refused by name, never drawn as "no proposal".
@@ -2508,13 +2510,14 @@ static class Program
             "(no bar)", McpWire.BarText(McpWire.Pending("")) ?? "(no bar)");
         // R1-4b S5 (flask 829): an edge group's gestures are addressed by ITS dock
         // id, never the Right dock's. A key names the (dock id, group index) every
-        // layout verb takes; a floating key is not addressed here (FP-4a).
+        // layout verb takes, and a floating key its dock too.
         string ShowAddr((int DockId, int GroupIdx)? a) => a is { } v ? $"{v.DockId}/{v.GroupIdx}" : "(null)";
-        Eq("group address: a Right dock key takes the Right dock's id; an edge key names its own dock", "0/3|7/0|8/1|5/2",
+        Eq("group address: a Right dock key takes the Right dock's id; an edge key names its own dock", "0/3|7/0|8/1|5/2|1/4",
             ShowAddr(LayoutWire.GroupAddress("dock3", 0)) + "|" + ShowAddr(LayoutWire.GroupAddress("edgeL7g0", 0)) + "|"
-            + ShowAddr(LayoutWire.GroupAddress("edgeB8g1", 0)) + "|" + ShowAddr(LayoutWire.GroupAddress("dock2", 5)));
-        Eq("group address: a floating, malformed or signed key is no address", "(null)|(null)|(null)|(null)|(null)|(null)|(null)|(null)",
-            string.Join("|", new[] { "float1g0", "edgeL7", "edgeX7g0", "edgeL7g-1", "dockx", "edgeL7g0x", "toolbar", "edgeLg0" }
+            + ShowAddr(LayoutWire.GroupAddress("edgeB8g1", 0)) + "|" + ShowAddr(LayoutWire.GroupAddress("dock2", 5))
+            + "|" + ShowAddr(LayoutWire.GroupAddress("float1g4", 0)));
+        Eq("group address: a malformed or signed key, or a floating dock's own, is no address", "(null)|(null)|(null)|(null)|(null)|(null)|(null)|(null)",
+            string.Join("|", new[] { "float1", "edgeL7", "edgeX7g0", "edgeL7g-1", "dockx", "edgeL7g0x", "toolbar", "edgeLg0" }
                 .Select(k => ShowAddr(LayoutWire.GroupAddress(k, 0)))));
         var edgesCollapsed = edges.Replace("\"panels\":[\"stroke_panel_content\"],\"active\":0,\"collapsed\":false", "\"panels\":[\"stroke_panel_content\"],\"active\":0,\"collapsed\":true");
         string ShowColl(bool? c) => c is { } v ? (v ? "true" : "false") : "(null)";
@@ -2555,6 +2558,44 @@ static class Program
         Eq("tear-out: a tab's op is detach_panel, with no viewport (the shell draws one anchored dock, so it never snaps)",
             """{"op":"detach_panel","dock_id":0,"group_idx":2,"panel_idx":1,"x":350.5,"y":40}""",
             LayoutWire.DetachPanel(0, 2, 1, 350.5, 40));
+        // "Tabs and groups" of WORKSPACE.md: two groups, 200 wide, one over the other,
+        // their rows of tabs 24 high; the upper one 124 high with two tabs of 50, the lower 84 high with one.
+        var dropGroups = new List<PanesWire.GroupBox>
+        {
+            new("float2g0", 2, 0, new(900, 0, 50, 50), new(900, 0, 50, 50), 24, [new(900, 0, 50, 24)]),
+            new("dock0", 0, 0, new(1000, 0, 200, 124), new(1000, 0, 200, 124), 24, [new(1010, 2, 50, 20), new(1060, 2, 50, 20)]),
+            new("dock1", 0, 1, new(1000, 124, 200, 84), new(1000, 124, 200, 84), 148, [new(1010, 126, 50, 20)]),
+        };
+        string ShowPlace(double x, double y) => PanesWire.Find(x, y, dropGroups) is { } p
+            ? $"{p.DockId}/{p.Group}{(p.Tab is { } t ? $"#{t}" : "")} {p.Bar.X},{p.Bar.Y},{p.Bar.W},{p.Bar.H}" : "(none)";
+        Eq("drop: over a tab, before it in its left half and after it from the middle on; over the rest of the row, at the end",
+            "0/0#0 1010,2,3,20|0/0#1 1060,2,3,20|0/0#2 1107,2,3,20|0/0#2 1107,2,3,20",
+            string.Join("|", ShowPlace(1034, 10), ShowPlace(1035, 10), ShowPlace(1085, 10), ShowPlace(1150, 10)));
+        Eq("drop: over a body, above the group in its upper half and below it from the middle on; over no group, nowhere",
+            "0/0 1000,0,200,3|0/1 1000,124,200,3|0/2 1000,205,200,3|(none)|2/0#1 947,0,3,24",
+            string.Join("|", ShowPlace(1100, 61), ShowPlace(1100, 62), ShowPlace(1100, 170), ShowPlace(1100, 300), ShowPlace(940, 10)));
+        Eq("drop: the edges of the window, 20 or nearer, left before right before bottom", "left|(none)|right|bottom|left",
+            string.Join("|", new[] { (20.0, 300.0), (21, 300), (780, 300), (400, 580), (5, 599) }.Select(p => PanesWire.Near(p.Item1, p.Item2, 800, 600) ?? "(none)")));
+        Eq("drop: a panel among tabs, a group at a gap, and both let go elsewhere, as the engine reads them",
+            """{"op":"drop_on_dock","dock_id":0,"group_idx":1,"panel_idx":2,"to_dock_id":3,"to_group_idx":4,"to_index":0}|{"op":"drop_on_dock","dock_id":0,"group_idx":1,"to_dock_id":3,"to_group_idx":4}|{"op":"detach_panel","dock_id":0,"group_idx":1,"panel_idx":2,"x":5,"y":6.5,"viewport_w":800,"viewport_h":600}|{"op":"detach_group","dock_id":0,"group_idx":1,"x":5,"y":6.5,"viewport_w":800,"viewport_h":600}""",
+            string.Join("|", LayoutWire.DropOnDock((0, 1), 2, (3, 4), 0), LayoutWire.DropOnDock((0, 1), null, (3, 4), null),
+                LayoutWire.LetGo((0, 1), 2, 5, 6.5, 800, 600), LayoutWire.LetGo((0, 1), null, 5, 6.5, 800, 600)));
+        // The panes: what is asked, what is read, and what a press brings forward.
+        Eq("panes: a look asks with the room alone; a hand adds what it does and where",
+            """{"w":1400,"h":874}|{"w":1400,"h":874,"hand":"title","x":3,"y":4.5,"pane":"dock"}|{"w":1400,"h":874,"hand":"divider","x":3,"y":4.5,"at":1}""",
+            string.Join("|", PanesWire.Ask(1400, 874, null, null, null, 0, 0), PanesWire.Ask(1400, 874, "title", "dock", null, 3, 4.5),
+                PanesWire.Ask(1400, 874, "divider", null, 1, 3, 4.5)));
+        const string panesJson = """{"panes":[{"x":0.0,"y":0.0,"w":72.0,"h":874.0,"pane":"toolbar","z":1,"shown":true,"collapsed":false},{"x":72.0,"y":0.0,"w":1088.0,"h":874.0,"pane":"canvas","z":2,"shown":true,"collapsed":false},{"x":1364.0,"y":0.0,"w":36.0,"h":874.0,"pane":"dock","z":3,"shown":false,"collapsed":true}],"maximized":false,"edge_rects":{"left":null,"bottom":null,"canvas":{"x":72.0,"y":0.0,"w":1088.0,"h":874.0}},"dividers":[{"x":69.0,"y":0.0,"w":6.0,"h":874.0,"at":5,"across":true}],"marks":[{"x":-2.0,"y":0.0,"w":4.0,"h":874.0}]}""";
+        var laid = PanesWire.Read(panesJson);
+        Check("panes: the answer is read whole", laid is { Maximized: false, Dock: { Collapsed: true, Shown: false, Z: 3 }, Dividers: [{ Snap: 5, Across: true }], Marks.Count: 1 }
+            && laid.Canvas.At == new PanesWire.Box(72, 0, 1088, 874), laid?.ToString() ?? "(null)");
+        Check("panes: an answer without one of them is refused", PanesWire.Read(panesJson.Replace("\"pane\":\"dock\"", "\"pane\":\"desk\"")) is null && PanesWire.Read("") is null, "read it");
+        Check("panes: a press brings forward what lies behind a pane that shows, and no maximised canvas",
+            laid is not null && laid.IsBehind("toolbar") && !laid.IsBehind("canvas") && !laid.IsBehind("dock")
+            && !(laid with { Maximized = true, Canvas = laid.Canvas with { Z = 0 } }).IsBehind("canvas"), "wrong");
+        Check("panes: a frame of 1 and a title of 20 stand round what is in a pane, and nothing round a maximised canvas",
+            PanesWire.Inside(new(72, 10, 100, 200), false) == new PanesWire.Box(73, 31, 98, 178) && PanesWire.Inside(new(0, 0, 9, 9), true) == new PanesWire.Box(0, 0, 9, 9)
+            && PanesWire.Inside(new(0, 0, 1, 9), false) == new PanesWire.Box(1, 21, 0, 0), "wrong");
         Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",
             """{"op":"clamp_floating_docks","viewport_w":1024.5,"viewport_h":600}""", LayoutWire.ClampFloatingDocks(1024.5, 600));
         Eq("floating: a floating group's pane key never starts with `dock`", "float2g0|float13g4",

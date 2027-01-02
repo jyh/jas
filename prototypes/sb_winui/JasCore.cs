@@ -775,6 +775,14 @@ internal static unsafe class JasCore
     [DllImport(Lib)]
     internal static extern JasBytes jas_layout_edge_rects(IntPtr engine, byte[] cell, nuint len);
 
+    /// <summary>
+    /// The panes in a room, and what a hand does to them (`jas_panes`): the
+    /// request is <see cref="PanesWire.Ask"/>, the answer <see cref="PanesWire.Read"/>.
+    /// Empty before a layout is loaded and for a room without size.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern JasBytes jas_panes(IntPtr engine, byte[] req, nuint len);
+
     // -- the agent session (A6 R2; the shell's side is W1) -------------------
     // Every reply is zero or more newline-terminated JSON-RPC lines, written
     // to the client as they are (McpWire). The render thread makes every call.

@@ -1250,42 +1250,7 @@ pub(crate) fn build_dock_groups(
                     let tgt = drop_target_sig();
                     if let (Some(src), Some(tgt)) = (src, tgt) {
                         (act_drop.borrow_mut())(Box::new(move |st: &mut AppState| {
-                            match (src, tgt) {
-                                (DragPayload::Group(from), DropTarget::GroupSlot { dock_id: to_dock, group_idx: to_idx }) => {
-                                    if from.dock_id == to_dock {
-                                        // The slot is converted to the post-removal index,
-                                        // so the group lands at the bar (row 133).
-                                        st.workspace_layout.move_group_within_dock(to_dock, from.group_idx, group_slot_drop_index(from, to_dock, to_idx));
-                                    } else {
-                                        st.workspace_layout.move_group_to_dock(from, to_dock, to_idx);
-                                    }
-                                }
-                                (DragPayload::Panel(from), DropTarget::GroupSlot { dock_id: to_dock, group_idx: to_idx }) => {
-                                    st.workspace_layout.insert_panel_as_new_group(from, to_dock, to_idx);
-                                }
-                                (DragPayload::Group(from), DropTarget::TabBar { group: to_group, .. }) => {
-                                    st.workspace_layout.move_group_to_dock(from, to_group.dock_id, to_group.group_idx);
-                                }
-                                (DragPayload::Panel(from), DropTarget::TabBar { group: to_group, index: to_idx }) => {
-                                    if from.group == to_group {
-                                        // Same group: reorder. The slot is converted to the
-                                        // post-removal index, so the panel lands at the caret (row 130).
-                                        let to = crate::workspace::layout_apply::reorder_to_for_drop_slot(from.panel_idx, to_idx);
-                                        crate::workspace::layout_apply::layout_apply(
-                                            &mut st.workspace_layout,
-                                            &crate::workspace::layout_apply::op_reorder_panel(to_group, from.panel_idx, to),
-                                        );
-                                    } else {
-                                        crate::workspace::layout_apply::layout_apply(
-                                            &mut st.workspace_layout,
-                                            // The hovered position (row 128): the panel lands where
-                                            // the overlay's caret was drawn.
-                                            &crate::workspace::layout_apply::op_move_panel_to_group_at(from, to_group, to_idx),
-                                        );
-                                    }
-                                }
-                                _ => {}
-                            }
+                            crate::workspace::layout_apply::drop_on_dock(&mut st.workspace_layout, src, tgt);
                         }));
                     }
                     drag_source.set(None);
@@ -1622,18 +1587,6 @@ pub(crate) fn slot_bar(rect_of: impl Fn(usize) -> Option<FeedbackRect>, group_id
 /// `None` past the last tab. An index at an existing tab draws a 3px caret on
 /// that tab's LEFT edge; the index past the end draws it on the last tab's
 /// RIGHT edge; a group with no tabs draws nothing.
-/// The `to` for a whole group dragged from `from` and dropped at dock `slot`
-/// of `to_dock` (a gap between groups, counted with the dragged group still in
-/// place). Within its own dock the move takes an index AFTER the group is
-/// removed, so a slot past it drops by one; into another dock the slot is the
-/// index. WORKSPACE.md "Moving a Panel to Another Group"; row 133.
-pub(crate) fn group_slot_drop_index(from: GroupAddr, to_dock: DockId, slot: usize) -> usize {
-    if from.dock_id == to_dock {
-        crate::workspace::layout_apply::reorder_to_for_drop_slot(from.group_idx, slot)
-    } else {
-        slot
-    }
-}
 
 /// The dock slot for a new group made by a drop on group `group_idx`'s body
 /// at `y` px below the GROUP's top edge, the group being `height` px tall:
@@ -1817,7 +1770,7 @@ mod dock_drop_overlay_tests {
     /// control was right. Twins of Swift's row 133 arms, case for case.
     #[test]
     fn a_group_dropped_at_a_slot_lands_at_the_bar() {
-        use super::group_slot_drop_index;
+        use crate::workspace::layout_apply::group_slot_drop_index;
         use crate::workspace::workspace::{DockId, GroupAddr, WorkspaceLayout};
         let order = |l: &WorkspaceLayout| l.anchored[0].1.groups.iter().map(|g| g.panels.clone()).collect::<Vec<_>>();
         let moved = |from: usize, slot: usize| {

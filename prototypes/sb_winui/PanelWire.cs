@@ -2927,8 +2927,8 @@ internal static class LayoutWire
     /// <summary>
     /// R1-4b S5: the (dock id, group index) a group's pane key addresses, the
     /// pair every layout verb takes. `dock{i}` is the Right dock's group i;
-    /// `edgeL{d}g{i}` and `edgeB{d}g{i}` name dock d's group i. Null for any
-    /// other key: a floating group is not addressed here (FP-4a).
+    /// `edgeL{d}g{i}`, `edgeB{d}g{i}` and `float{d}g{i}` name dock d's group i.
+    /// Null for any other key.
     /// </summary>
     internal static (int DockId, int GroupIdx)? GroupAddress(string key, int rightDockId)
     {
@@ -2938,7 +2938,8 @@ internal static class LayoutWire
         {
             return int.TryParse(key.AsSpan(4), Digits, inv, out var i) ? (rightDockId, i) : null;
         }
-        if (!key.StartsWith("edgeL", StringComparison.Ordinal) && !key.StartsWith("edgeB", StringComparison.Ordinal)) { return null; }
+        if (!key.StartsWith("edgeL", StringComparison.Ordinal) && !key.StartsWith("edgeB", StringComparison.Ordinal)
+            && !key.StartsWith("float", StringComparison.Ordinal)) { return null; }
         var rest = key.AsSpan(5);
         var g = rest.IndexOf('g');
         return g > 0
@@ -2958,7 +2959,13 @@ internal static class LayoutWire
             return Dock(stateJson) is { } right && GroupAddress(key, right.DockId) is { } a && a.GroupIdx < right.Groups.Count
                 ? right.Groups[a.GroupIdx].Collapsed : null;
         }
-        if (GroupAddress(key, -1) is not { } at || AnchoredDocks(stateJson) is not { } docks) { return null; }
+        if (GroupAddress(key, -1) is not { } at) { return null; }
+        if (key.StartsWith("float", StringComparison.Ordinal))
+        {
+            var groups = Floating(stateJson)?.FirstOrDefault(f => f.DockId == at.DockId)?.Groups;
+            return groups is not null && at.GroupIdx < groups.Count ? groups[at.GroupIdx].Collapsed : null;
+        }
+        if (AnchoredDocks(stateJson) is not { } docks) { return null; }
         var edge = key.StartsWith("edgeL", StringComparison.Ordinal) ? "left" : "bottom";
         var dock = docks.FirstOrDefault(x => x.Dock.DockId == at.DockId && x.Edge == edge);
         return dock is not null && at.GroupIdx < dock.Dock.Groups.Count ? dock.Dock.Groups[at.GroupIdx].Collapsed : null;
@@ -3015,6 +3022,12 @@ internal static class LayoutWire
         }
         return widths;
     }
+
+    /// <summary>The same of the floating docks: a frame's width less its border on both sides and the pane's padding.</summary>
+    internal static IReadOnlyList<KeyValuePair<string, long>> FloatPaneWidths(IReadOnlyList<Floated> floating, double pad, double border) =>
+        floating.SelectMany(f => Enumerable.Range(0, f.Groups.Count)
+                .Select(gi => new KeyValuePair<string, long>(FloatKey(f.DockId, gi), (long)Math.Floor(f.Width - 2 * border - 2 * pad))))
+            .Where(w => w.Value >= 1).ToList();
 
     /// <summary>
     /// Rule 6 (WORKSPACE.md "Where each edge dock is drawn"): a Bottom dock lays
@@ -3117,6 +3130,44 @@ internal static class LayoutWire
 
     internal static string DetachPanel(int dockId, int groupIdx, int panelIdx, double x, double y) =>
         Op(new() { ["op"] = "detach_panel", ["dock_id"] = dockId, ["group_idx"] = groupIdx, ["panel_idx"] = panelIdx, ["x"] = x, ["y"] = y });
+
+    /// <summary>A tab of the group becomes its active one (`set_active_panel`).</summary>
+    internal static string SetActive(int dockId, int groupIdx, int panelIdx) =>
+        Op(new() { ["op"] = "set_active_panel", ["dock_id"] = dockId, ["group_idx"] = groupIdx, ["panel_idx"] = panelIdx });
+
+    /// <summary>The × of a tab (`close_panel`).</summary>
+    internal static string ClosePanel(int dockId, int groupIdx, int panelIdx) =>
+        Op(new() { ["op"] = "close_panel", ["dock_id"] = dockId, ["group_idx"] = groupIdx, ["panel_idx"] = panelIdx });
+
+    /// <summary>The × of a pane's title bar.</summary>
+    internal static string HidePane(string kind) => Op(new() { ["op"] = "hide_pane", ["kind"] = kind });
+
+    /// <summary>The chevron of the dock's title bar.</summary>
+    internal static string ToggleDock { get; } = Op(new() { ["op"] = "toggle_dock_collapsed", ["edge"] = "right" });
+
+    /// <summary>A double click on the canvas's title bar, and Restore.</summary>
+    internal static string ToggleMaximized { get; } = Op(new() { ["op"] = "toggle_canvas_maximized" });
+
+    /// <summary>A tab, or the group when <paramref name="panel"/> is null, let go over a dock: at the gap
+    /// <paramref name="tab"/> among the tabs of that group, or at the gap of that number between the groups.</summary>
+    internal static string DropOnDock((int DockId, int GroupIdx) from, int? panel, (int DockId, int GroupIdx) to, int? tab)
+    {
+        var op = new Dictionary<string, object> { ["op"] = "drop_on_dock", ["dock_id"] = from.DockId, ["group_idx"] = from.GroupIdx };
+        if (panel is { } p) { op["panel_idx"] = p; }
+        (op["to_dock_id"], op["to_group_idx"]) = (to.DockId, to.GroupIdx);
+        if (tab is { } t) { op["to_index"] = t; }
+        return Op(op);
+    }
+
+    /// <summary>The same let go elsewhere in the window, <paramref name="w"/> by <paramref name="h"/>: it floats
+    /// there, or goes to the edge of the window that it is near to.</summary>
+    internal static string LetGo((int DockId, int GroupIdx) from, int? panel, double x, double y, double w, double h)
+    {
+        var op = new Dictionary<string, object> { ["op"] = panel is null ? "detach_group" : "detach_panel", ["dock_id"] = from.DockId, ["group_idx"] = from.GroupIdx };
+        if (panel is { } p) { op["panel_idx"] = p; }
+        (op["x"], op["y"], op["viewport_w"], op["viewport_h"]) = (x, y, w, h);
+        return Op(op);
+    }
 
     /// <summary>The distance in DIPs a press must travel before it is a drag, not a click.</summary>
     internal const double TearOutThreshold = 8;
@@ -4035,6 +4086,7 @@ internal static class ProbeWire
             ["DockOpenCmd"] = (false, "the dock's layout, not the document"),
             ["LayoutOpCmd"] = (false, "the dock's layout, not the document"),
             ["EdgeRectsCmd"] = (false, "a geometry read"),
+            ["PanesCmd"] = (false, "the panes, not the document"),
             ["PaneWidthCmd"] = (false, "the dock's layout, not the document"),
             ["DockWidthCmd"] = (false, "the dock's layout, not the document"),
             ["McpAttachCmd"] = (false, "a client attaching"),
