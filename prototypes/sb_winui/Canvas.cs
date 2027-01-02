@@ -2292,7 +2292,8 @@ internal sealed unsafe class Canvas : IDisposable
                 case PanesCmd pane:
                     // Of moves that follow each other only the last one counts.
                     if (pane.Hand == "move" && i + 1 < batch.Count && batch[i + 1] is PanesCmd { Hand: "move" }) { break; }
-                    _roomAsked = (pane.W, pane.H);
+                    // A minimised window has no room, and its panes stay as they were.
+                    if (pane.W > 0 && pane.H > 0) { _roomAsked = (pane.W, pane.H); }
                     LayPanes(pane, always: true);
                     break;
 
