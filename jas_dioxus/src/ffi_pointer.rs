@@ -649,7 +649,7 @@ pub(crate) fn pasteboard_color_of(theme: &serde_json::Value, appearance: Option<
 /// does not see ([`crate::ffi_screen`]): the lines and names about the artboards,
 /// and all but an isolated container faded.
 pub(crate) fn emit_drawing(engine: &JasEngine, p: &mut dyn crate::painter::Painter, marks: bool) {
-    // The artboards, the web canvas's layers 2 and 5 to 8 (`render::render`): each
+    // The artboards, the web canvas's layers 2 and 4 to 8 (`render::render`): each
     // fill under the document, the lines and the names above it so no element
     // covers them (the sitting, finding 11). The pasteboard behind them is the
     // shell's, in screen space, as it is the web canvas's.
@@ -1841,17 +1841,16 @@ mod tests {
         let drawn = || {
             let mut p = RecordingPainter::new();
             emit_frame(engine, &mut p);
-            let all: Vec<&'static str> = p.commands().iter().filter_map(|c| match c {
-                Command::PushGroup { alpha, .. } if *alpha == 0.15 => Some("faded"),
-                Command::PopGroup => Some("end"),
-                Command::FillRect { rect, .. } if (rect.w, rect.h) == (100.0, 80.0) => Some("the rect"),
+            let all: Vec<f64> = p.commands().iter().filter_map(|c| match c {
+                Command::PushGroup { .. } => panic!("each paint is faded by itself, not the drawing as one"),
+                Command::FillRect { rect, paint_alpha, .. } if (rect.w, rect.h) == (100.0, 80.0) => Some(*paint_alpha),
                 _ => None,
-            }).filter(|w| *w != "end").collect();
+            }).collect();
             all
         };
-        assert_eq!(drawn(), ["the rect"]);
+        assert_eq!(drawn(), [1.0]);
         engine.with_model_mut(|m| m.isolation_stack = vec![vec![0]]);
-        assert_eq!(drawn(), ["faded", "the rect", "the rect"]);
+        assert_eq!(drawn(), [0.15, 1.0]);
         unsafe { jas_engine_free(e) };
     }
 
