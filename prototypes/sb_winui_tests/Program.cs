@@ -2621,6 +2621,14 @@ static class Program
             && RowWire.Read(markJson.Replace("\"x\":56", "\"x\":0,\"opens\":[3,1],\"after_ms\":500")) is { Opens: "[3,1]", AfterMs: 500 } && RowWire.Read("") is null, "read it");
         Check("row to show: the panel and the row's path, and nothing for the empty answer",
             RowWire.ReadShow("""{"panel":"layers_panel_content","row":[3,1]}""") == ("layers_panel_content", "[3,1]") && RowWire.ReadShow("") is null, "read it");
+        // A field that the engine hears of at every letter.
+        var typing = new FieldWire.Typed { Last = "abc" };
+        Eq("typing: each new text is sent once, and the engine's own text put in the box is not",
+            "False|True|False|True|True|False", string.Join("|", typing.Sends("abc"), typing.Sends("abcd"), typing.Sends("abcd"), typing.Sends("abc"),
+                typing.Owed, new Func<bool>(() => { typing.Last = "12 pt"; return typing.Sends("12 pt"); })()));
+        Eq("opacity: the core's number, and full for what is none", "0.5|1|0|1|1|1",
+            string.Join("|", new[] { "0.5", "1", "0", null, "x", "7" }.Select(o => PanelWire.ContractNumber(FieldWire.Opacity(o)))));
+        Eq("rows: a control stands in the row that its path begins with", "[3,0]|[3]|[]", string.Join("|", FieldWire.RowOf("[3,0,1]"), FieldWire.RowOf("[3,0]"), FieldWire.RowOf("[3]")));
         Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",
             """{"op":"clamp_floating_docks","viewport_w":1024.5,"viewport_h":600}""", LayoutWire.ClampFloatingDocks(1024.5, 600));
         Eq("floating: a floating group's pane key never starts with `dock`", "float2g0|float13g4",
