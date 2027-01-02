@@ -35,8 +35,7 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) {
             &mut state.workspace_layout,
             &crate::workspace::layout_apply::op_close_panel(addr),
         ),
-        "new_symbol" | "place_instance" | "redefine_symbol" | "duplicate_symbol" | "detach_instances"
-        | "delete_symbol_action" => {
+        "new_symbol" | "place_instance" | "redefine_symbol" | "duplicate_symbol" | "detach_instances" | "delete_symbol_action" => {
             let params = serde_json::Map::new();
             crate::interpreter::renderer::dispatch_action(cmd, &params, state);
         }

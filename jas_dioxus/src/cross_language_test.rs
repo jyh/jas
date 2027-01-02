@@ -11279,6 +11279,8 @@ pub(crate) mod tests {
             ("make_instance", "same"),
             ("new_symbol", "same"),
             ("place_instance", "same"),
+            ("redefine_symbol", "same: the group becomes the master"),
+            ("detach_instances", "a group that holds an instance is no instance (PANELS.md)"),
         ];
 
         /// Wrap the element at `path` in a single-child group, marked so it can

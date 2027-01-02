@@ -151,7 +151,6 @@ content:
         as: sym
       do:
         # A click anywhere in the row panel-selects this master.
-        id: "sym_row_{{sym.id}}"
         type: container
         summary: "{{sym.name}}"
         layout: row

@@ -24454,7 +24454,6 @@
               "as": "sym"
             },
             "do": {
-              "id": "sym_row_{{sym.id}}",
               "type": "container",
               "summary": "{{sym.name}}",
               "layout": "row",
