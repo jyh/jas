@@ -146,6 +146,7 @@ mod tests {
     #[test]
     fn a_sheet_is_white_paper_the_board_the_artwork_and_the_marks() {
         use crate::geometry::print_pages::{as_printed, pages, sheets};
+        let _counters = crate::ffi_instr::test_lock::lock();
         let e = printing();
         let engine = unsafe { e.as_ref() }.unwrap();
         let mut doc = engine.with_model(|m| m.document().clone());

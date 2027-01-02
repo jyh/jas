@@ -2629,6 +2629,14 @@ static class Program
         Eq("name field: what is run when it is left, with a text and with Escape",
             """{"action":"confirm_artboard_rename","params":{"artboard_id":"ab01","new_name":"New"}}|{"action":"cancel_artboard_rename","params":{"artboard_id":"ab01"}}""",
             NameFieldWire.Left("ab01", "New") + "|" + NameFieldWire.Left("ab01", null));
+        string PageSheet(string shown, string count)
+        {
+            var told = new Dictionary<string, string> { ["page.shown"] = shown, ["page.count"] = count, ["page.w"] = "200", ["page.h"] = "258.82" };
+            return PageWire.Read(k => told.GetValueOrDefault(k)) is { } s ? $"{s.Words} {s.W}x{s.H} {s.Go(-1) ?? "-"} {s.Go(1) ?? "-"}" : "(none)";
+        }
+        Eq("page picture: which sheet it is, its size, and where the two buttons go",
+            "1 of 3 200x258.82 - 2|2 of 3 200x258.82 1 3|3 of 3 200x258.82 2 -|1 of 1 200x258.82 - -|(none)",
+            string.Join("|", PageSheet("1", "3"), PageSheet("2", "3"), PageSheet("3", "3"), PageSheet("1", "1"), PageSheet("", "3")));
         Check("row to show: the panel and the row's path, and nothing for the empty answer",
             RowWire.ReadShow("""{"panel":"layers_panel_content","row":[3,1]}""") == ("layers_panel_content", "[3,1]") && RowWire.ReadShow("") is null, "read it");
         Eq("clamp: the window's resize sends the engine's clamp with the canvas cell's size",
