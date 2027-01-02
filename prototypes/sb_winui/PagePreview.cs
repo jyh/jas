@@ -16,7 +16,7 @@ internal sealed partial class PagePreview : Grid
     /// <summary>The height of the buttons' row, which the engine's layout leaves under the picture's place, and the gap above it.</summary>
     private const double Foot = 20, Gap = 8;
     private readonly Border _paper;
-    private readonly Image _image = new() { Stretch = Stretch.Fill };
+    private readonly Image _image = new Image { Stretch = Stretch.Fill };
     private readonly TextBlock _words;
     private readonly Button _back, _on;
     private readonly string _name;

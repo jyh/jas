@@ -20,7 +20,7 @@ public sealed partial class MainWindow
         _nameField = field;
         if (_nameBox is null)
         {
-            var box = _nameBox = new TextBox
+            var box = new TextBox
             {
                 Text = field.Name,
                 // As the web's: black on white, whatever the appearance.
@@ -31,6 +31,7 @@ public sealed partial class MainWindow
                 Padding = new Thickness(2, 0, 2, 0),
                 BorderThickness = new Thickness(1),
             };
+            _nameBox = box;
             AutomationProperties.SetAutomationId(box, "artboard_name_field");
             AutomationProperties.SetName(box, "Artboard name");
             box.KeyDown += (_, e) =>
