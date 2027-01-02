@@ -73,6 +73,8 @@ impl JasEngine {
         // While Space lends the Hand, another tool's key does nothing.
         if repeat || self.loans.borrow().space.is_some() { return JasStatus::Ok; }
         self.give_back_zoom();
+        // Without this the first key of a new engine lent Zoom for nothing.
+        let _ = ffi_pointer::hold_a_tool(self);
         let Some(built) = ffi_pointer::build(index) else { return JasStatus::MissingTarget };
         let prior = ffi_pointer::change_tool(self, (index, built), true);
         if Some(index) == ffi_pointer::selectable_index("zoom")
@@ -132,11 +134,14 @@ impl JasEngine {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jas_key_held(e: *mut JasEngine, key: *const u8, len: usize, down: u8, mods: u32) -> JasStatus {
     let Some(engine) = (unsafe { e.as_ref() }) else { return JasStatus::NullHandle };
-    let Ok(key) = (unsafe { crate::ffi::utf8(key, len) }) else { return JasStatus::BadParamType };
+    let Ok(key) = (unsafe { crate::ffi::utf8(key, len) }) else { return JasStatus::BadUtf8 };
     let down = down != 0;
     if down && engine.a_dialog_is_open() { return JasStatus::Ok; }
     match (key, down) {
-        ("", _) => engine.give_back_lent_tools(),
+        ("", _) => {
+            for key in ["Shift", "Alt", "Control"] { engine.modifier(key, false, 0); }
+            engine.give_back_lent_tools();
+        }
         ("Space", true) => engine.lend_hand(),
         ("Space", false) => { engine.give_back_hand(); }
         // The character took the tool already.
@@ -242,6 +247,18 @@ mod tests {
         assert_eq!(e.tool(), "hand");
     }
 
+    /// Also as the first thing a hand does, before the engine holds a tool.
+    #[test]
+    fn z_lends_the_zoom_tool_at_the_very_start() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        e.press_key("z");
+        e.pointer(KIND_PRESS, 200.0, 200.0, 0);
+        e.pointer(KIND_RELEASE, 200.0, 200.0, 0);
+        e.held("Z", false, 0);
+        assert_eq!(e.tool(), "selection");
+    }
+
     #[test]
     fn z_lends_the_zoom_tool_when_the_pointer_is_pressed_and_else_takes_it() {
         let _counters = crate::ffi_instr::test_lock::lock();
@@ -291,6 +308,21 @@ mod tests {
         assert!((w - h).abs() < 1e-9, "{w} x {h}");
         let (w, h) = drawn(true);
         assert!(w > h + 10.0, "{w} x {h}");
+    }
+
+    /// The window loses the keyboard in a drag: no Shift goes up that anybody
+    /// hears, and the tool must not go on as if it were down.
+    #[test]
+    fn a_modifier_ends_with_the_keyboard() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = E::new();
+        e.press_key("m");
+        e.pointer(KIND_PRESS, 100.0, 100.0, 0);
+        e.pointer(KIND_MOVE, 200.0, 140.0, MOD_DRAGGING);
+        e.held("Shift", true, MOD_SHIFT);
+        e.held("", false, 0);
+        let seen = e.engine().tool_slot().as_ref().unwrap().1.move_to_repeat(true, false);
+        assert_eq!(seen, Some((200.0, 140.0, true)), "the tool has seen the move without Shift");
     }
 
     #[test]
