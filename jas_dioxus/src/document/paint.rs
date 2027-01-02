@@ -148,6 +148,22 @@ pub fn emit_document_with_index(
     }
 }
 
+/// The document with the container at `alone` isolated in the Layers panel
+/// (CANVAS.md, "Views of a part"): the whole drawing at 0.15 of its opacity, and
+/// that container once more in full, under its own transform only. The page's
+/// switches do not count.
+pub fn emit_document_around(p: &mut dyn Painter, doc: &Document, index: crate::document::id_index::IdIndex, alone: &[usize]) {
+    let _paint_context = install_paint_context(index);
+    p.push_group(0.15, crate::painter::BlendMode::Normal);
+    for layer in &doc.layers {
+        emit_element(p, layer, 1.0);
+    }
+    p.pop_group();
+    if let Some(elem) = doc.get_element(&alone.to_vec()) {
+        emit_element(p, elem, 1.0);
+    }
+}
+
 /// `test_fixtures/paint/blend.json`, `faded.json`, `radials.json` and `spreads.json`, shared by the arms that read pixels: the
 /// browser's (`canvas::render`) and Windows's (`ffi_paint`). Swift's reader is
 /// `Tests/Canvas/BlendTests.swift`.

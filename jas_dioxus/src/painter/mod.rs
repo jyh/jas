@@ -212,6 +212,7 @@ pub mod corpus;
 // compile off the web.
 pub mod overlay_ctx;
 pub mod selection_overlay;
+pub mod artboard_marks;
 pub mod element_render;
 // Test-gated with the driver it feeds. #56 landed it ungated and it has never
 // had a non-test consumer, which cost 12 dead-code warnings on every build; now
