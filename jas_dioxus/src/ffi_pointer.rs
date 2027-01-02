@@ -416,7 +416,7 @@ unsafe fn jas_pointer_event_inner(
     tell(tool.as_ref(), &news);
 
     // How things catch now (specification/SNAPPING.md): Ctrl lets go.
-    let painted = engine.store.borrow().get("align_use_preview_bounds").as_bool().unwrap_or(false);
+    let painted = engine.with_store_mut(|s| s.get("align_use_preview_bounds").clone()).as_bool().unwrap_or(false);
     engine.with_model_mut(|m| m.snapping = crate::document::snap::Snapping::now(mods & MOD_CMD != 0, painted));
     engine.with_model_mut(|m| match kind {
         KIND_PRESS => tool.on_press(m, dx, dy, shift, alt),
@@ -826,6 +826,32 @@ mod tests {
                 None,
             );
         });
+    }
+
+    /// Smart Snapping through the C ABI: a drag catches, not while Ctrl is held,
+    /// and not when the View menu has turned it off.
+    #[test]
+    fn a_drag_catches_unless_ctrl_is_held_or_it_is_off() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        // B is moved down, and across until its left edge is 5 beside A's at 20.
+        let left = |mods, off: bool| {
+            let e = jas_engine_new();
+            seed_two(e);
+            if off { act(e, "toggle_smart_snapping"); }
+            for (kind, x, y, more) in [(KIND_PRESS, 270.0, 70.0, 0), (KIND_MOVE, 75.0, 270.0, MOD_DRAGGING), (KIND_RELEASE, 75.0, 270.0, 0)] {
+                assert_eq!(unsafe { jas_pointer_event(e, kind, x, y, mods | more) }, JasStatus::Ok);
+            }
+            if off { act(e, "toggle_smart_snapping"); }
+            let x = unsafe { &*e }.with_document(|d| match d.get_element(&vec![0, 1]) {
+                Some(Element::Rect(r)) => r.x,
+                other => panic!("{other:?}"),
+            });
+            unsafe { jas_engine_free(e) };
+            x
+        };
+        assert_eq!(left(0, false), 20.0);
+        assert_eq!(left(MOD_CMD, false), 25.0);
+        assert_eq!(left(0, true), 25.0);
     }
 
     /// Dispatch one action JSON `{"action": action}` through the C ABI and free

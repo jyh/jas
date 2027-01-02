@@ -24,7 +24,7 @@ use crate::ffi::{
     jas_last_error_json, jas_panel_behavior, jas_panel_menu, jas_panel_row_menu, JasBytes, JasEngine, JasStatus,
 };
 use crate::ffi_pointer::{
-    jas_pointer_event, jas_set_tool, KIND_DOUBLE_CLICK, KIND_MOVE, KIND_PRESS, KIND_RELEASE, MOD_ALT, MOD_DRAGGING,
+    jas_pointer_event, jas_set_tool, KIND_DOUBLE_CLICK, KIND_MOVE, KIND_PRESS, KIND_RELEASE, MOD_ALT, MOD_CMD, MOD_DRAGGING,
     MOD_SHIFT, TOOL_IDS,
 };
 use serde_json::Value;
@@ -102,7 +102,9 @@ fn replay_then<T>(script: &Value, read_back: impl Fn(*mut JasEngine) -> Result<T
                     "double_click" => KIND_DOUBLE_CLICK,
                     _ => return Err(format!("script {item}: step {i} has an unknown kind '{kind}'")),
                 };
-                let mods = if flag(st, "shift") { MOD_SHIFT } else { 0 }
+                // A script holds the places of the hand alone: the key is held
+                // that lets go of Smart Snapping (specification/SNAPPING.md).
+                let mods = MOD_CMD | if flag(st, "shift") { MOD_SHIFT } else { 0 }
                     | if flag(st, "alt") { MOD_ALT } else { 0 }
                     | if flag(st, "dragging") { MOD_DRAGGING } else { 0 };
                 if flag(st, "ctrl") || flag(st, "meta") {
@@ -971,7 +973,9 @@ fn replay_forms(script: &Value) -> Result<Vec<Value>, String> {
                     refuse(&mut out, "the pointer takes no ctrl or meta".to_string());
                     break;
                 }
-                let mods = if flag(st, "shift") { MOD_SHIFT } else { 0 }
+                // A script holds the places of the hand alone: the key is held
+                // that lets go of Smart Snapping (specification/SNAPPING.md).
+                let mods = MOD_CMD | if flag(st, "shift") { MOD_SHIFT } else { 0 }
                     | if flag(st, "alt") { MOD_ALT } else { 0 }
                     | if flag(st, "dragging") { MOD_DRAGGING } else { 0 };
                 let (Some(x), Some(y)) = (st["x"].as_f64(), st["y"].as_f64()) else {

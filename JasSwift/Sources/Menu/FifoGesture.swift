@@ -133,7 +133,9 @@ public enum FifoGesture {
             let vp = NSPoint(x: s.x * model.zoomLevel + model.viewOffsetX,
                              y: s.y * model.zoomLevel + model.viewOffsetY)
             let wp = view.convert(vp, to: nil)
-            var mods = NSEvent.ModifierFlags()
+            // A script holds the places of the hand alone: the key is held that
+            // lets go of Smart Snapping (specification/SNAPPING.md).
+            var mods: NSEvent.ModifierFlags = .command
             if s.shift { mods.insert(.shift) }
             if s.alt { mods.insert(.option) }
             let type: NSEvent.EventType
