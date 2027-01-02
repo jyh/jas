@@ -1,0 +1,16 @@
+{
+  "item": "align.one_to_the_middle_of_the_artboard",
+  "spec": "workspace/panels/align.yaml",
+  "setup_svg": "three_rects.svg",
+  "tool": "selection",
+  "app_state": {},
+  "steps": [
+    {"kind": "press", "x": 90, "y": 70},
+    {"kind": "release", "x": 90, "y": 70},
+    {"panel": "align_panel_content", "widget": "align_to_artboard_button", "event": "click"},
+    {"panel": "align_panel_content", "widget": "align_horizontal_center_button", "event": "click"},
+    {"panel": "align_panel_content", "widget": "align_vertical_center_button", "event": "click"},
+    {"read": "document"}
+  ],
+  "expected_json": "align.one_to_the_middle_of_the_artboard.expected.json"
+}
