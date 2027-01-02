@@ -4663,7 +4663,7 @@ $SbRebootKeys = [ordered]@{
 function ConvertTo-SbParenSafe([string]$Text) { return $Text.Replace('(', '[').Replace(')', ']') }
 
 # 'READY', or 'NOT RUN(box: <reason>; ...)' naming every reason in a fixed
-# order: no user, locked, a UAC prompt, reboot pending, the window read's
+# order: no user, locked, the screen saver, a UAC prompt, reboot pending, the window read's
 # findings, then the quiet gate. -MinIdleSeconds is the nightly's: the run drives the console's
 # real mouse, so input within that many seconds means someone is at the box.
 # 0 (an on-demand run, started by someone who knows) never asks.
@@ -4672,6 +4672,7 @@ function ConvertTo-SbParenSafe([string]$Text) { return $Text.Replace('(', '[').R
 # never the box's NOT RUN. The start's read passes nothing and stays strict.
 # -IgnoreExplorerPopup is Test-SbBoxNudge's question alone ("would the box be
 # READY without it?"); no verdict a run acts on passes it.
+. (Join-Path $PSScriptRoot 'screen_saver.ps1')
 function Get-SbBoxReadiness {
     param($Snapshot, [int]$MinIdleSeconds = 0, [string[]]$IgnoreProcess = @(), [switch]$IgnoreExplorerPopup)
     $why = New-Object System.Collections.Generic.List[string]
@@ -4682,6 +4683,10 @@ function Get-SbBoxReadiness {
     # By session (jas's LOW 1 on #825): a LogonUI in another session, an RDP
     # login screen, is not the console's lock.
     if (@($Snapshot.LogonUISessions) -contains $console) { $why.Add('locked: LogonUI is running') }
+    # A screen saver that asks for a password is a lock too. One that does not is
+    # no reason: the hand ends it before it presses (screen_saver.ps1).
+    $saver = Get-SbSaverReason $Snapshot.WindowRows
+    if ($saver) { $why.Add($saver) }
     # A UAC prompt is drawn on the secure desktop, which the session-1 window
     # read cannot see (jas's LOW 2), but consent.exe runs in the session it
     # prompts, so it is read there.

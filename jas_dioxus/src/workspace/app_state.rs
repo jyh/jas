@@ -4243,6 +4243,57 @@ mod character_panel_apply_tests {
         assert_eq!(st.shown_character_values()["style_name"], "Bold");
     }
 
+    /// TYPING.md, *A new text*: in the font, style and size that the panel shows; where
+    /// the selected texts differ, in the panel's own, each of the three by itself.
+    #[test]
+    fn a_new_text_has_the_font_that_the_panel_shows() {
+        use crate::document::document::ElementSelection;
+        use crate::geometry::element::{PathCommand, PathElem};
+        use crate::tools::tool::ToolKind;
+        let font = |e: &Element| match e {
+            Element::Text(t) => (t.font_family.clone(), t.font_size, t.font_weight.clone(), t.font_style.clone()),
+            Element::TextPath(t) => (t.font_family.clone(), t.font_size, t.font_weight.clone(), t.font_style.clone()),
+            other => panic!("no text: {other:?}"),
+        };
+        let was = |family: &str, size| { let mut t = text12(); (t.font_family, t.font_size) = (family.into(), size); Element::Text(t) };
+        let line = || vec![PathCommand::MoveTo { x: 300.0, y: 300.0 }, PathCommand::LineTo { x: 400.0, y: 300.0 }];
+        for (selected, kind, want) in [
+            (0, ToolKind::Type, ("Georgia", 30.0, "bold", "italic")),
+            (1, ToolKind::Type, ("Courier", 48.0, "normal", "normal")),
+            (2, ToolKind::Type, ("Georgia", 48.0, "normal", "normal")),
+            (3, ToolKind::Type, ("Georgia", 30.0, "bold", "italic")),
+            (1, ToolKind::TypeOnPath, ("Courier", 48.0, "normal", "normal")),
+            (0, ToolKind::TypeOnPath, ("Georgia", 30.0, "bold", "italic")),
+        ] {
+            let mut st = state_with_element(was("Courier", 48.0), false);
+            (st.character_panel.font_family, st.character_panel.font_size) = ("Georgia".into(), 30.0);
+            st.character_panel.style_name = "Bold Italic".into();
+            st.active_tool = kind;
+            let model = &mut st.tabs[0].model;
+            (model.zoom_level, model.view_offset_x, model.view_offset_y) = (1.0, 0.0, 0.0);
+            let mut doc = model.document().clone();
+            let all = doc.layers[0].children_mut().unwrap();
+            all.push(std::rc::Rc::new(was("Arial", 48.0)));
+            let mut third = text12();
+            third.font_weight = "bold".into();
+            all.push(std::rc::Rc::new(Element::Text(third)));
+            all.push(std::rc::Rc::new(Element::Path(PathElem { d: line(), ..Default::default() })));
+            doc.selection = (0..selected).map(|i| ElementSelection::all(vec![0, i])).collect();
+            model.set_document_for_test(doc);
+            for press in [true, false] {
+                let told = crate::workspace::dock_panel::build_tool_state_map(&st);
+                let tab = &mut st.tabs[0];
+                let tool = tab.tools.get_mut(&kind).unwrap();
+                tool.sync_global_state(&told);
+                if press { tool.on_press(&mut tab.model, 350.0, 300.0, false, false); }
+                else { tool.on_release(&mut tab.model, 350.0, 300.0, false, false); }
+            }
+            let doc = st.tabs[0].model.document();
+            let (a, b, c, d) = { let f = font(doc.get_element(&doc.selection[0].path).unwrap()); (f.0, f.1, f.2, f.3) };
+            assert_eq!((a.as_str(), b, c.as_str(), d.as_str()), want, "{selected} selected, {kind:?}");
+        }
+    }
+
     #[test]
     fn auto_leading_falls_back_to_the_panel_when_no_text_is_selected() {
         let st = state_with_element(Element::Text(text12()), false);

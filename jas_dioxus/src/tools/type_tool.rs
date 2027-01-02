@@ -18,6 +18,7 @@
 //!    only collapse to a *single* document-undo step (a snapshot taken
 //!    on first edit).
 
+use crate::interpreter::character_host::{NewTextLook, NEW_TEXT};
 use crate::painter::overlay_ctx::OverlayCtx;
 
 use crate::document::controller::Controller;
@@ -51,6 +52,8 @@ pub struct TypeTool {
     hover_text: bool,
     /// The press was refused: the active layer takes no new drawing.
     refused: bool,
+    /// What a new text is written in, as the app last told it.
+    look: std::cell::RefCell<NewTextLook>,
 }
 
 impl TypeTool {
@@ -60,6 +63,7 @@ impl TypeTool {
             session: SessionSlot::default(),
             hover_text: false,
             refused: false,
+            look: Default::default(),
         }
     }
 
@@ -178,7 +182,10 @@ impl TypeTool {
         width: f64,
         height: f64,
     ) {
-        let elem = empty_text_elem(x, y, width, height);
+        let mut elem = empty_text_elem(x, y, width, height);
+        let look = self.look.borrow().clone();
+        (elem.font_family, elem.font_size) = (look.font_family, look.font_size);
+        (elem.font_weight, elem.font_style) = (look.font_weight, look.font_style);
         let mut doc = model.document().clone();
         let layer_idx = doc.selected_layer;
         let elem = doc.drawn_into_layer(Element::Text(elem), layer_idx);
@@ -345,6 +352,10 @@ fn relative_luminance(r: f64, g: f64, b: f64) -> f64 {
 }
 
 impl CanvasTool for TypeTool {
+    fn sync_global_state(&self, state: &serde_json::Map<String, serde_json::Value>) {
+        if let Some(fields) = state.get(NEW_TEXT) { *self.look.borrow_mut() = NewTextLook::told(fields); }
+    }
+
     fn take_opened_dialog(&mut self) -> crate::tools::tool::OpenedDialog {
         std::mem::take(&mut self.refused).then(crate::tools::tool::drawing_refused_notice).flatten()
     }
@@ -945,10 +956,10 @@ mod tests {
             }
         };
         let moved_and_enlarged = Transform { a: 2.0, d: 2.0, e: 75.0, ..Transform::IDENTITY };
-        assert_eq!(drag(moved_and_enlarged), ((10.0, 20.0, 20.0, 20.0), 16.0, None));
+        assert_eq!(drag(moved_and_enlarged), ((10.0, 20.0, 20.0, 20.0), 12.0, None));
         let turned = Transform { a: 0.0, b: 2.0, c: -2.0, d: 0.0, e: 0.0, f: 0.0 };
         let (at, size, back) = drag(turned);
-        assert_eq!((at, size), ((47.5, 20.0, 20.0, 20.0), 16.0), "in the layer's scale");
+        assert_eq!((at, size), ((47.5, 20.0, 20.0, 20.0), 12.0), "in the layer's scale");
         assert_eq!(turned.multiply(&back.unwrap()).apply_point(47.5, 20.0), (95.0, 40.0), "seen where it was drawn");
     }
 

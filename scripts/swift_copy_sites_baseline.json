@@ -97,37 +97,6 @@
         "ry",
         "strokeGradient"
       ]
-    },
-    "JasSwift/Sources/Tools/TypeOnPathTool.swift::TextPath": {
-      "sites": 1,
-      "missing": [
-        "aaMode",
-        "baselineShift",
-        "blendMode",
-        "fontFamily",
-        "fontStyle",
-        "fontVariant",
-        "fontWeight",
-        "horizontalScale",
-        "id",
-        "kerning",
-        "letterSpacing",
-        "lineHeight",
-        "locked",
-        "mask",
-        "name",
-        "opacity",
-        "rotate",
-        "stroke",
-        "textAnchor",
-        "textDecoration",
-        "textTransform",
-        "transform",
-        "tspans",
-        "verticalScale",
-        "visibility",
-        "xmlLang"
-      ]
     }
   }
 }

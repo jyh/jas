@@ -302,7 +302,9 @@ pub fn apply_align_operation(model: &mut Model, op: &str, input: &AlignInput) ->
         .collect();
     let elements: Vec<(ElementPath, &Element)> =
         boxes.iter().map(|(p, e)| (p.clone(), e)).collect();
-    if elements.len() < 2 {
+    // The artboard is a reference for one alone too; Distribute asks for its
+    // three itself.
+    if elements.len() < if input.align_to == AlignTo::Artboard { 1 } else { 2 } {
         return AlignOutcome::Unchanged;
     }
     let bounds_fn: aa::BoundsFn = &aa::geometric_bounds;
@@ -520,23 +522,25 @@ mod tests {
         assert!(!m.can_undo(), "an unchanged click leaves no undo step");
     }
 
-    /// `fewer_than_two_selected_is_unchanged` runs in Selection mode, where one
-    /// element's reference is its own box, so it already sits at its own edge
-    /// and nothing moves with or without the guard. In Artboard mode the lone
-    /// element would move to the artboard's edge.
+    /// One shape is put at the artboard's edge or in its middle; there is
+    /// nothing to distribute it among.
     #[test]
-    fn one_selected_element_in_artboard_mode_does_not_move() {
+    fn one_selected_element_aligns_to_the_artboard_and_is_not_distributed() {
         let mut m = model_with(
             vec![rect(10.0, 0.0, 10.0, 10.0), rect(30.0, 0.0, 10.0, 10.0)],
             &[1],
             vec![artboard("aaa", 0.0, 0.0, 100.0, 100.0)],
         );
         assert_eq!(
-            apply_align_operation(&mut m, "align_left", &input(AlignTo::Artboard)),
+            apply_align_operation(&mut m, "distribute_left", &input(AlignTo::Artboard)),
             AlignOutcome::Unchanged
         );
-        assert_eq!(xs(&m), vec![10.0, 30.0]);
         assert!(!m.can_undo(), "an unchanged click leaves no undo step");
+        assert_eq!(
+            apply_align_operation(&mut m, "align_horizontal_center", &input(AlignTo::Artboard)),
+            AlignOutcome::Moved(1)
+        );
+        assert_eq!(xs(&m), vec![10.0, 45.0]);
     }
 
     #[test]

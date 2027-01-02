@@ -17,6 +17,7 @@ pub mod op_apply;
 // then emit every layer through the Painter seam. Declared here so both the
 // library and the app binary see it (`main.rs` re-declares only the TOP-LEVEL
 // module tree, and `document` is already in it).
+pub mod page_paint;
 pub mod paint;
 pub mod op_log;
 pub mod print_preferences;

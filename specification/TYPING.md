@@ -50,12 +50,12 @@ The place pressed is `x`, `y`: the **top** left corner of the text, not its base
 
 | the new text has | |
 |---|---|
-| font | `sans-serif`, 16, `normal`, `normal` |
+| font, style, size | those that the Character panel shows; of the style the weight and the slant |
 | paint | black fill of opacity 1, no stroke |
 | content | one empty piece, id 0 |
 | name, id | none |
 
-Neither the paint for new elements nor what the Character panel shows is used.
+**The Character panel says the font.** With a text selected it shows that text's, so the next text is like the one before. Where the selected texts differ, or none is selected, the panel's own value counts: what was last chosen in it, and at first `sans-serif`, Regular, 12. Nothing else of the panel is taken: no leading, which is automatic, no tracking, no capitals, no lines. The paint for new elements is not used either.
 
 - It is put on top of the active layer, also while a mask is being edited: the mask gets nothing.
 - **It appears where it was drawn**, under the pointer, also in a layer that has a transform of its own (TOOLS_DRAWING.md, *What all making tools share*).

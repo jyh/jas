@@ -775,6 +775,23 @@ pub(crate) fn paint_one_pixel(engine: &crate::ffi::JasEngine, x: f64, y: f64) ->
     Some([plain(px[2]), plain(px[1]), plain(px[0]), a])
 }
 
+/// A picture of `doc`, `w` by `h` pixels, on white, as BGRA rows from the top; none
+/// where the drawing cannot be painted whole ([`first_unpaintable`]).
+pub(crate) fn paint_picture(doc: &Document, w: u32, h: u32, draw: impl FnOnce(&mut dyn crate::painter::Painter)) -> Option<Vec<u8>> {
+    let target = crate::painter::direct2d::device::HeadlessTarget::new(w, h).ok()?;
+    let rt = target.target();
+    let caps = Caps::of(&Direct2DPainter::new(rt));
+    if first_unpaintable(doc, crate::document::id_index::rebuild_id_index(doc), caps).is_some() { return None; }
+    unsafe {
+        rt.BeginDraw();
+        rt.Clear(Some(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }));
+        let mut painter = Direct2DPainter::new(rt);
+        draw(&mut painter);
+        rt.EndDraw(None, None).ok()?;
+    }
+    target.read_bgra().ok()
+}
+
 // ---------------------------------------------------------------------------
 // THE EMBEDDED CORPUS, HANDED ACROSS THE BOUNDARY (node 4)
 // ---------------------------------------------------------------------------

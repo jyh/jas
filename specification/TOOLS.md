@@ -235,7 +235,7 @@ SELECTION.md says what a click, a marquee and a lasso take. The YAML says the re
 
 ### Selection
 
-- A press on an element selects at once, on the press. On one that is selected already the selection stays, so all of it can be dragged; **a mere click, without Shift and Alt, then leaves that one alone selected**, at the release. A move that ends where the button went down is no move yet. Shift+press toggles; if that takes the element out, a drag moves what is still selected.
+- A press on an element selects at once, on the press. On one that is selected already the selection stays, so all of it can be dragged; **a mere click, without Shift and Alt, then leaves that one alone selected**, at the release. A move that ends where the button went down is no move yet. Shift+press adds one that is not selected. **On one that is, a mere Shift+click takes it out**, at the release; a drag with Shift moves it with the others, and with Shift and Alt copies them.
 - **Shift in the drag** holds the way to steps of 45° (*Shift and Alt in a drag*), counted from the press, also when Shift goes down midway: the elements then jump to the held way, and back to the pointer when it is let go. A copy is held in the same way.
 - Alt at the press makes copies at the first move. Alt pressed later turns the drag into one of copies, with the originals back in their place, for as long as the moves come with Alt; if the last one did, the copies stay.
 - **Alt seen for the first time at the release** does the same: the originals go back to their place, and the copies lie at the pointer. So a rect dragged by 30 stays at 0 with a copy at 30, and a click with Alt pressed before the release makes a copy on the spot. An Alt+click, held from the press on, makes none.

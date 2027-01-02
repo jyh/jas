@@ -6,7 +6,7 @@ This page gives the fourteen operations of the Align panel: which box each eleme
 
 Every selected element takes part as a whole, also one selected only by some points. Visibility is not looked at. A locked element is not moved (not so yet: EDITING.md, *Locked elements*). An entry that leads nowhere is left out.
 
-The six Align operations need two such elements, the eight Distribute operations three. With fewer nothing happens, also when the reference is an artboard.
+The six Align operations need two such elements, or one when the reference is an artboard: so a single shape is put in the middle of the page. The eight Distribute operations need three, whatever the reference. With fewer nothing happens.
 
 **The box of an element** is its evaluated box (DOCUMENT.md): the four corners of its geometric box, without the stroke, are taken through its own transform and all above it at once, and boxed. For a group, the geometric box is the smallest one around its children's boxes, each taken through the child's transform and boxed there. With **Use Preview Bounds** (`use_preview_bounds`) it is the painted box taken through the same transforms, so with the stroke. Live elements are measured by what they show; compound, generated and recorded ones without a stroke in either case. An element that shows nothing, such as an empty group, counts as a point where its transforms put the origin.
 

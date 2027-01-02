@@ -335,7 +335,7 @@ A side of 0 cannot be stretched, so H on a level line does nothing. A typed 0 fl
 
 The operations, their boxes and the key object are in ALIGN.md. For the panel:
 
-- The six align buttons need two selected elements, the distribute and spacing buttons three. That holds also when aligning to an artboard, where one would do: with one element all are disabled. With `key_object` chosen all are disabled until there is a key.
+- The six align buttons need two selected elements, or one when aligning to an artboard; the distribute and spacing buttons need three. With `key_object` chosen all are disabled until there is a key.
 - **Align To** is one of three buttons; the choice stays when the selection changes. Choosing another forgets the key.
 - The gap can be typed only with a key, 0 to 1296 pt in the field. Without a key it does not matter.
 - Every operation is one undo step; one that moves nothing makes none. Use Preview Bounds, Align To and Reset Panel make none.

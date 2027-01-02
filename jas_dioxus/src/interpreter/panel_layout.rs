@@ -658,6 +658,8 @@ fn leaf_h(n: &Value, w: i64, ctx: &Value) -> i64 {
             Some(r) => (w as f64 / r).round() as i64,
             None => kind_height(node_type(n)),
         });
+    // The declared height is the picture's place; its two buttons stand under it.
+    let h = if node_type(n) == "page_preview" { h + 28 } else { h };
     match resolve_dim(&dim(st.get("min_height"), ctx), 0) {
         Some(floor) => h.max(floor),
         None => h,

@@ -440,7 +440,14 @@ unsafe fn jas_pointer_event_inner(
 
     // The tool runs on its own store, so tell it the Artboards panel's facts
     // (selection, anchor), the paint and its options before every event.
-    let news = engine.tool_news();
+    let mut news = engine.tool_news();
+    // A new text is made at a press or a release, in what the Character panel shows.
+    if matches!(kind, KIND_PRESS | KIND_RELEASE) {
+        use crate::interpreter::character_host::{live_values, CharacterPanelState, NewTextLook, NEW_TEXT};
+        let own = engine.with_store_mut(|s| CharacterPanelState::from_store(s));
+        let shown = engine.with_model(|m| live_values(m.document()));
+        news.1.insert(NEW_TEXT.into(), NewTextLook::fields(&own, &shown));
+    }
     let mut slot = engine.tool_slot();
     if slot.is_none() {
         // Default to the first tool rather than refusing: a shell that never
@@ -1035,10 +1042,11 @@ mod tests {
     /// Row 466: a pointer crossing that deselects the key returns with the key
     /// cleared, before any later event: the shell reads the store between
     /// events (the panel's key), and the Mac clears it at the change itself.
-    /// The next crossing's start would clear it too, so only a read between
-    /// the shift press and its release sees the end-of-crossing harvest.
+    /// The next crossing's start would clear it too, so only a read right after
+    /// the release sees the end-of-crossing harvest. A Shift+click takes its
+    /// element out at the release (TOOLS.md, Selection).
     #[test]
-    fn a_shift_press_that_deselects_the_key_returns_with_it_cleared() {
+    fn a_shift_click_that_deselects_the_key_returns_with_it_cleared() {
         let _counters = crate::ffi_instr::test_lock::lock();
         let e = jas_engine_new();
         seed_two(e);
@@ -1048,9 +1056,11 @@ mod tests {
         click(e, 250.0, 60.0, 0);
         assert_eq!(key(), Some(vec![0, 1]), "a plain press on B designates B");
         unsafe { jas_pointer_event(e, KIND_PRESS, 250.0, 60.0, MOD_SHIFT) };
-        assert_eq!(selection_len(e), 1, "the shift press toggles B out");
-        assert_eq!(key(), None, "the press that left B out returns with no key");
+        assert_eq!(selection_len(e), 2, "the shift press leaves B in");
+        assert_eq!(key(), Some(vec![0, 1]), "and B is still the key");
         unsafe { jas_pointer_event(e, KIND_RELEASE, 250.0, 60.0, MOD_SHIFT) };
+        assert_eq!(selection_len(e), 1, "the release takes B out");
+        assert_eq!(key(), None, "the release that left B out returns with no key");
         unsafe { jas_engine_free(e) };
     }
 
@@ -2531,6 +2541,30 @@ mod tests {
         assert_eq!(unsafe { jas_set_tool(e, blob_idx) }, JasStatus::Ok);
         assert_eq!(read_cursor(e).as_deref(), Some("none"));
 
+        unsafe { jas_engine_free(e) };
+    }
+
+    /// TYPING.md, *A new text*: in the font, style and size of the Character panel.
+    #[test]
+    fn a_new_text_has_the_font_of_the_character_panel() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::geometry::element::Element;
+        use crate::interpreter::character_host::CHARACTER_PANEL;
+        let e = jas_engine_new();
+        let engine = unsafe { e.as_ref() }.unwrap();
+        engine.with_store_mut(|s| {
+            if s.panel_scope(CHARACTER_PANEL).is_none() { s.init_panel(CHARACTER_PANEL, Default::default()); }
+            s.set_panel(CHARACTER_PANEL, "font_family", "Georgia".into());
+            s.set_panel(CHARACTER_PANEL, "style_name", "Bold".into());
+            s.set_panel(CHARACTER_PANEL, "font_size", 30.0.into());
+        });
+        assert_eq!(unsafe { jas_set_tool(e, selectable_index("type").unwrap()) }, JasStatus::Ok);
+        for kind in [KIND_PRESS, KIND_RELEASE] { unsafe { jas_pointer_event(e, kind, 200.0, 200.0, 0) }; }
+        engine.with_model(|m| {
+            let doc = m.document();
+            let Some(Element::Text(t)) = doc.get_element(&doc.selection[0].path) else { panic!("no text") };
+            assert_eq!((t.font_family.as_str(), t.font_size, t.font_weight.as_str()), ("Georgia", 30.0, "bold"));
+        });
         unsafe { jas_engine_free(e) };
     }
 }

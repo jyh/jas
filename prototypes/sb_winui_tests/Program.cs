@@ -2603,11 +2603,11 @@ static class Program
             new("[3,1]", "", 0, 124, 240, 24, ["click", "drag_start", "drag_end"]),
         };
         string ShowRow(double x, double y) => RowWire.RowAt(dragRows, x, y) is { } r ? $"{r.Path} {r.At}" : "(none)";
-        Eq("row drag: the row under the pointer and how far down it, and none beside or below the rows",
-            "[3,0] 0|[3,0] 0.5|[3,1] 0|(none)|(none)", string.Join("|", ShowRow(5, 100), ShowRow(239, 112), ShowRow(5, 124), ShowRow(5, 148), ShowRow(240, 112)));
+        Eq("row drag: the row under the pointer and how far down it, their end below them, and none beside or above them",
+            "[3,0] 0|[3,0] 0.5|[3,1] 0| 1|(none)|(none)", string.Join("|", ShowRow(5, 100), ShowRow(239, 112), ShowRow(5, 124), ShowRow(5, 148), ShowRow(5, 99), ShowRow(240, 112)));
         Eq("row drag: what the hand does, and the row under it if there is one",
-            """{"panel":"layers_panel_content","hand":"over","row":[3,1],"at":0.25}|{"panel":"layers_panel_content","hand":"cancel"}""",
-            string.Join("|", RowWire.Ask("layers_panel_content", "over", ("[3,1]", 0.25)), RowWire.Ask("layers_panel_content", "cancel", null)));
+            """{"panel":"layers_panel_content","hand":"over","row":[3,1],"at":0.25}|{"panel":"layers_panel_content","hand":"over","below":true}|{"panel":"layers_panel_content","hand":"cancel"}""",
+            string.Join("|", RowWire.Ask("layers_panel_content", "over", ("[3,1]", 0.25)), RowWire.Ask("layers_panel_content", "over", ("", 1)), RowWire.Ask("layers_panel_content", "cancel", null)));
         string ShowMark(string json) => RowWire.Mark(RowWire.Read(json), dragRows) is { } m ? $"{m.X},{m.Y},{m.W},{m.H}" : "(none)";
         const string markJson = """{"held":true,"doc_changed":false,"refused":false,"row":[3,1],"edge":"top","x":56}""";
         Eq("row drag: a line at the top or the bottom of its row, an outline round it, and nothing where the rows may not go",
@@ -2618,6 +2618,24 @@ static class Program
         Check("row drag: the answer says whether the drag goes on and whether a closed row opens", RowWire.Read(markJson) is { Held: true, Opens: null }
             && RowWire.Read("""{"held":false,"doc_changed":true}""") is { Held: false, DocChanged: true, Row: null }
             && RowWire.Read(markJson.Replace("\"x\":56", "\"x\":0,\"opens\":[3,1],\"after_ms\":500")) is { Opens: "[3,1]", AfterMs: 500 } && RowWire.Read("") is null, "read it");
+        const string nameJson = """{"id":"ab01","tab":0,"name":"Cover","left":30.5,"bottom":20.0,"width":120.0,"size":12.0}""";
+        var naming = NameFieldWire.Read(nameJson);
+        Check("name field: the artboard, its name and the place are read, and nothing for the empty answer",
+            naming is { Id: "ab01", Tab: 0, Name: "Cover", Left: 30.5, Bottom: 20, Width: 120, Size: 12, Height: 20 } && NameFieldWire.Read("") is null, naming?.ToString() ?? "(null)");
+        Check("name field: the same one wherever the view goes, and another for another artboard or drawing", naming is not null
+            && naming.Same(NameFieldWire.Read(nameJson.Replace("30.5", "-4"))) && !naming.Same(NameFieldWire.Read(nameJson.Replace("ab01", "ab02")))
+            && !naming.Same(NameFieldWire.Read(nameJson.Replace("\"tab\":0", "\"tab\":1"))) && !naming.Same(null), "wrong");
+        Eq("name field: what is run when it is left, with a text and with Escape",
+            """{"action":"confirm_artboard_rename","params":{"artboard_id":"ab01","new_name":"New"}}|{"action":"cancel_artboard_rename","params":{"artboard_id":"ab01"}}""",
+            NameFieldWire.Left("ab01", "New") + "|" + NameFieldWire.Left("ab01", null));
+        string PageSheet(string shown, string count)
+        {
+            var told = new Dictionary<string, string> { ["page.shown"] = shown, ["page.count"] = count, ["page.w"] = "200", ["page.h"] = "258.82" };
+            return PageWire.Read(k => told.GetValueOrDefault(k)) is { } s ? $"{s.Words} {s.W}x{s.H} {s.Go(-1) ?? "-"} {s.Go(1) ?? "-"}" : "(none)";
+        }
+        Eq("page picture: which sheet it is, its size, and where the two buttons go",
+            "1 of 3 200x258.82 - 2|2 of 3 200x258.82 1 3|3 of 3 200x258.82 2 -|1 of 1 200x258.82 - -|(none)",
+            string.Join("|", PageSheet("1", "3"), PageSheet("2", "3"), PageSheet("3", "3"), PageSheet("1", "1"), PageSheet("", "3")));
         Check("row to show: the panel and the row's path, and nothing for the empty answer",
             RowWire.ReadShow("""{"panel":"layers_panel_content","row":[3,1]}""") == ("layers_panel_content", "[3,1]") && RowWire.ReadShow("") is null, "read it");
         // A field that the engine hears of at every letter.
