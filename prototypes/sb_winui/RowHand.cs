@@ -17,6 +17,8 @@ internal sealed class RowHand
 {
     private readonly ScrollViewer _pane;
     private readonly Action<string, (string Path, double At)?> _send;
+    /// <summary>Which drag this is: an answer to an earlier one is not told to it.</summary>
+    private int _drag;
     private readonly DispatcherTimer _opens = new();
     private List<PanelWire.HitBox> _rows = new();
     private PanelHost? _host;
@@ -29,9 +31,14 @@ internal sealed class RowHand
     /// <summary>Whether a drag is under way.</summary>
     internal bool Moving { get; private set; }
 
-    internal RowHand(ScrollViewer pane, Action<string, (string Path, double At)?> send)
+    internal RowHand(ScrollViewer pane, Action<string, (string Path, double At)?, Action<string>> send)
     {
-        (_pane, _send) = (pane, send);
+        _pane = pane;
+        _send = (hand, over) =>
+        {
+            var drag = _drag;
+            send(hand, over, json => { if (drag == _drag) { Told(json); } });
+        };
         pane.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => Press(e)), true);
         pane.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => Move(e)), true);
         pane.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => Release(e)), true);
@@ -54,7 +61,7 @@ internal sealed class RowHand
     }
 
     /// <summary>The engine's answer to what the hand did last.</summary>
-    internal void Told(string json)
+    private void Told(string json)
     {
         if (!Moving) { return; }
         _told = RowWire.Read(json);
@@ -114,6 +121,7 @@ internal sealed class RowHand
         {
             if (over is null || over.Value.Path == _pressed) { return; }
             Moving = true;
+            _drag++;
             _pane.CapturePointer(e.Pointer);
             _send("start", (_pressed, 0));
         }

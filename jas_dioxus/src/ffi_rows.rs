@@ -112,10 +112,11 @@ fn drawn(engine: &JasEngine, at: Option<&[usize]>) -> Option<Drawn> {
     let list = &list[..];
     let (node, scope) = crate::panel_behavior::resolve_path(spec.get("content")?, list, &scope).ok()?;
     let rows = crate::interpreter::foreach::row_scopes(&node, &crate::interpreter::foreach::for_a_plan(&scope))?;
-    let rows: Vec<_> = rows.iter().filter_map(|r| {
+    // All of them or none: a row left out would give its place to the next one.
+    let rows = rows.iter().map(|r| {
         let n = &r["node"];
         Some((as_path(&n["path"])?, n["depth"].as_u64()? as usize, n["collapsed"] == true))
-    }).collect();
+    }).collect::<Option<Vec<_>>>()?;
     (place < rows.len()).then(|| Drawn { rows, list: list.to_vec(), place })
 }
 
@@ -486,5 +487,14 @@ mod tests {
         e.op(json!({"op": "select_path", "path": [0, 1, 0]}));
         e.op(json!({"op": "delete_at", "path": [0, 0]}));
         assert_eq!(e.remembered()["collapsed"], json!([]), "Inner was opened, and the pair is gone");
+        // Another document comes to the front before the panel has asked.
+        assert_eq!(unsafe { jas_document_open(e.0, DRAWING.as_ptr(), DRAWING.len(), b"/d/b.svg".as_ptr(), 8) }, 1);
+        ask();
+        let front = e.engine().open_documents().front as usize;
+        e.engine().show_tab(front - 1);
+        ask();
+        e.step(json!({"op": "select_path", "path": [1, 0]}));
+        e.engine().show_tab(front);
+        assert_eq!(ask(), "", "the row is of the document that was");
     }
 }
