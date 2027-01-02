@@ -11136,7 +11136,7 @@
       "properties": {
         "picks_screen_color": {
           "type": "bool",
-          "description": "It lends a picker for the color of any place on the screen. True on the Mac; in a browser when it has the EyeDropper interface.\n"
+          "description": "It lends a picker for the color of any place on the screen. True on the Mac and on Windows; in a browser when it has the EyeDropper interface.\n"
         }
       }
     },

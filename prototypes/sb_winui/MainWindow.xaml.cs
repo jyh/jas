@@ -398,6 +398,25 @@ public sealed partial class MainWindow : Window
         return views;
     }
 
+    /// <summary>Pick from Screen: the picker takes its picture of the screen once
+    /// the menu that was clicked has faded from it.</summary>
+    private void PickScreenColor()
+    {
+        var timer = _ui.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(300);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            var shown = ScreenPicker.Show(WinRT.Interop.WindowNative.GetWindowHandle(this), hex =>
+            {
+                Report($"SCREEN PICK color={hex ?? "(none)"}");
+                if (hex is not null) { _canvas.ChooseColor(hex); }
+            });
+            Report($"{(shown ? "" : "RUSTFAIL ")}SCREEN PICK shown={(shown ? "true" : "false")}");
+        };
+        timer.Start();
+    }
+
     /// <summary>Row 257 D4: a row menu READ, on the UI thread, drawn by the
     /// pane that shows its panel; a panel no drawn pane shows is said so.</summary>
     private void OnRowMenuRead(string panelId, string path, string json)
@@ -1646,6 +1665,7 @@ public sealed partial class MainWindow : Window
         _canvas.PanelMenuRead = OnPanelMenuRead;
         _canvas.RowMenuRead = OnRowMenuRead;
         _canvas.PanelMenuPopup = OnPanelMenuPopup;
+        _canvas.ScreenColorWanted = PickScreenColor;
         _canvas.DockChanged = OnDockChanged;
         _canvas.LayoutChanged = OnLayoutChanged;
         _canvas.EdgeRectsChanged = OnEdgeRectsChanged;

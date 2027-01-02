@@ -344,6 +344,13 @@
    "reason": "the engine's intercept applies paragraph_host before the YAML, which still closes the dialog"
   },
   {
+   "file": "jas_dioxus/src/ffi.rs",
+   "action": "pick_color_from_screen",
+   "sites": 1,
+   "class": "J",
+   "reason": "the YAML is a log stub; the shell shows the picker, and its answer comes later"
+  },
+  {
    "file": "jas_dioxus/src/panels/align_panel.rs",
    "action": "reset_align_panel",
    "sites": 1,

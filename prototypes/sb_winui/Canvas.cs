@@ -424,6 +424,8 @@ internal sealed class MenuActionCmd : Cmd
     /// <summary>A resend after `NeedsClipboard`: the request carries <see cref="Clipboard"/>.</summary>
     internal bool ClipboardCarried;
     internal string? Clipboard;
+    /// <summary>The whole request, of an act that is no menu line: the colour picked on the screen.</summary>
+    internal string? Whole;
 }
 
 /// <summary>
@@ -1543,6 +1545,13 @@ internal sealed unsafe class Canvas : IDisposable
     /// <summary>jas §915: raised on the UI thread with the act's control and the
     /// plan row whose rows to pop up there.</summary>
     internal Action<DialogOpener, PanelMenuRow>? PanelMenuPopup { get; set; }
+
+    /// <summary>Pick from Screen was chosen. Raised on the UI thread.</summary>
+    internal Action? ScreenColorWanted { get; set; }
+
+    /// <summary>The colour picked on the screen, chosen as one of the Color panel is.</summary>
+    internal void ChooseColor(string hex) =>
+        MenuAction(new MenuActionCmd { Action = "set_active_color", Whole = ScreenPickWire.Chosen(hex) });
 
     /// <summary>jas §637: a PDF the engine named is ready to save (its suggested name, its bytes). Raised on the UI thread.</summary>
     internal Action<string, byte[]>? ExportPdfReady { get; set; }
@@ -2750,6 +2759,9 @@ internal sealed unsafe class Canvas : IDisposable
             return;
         }
         JasCore.jas_set_dpi_scale(_engine, _scaleX);
+        var picker = System.Text.Encoding.UTF8.GetBytes("picks_screen_color");
+        var lent = JasCore.jas_host_lends(_engine, picker, (nuint)picker.Length, 1);
+        if (lent != JasCore.StatusOk) { _report($"RUSTFAIL jas_host_lends returned {lent} {Tids()}"); }
         KeepIn(KeepFolder());
         DirtyFromModel();   // a drawing of the last session may come back unsaved
         // jas row 149: the libraries this shell saved (under `LibraryRoot`, where
@@ -6012,6 +6024,7 @@ internal sealed unsafe class Canvas : IDisposable
             ApplySaveThen(reply, runHead);
             ApplyLibraryWrites(reply, runHead);
             ApplyMenuPopup(reply, runHead, null);
+            if (ActWire.PickScreenColor(reply)) { PostToUi(() => ScreenColorWanted?.Invoke()); }
         }
         catch (Exception ex)
         {
@@ -6041,7 +6054,7 @@ internal sealed unsafe class Canvas : IDisposable
         _menuDeferred = false;
         if (_engine == IntPtr.Zero) { return false; }
         var head = $"item={cmd.ItemId} action={cmd.Action}{(cmd.Row is { } n ? $" row={n}" : "")}";
-        var request = MenuWire.Request(cmd.ItemId, cmd.Row);
+        var request = cmd.Whole ?? MenuWire.Request(cmd.ItemId, cmd.Row);
         if (cmd.ClipboardCarried) { request = ActWire.WithClipboard(request, cmd.Clipboard); }
         var json = System.Text.Encoding.UTF8.GetBytes(request);
         var reply = JasCore.TakeString(JasCore.jas_dispatch_action(_engine, json, (nuint)json.Length));

@@ -210,6 +210,8 @@ pub struct JasEngine {
     tool: RefCell<Option<(usize, Box<dyn crate::tools::tool::CanvasTool>)>>,
     /// The tools that a held key has put aside (Space, Z).
     pub(crate) loans: RefCell<crate::ffi_hands::Loans>,
+    /// What the system lends, as the shell said (`host.*`, `ffi_screen`).
+    pub(crate) host_lends: RefCell<serde_json::Map<String, serde_json::Value>>,
     pub(crate) pane_hand: RefCell<crate::ffi_panes::Hand>,
     /// The dock layout a shell draws (FP-2): `None` until `jas_layout_load`.
     pub(crate) layout: RefCell<Option<crate::workspace::workspace::WorkspaceLayout>>,
@@ -508,6 +510,7 @@ impl JasEngine {
             surface_px: std::cell::Cell::new(None),
             tool: RefCell::new(None),
             loans: RefCell::default(),
+            host_lends: RefCell::default(),
             pane_hand: RefCell::default(),
             layout: RefCell::new(None),
             keep: RefCell::default(),
@@ -852,6 +855,7 @@ fn engine_scope_of(engine: &JasEngine, panel_id: &str) -> serde_json::Value {
     if let (Some(all), serde_json::Value::Object(names)) = (scope["workspace"].as_object_mut(), engine.workspace_names()) {
         all.extend(names);
     }
+    scope["host"] = engine.host_lends.borrow().clone().into();
     scope
 }
 
@@ -1969,6 +1973,7 @@ fn act_reply<T: serde::Serialize>(engine: &JasEngine, changed: &T, doc_changed: 
                        "layout": named.layout});
     // Only when it is asked, so that every other reply keeps its shape.
     if named.save_then_close_tab { reply["save_then_close_tab"] = true.into(); }
+    if named.pick_screen_color { reply["pick_screen_color"] = true.into(); }
     reply
 }
 
@@ -2012,6 +2017,9 @@ struct Named {
     layout: Option<serde_json::Value>,
     /// Save in the dialog `workspace_save_as` ([`jas_dialog_event`] stores it).
     save_layout_as: Option<String>,
+    /// Pick from Screen: the shell shows its picker, and what is picked comes
+    /// back as `set_active_color`.
+    pick_screen_color: bool,
 }
 
 impl Named {
@@ -2019,7 +2027,7 @@ impl Named {
         Named { remove_tab: host.removed_tab, close_window: host.closed_window,
                 ask_to_close: host.ask_to_close, save_then_close_tab: host.save_then_close_tab,
                 save_all_then_close: host.save_all_then_close, clipboard_write: host.clipboard_write,
-                export_pdf: host.export_pdf, save_layout_as: host.save_layout_as,
+                export_pdf: host.export_pdf, save_layout_as: host.save_layout_as, pick_screen_color: false,
                 layout: host.layout.filter(|_| host.layout_ran).map(|l| crate::layout_seed::shell_state(&l)) }
     }
 }
@@ -2510,6 +2518,9 @@ unsafe fn jas_dispatch_action_inner(
     } else if panel.is_none() && action == "export_to_pdf" && engine.document_is_open() {
         let name = engine.with_model(|m| crate::geometry::pdf::pdf_filename_for(&m.filename));
         (Ok(crate::panel_behavior::Ran { doc_changed: false, state_changed: false }), Named { export_pdf: Some(name), ..Named::default() })
+    // Pick from Screen (actions.yaml, `native`), where the shell has lent a picker.
+    } else if action == "pick_color_from_screen" && engine.picks_screen_color() {
+        (Ok(crate::panel_behavior::Ran { doc_changed: false, state_changed: false }), Named { pick_screen_color: true, ..Named::default() })
     } else {
         let mut store = engine.store.borrow_mut();
         let mut model = engine.model.borrow_mut();

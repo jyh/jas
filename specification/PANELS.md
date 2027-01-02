@@ -60,7 +60,7 @@ A gradient does not count: the solid colour under it is shown, or none.
 
 ## The Color panel
 
-**Pick from Screen**, in the panel's menu, lets the person take the colour of any place on the screen, also outside the window, with the picker that the system lends: on the Mac its own, in a browser the `EyeDropper` of browsers that have one. The colour is then chosen like one of the panel's. Broken off (Escape), nothing changes. Where the browser has none, the row is grey (`host.picks_screen_color` is false).
+**Pick from Screen**, in the panel's menu, lets the person take the colour of any place on the screen, also outside the window, with the picker that the system lends: on the Mac its own, in a browser the `EyeDropper` of browsers that have one; on Windows, which lends none, the app shows one: a picture of the screen with a magnifying glass at the pointer. The colour is then chosen like one of the panel's. Broken off (Escape), nothing changes. Where the browser has none, the row is grey (`host.picks_screen_color` is false).
 
 ### Modes and channels
 

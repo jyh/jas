@@ -1545,6 +1545,19 @@ JasStatus jas_wheel_event(struct JasEngine *e,
 int32_t jas_step_moves(struct JasEngine *e, uint8_t may_glide);
 
 /**
+ * **What the system lends the app**: `name` is a key of `host` in
+ * `runtime_contexts.yaml`, `on` 1 when it is there. `picks_screen_color`: the
+ * shell can ask the person for a place on the screen. Then the Color panel's
+ * Pick from Screen can be chosen; its reply says `"pick_screen_color": true`,
+ * and the shell sends what was picked as the action `set_active_color`. An
+ * unknown name is `UnknownVerb`.
+ *
+ * # Safety
+ * `e` must be NULL or live; `name` NULL or valid for `len` bytes.
+ */
+JasStatus jas_host_lends(struct JasEngine *e, const uint8_t *name, uintptr_t len, uint8_t on);
+
+/**
  * **The panes**, for a shell that draws them: `req` is `{"w", "h"}`, the room
  * under the menu bar in DIPs (another than before, and the panes are fitted to
  * it), and what a hand does there, if anything, at `x`, `y`: `hand` is `pane`
