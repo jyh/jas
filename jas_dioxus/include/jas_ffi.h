@@ -1578,6 +1578,32 @@ JasStatus jas_host_lends(struct JasEngine *e, const uint8_t *name, uintptr_t len
 struct JasBytes jas_panes(struct JasEngine *e, const uint8_t *req, uintptr_t len);
 
 /**
+ * **A hand that drags rows of the panel `panel`** (layers.yaml,
+ * "Drag-and-Drop"): `req` is `{"panel", "hand", "row", "at"}`, where `row` is the
+ * plan path of the row under the pointer (absent over none) and `at` the
+ * pointer's place in it, 0 at its top and 1 at its bottom. `hand` is
+ * - `start`: the pointer has left the pressed row, which is `row` here. The
+ *   panel's `drag_start` runs. `{"held": false}` when nothing can be dragged:
+ *   a panel whose rows stay, or a name being edited;
+ * - `over`: the answer is the mark: `row`, the plan path of the row that it is
+ *   drawn on (null for none), its `edge` (`top` and `bottom` a line, from `x`
+ *   on; `all` an outline), whether the place is `refused`, and
+ *   `opens_after_ms` when the row opens if the pointer stays there so long;
+ * - `open`: it has stayed: the closed container under the pointer is opened;
+ * - `drop`: the rows go where they would land, one undo step;
+ * - `cancel`: the drag ends, and nothing has moved.
+ *
+ * `held` says whether a drag is under way after it, `doc_changed` whether the
+ * drawing changed. The empty span for a NULL engine and a request without a
+ * known `hand`. **BL4**: the span is Rust-owned. Copy it, then release with
+ * [`crate::ffi::jas_free`].
+ *
+ * # Safety
+ * `e` must be NULL or live; `req` NULL or valid for `len` bytes.
+ */
+struct JasBytes jas_row_drag(struct JasEngine *e, const uint8_t *req, uintptr_t len);
+
+/**
  * **Keep the arrangement, the preferences and the open drawings in the folder
  * `dir`**, and take up what an earlier start left there: the engine then holds
  * that arrangement ([`crate::ffi::jas_layout_state`]), its saved workspaces and

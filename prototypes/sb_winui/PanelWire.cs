@@ -4095,6 +4095,7 @@ internal static class ProbeWire
             ["McpAttachCmd"] = (false, "a client attaching"),
             ["McpLineCmd"] = (false, "a client's preview; the client reads by observe, not SB_PROBE"),
             ["McpDecideCmd"] = (false, "a client's accept or reject; the client reads by observe, not SB_PROBE"),
+            ["RowDragCmd"] = (true, "rows let go at another place"),
             ["RowMenuCmd"] = (false, "a read of a row's context menu"),
             ["PanelSynthCmd"] = (false, "it hashes at each of its own steps"),
         };

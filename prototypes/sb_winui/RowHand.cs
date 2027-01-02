@@ -1,0 +1,148 @@
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+
+namespace SbWinUi;
+
+/// <summary>
+/// A hand that drags rows of the panel in a pane (<see cref="RowWire"/>). A press
+/// arms it, and the drag begins when the pointer leaves the pressed row, so a
+/// click and a double click stay what they were. It is the mouse's and the pen's:
+/// a finger that moves over the rows scrolls them.
+/// </summary>
+internal sealed class RowHand
+{
+    private readonly ScrollViewer _pane;
+    private readonly Action<string, (string Path, double At)?> _send;
+    private readonly DispatcherTimer _opens = new();
+    private List<PanelWire.HitBox> _rows = new();
+    private PanelHost? _host;
+    private string? _pressed;
+    private (string Path, double At)? _over;
+    private string? _opening;
+    private RowWire.Answer? _told;
+    private readonly Border _mark = new() { IsHitTestVisible = false };
+
+    /// <summary>Whether a drag is under way.</summary>
+    internal bool Moving { get; private set; }
+
+    internal RowHand(ScrollViewer pane, Action<string, (string Path, double At)?> send)
+    {
+        (_pane, _send) = (pane, send);
+        pane.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => Press(e)), true);
+        pane.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => Move(e)), true);
+        pane.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => Release(e)), true);
+        pane.PointerCaptureLost += (_, _) => Cancel();
+        _opens.Tick += (_, _) =>
+        {
+            _opens.Stop();
+            if (!Moving) { return; }
+            _send("open", null);
+            _send("over", _over);
+        };
+    }
+
+    /// <summary>The pane was drawn: these are its rows now, and the mark goes on top of them.</summary>
+    internal void Drawn(PanelHost? host, List<PanelWire.HitBox> rows, Brush paint)
+    {
+        (_host, _rows) = (host, rows);
+        _mark.BorderBrush = paint;
+        Show();
+    }
+
+    /// <summary>The engine's answer to what the hand did last.</summary>
+    internal void Told(string json)
+    {
+        if (!Moving) { return; }
+        _told = RowWire.Read(json);
+        if (_told is not { Held: true }) { End(); return; }
+        // A row that opens under a waiting hand is waited for once, from the moment it is reached.
+        var opening = _told.OpensAfterMs is null ? null : _told.Row;
+        if (opening != _opening)
+        {
+            _opens.Stop();
+            _opening = opening;
+            if (_told.OpensAfterMs is { } ms) { _opens.Interval = TimeSpan.FromMilliseconds(ms); _opens.Start(); }
+        }
+        Show();
+    }
+
+    /// <summary>Escape, or the pointer was taken away. True when there was a drag.</summary>
+    internal bool Cancel()
+    {
+        var was = Moving;
+        if (was) { _send("cancel", null); }
+        End();
+        return was;
+    }
+
+    private (string Path, double At)? RowAt(PointerRoutedEventArgs e)
+    {
+        if (_host is null) { return null; }
+        var p = e.GetCurrentPoint(_host).Position;
+        return RowWire.RowAt(_rows, p.X, p.Y);
+    }
+
+    private void Press(PointerRoutedEventArgs e)
+    {
+        if (Moving) { return; }
+        _pressed = null;
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch || !e.GetCurrentPoint(_pane).Properties.IsLeftButtonPressed) { return; }
+        // A button and a field of the row keep their own press, and so does the scroll bar.
+        for (var at = e.OriginalSource as DependencyObject; at is not null && at != _pane; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at is ButtonBase or TextBox or ScrollBar) { return; }
+        }
+        _pressed = RowAt(e)?.Path;
+    }
+
+    private void Move(PointerRoutedEventArgs e)
+    {
+        if (_pressed is null) { return; }
+        if (!e.GetCurrentPoint(_pane).Properties.IsLeftButtonPressed) { Cancel(); return; }
+        var over = RowAt(e);
+        if (!Moving)
+        {
+            if (over is null || over.Value.Path == _pressed) { return; }
+            Moving = true;
+            _pane.CapturePointer(e.Pointer);
+            _send("start", (_pressed, 0));
+        }
+        _over = over;
+        _send("over", over);
+    }
+
+    private void Release(PointerRoutedEventArgs e)
+    {
+        if (!Moving) { _pressed = null; return; }
+        _send("drop", RowAt(e));
+        End();
+        _pane.ReleasePointerCapture(e.Pointer);
+    }
+
+    private void End()
+    {
+        _opens.Stop();
+        (_pressed, _over, _opening, _told, Moving) = (null, null, null, null, false);
+        Show();
+    }
+
+    private void Show()
+    {
+        if (_mark.Parent is Panel old && old != _host) { old.Children.Remove(_mark); }
+        var box = Moving ? RowWire.Mark(_told, _rows) : null;
+        _mark.Visibility = box is null ? Visibility.Collapsed : Visibility.Visible;
+        if (_host is null) { return; }
+        _host.Refused = Moving && _told is { Refused: true };
+        if (box is not { } b) { return; }
+        if (_mark.Parent is null) { _host.Children.Add(_mark); }
+        (_mark.Width, _mark.Height) = (b.W, b.H);
+        // An outline's own line is as thick as the line between two rows.
+        _mark.BorderThickness = new Thickness(2);
+        Canvas.SetLeft(_mark, b.X);
+        Canvas.SetTop(_mark, b.Y);
+    }
+}

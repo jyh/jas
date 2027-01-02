@@ -804,7 +804,7 @@ const ROW_BINDINGS: &str = "__row_bindings";
 ///
 /// A row index past the rows the foreach expands to is refused `NoRow`; a
 /// declared index with no child is `MissingTarget`.
-fn resolve_path(content: &Value, path: &[usize], scope: &Value) -> Result<(Value, Value), Refusal> {
+pub(crate) fn resolve_path(content: &Value, path: &[usize], scope: &Value) -> Result<(Value, Value), Refusal> {
     let mut cur = content.clone();
     let mut sc = scope.clone();
     for (depth, &i) in path.iter().enumerate() {

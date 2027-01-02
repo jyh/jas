@@ -186,11 +186,10 @@ pub struct JasEngine {
     /// every colour tick (`panel_scope::sync_colour_state`), so an effect that
     /// reads them reads what the panels show.
     pub(crate) store: RefCell<StateStore>,
-    /// The canvas selection the Layers reveal last ran for (row 78 step 3).
-    /// Each pointer, action and event crossing ends by running the reveal if
-    /// the selection CHANGED since, so the level-1 runner sees it as the
-    /// shell does. `None` until the first crossing.
-    pub(crate) layers_reveal_seen: RefCell<Option<Vec<Vec<usize>>>>,
+    /// The Layers rows that the store and the model last agreed on
+    /// ([`JasEngine::follow_layers_rows`]), and the rows that a hand drags.
+    pub(crate) rows_remembered: RefCell<Option<crate::ffi_rows::Remembered>>,
+    pub(crate) row_hand: RefCell<Option<crate::ffi_rows::Held>>,
     /// ⭐ ROW DU: physical pixels per DIP, as the shell's display reports it.
     ///
     /// ⛔ IT LIVES HERE, NOT IN THE SHELL. The shell sends the physical pixels
@@ -315,13 +314,15 @@ impl JasEngine {
     /// (`tree_reveal_keep`) over the Layers panel's `collapsed_paths`. Run at
     /// the end of every pointer, action and event crossing, never from a draw.
     pub(crate) fn reveal_layers_selection_if_changed(&self) {
+        self.follow_layers_rows();
         let mut sel: Vec<Vec<usize>> = self.model.borrow().document().selection
             .iter().map(|es| es.path.clone()).collect();
         sel.sort();
-        if self.layers_reveal_seen.borrow().as_ref() == Some(&sel) {
+        // The model's, which goes along when an edit moves the same shapes.
+        if self.model.borrow().layers_reveal_seen.as_ref() == Some(&sel) {
             return;
         }
-        *self.layers_reveal_seen.borrow_mut() = Some(sel.clone());
+        self.model.borrow_mut().layers_reveal_seen = Some(sel.clone());
         let mut store = self.store.borrow_mut();
         let Some(items) = store.get_panel("layers_panel_content", "collapsed_paths").as_array().cloned() else {
             return;
@@ -499,7 +500,8 @@ impl JasEngine {
         }
         JasEngine {
             model: RefCell::new(model),
-            layers_reveal_seen: RefCell::new(None),
+            rows_remembered: RefCell::default(),
+            row_hand: RefCell::default(),
             tabs: RefCell::new(crate::ffi_tabs::Tabs::one()),
             saved_svg: RefCell::new(None),
             last_error: RefCell::new(None),
@@ -849,6 +851,7 @@ fn tool_param_literal(v: &serde_json::Value) -> Option<String> {
 }
 
 fn engine_scope_of(engine: &JasEngine, panel_id: &str) -> serde_json::Value {
+    engine.follow_layers_rows();
     let mut scope = crate::panel_scope::engine_scope_open(
         &engine.panel.borrow(), &engine.store.borrow(), &engine.model.borrow(), panel_id,
         &engine.open_documents());
@@ -878,7 +881,7 @@ fn panel_ctx_for(
     scope
 }
 
-fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
+pub(crate) fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
     panel_ctx_for(engine, ws, panel_id, engine.appearance().as_deref())
 }
 

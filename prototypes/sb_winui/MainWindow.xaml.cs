@@ -2416,6 +2416,8 @@ public sealed partial class MainWindow : Window
             }
             return;
         }
+        // Escape ends a drag of rows, wherever the keyboard is.
+        if (e.Key == Windows.System.VirtualKey.Escape && DrawnViews().Any(v => v.CancelRowDrag())) { e.Handled = true; return; }
         if (e.OriginalSource is TextBox || !DocumentShown) { return; }
         if (!e.KeyStatus.WasKeyDown && HeldName(e, sender) is { } held) { _canvas.KeyHeld(held, true, KeyMods()); }
         uint code = e.Key switch
