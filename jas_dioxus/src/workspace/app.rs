@@ -783,14 +783,15 @@ pub fn App() -> Element {
 
     // Row 291: the level-2 hook's `dialog()` reads this signal, which exists
     // after the hook itself was installed (a no-op without the hook's flag).
+    let app_for_hook = app.clone();
     use_hook(move || {
         #[cfg(target_arch = "wasm32")]
         {
-            crate::workspace::test_hook::install_dialog(yaml_dialog);
+            crate::workspace::test_hook::install_dialog(app_for_hook, yaml_dialog);
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = yaml_dialog;
+            let _ = (app_for_hook, yaml_dialog);
         }
     });
 

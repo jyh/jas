@@ -18,6 +18,9 @@
 //!                                  layout, byte for byte: the dock check
 //!                                  (`web_l2_driver.py --dock`) reads where a
 //!                                  dragged panel was anchored
+//!   open_dialog(id)     -> ()      open a dialog of the shared file with the
+//!                                  params it has by itself
+//!                                  (`scripts/three_apps_web.py`)
 //!   state(name)         -> String  one panel-scope value as
 //!                                  `{"panel.<kind>.<key>": value}`, the Mac
 //!                                  FIFO `state` reply's form, or
@@ -335,10 +338,10 @@ mod wasm_api {
         set(&js_sys::global(), "__jasTest", &JsValue::from(obj));
     }
 
-    /// Row 291: add `dialog()` to `window.__jasTest` (installed above, when the
+    /// Row 291: add `dialog()`, and `open_dialog`, to `window.__jasTest` (installed above, when the
     /// flag is set), reading the app's dialog signal, which is created after
     /// the hook is installed.
-    pub fn install_dialog(dialog: Signal<Option<crate::interpreter::dialog_view::DialogState>>) {
+    pub fn install_dialog(app: AppHandle, dialog: Signal<Option<crate::interpreter::dialog_view::DialogState>>) {
         let Ok(obj) = js_sys::Reflect::get(&js_sys::global(), &"__jasTest".into()) else { return };
         if !obj.is_object() {
             return;
@@ -347,7 +350,19 @@ mod wasm_api {
             let open = dialog.try_read().ok().and_then(|d| d.as_ref().map(|s| s.id.clone()));
             dialog_reply(open.as_deref())
         });
-        set(&js_sys::Object::from(obj), "dialog", cb.as_ref());
+        let obj = js_sys::Object::from(obj);
+        set(&obj, "dialog", cb.as_ref());
+        cb.forget();
+        let cb = Closure::<dyn Fn(String)>::new(move |id: String| {
+            let Ok(st) = app.try_borrow() else { return };
+            let live = crate::workspace::dock_panel::build_live_state_map(&st);
+            let outer = crate::interpreter::renderer::build_dialog_outer_scope(&st);
+            drop(st);
+            let mut dialog = dialog;
+            crate::interpreter::dialog_view::open_dialog_with_outer(
+                &mut dialog, &id, &serde_json::Map::new(), &live, &outer);
+        });
+        set(&obj, "open_dialog", cb.as_ref());
         cb.forget();
     }
 }

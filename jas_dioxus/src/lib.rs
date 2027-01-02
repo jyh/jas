@@ -66,6 +66,9 @@ pub mod panel_behavior;
 // panel step (docs/TESTING.md section 6).
 #[cfg(all(test, feature = "ffi"))]
 mod ffi_script_replay;
+// Windows' part of the check that the three apps keep together.
+#[cfg(all(test, feature = "ffi"))]
+mod ffi_three_apps;
 
 // S-B SPIKE SEAM, not ratified ABI. Needs BOTH features: the paint entry
 // point is meaningless without the Direct2D backend, and it is kept out of

@@ -149,6 +149,13 @@
   },
   {
    "file": "JasSwift/Sources/Menu/JasCommands.swift",
+   "action": "save_workspace_as",
+   "sites": 1,
+   "class": "J",
+   "reason": "the Mac asks for the name in its own alert"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/JasCommands.swift",
    "action": "save",
    "sites": 1,
    "class": "J",
