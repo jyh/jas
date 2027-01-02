@@ -50,16 +50,18 @@ Tspan
   style_name:      string?                a style name that a file said, kept for it (e.g. "Condensed Display Bold SC"); no panel writes it
   text_decoration: set<string>?           members: "underline", "line-through" (empty set = none)
   baseline_shift:  float?                 pt, signed, + = up
-  letter_spacing:  float?                 em, signed (tracking)
+  jas_script:      string?                "super" | "sub" | "none": where the letters stand and at what size, whatever the Text's baseline_shift says; baseline_shift comes on top
+  letter_spacing:  float?                 em of the size the letters are drawn at, signed (tracking)
+  horizontal_scale, vertical_scale: float?  percent, in the place of the Text's
   line_height:     float?                 pt (leading); null: the text's; Auto on the text is 1.2 x the size
   rotate:          float?                 degrees, signed, + = clockwise; uniform for the tspan (per-glyph uses solo tspans)
   dx:              float?                 em, signed; per-tspan leading-edge horizontal nudge (Touch Type)
-  transform:       Transform?             any SVG transform-list applied to the tspan's glyphs (the glyph scales of the Character panel are not here: they are the Text's)
+  transform:       Transform?             any SVG transform-list applied to the tspan's glyphs
   text_transform:  string?                "none" | "uppercase"
   font_variant:    string?                "normal" | "small-caps"
   xml_lang:        string?                ISO 639-1
   text_rendering:  string?                "auto" | "optimizeSpeed" | "optimizeLegibility" | "geometricPrecision"
-  jas_kerning_mode: string?               "auto" | "optical" | "metrics" | "numeric"
+  jas_kerning_mode: string?               "Optical" | "Metrics" | em as "0.05em"; "" = Auto
   jas_aa_mode:     string?                "none" | "sharp" | "crisp" | "strong" | "smooth"
   jas_fractional_widths: bool?            default on (absence = on)
   jas_no_break:    bool?                  default off
@@ -88,15 +90,15 @@ global default".
 
 **Numbers on a tspan, strings on the whole text.** A tspan holds
 `baseline_shift`, `letter_spacing`, `line_height` and `rotate` as
-numbers, in the units of the table above. The whole text (a `Text`,
+numbers, in the units of the table above, and so its two glyph
+scales. The whole text (a `Text`,
 and a `TextPath` too) holds these four, and the two glyph scales
 `horizontal_scale` and `vertical_scale`, as STRINGS, in the form
 that the file's attribute has. The Character panel writes `"4.5pt"`,
 `"super"` or `"sub"`; `"0.025em"`; `"18pt"`; `"12"` (degrees);
 `"80"` (percent). A file's leading is reckoned into points and its
 tracking into em on opening; its shift, rotation and scales stay as
-they are written there, so these can also hold `"50%"`. A tspan has
-no field for the glyph scales. The other added slots hold the same
+they are written there, so these can also hold `"50%"`. The other added slots hold the same
 type as the tspan slot.
 
 The added `Text`-level attribute slots are:
@@ -404,8 +406,9 @@ so round-trips are byte-stable:
   (points, a bare number; on the `<text>` itself `"18pt"`), `font-variant`,
   `text-transform`, `text-rendering`, `xml:lang`, `transform` (as a
   matrix), and `jas:style-name`, `jas:aa-mode`,
-  `jas:kerning-mode`, `jas:fractional-widths`, `jas:no-break`. Until 2026-10-19 both active ports'
-  document writers and readers dropped all fourteen, in agreement,
+  `jas:kerning-mode`, `jas:fractional-widths`, `jas:no-break`,
+  `jas:script`, `horizontal-scale` and `vertical-scale`. Until 2026-10-19 both active ports'
+  document writers and readers dropped every one they knew, in agreement,
   so Save and Copy/Paste lost them. The guards are
   `every_tspan_field_survives_a_save_and_reopen` (Rust; its literal
   names every field, so a new field does not compile until it
@@ -975,8 +978,7 @@ transforms:
   its own solo tspan, preserving all surrounding attribute values.
 - Attribute writes (baseline_shift, rotate, scales, dx) go through
   the per-range algorithm above on the glyph's one-character range.
-  (The tool is not built yet, and a tspan has no field for the
-  scales; see *Data model*.)
+  (The tool is not built yet.)
 - When all touch-type attributes on a solo tspan have returned to
   identity, the next commit's `merge` collapses it back into its
   neighbours.

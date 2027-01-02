@@ -29,6 +29,8 @@ delete_layer_orphan_confirm:
   modal: true
   params:
     count: { type: number }
+    # Delete Hidden Layers asks with this one too; its Delete deletes those.
+    hidden_layers: { type: bool, default: false }
   content:
     type: container
     layout: column
@@ -47,3 +49,4 @@ delete_layer_orphan_confirm:
             label: "Delete"
             variant: primary
             action: delete_layer_orphan_confirm_ok
+            params: { hidden_layers: "param.hidden_layers" }

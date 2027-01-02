@@ -2,7 +2,7 @@
 #
 # Press-drag-release creates a star inscribed in the axis-aligned
 # bounding box between the press point and the release point.
-# Default outer-vertex count is 5 (matches native STAR_POINTS);
+# 5 points at first; the arrow keys give 3 to 100. The
 # inner-to-outer radius ratio is fixed at 0.4 (STAR_INNER_RATIO).
 # Drags smaller than 1 pixel in either dimension are rejected to
 # match native zero_size_not_created.
@@ -22,6 +22,11 @@ shortcut: "Shift+K"
 # last move is run again with the keys as they are now.
 follows_modifiers: true
 
+# The arrow keys give more or fewer points while the button is down. At any
+# other time they are the app's and nudge the selection.
+claims_keys: [ArrowUp, ArrowDown]
+claims_keys_if: "tool.star.mode == 'drawing'"
+
 state:
   mode:
     default: "idle"
@@ -39,6 +44,8 @@ state:
   # the middle, the point across it.
   from_x: { default: 0 }
   from_y: { default: 0 }
+  # How many points. It stays as it is until another tool is taken.
+  points: { default: 5 }
 
 handlers:
 
@@ -86,10 +93,16 @@ handlers:
                   y1: "if event.modifiers.alt then 2 * tool.star.doc_start_y - event.doc_y else tool.star.doc_start_y"
                   x2: "event.doc_x"
                   y2: "event.doc_y"
-                  points: "5"
+                  points: "tool.star.points"
     - set: { tool.star.mode: "'idle'" }
 
   on_keydown:
+    - if: "event.key == 'ArrowUp' and tool.star.mode == 'drawing'"
+      then:
+        - set: { tool.star.points: "min(tool.star.points + 1, 100)" }
+    - if: "event.key == 'ArrowDown' and tool.star.mode == 'drawing'"
+      then:
+        - set: { tool.star.points: "max(tool.star.points - 1, 3)" }
     - if: "event.key == 'Escape'"
       then:
         - set: { tool.star.mode: "'idle'" }
@@ -102,5 +115,5 @@ overlay:
     y1: "tool.star.from_y"
     x2: "tool.star.cur_x"
     y2: "tool.star.cur_y"
-    points: "5"
+    points: "tool.star.points"
     style: "stroke: rgb(100,100,100); stroke-width: 1; stroke-dasharray: 4 4; fill: none;"

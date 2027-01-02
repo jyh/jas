@@ -480,6 +480,12 @@ private func layerColorAttr(_ color: String?) -> String {
     return " jas:layer-color=\"\(escapeXml(c))\""
 }
 
+/// What a layer alone has: its colour, and `jas:layer-print` when it is not
+/// meant for paper. Mirrors Rust's `layer_attrs`.
+private func layerAttrs(_ l: Layer) -> String {
+    layerColorAttr(l.color) + (l.prints ? "" : " jas:layer-print=\"false\"")
+}
+
 private func pathData(_ commands: [PathCommand]) -> String {
     commands.map { cmd in
         switch cmd {
@@ -723,6 +729,9 @@ private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool =
     // em; leading is a bare number of points, which only this app writes as an attribute.
     if let v = t.baselineShift {
         attrs += " baseline-shift=\"\(fmt(v))pt\""
+    } else if let word = t.jasScript, word == "super" || word == "sub" {
+        // For other programs, which raise the letters by it; here `jas:script` counts.
+        attrs += " baseline-shift=\"\(word)\""
     }
     if let v = t.dx {
         attrs += " dx=\"\(fmt(v))em\""
@@ -752,6 +761,12 @@ private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool =
     }
     if let v = t.jasNoBreak {
         attrs += " jas:no-break=\"\(v)\""
+    }
+    if let v = t.jasScript {
+        attrs += " jas:script=\"\(escapeXml(v))\""
+    }
+    for (name, v) in [("horizontal-scale", t.horizontalScale), ("vertical-scale", t.verticalScale)] {
+        if let v { attrs += " \(name)=\"\(fmt(v))\"" }
     }
     attrs += transformAttr(t.transform)
     if let v = t.jasRole {
@@ -2120,7 +2135,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
     case .layer(let v):
         // inkscape:groupmode="layer" lets the parser distinguish a
         // Layer from a named Group (both carry inkscape:label).
-        var lines = ["\(indent)<g inkscape:groupmode=\"layer\"\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(containerBlendAttrs(elem))\(layerColorAttr(v.color))>"]
+        var lines = ["\(indent)<g inkscape:groupmode=\"layer\"\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(containerBlendAttrs(elem))\(layerAttrs(v))>"]
         for child in v.children {
             lines.append(elementSvg(child, indent: indent + "  "))
         }
@@ -3195,6 +3210,9 @@ private func parseTspan(_ node: XMLElement, parentStroke: Stroke? = nil) -> [Tsp
             jasFractionalWidths: .some(a("jas:fractional-widths").map { $0 == "true" }),
             jasKerningMode: .some(a("jas:kerning-mode")),
             jasNoBreak: .some(a("jas:no-break").map { $0 == "true" }),
+            jasScript: .some(a("jas:script")),
+            horizontalScale: .some(a("horizontal-scale").flatMap(parseSvgNumber)),
+            verticalScale: .some(a("vertical-scale").flatMap(parseSvgNumber)),
             letterSpacing: .some(a("letter-spacing").flatMap(emValue)),
             lineHeight: .some(a("line-height").flatMap(parseSvgNumber)),
             styleName: .some(a("jas:style-name")),
@@ -3395,49 +3413,7 @@ private func collectTspanChildren(_ elem: XMLElement, parentStroke: Stroke? = ni
     // Assign fresh sequential ids across the whole list so any
     // split-on-parse (multi-value rotate) gets consistent ids.
     for i in 0..<result.count {
-        var t = result[i]
-        t = Tspan(
-            id: UInt32(i), content: t.content,
-            baselineShift: t.baselineShift, dx: t.dx,
-            fill: t.fill,
-            stroke: t.stroke,
-            fontFamily: t.fontFamily, fontSize: t.fontSize,
-            fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-            fontWeight: t.fontWeight,
-            jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-            jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-            jasRole: t.jasRole,
-            jasLeftIndent: t.jasLeftIndent, jasRightIndent: t.jasRightIndent,
-            jasHyphenate: t.jasHyphenate,
-            jasHangingPunctuation: t.jasHangingPunctuation,
-            jasListStyle: t.jasListStyle,
-            textAlign: t.textAlign, textAlignLast: t.textAlignLast,
-            textIndent: t.textIndent,
-            jasSpaceBefore: t.jasSpaceBefore, jasSpaceAfter: t.jasSpaceAfter,
-            jasWordSpacingMin: t.jasWordSpacingMin,
-            jasWordSpacingDesired: t.jasWordSpacingDesired,
-            jasWordSpacingMax: t.jasWordSpacingMax,
-            jasLetterSpacingMin: t.jasLetterSpacingMin,
-            jasLetterSpacingDesired: t.jasLetterSpacingDesired,
-            jasLetterSpacingMax: t.jasLetterSpacingMax,
-            jasGlyphScalingMin: t.jasGlyphScalingMin,
-            jasGlyphScalingDesired: t.jasGlyphScalingDesired,
-            jasGlyphScalingMax: t.jasGlyphScalingMax,
-            jasAutoLeading: t.jasAutoLeading,
-            jasSingleWordJustify: t.jasSingleWordJustify,
-            jasHyphenateMinWord: t.jasHyphenateMinWord,
-            jasHyphenateMinBefore: t.jasHyphenateMinBefore,
-            jasHyphenateMinAfter: t.jasHyphenateMinAfter,
-            jasHyphenateLimit: t.jasHyphenateLimit,
-            jasHyphenateZone: t.jasHyphenateZone,
-            jasHyphenateBias: t.jasHyphenateBias,
-            jasHyphenateCapitalized: t.jasHyphenateCapitalized,
-            letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-            rotate: t.rotate, styleName: t.styleName,
-            textDecoration: t.textDecoration, textRendering: t.textRendering,
-            textTransform: t.textTransform, transform: t.transform,
-            xmlLang: t.xmlLang)
-        result[i] = t
+        result[i].id = UInt32(i)
     }
     return result
 }
@@ -5257,7 +5233,8 @@ private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)
                              isolatedBlending: iso, knockoutGroup: ko,
                              id: id,
                              color: normalizeLayerColor(
-                                 elem.attribute(forName: "jas:layer-color")?.stringValue))), ownObb)
+                                 elem.attribute(forName: "jas:layer-color")?.stringValue),
+                             prints: elem.attribute(forName: "jas:layer-print")?.stringValue != "false")), ownObb)
     }
     return (.group(Group(children: children,
                          opacity: opacity, transform: transform,
@@ -14072,10 +14049,10 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
                 //
                 // This is a cross-TYPE conversion, so an explicit list is
                 // unavoidable; it is written as `g.<field>` so
-                // `scripts/check_swift_copy_sites.py` counts it -- 12 of 12
-                // today, and a thirteenth field ON LAYER turns it RED (measured
-                // when the twelfth, `color`, landed: STATUS-jas row 53(b); a
-                // Group carries no colour, so the promoted layer has none).
+                // `scripts/check_swift_copy_sites.py` counts it -- 13 of 13
+                // today, and one more field ON LAYER turns it RED (measured with
+                // `color` and `prints`, which a Group does not carry, so the
+                // promoted layer has no colour and is for print).
                 // A twelfth on GROUP alone does not, because the gate counts a
                 // construction against the type being CONSTRUCTED; that
                 // asymmetry is the honest limit of this particular watch.
@@ -14085,7 +14062,7 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
                                     blendMode: g.blendMode,
                                     isolatedBlending: g.isolatedBlending,
                                     knockoutGroup: g.knockoutGroup,
-                                    mask: g.mask, id: g.id, color: nil))
+                                    mask: g.mask, id: g.id, color: nil, prints: true))
             default:
                 // If the last layer is a wrapper this same loop made on a
                 // previous bare element, append to it; otherwise start a fresh

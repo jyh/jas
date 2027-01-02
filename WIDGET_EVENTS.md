@@ -627,7 +627,7 @@ port:
   whose native intercepts (`set_concept_param`) the catalog does not have.
 
 A Swift `combo_box` is a text field beside a menu of its declared options,
-as the Rust web combo is an input with a datalist: any typed value commits,
+as the Rust web combo is an input beside a list: any typed value commits,
 on Enter or focus loss and only when the text changed (the HTML `change`
 rule), and choosing an option commits its value. Until 2026-11-09 it was the
 menu alone, so only a declared option could be committed. A combo whose

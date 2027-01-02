@@ -119,7 +119,8 @@
     "underline": false,
     "strikethrough": false,
     "language": "en",
-    "anti_aliasing": "Sharp"
+    "anti_aliasing": "Sharp",
+    "no_break": false
   },
 
   "rich_run": {

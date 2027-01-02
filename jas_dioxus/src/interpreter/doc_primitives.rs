@@ -297,7 +297,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Document {
             layers: vec![layer],
@@ -344,7 +344,7 @@ mod tests {
             children: vec![std::rc::Rc::new(group)],
             isolated_blending: false, knockout_group: false,
             common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -576,7 +576,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L1".to_string()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let layer2 = Element::Layer(LayerElem {
             children: vec![std::rc::Rc::new(Element::Rect(RectElem {
@@ -591,7 +591,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L2".to_string()), locked: true, ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer1, layer2],
@@ -658,7 +658,7 @@ mod tests {
                 isolated_blending: false,
                 knockout_group: false,
                 common: CommonProps { name: Some("L1".to_string()), ..Default::default() },
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: Vec::new(),

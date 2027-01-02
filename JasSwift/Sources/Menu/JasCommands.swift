@@ -389,7 +389,7 @@ public struct JasCommands: Commands {
         // carrying Swift-side copies of zoom_step / min_zoom / max_zoom /
         // fit_padding_px (RULED 2026-07-27, transcripts/ZOOM_TOOL.md).
         case "zoom_in", "zoom_out", "zoom_to_actual_size",
-             "fit_active_artboard", "fit_all_artboards", "fit_in_window":
+             "fit_active_artboard", "fit_all_artboards", "fit_in_window", "fit_selection":
             guard let model = model else { return }
             ViewActions.dispatch(action, model: model)
         // Window: Toolbar, Panels and every panel item run their action's YAML

@@ -73,8 +73,11 @@ import Testing
 /// `layers_panel_select` (`modifier`, default "none"; STATUS-jas item 38 step
 /// 3c), is gated by the action corpus's `layers_panel_select_selects_the_row`,
 /// which dispatches it WITHOUT `modifier` and pins the replace; its effects
-/// read an absent modifier and "none" the same way.
-@Test func exactlyFourActionsDeclareParamDefaults() {
+/// read an absent modifier and "none" the same way. So do the effects of
+/// `delete_layer_orphan_confirm_ok` (`hidden_layers`, default false) and of
+/// `layer_options_confirm` (`print`, default true): the action corpus
+/// dispatches both without it.
+@Test func exactlySixActionsDeclareParamDefaults() {
     let actions = WorkspaceData.load()?.data["actions"] as? [String: Any] ?? [:]
     #expect(!actions.isEmpty)
     var withDefaults: [String] = []
@@ -87,7 +90,8 @@ import Testing
         if anyDefault { withDefaults.append(name) }
     }
     #expect(withDefaults.sorted()
-            == ["artboards_panel_select", "layers_panel_select", "zoom_in", "zoom_out"])
+            == ["artboards_panel_select", "delete_layer_orphan_confirm_ok", "layer_options_confirm",
+                "layers_panel_select", "zoom_in", "zoom_out"])
 }
 
 /// `artboards_panel_select` dispatched WITHOUT `modifier` — the third verb, and

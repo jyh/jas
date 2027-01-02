@@ -81,6 +81,9 @@ pub mod resolve_key;
 // Gated: `save_session` takes `&[TabState]`, i.e. the app shell.
 #[cfg(feature = "web")]
 pub(crate) mod session;
+// Not gated: what it takes from the app shell is gated inside.
+#[allow(dead_code)]
+pub(crate) mod screen_color;
 // Cross-language fixture serialization; consumed only by tests and
 // the workspace_roundtrip binary, not the main lib. NOT gated: it is the
 // serializer the conformance corpus compares through.

@@ -1,0 +1,272 @@
+[
+  {
+    "_doc": "A circle of four curves that begins at its top, 150,75. The drag goes from the upper left over the top to the upper right: a quarter of the way round, over the start. The two upper curves, which it touches, are replaced, and the lower right and lower left curves stay. The path begins where the replaced curves began, at 75,150, and stays closed.",
+    "name": "paintbrush_edit_over_the_start",
+    "setup_svg": "closed_paths_to_redraw.svg",
+    "tool": "paintbrush",
+    "app_state": {
+      "paintbrush_fidelity": 3,
+      "paintbrush_edit_selected_paths": true,
+      "paintbrush_edit_within": 12
+    },
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 97,
+        "y": 97,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 120,
+        "y": 50,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 180,
+        "y": 50,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 203,
+        "y": 97
+      }
+    ],
+    "expected_json": "paintbrush_edit_over_the_start_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same the other way round, against the direction of the path: the drawn points are turned round, and the same two curves are replaced.",
+    "name": "paintbrush_edit_over_the_start_backwards",
+    "setup_svg": "closed_paths_to_redraw.svg",
+    "tool": "paintbrush",
+    "app_state": {
+      "paintbrush_fidelity": 3,
+      "paintbrush_edit_selected_paths": true,
+      "paintbrush_edit_within": 12
+    },
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 203,
+        "y": 97,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 180,
+        "y": 50,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 120,
+        "y": 50,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 97,
+        "y": 97
+      }
+    ],
+    "expected_json": "paintbrush_edit_over_the_start_backwards_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "From the upper right round the bottom to the upper left, three quarters of the way: the pointer runs along the way that does not cross the start, and that is replaced, though it is the longer one.",
+    "name": "paintbrush_edit_the_long_way_round",
+    "setup_svg": "closed_paths_to_redraw.svg",
+    "tool": "paintbrush",
+    "app_state": {
+      "paintbrush_fidelity": 3,
+      "paintbrush_edit_selected_paths": true,
+      "paintbrush_edit_within": 12
+    },
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 203,
+        "y": 97,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 240,
+        "y": 150,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 150,
+        "y": 240,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 150,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 97,
+        "y": 97
+      }
+    ],
+    "expected_json": "paintbrush_edit_the_long_way_round_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "From the upper right to the lower right the shorter way does not cross the start. The path still begins at its top.",
+    "name": "paintbrush_edit_beside_the_start",
+    "setup_svg": "closed_paths_to_redraw.svg",
+    "tool": "paintbrush",
+    "app_state": {
+      "paintbrush_fidelity": 3,
+      "paintbrush_edit_selected_paths": true,
+      "paintbrush_edit_within": 12
+    },
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 203,
+        "y": 97,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 250,
+        "y": 150,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 203,
+        "y": 203
+      }
+    ],
+    "expected_json": "paintbrush_edit_beside_the_start_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A square whose last side is drawn by its close alone, drawn again from its last corner, 300,150, to its first, 300,75: along the side of the close. The square stays closed, and its top and right side are as they were.",
+    "name": "paintbrush_edit_over_a_bare_close",
+    "setup_svg": "closed_paths_to_redraw.svg",
+    "tool": "paintbrush",
+    "app_state": {
+      "paintbrush_fidelity": 3,
+      "paintbrush_edit_selected_paths": true,
+      "paintbrush_edit_within": 12
+    },
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 300,
+        "y": 150,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 280,
+        "y": 130,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 280,
+        "y": 95,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 300,
+        "y": 75
+      }
+    ],
+    "expected_json": "paintbrush_edit_over_a_bare_close_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same corners of a square that is open, with no close: there is no way over the start, and all between the two corners is replaced.",
+    "name": "paintbrush_edit_an_open_path_over_its_ends",
+    "setup_svg": "closed_paths_to_redraw.svg",
+    "tool": "paintbrush",
+    "app_state": {
+      "paintbrush_fidelity": 3,
+      "paintbrush_edit_selected_paths": true,
+      "paintbrush_edit_within": 12
+    },
+    "selection": [
+      [
+        0,
+        2
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 450,
+        "y": 150,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 430,
+        "y": 130,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 430,
+        "y": 95,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 450,
+        "y": 75
+      }
+    ],
+    "expected_json": "paintbrush_edit_an_open_path_over_its_ends_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

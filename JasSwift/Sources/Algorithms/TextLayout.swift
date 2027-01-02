@@ -360,6 +360,23 @@ func shapedSpacingAfterRuns(
     return out
 }
 
+/// The same where each run has a spacing of its own: a letter in two runs has the one of
+/// the run it ends in.
+func shapedSpacingAfterRuns(_ texts: [String], _ measurers: [(String) -> Double], spacings: [Double]) -> [Double] {
+    guard spacings.contains(where: { $0 != 0 }) else { return Array(repeating: 0, count: texts.joined().count) }
+    var out = shapedSpacingAfterRuns(texts, measurers, spacing: 1)
+    let owners = wholeLetterOwners(texts.joined())
+    var own = Array(repeating: 0.0, count: out.count), scalar = 0
+    for (text, spacing) in zip(texts, spacings) {
+        for _ in text.unicodeScalars {
+            own[owners[scalar]] = spacing
+            scalar += 1
+        }
+    }
+    for i in out.indices { out[i] *= own[i] }
+    return out
+}
+
 /// Add `spacing` once per visible shaped letter in `text` (`widths.count == text.count`),
 /// merging virama-joined clusters that `measure` joins and skipping invisible format
 /// clusters (row 709) and joined cursive scripts (row 701 (b)). When `spacing == 0.0`,
@@ -386,6 +403,19 @@ public func layoutText(_ content: String,
                        measure: (String) -> Double,
                        perCharWidths: [Double]? = nil,
                        firstLineExtra: Double = 0.0) -> TextLayout {
+    layoutText(content, maxWidth: maxWidth, fontSize: fontSize, measure: measure,
+               perCharWidths: perCharWidths, firstLineExtra: firstLineExtra, noBreak: [])
+}
+
+/// `layoutText` with the letters that have No Break (one flag for each letter, or
+/// none at all).
+private func layoutText(_ content: String,
+                        maxWidth: Double,
+                        fontSize: Double,
+                        measure: (String) -> Double,
+                        perCharWidths: [Double]?,
+                        firstLineExtra: Double,
+                        noBreak: [Bool]) -> TextLayout {
     let lineHeight = fontSize
     let ascent = fontSize * 0.8
 
@@ -457,6 +487,7 @@ public func layoutText(_ content: String,
         while end < n && chars[end] != "\n" && (isSpaceChar(chars[end]) == isWs) {
             end += 1
         }
+        if !isWs { end = heldWordEnd(noBreak, chars, end) }
         let tokenW = tokenWidth(idx, end)
 
         if isWs {
@@ -480,10 +511,12 @@ public func layoutText(_ content: String,
                 x = 0.0
             }
             if maxWidth > 0.0 && tokenW > lineMax(lineNo) && x == 0.0 {
-                // Char-by-char break for an over-long token.
+                // Char-by-char break for an over-long token, but not between
+                // two letters that both have No Break.
                 for k in 0..<(end - idx) {
                     let cw = widths[idx + k]
-                    if x + cw > lineMax(lineNo) && x > 0.0 {
+                    if x > 0.0, let on = heldWidth(noBreak, widths, idx + k, idx, end),
+                       x + on > lineMax(lineNo) {
                         pushLine(lineStart, idx + k, false, x)
                         lineNo += 1
                         lineStart = idx + k
@@ -559,7 +592,8 @@ public func layoutTextWithHyphen(_ content: String,
                                  opts: HyphenOpts,
                                  measure: (String) -> Double,
                                  firstLineExtra: Double = 0.0,
-                                 perCharWidths: [Double]? = nil) -> TextLayout {
+                                 perCharWidths: [Double]? = nil,
+                                 noBreak: [Bool] = []) -> TextLayout {
     let lineHeight = fontSize
     let ascent = fontSize * 0.8
     let chars = Array(content)
@@ -636,6 +670,7 @@ public func layoutTextWithHyphen(_ content: String,
             idx = end
             continue
         }
+        end = heldWordEnd(noBreak, chars, end)
         let token = String(chars[idx..<end])
         let tokenW = spanWidth(idx, end)
         if maxWidth > 0 && x + tokenW > lineMax(lineNo) && x > 0 {
@@ -648,6 +683,7 @@ public func layoutTextWithHyphen(_ content: String,
             let tokenChars = Array(token)
             let startsCapital = tokenChars.first?.isUppercase ?? false
             let allowed = tokenChars.count >= opts.minWord
+                && (noBreak.isEmpty || !noBreak[idx..<end].contains(true))
                 && (opts.allowCapitalized || !startsCapital)
             if allowed {
                 let breaks = hyphenate(token, patterns: enUsPatternsSample,
@@ -728,7 +764,8 @@ public func layoutTextWithHyphen(_ content: String,
             // Char-by-char break for an over-long token.
             for k in 0..<(end - idx) {
                 let cw = widths[idx + k]
-                if x + cw > lineMax(lineNo) && x > 0 {
+                if x > 0, let on = heldWidth(noBreak, widths, idx + k, idx, end),
+                   x + on > lineMax(lineNo) {
                     pushLine(lineStart, idx + k, false, x, false)
                     lineNo += 1
                     lineStart = idx + k
@@ -935,6 +972,9 @@ public struct ParagraphSegment: Equatable {
     /// words starting with an uppercase letter are NOT broken at
     /// hyphenation candidates. Avoids breaks like "T-rump".
     public var hyphenateCapitalized: Bool
+    /// The ranges of the whole text whose letters have `jas:no-break`, in
+    /// order (TEXT_LAYOUT.md, *Letters held together*).
+    public var noBreak: [Range<Int>]
 
     public init(charStart: Int = 0, charEnd: Int = 0,
                 leftIndent: Double = 0, rightIndent: Double = 0,
@@ -952,7 +992,8 @@ public struct ParagraphSegment: Equatable {
                 hyphenateMinBefore: Int = 2,
                 hyphenateMinAfter: Int = 2,
                 hyphenateBias: Int = 0,
-                hyphenateCapitalized: Bool = false) {
+                hyphenateCapitalized: Bool = false,
+                noBreak: [Range<Int>] = []) {
         self.charStart = charStart
         self.charEnd = charEnd
         self.leftIndent = leftIndent
@@ -974,7 +1015,52 @@ public struct ParagraphSegment: Equatable {
         self.hyphenateMinAfter = hyphenateMinAfter
         self.hyphenateBias = hyphenateBias
         self.hyphenateCapitalized = hyphenateCapitalized
+        self.noBreak = noBreak
     }
+}
+
+/// Which letters of `start..<end` have No Break. Empty when none has.
+private func noBreakLetters(_ ranges: [Range<Int>], _ start: Int, _ end: Int) -> [Bool] {
+    var out: [Bool] = []
+    for r in ranges {
+        let (a, b) = (max(r.lowerBound, start), min(r.upperBound, end))
+        guard a < b else { continue }
+        if out.isEmpty { out = Array(repeating: false, count: end - start) }
+        for i in a..<b { out[i - start] = true }
+    }
+    return out
+}
+
+/// Whether no line may end at the row of blanks `[a, b)`: it and the letter at
+/// each side of it have No Break.
+private func heldRow(_ noBreak: [Bool], _ chars: [Character], _ a: Int, _ b: Int) -> Bool {
+    a > 0 && b < noBreak.count && noBreak[(a - 1)...b].allSatisfy { $0 }
+        && chars[a - 1] != "\n" && chars[b] != "\n"
+}
+
+/// The end of the word that ends at `end`, with the words that held rows of
+/// blanks tie to it: they are one word for the greedy lines.
+private func heldWordEnd(_ noBreak: [Bool], _ chars: [Character], _ wordEnd: Int) -> Int {
+    var end = wordEnd
+    while !noBreak.isEmpty && end < chars.count {
+        var next = end
+        while next < chars.count && chars[next] != "\n" && isSpaceChar(chars[next]) { next += 1 }
+        if next == end || !heldRow(noBreak, chars, end, next) { break }
+        end = next
+        while end < chars.count && chars[end] != "\n" && !isSpaceChar(chars[end]) { end += 1 }
+    }
+    return end
+}
+
+/// How wide the word `[start, end)` goes on from `at` without a place where a
+/// line may end; nil where no line may begin, between two letters that both have
+/// No Break.
+private func heldWidth(_ noBreak: [Bool], _ widths: [Double], _ at: Int, _ start: Int, _ end: Int) -> Double? {
+    if noBreak.isEmpty { return widths[at] }
+    if at > start && noBreak[at - 1] && noBreak[at] { return nil }
+    var (w, i) = (widths[at], at + 1)
+    while i < end && noBreak[i - 1] && noBreak[i] { w += widths[i]; i += 1 }
+    return w
 }
 
 /// True if `c` may hang into the *left* margin per PARAGRAPH.md
@@ -1102,6 +1188,7 @@ public func layoutTextWithParagraphs(_ content: String,
         let segWidths: [Double]? = perCharWidths.map {
             Array($0[seg.charStart..<seg.charEnd])
         }
+        let noBreak = noBreakLetters(seg.noBreak, seg.charStart, seg.charEnd)
         if seg.textAlign == .justify && effectiveMax > 0 {
             // Justify dispatch is nested (not folded into one `if`)
             // so that a nil composer result falls back to PLAIN
@@ -1115,13 +1202,14 @@ public func layoutTextWithParagraphs(_ content: String,
                                               fontSize: fontSize, seg: seg,
                                               measure: measure,
                                               firstLineExtra: firstLineExtra,
-                                              perCharWidths: segWidths) {
+                                              perCharWidths: segWidths,
+                                              noBreak: noBreak) {
                 para = kp
             } else {
                 para = layoutText(slice, maxWidth: effectiveMax,
                                   fontSize: fontSize, measure: measure,
                                   perCharWidths: segWidths,
-                                  firstLineExtra: firstLineExtra)
+                                  firstLineExtra: firstLineExtra, noBreak: noBreak)
             }
         } else if seg.hyphenate && effectiveMax > 0 {
             // Plain (non-justify) layout supports hyphenation via a
@@ -1136,12 +1224,12 @@ public func layoutTextWithParagraphs(_ content: String,
                                         fontSize: fontSize, opts: opts,
                                         measure: measure,
                                         firstLineExtra: firstLineExtra,
-                                        perCharWidths: segWidths)
+                                        perCharWidths: segWidths, noBreak: noBreak)
         } else {
             para = layoutText(slice, maxWidth: effectiveMax,
                               fontSize: fontSize, measure: measure,
                               perCharWidths: segWidths,
-                              firstLineExtra: firstLineExtra)
+                              firstLineExtra: firstLineExtra, noBreak: noBreak)
         }
         let firstLineNoInCombined = allLines.count
         let linesN = para.lines.count
@@ -1278,7 +1366,8 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                           fontSize: Double, seg: ParagraphSegment,
                           measure: (String) -> Double,
                           firstLineExtra: Double = 0.0,
-                          perCharWidths: [Double]? = nil) -> TextLayout? {
+                          perCharWidths: [Double]? = nil,
+                          noBreak: [Bool] = []) -> TextLayout? {
     let lineHeight = fontSize
     let ascent = fontSize * 0.8
     let chars = Array(content)
@@ -1324,6 +1413,11 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
             if sliceChars[i].isWhitespace {
                 var j = i
                 while j < sliceChars.count && sliceChars[j].isWhitespace { j += 1 }
+                if heldRow(noBreak, chars, paraStart + i, paraStart + j) {
+                    // A glue behind a penalty is no place for a break, nor is this penalty.
+                    items.append(.penalty(width: 0, value: kpPenaltyInfinity, flagged: false,
+                                          charIdx: paraStart + i))
+                }
                 items.append(.glue(width: desiredW, stretch: stretchW,
                                    shrink: shrinkW,
                                    charIdx: paraStart + i))
@@ -1339,7 +1433,8 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
             // allowed — without this, "Trump" hyphenates to
             // "T-rump" via the sample pattern set.
             let startsCapital = word.first?.isUppercase ?? false
-            if seg.hyphenate && word.count >= seg.hyphenateMinWord
+            let held = !noBreak.isEmpty && noBreak[(paraStart + wordStart)..<(paraStart + i)].contains(true)
+            if seg.hyphenate && !held && word.count >= seg.hyphenateMinWord
                 && (seg.hyphenateCapitalized || !startsCapital) {
                 let breaks = hyphenate(word, patterns: enUsPatternsSample,
                                         minBefore: seg.hyphenateMinBefore,

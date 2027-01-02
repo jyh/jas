@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="0 0 96 96" width="96" height="96">
+  <g inkscape:groupmode="layer" inkscape:label="Ground">
+    <use id="i1" xlink:href="#r1" x="48" y="0"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Old" display="none">
+    <rect id="r1" x="0" y="0" width="16" height="16" fill="rgb(255,0,0)" stroke="none"/>
+  </g>
+</svg>

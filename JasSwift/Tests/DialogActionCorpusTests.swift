@@ -218,6 +218,12 @@ private func runCase(_ tc: [String: Any], root: String) -> [String] {
             switch panelMenuCommand(pm, ws: ws) {
             case .success(let (kind, cmd)):
                 var layout = WorkspaceLayout.defaultLayout()
+                // `grey`: the row cannot be chosen now, and is not pressed.
+                let grey = pm["grey"] as? Bool ?? false
+                guard panelIsEnabled(kind, cmd: cmd, layout: layout, model: m) != grey else {
+                    return ["\(name): the row \(cmd) is not as grey as the corpus says"]
+                }
+                if grey { continue }
                 panelDispatch(kind, cmd: cmd,
                               addr: PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0),
                               layout: &layout, model: m)

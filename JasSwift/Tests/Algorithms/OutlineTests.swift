@@ -80,6 +80,19 @@ private func quarter(_ r: Double) -> OutlineSide {
     #expect(abs(abs(outlineRingArea(set[0])) - Double.pi * 100) < 0.1)
 }
 
+/// At a corner of the Pen both handles lie on the anchors, and the curve stands
+/// still there. By rounding it seemed to turn just before its end.
+@Test func aSideOfThePenDoesNotFoldAtItsEnds() {
+    for i in 0..<2000 {
+        let a: Pt = (15, 137), b: Pt = (Double(i) * 0.7 - 300, 198 + Double(i % 37))
+        #expect(OutlineSide.curve(a, a, b, b).folds().isEmpty, "\(b)")
+    }
+    // One that does go past its end and back folds once.
+    #expect(OutlineSide.curve((0, 0), (0, 0), (30, 40), (15, 20)).folds().count == 1)
+    // One that turns twice, each time level with its other end.
+    #expect(OutlineSide.curve((0, 0), (300, 0), (-200, 0), (100, 0)).folds().count == 2)
+}
+
 /// Where halving a curve gives the same curve again, the search ends.
 @Test func theSearchNearACurveEndsWithHugeNumbers() {
     let (a, b) = (1e17 + 16, 1e17 + 32)

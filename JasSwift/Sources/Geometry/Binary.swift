@@ -682,7 +682,8 @@ private func packTspan(_ t: Tspan) -> MsgValue {
     // Slot 51: three-state per-range fill override; Slot 52: three-state
     // per-range stroke override. Both omitted when nil/inherit so existing
     // binary wire goldens stay byte-identical.
-    if t.fill != nil || t.stroke != nil {
+    let scripted = t.jasScript != nil || t.horizontalScale != nil || t.verticalScale != nil
+    if t.fill != nil || t.stroke != nil || scripted {
         if let fill = t.fill {
             switch fill {
             case .noFill: arr.append(vstr("none"))
@@ -697,6 +698,11 @@ private func packTspan(_ t: Tspan) -> MsgValue {
         case .noStroke: arr.append(vstr("none"))
         case .paint(let s): arr.append(packStroke(s))
         }
+    }
+    // Slots 53 to 55: the piece's script and scales, together where one is set.
+    if scripted {
+        if t.stroke == nil { arr.append(.nil) }
+        arr += [optStr(t.jasScript), optF64(t.horizontalScale), optF64(t.verticalScale)]
     }
     return .array(arr)
 }
@@ -753,6 +759,9 @@ private func unpackTspan(_ v: MsgValue) throws -> Tspan {
         jasFractionalWidths: asOptBool(get(10)),
         jasKerningMode: asOptStr(get(11)),
         jasNoBreak: asOptBool(get(12)),
+        jasScript: asOptStr(get(53)),
+        horizontalScale: asOptF64(get(54)),
+        verticalScale: asOptF64(get(55)),
         // Slots 22..50 (see packTspan). `get` is already tolerant of a short
         // array, so a pre-2026-07-27 blob -- including every .bin the frozen
         // Python writer produced -- still reads with these fields nil.
@@ -1060,7 +1069,12 @@ private func packElement(_ elem: Element) -> MsgValue {
     // pair, and only when the layer has one: a colourless layer packs exactly
     // the slots it did before (the wire goldens stay byte-identical), and an
     // older reader ignores a trailing slot. Mirrors Rust's `pack_element`.
-    if case .layer(let l) = elem, let c = l.color { slots.append(.string(c)) }
+    // One that is not for print has a `false` after that slot, which is then
+    // there also without a colour.
+    if case .layer(let l) = elem {
+        if let c = l.color { slots.append(.string(c)) } else if !l.prints { slots.append(.nil) }
+        if !l.prints { slots.append(vbool(false)) }
+    }
     if let settings = textSettingsSlot(elem) { slots.append(settings) }
     if case .live(let v) = elem { slots += liveSlots(v) }
     return .array(slots)
@@ -1556,6 +1570,13 @@ private func layerColorSlot(_ arr: [MsgValue]) -> String? {
     return normalizeLayerColor(s)
 }
 
+/// The slot after it: `false` for a layer that is not for print.
+private func layerPrintsSlot(_ arr: [MsgValue]) -> Bool {
+    let pi = tagBaseArity(tagLayer) + tagExtLen(tagLayer) + 3
+    guard pi < arr.count, case .bool(false) = arr[pi] else { return true }
+    return false
+}
+
 /// A text, read outside `unpackElement` for the reason that
 /// ``unpackTransformed(_:name:id:transform:opacity:locked:visibility:blendMode:mask:)``
 /// is: what an arm of that function builds is in its frame at every level.
@@ -1652,7 +1673,7 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
                             blendMode: mode,
                             isolatedBlending: iso, knockoutGroup: ko,
                             mask: mask, id: id,
-                            color: layerColorSlot(arr)))
+                            color: layerColorSlot(arr), prints: layerPrintsSlot(arr)))
     case tagGroup:
         let children = try asArray(at(arr, 7)).map { try unpackElement($0) }
         let (iso, ko) = containerFlagSlots(arr, tagGroup)

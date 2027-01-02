@@ -266,6 +266,16 @@ impl TabState {
     }
 }
 
+/// A tool's key that is down (TOOLS.md, *The key Z lends the Zoom tool*).
+pub(crate) struct KeyLoan {
+    /// The place of the key on the keyboard.
+    code: String,
+    /// The tool that was in use.
+    prior: ToolKind,
+    /// The pointer was pressed since.
+    used: bool,
+}
+
 /// Shared application state.
 pub(crate) struct AppState {
     pub(crate) tabs: Vec<TabState>,
@@ -275,6 +285,8 @@ pub(crate) struct AppState {
     /// releases. None when no Space-held pass-through is active. Per
     /// HAND_TOOL.md §Spacebar pass-through.
     pub(crate) prior_tool_for_spacebar: Option<ToolKind>,
+    /// The key that is down and has chosen a tool it can lend ([`KeyLoan`]).
+    pub(crate) key_loan: Option<KeyLoan>,
     pub(crate) app_config: super::workspace::AppConfig,
     pub(crate) workspace_layout: super::workspace::WorkspaceLayout,
     /// Which fill/stroke square is on top (active). true = fill, false = stroke.
@@ -731,6 +743,7 @@ impl AppState {
             active_tab,
             active_tool: ToolKind::Selection,
             prior_tool_for_spacebar: None,
+            key_loan: None,
             app_config,
             workspace_layout,
             fill_on_top: true,
@@ -1194,6 +1207,36 @@ impl AppState {
     pub(crate) fn give_back_space_tool(&mut self) -> bool {
         let Some(prior) = self.prior_tool_for_spacebar.take() else { return false };
         self.set_tool(prior);
+        true
+    }
+
+    /// A tool's own key goes down (TOOLS.md, *The key Z lends the Zoom tool*).
+    /// The caller has chosen the tool; `prior` is the one that was in use.
+    /// `code` is the place of the key, for with Alt it gives another letter.
+    pub(crate) fn key_took_tool(&mut self, code: &str, prior: ToolKind) {
+        self.key_loan = (self.active_tool == ToolKind::Zoom && prior != ToolKind::Zoom)
+            .then(|| KeyLoan { code: code.into(), prior, used: false });
+    }
+
+    /// The pointer was pressed while the key was down: the tool is only lent.
+    pub(crate) fn lent_key_is_used(&mut self) {
+        if let Some(loan) = &mut self.key_loan { loan.used = true; }
+    }
+
+    /// The key went up, or the window lost the keys (`None`). If the pointer was
+    /// pressed meanwhile the tool that was in use comes back; else the key was
+    /// tapped, and the tool stays chosen. True when a tool came back.
+    pub(crate) fn give_back_key_tool(&mut self, code: Option<&str>) -> bool {
+        if code.is_some_and(|c| self.key_loan.as_ref().is_none_or(|l| l.code != c)) { return false; }
+        let Some(loan) = self.key_loan.take() else { return false };
+        if !loan.used { return false; }
+        // The space bar has the Hand at the moment: what it gives back is that tool.
+        if self.prior_tool_for_spacebar == Some(ToolKind::Zoom) {
+            self.prior_tool_for_spacebar = Some(loan.prior);
+            return false;
+        }
+        if self.active_tool != ToolKind::Zoom { return false; }
+        self.set_tool(loan.prior);
         true
     }
 
@@ -1838,6 +1881,7 @@ impl AppState {
             tab.model.generation(),
             // The anchor squares are a fixed screen size (finding 9).
             tab.model.zoom_level,
+            false,
         );
         drop(ctx_guard);
 
@@ -1861,6 +1905,37 @@ impl AppState {
             tool.draw_overlay(&tab.model, &mut octx);
             octx.finish();
         }
+    }
+
+    /// The colour of the drawing at a point of the canvas, in its pixels: what
+    /// the artboards and the elements show there, without the handles, borders
+    /// and names around them. None where nothing is drawn.
+    pub(crate) fn drawn_color_at(&self, x: f64, y: f64) -> Option<Color> {
+        let document = web_sys::window()?.document()?;
+        let shown: HtmlCanvasElement = document.get_element_by_id("jas-canvas")?.unchecked_into();
+        let canvas: HtmlCanvasElement = document.create_element("canvas").ok()?.unchecked_into();
+        canvas.set_width(shown.width());
+        canvas.set_height(shown.height());
+        let ctx: CanvasRenderingContext2d = canvas.get_context("2d").ok()??.unchecked_into();
+        let tab = self.tab()?;
+        ctx.translate(tab.model.view_offset_x, tab.model.view_offset_y).ok()?;
+        ctx.scale(tab.model.zoom_level, tab.model.zoom_level).ok()?;
+        render::render(
+            &ctx,
+            canvas.width() as f64,
+            canvas.height() as f64,
+            tab.model.document(),
+            &[],
+            tab.model.mask_isolation_path.as_deref(),
+            None,
+            &self.brush_libraries,
+            tab.model.id_index(),
+            tab.model.generation(),
+            tab.model.zoom_level,
+            true,
+        );
+        let d = ctx.get_image_data(x.floor(), y.floor(), 1.0, 1.0).ok()?.data();
+        super::screen_color::on_white([d[0], d[1], d[2], d[3]])
     }
 
     /// Whether the first selected Text / TextPath has an empty
@@ -1985,55 +2060,82 @@ impl AppState {
     /// No-op when no tab is active, when the selection is empty, or when
     /// the selected element is not a Text / TextPath.
     pub(crate) fn apply_character_panel_to_selection(&mut self, edited: &str) {
-        use crate::geometry::element::{Element, TextElem, TextPathElem};
         // A field owning no element attribute must not reach the document.
         let Some(group) = CharacterEditGroup::from_field(edited) else { return };
         let cp = self.character_panel.clone();
-        let active_tool = self.active_tool;
-        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
-
-        // While a text is being typed in, the press is for a part of it: the
-        // letters selected, or, at a bare caret, the letter typed next. The
-        // law is the whole text's, asked with what each piece is drawn with
-        // (CHARACTER.md, The same law on a part of a text).
-        if let Some(session) = tab.tools.get_mut(&active_tool).and_then(|t| t.edit_session_mut()) {
-            // A group no piece can hold writes nothing, not even an undo step.
-            if !group.writes_tspan_field() { return; }
-            let path = session.current_path();
-            let doc = tab.model.document();
-            let Some(elem) = doc.get_element(&path) else { return };
-            let Some(base) = character_attrs_of(elem) else { return };
-            let (Element::Text(TextElem { tspans, .. }) | Element::TextPath(TextPathElem { tspans, .. })) = elem
-                else { return };
-            if !session.has_selection() {
-                let lands = piece_a_letter_joins(tspans, session.insertion)
-                    .map_or_else(|| base.clone(), |t| attrs_over(&base, t));
-                let mut letter = session.pending_override.clone().unwrap_or_default();
-                let drawn = attrs_over(&lands, &letter);
-                press_on_piece(&mut letter, drawn, &cp, group);
-                session.set_pending_override(&letter);
-                return;
-            }
-            let (lo, hi) = session.selection_range();
-            let pressed = write_on_letters(tspans, lo, hi, elem, |t| {
-                let drawn = attrs_over(&base, t);
-                press_on_piece(t, drawn, &cp, group);
-            });
-            let mut new_elem = elem.clone();
-            if let Element::Text(TextElem { tspans, .. }) | Element::TextPath(TextPathElem { tspans, .. }) = &mut new_elem {
-                *tspans = pressed;
-            }
-            let new_doc = doc.replace_element(&path, new_elem);
-            tab.model.edit_document(new_doc);
-            return;
-        }
+        // While a text is being typed in, the press is for a part of it.
+        if self.write_while_typing(|t, drawn| press_on_piece(t, drawn, &cp, group)) { return; }
 
         // WHOLE-ELEMENT ROUTE: the one route the engine also has, so it is
         // the shared host's (W2b-6). The route above is NOT shared: it reads
         // the active tool's edit session, which the engine has no instance of.
         // Self-bracketing single write, so a multi-element font change is one
         // undo step (OP_LOG.md Increment 1).
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
         crate::interpreter::character_host::apply_to_selection(&mut tab.model, &cp, edited);
+    }
+
+    /// `write` on a part of the text that is being typed in: the letters
+    /// selected, or, at a bare caret, the letter typed next. It is given each
+    /// piece and what that is drawn with (CHARACTER.md, The same law on a part
+    /// of a text). False when no text is being typed in.
+    fn write_while_typing(
+        &mut self,
+        write: impl Fn(&mut crate::geometry::tspan::Tspan, crate::interpreter::character_host::CharacterAttrs),
+    ) -> bool {
+        use crate::geometry::element::{Element, TextElem, TextPathElem};
+        let active_tool = self.active_tool;
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return false };
+        let Some(session) = tab.tools.get_mut(&active_tool).and_then(|t| t.edit_session_mut())
+            else { return false };
+        let path = session.current_path();
+        let doc = tab.model.document();
+        let Some(elem) = doc.get_element(&path) else { return true };
+        let Some(base) = character_attrs_of(elem) else { return true };
+        let (Element::Text(TextElem { tspans, .. }) | Element::TextPath(TextPathElem { tspans, .. })) = elem
+            else { return true };
+        if !session.has_selection() {
+            let lands = piece_a_letter_joins(tspans, session.insertion)
+                .map_or_else(|| base.clone(), |t| attrs_over(&base, t));
+            let mut letter = session.pending_override.clone().unwrap_or_default();
+            let drawn = attrs_over(&lands, &letter);
+            write(&mut letter, drawn);
+            session.set_pending_override(&letter);
+            return true;
+        }
+        let (lo, hi) = session.selection_range();
+        let pressed = write_on_letters(tspans, lo, hi, elem, |t| {
+            let drawn = attrs_over(&base, t);
+            write(t, drawn);
+        });
+        let mut new_elem = elem.clone();
+        if let Element::Text(TextElem { tspans, .. }) | Element::TextPath(TextPathElem { tspans, .. }) = &mut new_elem {
+            *tspans = pressed;
+        }
+        let new_doc = doc.replace_element(&path, new_elem);
+        tab.model.edit_document(new_doc);
+        true
+    }
+
+    /// The Character panel's Reset Panel: its own fields at their defaults,
+    /// but for the Snap to Glyph boxes, and the letters plain: the selected
+    /// texts, or the part of the text that is being typed in.
+    pub(crate) fn reset_character_panel(&mut self) {
+        let kept = self.character_panel.clone();
+        self.character_panel = CharacterPanelState {
+            snap_to_glyph_visible: kept.snap_to_glyph_visible,
+            snap_baseline: kept.snap_baseline,
+            snap_x_height: kept.snap_x_height,
+            snap_glyph_bounds: kept.snap_glyph_bounds,
+            snap_proximity_guides: kept.snap_proximity_guides,
+            snap_angular_guides: kept.snap_angular_guides,
+            snap_anchor_point: kept.snap_anchor_point,
+            ..Default::default()
+        };
+        if self.write_while_typing(|t, _| crate::interpreter::character_host::plain_piece(t)) { return; }
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            crate::interpreter::character_host::reset_selection(&mut tab.model);
+        }
     }
 
     /// Push the typed paragraph panel state onto every paragraph
@@ -2613,6 +2715,56 @@ mod align_panel_state_tests {
         assert!(!st.align_panel.use_preview_bounds);
     }
 
+    /// TOOLS.md, *The key Z lends the Zoom tool*: the Mac's `KeyLoanTests`.
+    #[test]
+    fn z_lends_the_zoom_tool_when_the_pointer_is_pressed_meanwhile() {
+        fn down(st: &mut AppState) {
+            st.give_back_key_tool(None);
+            let prior = st.active_tool;
+            st.set_tool(ToolKind::Zoom);
+            st.key_took_tool("KeyZ", prior);
+        }
+        let mut st = AppState::new();
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Zoom, "a tap chooses it");
+
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(!st.give_back_key_tool(Some("KeyX")), "another key goes up");
+        assert_eq!(st.active_tool, ToolKind::Zoom);
+        assert!(st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Pen);
+        assert!(!st.give_back_key_tool(Some("KeyZ")), "once");
+
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(st.give_back_key_tool(None), "the window loses the keys");
+        assert_eq!(st.active_tool, ToolKind::Pen);
+
+        down(&mut st);
+        st.lent_key_is_used();
+        st.set_tool(ToolKind::Rect);
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Rect, "another tool was chosen meanwhile");
+
+        st.set_tool(ToolKind::Pen);
+        down(&mut st);
+        st.lent_key_is_used();
+        st.lend_hand_to_space();
+        assert!(!st.give_back_key_tool(Some("KeyZ")));
+        assert_eq!(st.active_tool, ToolKind::Hand, "Space has the Hand still");
+        assert!(st.give_back_space_tool());
+        assert_eq!(st.active_tool, ToolKind::Pen);
+
+        st.set_tool(ToolKind::Zoom);
+        down(&mut st);
+        st.lent_key_is_used();
+        assert!(!st.give_back_key_tool(Some("KeyZ")), "Zoom was in use already");
+    }
+
     /// Row 838, HAND_TOOL.md "Spacebar pass-through": the Mac's `SpaceHandTests`.
     #[test]
     fn space_lends_the_hand_and_gives_the_tool_back_once() {
@@ -2693,7 +2845,7 @@ mod align_panel_state_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let selection: Vec<ElementSelection> = selected.into_iter()
             .map(ElementSelection::all)
@@ -2982,7 +3134,7 @@ mod align_panel_state_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let selection: Vec<ElementSelection> = selected.into_iter()
             .map(ElementSelection::all)
@@ -3220,7 +3372,7 @@ mod ensure_paragraph_wrapper_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3288,7 +3440,7 @@ mod ensure_paragraph_wrapper_tests {
                 name: Some("L".into()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3358,7 +3510,7 @@ mod oplog_bracket_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -3529,7 +3681,7 @@ mod character_panel_apply_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -4223,6 +4375,9 @@ mod character_panel_apply_tests {
     /// selection covers `[lo, hi)`.
     fn state_with_text_range(t: TextElem, lo: usize, hi: usize) -> AppState {
         use crate::tools::tool::ToolKind;
+        // On the letters, wherever a shift and a scale put them.
+        let (x, y, _, h) = Element::Text(t.clone()).bounds();
+        let (x, y) = (x + 5.0, y + h / 2.0);
         let mut st = state_with_element(Element::Text(t), true);
         st.active_tool = ToolKind::Type;
         {
@@ -4236,8 +4391,8 @@ mod character_panel_apply_tests {
             let tool = tools.get_mut(&ToolKind::Type).unwrap();
             // Click into the element to open a session, then extend the
             // caret into a range.
-            tool.on_press(model, 105.0, 105.0, false, false);
-            tool.on_release(model, 105.0, 105.0, false, false);
+            tool.on_press(model, x, y, false, false);
+            tool.on_release(model, x, y, false, false);
             let session = tool.edit_session_mut()
                 .expect("clicking existing text opens a session");
 
@@ -4325,36 +4480,15 @@ mod character_panel_apply_tests {
     }
 
     #[test]
-    fn a_range_edit_of_a_group_with_no_tspan_field_writes_nothing() {
-        // Tspan carries no kerning mode, so a per-range Kerning edit can
-        // express nothing — and must not push an undo step that changes
-        // nothing (the same clause a UI-only field gets).
+    fn a_range_kerning_edit_is_written_on_the_range_and_not_the_text() {
         let mut st = state_with_text_range(text_hello_at_100(), 1, 4);
-        let before = get_text(&st);
         st.character_panel.kerning = "Optical".into();
         st.apply_character_panel_to_selection("kerning");
         let t = get_text(&st);
-        assert_eq!(t.tspans.len(), before.tspans.len(),
-                   "the range must not even be split");
-        assert_eq!(t.kerning, "", "and the element is not written either");
-        assert!(!st.tabs[st.active_tab].model.can_undo(),
-                "a group with no tspan field pushes no undo step");
-    }
-
-    #[test]
-    fn writes_tspan_field_is_false_for_exactly_the_three_unrepresentable_groups() {
-        use CharacterEditGroup as G;
-        for group in [G::Kerning, G::VerticalScale, G::HorizontalScale] {
-            assert!(!group.writes_tspan_field(), "{group:?}");
-        }
-        for field in ["font_family", "style_name", "font_size", "leading",
-                      "tracking", "baseline_shift", "superscript", "subscript",
-                      "character_rotation", "all_caps", "small_caps",
-                      "underline", "strikethrough", "language",
-                      "anti_aliasing"] {
-            let group = CharacterEditGroup::from_field(field).unwrap();
-            assert!(group.writes_tspan_field(), "{field}");
-        }
+        let said: Vec<_> = t.tspans.iter().map(|s| (s.content.as_str(), s.jas_kerning_mode.as_deref())).collect();
+        assert_eq!(said, [("h", None), ("ell", Some("Optical")), ("o", None)]);
+        assert_eq!(t.kerning, "");
+        assert!(st.tabs[st.active_tab].model.can_undo(), "one undo step");
     }
 
     #[test]
@@ -4450,7 +4584,7 @@ mod character_panel_apply_tests {
             "content": "ab", "font_family": "Futura", "font_size": 7.0, "font_weight": "300", "font_style": "oblique",
             "text_decoration": ["overline", "underline"], "text_transform": "capitalize", "font_variant": "petite-caps",
             "baseline_shift": -2.5, "line_height": 9.0, "letter_spacing": 0.125, "rotate": 33.0,
-            "xml_lang": "de", "jas_aa_mode": "Strong"}));
+            "xml_lang": "de", "jas_aa_mode": "Strong", "jas_no_break": true}));
         let word = String::from;
         assert_eq!(attrs_over(&base, &own), CharacterAttrs {
             font_family: word("Futura"), font_size: 7.0, font_weight: word("300"), font_style: word("oblique"),
@@ -4458,7 +4592,7 @@ mod character_panel_apply_tests {
             font_variant: word("petite-caps"), baseline_shift: word("-2.5pt"), line_height: word("9pt"),
             letter_spacing: word("0.125em"), rotate: word("33"), xml_lang: word("de"), aa_mode: word("Strong"),
             horizontal_scale: base.horizontal_scale.clone(), vertical_scale: base.vertical_scale.clone(),
-            kerning: base.kerning.clone(),
+            kerning: base.kerning.clone(), no_break: true,
         });
         let zero = Tspan { baseline_shift: Some(0.0), letter_spacing: Some(0.0), rotate: Some(0.0), ..Tspan::default_tspan() };
         let drawn = attrs_over(&base, &zero);
@@ -4492,6 +4626,9 @@ mod character_panel_apply_tests {
             baseline_shift: v["baseline_shift"].as_f64(), line_height: v["line_height"].as_f64(),
             letter_spacing: v["letter_spacing"].as_f64(), rotate: v["rotate"].as_f64(),
             xml_lang: word("xml_lang"), jas_aa_mode: word("jas_aa_mode"),
+            jas_no_break: v["jas_no_break"].as_bool(),
+            jas_script: word("jas_script"), jas_kerning_mode: word("jas_kerning_mode"),
+            horizontal_scale: v["horizontal_scale"].as_f64(), vertical_scale: v["vertical_scale"].as_f64(),
             ..crate::geometry::tspan::Tspan::default_tspan()
         }
     }
@@ -4504,6 +4641,8 @@ mod character_panel_apply_tests {
             "font_variant": t.font_variant, "baseline_shift": t.baseline_shift,
             "line_height": t.line_height, "letter_spacing": t.letter_spacing,
             "rotate": t.rotate, "xml_lang": t.xml_lang, "jas_aa_mode": t.jas_aa_mode,
+            "jas_no_break": t.jas_no_break, "jas_script": t.jas_script, "jas_kerning_mode": t.jas_kerning_mode,
+            "horizontal_scale": t.horizontal_scale, "vertical_scale": t.vertical_scale,
         });
         all.as_object().unwrap().iter().filter(|(_, v)| !v.is_null())
             .map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()
@@ -4518,7 +4657,7 @@ mod character_panel_apply_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "character_apply/panel_presses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).unwrap();
         let cases = data["cases"].as_array().unwrap();
-        assert!(cases.len() >= 51);
+        assert!(cases.len() >= 64);
         let letters = |st: &mut AppState, word: &str| {
             let tab = &mut st.tabs[0];
             tab.tools.get_mut(&ToolKind::Type).unwrap()
@@ -4538,6 +4677,9 @@ mod character_panel_apply_tests {
                     "text_decoration" => t.text_decoration = v,
                     "baseline_shift" => t.baseline_shift = v,
                     "rotate" => t.rotate = v,
+                    "horizontal_scale" => t.horizontal_scale = v,
+                    "vertical_scale" => t.vertical_scale = v,
+                    "kerning" => t.kerning = v,
                     "xml_lang" => t.xml_lang = v,
                     other => panic!("a text setting this runner does not read: {other}"),
                 }
@@ -4554,6 +4696,10 @@ mod character_panel_apply_tests {
                 crate::workspace::dock_panel::build_live_panel_overrides(st)[k].clone();
             for press in c["presses"].as_array().unwrap() {
                 let field = press[0].as_str().unwrap();
+                if field == "reset" {
+                    st.reset_character_panel();
+                    continue;
+                }
                 // A button writes the opposite of what the panel shows.
                 let value = &press.get(1).cloned()
                     .unwrap_or_else(|| serde_json::json!(shown(&st, field) != true));
@@ -4572,6 +4718,23 @@ mod character_panel_apply_tests {
             let want = c.get("expected").unwrap_or(&c["pieces"]);
             if &got != want {
                 wrong.push(format!("{}\n   got  {got}\n   want {want}", c["name"]));
+            }
+            let text = get_text(&st);
+            for (k, want) in c["expected_text"].as_object().into_iter().flatten() {
+                let got = match k.as_str() {
+                    "font_family" => text.font_family.clone(),
+                    "font_weight" => text.font_weight.clone(),
+                    "text_decoration" => text.text_decoration.clone(),
+                    "baseline_shift" => text.baseline_shift.clone(),
+                    "rotate" => text.rotate.clone(),
+                    "xml_lang" => text.xml_lang.clone(),
+                    "kerning" => text.kerning.clone(),
+                    "font_size" => { assert_eq!(Some(text.font_size), want.as_f64(), "{}", c["name"]); continue }
+                    other => panic!("a text setting this runner does not read: {other}"),
+                };
+                if Some(got.as_str()) != want.as_str() {
+                    wrong.push(format!("{}: the text has {k} {got:?}, want {want}", c["name"]));
+                }
             }
             for (k, want) in c["shown"].as_object().into_iter().flatten() {
                 let got = shown(&st, k);
@@ -4671,7 +4834,7 @@ mod stroke_panel_apply_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5027,7 +5190,7 @@ mod stroke_panel_field_scope_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5499,7 +5662,7 @@ mod stroke_panel_field_scope_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],
@@ -5594,7 +5757,7 @@ mod stroke_panel_field_scope_tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps::default(),
-            color: None,
+            color: None, prints: true,
         });
         let doc = Document {
             layers: vec![layer],

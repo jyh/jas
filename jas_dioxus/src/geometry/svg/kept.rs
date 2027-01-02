@@ -609,7 +609,7 @@ mod tests {
     fn said(e: &Element) -> Value { serde_json::to_value(e).unwrap() }
 
     fn reopened(e: &Element) -> Vec<Element> {
-        let layer = LayerElem { children: vec![Rc::new(e.clone())], common: CommonProps::default(), isolated_blending: false, knockout_group: false, color: None };
+        let layer = LayerElem { children: vec![Rc::new(e.clone())], common: CommonProps::default(), isolated_blending: false, knockout_group: false, color: None, prints: true };
         let doc = Document { layers: vec![Element::Layer(layer)], ..Document::default() };
         svg_to_document(&document_to_svg(&doc)).layers.iter().flat_map(|l| l.children().into_iter().flatten()).map(|c| (**c).clone()).collect()
     }
@@ -722,7 +722,7 @@ mod tests {
             ("text", one_run), ("text of two runs", Element::Text(text)),
             ("text on a path", Element::TextPath(TextPathElem::from_string(d, "hello", 0.0, "Arial", 12.0, "normal", "normal", "none", fill, st, c.clone()))),
             ("group", Element::Group(GroupElem { children: kids.clone(), common: c.clone(), isolated_blending: false, knockout_group: false })),
-            ("layer", Element::Layer(LayerElem { children: kids.clone(), common: c.clone(), isolated_blending: false, knockout_group: false, color: Some("#4a90d9".into()) })),
+            ("layer", Element::Layer(LayerElem { children: kids.clone(), common: c.clone(), isolated_blending: false, knockout_group: false, color: Some("#4a90d9".into()), prints: false})),
             ("live copy", Element::Live(LiveVariant::Reference(copy))),
             ("compound", Element::Live(LiveVariant::CompoundShape(CompoundShape { operation: CompoundOperation::Union, operands: vec![kids[0].clone(), kids[0].clone()], fill, stroke: st, common: c }))),
             ("transformed", Element::Live(LiveVariant::Transformed(turned))),
@@ -758,7 +758,7 @@ mod tests {
                         common: CommonProps::default(),
                         isolated_blending: false,
                         knockout_group: false,
-                        color: None,
+                        color: None, prints: true,
                     })],
                     ..Document::default()
                 }
@@ -769,7 +769,7 @@ mod tests {
                         common: CommonProps::default(),
                         isolated_blending: false,
                         knockout_group: false,
-                        color: None,
+                        color: None, prints: true,
                     })],
                     ..Document::default()
                 }

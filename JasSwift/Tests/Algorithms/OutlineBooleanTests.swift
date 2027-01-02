@@ -233,3 +233,113 @@ private func beside(_ o: Outline) -> ResultRegion {
     let near = anchors(r).joined().filter { ptDist($0, (40, 90)) < 1 }
     #expect(!near.isEmpty && near.allSatisfy { $0 == (40, 90) }, "\(near)")
 }
+
+/// The Rust tests' own dice: the same seed, the same shapes.
+private struct Dice {
+    var seed: UInt64
+    mutating func next() -> UInt64 {
+        seed &+= 0x9E3779B97F4A7C15
+        var z = seed
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+    mutating func unit() -> Double { Double(next() >> 11) / Double(UInt64(1) << 53) }
+    mutating func within(_ a: Double, _ b: Double) -> Double { a + (b - a) * unit() }
+    mutating func pt() -> Pt {
+        let x = within(0, 300).rounded(), y = within(0, 300).rounded()
+        return (x, y)
+    }
+    mutating func curve() -> OutlineSide {
+        let a = pt(), h = pt(), k = pt(), b = pt()
+        return .curve(a, h, k, b)
+    }
+    mutating func near(_ p: Pt, _ r: Double) -> Pt {
+        let x = within(-r, r), y = within(-r, r)
+        return (p.0 + x, p.1 + y)
+    }
+}
+
+/// Rings whose sides lie on each other: what goes out comes back the same way,
+/// or beside it by less than touching. Such sides cross a thousand times by the
+/// rounding of their numbers, and each took jas a search of its own. The Rust
+/// test also holds the results against the rules of the page.
+@Test func aSideThatRunsBackOnItselfIsDoneAtOnce() {
+    /// A side as a click of the Pen makes it.
+    func pen(_ a: Pt, _ b: Pt) -> OutlineSide { .curve(a, a, b, b) }
+    func on(_ a: Pt, _ b: Pt, _ t: Double) -> Pt { (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t) }
+    /// A side and its way back from a point up to `r` beside its end.
+    func beside(_ d: inout Dice, _ c: OutlineSide, _ r: Double) -> [OutlineSide] {
+        let b = d.near(c.b, r)
+        var back = c.reversed()
+        back.a = b
+        return [c, .line(c.b, b), back]
+    }
+    /// Out past the end by `r`, and back.
+    func past(_ d: inout Dice, _ r: Double) -> [OutlineSide] {
+        let a = d.pt(), b = d.pt()
+        return [.curve(a, a, on(a, b, 1 + r / ptDist(a, b)), b), pen(b, a)]
+    }
+    /// A curve, and back with its handles up to `r` elsewhere.
+    func moved(_ d: inout Dice, _ r: Double) -> [OutlineSide] {
+        let c = d.curve()
+        var back = c.reversed()
+        let (h, k) = back.h!
+        let h2 = d.near(h, r), k2 = d.near(k, r)
+        back.h = (h2, k2)
+        return [c, back]
+    }
+    let kinds: [(String, (inout Dice) -> [OutlineSide])] = [
+        ("the Pen there and back", { d in let a = d.pt(), b = d.pt(); return [pen(a, b), pen(b, a)] }),
+        ("over three points", { d in let a = d.pt(), b = d.pt(), c = d.pt(); return [pen(a, b), pen(b, c), pen(c, b), pen(b, a)] }),
+        ("back over a point between", { d in let a = d.pt(), b = d.pt(), m = on(a, b, 0.4); return [pen(a, b), pen(b, m), pen(m, a)] }),
+        ("handles on the line", { d in
+            let a = d.pt(), b = d.pt(), t = d.within(-1, 2), u = d.within(-1, 2)
+            return [.curve(a, on(a, b, t), on(a, b, u), b), .line(b, a)]
+        }),
+        ("out and back in one", { d in let a = d.pt(), b = d.pt(); return [.curve(a, b, on(a, b, d.within(0, 1.5)), a)] }),
+        ("the Pencil", { d in let a = d.pt(), b = d.pt(), m = on(a, b, d.unit()); return [.curve(a, m, m, b), .curve(b, m, m, a)] }),
+        ("a curve", { d in let c = d.curve(); return [c, c.reversed()] }),
+        ("a curve, back in two", { d in let c = d.curve(); let (u, v) = c.reversed().split(d.unit()); return [c, u, v] }),
+        ("a curve, a part back", { d in let c = d.curve(), t = d.unit(); return [c, c.part(1, t), .line(c.at(t), c.a)] }),
+        ("a curve beside 1e-12", { d in let c = d.curve(); return beside(&d, c, 1e-12) }),
+        ("a curve beside 1e-6", { d in let c = d.curve(); return beside(&d, c, 1e-6) }),
+        ("a curve beside 1e-3", { d in let c = d.curve(); return beside(&d, c, 1e-3) }),
+        ("the Pen beside 1e-12", { d in let a = d.pt(), b = d.pt(); return beside(&d, pen(a, b), 1e-12) }),
+        ("the Pen beside 1e-3", { d in let a = d.pt(), b = d.pt(); return beside(&d, pen(a, b), 1e-3) }),
+        ("handles moved 1e-4", { d in moved(&d, 1e-4) }),
+        ("handles moved 0.02", { d in moved(&d, 0.02) }),
+        ("past the end 1e-9", { d in past(&d, 1e-9) }),
+        ("past the end 1e-6", { d in past(&d, 1e-6) }),
+        ("past the end 1e-3", { d in past(&d, 1e-3) }),
+        ("past the end 0.1", { d in past(&d, 0.1) }),
+    ]
+    let keeps: [(([Bool]) -> Bool, WhoseAnchors)] = [(any, .all), (less, .one(0)), ({ $0[0] != $0[1] }, .all)]
+    // Two plain ones of each kind, a plain large one, and a large one sheared
+    // until it is as good as flat.
+    for (name, make) in kinds {
+        for seed: UInt64 in [0, 1, 3, 7] {
+            var dice = Dice(seed: seed)
+            let k = seed % 4 == 3 ? 100.0 : 1.0, flat = seed % 8 == 7
+            let t = Transform(a: k, b: 0, c: flat ? 1.2 * k : 0, d: flat ? 0.01 : k, e: 0, f: 0)
+            let shape = Outline.nonZero([make(&dice)]).mapped(t)
+            #expect(shape.isInReach)
+            let ops = [[outlineRect(50, 50, 100, 100)], [shape]]
+            let begin = ProcessInfo.processInfo.systemUptime
+            _ = outlineHasArea([shape])
+            let held = keeps.allSatisfy { keep in withNet(ops) { $0.region(keep.0, keep.1) } != nil }
+            let took = ProcessInfo.processInfo.systemUptime - begin
+            #expect(held, "\(name), seed \(seed): no net held together")
+            // Room for a busy machine; what this guards against took minutes.
+            #expect(took < 20, "\(name), seed \(seed): it took \(took) s")
+        }
+    }
+}
+
+/// Of several outlines only the one that reaches too far counts as empty.
+@Test func anOutlineOutOfReachTakesNoAreaFromTheOthers() {
+    let near = outlineRect(0, 0, 10, 10), far = outlineRect(0, 0, 2e6, 10)
+    #expect(outlineHasArea([far, near]) && !outlineHasArea([far]))
+    let r = withNet([[far, near]]) { $0.region(any, .all) }
+    #expect(r.map { anchors($0).joined().count } == 4)
+}

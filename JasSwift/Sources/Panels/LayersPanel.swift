@@ -232,22 +232,28 @@ public enum LayersPanel {
         return remapped.isEmpty ? landed : remapped
     }
 
+    /// Run a menu row: Close is the layout's, every other row its YAML action
+    /// with its params, evaluated in the menu's own context. No list of
+    /// commands stands here: a row that is in the menu and not in such a list
+    /// does nothing.
     public static func dispatch(_ cmd: String, addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {
-        switch cmd {
-        case "close_panel": layoutApply(&layout, opClosePanel(addr))
-        case "toggle_all_layers_visibility",
-             "toggle_all_layers_outline",
-             "toggle_all_layers_lock",
-             "new_layer",
-             "collect_in_new_layer",
-             "enter_isolation_mode",
-             "exit_isolation_mode",
-             "new_group",
-             "flatten_artwork":
-            if let m = model {
-                dispatchYamlAction(cmd, model: m)
-            }
-        default: break
+        if cmd == "close_panel" { layoutApply(&layout, opClosePanel(addr)); return }
+        guard let m = model else { return }
+        let pid = "layers_panel_content"
+        let row = (WorkspaceData.load()?.panelMenuRaw(pid) ?? []).lazy
+            .compactMap { $0 as? [String: Any] }.first { $0["action"] as? String == cmd }
+        let ctx = panelMenuContext(pid, layout: layout, model: m)
+        dispatchYamlAction(cmd, model: m, params: menuRowParams(row?["params"] as? [String: Any] ?? [:], ctx))
+    }
+
+    /// Params that are text are expressions; a bare name that stands for
+    /// nothing is itself (`mode: edit`), as Rust's `dispatch_param_value`.
+    static func menuRowParams(_ raw: [String: Any], _ ctx: [String: Any]) -> [String: Any] {
+        raw.mapValues { v in
+            guard let text = v as? String else { return v }
+            if let any = evaluate(text, context: ctx).toAny() { return any }
+            let bare = !text.isEmpty && text.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+            return bare ? text : NSNull()
         }
     }
 
@@ -561,6 +567,7 @@ public enum LayersPanel {
             var newLocked = layer.locked
             var newName = layer.name
             var newColor = layer.color
+            var newPrints = layer.prints
             for (dotted, exprV) in fields {
                 let exprStr = (exprV as? String) ?? ""
                 let v = evaluate(exprStr, context: callCtx)
@@ -578,6 +585,8 @@ public enum LayersPanel {
                     if case .bool(let b) = v { newLocked = b }
                 case "name":
                     if case .string(let s) = v { newName = s }
+                case "print":
+                    if case .bool(let b) = v { newPrints = b }
                 case "color":
                     // The layer's own colour (row 53(b)); a non-colour writes nothing.
                     // A `#rrggbb` read from context evaluates to .color, a literal to .string.
@@ -589,7 +598,7 @@ public enum LayersPanel {
                 default: break
                 }
             }
-            // Clone-then-mutate the THREE fields this effect speaks to. The
+            // Clone-then-mutate the fields this effect speaks to. The
             // rebuild this replaced named 6 of Layer's 11 stored fields, so
             // every lock toggle, eye click and panel rename DESTROYED the
             // layer's `id` (breaking reference resolution, REFERENCE_GRAPH.md
@@ -600,6 +609,7 @@ public enum LayersPanel {
                                .withLocked(newLocked)
                                .withVisibility(newVisibility)
                                .withColor(newColor)
+                               .withPrints(newPrints)
             // `replaceElement` keeps every other document field (Document Setup,
             // the Print dialog's state).
             model.editDocument(model.document.replaceElement(indices, with: .layer(written)))
@@ -1392,7 +1402,8 @@ public enum LayersPanel {
         for key in ["doc.zoom.apply", "doc.zoom.set", "doc.zoom.set_full",
                     "doc.zoom.scrubby", "doc.zoom.fit_rect",
                     "doc.zoom.fit_marquee", "doc.zoom.fit_elements",
-                    "doc.zoom.fit_all_artboards", "doc.pan.apply"] {
+                    "doc.zoom.fit_all_artboards", "doc.zoom.fit_selection",
+                    "doc.pan.apply"] {
             guard let handler = toolViewEffects[key] else {
                 assertionFailure("view effect '\(key)' vanished from the tool table")
                 continue

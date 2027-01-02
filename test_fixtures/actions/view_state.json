@@ -684,5 +684,143 @@
     },
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "Zoom to Selection: the first rect alone, 30 to 60 both ways, its stroke",
+      "INSIDE, so 30 x 30 about (45, 45); with padding 20 the height decides."
+    ],
+    "name": "fit_selection_frames_one_of_three",
+    "setup_svg": "strokes_at_the_edges.svg",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      {
+        "action": "fit_selection",
+        "params": {}
+      }
+    ],
+    "expected_json": "view_state_fit_selection_one_expected.json",
+    "expected_view": {
+      "zoom_level": 18.666666666666668,
+      "view_offset_x": -440.0,
+      "view_offset_y": -540.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "The first rect and the hidden one, whose stroke is OUTSIDE: 30 to 150 and",
+      "24 to 60, so 120 x 36 about (90, 42). The line between them is not",
+      "selected, though it reaches higher."
+    ],
+    "name": "fit_selection_frames_two_as_they_are_painted",
+    "setup_svg": "strokes_at_the_edges.svg",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        2
+      ]
+    ],
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      {
+        "action": "fit_selection",
+        "params": {}
+      }
+    ],
+    "expected_json": "view_state_fit_selection_two_expected.json",
+    "expected_view": {
+      "zoom_level": 6.333333333333333,
+      "view_offset_x": -170.0,
+      "view_offset_y": 34.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "A rect of 30 x 60 in a layer turned by 90 degrees: on the page 30 to 90",
+      "and 0 to 30, so 60 x 30 about (60, 15)."
+    ],
+    "name": "fit_selection_frames_a_shape_of_a_turned_layer_where_it_is_drawn",
+    "setup_svg": "turned_layer.svg",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      {
+        "action": "fit_selection",
+        "params": {}
+      }
+    ],
+    "expected_json": "view_state_fit_selection_turned_expected.json",
+    "expected_view": {
+      "zoom_level": 12.666666666666666,
+      "view_offset_x": -360.0,
+      "view_offset_y": 110.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "Nothing selected: the view stays."
+    ],
+    "name": "fit_selection_with_nothing_selected_does_nothing",
+    "setup_svg": "strokes_at_the_edges.svg",
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      {
+        "action": "fit_selection",
+        "params": {}
+      }
+    ],
+    "expected_json": "view_state_strokes_at_the_edges_unchanged_expected.json",
+    "expected_view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
 ]

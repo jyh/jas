@@ -597,6 +597,13 @@ fn container_blend_attrs(isolated_blending: bool, knockout_group: bool) -> Strin
     s
 }
 
+/// What a layer alone has: its colour, and `jas:layer-print` when it is not
+/// meant for paper.
+fn layer_attrs(e: &LayerElem) -> String {
+    let print = if e.prints { "" } else { " jas:layer-print=\"false\"" };
+    layer_color_attr(&e.color) + print
+}
+
 /// A layer's own colour (STATUS-jas row 53(b)) as `jas:layer-color`, only
 /// when it has one. Other SVG editors ignore the attribute, so the colour
 /// survives a jas round trip and not a foreign save. Mirrors the reference
@@ -2433,7 +2440,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 indent, id_lock_attrs(&e.common.id, e.common.locked), name_attr(&e.common.name),
                 opacity_attr(e.common.opacity), transform_attr(&e.common.transform),
                 container_blend_attrs(e.isolated_blending, e.knockout_group),
-                layer_color_attr(&e.color),
+                layer_attrs(e),
             )];
             let child_indent = format!("{}  ", indent);
             for child in &e.children {
@@ -2954,7 +2961,7 @@ pub fn document_to_svg(doc: &Document) -> String {
                 common: CommonProps::default(),
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             };
             lines.push(element_svg(&Element::Layer(around), "  "));
         }
@@ -4743,6 +4750,9 @@ fn tspan_svg_around(
     // number of points, which only this app writes as an attribute.
     if let Some(v) = t.baseline_shift {
         attrs.push_str(&format!(" baseline-shift=\"{}pt\"", fmt(v)));
+    } else if let Some(word @ ("super" | "sub")) = t.jas_script.as_deref() {
+        // For other programs, which raise the letters by it; here `jas:script` counts.
+        attrs.push_str(&format!(" baseline-shift=\"{word}\""));
     }
     if let Some(v) = t.dx {
         attrs.push_str(&format!(" dx=\"{}em\"", fmt(v)));
@@ -4774,6 +4784,14 @@ fn tspan_svg_around(
     }
     if let Some(v) = t.jas_no_break {
         attrs.push_str(&format!(" jas:no-break=\"{}\"", v));
+    }
+    if let Some(v) = &t.jas_script {
+        attrs.push_str(&format!(" jas:script=\"{}\"", escape_xml(v)));
+    }
+    for (name, v) in [("horizontal-scale", t.horizontal_scale), ("vertical-scale", t.vertical_scale)] {
+        if let Some(v) = v {
+            attrs.push_str(&format!(" {}=\"{}\"", name, fmt(v)));
+        }
     }
     attrs.push_str(&transform_attr(&t.transform));
     if let Some(v) = &t.jas_role {
@@ -5231,6 +5249,9 @@ fn parse_tspan(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Vec<crate::geo
         jas_kerning_mode: jas_attr(&node.attrs, "kerning-mode").cloned(),
         jas_fractional_widths: jas_attr(&node.attrs, "fractional-widths").map(|v| v == "true"),
         jas_no_break: jas_attr(&node.attrs, "no-break").map(|v| v == "true"),
+        jas_script: jas_attr(&node.attrs, "script").cloned(),
+        horizontal_scale: node.attrs.get("horizontal-scale").and_then(|s| parse_svg_number(s)),
+        vertical_scale: node.attrs.get("vertical-scale").and_then(|s| parse_svg_number(s)),
         transform: parse_transform(node),
         jas_role: jas_attr(&node.attrs, "role").cloned(),
         jas_left_indent: jas_attr(&node.attrs, "left-indent")
@@ -7782,6 +7803,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
                             children, common, isolated_blending: iso, knockout_group: ko,
                             color: normalize_layer_color(
                                 node.attrs.get("jas:layer-color").map(|s| s.as_str())),
+                            prints: node.attrs.get("jas:layer-print").is_none_or(|v| v != "false"),
                         })
                     } else {
                         Element::Group(GroupElem {
@@ -16472,7 +16494,7 @@ fn try_svg_to_document_with_sheet(
                     isolated_blending: g.isolated_blending,
                     knockout_group: g.knockout_group,
                     // A Group carries no colour; a promoted layer has none.
-                    color: None,
+                    color: None, prints: true,
                 }));
             }
             _ => {
@@ -16486,7 +16508,7 @@ fn try_svg_to_document_with_sheet(
                         common: CommonProps::default(),
                         isolated_blending: false,
                         knockout_group: false,
-                        color: None,
+                        color: None, prints: true,
                     }));
                 } else if let Some(Element::Layer(le)) = layers.last_mut() {
                     le.children.push(Rc::new(elem));
@@ -16506,7 +16528,7 @@ fn try_svg_to_document_with_sheet(
                 common: CommonProps { opacity: root_opacity, ..CommonProps::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })];
         }
     }
@@ -19911,7 +19933,7 @@ mod tests {
                     name: Some("Layer".to_string()),
                     ..Default::default()
                 },
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: vec![],
@@ -21608,6 +21630,9 @@ mod tests {
             jas_fractional_widths: Some(false),
             jas_kerning_mode: Some("optical".into()),
             jas_no_break: Some(true),
+            jas_script: Some("none".into()),
+            horizontal_scale: Some(50.5),
+            vertical_scale: Some(150.0),
             jas_role: Some("paragraph".into()),
             jas_left_indent: Some(4.0),
             jas_right_indent: Some(5.0),
@@ -21665,7 +21690,9 @@ mod tests {
         assert_eq!(Tspan { id: t.id, ..saved.tspans[0].clone() }, t, "saved: {}", document_to_svg(&doc));
         // And ONE field alone on a text's only tspan, which the writer could
         // otherwise take for an override-free flat text: each survives.
-        let alone: [(&str, Tspan); 7] = [
+        let alone: [(&str, Tspan); 9] = [
+            ("super", Tspan { content: "W".into(), jas_script: Some("super".into()), ..Tspan::default_tspan() }),
+            ("a scale", Tspan { content: "W".into(), horizontal_scale: Some(50.0), ..Tspan::default_tspan() }),
             ("baseline shift", Tspan { content: "W".into(), baseline_shift: Some(-2.0), ..Tspan::default_tspan() }),
             ("all caps", Tspan { content: "W".into(), text_transform: Some("uppercase".into()), ..Tspan::default_tspan() }),
             ("language", Tspan { content: "W".into(), xml_lang: Some("de".into()), ..Tspan::default_tspan() }),
@@ -24967,7 +24994,7 @@ mod clip_path_and_mask_save_tests {
             unlink_transform: Some(Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 7.5, f: 15.0 }),
         };
         let doc = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![
                     Rc::new(Element::Rect(RectElem {
                         x: 0.0, y: 0.0, width: 90.0, height: 90.0, rx: 0.0, ry: 0.0,
@@ -25916,7 +25943,7 @@ mod clip_path_and_mask_save_tests {
         });
         sing.transform = Some(Transform { a: 0.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 });
         let sing_doc = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![
                     Rc::new(Element::Rect(RectElem {
                         x: 0.0, y: 0.0, width: 15.0, height: 9.0, rx: 0.0, ry: 0.0,

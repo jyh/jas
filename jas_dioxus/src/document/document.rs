@@ -267,7 +267,7 @@ impl Default for Document {
                 },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             symbols: Vec::new(),
             selected_layer: 0,
@@ -349,6 +349,28 @@ impl Document {
         acc.map_or((0.0, 0.0, 0.0, 0.0), |(ax, ay, bx, by)| {
             (ax, ay, bx - ax, by - ay)
         })
+    }
+
+    /// The smallest box around the painted boxes of what is selected, on the
+    /// page: what Zoom to Selection frames. What occupies nothing gives nothing;
+    /// none when nothing does.
+    pub fn selection_bounds(&self) -> Option<(f64, f64, f64, f64)> {
+        let index = crate::document::id_index::rebuild_id_index(self);
+        let resolver = crate::document::id_index::IndexResolver(&index);
+        let mut acc: Option<(f64, f64, f64, f64)> = None;
+        for es in &self.selection {
+            let occupies = self.get_element(&es.path).is_some_and(|e| {
+                crate::geometry::element::resolved_bounds_with(e, &resolver, Element::bounds).is_some()
+            });
+            if !occupies { continue; }
+            let Some((x, y, w, h)) = crate::document::evaluated_bounds::element_box_on_page(
+                self, &es.path, &resolver, Element::bounds) else { continue };
+            acc = Some(match acc {
+                None => (x, y, x + w, y + h),
+                Some((ax, ay, bx, by)) => (ax.min(x), ay.min(y), bx.max(x + w), by.max(y + h)),
+            });
+        }
+        acc.map(|(ax, ay, bx, by)| (ax, ay, bx - ax, by - ay))
     }
 
     /// Return a reference to the element at the given path.
@@ -832,7 +854,7 @@ mod tests {
                 name: Some(name.to_string()),
                 ..Default::default()
             },
-            color: None,
+            color: None, prints: true,
         })
     }
 
@@ -1180,7 +1202,7 @@ mod tests {
             isolated_blending: false,
             knockout_group: false,
             common: CommonProps { name: Some("L".into()), ..Default::default() },
-            color: None,
+            color: None, prints: true,
         });
         Document {
             layers: vec![layer],
@@ -1319,7 +1341,7 @@ mod tests {
                 common: CommonProps { name: Some("L1".into()), ..Default::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             selection: vec![
                 ElementSelection::all(vec![0, 0]),
@@ -1339,14 +1361,14 @@ mod tests {
                     common: CommonProps { name: Some("L1".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 }),
                 Element::Layer(LayerElem {
                     children: vec![Rc::new(r1.clone())],
                     common: CommonProps { name: Some("L2".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 }),
             ],
             selected_layer: 1,
@@ -1379,7 +1401,7 @@ mod tests {
                 common: CommonProps { name: Some("L1".into()), ..Default::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             ..Document::default()
         };

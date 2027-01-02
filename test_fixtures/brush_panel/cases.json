@@ -1,0 +1,55 @@
+{
+  "_doc": "The Brushes panel and the dialogs of its brushes (specification/PANELS.md, The Brushes panel; DIALOGS.md, Brush Options). `library` is one library, `lib`, with these brushes. `clicks`: a click on the tile of `on` with the key `held`, beginning from `picked` in `lib` and with the types `shown` (all of them if left out); `picks` is panel.selected_brushes afterwards, and `paints` says whether the brush went to state.stroke_brush and the selected line. `names`: the name a new brush begins with, beside brushes of the names given. `titles`: what the title bar of Brush Options says. `empty`: whether the panel says that no brush matches, for the brushes of its open libraries and the types that are on. `drawn`: active_document.selection_drawn_by_brushes for a selection of these elements: a `path` with the brush id given, or `null` for none; `rect` has a stroke and no brush, `bare` is a rect without a stroke, a list is a group.",
+  "library": [
+    {"slug": "a", "name": "Brush 1", "type": "calligraphic", "angle": 0, "roundness": 100, "size": 5},
+    {"slug": "b", "name": "Wide", "type": "art"},
+    {"slug": "c", "name": "Brush 3", "type": "calligraphic", "angle": 0, "roundness": 100, "size": 3},
+    {"slug": "d", "name": "Hair", "type": "bristle", "size": 3},
+    {"slug": "e", "name": "Dots", "type": "scatter"}
+  ],
+  "clicks": [
+    {"name": "a_plain_click_picks_one_and_paints", "picked": ["a", "c"], "on": "d", "held": null, "picks": ["d"], "paints": true},
+    {"name": "command_adds_and_does_not_paint", "picked": ["c"], "on": "a", "held": "meta", "picks": ["c", "a"], "paints": false},
+    {"name": "command_takes_out", "picked": ["c", "a"], "on": "c", "held": "meta", "picks": ["a"], "paints": false},
+    {"name": "ctrl_is_as_command", "picked": ["c"], "on": "d", "held": "ctrl", "picks": ["c", "d"], "paints": false},
+    {"name": "shift_takes_all_between", "picked": ["b"], "on": "d", "held": "shift", "picks": ["b", "c", "d"], "paints": false},
+    {"name": "shift_backwards_in_the_panels_order", "picked": ["d"], "on": "b", "held": "shift", "picks": ["b", "c", "d"], "paints": false},
+    {"name": "shift_passes_over_a_type_that_is_off", "picked": ["a"], "shown": ["calligraphic", "bristle"], "on": "d", "held": "shift", "picks": ["a", "c", "d"], "paints": false},
+    {"name": "shift_from_one_that_is_not_shown", "picked": ["b"], "shown": ["calligraphic", "bristle"], "on": "d", "held": "shift", "picks": ["d"], "paints": false},
+    {"name": "shift_with_nothing_picked", "picked": [], "on": "c", "held": "shift", "picks": ["c"], "paints": false}
+  ],
+  "names": [
+    {"beside": [], "name": "Brush 1"},
+    {"beside": ["Brush 1", "Wide", "Brush 3"], "name": "Brush 2"},
+    {"beside": ["Brush 1", "Brush 2"], "name": "Brush 3"},
+    {"beside": ["brush 1", "Brush 01"], "name": "Brush 1"}
+  ],
+  "titles": [
+    {"mode": "create", "brush_slug": null, "title": "New Brush"},
+    {"mode": "library_edit", "brush_slug": "b", "title": "Wide Options"},
+    {"mode": "instance_edit", "brush_slug": "b", "title": "Wide Options — This Stroke Only"},
+    {"mode": "library_edit", "brush_slug": "gone", "title": "Brush Options"}
+  ],
+  "empty": [
+    {"open": ["lib"], "shown": ["art"], "says": false},
+    {"open": ["lib"], "shown": ["pattern"], "says": true},
+    {"open": ["lib"], "shown": [], "says": true},
+    {"open": [], "shown": [], "says": false}
+  ],
+  "drawn": [
+    {"selected": ["lib/a"], "drawn": true},
+    {"selected": ["lib/d"], "drawn": true},
+    {"selected": [null], "drawn": false},
+    {"selected": ["rect"], "drawn": false},
+    {"selected": ["lib/a", "rect"], "drawn": false},
+    {"selected": ["lib/a", "bare"], "drawn": true},
+    {"selected": ["bare"], "drawn": false},
+    {"selected": [["lib/a", ["lib/c", "bare"]]], "drawn": true},
+    {"selected": [["lib/a", [null]]], "drawn": false},
+    {"_doc": "Not found, no library in the name, a type that no stroke is drawn with, and an art brush without its artwork: the plain stroke is drawn.", "selected": ["lib/gone"], "drawn": false},
+    {"selected": ["a"], "drawn": false},
+    {"selected": ["lib/e"], "drawn": false},
+    {"selected": ["lib/b"], "drawn": false},
+    {"selected": [], "drawn": false}
+  ]
+}

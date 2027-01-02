@@ -228,10 +228,6 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
         None => return rsx! {},
     };
 
-    let summary = dlg_def.get("summary")
-        .and_then(|s| s.as_str())
-        .unwrap_or(&ds.id);
-
     // Get live state + panel/active_document namespaces so dialog
     // computed props (e.g. Artboard Options x_rp / y_rp) can reach
     // panel.reference_point and active_document.current_artboard.
@@ -242,6 +238,7 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
     drop(st);
 
     let eval_ctx = super::dialog_state::body_scope_for(&ds, &live_state, &outer_scope, Some(&appearance));
+    let title = super::dialog_state::dialog_title(dlg_def, &ds.id, &eval_ctx);
 
     let content = dlg_def.get("content").cloned().unwrap_or(serde_json::json!({}));
 
@@ -319,7 +316,7 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
                         // Title
                         span {
                             style: "color:{THEME_TITLE_BAR_TEXT}; font-size:13px; font-weight:500; flex:1;",
-                            "{summary}"
+                            "{title}"
                         }
 
                         // Close button

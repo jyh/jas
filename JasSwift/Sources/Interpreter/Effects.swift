@@ -1014,6 +1014,13 @@ private func runOne(
         applyParagraphPanelToSelection(store: pstore, controller: Controller(model: m), edited: field)
         return
     }
+    // reset_character_panel: the Character panel menu's Reset Panel, on the
+    // selected texts or the part of the text that is being typed in.
+    if effect.keys.contains("reset_character_panel") {
+        guard let m = model else { return }
+        resetCharacterPanel(store: m.stateStore, controller: Controller(model: m))
+        return
+    }
     if effect.keys.contains("reset_paragraph_panel") {
         guard let m = model else { return }
         seedParagraphPanelScope(m.stateStore)
@@ -1896,7 +1903,7 @@ private let characterPanelKeys: Set<String> = [
     "baseline_shift", "character_rotation",
     "all_caps", "small_caps", "superscript", "subscript",
     "underline", "strikethrough",
-    "language", "anti_aliasing",
+    "language", "anti_aliasing", "no_break",
 ]
 
 /// Build the Text-attribute dict from the current Character-panel
@@ -1932,6 +1939,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     let (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa):
         (String, Double, String, String, String, String, String, String,
          String, String, String, String, String)
+    let kerning: String, hScale: String, vScale: String
     switch elem {
     case .text(let te):
         elemFill = te.fill
@@ -1941,6 +1949,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
              te.textDecoration, te.textTransform, te.fontVariant,
              te.xmlLang, te.rotate, te.lineHeight, te.letterSpacing,
              te.baselineShift, te.aaMode)
+        (kerning, hScale, vScale) = (te.kerning, te.horizontalScale, te.verticalScale)
     case .textPath(let tp):
         elemFill = tp.fill
         elemStroke = tp.stroke
@@ -1949,9 +1958,13 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
              tp.textDecoration, tp.textTransform, tp.fontVariant,
              tp.xmlLang, tp.rotate, tp.lineHeight, tp.letterSpacing,
              tp.baselineShift, tp.aaMode)
+        (kerning, hScale, vScale) = (tp.kerning, tp.horizontalScale, tp.verticalScale)
     default:
         return t
     }
+    // A text has no No Break of its own, so a piece says it or nothing.
+    var t = t
+    if t.jasNoBreak == false { t.jasNoBreak = nil }
     var fill = t.fill
     if fill != nil && t.effectiveFill(elemFill) == elemFill {
         fill = nil
@@ -2001,14 +2014,35 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
         let elemLs = _parseEmValue(ls) ?? 0.0
         if abs(v - elemLs) < 1e-6 { letterSpacing = nil }
     }
+    // A piece that stands by itself (`jasScript`) says the same only where it
+    // would stand in the same place at the same size without it.
     var baselineShift = t.baselineShift
-    if let v = baselineShift {
+    if let script = t.jasScript, ["super", "sub", "none"].contains(script) {
+        if baselineShift == 0 { baselineShift = nil }
+        if script == "super" || script == "sub" {
+            if script == bs && fontSize == nil && baselineShift == nil { t.jasScript = nil }
+        } else if bs.isEmpty {
+            t.jasScript = nil
+        } else if let elemBs = _parsePtValue(bs), abs((baselineShift ?? 0) - elemBs) < 1e-6 {
+            t.jasScript = nil
+            baselineShift = nil
+        }
+    } else if let v = baselineShift {
         if let elemBs = _parsePtValue(bs) {
             if abs(v - elemBs) < 1e-6 { baselineShift = nil }
         } else if bs.isEmpty && v == 0.0 {
             baselineShift = nil
         }
     }
+    func auto(_ k: String) -> String { k == "Auto" ? "" : k }
+    if let k = t.jasKerningMode, auto(k) == auto(kerning) { t.jasKerningMode = nil }
+    func sameScale(_ own: Double?, _ text: String) -> Bool {
+        let said = text.isEmpty ? 100 : Double(text.trimmingCharacters(in: .whitespaces))
+        guard let own, let said else { return false }
+        return abs(own - said) < 1e-6
+    }
+    if sameScale(t.horizontalScale, hScale) { t.horizontalScale = nil }
+    if sameScale(t.verticalScale, vScale) { t.verticalScale = nil }
     var jasAaMode = t.jasAaMode
     if let v = jasAaMode {
         let elemAa = aa == "Sharp" ? "" : aa
@@ -2103,39 +2137,22 @@ func applyCharacterPanelToSelection(
     // A field owning no element attribute must not reach the document.
     guard let group = CharacterEditGroup.fromField(edited) else { return }
 
-    // While a text is being typed in, the press is for a part of it: the
-    // letters selected, or, at a bare caret, the letter typed next. The law is
-    // the whole text's, asked with what each piece is drawn with (CHARACTER.md,
-    // The same law on a part of a text).
-    if let session = controller.model.currentEditSession {
-        // A group no piece can hold writes nothing, not even an undo step.
-        guard group.writesTspanField else { return }
-        let doc = controller.model.document
-        guard pathIsValid(doc, session.path) else { return }
-        let elem = doc.getElement(session.path)
-        guard let base = CharacterAttrs(element: elem) else { return }
-        let pieces: [Tspan]
-        let holding: ([Tspan]) -> Element
-        switch elem {
-        case .text(let t): pieces = t.tspans; holding = { .text(t.withTspans($0)) }
-        case .textPath(let tp): pieces = tp.tspans; holding = { .textPath(tp.withTspans($0)) }
-        default: return
-        }
-        guard session.hasSelection else {
-            let lands = pieceALetterJoins(pieces, session.insertion).map { attrsOver(base, $0) } ?? base
-            var letter = session.pendingOverride ?? Tspan.defaultTspan()
-            let drawn = attrsOver(lands, letter)
-            pressOnPiece(&letter, drawn: drawn, store: store, group: group)
-            session.setPendingOverride(letter)
-            return
-        }
-        let (lo, hi) = session.selectionRange
-        let pressed = writeOnLetters(pieces, charStart: lo, charEnd: hi, elem: elem) { piece in
-            let drawn = attrsOver(base, piece)
-            pressOnPiece(&piece, drawn: drawn, store: store, group: group)
-        }
-        // controller.setDocument -> editDocument self-brackets one step.
-        controller.setDocument(doc.replaceElement(session.path, with: holding(pressed)))
+    // While a text is being typed in, the press is for a part of it.
+    let typed = writeWhileTyping(controller) { piece, drawn in
+        pressOnPiece(&piece, drawn: drawn, store: store, group: group)
+    }
+    if typed { return }
+
+    // Only the pieces hold No Break.
+    if group == .noBreak {
+        let held: Bool? = jsonBool(characterPanelField(store, "no_break")) == true ? true : nil
+        controller.setSelectionTextAttributes(perElement: { _ in [:] }, pieces: { pieces in
+            mergeTspans(pieces.map { piece in
+                var t = piece
+                if !t.content.isEmpty { t.jasNoBreak = held }
+                return t
+            })
+        })
         return
     }
 
@@ -2151,6 +2168,59 @@ func applyCharacterPanelToSelection(
             return characterAttrsForGroup(base, store: store, group: group)
         })
     }
+}
+
+/// `write` on a part of the text that is being typed in: the letters selected,
+/// or, at a bare caret, the letter typed next. It is given each piece and what
+/// that is drawn with (CHARACTER.md, The same law on a part of a text). False
+/// when no text is being typed in.
+private func writeWhileTyping(_ controller: Controller,
+                              write: (inout Tspan, CharacterAttrs) -> Void) -> Bool {
+    guard let session = controller.model.currentEditSession else { return false }
+    let doc = controller.model.document
+    guard pathIsValid(doc, session.path) else { return true }
+    let elem = doc.getElement(session.path)
+    guard let base = CharacterAttrs(element: elem) else { return true }
+    let pieces: [Tspan]
+    let holding: ([Tspan]) -> Element
+    switch elem {
+    case .text(let t): pieces = t.tspans; holding = { .text(t.withTspans($0)) }
+    case .textPath(let tp): pieces = tp.tspans; holding = { .textPath(tp.withTspans($0)) }
+    default: return true
+    }
+    guard session.hasSelection else {
+        let lands = pieceALetterJoins(pieces, session.insertion).map { attrsOver(base, $0) } ?? base
+        var letter = session.pendingOverride ?? Tspan.defaultTspan()
+        write(&letter, attrsOver(lands, letter))
+        session.setPendingOverride(letter)
+        return true
+    }
+    let (lo, hi) = session.selectionRange
+    let pressed = writeOnLetters(pieces, charStart: lo, charEnd: hi, elem: elem) { piece in
+        write(&piece, attrsOver(base, piece))
+    }
+    // controller.setDocument -> editDocument self-brackets one step.
+    controller.setDocument(doc.replaceElement(session.path, with: holding(pressed)))
+    return true
+}
+
+/// The Character panel's Reset Panel: its own fields at their defaults, but for
+/// the Snap to Glyph boxes, and the letters plain: the selected texts, or the
+/// part of the text that is being typed in.
+public func resetCharacterPanel(store: StateStore, controller: Controller) {
+    let pid = "character_panel_content"
+    for (key, value) in WorkspaceData.load()?.panelStateDefaults(pid) ?? [:]
+    where CharacterEditGroup.fromField(key) != nil {
+        store.setPanel(pid, key, value)
+    }
+    if writeWhileTyping(controller, write: { piece, _ in makePlainPiece(&piece) }) { return }
+    controller.setSelectionTextAttributes(perElement: { elem in
+        var plain = CharacterAttrs.plain
+        // `none`, as a file says it, is no line either: it stays.
+        if CharacterAttrs(element: elem)?.textDecoration == "none" { plain.textDecoration = "none" }
+        return plain.asAttrDict
+    },
+                                          pieces: piecesWithoutCharacterSettings)
 }
 
 /// Check if a state key lives under the Character-panel scope.
@@ -2747,47 +2817,16 @@ private func withHyphenationAttrs(
     minWord: Double?, minBefore: Double?, minAfter: Double?,
     limit: Double?, zone: Double?, bias: Double?, capitalized: Bool?
 ) -> Tspan {
-    Tspan(
-        id: t.id, content: t.content,
-        baselineShift: t.baselineShift, dx: t.dx,
-        fill: t.fill,
-        stroke: t.stroke,
-        fontFamily: t.fontFamily, fontSize: t.fontSize,
-        fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-        fontWeight: t.fontWeight,
-        jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-        jasRole: t.jasRole,
-        jasLeftIndent: t.jasLeftIndent, jasRightIndent: t.jasRightIndent,
-        jasHyphenate: hyphenate,
-        jasHangingPunctuation: t.jasHangingPunctuation,
-        jasListStyle: t.jasListStyle,
-        textAlign: t.textAlign, textAlignLast: t.textAlignLast,
-        textIndent: t.textIndent,
-        jasSpaceBefore: t.jasSpaceBefore, jasSpaceAfter: t.jasSpaceAfter,
-        jasWordSpacingMin: t.jasWordSpacingMin,
-        jasWordSpacingDesired: t.jasWordSpacingDesired,
-        jasWordSpacingMax: t.jasWordSpacingMax,
-        jasLetterSpacingMin: t.jasLetterSpacingMin,
-        jasLetterSpacingDesired: t.jasLetterSpacingDesired,
-        jasLetterSpacingMax: t.jasLetterSpacingMax,
-        jasGlyphScalingMin: t.jasGlyphScalingMin,
-        jasGlyphScalingDesired: t.jasGlyphScalingDesired,
-        jasGlyphScalingMax: t.jasGlyphScalingMax,
-        jasAutoLeading: t.jasAutoLeading,
-        jasSingleWordJustify: t.jasSingleWordJustify,
-        jasHyphenateMinWord: minWord,
-        jasHyphenateMinBefore: minBefore,
-        jasHyphenateMinAfter: minAfter,
-        jasHyphenateLimit: limit,
-        jasHyphenateZone: zone,
-        jasHyphenateBias: bias,
-        jasHyphenateCapitalized: capitalized,
-        letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-        rotate: t.rotate, styleName: t.styleName,
-        textDecoration: t.textDecoration, textRendering: t.textRendering,
-        textTransform: t.textTransform, transform: t.transform,
-        xmlLang: t.xmlLang)
+    var t = t
+    t.jasHyphenate = hyphenate
+    t.jasHyphenateMinWord = minWord
+    t.jasHyphenateMinBefore = minBefore
+    t.jasHyphenateMinAfter = minAfter
+    t.jasHyphenateLimit = limit
+    t.jasHyphenateZone = zone
+    t.jasHyphenateBias = bias
+    t.jasHyphenateCapitalized = capitalized
+    return t
 }
 
 /// Replace the 11 Justification-dialog attrs on a Tspan; preserve all
@@ -2799,43 +2838,13 @@ private func withJustificationAttrs(
     gsMin: Double?, gsDes: Double?, gsMax: Double?,
     autoLeading: Double?, swj: String?
 ) -> Tspan {
-    Tspan(
-        id: t.id, content: t.content,
-        baselineShift: t.baselineShift, dx: t.dx,
-        fill: t.fill,
-        stroke: t.stroke,
-        fontFamily: t.fontFamily, fontSize: t.fontSize,
-        fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-        fontWeight: t.fontWeight,
-        jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-        jasRole: t.jasRole,
-        jasLeftIndent: t.jasLeftIndent, jasRightIndent: t.jasRightIndent,
-        jasHyphenate: t.jasHyphenate,
-        jasHangingPunctuation: t.jasHangingPunctuation,
-        jasListStyle: t.jasListStyle,
-        textAlign: t.textAlign, textAlignLast: t.textAlignLast,
-        textIndent: t.textIndent,
-        jasSpaceBefore: t.jasSpaceBefore, jasSpaceAfter: t.jasSpaceAfter,
-        jasWordSpacingMin: wsMin, jasWordSpacingDesired: wsDes,
-        jasWordSpacingMax: wsMax,
-        jasLetterSpacingMin: lsMin, jasLetterSpacingDesired: lsDes,
-        jasLetterSpacingMax: lsMax,
-        jasGlyphScalingMin: gsMin, jasGlyphScalingDesired: gsDes,
-        jasGlyphScalingMax: gsMax,
-        jasAutoLeading: autoLeading, jasSingleWordJustify: swj,
-        jasHyphenateMinWord: t.jasHyphenateMinWord,
-        jasHyphenateMinBefore: t.jasHyphenateMinBefore,
-        jasHyphenateMinAfter: t.jasHyphenateMinAfter,
-        jasHyphenateLimit: t.jasHyphenateLimit,
-        jasHyphenateZone: t.jasHyphenateZone,
-        jasHyphenateBias: t.jasHyphenateBias,
-        jasHyphenateCapitalized: t.jasHyphenateCapitalized,
-        letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-        rotate: t.rotate, styleName: t.styleName,
-        textDecoration: t.textDecoration, textRendering: t.textRendering,
-        textTransform: t.textTransform, transform: t.transform,
-        xmlLang: t.xmlLang)
+    var t = t
+    (t.jasWordSpacingMin, t.jasWordSpacingDesired, t.jasWordSpacingMax) = (wsMin, wsDes, wsMax)
+    (t.jasLetterSpacingMin, t.jasLetterSpacingDesired, t.jasLetterSpacingMax) = (lsMin, lsDes, lsMax)
+    (t.jasGlyphScalingMin, t.jasGlyphScalingDesired, t.jasGlyphScalingMax) = (gsMin, gsDes, gsMax)
+    t.jasAutoLeading = autoLeading
+    t.jasSingleWordJustify = swj
+    return t
 }
 
 /// The payload the `notify_panel_state_changed` platform effect carries.
@@ -2999,7 +3008,14 @@ public func applySelectEffect(_ spec: [String: Any], ctx: [String: Any], store: 
             let lo = min(a, t), hi = max(a, t)
             newList = (lo...hi).map { $0 as Any }
         } else {
-            newList = [target as Any]
+            // The members in the order in which they are shown (`order`).
+            let order = valueToAny(evalExpr(spec["order"], store: store, ctx: ctx)) as? [Any] ?? []
+            func place(_ v: Any?) -> Int? { order.firstIndex { anyEqual($0, v) } }
+            if let anchor = curList.first, let a = place(anchor), let t = place(target) {
+                newList = Array(order[min(a, t)...max(a, t)])
+            } else {
+                newList = [target as Any]
+            }
         }
     default: newList = [target as Any]
     }

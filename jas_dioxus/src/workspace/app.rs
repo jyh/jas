@@ -401,6 +401,14 @@ fn YamlToolbarContent(revision: u64) -> Element {
     }
 }
 
+/// The system asks for less motion: then a step of the view does not glide.
+#[cfg(target_arch = "wasm32")]
+fn wants_less_motion() -> bool {
+    web_sys::window()
+        .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+        .is_some_and(|m| m.matches())
+}
+
 #[component]
 pub fn App() -> Element {
     // Bootstrap the appearance JS that the index.html shipped, which
@@ -491,6 +499,8 @@ pub fn App() -> Element {
     // below subscribes to this signal too, so canvas paint still
     // fires.
     let mut canvas_revision = use_signal(|| 0u64);
+    #[cfg(target_arch = "wasm32")]
+    let glide_frame_asked = use_hook(|| Rc::new(std::cell::Cell::new(false)));
 
     // The YAML dialog signal: the canvas, the keyboard handler and the effect
     // below open dialogs in it. The context provider is registered further
@@ -520,6 +530,39 @@ pub fn App() -> Element {
                 // A move of the pointer repaints the canvas and renders nothing
                 // else, and what it is over may ask for another cursor.
                 show_canvas_cursor(&canvas_cursor_css(&st));
+            }
+            // A step of the view that glides: each frame asks for the next.
+            // One frame is asked for at a time, and a tab that is not shown
+            // is at its end.
+            #[cfg(target_arch = "wasm32")]
+            {
+                let gliding = app.try_borrow_mut().is_ok_and(|mut st| {
+                    let still = wants_less_motion();
+                    let shown = st.active_tab;
+                    for (i, tab) in st.tabs.iter_mut().enumerate() {
+                        if i != shown { tab.model.finish_glide(); }
+                    }
+                    st.tab_mut().is_some_and(|tab| {
+                        tab.model.may_glide = !still;
+                        tab.model.is_gliding()
+                    })
+                });
+                if gliding && !glide_frame_asked.replace(true) {
+                    let app = app.clone();
+                    let asked = glide_frame_asked.clone();
+                    let (mut rev, mut crev) = (revision, canvas_revision);
+                    let frame = wasm_bindgen::closure::Closure::once_into_js(move |now: f64| {
+                        asked.set(false);
+                        let more = app.try_borrow_mut().map(|mut st| {
+                            st.tab_mut().is_some_and(|tab| tab.model.step_glide(now))
+                        });
+                        // The panels hear of the view when it has come to rest.
+                        if more.unwrap_or(true) { crev += 1; } else { rev += 1; }
+                    });
+                    if let Some(w) = web_sys::window() {
+                        let _ = w.request_animation_frame(wasm_bindgen::JsCast::unchecked_ref(&frame));
+                    }
+                }
             }
         });
     }
@@ -636,7 +679,10 @@ pub fn App() -> Element {
             {
                 use wasm_bindgen::closure::Closure;
                 let cb = Closure::<dyn FnMut()>::new(move || {
-                    if app_b.try_borrow_mut().is_ok_and(|mut st| st.give_back_space_tool()) {
+                    if app_b.try_borrow_mut().is_ok_and(|mut st| {
+                        let space = st.give_back_space_tool();
+                        st.give_back_key_tool(None) || space
+                    }) {
                         rev_b += 1;
                     }
                 });
@@ -804,6 +850,10 @@ pub fn App() -> Element {
             let shift = mods.shift();
             let alt = mods.alt();
             (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+                // A press is on the view as it will be, and the key that lent
+                // the tool has been used.
+                if let Some(tab) = st.tab_mut() { tab.model.finish_glide(); }
+                st.lent_key_is_used();
                 // Align panel key-object intercept (Phase 2j, ALIGN.md
                 // §Align To target). While the panel is in key-object
                 // mode, plain canvas clicks designate / redesignate /
@@ -814,6 +864,9 @@ pub fn App() -> Element {
                 // The Gradient panel's eyedropper pick (row 198), before the
                 // Align intercept, as the engine's pointer route orders them.
                 if st.try_pick_gradient_stop(cx, cy) {
+                    return;
+                }
+                if st.try_pick_drawn_color(cx, cy, shift, alt) {
                     return;
                 }
                 if !shift && !alt && st.try_designate_align_key_object(cx, cy) {
@@ -976,6 +1029,7 @@ pub fn App() -> Element {
                 evt.prevent_default();
                 (act_canvas.borrow_mut())(Box::new(move |st: &mut AppState| {
                     if let Some(tab) = st.tab_mut() {
+                        tab.model.finish_glide();
                         tab.model.view_offset_x -= dy;
                     }
                 }));
@@ -987,6 +1041,7 @@ pub fn App() -> Element {
             evt.prevent_default();
             (act_canvas.borrow_mut())(Box::new(move |st: &mut AppState| {
                 if let Some(tab) = st.tab_mut() {
+                    tab.model.finish_glide();
                     tab.model.view_offset_y -= dy;
                 }
             }));
@@ -997,7 +1052,7 @@ pub fn App() -> Element {
     // --- Keyboard events ---
     let on_keydown =
         make_keydown_handler(act.clone(), app.clone(), revision, yaml_dialog);
-    let on_keyup = make_keyup_handler(act.clone());
+    let on_keyup = make_keyup_handler(act.clone(), app.clone());
 
     // Dock drag-and-drop state.
     let mut drag_source = use_signal(|| Option::<super::workspace::DragPayload>::None);
@@ -1375,6 +1430,10 @@ pub fn App() -> Element {
                (the Gradient panel with only a text selected). A checkbox is
                dimmed with its label, in its own style. */
             input:not([type="checkbox"]):disabled, select:disabled {{ opacity: 0.4; }}
+            /* The open lock of an unlocked Layers row (LAYERS.md, A row): its
+               place takes the press, and it shows under the pointer. */
+            .jas-open-lock > div {{ opacity: 0; }}
+            [id^="lp_row_"]:hover .jas-open-lock > div, .jas-open-lock:focus > div {{ opacity: 1; }}
             /* Keyboard focus ring for icon-buttons, plain buttons,
                number-inputs, and any widget that opts in with
                class="jas-focusable" — shown for KEYBOARD navigation ONLY.

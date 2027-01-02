@@ -506,7 +506,7 @@ mod tests {
                 common: CommonProps::default(),
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             selection: vec![ElementSelection::all(vec![0, 0, 0])],
             ..Document::default()

@@ -83,3 +83,26 @@ private func field() -> [String: Any] {
         #expect(got.value as? Double == want, "\(name): got \(String(describing: got.value)), want \(want)")
     }
 }
+
+@Test func anAutomaticValueStandsInParentheses() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures")
+        .appendingPathComponent("widget_events/automatic_value.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    for c in try #require(fixture["shown"] as? [[String: Any]]) {
+        let widget = try #require(c["widget"] as? [String: Any])
+        let got = WidgetEvent.automaticText(widget, try #require(c["text"] as? String),
+                                            context: try #require(c["ctx"] as? [String: Any]))
+        #expect(got == c["expect"] as? String, "\(c["name"] ?? "")")
+    }
+    let committed = try #require(fixture["committed"] as? [[String: Any]])
+    #expect(committed.count >= 10)
+    for c in committed {
+        let widget = try #require(c["widget"] as? [String: Any])
+        let got = WidgetEvent.parseCommit(widget: widget, text: try #require(c["text"] as? String))
+        #expect(got.accepted == (c["expect"] != nil), "\(c["name"] ?? "")")
+        #expect(got.value.map { Value.fromJson($0) } == c["expect"].map { Value.fromJson($0) }, "\(c["name"] ?? "")")
+    }
+}

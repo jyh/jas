@@ -5533,7 +5533,9 @@ fn our_tspans(root: &XmlNode) -> bool {
     root.children.iter().chain(held).filter(|c| strip_ns(&c.tag) == "tspan").all(|c| {
         is_number(c, "letter-spacing", "em")
             && is_number(c, "line-height", "")
-            && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", ""))
+            && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", "")
+                // The word that our own writer puts beside `jas:script`.
+                || super::jas_attr(&c.attrs, "script").is_some_and(|w| matches!(w.as_str(), "super" | "sub") && c.attrs.get("baseline-shift") == Some(w)))
             && paints_as_we_do(c)
             && c.attrs.get("style").is_none_or(|s| kept::is_our_tspan_style(s))
             && !c.attrs.contains_key("class")

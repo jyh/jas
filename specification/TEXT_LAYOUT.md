@@ -14,11 +14,12 @@ This page says where each letter of a text stands: how lines are broken, how par
 
 Let m(s) be the width of a string s in the font of its piece: on the page as the browser's canvas measures it, with `style weight size family` as the font (size in document units and `px`; a family of the list whose words could not stand bare in CSS goes into double quotes, an empty one is `sans-serif`); in jas without a browser (its tests) 0.55 · size for each code point.
 
-Cut the letters of each piece into user-seen letters g₁, g₂, …
+The font's size is the one the piece is drawn at (TEXT.md, `jas_script`). Cut the letters of each piece into user-seen letters g₁, g₂, …
 
 - width(gᵢ) = m(gᵢgᵢ₊₁) − m(gᵢ₊₁): so what a pair sets closer is taken off its **first** letter. The space counts as a letter here.
 - The last letter of a piece, a line end, and the letter before a line end are m(gᵢ) wide. Pairs across two pieces do not count.
 - The whole width belongs to the **first** code point of the letter; its other code points are 0 wide. So a line does not break inside a letter, but for one that is wider than the line (*Breaking into lines*, rule 4).
+- A piece's share of the horizontal scale (TEXT.md) multiplies the widths of its letters and the spacing it has.
 - Letter spacing (TEXT.md) is added to the **last** code point of the letter. When a letter lies in two pieces, `e` in the one and U+0301 in the next, each piece measures its part, but the spacing comes once, behind the whole.
 
 In scripts with a virama (a sign of combining class 9) two neighbouring user-seen letters are one when the script lets them join there and the font does: the first ends in the virama, or in it and U+200D, and m(both) differs from the sum of the two by more than 0.001 of that sum. Tamil joins only U+0B95 with U+0BB7, and U+0BB8 or U+0BB6 with U+0BB0 U+0BC0; Sinhala only with U+200D; Gurmukhi only before the consonants U+0A17, 1A, 1F, 20, 24, 25, 26, 28, 2E, 2F, 30, 35, 39; the signs U+0E3A, U+0EBA, U+0F84 and U+103A never join. This holds for widths, spacing and turned letters, not for the caret.
@@ -55,6 +56,17 @@ A line has a **start** and an **end** (positions; the line end itself is not in 
 | `ab␣␣cde f` | 30 | `ab␣␣`, `cde␣`, `f`; the second space lies from 30 to 40 |
 | `abcdefgh` | 30 | `abc`, `def`, `gh` |
 | `e`, U+0301, `e`, U+0301, `x` | 15 | `e` from 0 to 20; the accent, 0 wide, and `e`; the accent and `x` |
+
+### Letters held together
+
+No line ends between two neighbouring code points whose pieces both say `jas_no_break` (No Break in the Character panel); a line end in the text still does.
+
+- **A row of spaces is held** when all of it, the letter before it and the letter after it have No Break. A held row is no place for a break, and the words at its two sides count as one word in rules 3 and 4. A row at the end of the held letters is not held: the line may end there.
+- **In rule 4** a line may only begin between two code points that do not both have No Break. So held letters that are wider than W stand on one line and reach beyond its right edge.
+- A word with a held letter in it is not hyphenated.
+- In a justified paragraph a held row gives way like any other space.
+
+*Examples*, 10 for each letter, `new york` held in `in new york now`: with W 90 the lines are `in␣`, `new york␣`, `now`; with W 50 they are the same, and `new york` reaches from 0 to 80.
 
 ## Paragraphs
 
@@ -117,7 +129,7 @@ Turn the stretch into a row of items:
 
 ### The search
 
-A line can end at a hyphen, at the end, and at a space (or the filler) that follows directly on a box. The next line begins with the item behind that one.
+A line can end at a hyphen, at the end, and at a space (or the filler) that follows directly on a box. It cannot end at a held row of spaces (*Letters held together*). The next line begins with the item behind that one.
 
 For a line of items, w is the sum of the widths of its boxes and spaces, y of the stretches, z of the shrinks. A space at which the line ends counts in none of the three; a hyphen at which it ends adds its width; other hyphens add nothing. Then
 
@@ -154,7 +166,7 @@ Equal costs do occur with letters of one width, so for the same choice add up in
 
 It is done when `jas_hyphenate` is true and there is room (E above 0). Below, `min_word`, `min_before`, `min_after` and `capitalized` are the attributes `jas_hyphenate_…` of these names (TEXT.md, *Paragraphs*).
 
-**Which words.** Those with at least `min_word` characters; signs that stand on the word, such as a comma or a bracket, count as part of it. A word whose first character is a capital is left whole unless `capitalized` is true.
+**Which words.** Those with at least `min_word` characters; signs that stand on the word, such as a comma or a bracket, count as part of it. A word whose first character is a capital is left whole unless `capitalized` is true. A word with a letter that has No Break is always left whole.
 
 **Where.** There is one list of patterns, for every language:
 
@@ -220,9 +232,9 @@ In point text each line is moved by itself: by 0 for `start`, by −b/2 for `mid
 - box x = `x` + left · H; width = (right − left) · H;
 - box y = `y` + (0.8 · S · (1 − k) + d) · V; height = (t of the last line + S) · V.
 
-Turning letters, a piece's `baseline_shift` and a piece's size do not change the height.
+Turning letters, a piece's `baseline_shift`, `jas_script`, vertical scale and size do not change the height.
 
-**A moved text** (TEXT.md, *How a moved text is drawn*): the smallest box around all pieces with letters, each a rectangle from 0 to its width and from −0.8 to 0.2 of its own size, taken through its frame. The scales do not count.
+**A moved text** (TEXT.md, *How a moved text is drawn*): the smallest box around all pieces with letters, each a rectangle from 0 to its width and from −0.8 to 0.2 of the size it is drawn at, taken through its frame. The text's scales do not count.
 
 *Examples*, without a browser, at 10, 20, size 20:
 

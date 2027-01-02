@@ -96,30 +96,24 @@ private func source(_ relative: String) throws -> String {
     #expect(body.contains("BufferedTextField("), "control: the body read is the combo's")
     let field = try #require(body.range(of: "BufferedTextField("), "the field")
     let afterField = String(body[field.upperBound...])
-    let menu = afterField.range(of: "Menu {")?.lowerBound ?? afterField.endIndex
+    let menu = try #require(afterField.range(of: "optionMenu("), "the preset menu").lowerBound
     #expect(afterField[..<menu].contains(".modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))"),
             "the field, before the menu, is labelled by leafAxLabel")
 }
 
 /// Row 357 (the Tab census on the row-353 build): the combo's preset menu is a
 /// Tab stop titled only by its glyph, `⌄`. It takes the combo's own name, the
-/// field's: the web's preset list is part of its named `<input>` (a datalist),
+/// field's: the web's list beside its `<input>` has the same one,
 /// so the spec's one name covers both affordances and no string is invented.
 @Test func comboBoxLabelsItsPresetMenu() throws {
     let src = try source("Sources/Interpreter/YamlPanelBodyView.swift")
-    let start = try #require(src.range(of: "private func renderComboBox() -> some View {"), "renderComboBox")
+    // One menu for the combo box and for a number or length field with a list.
+    #expect(src.components(separatedBy: "optionMenu(entries, color:").count == 3, "control: both draw the one menu")
+    let start = try #require(src.range(of: "private func optionMenu("), "optionMenu")
     let rest = src[start.upperBound...]
-    let end = try #require(rest.range(of: "\n    private func ") ?? rest.range(of: "\n    @ViewBuilder"), "its end")
-    let body = String(rest[..<end.lowerBound])
-    let menu = try #require(body.range(of: "Menu {"), "the preset menu")
-    let afterMenu = String(body[menu.upperBound...])
-    #expect(afterMenu.contains("SwiftUI.Text(\"\\u{2304}\")"), "control: the menu read is the one drawn as the glyph")
-    // The menu's modifier run: from its `.fixedSize()` to the HStack's own
-    // `.padding(.horizontal, 4)`, which follows the menu's closing brace.
-    let close = try #require(afterMenu.range(of: ".fixedSize()"), "the menu's modifiers")
-    let stack = try #require(afterMenu.range(of: ".padding(.horizontal, 4)"), "the HStack's modifiers")
-    #expect(close.lowerBound < stack.lowerBound, "control: the menu's run ends before the HStack's")
-    let mods = String(afterMenu[close.lowerBound..<max(close.lowerBound, stack.lowerBound)])
-    #expect(mods.contains(".modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))"),
-            "the preset menu is labelled by the combo's leafAxLabel")
+    let end = try #require(rest.range(of: "\n    private func "), "its end")
+    let menu = String(rest[..<end.lowerBound])
+    #expect(menu.contains("SwiftUI.Text(\"\\u{2304}\")"), "control: the menu read is the one drawn as the glyph")
+    #expect(menu.contains(".modifier(YamlAxLabelModifier(label: leafAxLabel(element, context)))"),
+            "the menu is labelled by leafAxLabel")
 }

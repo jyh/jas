@@ -1503,7 +1503,7 @@ pub fn apply_wrap_in_layer(
         common,
         isolated_blending: false,
         knockout_group: false,
-        color: None,
+        color: None, prints: true,
     });
     let new_layer_idx = new_doc.layers.len();
     new_doc.layers.push(new_layer);
@@ -1645,7 +1645,7 @@ fn preserving_layer_target(
                     },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 }));
                 return new_doc.layers.len() - 1;
             }
@@ -2128,7 +2128,7 @@ pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Opt
             common: CommonProps::default(),
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })],
         selected_layer: 0,
         selection: Vec::new(),
@@ -4188,7 +4188,7 @@ mod paste_layer_structure_tests {
             },
             isolated_blending: false,
             knockout_group: false,
-            color: None,
+            color: None, prints: true,
         })
     }
 
@@ -4622,7 +4622,7 @@ mod paste_stacking_tests {
                 },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0,
             selection: Vec::new(),
@@ -4802,7 +4802,7 @@ mod wrap_scale_tests {
             layers: vec![Element::Layer(LayerElem {
                 children: children.into_iter().map(Rc::new).collect(),
                 isolated_blending: false, knockout_group: false, common: CommonProps::default(),
-                color: None,
+                color: None, prints: true,
             })],
             selection,
             ..Document::default()
@@ -4900,7 +4900,7 @@ mod clipboard_payload_tests {
                 children: vec![Rc::new(rect(0.0)), Rc::new(rect(50.0)), Rc::new(rect(100.0))],
                 common: CommonProps { name: Some("L".to_string()), ..CommonProps::default() },
                 isolated_blending: false, knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             selected_layer: 0, selection, ..Document::default()
         }
@@ -5193,7 +5193,7 @@ mod scale_wrap_corpus_tests {
                 common: CommonProps { name: Some("L1".into()), ..Default::default() },
                 isolated_blending: false,
                 knockout_group: false,
-                color: None,
+                color: None, prints: true,
             })],
             ..Document::default()
         };
@@ -5674,7 +5674,7 @@ mod scale_wrap_corpus_tests {
                     common: CommonProps { name: Some("L".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 })],
                 selected_layer: 0,
                 selection: sel,
@@ -5802,7 +5802,7 @@ mod scale_wrap_corpus_tests {
                     common: CommonProps { name: Some("L".into()), ..Default::default() },
                     isolated_blending: false,
                     knockout_group: false,
-                    color: None,
+                    color: None, prints: true,
                 })],
                 selected_layer: 0,
                 selection: sel,
@@ -5909,7 +5909,7 @@ mod scale_wrap_corpus_tests {
             common: CommonProps { id: Some("u_held".into()), ..Default::default() },
         }));
         let drawing = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![Rc::new(holder), Rc::new(live_ref)],
                 isolated_blending: false,
                 knockout_group: false,
@@ -5920,7 +5920,7 @@ mod scale_wrap_corpus_tests {
             ..Document::default()
         };
         let empty = Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![],
                 isolated_blending: false,
                 knockout_group: false,
@@ -5959,7 +5959,7 @@ mod scale_wrap_corpus_tests {
                 && (a.f - b.f).abs() <= 1e-6
         };
         let layer_doc = |tf: Option<Transform>| Document {
-            layers: vec![Element::Layer(LayerElem {
+            layers: vec![Element::Layer(LayerElem { prints: true,
                 children: vec![],
                 isolated_blending: false,
                 knockout_group: false,

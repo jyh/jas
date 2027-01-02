@@ -137,7 +137,7 @@ WHAT THIS GATE CANNOT SEE -- stated on the GREEN path as well as the red
 ------------------------------------------------------------------------
   * It counts fields PRESENT IN FIXTURE JSON. A field the canonical writer
     never emits is invisible here no matter how badly it is dropped.
-  * THE VOCABULARY IS 17 FIELD NAMES, AND 78 ELEMENT-STRUCT SLOTS SIT OUTSIDE
+  * THE VOCABULARY IS 17 FIELD NAMES, AND 79 ELEMENT-STRUCT SLOTS SIT OUTSIDE
     IT. A field enters only by being on `CommonProps` or by being
     `Option`-typed. `PathElem::fill_rule`, `GroupElem::isolated_blending` and
     `knockout_group`, `width_points`, and the whole 22-field TextElem
@@ -225,7 +225,7 @@ MIN_DERIVED_DEFAULTS = 17
 # It is pinned because MIN_DERIVED_DEFAULTS only notices the vocabulary
 # SHRINKING, and adding a plain-typed field to an Elem struct moves neither
 # number -- so without this the third way to add a field arrives in silence.
-# 78 today over 15 payload structs; see the self-test for what lives in there.
+# 79 today over 15 payload structs; see the self-test for what lives in there.
 # 73 -> 74 on 2026-09-26: `TextElem::text_anchor` (point-text `text-anchor`), a
 # plain String with a serde default, joins the typography block for the same
 # reason `kerning` sits there. Its unset value is "" and the canonical JSON
@@ -243,7 +243,10 @@ MIN_DERIVED_DEFAULTS = 17
 # its arms live in `svg.rs::textpath_text_anchor_codec_and_roundtrip`,
 # `text_runs.rs::along_path_shifts_by_text_anchor_middle_and_end`, and
 # `spellings.json`.
-UNWATCHED_ELEMENT_FIELDS = 78
+# 78 -> 79 on 2026-12-31: `LayerElem::prints`, true unless Layer Options says
+# otherwise. The session, SVG and test-JSON codecs are each asked for it by the
+# every-field tests and by svg/layers_hidden_and_not_for_print.
+UNWATCHED_ELEMENT_FIELDS = 79
 
 
 class SourceParseError(RuntimeError):
@@ -911,7 +914,7 @@ def scope_note():
         "that differs per port, and to a value that is non-default but "
         "semantically inert (scale(1,1) scores as a carrier). Blind to REPLICAS: "
         "a floor of N is satisfied by N identical copies of one document, "
-        "proven on this corpus. 78 plain-typed element fields have no derivable "
+        "proven on this corpus. 79 plain-typed element fields have no derivable "
         "default and are outside the vocabulary; square boxes, rx==ry and "
         "colour space are out of reach by construction. See the ledger's "
         "`out_of_reach` -- all of it, not just the first line.")

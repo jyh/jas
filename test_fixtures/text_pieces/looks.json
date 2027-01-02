@@ -1,0 +1,29 @@
+{
+  "_doc": "How a piece of a text is drawn (TEXT.md): `text` is what the text says, 20 pt where it says no size, `piece` what the piece says. `size` is the size it is drawn at, `down` how far below its line's baseline it stands, `h` and `v` its share of the scales as factors, `spacing` what stands after each of its letters, its scale aside.",
+  "cases": [
+    {"name": "nothing of its own", "text": {}, "piece": {}, "size": 20, "down": 0, "h": 1, "v": 1, "spacing": 0},
+    {"name": "super", "text": {}, "piece": {"jas_script": "super"}, "size": 14, "down": -7, "h": 1, "v": 1, "spacing": 0},
+    {"name": "sub", "text": {}, "piece": {"jas_script": "sub"}, "size": 14, "down": 4, "h": 1, "v": 1, "spacing": 0},
+    {"name": "super follows the size of the piece", "text": {}, "piece": {"jas_script": "super", "font_size": 40}, "size": 28, "down": -14, "h": 1, "v": 1, "spacing": 0},
+    {"name": "super with a shift on top", "text": {}, "piece": {"jas_script": "super", "baseline_shift": 2}, "size": 14, "down": -9, "h": 1, "v": 1, "spacing": 0},
+    {"name": "a shift alone", "text": {}, "piece": {"baseline_shift": -3}, "size": 20, "down": 3, "h": 1, "v": 1, "spacing": 0},
+    {"name": "a plain piece of a super text", "text": {"baseline_shift": "super"}, "piece": {}, "size": 14, "down": 0, "h": 1, "v": 1, "spacing": 0},
+    {"name": "super says the same in a super text", "text": {"baseline_shift": "super"}, "piece": {"jas_script": "super"}, "size": 14, "down": 0, "h": 1, "v": 1, "spacing": 0},
+    {"name": "none in a super text", "text": {"baseline_shift": "super"}, "piece": {"jas_script": "none"}, "size": 20, "down": 7, "h": 1, "v": 1, "spacing": 0},
+    {"name": "sub in a super text", "text": {"baseline_shift": "super"}, "piece": {"jas_script": "sub"}, "size": 14, "down": 11, "h": 1, "v": 1, "spacing": 0},
+    {"name": "a size of its own in a super text", "text": {"baseline_shift": "super"}, "piece": {"font_size": 10}, "size": 10, "down": 0, "h": 1, "v": 1, "spacing": 0},
+    {"name": "a number that stands by itself in a raised text", "text": {"baseline_shift": "3pt"}, "piece": {"jas_script": "none", "baseline_shift": 5}, "size": 20, "down": -2, "h": 1, "v": 1, "spacing": 0},
+    {"name": "a script nobody knows", "text": {}, "piece": {"jas_script": "middle"}, "size": 20, "down": 0, "h": 1, "v": 1, "spacing": 0},
+    {"name": "scales", "text": {}, "piece": {"horizontal_scale": 150, "vertical_scale": 50}, "size": 20, "down": 0, "h": 1.5, "v": 0.5, "spacing": 0},
+    {"name": "scales in the place of the text's", "text": {"horizontal_scale": "200", "vertical_scale": "50"}, "piece": {"horizontal_scale": 100}, "size": 20, "down": 0, "h": 0.5, "v": 1, "spacing": 0},
+    {"name": "a scale of 0 counts as 100", "text": {"vertical_scale": "200"}, "piece": {"horizontal_scale": 0, "vertical_scale": -5}, "size": 20, "down": 0, "h": 1, "v": 0.5, "spacing": 0},
+    {"name": "the text's spacing", "text": {"letter_spacing": "0.1em", "jas_kerning_mode": "0.05em"}, "piece": {}, "size": 20, "down": 0, "h": 1, "v": 1, "spacing": 3},
+    {"name": "the text's spacing is the same for a large piece", "text": {"letter_spacing": "0.1em"}, "piece": {"font_size": 40}, "size": 40, "down": 0, "h": 1, "v": 1, "spacing": 2},
+    {"name": "a tracking of its own goes by its own size", "text": {"letter_spacing": "0.1em", "jas_kerning_mode": "0.05em"}, "piece": {"font_size": 40, "letter_spacing": 0.2}, "size": 40, "down": 0, "h": 1, "v": 1, "spacing": 9},
+    {"name": "a kerning of its own", "text": {"letter_spacing": "0.1em", "jas_kerning_mode": "0.05em"}, "piece": {"jas_kerning_mode": "0.3em"}, "size": 20, "down": 0, "h": 1, "v": 1, "spacing": 8},
+    {"name": "Auto in a kerned text", "text": {"jas_kerning_mode": "0.05em"}, "piece": {"jas_kerning_mode": ""}, "size": 20, "down": 0, "h": 1, "v": 1, "spacing": 0},
+    {"name": "a word in a kerned text", "text": {"jas_kerning_mode": "0.05em"}, "piece": {"jas_kerning_mode": "Optical"}, "size": 20, "down": 0, "h": 1, "v": 1, "spacing": 0},
+    {"name": "a kerning that cannot be read", "text": {"jas_kerning_mode": "0.05em"}, "piece": {"jas_kerning_mode": "tight"}, "size": 20, "down": 0, "h": 1, "v": 1, "spacing": 0},
+    {"name": "a tracking of a raised piece goes by the size it is drawn at", "text": {}, "piece": {"jas_script": "super", "letter_spacing": 0.1}, "size": 14, "down": -7, "h": 1, "v": 1, "spacing": 1.4}
+  ]
+}

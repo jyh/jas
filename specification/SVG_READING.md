@@ -156,7 +156,7 @@ The children of the root are taken in order. Whatever has become a group (`g`, `
 
 *Example.* `<rect/><defs/><circle/><g/><line/>` gives three layers: one with the rect and the ellipse, an empty one, one with the line.
 
-Below the top, a `g` with `inkscape:groupmode="layer"` is a layer at any depth. A layer's colour is `jas:layer-color`.
+Below the top, a `g` with `inkscape:groupmode="layer"` is a layer at any depth. A layer's colour is `jas:layer-color`, and `jas:layer-print="false"` keeps it off paper.
 
 ### Masters
 
