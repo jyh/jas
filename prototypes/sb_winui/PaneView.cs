@@ -1169,20 +1169,23 @@ public sealed partial class MainWindow
         private IconGroupRow BuildIconGroup(PaneLeaf leaf, PaneOptions options,
                                             Dictionary<string, (string Viewbox, string Svg)> icons)
         {
-            var row = new IconGroupRow { Orientation = Orientation.Horizontal };
             var side = PanelWire.GroupCellSide(leaf.W, leaf.H, options.Items.Count);
+            // 4 DIP apart and as wide as the plan has room for, if that is no narrower.
+            var wide = (leaf.W - 4.0 * (options.Items.Count - 1)) / options.Items.Count;
+            var row = new IconGroupRow { Orientation = Orientation.Horizontal, Spacing = wide >= side ? 4 : 0 };
             var (id, path) = (leaf.Id, leaf.Path);
             foreach (var option in options.Items)
             {
                 var btn = new Button
                 {
-                    Width = side,
+                    Width = wide >= side ? wide : side,
                     Height = side,
                     MinWidth = 0,
                     MinHeight = 0,
                     Padding = new Thickness(0),
                     BorderThickness = new Thickness(1),
-                    BorderBrush = _paneCheckedEdge,
+                    BorderBrush = _w._paints.Edge,
+                    CornerRadius = new CornerRadius(2),
                     Background = option.Selected ? _paneCheckedFill : _paneClearFill,
                     HorizontalContentAlignment = HorizontalAlignment.Center,
                     VerticalContentAlignment = VerticalAlignment.Center,
@@ -1238,8 +1241,9 @@ public sealed partial class MainWindow
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     VerticalAlignment = VerticalAlignment.Stretch,
                     BorderThickness = new Thickness(1),
-                    BorderBrush = _paneCheckedEdge,
-                    Background = option.Selected ? _paneCheckedFill : _paneClearFill,
+                    BorderBrush = _w._paints.Edge,
+                    CornerRadius = new CornerRadius(1),
+                    Background = option.Selected ? _paneCheckedEdge : _paneClearFill,
                 };
                 if (PanelWire.OptionName(option.Label, leaf.Literal("summary")) is { } cellName)
                 {
@@ -2392,6 +2396,8 @@ public sealed partial class MainWindow
                         face.Text = PanelWire.ButtonLabel(
                             leaf.Value("bind.label"), leaf.Value("label"), leaf.Literal("label"),
                             leaf.Literal("summary"), leaf.Id);
+                        // In its own ink: what is off is pale by its opacity, once.
+                        face.Foreground = _paneInkBrush;
                     }
                     btn.IsEnabled = !off;
                     if (leaf.Value("bind.quiet") is { } quiet) { Quieten(btn, leaf.Path, quiet == "true"); } else { btn.Opacity = pale; }
@@ -2529,7 +2535,7 @@ public sealed partial class MainWindow
                     {
                         if (anchors.Children[i] is not Button cell) { continue; }
                         var sel = items is not null && i < items.Count && items[i].Selected;
-                        cell.Background = sel ? _paneCheckedFill : _paneClearFill;
+                        cell.Background = sel ? _paneCheckedEdge : _paneClearFill;
                         Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(cell, sel ? "selected" : "");
                         cell.IsEnabled = !off;
                         on |= sel;
