@@ -213,6 +213,8 @@ pub struct JasEngine {
     /// Built lazily: a `YamlTool` costs a workspace lookup and a state-store
     /// init, and most engines never take a pointer at all.
     tool: RefCell<Option<(usize, Box<dyn crate::tools::tool::CanvasTool>)>>,
+    /// The tools that were in use before, for the document in front (`ffi_pointer::take`).
+    pub(crate) tools_left: RefCell<crate::ffi_pointer::ToolsLeft>,
     /// The tools that a held key has put aside (Space, Z).
     pub(crate) loans: RefCell<crate::ffi_hands::Loans>,
     /// What the system lends, as the shell said (`host.*`, `ffi_screen`).
@@ -459,6 +461,7 @@ impl JasEngine {
 
     pub(crate) fn replace_document(&self, doc: crate::document::document::Document) {
         self.put_in_front(Model::new(doc, None));
+        self.tools_left.take();
         self.tabs.borrow_mut().replaced();
         self.write_tab_state();
         *self.saved_svg.borrow_mut() = None;
@@ -522,6 +525,7 @@ impl JasEngine {
             dpi_scale: std::cell::Cell::new(1.0),
             surface_px: std::cell::Cell::new(None),
             tool: RefCell::new(None),
+            tools_left: Default::default(),
             loans: RefCell::default(),
             host_lends: RefCell::default(),
             pane_hand: RefCell::default(),
@@ -2226,7 +2230,10 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
                 name, true, mask & MOD_SHIFT != 0, mask & MOD_ALT != 0, false);
             crate::workspace::resolve_key::resolve_key(&chord)
         }).flatten();
-        match bound {
+        // A text being typed has every chord, and what it does not know does
+        // nothing; only a save goes past it (TYPING.md, "Keys").
+        let typing = engine.tool_slot().as_ref().is_some_and(|(_, t)| t.captures_keyboard());
+        match bound.filter(|cmd| !typing || matches!(cmd.action.as_str(), "save" | "save_as")) {
             Some(cmd) => *engine.last_error.borrow_mut() = Some(serde_json::json!({
                 "panel_event": "KeyUnhandled", "detail": name,
                 "menu_action": cmd.action, "params": cmd.params,
@@ -2234,7 +2241,7 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
             // flask §1146 (spec #1241): a key the active tool DECLINED while it
             // captures the keyboard (a text session's Tab) is still the tool's,
             // so the shell must not apply its own default; the refusal says so.
-            None if engine.tool_slot().as_ref().is_some_and(|(_, t)| t.captures_keyboard()) => {
+            None if typing => {
                 *engine.last_error.borrow_mut() = Some(serde_json::json!({
                     "panel_event": "KeyUnhandled", "detail": name, "captured": true,
                 }).to_string());
@@ -8603,6 +8610,15 @@ mod tests {
         }
         let (_, err) = dispatch(e, r#"{"key":"a","mods":{"ctrl":true}}"#);
         assert!(!err.contains("KeyUnhandled") && named(&err).is_none(), "a text session takes Ctrl+A: {err}");
+        // What it does not know does nothing; a save is a save, and typing goes on.
+        for (key, alt) in [("g", false), ("n", false), ("o", false), ("p", false), ("q", false), ("w", false),
+                           ("2", false), ("2", true), ("3", false), ("=", false), ("0", false)] {
+            let msg = format!(r#"{{"key":"{key}","mods":{{"ctrl":true,"alt":{alt}}}}}"#);
+            let (_, err) = dispatch(e, &msg);
+            assert!(named(&err).is_none() && err.contains(r#""captured":true"#), "{msg}: {err}");
+        }
+        let (_, err) = dispatch(e, r#"{"key":"s","mods":{"ctrl":true}}"#);
+        assert_eq!(named(&err).as_deref(), Some("save"), "{err}");
         unsafe { jas_engine_free(e) };
     }
 
