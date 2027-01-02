@@ -4068,7 +4068,8 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             let Some(index) = op.get("index").and_then(|v| v.as_u64()) else {
                 return Err(req_err(op, "index"));
             };
-            let Some(moved) = move_artboards_to(&model.document().artboards, &ids, index as usize) else {
+            let place = usize::try_from(index).unwrap_or(usize::MAX);
+            let Some(moved) = move_artboards_to(&model.document().artboards, &ids, place) else {
                 return Err(OpError::MissingTarget { id: format!("place {index}") });
             };
             if moved.iter().map(|a| &a.id).eq(model.document().artboards.iter().map(|a| &a.id)) {

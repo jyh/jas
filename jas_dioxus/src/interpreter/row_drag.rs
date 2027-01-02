@@ -15,8 +15,10 @@ pub(crate) struct RowDrag {
     pub panel: String,
     /// The pressed row, counted from the top.
     pub from: usize,
-    /// How many rows stand above the place where a drop would land. None while
-    /// the pointer has not left the pressed row, and outside the panel.
+    /// Whether the pointer has left the pressed row: before, it is no drag.
+    pub moving: bool,
+    /// How many rows stand above the place where a drop would land. None before
+    /// the drag begins, and while the pointer is outside the panel.
     pub place: Option<usize>,
 }
 
@@ -31,7 +33,7 @@ pub(crate) struct DragRow {
 
 /// The rows of a plan that say what the end of a drag does, top first.
 pub(crate) fn drag_rows(chrome: &[RenderLeaf]) -> Vec<DragRow> {
-    let acts = |b: &Value| b["event"] == "drag_end" && (b["action"].is_string() || b["effects"].is_array());
+    let acts = |b: &Value| b["event"] == "drag_end" && b["action"].is_string();
     chrome.iter()
         .filter(|e| e.node.get("behavior").and_then(Value::as_array).is_some_and(|b| b.iter().any(acts)))
         .map(|e| DragRow { y: e.y, h: e.h, node: e.node.clone(), ctx: e.ctx.clone() })
@@ -67,7 +69,7 @@ fn run(row: &DragRow, event: &str, place: usize, st: &mut AppState) -> Vec<Value
 pub(crate) fn press(st: &mut AppState, panel: &str, rows: &[DragRow], y: f64) {
     let on = rows.iter().position(|r| y >= r.y as f64 && y < (r.y + r.h) as f64);
     st.row_drag = on.filter(|&i| rows[i].ctx["panel"]["renaming_artboard"].is_null())
-        .map(|from| RowDrag { panel: panel.to_string(), from, place: None });
+        .map(|from| RowDrag { panel: panel.to_string(), from, moving: false, place: None });
 }
 
 /// The pointer at the height `y`, None outside the panel. True when the drag's
@@ -75,17 +77,13 @@ pub(crate) fn press(st: &mut AppState, panel: &str, rows: &[DragRow], y: f64) {
 pub(crate) fn over(st: &mut AppState, panel: &str, rows: &[DragRow], y: Option<f64>) -> bool {
     let Some(drag) = st.row_drag.clone().filter(|d| d.panel == panel) else { return false };
     let Some(row) = rows.get(drag.from) else { return cancel(st) };
-    let place = y.map(|y| place_at(rows, y)).filter(|_| {
-        let y = y.unwrap_or_default();
-        // A press that has not left its row is no drag.
-        drag.place.is_some() || y < row.y as f64 || y >= (row.y + row.h) as f64
-    });
-    if place == drag.place { return false; }
-    if drag.place.is_none() {
+    if !drag.moving {
+        if y.is_none_or(|y| y >= row.y as f64 && y < (row.y + row.h) as f64) { return false; }
         run(row, "drag_start", drag.from, st);
     }
-    st.row_drag = Some(RowDrag { place, ..drag });
-    true
+    let place = y.map(|y| place_at(rows, y));
+    st.row_drag = Some(RowDrag { moving: true, place, ..drag });
+    place != drag.place
 }
 
 /// The button is let go: the rows move to the marked place.
@@ -98,7 +96,7 @@ pub(crate) fn release(st: &mut AppState, panel: &str, rows: &[DragRow]) -> bool 
 
 /// Escape, or the button let go outside. True when there was a drag.
 pub(crate) fn cancel(st: &mut AppState) -> bool {
-    st.row_drag.take().is_some_and(|d| d.place.is_some())
+    st.row_drag.take().is_some_and(|d| d.moving)
 }
 
 #[cfg(test)]
@@ -203,6 +201,12 @@ mod tests {
         over(&mut st, PANEL, &r, Some(100.0));
         assert!(over(&mut st, PANEL, &r, None));
         assert!(!release(&mut st, PANEL, &r));
+        // Out and back to the pressed row: the drag goes on, over its own place.
+        press(&mut st, PANEL, &r, 36.0);
+        for y in [Some(100.0), None, Some(30.0)] { over(&mut st, PANEL, &r, y); }
+        assert_eq!(st.row_drag.as_ref().unwrap().place, Some(1));
+        over(&mut st, PANEL, &r, None);
+        assert!(cancel(&mut st), "Escape ends it out there too");
         // While a name is being edited.
         crate::interpreter::renderer::dispatch_action("rename_artboard",
             json!({"artboard_id": was[1]}).as_object().unwrap(), &mut st);

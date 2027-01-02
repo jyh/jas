@@ -354,7 +354,7 @@ public class StateStore {
     public func getDialogWithOuter(_ key: String, outer: [String: Any]) -> Any? {
         guard dialogId != nil else { return nil }
         if let prop = dialogProps[key], let getExpr = prop["get"] as? String {
-            var local = dialogOuterScope().merging(outer) { $1 }
+            var local = dialogOuterScope(under: outer)
             for (k, v) in dialog { local[k] = v }
             let result = evaluate(getExpr, context: local)
             return result.toAny()
@@ -366,11 +366,14 @@ public class StateStore {
     /// `param` and `panel`, the active panel's values over the Artboards panel's,
     /// for the reference point of Artboard Options counts whichever panel is
     /// active (DIALOGS.md). Mirrors Rust's `dialog_local_scope`.
-    private func dialogOuterScope() -> [String: Any] {
-        guard !dialogProps.isEmpty else { return [:] }
+    /// What the caller hands in lies over it, its `panel` value by value.
+    private func dialogOuterScope(under caller: [String: Any]) -> [String: Any] {
+        guard !dialogProps.isEmpty else { return caller }
         var outer: [String: Any] = ["state": state]
-        outer["panel"] = artboardsPanelState().merging(getActivePanelState()) { $1 }
         if let dialogParams { outer["param"] = dialogParams }
+        outer.merge(caller) { $1 }
+        outer["panel"] = artboardsPanelState().merging(getActivePanelState()) { $1 }
+            .merging(caller["panel"] as? [String: Any] ?? [:]) { $1 }
         return outer
     }
 
@@ -392,7 +395,7 @@ public class StateStore {
         if let prop = dialogProps[key] {
             if let setExpr = prop["set"] as? String {
                 // Parse the setter as a lambda and apply with the value
-                var local = dialogOuterScope().merging(outer) { $1 }
+                var local = dialogOuterScope(under: outer)
                 for (k, v) in dialog { local[k] = v }
                 let storeCb: (String, Value) -> Void = { [weak self] target, val in
                     self?.dialog[target] = val.toAny()

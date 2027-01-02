@@ -16,7 +16,7 @@ struct DragRow {
     static func rows(_ chrome: [PanelLayout.RenderLeaf]) -> [DragRow] {
         chrome.filter { leaf in
             (leaf.node["behavior"] as? [[String: Any]] ?? []).contains {
-                $0["event"] as? String == "drag_end" && ($0["action"] is String || $0["effects"] is [Any])
+                $0["event"] as? String == "drag_end" && $0["action"] is String
             }
         }.map { DragRow(y: $0.y, h: $0.h, node: $0.node, ctx: $0.ctx) }
     }
@@ -26,8 +26,10 @@ struct DragRow {
 struct RowDrag: Equatable {
     /// The pressed row, counted from the top.
     let from: Int
-    /// How many rows stand above the place where a drop would land. Nil while
-    /// the pointer has not left the pressed row, and outside the panel.
+    /// Whether the pointer has left the pressed row: before, it is no drag.
+    var moving = false
+    /// How many rows stand above the place where a drop would land. Nil before
+    /// the drag begins, and while the pointer is outside the panel.
     var place: Int?
 
     /// The place at the height `y` of the panel: above a row in its upper half,
@@ -49,17 +51,19 @@ struct RowDrag: Equatable {
     static func press(_ rows: [DragRow], at y: CGFloat) -> RowDrag? {
         guard let from = rows.firstIndex(where: { y >= CGFloat($0.y) && y < CGFloat($0.y + $0.h) }) else { return nil }
         let editing = (rows[from].ctx["panel"] as? [String: Any])?["renaming_artboard"]
-        return editing == nil || editing is NSNull ? RowDrag(from: from, place: nil) : nil
+        return editing == nil || editing is NSNull ? RowDrag(from: from) : nil
     }
 
     /// The pointer at the height `y`, nil outside the panel. The row that was
     /// pressed is selected when the drag leaves it.
     mutating func over(_ rows: [DragRow], at y: CGFloat?, panel: String, model: Model) {
-        guard rows.indices.contains(from) else { place = nil; return }
+        guard let y, rows.indices.contains(from) else { place = nil; return }
         let row = rows[from]
-        // A press that has not left its row is no drag.
-        guard let y, place != nil || y < CGFloat(row.y) || y >= CGFloat(row.y + row.h) else { place = nil; return }
-        if place == nil { Self.run(row, "drag_start", at: from, panel: panel, model: model) }
+        if !moving {
+            guard y < CGFloat(row.y) || y >= CGFloat(row.y + row.h) else { return }
+            moving = true
+            Self.run(row, "drag_start", at: from, panel: panel, model: model)
+        }
         place = Self.place(rows, at: y)
     }
 
@@ -129,7 +133,7 @@ struct RowsDragged: ViewModifier {
     private func listenForEscape() {
         guard escape == nil, drag != nil else { return }
         escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { evt in
-            guard evt.keyCode == 53, drag?.place != nil else { return evt }
+            guard evt.keyCode == 53, drag?.moving == true else { return evt }
             drag = nil
             ended = true
             return nil

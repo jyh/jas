@@ -70,6 +70,12 @@ private func drag(_ m: Model, _ from: Int, to at: CGFloat) throws {
     d.over(try rows(m), at: nil, panel: panel, model: m)
     d.release(try rows(m), panel: panel, model: m)
     #expect(ids(m) == was && m.journal.count == steps)
+    // Out and back to the pressed row: the drag goes on, over its own place.
+    d = try #require(RowDrag.press(try rows(m), at: 36))
+    for y in [100, nil, 30] as [CGFloat?] { d.over(try rows(m), at: y, panel: panel, model: m) }
+    #expect(d.place == 1 && d.moving)
+    d.over(try rows(m), at: nil, panel: panel, model: m)
+    #expect(d.place == nil && d.moving, "Escape ends it out there too")
     m.stateStore.setPanel(panel, "renaming_artboard", was[1])
     #expect(RowDrag.press(try rows(m), at: 12) == nil, "a name is being edited")
 }

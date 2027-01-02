@@ -94,5 +94,9 @@ private func num(_ v: Any?) -> Double? {
         store.setDialog("y_rp", 100.0)
         #expect(num(store.getDialog("width")) == 60)
         #expect(num(store.getDialog("x_stored")) == x && num(store.getDialog("y_stored")) == y, "\(point ?? "plain")")
+        // A view that hands in a panel of its own takes nothing away.
+        let outer = ["panel": ["mode": "hsb"]]
+        let read = num(store.getDialogWithOuter("x_rp", outer: outer))
+        #expect(read == num(store.getDialog("x_rp")) && read != x, "\(point ?? "plain")")
     }
 }

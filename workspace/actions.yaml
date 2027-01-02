@@ -4064,7 +4064,7 @@ actions:
     effects:
       - if:
           # An artboard that stays would change sides with one that moves.
-          condition: "any(active_document.artboards, fun rest -> not mem(rest.id, active_document.artboards_panel_selection_ids) and any(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and (if rest.number <= param.index then ab.number < rest.number else ab.number > rest.number)))"
+          condition: "param.index <= active_document.artboards_count and any(active_document.artboards, fun rest -> not mem(rest.id, active_document.artboards_panel_selection_ids) and any(active_document.artboards, fun ab -> mem(ab.id, active_document.artboards_panel_selection_ids) and (if rest.number <= param.index then ab.number < rest.number else ab.number > rest.number)))"
           then:
             - snapshot
             - doc.op: { op: move_artboards_to, ids: "active_document.artboards_panel_selection_ids", index: "param.index" }
