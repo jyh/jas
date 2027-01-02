@@ -359,6 +359,33 @@ private func walk(_ elem: Element,
     }
 }
 
+/// Every id that `elem` shows or reads, directly or through what those ids
+/// name: the targets of the live references in it (masks and operands too),
+/// theirs, and so on. A master whose id is in here cannot be made of `elem`:
+/// it would contain itself. Nor can a master that has one of them in it
+/// (``idsWithin(_:)``). Mirrors Rust `ids_shown_by`.
+func idsShown(by elem: Element, in doc: Document) -> Set<String> {
+    func edges(_ e: Element) -> [String] {
+        var targetable = Set<String>(), out: [String: [String]] = [:]
+        walk(e, &targetable, &out, [], "")
+        return out.values.flatMap { $0 }
+    }
+    let resolver = DocResolver(doc)
+    var found = Set<String>(), open = edges(elem)
+    while let id = open.popLast() {
+        if found.insert(id).inserted, let e = resolver.resolve(ElementRef(id)) { open += edges(e) }
+    }
+    return found
+}
+
+/// The ids in `elem`, its own too, that a reference can name. Mirrors Rust
+/// `ids_within`.
+func idsWithin(_ elem: Element) -> Set<String> {
+    var ids = Set<String>(), out: [String: [String]] = [:]
+    walk(elem, &ids, &out, [], "")
+    return ids
+}
+
 /// Row 325: the key of an ID-LESS referrer, its path joined by `/` with a
 /// leading `/` (`/0/8`; `/symbols/<master>/...` inside a master, with
 /// `prefix = "/symbols"`). No minted id takes this form, so a key never

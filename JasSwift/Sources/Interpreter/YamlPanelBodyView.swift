@@ -2889,11 +2889,18 @@ struct YamlElementView: View {
 
     @ViewBuilder
     private func renderElementPreview() -> some View {
-        let sz = jsonInt((element["style"] as? [String: Any])?["size"]) ?? 32
-        Rectangle()
-            .fill(SwiftUI.Color.white)
-            .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
-            .frame(width: CGFloat(sz), height: CGFloat(sz))
+        let sz = CGFloat(jsonInt((element["style"] as? [String: Any])?["size"]) ?? 32)
+        // The master that `bind.symbol` names (the Layers tree draws its own).
+        if let model, let expr = (element["bind"] as? [String: Any])?["symbol"] as? String,
+           case .string(let symbol) = evaluate(expr, context: context),
+           let master = SymbolsPanel.pictureElement(model.document, symbol) {
+            ElementThumbnail(elem: master, size: sz)
+        } else {
+            Rectangle()
+                .fill(SwiftUI.Color.white)
+                .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
+                .frame(width: sz, height: sz)
+        }
     }
 
     /// The enclosing tile's `brush` on a short demo stroke, at the leaf's own

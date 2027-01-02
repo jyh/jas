@@ -1344,6 +1344,47 @@ class StateStore:
             self.apply_op(op)
         return new_symbol_master(test_json_to_document(json.dumps(self._document)), ops[0]["path"])
 
+    def _run_symbol_ops(self, build) -> list[dict]:
+        """The ops ``build`` makes of the store's document, applied through the
+        op layer (none without a document)."""
+        if self._document is None:
+            return []
+        import json
+        from geometry.test_json import test_json_to_document
+        ops = build(test_json_to_document(json.dumps(self._document))) or []
+        for op in ops:
+            self.apply_op(op)
+        return ops
+
+    def duplicate_symbol(self, master) -> str | None:
+        """Duplicate Symbol (``document.controller.duplicate_symbol_ops``): the
+        copy's id, or None when ``master`` names no master."""
+        def build(doc):
+            from document.controller import duplicate_symbol_ops
+            return duplicate_symbol_ops(doc, master)
+        ops = self._run_symbol_ops(build)
+        return ops[0]["new_id"] if ops else None
+
+    def redefine_symbol(self, master) -> None:
+        """Redefine Symbol (``document.controller.redefine_symbol_ops``).
+        Nothing unless the selected element can become ``master``."""
+        def build(doc):
+            from document.controller import redefine_symbol_ops
+            from workspace_interpreter.effects import _box_in_parent, _resolved_geometric_bounds
+
+            def bounds(elem):
+                own = _resolved_geometric_bounds(elem, doc, [None])
+                return None if own is None else _box_in_parent(elem, own)
+            return redefine_symbol_ops(doc, master, bounds)
+        self._run_symbol_ops(build)
+
+    def detach_instances(self) -> None:
+        """Detach Instance (``document.controller.detach_instances_ops``)."""
+        def build(doc):
+            from document.controller import detach_instances_ops
+            return detach_instances_ops(doc)
+        self._run_symbol_ops(build)
+
     def delete_symbol(self, master) -> None:
         """Delete Symbol on the store's document: the op
         ``document.controller.delete_symbol_ops`` builds, applied through the
@@ -2200,6 +2241,8 @@ class StateStore:
         # Every master's live instance count (SYMBOLS.md §8): Delete Symbol
         # asks before it empties one.
         brush_facts["symbol_usage"] = self._symbol_usage()
+        # What Redefine Symbol and Detach Instance can do with the selection.
+        brush_facts.update(self._symbol_choices(canvas_sel))
         # The Layers tree's rows (STATUS-jas item 38 step 1).
         brush_facts["element_tree"] = _element_tree(self._document, canvas_sel)
         # Edit > Undo / Redo's gates (runtime_contexts.yaml): the held Model's
@@ -2703,6 +2746,20 @@ class StateStore:
         doc = test_json_to_document(json.dumps(self._document))
         rdeps = dependency_index(doc).rdeps
         return {m.id: len(rdeps.get(m.id, ())) for m in doc.symbols if m.id}
+
+    def _symbol_choices(self, canvas_sel) -> dict:
+        none = {"redefinable_symbols": [], "selected_instances": 0}
+        if self._document is None or not canvas_sel:
+            return none
+        import json
+        from document.controller import redefinable_symbols, selected_instances
+        from geometry.test_json import test_json_to_document
+        raw = json.dumps(self._document)
+        # A document with neither has nothing to ask, and is not bridged.
+        if not self._document.get("symbols") and '"reference"' not in raw:
+            return none
+        doc = test_json_to_document(raw)
+        return {"redefinable_symbols": redefinable_symbols(doc), "selected_instances": len(selected_instances(doc))}
 
     def _canvas_selection_paths(self) -> list[tuple[int, ...]]:
         """Extract canvas selection from the document as a list of path

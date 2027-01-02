@@ -7738,7 +7738,7 @@
       ]
     },
     "redefine_symbol": {
-      "description": "Make the one wholly selected canvas element the new definition of the panel-selected master, and leave an instance of it in the element's place, so the canvas looks unchanged there; every other instance shows the new drawing, its middle where the old one's middle was. The symbol keeps its name, and the new instance the element's id, or one minted by the initiator (value-in-op). Enabled only when the master is one of active_document.redefinable_symbols: an element that is no layer and does not draw the master itself. Otherwise nothing happens. Single undo op.\n",
+      "description": "Make the one wholly selected canvas element the new definition of the panel-selected master, and leave an instance of it in the element's place, so the canvas looks unchanged there; every other instance shows the new drawing, its middle where the old one's middle was. The symbol keeps its name, and the new instance the element's id, or one minted by the initiator (value-in-op). Enabled only when the master is one of active_document.redefinable_symbols: an element that is no layer and does not show the master or a part of it. Otherwise nothing happens. Single undo op.\n",
       "category": "symbols",
       "enabled_when": "mem(panel.selected_symbol, active_document.redefinable_symbols)",
       "effects": [
@@ -11070,7 +11070,7 @@
         },
         "redefinable_symbols": {
           "type": "list",
-          "description": "The ids of the masters that Redefine Symbol can give the selected canvas element to, in the order of the document: every master the element does not show itself, directly or through other instances. Empty unless exactly one element, wholly selected and no layer, is the canvas selection.\n"
+          "description": "The ids of the masters that Redefine Symbol can give the selected canvas element to, in the order of the document: every master that the element shows neither whole nor in part, directly or through other instances. Empty unless exactly one element, wholly selected and no layer, is the canvas selection.\n"
         },
         "selected_instances": {
           "type": "int",

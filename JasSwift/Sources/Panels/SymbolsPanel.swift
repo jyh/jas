@@ -30,8 +30,8 @@ public enum SymbolsPanel {
         case "delete_symbol_action":
             guard let m = model else { return }
             runDeleteSymbol(m)
-        // Their YAML says what they do (`doc.new_symbol`, `doc.place_instance`).
-        case "new_symbol", "place_instance":
+        // Their YAML says what they do (`doc.new_symbol`, `doc.place_instance`, ...).
+        case "new_symbol", "place_instance", "redefine_symbol", "duplicate_symbol", "detach_instances":
             guard let m = model else { return }
             LayersPanel.dispatchYamlAction(cmd, model: m)
         default:
@@ -121,6 +121,130 @@ public enum SymbolsPanel {
     static func deleteSymbolOps(_ doc: Document, master: String) -> [[String: Any]]? {
         guard doc.symbols.contains(where: { $0.id == master }) else { return nil }
         return [["op": "delete_symbol", "master_id": master]]
+    }
+
+    /// What the Symbols panel calls the master at `index`: its name, or `Symbol`
+    /// and its place from 1. Rust `symbols_host::symbol_label`.
+    static func label(_ index: Int, _ master: Element) -> String {
+        if let name = master.name, !name.isEmpty { return name }
+        return "Symbol \(index + 1)"
+    }
+
+    /// Duplicate Symbol (`doc.duplicate_symbol` in actions.yaml, PANELS.md): the
+    /// op `duplicate_symbol` of `master` with a minted id, named as the panel
+    /// shows the master with `copy` after it. The copy's id, or nil (nothing
+    /// ran) when `master` names no master. Rust `symbols_host::run_duplicate_symbol`.
+    static func duplicateSymbol(_ model: Model, _ controller: Controller, master: String) -> String? {
+        let doc = model.document
+        guard let at = doc.symbols.firstIndex(where: { $0.id == master }), let id = mint(doc, 1)?[0] else { return nil }
+        opApply(model, controller, ["op": "duplicate_symbol", "master_id": master, "new_id": id,
+                                    "name": "\(label(at, doc.symbols[at])) copy"])
+        return id
+    }
+
+    /// The element Redefine Symbol takes: the one selected, whole and no layer.
+    private static func redefining(_ doc: Document) -> (path: [Int], elem: Element)? {
+        guard doc.selection.count == 1, let es = doc.selection.first, es.kind == .all,
+              let elem = doc.tryGetElement(es.path) else { return nil }
+        if case .layer = elem { return nil }
+        return (es.path, elem)
+    }
+
+    /// `active_document.redefinable_symbols` (runtime_contexts.yaml): the masters
+    /// the selected element can become, those it shows neither whole nor in part. Rust
+    /// `symbols_host::redefinable_symbols`.
+    static func redefinableSymbols(_ doc: Document) -> [String] {
+        guard !doc.symbols.isEmpty, let (_, elem) = redefining(doc) else { return [] }
+        let shown = idsShown(by: elem, in: doc)
+        return doc.symbols.filter { idsWithin($0).isDisjoint(with: shown) }.compactMap(\.id)
+    }
+
+    /// How far the element at `path` moves on the page so that the middle of its
+    /// box, seen in its parent, lies on the middle of `master`'s. Nil where one
+    /// has no box, it lies there, or a transform flattens it, so that it cannot
+    /// go everywhere. Rust `symbols_host::onto_master`.
+    private static func ontoMaster(_ doc: Document, _ path: [Int], _ elem: Element, _ master: Element) -> (Double, Double)? {
+        let resolver = DocResolver(doc)
+        func middle(_ e: Element) -> (Double, Double)? {
+            resolvedBoundsWith(e, resolver) { $0.geometricBounds }.map {
+                let b = boxInParent(e, $0)
+                return (b.x + b.width / 2, b.y + b.height / 2)
+            }
+        }
+        let around = accumulatedTransform(doc, path, includeOwn: false) ?? .identity
+        let whole = accumulatedTransform(doc, path, includeOwn: true) ?? .identity
+        guard let m = middle(master), let e = middle(elem), whole.inverse() != nil else { return nil }
+        let dx = m.0 - e.0, dy = m.1 - e.1
+        let onPage = (around.a * dx + around.c * dy, around.b * dx + around.d * dy)
+        return onPage != (0, 0) && onPage.0.isFinite && onPage.1.isFinite ? onPage : nil
+    }
+
+    /// Redefine Symbol (`doc.redefine_symbol` in actions.yaml, LIVE.md), as
+    /// value-in-op ops: the master's name on the selected element, the move that
+    /// keeps the other instances where they are, `redefine` with the element's
+    /// own id for the instance (or a minted one), and the move back. Empty
+    /// unless `master` is one of ``redefinableSymbols(_:)``. Rust
+    /// `symbols_host::redefine_symbol_ops`.
+    static func redefineSymbolOps(_ doc: Document, master: String) -> [[String: Any]] {
+        guard redefinableSymbols(doc).contains(master), let (path, elem) = redefining(doc),
+              let old = doc.symbols.first(where: { $0.id == master }),
+              let refId = elem.id ?? mint(doc, 1)?[0] else { return [] }
+        var ops: [[String: Any]] = []
+        if elem.name != old.name { ops.append(["op": "set_element_name", "path": path, "name": old.name ?? ""]) }
+        let moved = ontoMaster(doc, path, elem, old)
+        if let (dx, dy) = moved { ops.append(["op": "move_selection", "dx": dx, "dy": dy]) }
+        ops.append(["op": "redefine", "master_id": master, "path": path, "ref_id": refId])
+        if let (dx, dy) = moved { ops.append(["op": "move_selection", "dx": -dx, "dy": -dy]) }
+        return ops
+    }
+
+    /// The instances Detach Instance takes: the wholly selected references that
+    /// show something. Their number is `active_document.selected_instances`.
+    /// Rust `symbols_host::selected_instances`.
+    static func selectedInstances(_ doc: Document) -> [(path: [Int], id: String?)] {
+        let resolver = DocResolver(doc)
+        return doc.selection.compactMap { es in
+            guard es.kind == .all, case .live(.reference(let r)) = doc.tryGetElement(es.path),
+                  r.drawn(resolver) != nil else { return nil }
+            return (es.path, r.id)
+        }
+    }
+
+    /// Detach Instance (`doc.detach_instances` in actions.yaml, LIVE.md):
+    /// `detach` of each of ``selectedInstances(_:)``, which then gets the
+    /// instance's id again. Rust `symbols_host::detach_instances_ops`.
+    static func detachInstancesOps(_ doc: Document) -> [[String: Any]] {
+        selectedInstances(doc).flatMap { path, id -> [[String: Any]] in
+            let detach: [String: Any] = ["op": "detach", "path": path]
+            return id.map { [detach, ["op": "assign_id", "path": path, "id": $0]] } ?? [detach]
+        }
+    }
+
+    /// The element of the Symbols panel's picture of the master `id`
+    /// (PANELS.md, *The Symbols panel*): the master as an instance shows it,
+    /// never hidden, with every instance inside it drawn as what it refers to;
+    /// one met inside what it shows itself stays as it is, and draws nothing.
+    /// Nil for no such master. Rust `element_preview::symbol_preview_svg`.
+    static func pictureElement(_ doc: Document, _ id: String) -> Element? {
+        let resolver = DocResolver(doc)
+        func drawn(_ e: Element, _ open: [String]) -> Element {
+            switch e {
+            case .group(let g): return .group(g.withChildren(g.children.map { drawn($0, open) }))
+            case .layer(let l): return .layer(l.withChildren(l.children.map { drawn($0, open) }))
+            case .live(.compoundShape(var c)):
+                c.operands = c.operands.map { drawn($0, open) }
+                return .live(.compoundShape(c))
+            case .live(.transformed(var t)):
+                t.child = drawn(t.child, open)
+                return .live(.transformed(t))
+            case .live(.reference(let r)):
+                guard !open.contains(r.target.id), let shown = r.detached(resolver) else { return e }
+                return drawn(shown, open + [r.target.id])
+            default: return e
+            }
+        }
+        guard doc.symbols.contains(where: { $0.id == id }) else { return nil }
+        return ReferenceElem(target: ElementRef(id), name: nil, id: nil).drawn(resolver).map { drawn($0, [id]) }
     }
 
     /// Delete Symbol, every Mac route (the panel's Delete button and its

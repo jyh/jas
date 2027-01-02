@@ -5519,7 +5519,7 @@ actions:
       keeps its name, and the new instance the element's id, or one minted by
       the initiator (value-in-op). Enabled only when the master is one of
       active_document.redefinable_symbols: an element that is no layer and
-      does not draw the master itself. Otherwise nothing happens. Single undo
+      does not show the master or a part of it. Otherwise nothing happens. Single undo
       op.
     category: symbols
     enabled_when: "mem(panel.selected_symbol, active_document.redefinable_symbols)"

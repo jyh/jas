@@ -74,10 +74,7 @@ pub fn symbols_view(doc: &Document) -> Value {
         .enumerate()
         .map(|(i, m)| {
             let id = m.common().id.clone().unwrap_or_default();
-            let name = match m.common().name.as_deref() {
-                Some(n) if !n.is_empty() => n.to_string(),
-                _ => format!("Symbol {}", i + 1),
-            };
+            let name = crate::interpreter::symbols_host::symbol_label(i, m);
             let usage_count = dep_index
                 .rdeps
                 .get(&id)
@@ -1113,6 +1110,8 @@ pub fn active_document_view(
         m.insert("hidden_layers_orphan_count".to_string(), layers_panel_selection_orphan_count(doc, &hidden).into());
         m.insert("hidden_layers".to_string(), hidden.iter().map(|p| json!({"__path__": p})).collect());
         m.insert("symbol_usage".to_string(), symbol_usage(doc));
+        m.insert("redefinable_symbols".to_string(), crate::interpreter::symbols_host::redefinable_symbols(doc).into());
+        m.insert("selected_instances".to_string(), crate::interpreter::symbols_host::selected_instances(doc).len().into());
         m.insert("symbols".to_string(), symbols_json);
         // Concepts panel Slice 2: attached here too (macro recursion ceiling).
         m.insert("selected_concept".to_string(), selected_concept);

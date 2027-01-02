@@ -253,8 +253,9 @@ runtime_contexts:
         type: list
         description: >
           The ids of the masters that Redefine Symbol can give the selected
-          canvas element to, in the order of the document: every master the
-          element does not show itself, directly or through other instances.
+          canvas element to, in the order of the document: every master that
+          the element shows neither whole nor in part, directly or through
+          other instances.
           Empty unless exactly one element, wholly selected and no layer, is
           the canvas selection.
       selected_instances:

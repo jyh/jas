@@ -3943,6 +3943,7 @@ pub(crate) mod tests {
         "new_artboard.json",
         "new_symbol.json",
         "place_instance.json",
+        "symbols_panel_actions.json",
         "place_concept_instance.json",
         // set_concept_param, held to place_concept_instance's golden.
         "concept_param_actions.json",

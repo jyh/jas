@@ -10,13 +10,15 @@
 //! ([`set_concept_param_ops`]), `doc.promote_to_concept`
 //! ([`promote_to_concept_ops`]), `doc.apply_concept_operation`
 //! ([`apply_concept_operation_ops`]) and `doc.delete_symbol`
-//! ([`delete_symbol_ops`]). The panel selections are the YAML's to read and
+//! ([`delete_symbol_ops`]), `doc.redefine_symbol` ([`redefine_symbol_ops`]),
+//! `doc.duplicate_symbol` ([`run_duplicate_symbol`]) and
+//! `doc.detach_instances` ([`detach_instances_ops`]). The panel selections are the YAML's to read and
 //! write (`panel.selected_symbol`, `set_panel_state`).
 
 use serde_json::{json, Map, Value};
 
 use crate::document::artboard::{generate_element_id, mint_unique_ids};
-use crate::document::document::SelectionKind;
+use crate::document::document::{Document, ElementPath, SelectionKind};
 use crate::document::model::Model;
 use crate::document::op_apply::op_apply;
 use crate::geometry::element::{Element, Transform};
@@ -91,6 +93,127 @@ pub fn run_new_symbol(model: &mut Model) -> Option<String> {
         let _ = op_apply(model, op);
     }
     new_symbol_master(model.document(), &path)
+}
+
+/// The effects that give back a master's id, which exists only AFTER their op,
+/// so both Rust runners run them through [`run_maker`] when an `as:` name
+/// binds it.
+pub const MAKERS: [&str; 2] = ["doc.new_symbol", "doc.duplicate_symbol"];
+
+/// Run one of [`MAKERS`] on `model`: the id of the master it made, or `None`.
+pub fn run_maker(verb: &str, spec: &Value, eval: &dyn Fn(&str) -> EVal, model: &mut Model) -> Option<String> {
+    if verb == "doc.new_symbol" {
+        return run_new_symbol(model);
+    }
+    let EVal::Str(master) = eval(spec.get("master").and_then(Value::as_str)?) else { return None };
+    run_duplicate_symbol(model, &master)
+}
+
+/// What the Symbols panel calls the master at `index`: its name, or `Symbol`
+/// and its place from 1.
+pub fn symbol_label(index: usize, master: &Element) -> String {
+    match master.common().name.as_deref() {
+        Some(n) if !n.is_empty() => n.to_string(),
+        _ => format!("Symbol {}", index + 1),
+    }
+}
+
+/// Duplicate Symbol (`doc.duplicate_symbol` in actions.yaml, PANELS.md): the
+/// op `duplicate_symbol` of `master` with a minted id, named as the panel
+/// shows the master with `copy` after it. The copy's id, or `None` (nothing
+/// ran) when `master` names no master. The reference's `duplicate_symbol_ops`.
+pub fn run_duplicate_symbol(model: &mut Model, master: &str) -> Option<String> {
+    let doc = model.document();
+    let at = doc.symbols.iter().position(|m| m.common().id.as_deref() == Some(master))?;
+    let name = format!("{} copy", symbol_label(at, &doc.symbols[at]));
+    let id = mint_unique_ids(1, &mut doc.element_ids(), &mut || generate_element_id(None))?.remove(0);
+    let _ = op_apply(model, &json!({"op": "duplicate_symbol", "master_id": master, "new_id": id, "name": name}));
+    Some(id)
+}
+
+/// The element Redefine Symbol takes: the one selected, whole and no layer.
+fn redefining(doc: &Document) -> Option<(&ElementPath, &Element)> {
+    let [es] = doc.selection.as_slice() else { return None };
+    let elem = doc.get_element(&es.path).filter(|e| es.kind == SelectionKind::All && !matches!(e, Element::Layer(_)))?;
+    Some((&es.path, elem))
+}
+
+/// `active_document.redefinable_symbols` (runtime_contexts.yaml): the masters
+/// the selected element can become, those it shows neither whole nor in part.
+/// The reference's `redefinable_symbols`.
+pub fn redefinable_symbols(doc: &Document) -> Vec<String> {
+    let Some((_, elem)) = redefining(doc).filter(|_| !doc.symbols.is_empty()) else { return vec![] };
+    use crate::document::dependency_index::{ids_shown_by, ids_within};
+    let shown = ids_shown_by(doc, elem);
+    doc.symbols.iter().filter(|m| ids_within(m).is_disjoint(&shown)).filter_map(|m| m.common().id.clone()).collect()
+}
+
+/// How far the element at `path` moves on the page so that the middle of its
+/// box, seen in its parent, lies on the middle of `master`'s. `None` where one
+/// has no box, it lies there, or a transform flattens it, so that it cannot go
+/// everywhere.
+fn onto_master(doc: &Document, path: &ElementPath, elem: &Element, master: &Element) -> Option<(f64, f64)> {
+    use crate::geometry::element::{box_in_parent, resolved_bounds_with};
+    let resolver = crate::document::id_index::DocResolver::new(doc);
+    let middle = |e: &Element| {
+        let (x, y, w, h) = box_in_parent(e, resolved_bounds_with(e, &resolver, Element::geometric_bounds)?);
+        Some((x + w / 2.0, y + h / 2.0))
+    };
+    let ((mx, my), (ex, ey)) = (middle(master)?, middle(elem)?);
+    let frame = |own| crate::document::evaluated_bounds::accumulated_transform(doc, path, own).unwrap_or_default();
+    let around = frame(false);
+    frame(true).inverse()?;
+    let (dx, dy) = (mx - ex, my - ey);
+    let on_page = (around.a * dx + around.c * dy, around.b * dx + around.d * dy);
+    (on_page != (0.0, 0.0) && on_page.0.is_finite() && on_page.1.is_finite()).then_some(on_page)
+}
+
+/// Redefine Symbol (`doc.redefine_symbol` in actions.yaml, LIVE.md), as
+/// value-in-op ops: the master's name on the selected element, the move that
+/// keeps the other instances where they are, `redefine` with the element's own
+/// id for the instance (or a minted one), and the move back. Empty unless
+/// `master` is one of [`redefinable_symbols`]. The reference's
+/// `redefine_symbol_ops`.
+pub fn redefine_symbol_ops(doc: &Document, master: &str) -> Vec<Value> {
+    if !redefinable_symbols(doc).iter().any(|id| id == master) {
+        return vec![];
+    }
+    let (Some((path, elem)), Some(old)) =
+        (redefining(doc), doc.symbols.iter().find(|m| m.common().id.as_deref() == Some(master))) else { return vec![] };
+    let Some(ref_id) = elem.common().id.clone().or_else(||
+        mint_unique_ids(1, &mut doc.element_ids(), &mut || generate_element_id(None)).map(|mut ids| ids.remove(0)))
+        else { return vec![] };
+    let mut ops = vec![];
+    if elem.common().name != old.common().name {
+        ops.push(json!({"op": "set_element_name", "path": path, "name": old.common().name.as_deref().unwrap_or("")}));
+    }
+    let moved = onto_master(doc, path, elem, old);
+    ops.extend(moved.map(|(dx, dy)| json!({"op": "move_selection", "dx": dx, "dy": dy})));
+    ops.push(json!({"op": "redefine", "master_id": master, "path": path, "ref_id": ref_id}));
+    ops.extend(moved.map(|(dx, dy)| json!({"op": "move_selection", "dx": -dx, "dy": -dy})));
+    ops
+}
+
+/// The instances Detach Instance takes: the wholly selected references that
+/// show something. Their number is `active_document.selected_instances`. The
+/// reference's `selected_instances`.
+pub fn selected_instances(doc: &Document) -> Vec<(&ElementPath, Option<&str>)> {
+    let resolver = crate::document::id_index::DocResolver::new(doc);
+    doc.selection.iter().filter(|es| es.kind == SelectionKind::All).filter_map(|es| match doc.get_element(&es.path) {
+        Some(Element::Live(LiveVariant::Reference(r))) if r.drawn(&resolver).is_some() =>
+            Some((&es.path, r.common.id.as_deref())),
+        _ => None,
+    }).collect()
+}
+
+/// Detach Instance (`doc.detach_instances` in actions.yaml, LIVE.md): `detach`
+/// of each of [`selected_instances`], which then gets the instance's id again.
+/// The reference's `detach_instances_ops`.
+pub fn detach_instances_ops(doc: &Document) -> Vec<Value> {
+    selected_instances(doc).into_iter().flat_map(|(path, id)| [
+        Some(json!({"op": "detach", "path": path})),
+        id.map(|id| json!({"op": "assign_id", "path": path, "id": id})),
+    ]).flatten().collect()
 }
 
 /// A concept's declared default params (`params: [{name, default}]`) as a

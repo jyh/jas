@@ -330,11 +330,14 @@ fn run_effects_into<'h>(
                         .map(|v| (as_name.to_string(), v)),
                     _ => None,
                 };
-                // `doc.new_symbol` binds a value that exists only AFTER it runs
-                // (the master id), so with an `as:` name it runs here.
-                if let (true, Some(as_name), Some(m)) = (map.contains_key("doc.new_symbol"),
+                // `doc.new_symbol` and `doc.duplicate_symbol` bind a value that
+                // exists only AFTER they run (the master id), so with an `as:`
+                // name they run here.
+                if let (Some((verb, spec)), Some(as_name), Some(m)) = (
+                        map.iter().find(|(k, _)| crate::interpreter::symbols_host::MAKERS.contains(&k.as_str())),
                         map.get("as").and_then(|v| v.as_str()), model.as_deref_mut()) {
-                    let master = crate::interpreter::symbols_host::run_new_symbol(m);
+                    let master = crate::interpreter::symbols_host::run_maker(
+                        verb, spec, &|e| eval_expr(e, store, &ctx), m);
                     if let Some(c) = ctx.to_mut().as_object_mut() {
                         c.insert(as_name.to_string(), master.map_or(serde_json::Value::Null, serde_json::Value::String));
                     }
@@ -3417,6 +3420,30 @@ fn run_doc_effect(
             }
             None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.delete_symbol:{spec}"))),
         },
+        // doc.redefine_symbol: { master: <expr> }, doc.duplicate_symbol:
+        // { master: <expr> }, doc.detach_instances: {}: the Symbols panel's
+        // three, each the ops `symbols_host` builds, under the action's
+        // `snapshot`. Duplicate's `as:` case is the batch loop's. The
+        // reference's `StateStore` methods of the same names.
+        "doc.redefine_symbol" | "doc.duplicate_symbol" => match spec.get("master").and_then(|v| v.as_str()) {
+            Some(master_expr) => {
+                if let Value::Str(master) = eval_expr(master_expr, store, ctx) {
+                    if name == "doc.duplicate_symbol" {
+                        let _ = crate::interpreter::symbols_host::run_duplicate_symbol(model, &master);
+                    } else {
+                        for op in crate::interpreter::symbols_host::redefine_symbol_ops(model.document(), &master) {
+                            let _ = crate::document::op_apply::op_apply(model, &op);
+                        }
+                    }
+                }
+            }
+            None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("{name}:{spec}"))),
+        },
+        "doc.detach_instances" => {
+            for op in crate::interpreter::symbols_host::detach_instances_ops(model.document()) {
+                let _ = crate::document::op_apply::op_apply(model, &op);
+            }
+        }
         // doc.apply_concept_operation: { op_id: <expr> }: a Concepts-panel
         // operation button, the op `symbols_host::apply_concept_operation_ops`
         // resolves for the one selected generated instance, under the action's

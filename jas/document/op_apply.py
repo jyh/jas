@@ -2661,6 +2661,11 @@ def op_apply(model: Model, op: dict) -> None:
         if master_id is None or path is None or ref_id is None:
             return
         ctrl.redefine(master_id, path, ref_id)
+    elif name == "duplicate_symbol":
+        master_id, new_id = str_field(op, "master_id"), str_field(op, "new_id")
+        if master_id is None or new_id is None:
+            return
+        ctrl.duplicate_symbol(master_id, new_id, str_field(op, "name"))
     elif name == "delete_symbol":
         master_id = str_field(op, "master_id")
         if master_id is None:

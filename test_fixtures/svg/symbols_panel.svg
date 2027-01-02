@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd" xmlns:jas="urn:jas:1" viewBox="0 0 480 480" width="480" height="480">
+  <defs>
+    <g id="m1" inkscape:label="Star"><rect x="12" y="24" width="36" height="48" fill="rgb(0,0,0)" stroke="none" id="part"/></g>
+    <g id="m2"><use href="#m1"/><circle cx="96" cy="96" r="12" fill="rgb(200,0,0)" stroke="none"/></g>
+  </defs>
+  <g inkscape:groupmode="layer" inkscape:label="Layer">
+    <use href="#m1" id="i1" transform="matrix(1,0,0,1,120,0)"/>
+    <circle cx="240" cy="240" r="24" fill="rgb(0,128,0)" stroke="none" id="d1" inkscape:label="Dot"/>
+    <use href="#d1" id="r1" transform="matrix(1,0,0,1,0,96)"/>
+    <g transform="matrix(2,0,0,2,0,0)"><rect x="48" y="96" width="12" height="24" fill="rgb(0,0,200)" stroke="none"/></g>
+    <use href="#m2" id="i2" transform="matrix(1,0,0,1,0,240)"/>
+    <use href="#gone" id="i3"/>
+    <rect x="24" y="360" width="48" height="24" fill="rgb(0,0,0)" stroke="none" transform="matrix(1,0,0,0,0,300)"/>
+    <use href="#part"/>
+  </g>
+</svg>

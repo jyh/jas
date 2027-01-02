@@ -3032,12 +3032,16 @@ fn run_yaml_effect(
         return deferred;
     }
 
-    // doc.new_symbol: Make Symbol, `symbols_host::run_new_symbol` (the
+    // doc.new_symbol, doc.duplicate_symbol: `symbols_host::run_maker` (the
     // engine's runner calls it too); `as:` binds the master it made, which
     // exists only after the op, in this runner's ctx.
-    if eff.get("doc.new_symbol").is_some() {
+    if let Some((verb, spec)) = eff.as_object().and_then(|m| m.iter()
+        .find(|(k, _)| super::symbols_host::MAKERS.contains(&k.as_str())))
+    {
+        let (verb, spec) = (verb.clone(), spec.clone());
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-            let master = super::symbols_host::run_new_symbol(&mut tab.model);
+            let scope: &serde_json::Value = eval_ctx;
+            let master = super::symbols_host::run_maker(&verb, &spec, &|e| super::expr::eval(e, scope), &mut tab.model);
             if let Some(as_n) = as_name && let Some(map) = eval_ctx.to_mut().as_object_mut() {
                 map.insert(as_n, master.map_or(serde_json::Value::Null, serde_json::Value::String));
             }
@@ -10851,12 +10855,18 @@ fn render_brush_preview(el: &serde_json::Value, ctx: &Scope, _rctx: &RenderCtx) 
     }
 }
 
-/// Render an element_preview widget as a placeholder thumbnail square.
+/// Render an element_preview widget: a white square, with the picture of the
+/// master that `bind.symbol` names (the Layers tree draws its own).
 /// Row 338: `element_preview` is a decoration kind (the fixture's `decoration`
 /// column): the Layers row's thumbnail sits beside the name text that names
 /// the row, so the square is hidden from a screen reader and takes no name.
-fn render_element_preview(el: &serde_json::Value, ctx: &Scope, _rctx: &RenderCtx) -> Element {
+fn render_element_preview(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     let id = get_id(el);
+    let svg = match el.get("bind").and_then(|b| b.get("symbol")).and_then(|v| v.as_str()).map(|e| expr::eval(e, ctx)) {
+        Some(super::expr_types::Value::Str(symbol)) => rctx.app.borrow().tab()
+            .map_or_else(String::new, |t| crate::element_preview::symbol_preview_svg(t.model.document(), &symbol)),
+        _ => String::new(),
+    };
     let sz = el.get("style").and_then(|s| s.get("size")).and_then(|v| v.as_u64()).unwrap_or(32);
     let style = build_style(el, ctx);
     rsx! {
@@ -10864,7 +10874,8 @@ fn render_element_preview(el: &serde_json::Value, ctx: &Scope, _rctx: &RenderCtx
             id: "{id}",
             "aria-hidden": decoration_hidden("element_preview"),
             "data-decoration": decoration_mark("element_preview"),
-            style: "width:{sz}px;height:{sz}px;background:#fff;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;flex-shrink:0;{style}",
+            style: "width:{sz}px;height:{sz}px;background:#fff;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;box-sizing:border-box;overflow:hidden;flex-shrink:0;{style}",
+            dangerous_inner_html: "{svg}",
         }
     }
 }

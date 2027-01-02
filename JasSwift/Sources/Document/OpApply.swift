@@ -2675,6 +2675,10 @@ public func opApply(
         guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
         guard let refId = strField(op, "ref_id") else { return reqErr(op, "ref_id") }
         controller.redefine(masterId: masterId, path, refId: refId)
+    case "duplicate_symbol":
+        guard let masterId = strField(op, "master_id") else { return reqErr(op, "master_id") }
+        guard let newId = strField(op, "new_id") else { return reqErr(op, "new_id") }
+        controller.duplicateSymbol(masterId: masterId, newId: newId, name: strField(op, "name"))
     case "delete_symbol":
         guard let masterId = strField(op, "master_id") else { return reqErr(op, "master_id") }
         controller.deleteSymbol(masterId: masterId)
