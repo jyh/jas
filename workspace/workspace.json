@@ -18497,9 +18497,9 @@
                             "type": "icon_button",
                             "summary": "Along stroke",
                             "icon": "gradient_along_stroke",
-                            "enabled_when": "false",
                             "bind": {
-                              "checked": "panel.stroke_sub_mode == 'along'"
+                              "checked": "panel.stroke_sub_mode == 'along'",
+                              "disabled": "true"
                             }
                           },
                           {
@@ -18507,9 +18507,9 @@
                             "type": "icon_button",
                             "summary": "Across stroke",
                             "icon": "gradient_across_stroke",
-                            "enabled_when": "false",
                             "bind": {
-                              "checked": "panel.stroke_sub_mode == 'across'"
+                              "checked": "panel.stroke_sub_mode == 'across'",
+                              "disabled": "true"
                             }
                           }
                         ]

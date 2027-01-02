@@ -5477,12 +5477,38 @@
           1,
           1,
           1,
+          1
+        ],
+        "id": "grad_stroke_along_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
           2
         ],
         "id": "grad_stroke_across_button",
         "key": "bind.checked",
         "type": "bool",
         "value": "false"
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
+          2
+        ],
+        "id": "grad_stroke_across_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -5894,12 +5920,38 @@
           1,
           1,
           1,
+          1
+        ],
+        "id": "grad_stroke_along_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
           2
         ],
         "id": "grad_stroke_across_button",
         "key": "bind.checked",
         "type": "bool",
         "value": "false"
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
+          2
+        ],
+        "id": "grad_stroke_across_button",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [

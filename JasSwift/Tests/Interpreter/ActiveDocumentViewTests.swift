@@ -195,7 +195,7 @@ import Foundation
 @Test func theMenusCompoundRowsGoByWhatTheyWouldTakeApart() {
     let rect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10))
     let compound = Element.live(.compoundShape(CompoundShape(
-        operation: .union, operands: [rect, .rect(Rect(x: 5, y: 0, width: 10, height: 10))])))
+        operation: .union, operands: [rect, .rect(Rect(x: 5, y: 0, width: 10, height: 10))], name: nil)))
     func group(_ e: Element) -> Element { .group(Group(children: [e])) }
     for (name, element, holds) in [
         ("a rect", rect, false), ("a compound shape", compound, true),

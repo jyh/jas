@@ -1346,8 +1346,8 @@ mod tests {
         let mut m = model_with(vec![rect(Some(BLUE))], &[0]);
         assert!(apply_render_key(&mut m, true, "gradient_angle", &json!(30.0)));
         let v = live_values(m.document(), true);
-        // The six gradient fields, the stops and `preview_state` (row 147).
-        assert_eq!(v.len(), 8, "{v:?}");
+        // The six gradient fields, the stops, `preview_state` (row 147) and `stops_differ`.
+        assert_eq!(v.len(), 9, "{v:?}");
         for k in v.keys() {
             assert!(declared.contains_key(k), "{k} is not a declared Gradient panel field");
         }

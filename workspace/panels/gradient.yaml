@@ -339,14 +339,14 @@ content:
                       type: icon_button
                       summary: "Along stroke"
                       icon: gradient_along_stroke
-                      enabled_when: "false"  # status: pending_renderer
-                      bind: { checked: "panel.stroke_sub_mode == 'along'" }
+                      # status: pending_renderer
+                      bind: { checked: "panel.stroke_sub_mode == 'along'", disabled: "true" }
                     - id: grad_stroke_across_button
                       type: icon_button
                       summary: "Across stroke"
                       icon: gradient_across_stroke
-                      enabled_when: "false"  # status: pending_renderer
-                      bind: { checked: "panel.stroke_sub_mode == 'across'" }
+                      # status: pending_renderer
+                      bind: { checked: "panel.stroke_sub_mode == 'across'", disabled: "true" }
 
             # Angle
             - type: row

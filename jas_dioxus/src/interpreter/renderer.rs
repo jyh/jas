@@ -22066,7 +22066,7 @@ mod unknown_effect_tests {
         {
             let ds = dialog.as_mut().expect("workspace_save_as opened");
             assert_eq!(ds.id, "workspace_save_as");
-            assert_eq!(ds.get_value("name"), json!(""), "no saved layout is in use");
+            assert_eq!(ds.get_value("name"), json!("Default"), "the layout in use");
             ds.set_value("name", json!("Pale"));
         }
 

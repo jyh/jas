@@ -997,8 +997,6 @@ pub fn active_document_view(
         "has_selection": !canvas_selection.is_empty(),
         "selection_count": canvas_selection.len(),
         "selection_has_compound_shape": selection_has_compound_shape,
-        "selection_holds_compound_shape":
-            crate::interpreter::boolean_host::selection_holds_compound_shape(model.document()),
         "element_selection": element_selection,
         "artboards": artboards_json,
         "artboard_options": {
@@ -1068,6 +1066,7 @@ pub fn active_document_view(
     // The Layers tree's rows (STATUS-jas item 38), outside the macro: one more
     // key there exceeds `json!`'s recursion limit.
     view["element_tree"] = element_tree(&doc);
+    view["selection_holds_compound_shape"] = crate::interpreter::boolean_host::selection_holds_compound_shape(model.document()).into();
     // Inserted outside the json! literal to keep the macro under the
     // recursion limit (the tab-branch object is at the ceiling too).
     if let serde_json::Value::Object(m) = &mut view {
