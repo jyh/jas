@@ -3001,7 +3001,13 @@ public sealed partial class MainWindow
             combo.DropDownClosed += (_, _) =>
             {
                 listJustClosed = true;
-                combo.DispatcherQueue.TryEnqueue(() => listJustClosed = false);
+                combo.DispatcherQueue.TryEnqueue(() =>
+                {
+                    listJustClosed = false;
+                    // The list has been used: its letters are the drawing's again. Kept
+                    // here, the next tool's letter chose another entry as well.
+                    if (!_dialog) { _w.KeysToTheDrawing(); }
+                });
             };
             combo.SelectionChanged += (_, _) =>
             {
