@@ -114,8 +114,9 @@ impl App {
 
     fn key(&mut self, chord: &str) {
         let (mut name, mut mods) = (chord, json!({}));
-        for (word, to) in [("Ctrl+", "ctrl"), ("Alt+", "alt"), ("Shift+", "shift")] {
-            if let Some(rest) = name.strip_prefix(word) { name = rest; mods[to] = json!(true); }
+        while let Some((word, rest)) = name.split_once('+').filter(|(w, _)| ["Ctrl", "Alt", "Shift"].contains(w)) {
+            mods[word.to_lowercase()] = json!(true);
+            name = rest;
         }
         let key = if name.len() == 1 && mods["shift"].is_null() { name.to_lowercase() } else { name.to_string() };
         // A chord that the engine names a menu command for goes the menu's way.

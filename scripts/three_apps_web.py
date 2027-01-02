@@ -90,27 +90,33 @@ class App:
             self.page.keyboard.up(names.get(m, m))
 
     def title(self, item):
+        """The menu that the line stands in, if the app has it."""
         top = self.items[item][2]
-        return [t for t in self.page.locator(".jas-menu-title").all() if t.inner_text().strip() == top]
+        return next((t for t in self.page.locator(".jas-menu-title").all() if t.inner_text().strip() == top), None)
 
     def closed(self, item):
         """An open menu is no answer: it is closed before anyone looks."""
         if self.page.locator(".jas-menu-item").count():
-            self.title(item)[0].dispatch_event("mousedown")
+            self.title(item).dispatch_event("mousedown")
             self.page.wait_for_timeout(60)
 
     def line(self, item, press=True):
         """Press a line of the menu, which takes one that is there."""
         _, _, _, sub, words = self.items[item]
         p = self.page
-        self.title(item)[0].dispatch_event("mousedown")
+        top = self.title(item)
+        if top is None:
+            return
+        top.dispatch_event("mousedown")
         p.wait_for_timeout(60)
+        found = p.locator(f"#{item}")
         if sub:
-            p.locator(".jas-menu-item", has_text=sub).first.hover()
-            p.wait_for_timeout(60)
-            found = p.get_by_text(words.replace("...", "\u2026"), exact=True)
-        else:
-            found = p.locator(f"#{item}")
+            opens = p.locator(".jas-menu-item", has_text=sub)
+            if opens.count():
+                opens.first.hover()
+                p.wait_for_timeout(60)
+            # The submenu is drawn beside the line that opens it.
+            found = opens.first.locator("xpath=..").get_by_text(words.replace("...", "\u2026"), exact=True)
         if press and found.count() == 1:
             found.click()
             p.wait_for_timeout(100)

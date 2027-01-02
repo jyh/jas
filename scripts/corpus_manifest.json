@@ -686,7 +686,7 @@
       "checker": null,
       "checker_gap": "each app runs every entry of workspace.json itself; known_gaps.json states what one lacks, and each run reds on a row whose gap is closed",
       "claim_style": {
-        "rust": "path literal (include_str! in src/ffi_three_apps.rs)",
+        "rust": "path literal (include_str!(concat!(..)) in src/ffi_three_apps.rs)",
         "swift": "path literal (Tests/Menu/ThreeAppsTests.swift)"
       },
       "notes": "The start drawing, what an entry needs beforehand, and the known gaps, for the check that the web, Mac and Windows apps have every menu command, shortcut, panel and dialog of the shared file. The web's half is scripts/three_apps_web.py, live in a browser."

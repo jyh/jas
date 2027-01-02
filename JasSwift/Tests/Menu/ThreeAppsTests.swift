@@ -43,6 +43,7 @@ private func commands(_ items: [Any]) -> [Command] {
     private let view = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
     private let pasteboard = NSPasteboard.withUniqueName()
     private var asked: [String] = []
+    private let config = AppConfig.load()
 
     init(_ commands: [Command]) throws {
         self.commands = commands
@@ -59,12 +60,18 @@ private func commands(_ items: [Any]) -> [Command] {
         #expect(model.document.selection.count == 1, "the round shape is selected")
     }
 
-    func close() { window.contentView = nil; workspace.resetToDefault() }
+    /// What was saved in the test's own settings goes too.
+    func close() {
+        window.contentView = nil
+        workspace.resetToDefault()
+        UserDefaults.standard.removeObject(forKey: WorkspaceLayout.storageKeyFor("Mine"))
+        config.save()
+    }
 
     private var line: MenuLine {
         MenuLine(model: model, workspace: workspace, addCanvas: { self.workspace.addCanvas($0) },
                  openDialog: { id, params in
-                     self.asked.append(DialogWidgetActions.openFromHost(id, params: params, model: self.model)?.id ?? "")
+                     if let open = DialogWidgetActions.openFromHost(id, params: params, model: self.model) { self.asked.append(open.id) }
                  },
                  own: { self.asked.append("\($0)") }, pasteboard: pasteboard)
     }
@@ -126,7 +133,7 @@ private func commands(_ items: [Any]) -> [Command] {
     }
 }
 
-/// How many views a piece of SwiftUI draws in a window of its own, and its size.
+/// How many colours a piece of SwiftUI shows in a window of its own.
 @MainActor private func drawn(_ view: some View) -> Int {
     let host = NSHostingView(rootView: view)
     host.frame = NSRect(x: 0, y: 0, width: 900, height: 900)
@@ -164,21 +171,23 @@ private func commands(_ items: [Any]) -> [Command] {
         try check("key", key, like: all.first { $0.action == s["action"] as? String }?.id ?? key)
     }
     let ws = try #require(WorkspaceData.load())
-    let model = try opened()
     let theme = resolveAppearance("dark_gray")
     for id in (shared["panels"] as? [String: Any] ?? [:]).keys.sorted() {
+        let app = try App(all)
+        defer { app.close() }
         let content = ws.panel(id)?["content"] as? [String: Any]
         let colors = content.map {
-            drawn(YamlPanelBodyView(contentSpec: $0, context: buildPanelBodyContext(ws: ws, model: model, contentId: id, opacityPanel: OpacityPanelState()),
-                                    model: model, panelId: id, theme: theme).frame(width: 240))
+            drawn(YamlPanelBodyView(contentSpec: $0, context: buildPanelBodyContext(ws: ws, model: app.model, contentId: id, opacityPanel: OpacityPanelState()),
+                                    model: app.model, panelId: id, theme: theme).frame(width: 240))
         } ?? 0
         if colors < 3 { lacks.append("panel \(id)") }
     }
     for id in (shared["dialogs"] as? [String: Any] ?? [:]).keys.sorted() {
-        let open = DialogWidgetActions.openFromHost(id, params: [:], model: model)
-        let colors = drawn(YamlDialogOverlay(dialogState: .constant(open), theme: theme, model: model))
+        let app = try App(all)
+        defer { app.close() }
+        let open = DialogWidgetActions.openFromHost(id, params: [:], model: app.model)
+        let colors = drawn(YamlDialogOverlay(dialogState: .constant(open), theme: theme, model: app.model))
         if open?.id != id || colors < 3 { lacks.append("dialog \(id)") }
-        model.stateStore.closeDialog()
     }
     return lacks
 }
