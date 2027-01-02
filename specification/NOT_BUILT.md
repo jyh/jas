@@ -71,7 +71,6 @@ What older pages of jas ask for and jas does not have. Nothing here is a rule, a
 |---|---|---|---|
 | 88 | Isolation hides the other layers and brings them back | it dims them | LAYERS.md |
 | 89 | Dim Images is kept with the layer | the box is not kept | LAYERS.md |
-| 90 | **Artboards panel:** the arrow keys move the selection; rows are dragged to another place, several together | neither; the buttons Up and Down move rows | ARTBOARDS.md |
 | 91 | Convert to Artboards; Rearrange, with its dialog | both are grey | ARTBOARDS.md |
 | 92 | The canvas is faded outside the artboards | the box is stored, nothing is faded | ARTBOARDS.md |
 | 93 | The pixel shape for video changes the picture | the number is stored | ARTBOARDS.md |

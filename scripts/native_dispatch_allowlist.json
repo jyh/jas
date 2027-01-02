@@ -30,6 +30,13 @@
   },
   {
    "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "move_artboards_to",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
    "action": "outline_stroke",
    "sites": 1,
    "class": "OUT",

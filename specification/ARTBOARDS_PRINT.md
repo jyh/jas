@@ -40,6 +40,8 @@ They read their parameters as OP_LOG.md says. The `id` of `create_artboard` and 
 
 **`move_artboards_up`** and **`move_artboards_down`** `ids`. Up means one place nearer to the beginning of the list. Up goes through the list from the second to the last, and each named artboard changes places with the one before it, unless that one is named too. Down goes from the last but one to the first and looks at the one after. So a block of neighbours moves as one, and at the end of the list stays. Of 1 2 3 4 5 with 1, 3 and 5 named, up gives 1 3 2 5 4. Never refused: unknown ids, no ids, nothing that can move all do nothing.
 
+**`move_artboards_to`** `ids`, `index`. The named artboards go together, in the order of the list and not in that of `ids`, to one place. `index` counts the list as it is: so many artboards stand above the place, 0 at the top, all of them at the end. Of 1 2 3 4 5 with 5 and 1 named, 3 gives 2 3 1 5 4. An id that is not there is passed over, and a place beside its own block moves nothing. An `index` greater than the number of artboards is refused (`MissingTarget`), and so is one that is missing or no whole number from 0 up. The panel's drag uses it (PANELS.md).
+
 **`set_artboard_field`** `id`, `field`, `value`. Checked in this order: the three are there and `id` and `field` are texts; there is such an artboard (`MissingTarget`); `field` is one of the table, without `id`, and `value` has its type (`BadParamType`). The first artboard with the id is changed.
 
 **`set_artboard_options_field`** `field`, `value`. One of the two options and a flag; anything else is `BadParamType`.

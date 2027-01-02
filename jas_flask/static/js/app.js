@@ -536,6 +536,10 @@
         ? strVal.replace(OUTER_WHITE_SPACE, "")
         : strVal.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
     }
+    if (fnMatch && fnMatch[1] === "abs") {
+      var absVal = Number(resolve(fnMatch[2].trim(), ctx));
+      return isNaN(absVal) ? null : Math.abs(absVal);
+    }
     if (fnMatch && fnMatch[1] === "mem") {
       var memArgStr = fnMatch[2];
       var memDepth = 0, memSplit = -1;

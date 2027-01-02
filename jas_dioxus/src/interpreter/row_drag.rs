@@ -163,6 +163,23 @@ mod tests {
         assert_eq!(st.artboards_panel_selection().len(), 2, "both stay selected");
     }
 
+    /// The dock draws a panel again when its context has changed, and only then.
+    #[test]
+    fn the_panel_is_drawn_again_when_the_place_changes() {
+        let mut st = five();
+        let ctx = |st: &AppState| crate::workspace::dock_panel::panel_body_eval_ctx_for(st, PANEL).unwrap();
+        let r = rows(&st);
+        press(&mut st, PANEL, &r, 12.0);
+        let mut seen = vec![ctx(&st)];
+        for y in [30.0, 60.0] {
+            over(&mut st, PANEL, &r, Some(y));
+            seen.push(ctx(&st));
+        }
+        cancel(&mut st);
+        seen.push(ctx(&st));
+        for pair in seen.windows(2) { assert_ne!(pair[0], pair[1]); }
+    }
+
     #[test]
     fn what_is_no_drag_moves_nothing() {
         let mut st = five();

@@ -45,6 +45,7 @@
     "make_mask": "edit",
     "make_symbol": "edit",
     "move_artboards_down": "edit",
+    "move_artboards_to": "edit",
     "move_artboards_up": "edit",
     "move_by_ids": "edit",
     "move_elements": "edit",
